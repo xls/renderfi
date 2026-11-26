@@ -102,6 +102,35 @@ fn a_ui_subtree_in_a_target_matches_the_cpu() {
     let got = gpu.render_to_surface(list, fonts, 200, 120, 1.0, 0xFF00_0000).unwrap();
     // text and round corners differ a little, as in the other tests
     compare_surfaces("target-ui-subtree", &want, &got, Limits { exact: 2, edge_fraction: 0.03, worst: 40 });
+
+    // The node's opacity fades the target's picture, on the CPU and on the GPU.
+    let fade = |ui: &mut renderfi::Ui| {
+        let thumb = ui.find("thumb").unwrap();
+        ui.set_style(thumb, "width: 120; height: 40; opacity: 0.4").unwrap();
+    };
+    let mut cpu_ui = ui_with_thumb();
+    fade(&mut cpu_ui);
+    let want = cpu_ui.render(200, 120, 1.0);
+    fade(&mut ui);
+    let (list, fonts) = ui.prepare_frame(200.0, 120.0);
+    let faded = gpu.render_to_surface(list, fonts, 200, 120, 1.0, 0xFF00_0000).unwrap();
+    compare_surfaces("target-ui-opacity", &want, &faded, Limits { exact: 2, edge_fraction: 0.03, worst: 40 });
+    // the card is #3d7be0 on #181a1e: at 0.4 its blue is 0x1e + 0.4 * (0xe0 - 0x1e)
+    let blue = faded.pixel(100, 85) & 0xFF;
+    assert!((0x69..=0x6F).contains(&blue), "{blue:#x}");
+    assert_ne!(faded.pixel(100, 85), got.pixel(100, 85));
+
+    // The UI destroys the target: the same jobs free the backend's texture.
+    assert_eq!(gpu.target_size("copy"), Some((120, 40)));
+    ui.destroy_target("copy");
+    for job in &ui.take_target_jobs() {
+        gpu.run_target_job(job, ui.fonts()).unwrap();
+    }
+    assert_eq!(gpu.target_size("copy"), None);
+    // and the frame goes on without it
+    let (list, fonts) = ui.prepare_frame(200.0, 120.0);
+    gpu.render_to_surface(list, fonts, 200, 120, 1.0, 0xFF00_0000).unwrap();
+    assert_eq!(gpu.target_size("copy"), None);
 }
 
 /// 3D edges: the GPU and fatmap place their 4 samples differently, so some

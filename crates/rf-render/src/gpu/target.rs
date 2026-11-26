@@ -80,9 +80,11 @@ impl Builder {
 /// native handles (see [`RenderTargets::Pass`]).
 pub type TargetRenderer<P> = Box<dyn FnMut(&P) + Send>;
 
-/// A display list waiting to be drawn into a render target. The UI makes
-/// these (`Ui::render_node_to_target`); a GPU app gives each one to
-/// [`RenderTargets::run_target_job`].
+/// What the UI asks the renderer to do with a render target: draw a display
+/// list into it (`Ui::render_node_to_target`), or free it
+/// (`Ui::destroy_target`). A GPU app gives each job to
+/// [`RenderTargets::run_target_job`]: that one call is all a target of the
+/// UI needs from the app.
 #[derive(Clone, Debug)]
 pub struct TargetJob {
     /// Name of the target.
@@ -95,6 +97,15 @@ pub struct TargetJob {
     pub scale: f32,
     /// Background, straight alpha 0xAARRGGBB.
     pub clear: u32,
+    /// The UI destroyed the target: free its texture. Nothing is drawn.
+    pub destroy: bool,
+}
+
+impl TargetJob {
+    /// The job that frees the texture of the target `name`.
+    pub fn destroy(name: &str) -> TargetJob {
+        TargetJob { name: name.to_string(), width: 0, height: 0, list: DisplayList::new(), scale: 1.0, clear: 0, destroy: true }
+    }
 }
 
 /// Render targets of a GPU backend. A target is a named texture, sized in
@@ -122,7 +133,9 @@ pub trait RenderTargets {
     /// this by itself for every target a frame shows, from the image's size.
     fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Self::Error>;
 
-    /// Free the target's texture and forget its scene and renderer.
+    /// Free the target's texture and forget its scene and renderer. For a
+    /// target the UI made, `Ui::destroy_target` is enough: its job comes
+    /// here through [`run_target_job`](Self::run_target_job).
     fn destroy_target(&mut self, name: &str);
 
     /// Size of the target's texture in device pixels.
@@ -136,9 +149,14 @@ pub trait RenderTargets {
     /// pixel; `clear` is straight alpha 0xAARRGGBB. The target must exist.
     fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Self::Error>;
 
-    /// Make the job's target if it is missing or has another size, and draw
-    /// the job's list into it now.
+    /// Do what the UI asked for: make the job's target if it is missing or
+    /// has another size and draw the job's list into it now, or free the
+    /// target the UI destroyed.
     fn run_target_job(&mut self, job: &TargetJob, fonts: &FontCollection) -> Result<(), Self::Error> {
+        if job.destroy {
+            self.destroy_target(&job.name);
+            return Ok(());
+        }
         self.create_target(&job.name, job.width, job.height)?;
         self.render_to_target(&job.name, &job.list, fonts, job.scale, job.clear)
     }

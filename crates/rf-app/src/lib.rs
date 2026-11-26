@@ -139,6 +139,8 @@ impl AppWindow {
         }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
+        // before asking the UI: a window moved to another screen draws again
+        follow_screen(&mut self.ui, &self.window);
         if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
             return false;
         }
@@ -339,8 +341,7 @@ impl Renderer {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
         rf_trace::zone!("app.draw");
-        // the screen's color stripes, for LCD text (they can change with the screen)
-        ui.set_subpixel_order(subpixel_order(window.subpixel()));
+        follow_screen(ui, window);
         match self {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
@@ -361,6 +362,14 @@ impl Renderer {
             }
         }
     }
+}
+
+/// Tell `ui` about the screen `window` is on: the layout of its color
+/// stripes, for LCD text. Each window has its own UI, and each can be on
+/// another screen (or move to one), so this is done per window before every
+/// frame. A changed layout makes the UI want a new frame.
+pub fn follow_screen(ui: &mut Ui, window: &pf::Window) {
+    ui.set_subpixel_order(subpixel_order(window.subpixel()));
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
@@ -713,5 +722,43 @@ mod tests {
         }
         assert_eq!(names, ["tools.click", "main.click"]);
         assert!(main.window.last_frame().is_some() && tools.window.last_frame().is_some());
+    }
+
+    /// How the text of a window's last frame is smoothed.
+    fn smoothing(w: &mut AppWindow) -> Vec<rf_render::Smoothing> {
+        let cmds = &w.ui.display_list().cmds;
+        cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { render, .. } = c { Some(render.smoothing) } else { None }).collect()
+    }
+
+    #[test]
+    fn each_window_draws_lcd_text_for_its_own_screen() {
+        use rf_render::Smoothing;
+        // (RF_SUBPIXEL would force one layout for every window)
+        if std::env::var("RF_SUBPIXEL").is_ok() {
+            return;
+        }
+        let mut platform = pf::Platform::headless();
+        let ui = || {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(r##"<box style="width: 200; height: 100; background-color: #ffffff"><text style="color: #000000">Text</text></box>"##).unwrap();
+            ui.set_root(root).unwrap();
+            ui
+        };
+        let desc = pf::WindowDesc { width: 200, height: 100, ..Default::default() };
+        let mut left = AppWindow::open(&mut platform, &desc, ui(), None).unwrap();
+        let mut right = AppWindow::open(&mut platform, &desc, ui(), Some(&left.renderer)).unwrap();
+        // two monitors with other stripe layouts
+        platform.inject_subpixel(left.id(), pf::Subpixel::Rgb);
+        platform.inject_subpixel(right.id(), pf::Subpixel::VerticalBgr);
+        assert!(left.draw() && right.draw());
+        assert_eq!(smoothing(&mut left), [Smoothing::Lcd(renderfi::SubpixelOrder::Rgb)]);
+        assert_eq!(smoothing(&mut right), [Smoothing::Lcd(renderfi::SubpixelOrder::VBgr)]);
+        assert!(!left.draw() && !right.draw());
+        // one window moves to a screen without stripes: only that one draws again, in gray
+        platform.inject_subpixel(right.id(), pf::Subpixel::None);
+        assert!(!left.draw(), "the other window's screen did not change");
+        assert!(right.draw(), "an idle window draws again when its screen changes");
+        assert_eq!(smoothing(&mut right), [Smoothing::Gray]);
+        assert_eq!(smoothing(&mut left), [Smoothing::Lcd(renderfi::SubpixelOrder::Rgb)]);
     }
 }

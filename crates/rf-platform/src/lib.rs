@@ -526,6 +526,12 @@ impl Platform {
     pub fn inject_appearance(&mut self, appearance: Appearance) {
         self.backend.inject_appearance(appearance);
     }
+    /// Headless only: `window` is now on a screen with this stripe layout
+    /// ([`Window::subpixel`]), as if the user moved it to another monitor.
+    /// The window gets a `RedrawRequested`. Real backends ignore the call.
+    pub fn inject_subpixel(&mut self, window: WindowId, subpixel: Subpixel) {
+        self.backend.inject_subpixel(window, subpixel);
+    }
     /// Headless only: the user drops `data` on `window` at (x, y). Queues
     /// `Event::Drop` with the item of the format the window accepted (see
     /// [`Window::accept_drop`]), or `DragLeave` when it refused. Real

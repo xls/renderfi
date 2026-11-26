@@ -88,6 +88,7 @@ dependencies = [
  "rf-metal",
  "rf-platform",
  "rf-profiler",
+ "rf-render",
  "rf-services",
  "rf-trace",
  "rf-vulkan",

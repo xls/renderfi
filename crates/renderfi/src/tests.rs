@@ -1310,6 +1310,41 @@ fn focus_tab_keys_hover_nowrap_and_access_state() {
 }
 
 #[test]
+fn opacity_applies_to_image_nodes() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("view", 40, 20, vec![0xFFFF_FFFFu32; 40 * 20]);
+    ui.create_target("copy", 40, 20);
+    let root = ui
+        .load_markup(
+            r##"<box style="flex-direction: row; gap: 10; align-items: flex-start; background-color: #000000">
+              <image id="plain" src="view"/>
+              <image id="faded" src="view" style="opacity: 0.5"/>
+              <box style="opacity: 0.5"><image id="deep" src="view" style="opacity: 0.5"/></box>
+              <image id="target" src="copy" style="opacity: 0.5"/>
+            </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    // the target's content: white, drawn into it by the CPU renderer
+    let mut white = DisplayList::new();
+    white.rect(Rect::new(0.0, 0.0, 40.0, 20.0), 0.0, rf_render::Fill::Solid(0xFFFF_FFFF));
+    ui.update(250.0, 60.0);
+    ui.render_to_target("copy", white, 1.0, 0xFF00_0000).unwrap();
+    let s = ui.render(250, 60, 1.0);
+    let gray = |id: &str| {
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        s.pixel(r.x as u32 + 5, r.y as u32 + 5) & 0xFF
+    };
+    assert_eq!(gray("plain"), 0xFF);
+    assert!((0x7E..=0x82).contains(&gray("faded")), "{:#x}", gray("faded"));
+    assert!((0x3E..=0x42).contains(&gray("deep")), "the parent's opacity counts too: {:#x}", gray("deep"));
+    assert!((0x7E..=0x82).contains(&gray("target")), "a render target fades like app pixels: {:#x}", gray("target"));
+    // the display list says so for every backend
+    let opacities: Vec<f32> = ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Image { opacity, .. } = c { Some(*opacity) } else { None }).collect();
+    assert_eq!(opacities, [1.0, 0.5, 0.25, 0.5]);
+}
+
+#[test]
 fn image_nodes_show_app_pixels_and_follow_updates() {
     let mut ui = Ui::with_threads(1);
     let red = vec![0xFFFF_0000u32; 40 * 20];
