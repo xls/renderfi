@@ -117,19 +117,26 @@ impl Server {
         let dir = options.dir.clone().unwrap_or_else(endpoint::dir);
         endpoint::make_dir(&dir)?;
         let pid = std::process::id();
-        let (listener, address) = if options.tcp || cfg!(not(unix)) {
-            let l = std::net::TcpListener::bind("127.0.0.1:0")?;
-            let a = l.local_addr()?;
-            (Listener::Tcp(l), Address::Tcp(a))
-        } else {
-            #[cfg(unix)]
-            {
+        // a Unix socket in the folder; TCP on the loopback interface when
+        // asked for, on Windows, or when the socket cannot be made (the
+        // folder's path is longer than a socket address can hold)
+        #[cfg(unix)]
+        let unix = (!options.tcp)
+            .then(|| {
                 let path = dir.join(format!("{pid}.sock"));
                 let _ = std::fs::remove_file(&path); // of a dead process with the same id
-                (Listener::Unix(std::os::unix::net::UnixListener::bind(&path)?), Address::Unix(path))
+                std::os::unix::net::UnixListener::bind(&path).ok().map(|l| (Listener::Unix(l), Address::Unix(path)))
+            })
+            .flatten();
+        #[cfg(not(unix))]
+        let unix = None;
+        let (listener, address) = match unix {
+            Some(found) => found,
+            None => {
+                let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+                let a = l.local_addr()?;
+                (Listener::Tcp(l), Address::Tcp(a))
             }
-            #[cfg(not(unix))]
-            unreachable!()
         };
         let app = if options.app.is_empty() { std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "app".into()) } else { options.app.clone() };
         let endpoint = Endpoint { pid, app, mode: options.mode.clone(), address, token: token(), file: dir.join(format!("{pid}.json")) };

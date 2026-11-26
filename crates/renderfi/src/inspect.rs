@@ -362,12 +362,15 @@ impl Ui {
             let original = edit.and_then(|e| e.previous.as_ref()).map(|v| css_text(self, v)).filter(|o| *o != css_text(self, value));
             declarations.push(StyleDecl { name: name.to_string(), value: css_text(self, value), important: false, state: DeclState::Active, edit: edit.map(|e| e.id), original, line: 0, column: 0, span: None });
         }
-        // (a value that is switched off is not set on the node: it is listed from the edit)
-        for e in self.tools.edits.iter().filter(|e| e.target == target && e.disabled) {
+        // an edited value that is not set on the node is listed from the
+        // edit: it is switched off, or the app took the value away again
+        let unlisted: Vec<&StyleEdit> = self.tools.edits.iter().filter(|e| e.target == target && !declarations.iter().any(|d| d.name == e.name)).collect();
+        for e in unlisted {
             let was = e.previous.as_ref().map(|v| css_text(self, v));
             let value = e.value.as_ref().map(|v| v.0.clone()).or_else(|| was.clone()).unwrap_or_default();
             let original = was.filter(|w| *w != value && e.value.is_some());
-            declarations.push(StyleDecl { name: e.name.clone(), value, important: false, state: DeclState::Disabled, edit: Some(e.id), original, line: 0, column: 0, span: None });
+            let state = if e.disabled { DeclState::Disabled } else { DeclState::Active };
+            declarations.push(StyleDecl { name: e.name.clone(), value, important: false, state, edit: Some(e.id), original, line: 0, column: 0, span: None });
         }
         declarations.retain(|d| keep(&d.name));
         let source = self.node_source(node);
