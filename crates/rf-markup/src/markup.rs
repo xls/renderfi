@@ -1,0 +1,510 @@
+//! The markup parser (an HTML subset).
+//!
+//! Whitespace rule, in order:
+//! 1. Each run of ASCII whitespace (space, tab, CR, LF, form feed) in text
+//!    becomes one space. Comments and `<style>` elements do not split a run
+//!    of text: `a <!-- c --> b` is the single text "a b".
+//! 2. Text that is only whitespace is dropped.
+//! 3. The first child of a parent (or the first top-level node) loses its
+//!    leading space if it is text; the last child loses its trailing space.
+//!    Space between a text and a sibling element is kept: in
+//!    `<p>Hi <b>you</b> there</p>` the texts are "Hi " and " there".
+//!
+//! Characters written as entities (`&nbsp;`, `&#32;`) are never collapsed or
+//! trimmed.
+
+use crate::css::{parse_declarations_at, parse_stylesheet_at};
+use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag, is_ws};
+use crate::{Attr, AttrValue, Diagnostic, Document, MarkupNode, NodeKind, Pos, Stylesheet};
+
+pub(crate) fn parse(src: &str) -> Result<Document, Vec<Diagnostic>> {
+    let mut p = Parser {
+        c: Cursor::new(src, Pos { line: 1, col: 1 }),
+        doc: Document::default(),
+        diags: Vec::new(),
+        stack: Vec::new(),
+        text: TextBuf::default(),
+        text_edges: Vec::new(),
+    };
+    p.run();
+    if p.diags.is_empty() { Ok(p.doc) } else { Err(p.diags) }
+}
+
+struct Open {
+    node: usize,
+    tag: String,
+    pos: Pos,
+}
+
+/// Text collected since the last tag, already whitespace-collapsed.
+#[derive(Default)]
+struct TextBuf {
+    s: String,
+    /// Position of the first non-whitespace char.
+    pos: Option<Pos>,
+    /// The last char pushed is a collapsed space.
+    last_space: bool,
+    /// The first char is a collapsed space.
+    first_space: bool,
+}
+
+impl TextBuf {
+    fn push_ws(&mut self) {
+        if !self.last_space {
+            self.first_space |= self.s.is_empty();
+            self.s.push(' ');
+            self.last_space = true;
+        }
+    }
+
+    fn push(&mut self, ch: char, pos: Pos) {
+        self.s.push(ch);
+        self.last_space = false;
+        self.pos.get_or_insert(pos);
+    }
+}
+
+struct Parser<'a> {
+    c: Cursor<'a>,
+    doc: Document,
+    diags: Vec<Diagnostic>,
+    stack: Vec<Open>,
+    text: TextBuf,
+    /// For text nodes: (starts with a collapsed space, ends with one).
+    /// Spaces written as entities are not collapsed, so they are not trimmed.
+    text_edges: Vec<(usize, bool, bool)>,
+}
+
+fn is_name_start(c: char) -> bool {
+    c.is_ascii_alphabetic()
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+const ENTITIES: &str = "&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;";
+
+impl<'a> Parser<'a> {
+    fn error(&mut self, pos: Pos, msg: impl Into<String>) {
+        if self.diags.len() < MAX_DIAGNOSTICS {
+            self.diags.push(diag(pos, msg));
+        }
+    }
+
+    fn run(&mut self) {
+        while !self.c.eof() && self.diags.len() < MAX_DIAGNOSTICS {
+            let pos = self.c.pos();
+            if self.c.starts_with("<!--") {
+                self.comment();
+            } else if self.c.starts_with("</") {
+                self.close_tag();
+            } else if self.c.starts_with("<!") {
+                self.error(pos, "'<!' declarations (like <!DOCTYPE>) are not supported; remove it");
+                self.skip_past('>');
+            } else if self.c.starts_with("<") {
+                if self.c.peek_byte_at(1).is_some_and(|b| is_name_start(b as char)) {
+                    self.open_tag();
+                } else {
+                    self.error(pos, "'<' must start a tag like <box>; write &lt; for a literal '<'");
+                    self.c.bump();
+                    self.text.push('<', pos);
+                }
+            } else if self.c.starts_with("&") {
+                if let Some(ch) = self.entity() {
+                    self.text.push(ch, pos);
+                }
+            } else if let Some(ch) = self.c.bump() {
+                if is_ws(ch) {
+                    self.text.push_ws();
+                } else {
+                    self.text.push(ch, pos);
+                }
+            }
+        }
+        self.flush_text();
+        if self.diags.len() < MAX_DIAGNOSTICS {
+            let open = std::mem::take(&mut self.stack);
+            for o in open {
+                self.error(
+                    o.pos,
+                    format!(
+                        "unclosed <{t}> opened at {}:{}; add </{t}> (or write <{t}/> if it has no children)",
+                        o.pos.line,
+                        o.pos.col,
+                        t = o.tag
+                    ),
+                );
+            }
+        }
+        self.trim_edges();
+    }
+
+    fn skip_past(&mut self, ch: char) {
+        match self.c.rest().find(ch) {
+            Some(n) => self.c.advance_to(self.c.i + n + ch.len_utf8()),
+            None => self.c.advance_to(self.c.src.len()),
+        }
+    }
+
+    fn comment(&mut self) {
+        let pos = self.c.pos();
+        match self.c.rest()[4..].find("-->") {
+            Some(n) => self.c.advance_to(self.c.i + 4 + n + 3),
+            None => {
+                self.error(pos, "unclosed comment; add -->");
+                self.c.advance_to(self.c.src.len());
+            }
+        }
+    }
+
+    fn read_name(&mut self) -> String {
+        let rest = self.c.rest();
+        let end = rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len());
+        self.c.advance_to(self.c.i + end);
+        rest[..end].to_ascii_lowercase()
+    }
+
+    /// Decode an entity at the cursor (`&...;`). Reports bad ones and returns
+    /// `None` after pushing nothing; the raw text is then skipped.
+    fn entity(&mut self) -> Option<char> {
+        let pos = self.c.pos();
+        let rest = self.c.rest();
+        let body_len = rest[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '#')).unwrap_or(rest.len() - 1);
+        if body_len == 0 || rest.as_bytes().get(1 + body_len) != Some(&b';') {
+            self.c.bump();
+            self.error(pos, "a bare '&' is not allowed; write &amp; for a literal '&'");
+            return None;
+        }
+        let body = &rest[1..1 + body_len];
+        self.c.advance_to(self.c.i + body_len + 2);
+        let ch = match body {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some('\u{a0}'),
+            _ => {
+                if let Some(num) = body.strip_prefix('#') {
+                    let n = match num.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                        None => num.parse::<u32>().ok(),
+                    };
+                    match n.filter(|&n| n != 0).and_then(char::from_u32) {
+                        Some(ch) => Some(ch),
+                        None => {
+                            self.error(pos, format!("'&{body};' is not a valid character reference"));
+                            return None;
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+        if ch.is_none() {
+            self.error(pos, format!("unknown entity '&{body};'; supported: {ENTITIES}"));
+        }
+        ch
+    }
+
+    fn flush_text(&mut self) {
+        let t = std::mem::take(&mut self.text);
+        if let Some(pos) = t.pos {
+            let idx = self.add_node(NodeKind::Text(t.s), pos);
+            self.text_edges.push((idx, t.first_space, t.last_space));
+        }
+    }
+
+    fn add_node(&mut self, kind: NodeKind, pos: Pos) -> usize {
+        let idx = self.doc.nodes.len();
+        let parent = self.stack.last().map(|o| o.node);
+        self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos });
+        match parent {
+            Some(p) => self.doc.nodes[p].children.push(idx),
+            None => self.doc.roots.push(idx),
+        }
+        idx
+    }
+
+    fn open_tag(&mut self) {
+        let pos = self.c.pos();
+        self.c.bump(); // '<'
+        let tag = self.read_name();
+        let mut attrs: Vec<Attr> = Vec::new();
+        let errors_before = self.diags.len();
+        let mut after_bad_char = false;
+        let self_closing;
+        loop {
+            let had_ws = self.c.skip_ws();
+            let apos = self.c.pos();
+            if self.c.eat("/>") {
+                self_closing = true;
+                break;
+            }
+            if self.c.eat(">") {
+                self_closing = false;
+                break;
+            }
+            match self.c.peek() {
+                None => {
+                    // An unclosed quote or binding already explains this.
+                    if self.diags.len() == errors_before {
+                        self.error(pos, format!("unclosed tag <{tag}: the input ended before '>'"));
+                    }
+                    return;
+                }
+                Some(ch) if is_name_start(ch) => {
+                    if !had_ws && !after_bad_char {
+                        self.error(apos, format!("missing space before attribute in <{tag}>"));
+                    }
+                    let name = self.read_name();
+                    let value = self.attr_value(&tag, &name);
+                    if attrs.iter().any(|a| a.name == name) {
+                        self.error(apos, format!("duplicate attribute '{name}' in <{tag}>; keep only one"));
+                    } else if let Some(value) = value {
+                        attrs.push(Attr { name, value, pos: apos });
+                    }
+                    after_bad_char = false;
+                }
+                Some(ch) => {
+                    self.error(
+                        apos,
+                        format!("unexpected '{ch}' in <{tag}>; attribute names use letters, digits, '-' and '_'"),
+                    );
+                    self.c.bump();
+                    after_bad_char = true;
+                }
+            }
+        }
+        match tag.as_str() {
+            "script" => {
+                self.error(pos, "renderfi markup has no scripting; handle events in host code via on-* attributes");
+                if !self_closing {
+                    self.raw_text("script", pos);
+                }
+            }
+            "style" => {
+                if !attrs.is_empty() {
+                    self.error(pos, "<style> takes no attributes");
+                }
+                if self_closing {
+                    self.doc.stylesheets.push(Stylesheet::default());
+                } else {
+                    let (css, css_pos) = self.raw_text("style", pos);
+                    let (sheet, diags) = parse_stylesheet_at(css, css_pos);
+                    self.doc.stylesheets.push(sheet);
+                    for d in diags {
+                        self.error(d.pos, d.message);
+                    }
+                }
+            }
+            _ => {
+                for a in &attrs {
+                    if a.name == "style"
+                        && let AttrValue::String(s) = &a.value
+                    {
+                        // `style="..."` starts after the quote.
+                        let vpos = Pos { line: a.pos.line, col: a.pos.col + 7 };
+                        for d in parse_declarations_at(s, vpos).1 {
+                            self.error(d.pos, format!("in style attribute: {}", d.message));
+                        }
+                    }
+                }
+                self.flush_text();
+                let node = self.add_node(NodeKind::Element { tag: tag.clone(), attrs }, pos);
+                if !self_closing {
+                    self.stack.push(Open { node, tag, pos });
+                }
+            }
+        }
+    }
+
+    /// Read raw text up to `</tag>` (case-insensitive) and consume the close
+    /// tag. Returns the text and its start position.
+    fn raw_text(&mut self, tag: &str, open: Pos) -> (&'a str, Pos) {
+        let start = self.c.i;
+        let pos = self.c.pos();
+        let rest = self.c.rest();
+        let close = format!("</{tag}");
+        let lower = rest.to_ascii_lowercase();
+        let found = lower
+            .match_indices(&close)
+            .map(|(i, _)| i)
+            .find(|&i| !rest[i + close.len()..].starts_with(|c: char| is_name_char(c)));
+        match found {
+            Some(n) => {
+                self.c.advance_to(start + n);
+                let text = &self.c.src[start..start + n];
+                self.c.advance_to(self.c.i + close.len());
+                self.c.skip_ws();
+                if !self.c.eat(">") {
+                    self.error(self.c.pos(), format!("expected '>' to end </{tag}>"));
+                    self.skip_past('>');
+                }
+                (text, pos)
+            }
+            None => {
+                self.error(open, format!("unclosed <{tag}> opened at {}:{}; add </{tag}>", open.line, open.col));
+                self.c.advance_to(self.c.src.len());
+                (&self.c.src[start..], pos)
+            }
+        }
+    }
+
+    /// Parse `="..."`, `='...'`, `={...}` or nothing (a flag).
+    fn attr_value(&mut self, tag: &str, name: &str) -> Option<AttrValue> {
+        let save = self.c.clone();
+        self.c.skip_ws();
+        if !self.c.eat("=") {
+            self.c = save;
+            return Some(AttrValue::Flag);
+        }
+        self.c.skip_ws();
+        let pos = self.c.pos();
+        match self.c.peek() {
+            Some(q @ ('"' | '\'')) => {
+                self.c.bump();
+                let mut s = String::new();
+                loop {
+                    match self.c.peek() {
+                        None => {
+                            self.error(pos, format!("unclosed {q} in attribute '{name}' of <{tag}>; add {q}"));
+                            return None;
+                        }
+                        Some(ch) if ch == q => {
+                            self.c.bump();
+                            return Some(AttrValue::String(s));
+                        }
+                        Some('&') => {
+                            if let Some(ch) = self.entity() {
+                                s.push(ch);
+                            }
+                        }
+                        Some(ch) => {
+                            self.c.bump();
+                            s.push(ch);
+                        }
+                    }
+                }
+            }
+            Some('{') => self.binding(name).map(AttrValue::Binding),
+            _ => {
+                let rest = self.c.rest();
+                let end = rest
+                    .find(|c: char| is_ws(c) || c == '>' || c == '"' || c == '\'' || c == '<')
+                    .unwrap_or(rest.len());
+                let end = if rest[..end].ends_with('/') && rest[end..].starts_with('>') { end - 1 } else { end };
+                let v = &rest[..end];
+                if v.is_empty() {
+                    self.error(pos, format!("missing value after '{name}='; write {name}=\"...\""));
+                } else {
+                    self.error(pos, format!("attribute values must be quoted; write {name}=\"{v}\""));
+                }
+                self.c.advance_to(self.c.i + end);
+                Some(AttrValue::String(v.to_string()))
+            }
+        }
+    }
+
+    /// Read `{ ... }` with nested braces and quoted strings. Returns the
+    /// text between the outer braces, unchanged.
+    fn binding(&mut self, name: &str) -> Option<String> {
+        let pos = self.c.pos();
+        self.c.bump(); // '{'
+        let start = self.c.i;
+        let mut depth = 1;
+        while let Some(ch) = self.c.bump() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let body = &self.c.src[start..self.c.i - 1];
+                        if body.trim().is_empty() {
+                            self.error(pos, format!("empty binding in '{name}'; write {name}={{expression}}"));
+                            return None;
+                        }
+                        return Some(body.to_string());
+                    }
+                }
+                '"' | '\'' | '`' => {
+                    let q = ch;
+                    loop {
+                        match self.c.bump() {
+                            None => {
+                                self.error(pos, format!("unclosed string in binding '{name}'; add {q}"));
+                                return None;
+                            }
+                            Some('\\') => {
+                                self.c.bump();
+                            }
+                            Some(c) if c == q => break,
+                            Some(_) => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.error(pos, format!("unclosed binding in '{name}'; add '}}'"));
+        None
+    }
+
+    fn close_tag(&mut self) {
+        let pos = self.c.pos();
+        self.c.eat("</");
+        if !self.c.peek().is_some_and(is_name_start) {
+            self.error(pos, "expected a tag name after '</'");
+            self.skip_past('>');
+            return;
+        }
+        let tag = self.read_name();
+        self.c.skip_ws();
+        if !self.c.eat(">") {
+            self.error(self.c.pos(), format!("expected '>' to end </{tag}>; closing tags take no attributes"));
+            self.skip_past('>');
+        }
+        self.flush_text();
+        let Some(top) = self.stack.last() else {
+            self.error(pos, format!("unexpected </{tag}>: no element is open; remove it"));
+            return;
+        };
+        if top.tag == tag {
+            self.stack.pop();
+            return;
+        }
+        self.error(
+            pos,
+            format!("expected </{}> (opened at {}:{}), found </{tag}>", top.tag, top.pos.line, top.pos.col),
+        );
+        // Recover: if an outer element has this tag, close everything up to it.
+        if let Some(k) = self.stack.iter().rposition(|o| o.tag == tag) {
+            let inner: Vec<Open> = self.stack.drain(k..).collect();
+            for o in &inner[1..inner.len() - 1] {
+                self.error(
+                    o.pos,
+                    format!("unclosed <{t}> opened at {}:{}; add </{t}>", o.pos.line, o.pos.col, t = o.tag),
+                );
+            }
+        }
+    }
+
+    /// Rule 3 of the whitespace rule: trim text at the edges of each parent.
+    fn trim_edges(&mut self) {
+        for &(idx, lead, trail) in &self.text_edges {
+            let node = &self.doc.nodes[idx];
+            let siblings = node.parent.map_or(&self.doc.roots, |p| &self.doc.nodes[p].children);
+            let is_first = siblings.first() == Some(&idx);
+            let is_last = siblings.last() == Some(&idx);
+            let NodeKind::Text(t) = &mut self.doc.nodes[idx].kind else { continue };
+            if is_last && trail {
+                t.pop();
+            }
+            if is_first && lead {
+                t.remove(0);
+            }
+        }
+    }
+}

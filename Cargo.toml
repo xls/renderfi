@@ -9,6 +9,8 @@ members = [
     "crates/rf-gen",
     "crates/rf-capi",
     "crates/renderfi",
+    "crates/rf-markup",
+    "crates/rf-svg",
 ]
 
 [workspace.package]

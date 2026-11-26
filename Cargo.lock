@@ -7,12 +7,22 @@ name = "fatmap-sys"
 version = "0.1.0"
 
 [[package]]
+name = "modeler"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-platform",
+]
+
+[[package]]
 name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-core",
  "rf-layout",
+ "rf-markup",
  "rf-render",
+ "rf-svg",
  "rf-text",
 ]
 

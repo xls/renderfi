@@ -13,8 +13,10 @@
 
 use std::sync::Arc;
 
+mod cff;
 mod font;
 mod glyf;
+mod gsub;
 mod kern;
 mod layout;
 mod reader;
@@ -60,10 +62,10 @@ pub trait OutlineSink {
 /// GPOS kerning lookups are resolved at load time as well. Every later read is
 /// bounds-checked, so malformed fonts yield empty results instead of panics.
 ///
-/// Known limitations: CFF ('OTTO') fonts parse (metrics, cmap, advances,
-/// kerning) but [`Font::outline`] returns `false` for them; composite glyphs
-/// positioned by point matching (rather than x/y offsets) are drawn without
-/// their offset.
+/// Known limitations: CFF outlines are supported, but CFF2 (variable) fonts
+/// and the old `endchar` accent composition ("seac") are not: [`Font::outline`]
+/// returns `false` for them. Composite TrueType glyphs placed by point matching
+/// (rather than x/y offsets) are drawn without their offset.
 #[derive(Clone)]
 pub struct Font {
     data: Arc<Vec<u8>>,
@@ -99,7 +101,8 @@ impl Font {
     pub fn glyph_count(&self) -> u16 {
         self.info.num_glyphs
     }
-    /// True for CFF-flavoured OpenType ('OTTO'), whose outlines are not supported.
+    /// True for CFF-flavoured OpenType ('OTTO'). Outlines come from the `CFF `
+    /// table as cubic curves. CFF2 (variable) outlines are not supported.
     pub fn is_cff(&self) -> bool {
         self.info.cff
     }
@@ -138,11 +141,33 @@ impl Font {
         !self.info.gpos_lookups.is_empty() || self.info.kern_pairs.is_some_and(|(_, n)| n > 0)
     }
     /// Emit the outline. Returns false for empty glyphs (space) or unsupported outlines.
+    ///
+    /// TrueType outlines use `line_to`/`quad_to`; CFF outlines use
+    /// `line_to`/`cubic_to`. Every contour ends with `close`.
     pub fn outline(&self, glyph: GlyphId, sink: &mut dyn OutlineSink) -> bool {
         if self.info.cff {
-            return false;
+            return match &self.info.cff_outlines {
+                Some((tab, cff)) => cff::outline(tab.get(&self.data), cff, glyph.0, sink),
+                None => false,
+            };
         }
         glyf::outline(&self.data, &self.info, glyph.0, sink)
+    }
+    /// Feature bits (`gsub::FEAT_*`) this font has substitution lookups for.
+    pub(crate) fn gsub_features(&self) -> u8 {
+        self.info.gsub.as_ref().map_or(0, |(_, g)| g.features())
+    }
+    /// Fast pre-check: can a substitution start at this glyph?
+    #[inline]
+    pub(crate) fn gsub_may_cover(&self, glyph: u16) -> bool {
+        self.info.gsub.as_ref().is_some_and(|(_, g)| g.may_cover(glyph))
+    }
+    /// Apply the GSUB lookups of the features in `mask` to `buf` (glyph, char count).
+    pub(crate) fn gsub_apply(&self, mask: u8, buf: &mut Vec<(u16, u16)>) {
+        if let Some((tab, g)) = &self.info.gsub {
+            let gdef = self.info.gdef.map_or(&[][..], |t| t.get(&self.data));
+            g.apply(tab.get(&self.data), gdef, mask, buf);
+        }
     }
     /// Number of components of a composite TrueType glyph (0 for simple or empty glyphs).
     pub fn component_count(&self, glyph: GlyphId) -> usize {
@@ -242,6 +267,40 @@ pub struct LayoutOptions {
     pub align: TextAlign,
 }
 
+/// OpenType features applied by [`layout_with_features`].
+///
+/// Build it from [`Features::default`] (all on) or [`Features::NONE`] and set
+/// fields; new fields may be added later, so struct literals are not allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Features {
+    /// Standard ligatures (`liga`), e.g. "fi".
+    pub liga: bool,
+    /// Contextual ligatures (`clig`).
+    pub clig: bool,
+    /// Required ligatures (`rlig`).
+    pub rlig: bool,
+}
+
+impl Features {
+    /// Every feature on (the default).
+    pub const ALL: Features = Features { liga: true, clig: true, rlig: true };
+    /// Every feature off: one glyph per character.
+    pub const NONE: Features = Features { liga: false, clig: false, rlig: false };
+
+    pub(crate) fn gsub_mask(&self) -> u8 {
+        (if self.liga { gsub::FEAT_LIGA } else { 0 })
+            | (if self.clig { gsub::FEAT_CLIG } else { 0 })
+            | (if self.rlig { gsub::FEAT_RLIG } else { 0 })
+    }
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Features::ALL
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PositionedGlyph {
     /// Font actually used (may be a fallback).
@@ -311,6 +370,27 @@ impl TextLayout {
 /// space glyph) whose cluster is the line-break offset, or `text_len` for the
 /// last paragraph; it marks the end-of-line caret position. Combining marks
 /// share their base character's cluster. See the `layout` module docs.
+///
+/// Ligatures (`liga`, `clig`, `rlig`) are on; use [`layout_with_features`]
+/// to turn them off.
 pub fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions) -> TextLayout {
-    layout::layout(fonts, spans, options)
+    layout::layout(fonts, spans, options, &Features::default())
+}
+
+/// Like [`layout`], with a choice of OpenType features.
+///
+/// A ligature glyph (say "ffi") has the cluster of its first character. Each
+/// later character of the ligature gets an invisible zero-size glyph (the
+/// space glyph) with its own cluster, placed at an even share of the
+/// ligature's advance. So every character offset still has a caret position,
+/// and `caret()` / `hit_test()` work inside ligatures. Ligatures never cross a
+/// span, a line break opportunity, a space or a combining mark, and are not
+/// formed when letter spacing is non-zero.
+pub fn layout_with_features(
+    fonts: &FontCollection,
+    spans: &[Span],
+    options: &LayoutOptions,
+    features: &Features,
+) -> TextLayout {
+    layout::layout(fonts, spans, options, features)
 }

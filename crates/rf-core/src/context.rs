@@ -248,6 +248,27 @@ impl Context {
         Ok(())
     }
 
+    /// Convert `value` to the kind of `prop` on `node`'s type, without setting it.
+    /// Used by the CSS cascade.
+    pub fn convert(&self, node: NodeId, prop: Atom, value: &Value) -> Result<Value, Error> {
+        let ty = self.tree.get(node).ok_or(Error::InvalidHandle)?.ty;
+        let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
+        let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
+        let mut interner = self.shared.interner.write().unwrap();
+        coerce(value, &pinfo.kind, &mut interner)
+    }
+
+    /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).
+    pub fn atom_names(&self) -> Vec<Arc<str>> {
+        let it = self.shared.interner.read().unwrap();
+        (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()
+    }
+
+    /// Look up an atom without creating it.
+    pub fn lookup_atom(&self, s: &str) -> Option<Atom> {
+        self.shared.interner.read().unwrap().lookup(s)
+    }
+
     /// The property's value: explicitly set, else the type default.
     /// (Inheritance is resolved by style computation, not here.)
     pub fn get(&self, node: NodeId, prop: impl IntoAtom) -> Result<Value, Error> {

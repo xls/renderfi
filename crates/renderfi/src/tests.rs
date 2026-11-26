@@ -110,3 +110,182 @@ fn display_none_and_clip() {
     assert_eq!(s.pixel(75, 75), 0xFF00_FF00);
     assert_eq!(s.pixel(120, 120), 0xFF00_0000, "clipped by overflow: hidden");
 }
+
+// ---- input -----------------------------------------------------------------
+
+fn click(ui: &mut Ui, x: f32, y: f32) -> Vec<Action> {
+    let mut a = ui.input(Input::PointerDown { x, y, button: PointerButton::Primary });
+    a.extend(ui.input(Input::PointerUp { x, y, button: PointerButton::Primary }));
+    a
+}
+
+#[test]
+fn clicks_bubble_to_the_nearest_handler() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "padding: 10").unwrap();
+    let button = ui.add(Some(root), "box", "width: 100; height: 40; padding: 10; on-click: save").unwrap();
+    let label = ui.add_text(button, "Save", "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    // the label has no handler, so the click goes to the button
+    let acts = click(&mut ui, 20.0, 20.0);
+    let clicks: Vec<_> = acts.iter().filter(|a| a.event == "click").collect();
+    assert_eq!(clicks.len(), 1);
+    assert_eq!(&*clicks[0].name, "save");
+    assert_eq!(clicks[0].node, button);
+    assert_eq!(ui.focused(), Some(label));
+    // outside: nothing
+    assert!(click(&mut ui, 250.0, 150.0).iter().all(|a| a.event != "click"));
+    // pressed on the button, released outside: no click
+    ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary });
+    let up = ui.input(Input::PointerUp { x: 250.0, y: 150.0, button: PointerButton::Primary });
+    assert!(up.iter().all(|a| a.event != "click"));
+}
+
+#[test]
+fn hover_cursor_and_pointer_events() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let a = ui.add(Some(root), "box", "width: 50; height: 50; cursor: pointer").unwrap();
+    let overlay = ui.add(Some(root), "box", "position: absolute; left: 0; top: 0; width: 50; height: 50; pointer-events: none").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    // the overlay is on top but ignores the pointer
+    assert_eq!(ui.hovered(), Some(a));
+    assert_ne!(ui.hovered(), Some(overlay));
+    assert_eq!(ui.context().atom_name(ui.cursor()).as_deref(), Some("pointer"));
+    ui.input(Input::PointerMove { x: 80.0, y: 80.0 });
+    assert_eq!(ui.hovered(), Some(root));
+    assert_eq!(ui.cursor(), atoms::DEFAULT);
+}
+
+#[test]
+fn wheel_scrolls_and_clamps() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let list = ui.add(Some(root), "box", "flex-direction: column; width: 100; height: 100; overflow: scroll").unwrap();
+    let mut rows = Vec::new();
+    for i in 0..10 {
+        let r = ui.add(Some(list), "box", "height: 30; flex-shrink: 0").unwrap();
+        ui.set(r, "id", format!("row{i}")).unwrap();
+        rows.push(r);
+    }
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    assert_eq!(ui.hovered(), Some(rows[0]));
+    ui.input(Input::Wheel { dx: 0.0, dy: 45.0 });
+    assert_eq!(ui.scroll_offset(list), (0.0, 45.0));
+    // the content moved under the pointer: now row 1 (y 30..60 -> 10 + 45 = 55)
+    assert_eq!(ui.hovered(), Some(rows[1]));
+    ui.input(Input::Wheel { dx: 0.0, dy: 1000.0 });
+    assert_eq!(ui.scroll_offset(list), (0.0, 200.0), "300 content - 100 view");
+    ui.input(Input::Wheel { dx: 0.0, dy: -1000.0 });
+    assert_eq!(ui.scroll_offset(list), (0.0, 0.0));
+    // scrolled content is drawn shifted
+    ui.set_scroll_offset(list, 0.0, 30.0);
+    let dl = ui.display_list().clone();
+    assert!(dl.cmds.iter().any(|c| matches!(c, rf_render::Cmd::PushClip { .. })));
+}
+
+#[test]
+fn languages_and_placeholders() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let t = ui.add_text(root, "Open", "").unwrap();
+    ui.set(t, "text-key", "menu.open").unwrap();
+    let g = ui.add_text(root, "Hi", "").unwrap();
+    ui.set(g, "text-key", "greet").unwrap();
+    ui.set(g, "text-args", "name=Ada; count=3").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+    let en_w = ui.layout(t).unwrap().text.as_ref().unwrap().width;
+    assert!(ui.dump_tree().contains("shown=\"Open\""));
+    ui.set_language_text("de", "# German\nmenu.open = Öffnen und Speichern\ngreet = Hallo {name}, {count} neue");
+    ui.update(400.0, 100.0);
+    assert_eq!(ui.language(), Some("de"));
+    let d = ui.dump_tree();
+    assert!(d.contains("shown=\"Öffnen und Speichern\""), "{d}");
+    assert!(d.contains("shown=\"Hallo Ada, 3 neue\""), "{d}");
+    assert!(ui.layout(t).unwrap().text.as_ref().unwrap().width > en_w, "longer text relaid out");
+    ui.clear_language();
+    ui.update(400.0, 100.0);
+    assert!(ui.dump_tree().contains("shown=\"Open\""));
+}
+
+// ---- vector images ---------------------------------------------------------
+
+const SQUARE_ICON: &str = r##"<svg viewBox="0 0 24 24" width="24" height="24">
+  <rect x="2" y="2" width="20" height="20" fill="currentColor"/>
+  <path d="M6 12 L18 12" stroke="#00ff00" stroke-width="2"/>
+</svg>"##;
+
+#[test]
+fn svg_nodes_size_draw_and_tint() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "flex-direction: row; gap: 10; align-items: flex-start").unwrap();
+    // intrinsic size from the image
+    let a = ui.add(Some(root), "svg", "color: #ff0000").unwrap();
+    ui.set(a, "src", SQUARE_ICON).unwrap();
+    // width given: height follows the aspect ratio; registered by name
+    ui.add_svg("square", SQUARE_ICON).unwrap();
+    let b = ui.add(Some(root), "svg", "width: 48; color: #0000ff").unwrap();
+    ui.set(b, "src", "square").unwrap();
+    let bad = ui.add(Some(root), "svg", "").unwrap();
+    ui.set(bad, "src", "missing-name").unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(120, 60, 1.0);
+    let la = ui.layout(a).unwrap().rect;
+    let lb = ui.layout(b).unwrap().rect;
+    assert_eq!((la.width, la.height), (24.0, 24.0));
+    assert_eq!((lb.width, lb.height), (48.0, 48.0));
+    // currentColor = the node's color
+    assert_eq!(s.pixel(4, 4), 0xFFFF_0000);
+    assert_eq!(s.pixel(lb.x as u32 + 8, 8), 0xFF00_00FF);
+    // the green stroke on top
+    assert_eq!(s.pixel(12, 12), 0xFF00_FF00);
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|m| m.contains("missing-name")), "{w:?}");
+}
+
+// ---- transitions -----------------------------------------------------------
+
+#[test]
+fn transitions_animate_hover_and_layout() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        ".b { width: 100; height: 20; background-color: #000000; transition: background-color 100ms linear, width 200ms linear }
+         .b:hover { background-color: #ffffff; width: 200 }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "align-items: flex-start").unwrap();
+    let b = ui.add(Some(root), "box", "").unwrap();
+    ui.set(b, "class", "b").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 100.0);
+    assert!(!ui.is_animating());
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    ui.update(400.0, 100.0); // hover starts both transitions at t = 0
+    assert!(ui.is_animating());
+    ui.set_time(0.05);
+    ui.update(400.0, 100.0);
+    let l = ui.layout(b).unwrap();
+    assert_eq!(l.style.paint.background, 0xFF80_8080, "half way: gray");
+    assert_eq!(l.rect.width, 125.0, "a quarter of the way");
+    ui.set_time(0.3);
+    ui.update(400.0, 100.0);
+    assert_eq!(ui.layout(b).unwrap().style.paint.background, 0xFFFF_FFFF);
+    assert_eq!(ui.layout(b).unwrap().rect.width, 200.0);
+    ui.update(400.0, 100.0);
+    assert!(!ui.is_animating(), "done");
+    // leaving reverses from the current value
+    ui.input(Input::PointerMove { x: 390.0, y: 90.0 });
+    ui.update(400.0, 100.0);
+    ui.set_time(0.35);
+    ui.update(400.0, 100.0);
+    assert_eq!(ui.layout(b).unwrap().style.paint.background, 0xFF80_8080);
+    assert!(ui.take_warnings().is_empty());
+}

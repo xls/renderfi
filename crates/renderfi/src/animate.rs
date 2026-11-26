@@ -1,0 +1,426 @@
+//! CSS transitions.
+//!
+//! Styles are computed as usual. Then, for each node with a `transition`
+//! value, the new computed style is compared with the last one, field by
+//! field. A changed field starts a track from the value shown now to the new
+//! value. Tracks write their current value into the computed style.
+//! Working on typed computed values means inherited properties (like
+//! `color`) transition with no extra code.
+
+use rf_core::NodeId;
+use rf_core::style::ComputedStyle;
+use rf_layout::{Dimension, Edges};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// One entry of a `transition` value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transition {
+    /// Index into `FIELDS`, or None for `all`.
+    field: Option<usize>,
+    duration: f64,
+    delay: f64,
+    easing: Easing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Easing {
+    Linear,
+    CubicBezier(f32, f32, f32, f32),
+    /// `steps(n, jump-end)`
+    Steps(u32),
+}
+
+impl Easing {
+    fn parse(s: &str) -> Option<Easing> {
+        Some(match s {
+            "linear" => Easing::Linear,
+            "ease" => Easing::CubicBezier(0.25, 0.1, 0.25, 1.0),
+            "ease-in" => Easing::CubicBezier(0.42, 0.0, 1.0, 1.0),
+            "ease-out" => Easing::CubicBezier(0.0, 0.0, 0.58, 1.0),
+            "ease-in-out" => Easing::CubicBezier(0.42, 0.0, 0.58, 1.0),
+            _ => {
+                let args = |p: &str| -> Option<Vec<f32>> {
+                    let inner = s.strip_prefix(p)?.strip_suffix(')')?;
+                    inner.split(',').map(|v| v.trim().parse().ok()).collect()
+                };
+                if let Some(v) = args("cubic-bezier(") {
+                    if v.len() == 4 && (0.0..=1.0).contains(&v[0]) && (0.0..=1.0).contains(&v[2]) {
+                        return Some(Easing::CubicBezier(v[0], v[1], v[2], v[3]));
+                    }
+                    return None;
+                }
+                let inner = s.strip_prefix("steps(")?.strip_suffix(')')?;
+                let n: u32 = inner.split(',').next()?.trim().parse().ok()?;
+                Easing::Steps(n.max(1))
+            }
+        })
+    }
+
+    /// Progress 0..1 -> eased value.
+    fn apply(self, t: f32) -> f32 {
+        match self {
+            Easing::Linear => t,
+            Easing::Steps(n) => (t * n as f32).floor() / n as f32,
+            Easing::CubicBezier(x1, y1, x2, y2) => {
+                // solve x(u) = t for u (Newton, then bisection), return y(u)
+                let bez = |a: f32, b: f32, u: f32| 3.0 * a * u * (1.0 - u) * (1.0 - u) + 3.0 * b * u * u * (1.0 - u) + u * u * u;
+                let dbez = |a: f32, b: f32, u: f32| 3.0 * a * (1.0 - u) * (1.0 - u) + 6.0 * (b - a) * u * (1.0 - u) + 3.0 * (1.0 - b) * u * u;
+                let mut u = t;
+                for _ in 0..6 {
+                    let d = dbez(x1, x2, u);
+                    if d.abs() < 1e-6 {
+                        break;
+                    }
+                    u = (u - (bez(x1, x2, u) - t) / d).clamp(0.0, 1.0);
+                }
+                if (bez(x1, x2, u) - t).abs() > 1e-4 {
+                    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                    for _ in 0..24 {
+                        u = (lo + hi) / 2.0;
+                        if bez(x1, x2, u) < t { lo = u } else { hi = u }
+                    }
+                }
+                bez(y1, y2, u)
+            }
+        }
+    }
+}
+
+fn parse_time(s: &str) -> Option<f64> {
+    if let Some(v) = s.strip_suffix("ms") {
+        v.parse::<f64>().ok().map(|v| v / 1000.0)
+    } else {
+        s.strip_suffix('s')?.parse().ok()
+    }
+}
+
+/// Parse a `transition` value. Unknown properties are reported in `errors`.
+pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
+    let mut out = Vec::new();
+    for part in split_top(value) {
+        let mut field = None;
+        let mut all = false;
+        let mut times = Vec::new();
+        let mut easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0); // CSS default: ease
+        for tok in split_ws_top(part) {
+            if let Some(t) = parse_time(tok) {
+                times.push(t);
+            } else if let Some(e) = Easing::parse(tok) {
+                easing = e;
+            } else if tok == "all" {
+                all = true;
+            } else if let Some(i) = FIELDS.iter().position(|f| f.name == tok) {
+                field = Some(i);
+            } else {
+                errors.push(format!("transition: '{tok}' is not an animatable property or a time/easing"));
+            }
+        }
+        let duration = times.first().copied().unwrap_or(0.0).max(0.0);
+        if duration > 0.0 && (all || field.is_some()) {
+            out.push(Transition { field: if all { None } else { field }, duration, delay: times.get(1).copied().unwrap_or(0.0), easing });
+        }
+    }
+    out
+}
+
+/// Split on commas that are not inside parentheses.
+fn split_top(s: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0, 0, Vec::new());
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out.retain(|p| !p.is_empty());
+    out
+}
+
+/// Split on whitespace that is not inside parentheses.
+fn split_ws_top(s: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0, None, Vec::new());
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
+// ---- animatable fields ------------------------------------------------------
+
+/// A field value that can be interpolated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Val {
+    F(f32),
+    /// Straight alpha 0xAARRGGBB.
+    C(u32),
+    D(Dimension),
+    E([f32; 4]),
+}
+
+fn lerp(a: Val, b: Val, t: f32) -> Val {
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    match (a, b) {
+        (Val::F(x), Val::F(y)) => Val::F(l(x, y)),
+        (Val::C(x), Val::C(y)) => Val::C(lerp_color(x, y, t)),
+        (Val::D(Dimension::Px(x)), Val::D(Dimension::Px(y))) => Val::D(Dimension::Px(l(x, y))),
+        (Val::D(Dimension::Percent(x)), Val::D(Dimension::Percent(y))) => Val::D(Dimension::Percent(l(x, y))),
+        (Val::E(x), Val::E(y)) => Val::E([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])]),
+        // different units or auto: switch at the end (CSS: discrete)
+        _ => if t < 1.0 { a } else { b },
+    }
+}
+
+/// Interpolate in premultiplied sRGB (no dark fringes when fading from transparent).
+fn lerp_color(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |c: u32, s: u32| ((c >> s) & 0xFF) as f32 / 255.0;
+    let (aa, ba) = (ch(a, 24), ch(b, 24));
+    let alpha = aa + (ba - aa) * t;
+    if alpha <= 0.0 {
+        return 0;
+    }
+    let mut out = ((alpha * 255.0).round() as u32) << 24;
+    for s in [16, 8, 0] {
+        let pa = ch(a, s) * aa;
+        let pb = ch(b, s) * ba;
+        let v = (pa + (pb - pa) * t) / alpha;
+        out |= ((v.clamp(0.0, 1.0) * 255.0).round() as u32) << s;
+    }
+    out
+}
+
+struct Field {
+    name: &'static str,
+    get: fn(&ComputedStyle) -> Val,
+    set: fn(&mut ComputedStyle, Val),
+}
+
+fn edges_px(e: &Edges<Dimension>) -> [f32; 4] {
+    let p = |d: Dimension| if let Dimension::Px(v) = d { v } else { 0.0 };
+    [p(e.top), p(e.right), p(e.bottom), p(e.left)]
+}
+
+fn set_edges_px(e: &mut Edges<Dimension>, v: [f32; 4]) {
+    *e = Edges { top: Dimension::Px(v[0]), right: Dimension::Px(v[1]), bottom: Dimension::Px(v[2]), left: Dimension::Px(v[3]) };
+}
+
+macro_rules! field {
+    ($name:literal, F, $($path:tt)+) => {
+        Field { name: $name, get: |s| Val::F(s.$($path)+), set: |s, v| if let Val::F(x) = v { s.$($path)+ = x } }
+    };
+    ($name:literal, C, $($path:tt)+) => {
+        Field { name: $name, get: |s| Val::C(s.$($path)+), set: |s, v| if let Val::C(x) = v { s.$($path)+ = x } }
+    };
+    ($name:literal, D, $($path:tt)+) => {
+        Field { name: $name, get: |s| Val::D(s.$($path)+), set: |s, v| if let Val::D(x) = v { s.$($path)+ = x } }
+    };
+}
+
+/// Every animatable property and where it lives in the computed style.
+static FIELDS: &[Field] = &[
+    field!("background-color", C, paint.background),
+    field!("background-gradient-to", C, paint.gradient_to),
+    field!("border-color", C, paint.border_color),
+    field!("color", C, text.color),
+    field!("opacity", F, paint.opacity),
+    field!("border-radius", F, paint.border_radius),
+    field!("font-size", F, text.font_size),
+    field!("flex-grow", F, layout.flex_grow),
+    field!("flex-shrink", F, layout.flex_shrink),
+    field!("width", D, layout.size.width),
+    field!("height", D, layout.size.height),
+    field!("min-width", D, layout.min_size.width),
+    field!("min-height", D, layout.min_size.height),
+    field!("max-width", D, layout.max_size.width),
+    field!("max-height", D, layout.max_size.height),
+    field!("flex-basis", D, layout.flex_basis),
+    field!("left", D, layout.inset.left),
+    field!("top", D, layout.inset.top),
+    field!("right", D, layout.inset.right),
+    field!("bottom", D, layout.inset.bottom),
+    field!("gap", F, layout.gap.width),
+    Field {
+        name: "border-width",
+        get: |s| Val::F(s.paint.border_width),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.border_width = x;
+                s.layout.border = Edges::all(x);
+            }
+        },
+    },
+    Field { name: "padding", get: |s| Val::E(edges_px(&s.layout.padding)), set: |s, v| if let Val::E(e) = v { set_edges_px(&mut s.layout.padding, e) } },
+    Field { name: "margin", get: |s| Val::E(edges_px(&s.layout.margin)), set: |s, v| if let Val::E(e) = v { set_edges_px(&mut s.layout.margin, e) } },
+];
+
+/// Is this field part of layout (so animating it needs a relayout)?
+fn is_layout(field: usize) -> bool {
+    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius")
+}
+
+// ---- running transitions ------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Track {
+    field: usize,
+    from: Val,
+    to: Val,
+    start: f64,
+    delay: f64,
+    duration: f64,
+    easing: Easing,
+}
+
+impl Track {
+    fn value(&self, now: f64) -> (Val, bool) {
+        let t = ((now - self.start - self.delay) / self.duration).clamp(0.0, 1.0) as f32;
+        let done = t >= 1.0;
+        (lerp(self.from, self.to, self.easing.apply(t)), done)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Animator {
+    /// Last target (un-animated) style of each node with transitions.
+    targets: HashMap<NodeId, ComputedStyle>,
+    tracks: HashMap<NodeId, Vec<Track>>,
+    parsed: HashMap<Arc<str>, Arc<Vec<Transition>>>,
+}
+
+/// What `apply` found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Running {
+    pub any: bool,
+    pub layout: bool,
+}
+
+impl Animator {
+    pub fn specs(&mut self, value: &Arc<str>, errors: &mut Vec<String>) -> Arc<Vec<Transition>> {
+        if let Some(p) = self.parsed.get(value) {
+            return p.clone();
+        }
+        let p = Arc::new(parse(value, errors));
+        self.parsed.insert(value.clone(), p.clone());
+        p
+    }
+
+    /// `cs` is the new target style. Start tracks for changed fields, then
+    /// write the current animated values into `cs`.
+    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64) -> Running {
+        let spec_for = |f: usize| specs.iter().rev().find(|s| s.field == Some(f) || s.field.is_none());
+        if let Some(prev) = self.targets.get(&node) {
+            for (f, field) in FIELDS.iter().enumerate() {
+                let (old, new) = ((field.get)(prev), (field.get)(cs));
+                if old == new {
+                    continue;
+                }
+                let Some(spec) = spec_for(f) else { continue };
+                let tracks = self.tracks.entry(node).or_default();
+                // start from what is on screen now (mid-transition reversal)
+                let from = match tracks.iter().position(|t| t.field == f) {
+                    Some(i) => tracks.swap_remove(i).value(now).0,
+                    None => old,
+                };
+                tracks.push(Track { field: f, from, to: new, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
+            }
+        }
+        self.targets.insert(node, cs.clone());
+
+        let mut running = Running::default();
+        if let Some(tracks) = self.tracks.get_mut(&node) {
+            tracks.retain(|t| {
+                let (v, done) = t.value(now);
+                (FIELDS[t.field].set)(cs, v);
+                if !done {
+                    running.any = true;
+                    running.layout |= is_layout(t.field);
+                }
+                !done
+            });
+            if tracks.is_empty() {
+                self.tracks.remove(&node);
+            }
+        }
+        running
+    }
+
+    /// Forget a node with no transitions any more.
+    pub fn clear(&mut self, node: NodeId) {
+        self.targets.remove(&node);
+        self.tracks.remove(&node);
+    }
+
+    /// Drop state of nodes that no longer exist.
+    pub fn prune(&mut self, alive: impl Fn(NodeId) -> bool) {
+        self.targets.retain(|n, _| alive(*n));
+        self.tracks.retain(|n, _| alive(*n));
+    }
+
+    pub fn len(&self) -> usize {
+        self.targets.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_values() {
+        let mut e = Vec::new();
+        let t = parse("background-color 150ms ease-out, width 0.5s linear 100ms, all 1s", &mut e);
+        assert!(e.is_empty(), "{e:?}");
+        assert_eq!(t.len(), 3);
+        assert_eq!(t[0].duration, 0.15);
+        assert_eq!(t[1].delay, 0.1);
+        assert_eq!(t[1].easing, Easing::Linear);
+        assert_eq!(t[2].field, None);
+        parse("colour 1s", &mut e);
+        assert_eq!(e.len(), 1);
+        let t = parse("opacity 1s cubic-bezier(0.1, 0.7, 1, 0.1)", &mut Vec::new());
+        assert_eq!(t[0].easing, Easing::CubicBezier(0.1, 0.7, 1.0, 0.1));
+    }
+
+    #[test]
+    fn easing_curves() {
+        for e in [Easing::Linear, Easing::parse("ease").unwrap(), Easing::parse("ease-in-out").unwrap()] {
+            assert!((e.apply(0.0)).abs() < 1e-3);
+            assert!((e.apply(1.0) - 1.0).abs() < 1e-3);
+        }
+        // ease-in starts slow, ease-out starts fast
+        assert!(Easing::parse("ease-in").unwrap().apply(0.25) < 0.25);
+        assert!(Easing::parse("ease-out").unwrap().apply(0.25) > 0.25);
+        assert_eq!(Easing::Steps(4).apply(0.3), 0.25);
+    }
+
+    #[test]
+    fn colors_blend_premultiplied() {
+        // fading from transparent keeps the target's hue (no dark fringe)
+        let c = lerp_color(0x0000_0000, 0xFFFF_0000, 0.5);
+        assert_eq!(c >> 24, 128);
+        assert_eq!(c & 0x00FF_FFFF, 0x00FF_0000);
+        assert_eq!(lerp_color(0xFF00_0000, 0xFFFF_FFFF, 0.5), 0xFF80_8080);
+    }
+}

@@ -1,0 +1,321 @@
+//! rf-markup: the renderfi markup language (an HTML subset) and CSS.
+//!
+//! Zero dependencies and independent of rf-core: this crate parses text into
+//! plain data and matches selectors through the [`Element`] trait. renderfi
+//! maps elements to reflected node types and declarations to properties.
+//!
+//! Markup:
+//! ```html
+//! <box id="root" class="panel dark" style="padding: 8">
+//!   <style> .panel > text { color: var(--fg, #ddd) } </style>
+//!   <text>Hello &amp; welcome</text>
+//!   Loose text becomes an anonymous text node.
+//!   <viewport-3d camera="persp" on-click="select" items={scene.nodes} />
+//! </box>
+//! ```
+//! Tag names are node type names (any `[a-z][a-z0-9-]*`); attribute names are
+//! property names. There is no scripting, ever.
+
+use std::collections::HashMap;
+use std::fmt;
+
+mod cascade;
+mod css;
+mod cursor;
+mod markup;
+mod selector;
+
+/// 1-based line and column of a source position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pos {
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub pos: Pos,
+    /// Human and AI readable, with a suggestion when possible
+    /// (e.g. "unclosed <box> opened at 3:5; add </box>").
+    pub message: String,
+}
+
+impl fmt::Display for Pos {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.line, self.col)
+    }
+}
+
+/// Prints `line:col: message`.
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.pos, self.message)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AttrValue {
+    /// `name="value"` / `name='value'` (entities decoded).
+    String(String),
+    /// Bare `name` (boolean attribute).
+    Flag,
+    /// `name={expression}`: a data binding, stored verbatim (without braces).
+    Binding(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attr {
+    pub name: String,
+    pub value: AttrValue,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeKind {
+    Element { tag: String, attrs: Vec<Attr> },
+    /// Whitespace-collapsed text (runs of whitespace -> one space; text that
+    /// is only whitespace between elements is dropped).
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkupNode {
+    pub kind: NodeKind,
+    /// Indices into `Document::nodes`.
+    pub children: Vec<usize>,
+    pub parent: Option<usize>,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    /// Arena; parents come before their children.
+    pub nodes: Vec<MarkupNode>,
+    /// Top-level nodes.
+    pub roots: Vec<usize>,
+    /// Contents of every `<style>` element, in document order (not in `nodes`).
+    pub stylesheets: Vec<Stylesheet>,
+}
+
+impl MarkupNode {
+    /// The tag name, for elements.
+    pub fn tag(&self) -> Option<&str> {
+        match &self.kind {
+            NodeKind::Element { tag, .. } => Some(tag),
+            NodeKind::Text(_) => None,
+        }
+    }
+
+    /// An attribute's value, for elements.
+    pub fn attr(&self, name: &str) -> Option<&AttrValue> {
+        match &self.kind {
+            NodeKind::Element { attrs, .. } => attrs.iter().find(|a| a.name == name).map(|a| &a.value),
+            NodeKind::Text(_) => None,
+        }
+    }
+
+    /// The text, for text nodes.
+    pub fn text(&self) -> Option<&str> {
+        match &self.kind {
+            NodeKind::Text(t) => Some(t),
+            NodeKind::Element { .. } => None,
+        }
+    }
+}
+
+impl Document {
+    /// The element children of node `idx` (text nodes skipped).
+    pub fn element_children(&self, idx: usize) -> impl Iterator<Item = usize> + '_ {
+        self.nodes[idx].children.iter().copied().filter(|&c| self.nodes[c].tag().is_some())
+    }
+}
+
+/// Parse markup. Recovers from errors to report as many as possible (at most
+/// 50); returns `Err` when there is at least one error. `<style>` contents are
+/// parsed as CSS. See the `markup` module docs for the whitespace rule:
+/// whitespace runs become one space, whitespace-only text is dropped, and
+/// text at the start/end of a parent is trimmed.
+pub fn parse_document(src: &str) -> Result<Document, Vec<Diagnostic>> {
+    markup::parse(src)
+}
+
+// ---- CSS ---------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Declaration {
+    /// Lowercase property name; custom properties keep their `--` prefix.
+    pub name: String,
+    /// Raw value text, trimmed, `!important` removed. May contain `var(...)`.
+    pub value: String,
+    pub important: bool,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combinator {
+    /// `a b`
+    Descendant,
+    /// `a > b`
+    Child,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PseudoClass {
+    Hover,
+    Active,
+    Focus,
+    Disabled,
+    Checked,
+    FirstChild,
+    LastChild,
+    /// `:root`: an element with no parent.
+    Root,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttrMatch {
+    /// `[name]`
+    Exists(String),
+    /// `[name=value]`
+    Equals(String, String),
+}
+
+/// One compound selector, e.g. `box.panel#main:hover[open]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Compound {
+    /// `None` = `*` or omitted.
+    pub tag: Option<String>,
+    pub id: Option<String>,
+    pub classes: Vec<String>,
+    pub pseudo: Vec<PseudoClass>,
+    pub attrs: Vec<AttrMatch>,
+}
+
+/// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
+/// joins `parts[i]` and `parts[i + 1]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selector {
+    pub parts: Vec<Compound>,
+    pub combinators: Vec<Combinator>,
+    /// (ids, classes + attributes + pseudo-classes, tags), CSS specificity.
+    pub specificity: (u16, u16, u16),
+}
+
+/// `@media (min-width: 600px) and (max-width: 1200px)`; `None` bounds are open.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MediaQuery {
+    pub min_width: Option<f32>,
+    pub max_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub max_height: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    pub selectors: Vec<Selector>,
+    pub declarations: Vec<Declaration>,
+    /// Set for rules inside an `@media` block.
+    pub media: Option<MediaQuery>,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stylesheet {
+    pub rules: Vec<Rule>,
+}
+
+/// Parse a stylesheet. Recovers per rule (bad rules are skipped and reported).
+pub fn parse_stylesheet(src: &str) -> Result<Stylesheet, Vec<Diagnostic>> {
+    let (sheet, diags) = parse_stylesheet_partial(src);
+    if diags.is_empty() { Ok(sheet) } else { Err(diags) }
+}
+
+/// Like [`parse_stylesheet`], but returns the rules that parsed fine together
+/// with the diagnostics (useful for live reload: keep styling while the user
+/// fixes an error).
+pub fn parse_stylesheet_partial(src: &str) -> (Stylesheet, Vec<Diagnostic>) {
+    css::parse_stylesheet_at(src, Pos { line: 1, col: 1 })
+}
+
+/// Parse inline declarations: `"width: 10; color: red"` (the `style` attribute).
+pub fn parse_declarations(src: &str) -> Result<Vec<Declaration>, Vec<Diagnostic>> {
+    let (decls, diags) = css::parse_declarations_at(src, Pos { line: 1, col: 1 });
+    if diags.is_empty() { Ok(decls) } else { Err(diags) }
+}
+
+/// Parse a single selector list: `"box.a > text, #b"`.
+pub fn parse_selectors(src: &str) -> Result<Vec<Selector>, Diagnostic> {
+    selector::parse_selector_list(src, Pos { line: 1, col: 1 })
+}
+
+// ---- matching & cascade -------------------------------------------------------
+
+/// Interaction state bits used by pseudo-classes.
+pub mod state {
+    pub const HOVER: u32 = 1;
+    pub const ACTIVE: u32 = 2;
+    pub const FOCUS: u32 = 4;
+    pub const DISABLED: u32 = 8;
+    pub const CHECKED: u32 = 16;
+}
+
+/// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
+///
+/// Speed tip: if `attr("class")` returns the class list (space separated),
+/// [`StyleIndex::cascade`] looks rules up by those classes directly. It must
+/// then list exactly the classes `has_class` accepts. If it returns `None`,
+/// the cascade asks `has_class` for every class used in the stylesheets.
+pub trait Element: Copy {
+    fn tag(&self) -> &str;
+    fn id(&self) -> Option<&str>;
+    fn has_class(&self, class: &str) -> bool;
+    fn attr(&self, name: &str) -> Option<&str>;
+    fn parent(&self) -> Option<Self>;
+    /// (index among element siblings, number of element siblings).
+    fn sibling_position(&self) -> (usize, usize);
+    /// `state::*` bits.
+    fn state(&self) -> u32;
+}
+
+/// Match right to left; descendant combinators try every ancestor.
+pub fn matches<E: Element>(selector: &Selector, element: E) -> bool {
+    selector::matches(selector, element)
+}
+
+/// Custom properties (`--name`) in effect for an element (inherited from its parent).
+pub type Vars = HashMap<String, String>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cascaded {
+    /// Winning declarations (name -> value, `var()` substituted), excluding
+    /// custom properties, in a deterministic order (sorted by name).
+    pub declarations: Vec<(String, String)>,
+    /// Custom properties for this element: the parent's, overridden by its own.
+    pub vars: Vars,
+}
+
+/// Rules indexed for fast matching (by the rightmost compound's id, class or tag).
+#[derive(Clone, Debug, Default)]
+pub struct StyleIndex {
+    inner: cascade::Index,
+}
+
+impl StyleIndex {
+    /// Index `sheets` (order matters: later sheets win ties).
+    pub fn new(sheets: &[Stylesheet]) -> StyleIndex {
+        StyleIndex { inner: cascade::Index::new(sheets) }
+    }
+    /// The CSS cascade for one element: matching rules (media evaluated against
+    /// `viewport`), ordered by importance, specificity and source order, then the
+    /// inline declarations (which beat normal rules), then `var(--x, fallback)`
+    /// substitution using `parent_vars` plus this element's custom properties.
+    ///
+    /// Order, lowest to highest: normal rule declarations (by specificity,
+    /// then source order), inline declarations, `!important` rule
+    /// declarations, `!important` inline declarations. A declaration whose
+    /// `var()` cannot be resolved is dropped (CSS: invalid at computed-value
+    /// time), so the property is unset rather than taken from a lower rule.
+    pub fn cascade<E: Element>(&self, element: E, viewport: (f32, f32), inline: &[Declaration], parent_vars: &Vars) -> Cascaded {
+        self.inner.cascade(element, viewport, inline, parent_vars)
+    }
+}

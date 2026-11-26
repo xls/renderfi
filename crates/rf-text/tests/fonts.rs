@@ -226,7 +226,7 @@ fn exercise(f: &Font) {
     fc.add(f.clone());
     let _ = layout(
         &fc,
-        &[Span { text: "AV Ty é\nok", style: TextStyle::default() }],
+        &[Span { text: "AV Ty é\nok office fly ffl", style: TextStyle::default() }],
         &LayoutOptions { max_width: Some(30.0), align: TextAlign::Center },
     );
 }

@@ -18,6 +18,10 @@ pub const FM_FILL_EVENODD: c_int = 1;
 pub const FM_AA_NONE: c_int = 0;
 pub const FM_AA_ANALYTIC: c_int = 1;
 
+pub const FM_EXTEND_PAD: c_int = 0;
+pub const FM_EXTEND_REPEAT: c_int = 1;
+pub const FM_EXTEND_REFLECT: c_int = 2;
+
 pub const FM_OP_SRC_OVER: c_int = 0;
 pub const FM_OP_COPY: c_int = 9;
 
@@ -103,6 +107,15 @@ unsafe extern "C" {
     pub fn fm2d_set_fill_paint(ctx: *mut fm2d_ctx, paint: *mut fm2d_paint);
     pub fn fm2d_set_line_width(ctx: *mut fm2d_ctx, w: f32);
 
+    pub fn fm2d_set_line_cap(ctx: *mut fm2d_ctx, cap: c_int);
+    pub fn fm2d_set_line_join(ctx: *mut fm2d_ctx, join: c_int);
+    pub fn fm2d_set_miter_limit(ctx: *mut fm2d_ctx, limit: f32);
+    pub fn fm2d_set_line_dash(ctx: *mut fm2d_ctx, segments: *const f32, count: c_int);
+    pub fn fm2d_set_line_dash_offset(ctx: *mut fm2d_ctx, offset: f32);
+    pub fn fm2d_set_stroke_paint(ctx: *mut fm2d_ctx, paint: *mut fm2d_paint);
+    pub fn fm2d_paint_radial(x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32) -> *mut fm2d_paint;
+    pub fn fm2d_paint_set_extend(p: *mut fm2d_paint, e: c_int);
+    pub fn fm2d_paint_set_transform(p: *mut fm2d_paint, m: *const fm_affine);
     pub fn fm2d_paint_linear(x0: f32, y0: f32, x1: f32, y1: f32) -> *mut fm2d_paint;
     pub fn fm2d_paint_add_stop(p: *mut fm2d_paint, offset: f32, c: fm_color);
     pub fn fm2d_paint_release(p: *mut fm2d_paint);

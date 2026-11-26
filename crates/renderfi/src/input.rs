@@ -1,0 +1,279 @@
+//! Input: hit testing, hover/active/focus state, scrolling, and actions.
+//!
+//! The UI never calls app code directly. A click on a node with
+//! `on-click="save"` returns `Action { name: "save", .. }` from [`Ui::input`];
+//! the app decides what to do. This keeps input free of callbacks, the same
+//! from every language, and easy to test.
+
+use crate::{NodeId, Ui, atoms};
+use rf_core::{Atom, Value};
+use rf_markup::state;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,
+    Secondary,
+    Middle,
+    Other(u16),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub logo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Escape,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Other(u32),
+}
+
+/// Input events in logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    PointerMove { x: f32, y: f32 },
+    PointerDown { x: f32, y: f32, button: PointerButton },
+    PointerUp { x: f32, y: f32, button: PointerButton },
+    PointerLeave,
+    /// Positive `dy` scrolls content up (wheel towards the user).
+    Wheel { dx: f32, dy: f32 },
+    Key { key: Key, pressed: bool, mods: Modifiers },
+    Text(String),
+}
+
+/// Something the user did that the app may act on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    /// The value of the handler property, e.g. "save" from `on-click="save"`.
+    pub name: Arc<str>,
+    /// "click", "press" or "release".
+    pub event: &'static str,
+    /// The node that has the handler.
+    pub node: NodeId,
+    /// The deepest node under the pointer.
+    pub target: NodeId,
+}
+
+#[derive(Default)]
+pub(crate) struct InputState {
+    pub pointer: Option<(f32, f32)>,
+    pub hovered: Option<NodeId>,
+    pub pressed: Option<NodeId>,
+    pub focused: Option<NodeId>,
+    /// `rf_markup::state` bits per node (for :hover, :active, :focus).
+    pub states: HashMap<NodeId, u32>,
+    /// Scroll offset per scroll container.
+    pub scroll: HashMap<NodeId, (f32, f32)>,
+}
+
+impl Ui {
+    /// Feed one input event. Returns the actions it triggered.
+    /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
+    pub fn input(&mut self, event: Input) -> Vec<Action> {
+        let mut actions = Vec::new();
+        match event {
+            Input::PointerMove { x, y } => {
+                self.input.pointer = Some((x, y));
+                let hit = self.hit_test(x, y);
+                self.set_hovered(hit);
+            }
+            Input::PointerLeave => {
+                self.input.pointer = None;
+                self.set_hovered(None);
+            }
+            Input::PointerDown { x, y, button } => {
+                self.input.pointer = Some((x, y));
+                let hit = self.hit_test(x, y);
+                self.set_hovered(hit);
+                if button == PointerButton::Primary {
+                    self.set_state_chain(self.input.pressed, hit, state::ACTIVE);
+                    self.input.pressed = hit;
+                    let old = self.input.focused;
+                    self.set_state_chain_single(old, hit, state::FOCUS);
+                    self.input.focused = hit;
+                }
+                if let Some(t) = hit {
+                    self.bubble(t, atoms::ON_PRESS, "press", &mut actions);
+                }
+            }
+            Input::PointerUp { x, y, button } => {
+                let hit = self.hit_test(x, y);
+                if let Some(t) = hit {
+                    self.bubble(t, atoms::ON_RELEASE, "release", &mut actions);
+                }
+                if button == PointerButton::Primary {
+                    let pressed = self.input.pressed.take();
+                    self.set_state_chain(pressed, None, state::ACTIVE);
+                    // a click: released over the pressed node or one of its children
+                    if let (Some(p), Some(t)) = (pressed, hit)
+                        && self.ctx.tree().is_ancestor(p, t) {
+                            self.bubble(p, atoms::ON_CLICK, "click", &mut actions);
+                        }
+                }
+            }
+            Input::Wheel { dx, dy } => {
+                if let Some((x, y)) = self.input.pointer
+                    && let Some(t) = self.hit_test_any(x, y) {
+                        self.scroll_from(t, dx, dy);
+                    }
+            }
+            Input::Key { .. } | Input::Text(_) => {
+                // text editing arrives with the text field (milestone 3)
+            }
+        }
+        actions
+    }
+
+    /// The deepest node under (x, y) that takes pointer input.
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.frame.hit_test(&self.ctx, &self.input.scroll, x, y)
+    }
+
+    /// Like `hit_test`, but walks up from nodes that ignore the pointer, so
+    /// scrolling still works over `pointer-events: none` content.
+    fn hit_test_any(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test(x, y).or_else(|| self.ctx.root())
+    }
+
+    pub fn hovered(&self) -> Option<NodeId> {
+        self.input.hovered
+    }
+
+    pub fn focused(&self) -> Option<NodeId> {
+        self.input.focused
+    }
+
+    /// The mouse cursor for the hovered node (`cursor` property, inherited).
+    pub fn cursor(&self) -> Atom {
+        self.input.hovered.and_then(|n| self.frame.layout(n)).map_or(atoms::DEFAULT, |l| l.cursor)
+    }
+
+    /// Scroll offset of a scroll container.
+    pub fn scroll_offset(&self, node: NodeId) -> (f32, f32) {
+        self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0))
+    }
+
+    /// Set a scroll offset (clamped to the content).
+    pub fn set_scroll_offset(&mut self, node: NodeId, x: f32, y: f32) {
+        let (mx, my) = self.frame.max_scroll(node);
+        let v = (x.clamp(0.0, mx), y.clamp(0.0, my));
+        if self.input.scroll.insert(node, v) != Some(v) {
+            self.frame.invalidate_paint();
+        }
+    }
+
+    /// Scroll the nearest scroll container at or above `node` that can still move.
+    fn scroll_from(&mut self, node: NodeId, dx: f32, dy: f32) {
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if let Some(l) = self.frame.layout(n)
+                && l.style.layout.overflow == rf_layout::Overflow::Scroll {
+                    let (mx, my) = self.frame.max_scroll(n);
+                    let (sx, sy) = self.scroll_offset(n);
+                    let can = (dy > 0.0 && sy < my) || (dy < 0.0 && sy > 0.0) || (dx > 0.0 && sx < mx) || (dx < 0.0 && sx > 0.0);
+                    if can {
+                        self.set_scroll_offset(n, sx + dx, sy + dy);
+                        // the pointer may now be over another node
+                        if let Some((x, y)) = self.input.pointer {
+                            let hit = self.hit_test(x, y);
+                            self.set_hovered(hit);
+                        }
+                        return;
+                    }
+                }
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+    }
+
+    fn set_hovered(&mut self, hit: Option<NodeId>) {
+        if hit != self.input.hovered {
+            self.set_state_chain(self.input.hovered, hit, state::HOVER);
+            self.input.hovered = hit;
+        }
+    }
+
+    /// Move a state bit from `old` and its ancestors to `new` and its ancestors
+    /// (like :hover and :active in CSS).
+    fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
+        let changed = self.update_bits(self.chain(old), self.chain(new), bit);
+        self.restyle_if(changed);
+    }
+
+    /// Move a state bit from one node to another (no ancestors, like :focus).
+    fn set_state_chain_single(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
+        let changed = self.update_bits(old.into_iter().collect(), new.into_iter().collect(), bit);
+        self.restyle_if(changed);
+    }
+
+    fn chain(&self, node: Option<NodeId>) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut cur = node;
+        while let Some(n) = cur {
+            out.push(n);
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        out
+    }
+
+    fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> bool {
+        let mut changed = false;
+        for n in &old {
+            if !new.contains(n)
+                && let Some(s) = self.input.states.get_mut(n) {
+                    *s &= !bit;
+                    if *s == 0 {
+                        self.input.states.remove(n);
+                    }
+                    changed = true;
+                }
+        }
+        for n in new {
+            let s = self.input.states.entry(n).or_insert(0);
+            if *s & bit == 0 {
+                *s |= bit;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn restyle_if(&mut self, changed: bool) {
+        // Only stylesheets can react to state (:hover etc.).
+        // TODO(perf): restyle only the nodes whose matching rules use the changed state.
+        if changed && self.style_index.is_some() {
+            self.frame.invalidate();
+        }
+    }
+
+    /// Walk up from `node` to the first node with a non-empty handler `prop`.
+    fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, out: &mut Vec<Action>) {
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            let nd = self.ctx.node(n);
+            if let Some(Value::String(name)) = nd.and_then(|x| x.get_set(prop))
+                && !name.is_empty() {
+                    out.push(Action { name: name.clone(), event, node: n, target: node });
+                    return;
+                }
+            cur = nd.and_then(|x| x.parent);
+        }
+    }
+}

@@ -1,0 +1,360 @@
+//! Rule index, cascade and `var()` substitution.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+use crate::selector::matches;
+use crate::{Cascaded, Declaration, Element, MediaQuery, Selector, Stylesheet, Vars};
+
+/// A small, fast hasher for short string keys (FxHash). Not DoS resistant,
+/// which is fine for selector names.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for c in chunks {
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
+        }
+        for &b in rest {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(K);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+
+#[derive(Clone, Debug)]
+pub(crate) struct IndexedRule {
+    declarations: Vec<Declaration>,
+    media: Option<MediaQuery>,
+    has_important: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    selector: Selector,
+    rule: u32,
+    /// Sort key: specificity (8 bits per part, clamped like browsers do)
+    /// above the rule's source order.
+    key: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Index {
+    rules: Vec<IndexedRule>,
+    entries: Vec<Entry>,
+    by_id: FxMap<String, Vec<u32>>,
+    by_class: FxMap<String, Vec<u32>>,
+    by_tag: FxMap<String, Vec<u32>>,
+    universal: Vec<u32>,
+}
+
+fn pack(spec: (u16, u16, u16), order: u32) -> u64 {
+    let c = |v: u16| v.min(255) as u64;
+    (c(spec.0) << 48) | (c(spec.1) << 40) | (c(spec.2) << 32) | order as u64
+}
+
+impl Index {
+    pub(crate) fn new(sheets: &[Stylesheet]) -> Index {
+        let mut ix = Index::default();
+        for rule in sheets.iter().flat_map(|s| &s.rules) {
+            let r = ix.rules.len() as u32;
+            ix.rules.push(IndexedRule {
+                declarations: rule.declarations.clone(),
+                media: rule.media,
+                has_important: rule.declarations.iter().any(|d| d.important),
+            });
+            for sel in &rule.selectors {
+                let Some(last) = sel.parts.last() else { continue };
+                let e = ix.entries.len() as u32;
+                let bucket = if let Some(id) = &last.id {
+                    ix.by_id.entry(id.clone()).or_default()
+                } else if let Some(class) = last.classes.first() {
+                    ix.by_class.entry(class.clone()).or_default()
+                } else if let Some(tag) = &last.tag {
+                    ix.by_tag.entry(tag.clone()).or_default()
+                } else {
+                    &mut ix.universal
+                };
+                bucket.push(e);
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: pack(sel.specificity, r) });
+            }
+        }
+        ix
+    }
+
+    fn collect<E: Element>(&self, el: E, viewport: (f32, f32), list: &[u32], out: &mut Vec<(u64, u32)>) {
+        for &e in list {
+            let entry = &self.entries[e as usize];
+            let rule = &self.rules[entry.rule as usize];
+            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el) {
+                out.push((entry.key, entry.rule));
+            }
+        }
+    }
+
+    pub(crate) fn cascade<E: Element>(
+        &self,
+        el: E,
+        viewport: (f32, f32),
+        inline: &[Declaration],
+        parent_vars: &Vars,
+    ) -> Cascaded {
+        // 1. Matching rules, in cascade order.
+        let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
+        if let Some(id) = el.id()
+            && let Some(list) = self.by_id.get(id)
+        {
+            self.collect(el, viewport, list, &mut matched);
+        }
+        if !self.by_class.is_empty() {
+            match el.attr("class") {
+                Some(classes) => {
+                    for class in classes.split_ascii_whitespace() {
+                        if let Some(list) = self.by_class.get(class) {
+                            self.collect(el, viewport, list, &mut matched);
+                        }
+                    }
+                }
+                None => {
+                    for (class, list) in &self.by_class {
+                        if el.has_class(class) {
+                            self.collect(el, viewport, list, &mut matched);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(list) = self.by_tag.get(el.tag()) {
+            self.collect(el, viewport, list, &mut matched);
+        }
+        self.collect(el, viewport, &self.universal, &mut matched);
+        matched.sort_unstable();
+        matched.dedup(); // a class listed twice finds its rules twice
+
+        // 2. Apply in increasing priority; later writes win.
+        let mut props = PropMap::default();
+        for &(_, r) in &matched {
+            props.apply(&self.rules[r as usize].declarations, false);
+        }
+        props.apply(inline, false);
+        for &(_, r) in &matched {
+            let rule = &self.rules[r as usize];
+            if rule.has_important {
+                props.apply(&rule.declarations, true);
+            }
+        }
+        props.apply(inline, true);
+
+        // 3. Custom properties, then var() in everything else.
+        let vars = resolve_vars(&props.custom, parent_vars);
+        let mut declarations = Vec::with_capacity(props.normal.len());
+        for &(name, value) in &props.normal {
+            if !has_var(value) {
+                declarations.push((name.to_string(), value.to_string()));
+            } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
+                declarations.push((name.to_string(), v));
+            }
+            // else: invalid at computed-value time; the property is dropped.
+        }
+        Cascaded { declarations, vars }
+    }
+}
+
+/// Winning values so far, each list kept sorted by name.
+#[derive(Default)]
+struct PropMap<'a> {
+    normal: Vec<(&'a str, &'a str)>,
+    custom: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> PropMap<'a> {
+    fn apply(&mut self, decls: &'a [Declaration], important: bool) {
+        for d in decls.iter().filter(|d| d.important == important) {
+            let list = if d.name.starts_with("--") { &mut self.custom } else { &mut self.normal };
+            match list.binary_search_by(|(n, _)| (*n).cmp(d.name.as_str())) {
+                Ok(i) => list[i].1 = &d.value,
+                Err(i) => list.insert(i, (&d.name, &d.value)),
+            }
+        }
+    }
+}
+
+// ---- var() ----------------------------------------------------------------------
+
+/// Longest value substitution may build; longer results are invalid. This
+/// stops "billion laughs" style blow-ups (`--b: var(--a) var(--a)` ...).
+const MAX_VALUE_LEN: usize = 64 * 1024;
+/// Deepest nesting of `var()` fallbacks we follow.
+const MAX_DEPTH: u32 = 64;
+
+fn has_var(v: &str) -> bool {
+    find_var(v, 0).is_some()
+}
+
+/// Byte offset of the next `var(` (any case) at or after `from`, outside
+/// quoted strings and not part of a longer name like `myvar(`.
+fn find_var(v: &str, from: usize) -> Option<usize> {
+    let b = v.as_bytes();
+    let mut i = from;
+    let mut quote = 0u8;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == b'\\' {
+                i += 1;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else if c == b'"' || c == b'\'' {
+            quote = c;
+        } else if (c | 0x20) == b'v'
+            && b.len() >= i + 4
+            && b[i..i + 4].eq_ignore_ascii_case(b"var(")
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_'))
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Byte offset of the `)` closing the bracket opened just before `from`,
+/// and of the first top-level `,` (if any).
+fn find_close(v: &str, from: usize) -> Option<(usize, Option<usize>)> {
+    let b = v.as_bytes();
+    let mut depth = 0u32;
+    let mut quote = 0u8;
+    let mut comma = None;
+    let mut i = from;
+    while i < b.len() {
+        let c = b[i];
+        if quote != 0 {
+            if c == b'\\' {
+                i += 1;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else {
+            match c {
+                b'"' | b'\'' => quote = c,
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' if depth == 0 => return Some((i, comma)),
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 && comma.is_none() => comma = Some(i),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Replace every `var(--name[, fallback])` in `v`. Returns `None` when a
+/// variable is missing and has no fallback (or the value is malformed).
+fn substitute(v: &str, lookup: &mut dyn FnMut(&str) -> Option<String>, depth: u32) -> Option<String> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let mut out = String::with_capacity(v.len());
+    let mut i = 0;
+    while let Some(p) = find_var(v, i) {
+        out.push_str(&v[i..p]);
+        let args = p + 4;
+        let (close, comma) = find_close(v, args)?;
+        let name = v[args..comma.unwrap_or(close)].trim();
+        if !name.starts_with("--") {
+            return None;
+        }
+        match lookup(name) {
+            Some(val) => out.push_str(&val),
+            None => {
+                let fallback = v[comma? + 1..close].trim();
+                out.push_str(&substitute(fallback, lookup, depth + 1)?);
+            }
+        }
+        if out.len() > MAX_VALUE_LEN {
+            return None;
+        }
+        i = close + 1;
+    }
+    out.push_str(&v[i..]);
+    Some(out)
+}
+
+enum VarState {
+    Todo,
+    /// Being resolved; `cycle` is set when a reference loops back to it.
+    Busy {
+        cycle: bool,
+    },
+    Done(Option<String>),
+}
+
+/// Resolves this element's own custom properties. Per CSS, every property
+/// in a reference cycle is invalid (treated as undefined, so `var(--x, fb)`
+/// uses `fb`), and so is one that uses an undefined variable with no fallback.
+struct VarResolver<'a, 'b> {
+    own: &'b [(&'a str, &'a str)],
+    parent: &'b Vars,
+    state: Vec<VarState>,
+    stack: Vec<usize>,
+}
+
+impl VarResolver<'_, '_> {
+    fn lookup(&mut self, name: &str) -> Option<String> {
+        match self.own.binary_search_by(|(n, _)| (*n).cmp(name)) {
+            Ok(i) => self.resolve(i),
+            Err(_) => self.parent.get(name).cloned(),
+        }
+    }
+
+    fn resolve(&mut self, i: usize) -> Option<String> {
+        match &self.state[i] {
+            VarState::Done(v) => return v.clone(),
+            VarState::Busy { .. } => {
+                let from = self.stack.iter().position(|&k| k == i).unwrap_or(0);
+                for &k in &self.stack[from..] {
+                    self.state[k] = VarState::Busy { cycle: true };
+                }
+                return None;
+            }
+            VarState::Todo => {}
+        }
+        self.state[i] = VarState::Busy { cycle: false };
+        self.stack.push(i);
+        let raw = self.own[i].1;
+        let value = if has_var(raw) { substitute(raw, &mut |n| self.lookup(n), 0) } else { Some(raw.to_string()) };
+        self.stack.pop();
+        let value = if matches!(self.state[i], VarState::Busy { cycle: true }) { None } else { value };
+        self.state[i] = VarState::Done(value.clone());
+        value
+    }
+}
+
+fn resolve_vars(own: &[(&str, &str)], parent: &Vars) -> Vars {
+    let mut vars = parent.clone();
+    if own.is_empty() {
+        return vars;
+    }
+    let mut r = VarResolver { own, parent, state: own.iter().map(|_| VarState::Todo).collect(), stack: Vec::new() };
+    for (i, &(name, _)) in own.iter().enumerate() {
+        match r.resolve(i) {
+            Some(v) => {
+                vars.insert(name.to_string(), v);
+            }
+            None => {
+                vars.remove(name);
+            }
+        }
+    }
+    vars
+}

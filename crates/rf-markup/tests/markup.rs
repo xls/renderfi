@@ -1,0 +1,381 @@
+use rf_markup::{AttrValue, Diagnostic, Document, NodeKind, Pos, parse_document};
+
+fn parse(src: &str) -> Document {
+    match parse_document(src) {
+        Ok(d) => d,
+        Err(e) => panic!("unexpected errors: {e:#?}"),
+    }
+}
+
+fn errors(src: &str) -> Vec<Diagnostic> {
+    match parse_document(src) {
+        Ok(d) => panic!("expected errors, got {d:#?}"),
+        Err(e) => e,
+    }
+}
+
+fn pos(line: u32, col: u32) -> Pos {
+    Pos { line, col }
+}
+
+/// Texts of the children of node `i`.
+fn texts(doc: &Document, i: usize) -> Vec<&str> {
+    doc.nodes[i].children.iter().filter_map(|&c| doc.nodes[c].text()).collect()
+}
+
+fn root_texts(doc: &Document) -> Vec<&str> {
+    doc.roots.iter().filter_map(|&c| doc.nodes[c].text()).collect()
+}
+
+fn one_error(src: &str) -> Diagnostic {
+    let e = errors(src);
+    assert_eq!(e.len(), 1, "{e:#?}");
+    e.into_iter().next().unwrap()
+}
+
+// ---- structure ----------------------------------------------------------------
+
+#[test]
+fn nested_elements_and_arena_order() {
+    let doc = parse("<box id=\"root\" class=\"a b\"><text>Hi</text><box><x/></box></box>");
+    assert_eq!(doc.roots, vec![0]);
+    assert_eq!(doc.nodes[0].tag(), Some("box"));
+    assert_eq!(doc.nodes[0].attr("id"), Some(&AttrValue::String("root".into())));
+    assert_eq!(doc.nodes[0].attr("class"), Some(&AttrValue::String("a b".into())));
+    assert_eq!(doc.element_children(0).collect::<Vec<_>>(), vec![1, 3]);
+    assert_eq!(doc.nodes[1].tag(), Some("text"));
+    assert_eq!(texts(&doc, 1), vec!["Hi"]);
+    assert_eq!(doc.nodes[4].tag(), Some("x"));
+    assert_eq!(doc.nodes[4].parent, Some(3));
+    for (i, n) in doc.nodes.iter().enumerate() {
+        if let Some(p) = n.parent {
+            assert!(p < i, "parents come before children");
+            assert!(doc.nodes[p].children.contains(&i));
+        }
+    }
+}
+
+#[test]
+fn several_roots_and_self_closing() {
+    let doc = parse("<a/><b />text<c></c>");
+    assert_eq!(doc.roots.len(), 4);
+    assert_eq!(root_texts(&doc), vec!["text"]);
+    assert!(doc.nodes.iter().all(|n| n.parent.is_none()));
+}
+
+#[test]
+fn attribute_forms() {
+    let doc = parse(r#"<x a="1" b='two words' flag c={ {k: "}"} } d={scene.nodes} e="" />"#);
+    let NodeKind::Element { attrs, .. } = &doc.nodes[0].kind else { panic!() };
+    let v: Vec<(&str, &AttrValue)> = attrs.iter().map(|a| (a.name.as_str(), &a.value)).collect();
+    assert_eq!(
+        v,
+        vec![
+            ("a", &AttrValue::String("1".into())),
+            ("b", &AttrValue::String("two words".into())),
+            ("flag", &AttrValue::Flag),
+            ("c", &AttrValue::Binding(r#" {k: "}"} "#.into())),
+            ("d", &AttrValue::Binding("scene.nodes".into())),
+            ("e", &AttrValue::String(String::new())),
+        ]
+    );
+    assert_eq!(attrs[0].pos, pos(1, 4));
+    assert_eq!(attrs[2].pos, pos(1, 24));
+}
+
+#[test]
+fn binding_with_quotes_and_nested_braces() {
+    let doc = parse("<x on-click={f('}', \"{\", `}`, {a: {b: 1}})}/>");
+    assert_eq!(doc.nodes[0].attr("on-click"), Some(&AttrValue::Binding("f('}', \"{\", `}`, {a: {b: 1}})".into())));
+}
+
+#[test]
+fn names_are_lowercased() {
+    let doc = parse("<BOX On-Click=\"x\" data_A-1></box>");
+    assert_eq!(doc.nodes[0].tag(), Some("box"));
+    assert!(doc.nodes[0].attr("on-click").is_some());
+    assert!(doc.nodes[0].attr("data_a-1").is_some());
+}
+
+#[test]
+fn entities_in_text_and_attributes() {
+    let doc =
+        parse("<t a=\"x &amp; &quot;y&quot; &#x41;\">&amp;&lt;&gt;&quot;&apos;&nbsp;&#65;&#x42;&#X43;&#128512;</t>");
+    assert_eq!(texts(&doc, 0), vec!["&<>\"'\u{a0}ABC\u{1F600}"]);
+    assert_eq!(doc.nodes[0].attr("a"), Some(&AttrValue::String("x & \"y\" A".into())));
+}
+
+#[test]
+fn attribute_values_keep_whitespace() {
+    let doc = parse("<t a=\"  x\n  y \"/>");
+    assert_eq!(doc.nodes[0].attr("a"), Some(&AttrValue::String("  x\n  y ".into())));
+}
+
+#[test]
+fn comments_are_ignored() {
+    let doc = parse("<!-- head --><a><!-- <b> not a tag --></a><!---->");
+    assert_eq!(doc.nodes.len(), 1);
+    assert!(doc.nodes[0].children.is_empty());
+}
+
+#[test]
+fn text_with_greater_than_is_fine() {
+    let doc = parse("<t>a > b</t>");
+    assert_eq!(texts(&doc, 0), vec!["a > b"]);
+}
+
+#[test]
+fn unicode_text_and_columns() {
+    let doc = parse("<t>héllo</t>\n<é/>".replace("<é/>", "<u/>").as_str());
+    assert_eq!(texts(&doc, 0), vec!["héllo"]);
+    // Columns count characters, not bytes.
+    let e = one_error("<t>é <</t>");
+    assert_eq!(e.pos, pos(1, 6));
+}
+
+// ---- whitespace ------------------------------------------------------------------
+
+#[test]
+fn whitespace_runs_collapse_and_edges_trim() {
+    let doc = parse("<p>\n   Hello   \t\n  world  </p>");
+    assert_eq!(texts(&doc, 0), vec!["Hello world"]);
+}
+
+#[test]
+fn whitespace_next_to_inline_elements_is_kept() {
+    let doc = parse("<p>Hi <b>you</b> there</p>");
+    assert_eq!(texts(&doc, 0), vec!["Hi ", " there"]);
+    let doc = parse("<p>a<b>x</b>b</p>");
+    assert_eq!(texts(&doc, 0), vec!["a", "b"]);
+    // Middle text keeps both spaces.
+    let doc = parse("<p><i/>  and  <i/></p>");
+    assert_eq!(texts(&doc, 0), vec![" and "]);
+}
+
+#[test]
+fn whitespace_only_text_is_dropped() {
+    let doc = parse("<p>\n  <b>x</b>\n  <b> </b>\n</p>\n");
+    assert_eq!(doc.nodes.len(), 4);
+    assert_eq!(doc.nodes[0].children, vec![1, 3]);
+    assert!(doc.nodes[3].children.is_empty());
+    assert_eq!(doc.roots, vec![0]);
+}
+
+#[test]
+fn comments_and_style_do_not_split_text() {
+    let doc = parse("<p>a <!-- c --> b</p>");
+    assert_eq!(texts(&doc, 0), vec!["a b"]);
+    let doc = parse("<p>a<style>.x{}</style>b</p>");
+    assert_eq!(texts(&doc, 0), vec!["ab"]);
+}
+
+#[test]
+fn entity_spaces_are_not_collapsed_or_trimmed() {
+    let doc = parse("<p> &nbsp;x&nbsp; &#32;</p>");
+    assert_eq!(texts(&doc, 0), vec!["\u{a0}x\u{a0} \u{20}"]);
+}
+
+#[test]
+fn top_level_text_is_trimmed() {
+    let doc = parse("  hello  world  ");
+    assert_eq!(root_texts(&doc), vec!["hello world"]);
+}
+
+#[test]
+fn text_position_is_first_visible_char() {
+    let doc = parse("<p>\n    Hello</p>");
+    assert_eq!(doc.nodes[1].pos, pos(2, 5));
+    assert_eq!(doc.nodes[0].pos, pos(1, 1));
+}
+
+#[test]
+fn crlf_counts_as_one_line() {
+    let doc = parse("<a>\r\n\r\n  <b/></a>");
+    assert_eq!(doc.nodes[1].pos, pos(3, 3));
+}
+
+// ---- style -----------------------------------------------------------------------
+
+#[test]
+fn style_elements_become_stylesheets() {
+    let doc = parse("<box>\n  <style>\n    .a > text { color: red }\n  </style>\n  <text/>\n</box>\n<style/>");
+    assert_eq!(doc.nodes.len(), 2, "style is not a node");
+    assert_eq!(doc.stylesheets.len(), 2);
+    let rule = &doc.stylesheets[0].rules[0];
+    assert_eq!(rule.pos, pos(3, 5));
+    assert_eq!(rule.declarations[0].name, "color");
+    assert_eq!(rule.declarations[0].pos, pos(3, 17));
+    assert!(doc.stylesheets[1].rules.is_empty());
+}
+
+#[test]
+fn style_raw_text_may_contain_angle_brackets() {
+    let doc = parse("<style>a > b { x: \"<c>\" }</STYLE >");
+    assert_eq!(doc.stylesheets[0].rules[0].declarations[0].value, "\"<c>\"");
+}
+
+#[test]
+fn css_errors_in_style_have_document_positions() {
+    let e = one_error("<style>\n.a { color }\n</style>");
+    assert_eq!(e.pos, pos(2, 12));
+    assert_eq!(e.message, "expected ':' after property name 'color', found '}'");
+}
+
+#[test]
+fn style_attribute_is_validated() {
+    let e = one_error("<box style=\"width: ; height: 4\"/>");
+    assert!(e.message.starts_with("in style attribute: missing value for 'width'"), "{}", e.message);
+    assert_eq!(e.pos, pos(1, 13));
+}
+
+// ---- errors ------------------------------------------------------------------------
+
+#[test]
+fn mismatched_close_tag() {
+    let e = one_error("<a>\n  <box>\n  </text>\n  </box>\n</a>");
+    assert_eq!(e.pos, pos(3, 3));
+    assert_eq!(e.message, "expected </box> (opened at 2:3), found </text>");
+}
+
+#[test]
+fn mismatched_close_tag_closes_up_to_the_match() {
+    let e = errors("<a><b><c></a><d/>");
+    assert_eq!(e.len(), 2, "{e:#?}");
+    assert_eq!(e[0].message, "expected </c> (opened at 1:7), found </a>");
+    assert_eq!(e[0].pos, pos(1, 10));
+    assert_eq!(e[1].message, "unclosed <b> opened at 1:4; add </b>");
+    assert_eq!(e[1].pos, pos(1, 4));
+}
+
+#[test]
+fn unclosed_element_at_end() {
+    let e = errors("<box>\n  <text>hi");
+    assert_eq!(e.len(), 2);
+    assert_eq!(e[0].pos, pos(1, 1));
+    assert_eq!(e[0].message, "unclosed <box> opened at 1:1; add </box> (or write <box/> if it has no children)");
+    assert_eq!(e[1].pos, pos(2, 3));
+}
+
+#[test]
+fn no_void_elements() {
+    let e = one_error("<p>a<br>b</p>");
+    // </p> does not match <br>, so it reports the mismatch first.
+    assert_eq!(e.message, "expected </br> (opened at 1:5), found </p>");
+    let e = one_error("<br>");
+    assert!(e.message.contains("write <br/>"), "{}", e.message);
+}
+
+#[test]
+fn stray_close_tag() {
+    let e = one_error("<a></a></b>");
+    assert_eq!(e.message, "unexpected </b>: no element is open; remove it");
+    assert_eq!(e.pos, pos(1, 8));
+}
+
+#[test]
+fn script_is_rejected() {
+    let e = one_error("<box><script>if (a < b) { x(\"</box>\") }</script></box>");
+    assert_eq!(e.message, "renderfi markup has no scripting; handle events in host code via on-* attributes");
+    assert_eq!(e.pos, pos(1, 6));
+}
+
+#[test]
+fn entity_errors() {
+    let e = one_error("<t>&foo;</t>");
+    assert_eq!(e.pos, pos(1, 4));
+    assert!(e.message.starts_with("unknown entity '&foo;'; supported: &amp;"), "{}", e.message);
+    let e = one_error("<t>a & b</t>");
+    assert_eq!(e.message, "a bare '&' is not allowed; write &amp; for a literal '&'");
+    assert_eq!(e.pos, pos(1, 6));
+    let e = one_error("<t>&#xD800;</t>");
+    assert_eq!(e.message, "'&#xD800;' is not a valid character reference");
+    let e = one_error("<t>&#0;</t>");
+    assert_eq!(e.message, "'&#0;' is not a valid character reference");
+}
+
+#[test]
+fn stray_less_than() {
+    let e = one_error("<t>a < b</t>");
+    assert_eq!(e.message, "'<' must start a tag like <box>; write &lt; for a literal '<'");
+    assert_eq!(e.pos, pos(1, 6));
+}
+
+#[test]
+fn attribute_errors() {
+    let e = one_error("<x a=1/>");
+    assert_eq!(e.message, "attribute values must be quoted; write a=\"1\"");
+    assert_eq!(e.pos, pos(1, 6));
+
+    let e = one_error("<x a=\"1\" a=\"2\"/>");
+    assert_eq!(e.message, "duplicate attribute 'a' in <x>; keep only one");
+    assert_eq!(e.pos, pos(1, 10));
+
+    let e = one_error("<x a=\"1\"b=\"2\"/>");
+    assert_eq!(e.message, "missing space before attribute in <x>");
+    assert_eq!(e.pos, pos(1, 9));
+
+    let e = one_error("<x a={ }/>");
+    assert_eq!(e.message, "empty binding in 'a'; write a={expression}");
+
+    let e = one_error("<x a=/>");
+    assert_eq!(e.message, "missing value after 'a='; write a=\"...\"");
+
+    let e = one_error("<x a:b=\"1\"/>");
+    assert!(e.message.starts_with("unexpected ':' in <x>"), "{}", e.message);
+    assert_eq!(e.pos, pos(1, 5));
+}
+
+#[test]
+fn unterminated_constructs() {
+    let e = one_error("<x a=\"1/>");
+    assert_eq!(e.message, "unclosed \" in attribute 'a' of <x>; add \"");
+    assert_eq!(e.pos, pos(1, 6));
+
+    let e = one_error("<x a={f({}/>");
+    assert_eq!(e.message, "unclosed binding in 'a'; add '}'");
+
+    let e = one_error("<x a");
+    assert_eq!(e.message, "unclosed tag <x: the input ended before '>'");
+
+    let e = one_error("<a/><!-- never closed");
+    assert_eq!(e.message, "unclosed comment; add -->");
+    assert_eq!(e.pos, pos(1, 5));
+
+    let e = one_error("<style>.a{}");
+    assert_eq!(e.message, "unclosed <style> opened at 1:1; add </style>");
+}
+
+#[test]
+fn declarations_and_bad_close_tags() {
+    let e = one_error("<!DOCTYPE html><a/>");
+    assert!(e.message.starts_with("'<!' declarations"));
+    let e = one_error("<a></a x>");
+    assert_eq!(e.message, "expected '>' to end </a>; closing tags take no attributes");
+    // The bad close tag is skipped, so <a> stays open.
+    let e = errors("<a></ a>");
+    assert_eq!(e[0].message, "expected a tag name after '</'");
+    assert_eq!(e.len(), 2);
+}
+
+#[test]
+fn reports_several_errors() {
+    let e = errors("<a b=1 c=2>\n&x;");
+    let msgs: Vec<&str> = e.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(msgs.len(), 4, "{msgs:#?}");
+    assert_eq!(e[0].pos, pos(1, 6));
+    assert_eq!(e[1].pos, pos(1, 10));
+    assert_eq!(e[2].pos, pos(2, 1));
+    assert!(msgs[3].starts_with("unclosed <a>"));
+}
+
+#[test]
+fn error_count_is_capped_at_50() {
+    let src = "</x>".repeat(80);
+    assert_eq!(errors(&src).len(), 50);
+}
+
+#[test]
+fn diagnostic_display() {
+    let e = one_error("\n  </b>");
+    assert_eq!(e.to_string(), "2:3: unexpected </b>: no element is open; remove it");
+}

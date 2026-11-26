@@ -1,0 +1,18 @@
+/* Light theme: same variables, other values. */
+:root {
+  --bg: #e9ebef;
+  --panel: #f6f7f9;
+  --header: #dfe2e8;
+  --line: #c4c8d0;
+  --fg: #20242b;
+  --muted: #5d6470;
+  --accent: #2f6fe0;
+  --accent-fg: #ffffff;
+  --button: #e3e6eb;
+  --button-hover: #d4d8e0;
+  --field: #ffffff;
+  --view: #d9dde4;
+  --view-bottom: #c9ced8;
+  --selection: #2f6fe040;
+  --selection-fg: #10306a;
+}

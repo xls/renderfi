@@ -133,8 +133,30 @@ A scriptable editor is one use case, not the product. The core supports it with:
   Yoga and Taffy do the same.
 - The window root fills the viewport unless it is sized explicitly (like
   `html, body { height: 100% }`).
+- Planned: HTML normal flow. `display: block` stacks boxes and fills the
+  width, with margins between them working like HTML. `display: inline` and
+  `inline-block` flow and wrap text and small boxes together, using
+  rf-text's rich-text spans with boxes as inline objects. Also
+  `display: grid`, per-side borders and border styles.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
+
+### 2.6 CSS: what we follow
+
+We follow current CSS specifications and implement a documented subset,
+without old quirks such as floats or table layout.
+
+- **Now:** Flexbox; Custom Properties (`var()` with fallbacks, used for
+  themes through `:root`); Media Queries (`min`/`max` width and height);
+  selectors (type, `*`, `#id`, `.class`, `[attr]`, `[attr=v]`, `:hover`,
+  `:active`, `:focus`, `:disabled`, `:checked`, `:first-child`,
+  `:last-child`, `:root`, descendant and `>` combinators); `!important`;
+  the normal cascade order.
+- **Planned:** `transition` and `@keyframes`/`animation` (run by the core,
+  never by scripts; the spec marks animatable properties); normal flow
+  (block/inline); Grid; CSS Nesting; `calc()`; units `em`, `rem`, `%`,
+  `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
+- **Deviation:** border-box sizing everywhere (§2.5).
 
 ## 3. The C ABI and the spec
 
@@ -262,6 +284,22 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - Mobile also needs touch gestures, safe areas, the on-screen keyboard,
   app lifecycle events, and VoiceOver and TalkBack support.
 - Docked layouts must collapse into tabs on small screens (CSS `@media`).
+
+### 6.1 How platform code is kept apart
+
+- The public API is the same on every OS. Public types and functions never
+  have `#[cfg]`. Enums that name platform things (like `RawHandle`) keep all
+  variants everywhere; a variant is only created on its own OS.
+- Each OS lives in one module behind one `#[cfg(...)]`:
+  `rf-platform/src/backend/{headless,wayland,x11,windows,macos,ios,android}`.
+  Every backend implements the same private traits (`BackendImpl`,
+  `WindowImpl`). One function picks the backend at start-up.
+- Adding an OS = one new gated module + one line in that function.
+- Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
+  with `dlopen`, so a binary still runs headless on machines without them.
+- The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
+  OS code at all. They take input events and give pixels or GPU commands.
+  CPU-specific code (SIMD) is chosen at run time inside fatmap.
 
 **Images**: the core accepts decoded pixels and a decoder interface registered at
 runtime. Pandite's SIMD codecs (`github.com/xls/pandite`) can plug in as an

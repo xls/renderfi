@@ -10,6 +10,7 @@ mod fatmap;
 pub use fatmap::{FatmapRenderer, Surface};
 
 use rf_text::{FontId, GlyphId};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Rect {
@@ -54,11 +55,113 @@ pub struct GlyphInstance {
     pub size: f32,
 }
 
+/// One path command, absolute coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathVerb {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+/// An immutable path. The id lets backends cache their converted form
+/// (fatmap flattens it once; GPU backends tessellate or rasterize it once).
+#[derive(Debug, PartialEq)]
+pub struct Path {
+    id: u64,
+    pub verbs: Vec<PathVerb>,
+}
+
+impl Path {
+    pub fn new(verbs: Vec<PathVerb>) -> Path {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Path { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), verbs }
+    }
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Spread {
+    #[default]
+    Pad,
+    Reflect,
+    Repeat,
+}
+
+/// Affine transform a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
+pub type Transform = [f32; 6];
+pub const IDENTITY: Transform = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// Multiply: `m` after `n` (n is applied first).
+pub fn mul(m: &Transform, n: &Transform) -> Transform {
+    [
+        m[0] * n[0] + m[2] * n[1],
+        m[1] * n[0] + m[3] * n[1],
+        m[0] * n[2] + m[2] * n[3],
+        m[1] * n[2] + m[3] * n[3],
+        m[0] * n[4] + m[2] * n[5] + m[4],
+        m[1] * n[4] + m[3] * n[5] + m[5],
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Paint {
+    /// Straight alpha 0xAARRGGBB.
+    Solid(u32),
+    /// Stops: (offset, color). Coordinates are in path space, then `transform`.
+    Linear { x1: f32, y1: f32, x2: f32, y2: f32, stops: Arc<[(f32, u32)]>, spread: Spread, transform: Transform },
+    /// Two-point radial: focal (fx, fy, radius 0) to circle (cx, cy, r).
+    Radial { cx: f32, cy: f32, r: f32, fx: f32, fy: f32, stops: Arc<[(f32, u32)]>, spread: Spread, transform: Transform },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LineCap {
+    #[default]
+    Butt,
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LineJoin {
+    #[default]
+    Miter,
+    Round,
+    Bevel,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StrokeStyle {
+    pub width: f32,
+    pub cap: LineCap,
+    pub join: LineJoin,
+    pub miter_limit: f32,
+    pub dash: Arc<[f32]>,
+    pub dash_offset: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Rect { rect: Rect, radius: f32, fill: Fill },
     Border { rect: Rect, radius: f32, width: f32, color: u32 },
     Glyphs { color: u32, glyphs: Vec<GlyphInstance> },
+    /// A vector path (SVG icons, canvas drawing). Fill first, then stroke.
+    Path {
+        path: Arc<Path>,
+        transform: Transform,
+        fill: Option<(Paint, FillRule)>,
+        stroke: Option<(Paint, StrokeStyle)>,
+    },
     PushClip { rect: Rect, radius: f32 },
     PopClip,
 }
@@ -92,6 +195,11 @@ impl DisplayList {
     pub fn glyphs(&mut self, color: u32, glyphs: Vec<GlyphInstance>) {
         if color >> 24 != 0 && !glyphs.is_empty() {
             self.cmds.push(Cmd::Glyphs { color, glyphs });
+        }
+    }
+    pub fn path(&mut self, path: Arc<Path>, transform: Transform, fill: Option<(Paint, FillRule)>, stroke: Option<(Paint, StrokeStyle)>) {
+        if (fill.is_some() || stroke.is_some()) && !path.verbs.is_empty() {
+            self.cmds.push(Cmd::Path { path, transform, fill, stroke });
         }
     }
     pub fn push_clip(&mut self, rect: Rect, radius: f32) {

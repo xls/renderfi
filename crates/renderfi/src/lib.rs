@@ -1,29 +1,38 @@
 //! renderfi: a retained, reflected, thread-safe UI engine.
 //!
-//! Milestone 1 surface: build a tree (from code, any thread via
-//! [`Remote`]), style it with CSS-named properties, lay it out with
-//! flexbox, and render it headlessly with the fatmap CPU backend.
+//! Build a tree from code (any thread, through [`Remote`]) or from markup,
+//! style it with CSS, lay it out with flexbox, feed it input, and render it.
 //!
 //! ```no_run
 //! use renderfi::Ui;
 //! let mut ui = Ui::new();
-//! let root = ui.add(None, "box", "flex-direction: column; padding: 16; background-color: #1e1e22").unwrap();
-//! let t = ui.add(Some(root), "text", "font-size: 24").unwrap();
-//! ui.set(t, "text", "Hello, renderfi").unwrap();
+//! let root = ui.load_markup(r#"
+//!   <box style="flex-direction: column; padding: 16">
+//!     <style> :root { --fg: #e6e6e6 } text { color: var(--fg) } </style>
+//!     <text text-key="hello">Hello</text>
+//!   </box>"#).unwrap();
 //! ui.set_root(root).unwrap();
 //! ui.render_to_png("hello.png".as_ref(), 640, 360, 1.0).unwrap();
 //! ```
 
+mod animate;
 mod frame;
+mod input;
+mod markup;
+mod vectors;
 
 pub use frame::{FrameStats, NodeLayout};
+pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{
-    LengthUnit, Registry,
-    Atom, Color, Context, Error, IntoAtom, Kind, Length, NodeId, Op, OpError, PropDesc, Remote, Transaction, TypeDesc,
-    TypeId, Value, atoms, style,
+    Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
+    Transaction, TypeDesc, TypeId, Value, atoms, style,
 };
+pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Rect, Surface};
 pub use rf_text::{Font, FontCollection, FontId};
+pub use vectors::VectorImage;
+
+use std::collections::HashMap;
 
 /// Fonts used for the `font-family` / `font-weight` properties.
 #[derive(Clone, Copy, Debug)]
@@ -33,7 +42,8 @@ pub struct FontSet {
     pub mono: FontId,
 }
 
-/// A UI: context (tree + reflection), fonts, layout results and a renderer.
+/// A UI: the tree and reflection ([`Context`]), fonts, stylesheets, language
+/// tables, input state, layout results and a renderer.
 pub struct Ui {
     ctx: Context,
     fonts: FontCollection,
@@ -41,6 +51,16 @@ pub struct Ui {
     frame: frame::FrameState,
     renderer: Option<FatmapRenderer>,
     threads: u32,
+    /// Named stylesheets in cascade order (later wins). A theme is one slot.
+    sheets: Vec<(String, rf_markup::Stylesheet)>,
+    style_index: Option<rf_markup::StyleIndex>,
+    language: Option<(String, HashMap<String, String>)>,
+    input: input::InputState,
+    vectors: vectors::VectorStore,
+    viewport: (f32, f32),
+    /// Fixed time set by `set_time` (tests, recording); None = real time.
+    fixed_time: Option<f64>,
+    started: std::time::Instant,
 }
 
 impl Ui {
@@ -49,7 +69,7 @@ impl Ui {
         Self::with_threads(0)
     }
 
-    /// `threads`: render workers, 0 = one per core, 1 = render on the calling thread.
+    /// `threads`: render workers. 0 = one per core, 1 = render on the calling thread.
     pub fn with_threads(threads: u32) -> Ui {
         let mut ui = Ui {
             ctx: Context::new(),
@@ -58,6 +78,14 @@ impl Ui {
             frame: frame::FrameState::default(),
             renderer: None,
             threads,
+            sheets: Vec::new(),
+            style_index: None,
+            language: None,
+            input: input::InputState::default(),
+            vectors: vectors::VectorStore::default(),
+            viewport: (0.0, 0.0),
+            fixed_time: None,
+            started: std::time::Instant::now(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -88,7 +116,7 @@ impl Ui {
         self.frame.invalidate();
     }
 
-    /// The context: tree, reflection, transactions.
+    /// The tree, reflection and transactions.
     pub fn context(&self) -> &Context {
         &self.ctx
     }
@@ -97,14 +125,14 @@ impl Ui {
         &mut self.ctx
     }
 
-    /// Submit changes from other threads.
+    /// For other threads: build transactions that apply at the next frame.
     pub fn remote(&self) -> Remote {
         self.ctx.remote()
     }
 
     // ---- building ---------------------------------------------------------
 
-    /// Create a node of type `ty`, apply CSS-style declarations, and append it to `parent`.
+    /// Create a node of type `ty`, apply CSS declarations, append it to `parent`.
     pub fn add(&mut self, parent: Option<NodeId>, ty: &str, style: &str) -> Result<NodeId, Error> {
         let n = self.ctx.create(ty)?;
         self.set_style(n, style)?;
@@ -129,7 +157,9 @@ impl Ui {
         self.ctx.get(node, prop)
     }
 
-    /// Apply CSS declarations: `"width: 200; flex-direction: column; background-color: #222"`.
+    /// Apply CSS declarations: `"width: 200; flex-direction: column"`.
+    /// These are set on the node itself, so they beat stylesheet rules
+    /// (like an inline `style` attribute).
     pub fn set_style(&mut self, node: NodeId, decls: &str) -> Result<(), Error> {
         for decl in decls.split(';') {
             let decl = decl.trim();
@@ -154,39 +184,210 @@ impl Ui {
         self.ctx.set_root(node)
     }
 
+    // ---- classes ------------------------------------------------------------
+
+    pub fn has_class(&self, node: NodeId, class: &str) -> bool {
+        self.classes(node).iter().any(|c| c == class)
+    }
+
+    /// Add `class` (no change if already there).
+    pub fn add_class(&mut self, node: NodeId, class: &str) -> Result<(), Error> {
+        self.edit_classes(node, |cs| {
+            if !cs.iter().any(|c| c == class) {
+                cs.push(class.to_string());
+            }
+        })
+    }
+
+    pub fn remove_class(&mut self, node: NodeId, class: &str) -> Result<(), Error> {
+        self.edit_classes(node, |cs| cs.retain(|c| c != class))
+    }
+
+    /// Add `class` when `on` is true, else remove it.
+    pub fn set_class(&mut self, node: NodeId, class: &str, on: bool) -> Result<(), Error> {
+        if on { self.add_class(node, class) } else { self.remove_class(node, class) }
+    }
+
+    /// Flip `class`. Returns whether it is now set.
+    pub fn toggle_class(&mut self, node: NodeId, class: &str) -> Result<bool, Error> {
+        let on = !self.has_class(node, class);
+        self.set_class(node, class, on)?;
+        Ok(on)
+    }
+
+    fn classes(&self, node: NodeId) -> Vec<String> {
+        match self.ctx.get_set(node, atoms::CLASS) {
+            Some(Value::String(s)) => s.split_whitespace().map(str::to_string).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn edit_classes(&mut self, node: NodeId, f: impl FnOnce(&mut Vec<String>)) -> Result<(), Error> {
+        let mut cs = self.classes(node);
+        f(&mut cs);
+        self.ctx.set(node, atoms::CLASS, cs.join(" "))
+    }
+
+    /// All nodes that have `class`, in tree order.
+    pub fn find_by_class(&self, class: &str) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
+        while let Some(n) = stack.pop() {
+            if self.has_class(n, class) {
+                out.push(n);
+            }
+            if let Some(node) = self.ctx.node(n) {
+                stack.extend(node.children.iter().rev());
+            }
+        }
+        out
+    }
+
+    /// The node whose `id` property is `id`.
     pub fn find(&self, id: &str) -> Option<NodeId> {
         self.ctx.find_by_id(id)
     }
 
-    // ---- frames -----------------------------------------------------------
+    // ---- stylesheets and themes ------------------------------------------
 
-    /// Frame boundary: apply queued changes, resolve styles, lay out.
-    pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
-        self.ctx.apply_pending();
-        let fs = self.font_set;
-        self.frame.update(&mut self.ctx, &self.fonts, fs, width, height)
+    /// Add or replace the stylesheet called `name`. Replacing keeps its place
+    /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
+    /// On parse errors nothing changes.
+    pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
+        let sheet = rf_markup::parse_stylesheet(css)?;
+        self.put_stylesheet(name, sheet);
+        Ok(())
     }
 
-    /// Layout of a node from the last update (absolute border box).
+    pub fn remove_stylesheet(&mut self, name: &str) {
+        let before = self.sheets.len();
+        self.sheets.retain(|(n, _)| n != name);
+        if self.sheets.len() != before {
+            self.rebuild_style_index();
+        }
+    }
+
+    pub fn stylesheet_names(&self) -> impl Iterator<Item = &str> {
+        self.sheets.iter().map(|(n, _)| n.as_str())
+    }
+
+    fn put_stylesheet(&mut self, name: &str, sheet: rf_markup::Stylesheet) {
+        match self.sheets.iter_mut().find(|(n, _)| n == name) {
+            Some(slot) => slot.1 = sheet,
+            None => self.sheets.push((name.to_string(), sheet)),
+        }
+        self.rebuild_style_index();
+    }
+
+    fn rebuild_style_index(&mut self) {
+        let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
+        self.frame.invalidate();
+    }
+
+    // ---- vector images ----------------------------------------------------
+
+    /// Register an SVG under `name`, for `<svg src="name"/>`.
+    pub fn add_svg(&mut self, name: &str, source: &str) -> Result<(), rf_svg::Error> {
+        self.vectors.add(name, VectorImage::parse(source)?);
+        self.frame.invalidate();
+        Ok(())
+    }
+
+    // ---- languages --------------------------------------------------------
+
+    /// Use `table` (key -> text) for text nodes with a `text-key`.
+    pub fn set_language(&mut self, code: &str, table: HashMap<String, String>) {
+        self.language = Some((code.to_string(), table));
+        self.frame.invalidate();
+    }
+
+    /// Like [`Ui::set_language`], from `key = value` lines (`#` starts a comment).
+    pub fn set_language_text(&mut self, code: &str, text: &str) {
+        let table = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().replace("\\n", "\n")))
+            .collect();
+        self.set_language(code, table);
+    }
+
+    /// Back to the plain `text` of every node.
+    pub fn clear_language(&mut self) {
+        self.language = None;
+        self.frame.invalidate();
+    }
+
+    pub fn language(&self) -> Option<&str> {
+        self.language.as_ref().map(|(c, _)| c.as_str())
+    }
+
+    // ---- frames -----------------------------------------------------------
+
+    /// Frame boundary: apply queued changes, cascade, style and lay out.
+    pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
+        self.ctx.apply_pending();
+        self.viewport = (width, height);
+        let inputs = frame::StyleInputs {
+            index: self.style_index.as_ref(),
+            states: &self.input.states,
+            language: self.language.as_ref().map(|(_, t)| t),
+            vectors: &self.vectors,
+            now: self.now(),
+        };
+        self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height)
+    }
+
+    /// Seconds since the UI was created, or the time given to `set_time`.
+    pub fn now(&self) -> f64 {
+        self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64())
+    }
+
+    /// Use a fixed clock (seconds) for transitions. For tests and recordings.
+    pub fn set_time(&mut self, seconds: f64) {
+        self.fixed_time = Some(seconds);
+    }
+
+    /// Back to the real clock.
+    pub fn use_real_time(&mut self) {
+        self.fixed_time = None;
+    }
+
+    /// True while a transition runs: draw another frame soon.
+    pub fn is_animating(&self) -> bool {
+        self.frame.is_animating()
+    }
+
+    /// Layout of a node from the last update (absolute border box, not scrolled).
     pub fn layout(&self, node: NodeId) -> Option<&NodeLayout> {
         self.frame.layout(node)
     }
 
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
-        self.frame.display_list(&self.ctx)
+        self.frame.display_list(&self.ctx, &self.input.scroll)
     }
 
-    /// Update, then render to a new surface with the CPU backend.
-    pub fn render(&mut self, width: u32, height: u32, scale: f32) -> Surface {
-        self.update(width as f32, height as f32);
-        let dl = self.frame.display_list(&self.ctx).clone();
+    /// Update, then render into `target` with the CPU backend. The surface
+    /// size sets the viewport: `surface size / scale`.
+    pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
+        self.update(w, h);
         let threads = self.threads;
         let renderer = self.renderer.get_or_insert_with(|| FatmapRenderer::new(threads));
-        let mut s = Surface::new(((width as f32 * scale).round() as u32).max(1), ((height as f32 * scale).round() as u32).max(1));
-        renderer.render(&dl, &self.fonts, &mut s, scale, 0xFF00_0000);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll);
+        renderer.render(dl, &self.fonts, target, scale, 0xFF00_0000);
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
+        self.frame.stats
+    }
+
+    /// Update, then render to a new surface (`width x height` logical pixels).
+    pub fn render(&mut self, width: u32, height: u32, scale: f32) -> Surface {
+        let mut s = Surface::new(((width as f32 * scale).round() as u32).max(1), ((height as f32 * scale).round() as u32).max(1));
+        self.render_into(&mut s, scale);
         s
     }
 
@@ -205,11 +406,17 @@ impl Ui {
         self.ctx.take_errors()
     }
 
+    /// Problems found while styling (unknown CSS properties, bad values).
+    /// Each message is reported once.
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        self.frame.take_warnings()
+    }
+
     /// Text dump of the laid-out tree: one line per node with type, id,
-    /// rect and the explicitly set properties. Made for tests, diffs and AI
-    /// agents checking their own UI without looking at pixels.
+    /// classes, rect and the properties set on it. For tests, diffs, and AI
+    /// agents checking their UI without looking at pixels.
     pub fn dump_tree(&self) -> String {
-        self.frame.dump(&self.ctx)
+        self.frame.dump(&self.ctx, self.language.as_ref().map(|(_, t)| t))
     }
 }
 

@@ -1,0 +1,130 @@
+//! A small Vec-based element tree implementing `rf_markup::Element`.
+#![allow(dead_code)]
+
+use rf_markup::{AttrValue, Document, Element, NodeKind};
+
+#[derive(Default)]
+pub struct Node {
+    pub tag: String,
+    pub id: Option<String>,
+    pub classes: Vec<String>,
+    pub attrs: Vec<(String, String)>,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    pub state: u32,
+}
+
+#[derive(Default)]
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    pub roots: Vec<usize>,
+    /// When false, `attr("class")` returns None (tests the `has_class` path).
+    pub expose_class_attr: bool,
+}
+
+impl Tree {
+    pub fn new() -> Tree {
+        Tree { expose_class_attr: true, ..Tree::default() }
+    }
+
+    /// Add an element. `classes` is space separated.
+    pub fn add(&mut self, parent: Option<usize>, tag: &str, id: Option<&str>, classes: &str) -> usize {
+        let i = self.nodes.len();
+        self.nodes.push(Node {
+            tag: tag.to_string(),
+            id: id.map(str::to_string),
+            classes: classes.split_whitespace().map(str::to_string).collect(),
+            attrs: if classes.trim().is_empty() { vec![] } else { vec![("class".into(), classes.into())] },
+            parent,
+            ..Node::default()
+        });
+        match parent {
+            Some(p) => self.nodes[p].children.push(i),
+            None => self.roots.push(i),
+        }
+        i
+    }
+
+    pub fn set_attr(&mut self, i: usize, name: &str, value: &str) {
+        self.nodes[i].attrs.push((name.to_string(), value.to_string()));
+    }
+
+    pub fn el(&self, i: usize) -> El<'_> {
+        El { t: self, i }
+    }
+
+    /// Build from parsed markup (elements only). Returns the tree and a map
+    /// from document node index to tree index.
+    pub fn from_doc(doc: &Document) -> (Tree, Vec<Option<usize>>) {
+        let mut t = Tree::new();
+        let mut map = vec![None; doc.nodes.len()];
+        for (i, n) in doc.nodes.iter().enumerate() {
+            let NodeKind::Element { tag, attrs } = &n.kind else { continue };
+            let parent = n.parent.and_then(|p| map[p]);
+            let get = |name: &str| {
+                attrs.iter().find(|a| a.name == name).map(|a| match &a.value {
+                    AttrValue::String(s) => s.clone(),
+                    AttrValue::Flag => String::new(),
+                    AttrValue::Binding(b) => b.clone(),
+                })
+            };
+            let id = get("id");
+            let class = get("class").unwrap_or_default();
+            let ti = t.add(parent, tag, id.as_deref(), &class);
+            for a in attrs.iter().filter(|a| a.name != "id" && a.name != "class") {
+                let v = match &a.value {
+                    AttrValue::String(s) | AttrValue::Binding(s) => s.clone(),
+                    AttrValue::Flag => String::new(),
+                };
+                t.set_attr(ti, &a.name, &v);
+            }
+            map[i] = Some(ti);
+        }
+        (t, map)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct El<'a> {
+    pub t: &'a Tree,
+    pub i: usize,
+}
+
+impl El<'_> {
+    fn node(&self) -> &Node {
+        &self.t.nodes[self.i]
+    }
+}
+
+impl Element for El<'_> {
+    fn tag(&self) -> &str {
+        &self.node().tag
+    }
+    fn id(&self) -> Option<&str> {
+        self.node().id.as_deref()
+    }
+    fn has_class(&self, class: &str) -> bool {
+        self.node().classes.iter().any(|c| c == class)
+    }
+    fn attr(&self, name: &str) -> Option<&str> {
+        let n = self.node();
+        match name {
+            "id" => n.id.as_deref(),
+            "class" if !self.t.expose_class_attr => None,
+            _ => n.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()),
+        }
+    }
+    fn parent(&self) -> Option<Self> {
+        self.node().parent.map(|p| El { t: self.t, i: p })
+    }
+    fn sibling_position(&self) -> (usize, usize) {
+        let sibs = match self.node().parent {
+            Some(p) => &self.t.nodes[p].children,
+            None => &self.t.roots,
+        };
+        (sibs.iter().position(|&s| s == self.i).unwrap_or(0), sibs.len())
+    }
+    fn state(&self) -> u32 {
+        self.node().state
+    }
+}

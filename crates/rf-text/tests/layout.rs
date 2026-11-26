@@ -461,6 +461,20 @@ fn perf_layout_10k_chars() {
     println!("layout of {} chars ({} lines, {} glyphs): {:?} per call", text.len(), l.lines.len(), l.glyphs.len(), per);
     assert_eq!(lines, l.lines.len() * iters as usize);
 
+    // Text full of f-ligatures (ff, fi, fl, ffi, ffl).
+    let lig_para = "The office staff fly a fluffy affable waffle off the fifth floor; officials scoff. ";
+    let mut lig_text = String::new();
+    while lig_text.len() < 10_000 {
+        lig_text.push_str(lig_para);
+    }
+    lig_text.truncate(10_000);
+    let spans = [Span { text: &lig_text, style: style(16.0) }];
+    let t = std::time::Instant::now();
+    for _ in 0..iters {
+        std::hint::black_box(layout(&fc, &spans, &opts));
+    }
+    println!("layout of {} chars with many ligatures: {:?} per call", lig_text.len(), t.elapsed() / iters);
+
     let f = regular();
     let (a, v) = (f.glyph_id('A').unwrap(), f.glyph_id('V').unwrap());
     let t = std::time::Instant::now();

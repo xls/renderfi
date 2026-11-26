@@ -98,9 +98,21 @@ impl TextStyle {
 
 /// Compute the style of `node` given its parent's text style.
 pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> ComputedStyle {
-    let g = |p| ctx.get(node, p).unwrap_or(Value::Null);
-    // inherited: explicitly set on this node, else parent's value
-    let set = |p| ctx.get_set(node, p).cloned();
+    compute_layered(ctx, node, parent_text, &|_| None)
+}
+
+/// Like [`compute`], with a stylesheet layer. A value comes from, in order:
+/// the node itself (set from code or inline `style`), then `sheet` (the CSS
+/// cascade, values already converted to the property's kind), then the
+/// parent (inherited properties only), then the type default.
+pub fn compute_layered(
+    ctx: &Context,
+    node: NodeId,
+    parent_text: &TextStyle,
+    sheet: &dyn Fn(crate::atom::Atom) -> Option<Value>,
+) -> ComputedStyle {
+    let set = |p| ctx.get_set(node, p).cloned().or_else(|| sheet(p));
+    let g = |p| set(p).unwrap_or_else(|| ctx.get(node, p).unwrap_or(Value::Null));
 
     let mut s = L::Style {
         display: if atom(g(a::DISPLAY)) == a::NONE { L::Display::None } else { L::Display::Flex },

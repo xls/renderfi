@@ -1,0 +1,161 @@
+box #root [0 0 860x640]
+  box .menubar [0 0 860x26]
+    text .brand [8 5.5 102x15] text="renderfi Modeler" text-key="app.title" shown="renderfi Modeler"
+    text [126 5.5 20x15] text="File" text-key="menu.file" shown="File"
+    text [162 5.5 22x15] text="Edit" text-key="menu.edit" shown="Edit"
+    text [200 5.5 23x15] text="Add" text-key="menu.add" shown="Add"
+    text [239 5.5 37x15] text="Object" text-key="menu.object" shown="Object"
+    text [292 5.5 41x15] text="Render" text-key="menu.render" shown="Render"
+    text [349 5.5 27x15] text="Help" text-key="menu.help" shown="Help"
+  box .toolbar [0 26 860x38]
+    box .button [8 32.5 56x25] on-click="tool.select"
+      text [19 37.5 34x15] text="Select" text-key="tool.select" shown="Select"
+    box .button .active [70 32.5 53x25] on-click="tool.move"
+      text [81 37.5 31x15] text="Move" text-key="tool.move" shown="Move"
+    box .button [129 32.5 59x25] on-click="tool.rotate"
+      text [140 37.5 37x15] text="Rotate" text-key="tool.rotate" shown="Rotate"
+    box .button [194 32.5 51x25] on-click="tool.scale"
+      text [205 37.5 29x15] text="Scale" text-key="tool.scale" shown="Scale"
+    box .separator [257 34 1x22]
+    box .button [270 32.5 81x25] on-click="snap"
+      text [281 37.5 59x15] text="Snap: Grid"
+    box .spacer [357 45 385x0]
+    box .button .active [748 32.5 50x25] on-click="shading.solid"
+      text [759 37.5 28x15] text="Solid"
+    box .button [804 32.5 48x25] on-click="shading.wire"
+      text [815 37.5 26x15] text="Wire"
+  box .body [0 64 860x364]
+    box .tools [0 64 0x0]
+      box .tool [0 64 0x0] on-click="tool.select"
+        svg .icon [0 64 0x0] src="select"
+      box .tool .active [0 64 0x0] on-click="tool.move"
+        svg .icon [0 64 0x0] src="move"
+      box .tool [0 64 0x0] on-click="tool.rotate"
+        svg .icon [0 64 0x0] src="rotate"
+      box .tool [0 64 0x0] on-click="tool.scale"
+        svg .icon [0 64 0x0] src="scale"
+      box .tool [0 64 0x0] on-click="tool.extrude"
+        svg .icon [0 64 0x0] src="extrude"
+      box .tool [0 64 0x0] on-click="tool.knife"
+        svg .icon [0 64 0x0] src="knife"
+    box .views [0 64 620x364]
+      box .views-row [2 66 616x179]
+        box #view-top .view [2 66 307x179] on-click="view.focus"
+          box .axis-x [3 155.5 305x2]
+          box .axis-y [155.5 67 2x177]
+          box .object [131.1 134.26001 48.8x42.48]
+          box .view-title [11 73 106x15]
+            text .name [11 73 22x15] text="Top"
+            text .mode [41 73 76x15] text="Orthographic"
+        box #view-front .view [311 66 307x179] on-click="view.focus"
+          box .axis-x [312 155.5 305x2]
+          box .axis-y [464.5 67 2x177]
+          box .object [440.1 134.26001 48.8x42.48]
+          box .view-title [320 73 117x15]
+            text .name [320 73 33x15] text="Front"
+            text .mode [361 73 76x15] text="Orthographic"
+      box .views-row [2 247 616x179]
+        box #view-right .view [2 247 307x179] on-click="view.focus"
+          box .axis-x [3 336.5 305x2]
+          box .axis-y [155.5 248 2x177]
+          box .object [131.1 315.26 48.8x42.48]
+          box .view-title [11 254 117x15]
+            text .name [11 254 33x15] text="Right"
+            text .mode [52 254 76x15] text="Orthographic"
+        box #view-persp .view .active [311 247 307x179] on-click="view.focus"
+          box .axis-x [312 336.5 305x2]
+          box .axis-y [464.5 248 2x177]
+          box .object [440.1 315.26 48.8x42.48]
+          box .view-title [320 254 177x15]
+            text .name [320 254 70x15] text="Perspective"
+            text .mode [398 254 99x15] text="User Persp · Solid"
+    box #inspector .inspector [620 64 240x364]
+      box .section [626 70 228x24] on-click="toggle.outliner"
+        text [634 74.5 8x15] text="▾"
+        text [648 74.5 50x15] text="Outliner" text-key="panel.outliner" shown="Outliner"
+      box #outliner .section-body [626 98 228x152]
+        box .row [634 104 212x20] on-click="select"
+          text [640 106.5 93x15] text="Scene Collection"
+        box .row .depth-1 [634 128 212x20] on-click="select"
+          text [654 130.5 44x15] text="Camera"
+        box .row .depth-1 [634 152 212x20] on-click="select"
+          text [654 154.5 29x15] text="Light"
+        box .row .depth-1 .selected [634 176 212x20] on-click="select"
+          text [654 178.5 30x15] text="Cube"
+        box .row .depth-2 [634 200 212x20] on-click="select"
+          text [668 202.5 82x15] text="Bevel modifier"
+        box .row .depth-1 [634 224 212x20] on-click="select"
+          text [654 226.5 48x15] text="Suzanne"
+      box .section [626 254 228x24] on-click="toggle.transform"
+        text [634 258.5 8x15] text="▾"
+        text [648 258.5 62x15] text="Transform" text-key="panel.transform" shown="Transform"
+      box #transform .section-body [626 282 228x86]
+        box .field-row [634 288 212x22]
+          text .label [634 291.5 59x15] text="Location" text-key="field.location" shown="Location"
+          box .field [697 289 47x20]
+            text [704 292 33x14] text="0.000"
+          box .field [748 289 47x20]
+            text [755 292 33x14] text="1.250"
+          box .field [799 289 47x20]
+            text [806 292 33x14] text="0.000"
+        box .field-row [634 314 212x22]
+          text .label [634 317.5 72x15] text="Rotation" text-key="field.rotation" shown="Rotation"
+          box .field [710 315 42.666668x20]
+            text [731.6667 318 14x14] text="0°"
+          box .field [756.6667 315 42.666668x20]
+            text [772.3334 318 20x14] text="45°"
+          box .field [803.3334 315 42.666668x20]
+            text [825.00006 318 14x14] text="0°"
+        box .field-row [634 340 212x22]
+          text .label [634 343.5 59x15] text="Scale" text-key="field.scale" shown="Scale"
+          box .field [697 341 47x20]
+            text [704 344 33x14] text="1.000"
+          box .field [748 341 47x20]
+            text [755 344 33x14] text="1.000"
+          box .field [799 341 47x20]
+            text [806 344 33x14] text="1.000"
+      box .section [626 372 228x24] on-click="toggle.material"
+        text [634 376.5 8x15] text="▾"
+        text [648 376.5 51x15] text="Material" text-key="panel.material" shown="Material"
+      box #material .section-body [626 400 228x57]
+        text [634 406 212x45] text="Copper (Principled). Metallic 1.0, roughness 0.35. Long text wraps inside the panel."
+      box .section [626 461 228x24] on-click="toggle.modifiers"
+        text [634 465.5 8x15] text="▸"
+        text [648 465.5 57x15] text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
+      box #modifiers .section-body .closed [620 64 0x0]
+        text [620 64 0x0] text="Bevel · Subdivision"
+  box .animator [0 428 860x190]
+    box .anim-bar [0 428 860x30]
+      box .button [8 430.5 36x25] on-click="anim.start"
+        text [19 435.5 14x15] text="|<"
+      box .button .active [50 430.5 46x25] on-click="anim.play"
+        text [61 435.5 24x15] text="Play" text-key="anim.play" shown="Play"
+      box .button [102 430.5 36x25] on-click="anim.end"
+        text [113 435.5 14x15] text=">|"
+      text .frame [156 435.5 101x15] text="Frame 48 / 250" text-key="anim.frame" text-args="frame=48; total=250" shown="Frame 48 / 250"
+      box .spacer [275 443 577x0]
+    box .anim-body [0 458 860x160]
+      box .track-names [0 458 160x160]
+        box .track-name [0 480 160x24]
+          text [8 484.5 87x15] text="Cube · Location"
+        box .track-name [0 504 160x24]
+          text [8 508.5 87x15] text="Cube · Rotation"
+        box .track-name [0 528 160x24]
+          text [8 532.5 83x15] text="Camera · Focal"
+      box .tracks [160 458 700x160]
+        box .ruler [160 458 700x22]
+        box .track .odd [160 480 700x24]
+          box .key [188 487 10x10] left=4% on-click="key.select"
+          box .key .selected [377 487 10x10] left=31% on-click="key.select"
+          box .key [664 487 10x10] left=72% on-click="key.select"
+        box .track [160 504 700x24]
+          box .key [244 511 10x10] left=12% on-click="key.select"
+          box .key [545 511 10x10] left=55% on-click="key.select"
+        box .track .odd [160 528 700x24]
+          box .key [314 535 10x10] left=22% on-click="key.select"
+          box .key [776 535 10x10] left=88% on-click="key.select"
+        box .playhead [294.40002 458 2x160]
+  box .statusbar [0 618 860x22]
+    text [10 621.5 142x15] text="Cube selected · 8 vertices" text-key="status.selection" text-args="name=Cube; verts=8" shown="Cube selected · 8 vertices"
+    box .spacer [168 629 514x0]
+    text [698 621.5 152x15] font-family=mono text="backend: fatmap (CPU)"

@@ -1,14 +1,21 @@
-//! Per-frame work on the owner thread: styles -> layout -> text -> display list.
+//! Work done once per frame on the owner thread:
+//! CSS cascade -> styles -> layout -> text -> display list.
+//! Also hit testing, because it walks the same tree in the same order.
 
 use crate::FontSet;
+use crate::animate::Animator;
+use crate::vectors::{VectorImage, VectorStore};
 use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle};
-use rf_core::{Context, NodeId, TypeId, Value, atoms};
+use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
+use rf_markup::{Element, StyleIndex, Vars};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
 use rf_text::{FontCollection, FontId, LayoutOptions, Span, TextLayout};
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -19,23 +26,41 @@ pub struct FrameStats {
     pub render_micros: u128,
     pub commands: usize,
     pub glyphs: usize,
-    /// False when nothing changed and the previous frame was reused.
+    /// False when nothing changed and the previous layout was reused.
     pub relayout: bool,
 }
 
-/// Result of layout for one node.
+/// Layout result of one node.
 #[derive(Clone, Debug)]
 pub struct NodeLayout {
     pub id: NodeId,
-    /// Border box in viewport coordinates.
+    /// Border box in viewport coordinates (scrolling not applied).
     pub rect: Rect,
-    /// Content box (inside border and padding) in viewport coordinates.
+    /// Content box (inside border and padding), viewport coordinates.
     pub content: Rect,
-    /// Scrollable content extent.
+    /// Size of the children's area, for scrolling.
     pub content_size: (f32, f32),
     pub style: ComputedStyle,
-    /// Laid-out text of text nodes, positions relative to `content`.
+    /// Laid-out text of text nodes; positions are relative to `content`.
     pub text: Option<TextLayout>,
+    /// The `cursor` property (inherited).
+    pub cursor: Atom,
+    /// `pointer-events: none` or `disabled` (inherited down the tree).
+    pub ignores_pointer: bool,
+    /// The image of an `svg` node.
+    pub image: Option<Arc<VectorImage>>,
+}
+
+/// What styling needs besides the tree.
+pub(crate) struct StyleInputs<'a> {
+    pub index: Option<&'a StyleIndex>,
+    /// Interaction state bits per node (`rf_markup::state`).
+    pub states: &'a HashMap<NodeId, u32>,
+    /// Active language table.
+    pub language: Option<&'a HashMap<String, String>>,
+    pub vectors: &'a VectorStore,
+    /// Seconds, for transitions.
+    pub now: f64,
 }
 
 #[derive(Default)]
@@ -43,10 +68,17 @@ pub(crate) struct FrameState {
     layouts: Vec<Option<NodeLayout>>,
     order: Vec<NodeId>,
     layout_key: (u64, u32, u32),
-    paint_key: (u64, u64),
+    paint_key: (u64, u64, u64),
     display_list: DisplayList,
     pub(crate) stats: FrameStats,
     force: bool,
+    /// Bumped by scrolling and other paint-only changes.
+    visual_version: u64,
+    warnings: Vec<String>,
+    warned: HashSet<String>,
+    animator: Animator,
+    /// A transition is running: the next update must restyle.
+    animating: bool,
 }
 
 fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
@@ -73,25 +105,115 @@ fn text_layout(fonts: &FontCollection, set: &FontSet, text: &str, t: &TextStyle,
     rf_text::layout(fonts, &[Span { text, style }], &LayoutOptions { max_width, align })
 }
 
+/// The text a text node shows: the translation of `text-key` if there is one,
+/// else `text`. `{name}` placeholders are filled from `text-args`.
+pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>) -> Cow<'a, str> {
+    let Some(n) = ctx.node(node) else { return Cow::Borrowed("") };
+    let plain = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+    let key = n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).unwrap_or("");
+    let template = match (key.is_empty(), language) {
+        (false, Some(table)) => table.get(key).map(|s| s.as_str()).unwrap_or(plain),
+        _ => plain,
+    };
+    let args = n.get_set(atoms::TEXT_ARGS).and_then(Value::as_str).unwrap_or("");
+    if args.is_empty() || !template.contains('{') {
+        return Cow::Borrowed(template);
+    }
+    let mut out = template.to_string();
+    for pair in args.split(';') {
+        if let Some((k, v)) = pair.split_once('=') {
+            out = out.replace(&format!("{{{}}}", k.trim()), v.trim());
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Adapts a node to `rf_markup::Element` for selector matching.
+#[derive(Clone, Copy)]
+struct El<'a> {
+    ctx: &'a Context,
+    id: NodeId,
+    type_names: &'a [Arc<str>],
+    atom_names: &'a [Arc<str>],
+    states: &'a HashMap<NodeId, u32>,
+}
+
+impl<'a> El<'a> {
+    fn node(&self) -> &'a rf_core::Node {
+        self.ctx.node(self.id).expect("live node")
+    }
+}
+
+impl Element for El<'_> {
+    fn tag(&self) -> &str {
+        self.type_names.get(self.node().ty.0 as usize).map(|s| &**s).unwrap_or("")
+    }
+    fn id(&self) -> Option<&str> {
+        self.node().get_set(atoms::ID).and_then(Value::as_str)
+    }
+    fn has_class(&self, class: &str) -> bool {
+        self.node()
+            .get_set(atoms::CLASS)
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.split_whitespace().any(|x| x == class))
+    }
+    /// Strings, keywords and booleans can be matched; other kinds cannot.
+    fn attr(&self, name: &str) -> Option<&str> {
+        let a = self.ctx.lookup_atom(name)?;
+        match self.node().get_set(a)? {
+            Value::String(s) => Some(s),
+            Value::Atom(x) => self.atom_names.get(x.0 as usize).map(|s| &**s),
+            Value::Bool(true) => Some("true"),
+            Value::Bool(false) => None,
+            _ => Some(""),
+        }
+    }
+    fn parent(&self) -> Option<Self> {
+        self.node().parent.map(|p| El { id: p, ..*self })
+    }
+    fn sibling_position(&self) -> (usize, usize) {
+        match self.node().parent.and_then(|p| self.ctx.node(p)) {
+            Some(p) => (p.children.iter().position(|&c| c == self.id).unwrap_or(0), p.children.len()),
+            None => (0, 1),
+        }
+    }
+    fn state(&self) -> u32 {
+        let mut s = self.states.get(&self.id).copied().unwrap_or(0);
+        if self.node().get_set(atoms::DISABLED) == Some(&Value::Bool(true)) {
+            s |= rf_markup::state::DISABLED;
+        }
+        s
+    }
+}
+
 struct Adapter<'a> {
     ctx: &'a Context,
     styles: &'a [Option<ComputedStyle>],
     fonts: &'a FontCollection,
     font_set: Option<FontSet>,
     text_type: Option<TypeId>,
+    svg_type: Option<TypeId>,
+    language: Option<&'a HashMap<String, String>>,
+    vectors: &'a VectorStore,
     out: Vec<Option<L::Layout>>,
     memo: RefCell<HashMap<(NodeId, u32), (f32, f32)>>,
 }
 
-impl Adapter<'_> {
-    fn text_of(&self, node: NodeId) -> Option<&str> {
-        let n = self.ctx.node(node)?;
-        let tt = self.text_type?;
-        if !self.ctx.registry().is_a(n.ty, tt) {
-            return None;
-        }
-        Some(n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or(""))
+/// True if `node` is of type `ty` or derives from it.
+fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
+    match (ctx.node(node), ty) {
+        (Some(n), Some(t)) => ctx.registry().is_a(n.ty, t),
+        _ => false,
     }
+}
+
+/// The image of an `svg` node (None for other nodes or a bad `src`).
+fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore) -> Option<Result<Arc<VectorImage>, String>> {
+    if !is_kind(ctx, node, svg_type) {
+        return None;
+    }
+    let src = ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str)?;
+    Some(vectors.get(src))
 }
 
 impl L::LayoutTree for Adapter<'_> {
@@ -107,29 +229,36 @@ impl L::LayoutTree for Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        let text = self.text_of(node)?;
+        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors) {
+            let (w, h) = img.size_for(known.width, known.height);
+            return Some(L::Size { width: w, height: h });
+        }
+        if !is_kind(self.ctx, node, self.text_type) {
+            return None;
+        }
         let set = self.font_set?;
+        let text = resolve_text(self.ctx, node, self.language);
         let ts = &self.styles[node.index().unwrap()].as_ref().unwrap().text;
         let max_width = match (known.width, available.width) {
             (Some(w), _) => Some(w),
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
-                // min-content: the widest unbreakable word
+                // min-content: the widest word
                 let w = text
                     .split_whitespace()
                     .map(|word| text_layout(self.fonts, &set, word, ts, None).width)
                     .fold(0.0f32, f32::max);
-                let h = text_layout(self.fonts, &set, text, ts, Some(w.max(1.0))).height;
-                return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+                let h = text_layout(self.fonts, &set, &text, ts, Some(w.max(1.0))).height;
+                return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
         };
         let key = (node, max_width.map_or(u32::MAX, |w| w.to_bits()));
         if let Some(&(w, h)) = self.memo.borrow().get(&key) {
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
-        let tl = text_layout(self.fonts, &set, text, ts, max_width);
-        // ceil so rounding never forces an extra wrap
+        let tl = text_layout(self.fonts, &set, &text, ts, max_width);
+        // round up so rounding never forces an extra line break
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
         self.memo.borrow_mut().insert(key, (w, h));
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
@@ -144,24 +273,52 @@ impl L::LayoutTree for Adapter<'_> {
 }
 
 impl FrameState {
+    /// Force a full restyle and relayout on the next update.
     pub fn invalidate(&mut self) {
         self.force = true;
+    }
+
+    /// Force a new display list (for paint-only changes such as scrolling).
+    pub fn invalidate_paint(&mut self) {
+        self.visual_version += 1;
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.animating
+    }
+
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.warnings)
+    }
+
+    fn warn(&mut self, w: String) {
+        if self.warned.insert(w.clone()) {
+            self.warnings.push(w);
+        }
     }
 
     pub fn layout(&self, node: NodeId) -> Option<&NodeLayout> {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node)
     }
 
-    pub fn update(&mut self, ctx: &mut Context, fonts: &FontCollection, font_set: Option<FontSet>, width: f32, height: f32) -> FrameStats {
+    pub fn update(
+        &mut self,
+        ctx: &mut Context,
+        fonts: &FontCollection,
+        font_set: Option<FontSet>,
+        inputs: &StyleInputs,
+        width: f32,
+        height: f32,
+    ) -> FrameStats {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
-        if key == self.layout_key && !self.force {
+        if key == self.layout_key && !self.force && !self.animating {
             self.stats.relayout = false;
             return self.stats;
         }
         let t0 = Instant::now();
         self.force = false;
         self.layout_key = key;
-        self.paint_key = (0, 0);
+        self.paint_key = (0, 0, 0);
         self.layouts.clear();
         self.order.clear();
         let Some(root) = ctx.root() else {
@@ -169,12 +326,45 @@ impl FrameState {
             return self.stats;
         };
 
-        // 1. styles, top down (inherited text properties flow from the parent)
+        // names for selector matching
+        let type_names: Vec<Arc<str>> = std::iter::once(Arc::<str>::from(""))
+            .chain(ctx.registry().ids().map(|t| {
+                ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))
+            }))
+            .collect();
+        let atom_names = ctx.atom_names();
+
+        // 1. cascade + styles, top down. Inherited properties and CSS
+        //    variables flow from parent to child.
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
-        let mut stack = vec![(root, TextStyle::ROOT)];
-        while let Some((id, parent_text)) = stack.pop() {
-            let mut cs = style::compute(ctx, id, &parent_text);
+        let mut extra: Vec<(NodeId, Atom, bool)> = vec![(NodeId::NULL, Atom::NONE, false); 0];
+        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false)];
+        let mut new_warnings = Vec::new();
+        let mut any_running = false;
+        while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores)) = stack.pop() {
+            let (sheet_values, vars) = match inputs.index {
+                Some(index) => {
+                    let el = El { ctx, id, type_names: &type_names, atom_names: &atom_names, states: inputs.states };
+                    let c = index.cascade(el, (width, height), &[], &parent_vars);
+                    let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(c.declarations.len());
+                    for (name, value) in &c.declarations {
+                        let Some(a) = ctx.lookup_atom(name) else {
+                            new_warnings.push(format!("CSS: unknown property '{name}'"));
+                            continue;
+                        };
+                        match ctx.convert(id, a, &Value::from(value.as_str())) {
+                            Ok(v) => vals.push((a, v)),
+                            Err(rf_core::Error::UnknownProperty) => {} // fine: the rule also matched other node types
+                            Err(e) => new_warnings.push(format!("CSS: {name}: {value}: {e}")),
+                        }
+                    }
+                    (vals, Arc::new(c.vars))
+                }
+                None => (Vec::new(), parent_vars.clone()),
+            };
+            let lookup = |a: Atom| sheet_values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
+            let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup);
             if id == root {
                 // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
                 if cs.layout.size.width == L::Dimension::Auto {
@@ -184,24 +374,52 @@ impl FrameState {
                     cs.layout.size.height = L::Dimension::Px(height);
                 }
             }
+            let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a));
+            match explicit(atoms::TRANSITION) {
+                Some(Value::String(t)) if !t.is_empty() => {
+                    let specs = self.animator.specs(&t, &mut new_warnings);
+                    let r = self.animator.apply(id, &mut cs, &specs, inputs.now);
+                    any_running |= r.any;
+                }
+                _ => self.animator.clear(id),
+            }
+            let cursor = match explicit(atoms::CURSOR) {
+                Some(Value::Atom(c)) => c,
+                _ => parent_cursor,
+            };
+            let ignores = parent_ignores
+                || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
+                || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
+            extra.push((id, cursor, ignores));
             let text = cs.text;
             styles[id.index().unwrap()] = Some(cs);
             self.order.push(id);
             if let Some(n) = ctx.node(id) {
                 for &c in n.children.iter().rev() {
-                    stack.push((c, text));
+                    stack.push((c, text, vars.clone(), cursor, ignores));
                 }
             }
+        }
+        for w in new_warnings {
+            self.warn(w);
+        }
+        self.animating = any_running;
+        if self.animator.len() > 2 * self.order.len() + 64 {
+            self.animator.prune(|n| ctx.node(n).is_some());
         }
 
         // 2. flexbox
         let text_type = ctx.registry().find(atoms::TEXT);
+        let svg_type = ctx.registry().find(atoms::SVG);
         let mut adapter = Adapter {
             ctx,
             styles: &styles,
             fonts,
             font_set,
             text_type,
+            svg_type,
+            language: inputs.language,
+            vectors: inputs.vectors,
             out: vec![None; cap],
             memo: RefCell::new(HashMap::new()),
         };
@@ -211,8 +429,13 @@ impl FrameState {
             L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) },
         );
         let local = adapter.out;
+        let is_text = |id: NodeId| is_kind(ctx, id, text_type);
 
         // 3. absolute positions + final text layout
+        let mut extra_by_index: Vec<(Atom, bool)> = vec![(atoms::DEFAULT, false); cap];
+        for (id, c, ig) in extra {
+            extra_by_index[id.index().unwrap()] = (c, ig);
+        }
         self.layouts = vec![None; cap];
         let mut stack = vec![(root, 0.0f32, 0.0f32)];
         while let Some((id, px, py)) = stack.pop() {
@@ -228,10 +451,10 @@ impl FrameState {
                 (rect.width - b.left - b.right - pad(p.left) - pad(p.right)).max(0.0),
                 (rect.height - b.top - b.bottom - pad(p.top) - pad(p.bottom)).max(0.0),
             );
-            let text = match (text_type, font_set, ctx.node(id)) {
-                (Some(tt), Some(set), Some(n)) if ctx.registry().is_a(n.ty, tt) => {
-                    let s = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
-                    Some(text_layout(fonts, &set, s, &cs.text, Some(content.width + 0.5)))
+            let text = match font_set {
+                Some(set) if is_text(id) => {
+                    let s = resolve_text(ctx, id, inputs.language);
+                    Some(text_layout(fonts, &set, &s, &cs.text, Some(content.width + 0.5)))
                 }
                 _ => None,
             };
@@ -240,6 +463,15 @@ impl FrameState {
                     stack.push((c, rect.x, rect.y));
                 }
             }
+            let (cursor, ignores_pointer) = extra_by_index[i];
+            let image = match image_of(ctx, id, svg_type, inputs.vectors) {
+                Some(Ok(img)) => Some(img),
+                Some(Err(e)) => {
+                    self.warn(e);
+                    None
+                }
+                None => None,
+            };
             self.layouts[i] = Some(NodeLayout {
                 id,
                 rect,
@@ -247,6 +479,9 @@ impl FrameState {
                 content_size: (l.content_size.width, l.content_size.height),
                 style: cs,
                 text,
+                cursor,
+                ignores_pointer,
+                image,
             });
         }
         ctx.clear_dirty();
@@ -259,21 +494,31 @@ impl FrameState {
         self.stats
     }
 
-    pub fn display_list(&mut self, ctx: &Context) -> &DisplayList {
-        let key = (ctx.paint_version(), self.layout_key.0);
+    /// Largest scroll offset of a scroll container (0 when content fits).
+    pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
+        match self.layout(node) {
+            Some(l) => ((l.content_size.0 - l.rect.width).max(0.0), (l.content_size.1 - l.rect.height).max(0.0)),
+            None => (0.0, 0.0),
+        }
+    }
+
+    pub fn display_list(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>) -> &DisplayList {
+        let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
             return &self.display_list;
         }
         let t0 = Instant::now();
         self.paint_key = key;
-        let dl = &mut self.display_list;
+        let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
         if let Some(root) = ctx.root() {
-            // (node, opacity, entering?)
-            let mut stack = vec![(root, 1.0f32, true)];
-            while let Some((id, parent_opacity, enter)) = stack.pop() {
-                let Some(l) = self.layouts.get(id.index().unwrap()).and_then(|l| l.as_ref()) else { continue };
+            // (node, opacity, scroll offset applied to this node, entering?)
+            let mut stack = vec![(root, 1.0f32, (0.0f32, 0.0f32), true)];
+            while let Some((id, parent_opacity, off, enter)) = stack.pop() {
+                let Some(l) = self.layout(id) else { continue };
                 if !enter {
+                    // leaving a clipping node: draw its scrollbar on top, then pop the clip
+                    self.scrollbar(&mut dl, id, off, scroll);
                     dl.pop_clip();
                     continue;
                 }
@@ -285,43 +530,101 @@ impl FrameState {
                 if op <= 0.0 {
                     continue;
                 }
+                let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
                 let fill = if ps.gradient_to >> 24 != 0 {
                     Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
                 } else {
                     Fill::Solid(with_opacity(ps.background, op))
                 };
-                dl.rect(l.rect, ps.border_radius, fill);
-                dl.border(l.rect, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
+                dl.rect(r, ps.border_radius, fill);
+                dl.border(r, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
                 if let Some(t) = &l.text {
+                    let (cx, cy) = (l.content.x - off.0, l.content.y - off.1);
                     let mut run: Vec<GlyphInstance> = Vec::with_capacity(t.glyphs.len());
                     let mut color = None;
                     for g in &t.glyphs {
-                        if color.is_some_and(|c| c != g.color) {
-                            dl.glyphs(with_opacity(color.unwrap(), op), std::mem::take(&mut run));
+                        if let Some(c) = color.filter(|&c| c != g.color) {
+                            dl.glyphs(with_opacity(c, op), std::mem::take(&mut run));
                         }
                         color = Some(g.color);
-                        run.push(GlyphInstance { font: g.font, glyph: g.glyph, x: l.content.x + g.x, y: l.content.y + g.y, size: g.size });
+                        run.push(GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size });
                     }
                     if let Some(c) = color {
                         dl.glyphs(with_opacity(c, op), run);
                     }
                 }
+                if let Some(img) = &l.image {
+                    let c = l.content;
+                    img.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), l.style.text.color, op);
+                }
                 let Some(n) = ctx.node(id) else { continue };
+                let mut child_off = off;
                 if ps.clip {
-                    dl.push_clip(l.rect, ps.border_radius);
-                    stack.push((id, op, false));
+                    dl.push_clip(r, ps.border_radius);
+                    stack.push((id, op, off, false));
+                    if let Some(s) = scroll.get(&id) {
+                        child_off = (off.0 + s.0, off.1 + s.1);
+                    }
                 }
                 for &c in n.children.iter().rev() {
-                    stack.push((c, op, true));
+                    stack.push((c, op, child_off, true));
                 }
             }
         }
         self.stats.commands = dl.len();
         self.stats.display_list_micros = t0.elapsed().as_micros();
+        self.display_list = dl;
         &self.display_list
     }
 
-    pub fn dump(&self, ctx: &Context) -> String {
+    fn scrollbar(&self, dl: &mut DisplayList, id: NodeId, off: (f32, f32), scroll: &HashMap<NodeId, (f32, f32)>) {
+        let Some(l) = self.layout(id) else { return };
+        if l.style.layout.overflow != L::Overflow::Scroll {
+            return;
+        }
+        let (_, max_y) = self.max_scroll(id);
+        if max_y <= 0.5 {
+            return;
+        }
+        let sy = scroll.get(&id).map_or(0.0, |s| s.1);
+        let h = l.rect.height;
+        let thumb = (h * h / l.content_size.1).max(24.0).min(h);
+        let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
+        let x = l.rect.x - off.0 + l.rect.width - 8.0;
+        dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
+    }
+
+    /// The topmost node under (x, y) that takes pointer input.
+    pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
+        let root = ctx.root()?;
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0))
+    }
+
+    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {
+        let l = self.layout(id)?;
+        if l.style.layout.display == L::Display::None {
+            return None;
+        }
+        let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
+        let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        if l.style.paint.clip && !inside {
+            return None;
+        }
+        let mut child_off = off;
+        if l.style.paint.clip
+            && let Some(s) = scroll.get(&id) {
+                child_off = (off.0 + s.0, off.1 + s.1);
+            }
+        // children paint after their parent, so the last child is on top
+        for &c in ctx.node(id)?.children.iter().rev() {
+            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off) {
+                return Some(h);
+            }
+        }
+        (inside && !l.ignores_pointer).then_some(id)
+    }
+
+    pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         let mut stack = vec![(root, 0usize)];
@@ -332,16 +635,24 @@ impl FrameState {
             if let Some(Value::String(s)) = n.get_set(atoms::ID) {
                 let _ = write!(out, " #{s}");
             }
+            if let Some(Value::String(s)) = n.get_set(atoms::CLASS) {
+                for c in s.split_whitespace() {
+                    let _ = write!(out, " .{c}");
+                }
+            }
             if let Some(l) = self.layout(id) {
                 let r = l.rect;
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
             for (a, v) in &n.props {
-                if *a == atoms::ID {
+                if *a == atoms::ID || *a == atoms::CLASS {
                     continue;
                 }
                 let name = ctx.atom_name(*a).unwrap_or_default();
                 let _ = write!(out, " {name}={}", fmt_value(ctx, v));
+            }
+            if n.get_set(atoms::TEXT_KEY).is_some() {
+                let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
             for &c in n.children.iter().rev() {
@@ -352,7 +663,7 @@ impl FrameState {
     }
 }
 
-fn fmt_value(ctx: &Context, v: &Value) -> String {
+pub(crate) fn fmt_value(ctx: &Context, v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),

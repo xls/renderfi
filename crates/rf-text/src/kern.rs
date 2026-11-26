@@ -184,7 +184,7 @@ fn pair_sub(g: &[u8], st: usize, left: u16, right: u16) -> Option<i16> {
     }
 }
 
-fn coverage(g: &[u8], c: usize, glyph: u16) -> Option<usize> {
+pub(crate) fn coverage(g: &[u8], c: usize, glyph: u16) -> Option<usize> {
     let format = u16_at(g, c)?;
     let n = u16_at(g, c + 2)? as usize;
     let (mut lo, mut hi) = (0usize, n);
@@ -227,7 +227,7 @@ fn class(g: &[u8], c: usize, glyph: u16) -> u16 {
     class_opt(g, c, glyph).unwrap_or(0)
 }
 
-fn class_opt(g: &[u8], c: usize, glyph: u16) -> Option<u16> {
+pub(crate) fn class_opt(g: &[u8], c: usize, glyph: u16) -> Option<u16> {
     match u16_at(g, c)? {
         1 => {
             let start = u16_at(g, c + 2)?;

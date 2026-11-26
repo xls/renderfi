@@ -47,6 +47,8 @@ pub(crate) struct FontInfo {
     pub loca: Option<Tab>,
     pub glyf: Option<Tab>,
     pub cff: bool,
+    /// The `CFF ` table and what was parsed from it (None: no usable CFF 1 data).
+    pub cff_outlines: Option<(Tab, crate::cff::Cff)>,
     pub cmap: Option<Cmap>,
     pub name: Option<Tab>,
     /// 'kern' format 0 pair array (absolute offset of first pair) and pair count.
@@ -54,6 +56,9 @@ pub(crate) struct FontInfo {
     pub gpos: Option<Tab>,
     /// For each kerning lookup: PairPos subtable offsets relative to the GPOS table.
     pub gpos_lookups: Vec<Vec<u32>>,
+    /// GSUB table and its resolved ligature / single substitution lookups.
+    pub gsub: Option<(Tab, crate::gsub::Gsub)>,
+    pub gdef: Option<Tab>,
 }
 
 const TAG_TTCF: [u8; 4] = *b"ttcf";
@@ -132,11 +137,19 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         }
 
     let (loca, glyf) = if cff { (None, None) } else { (find(b"loca"), find(b"glyf")) };
+    let cff_outlines = if cff {
+        find(b"CFF ").and_then(|t| crate::cff::parse(t.get(data)).map(|c| (t, c)))
+    } else {
+        None
+    };
     let cmap = find(b"cmap").and_then(|t| select_cmap(data, t));
     let name = find(b"name");
     let kern_pairs = find(b"kern").and_then(|t| parse_kern(t.get(data)).map(|(o, n)| (t.off + o, n)));
     let gpos = find(b"GPOS");
     let gpos_lookups = gpos.map(|t| crate::kern::resolve_gpos(t.get(data))).unwrap_or_default();
+    let gdef = find(b"GDEF");
+    let gdef_data = gdef.map_or(&[][..], |t| t.get(data));
+    let gsub = find(b"GSUB").and_then(|t| crate::gsub::parse(t.get(data), gdef_data, num_glyphs).map(|g| (t, g)));
 
     Ok(FontInfo {
         metrics,
@@ -147,11 +160,14 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         loca,
         glyf,
         cff,
+        cff_outlines,
         cmap,
         name,
         kern_pairs,
         gpos,
         gpos_lookups,
+        gsub,
+        gdef,
     })
 }
 

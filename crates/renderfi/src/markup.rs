@@ -1,0 +1,182 @@
+//! Loading markup into the tree.
+//!
+//! Markup is only another way to call the same API: every element becomes
+//! `Context::create`, every attribute `Context::set` (or `Ui::set_style` for
+//! `style`). There is no markup-only behaviour to keep in sync.
+
+use crate::{Diagnostic, Error, NodeId, Ui, atoms};
+use rf_markup::{AttrValue, Document, NodeKind, Pos};
+
+impl Ui {
+    /// Parse markup and build its single root element (not attached anywhere).
+    /// `<style>` blocks become a stylesheet named after the new root.
+    /// On any error nothing is created and all problems are returned.
+    pub fn load_markup(&mut self, src: &str) -> Result<NodeId, Vec<Diagnostic>> {
+        let doc = rf_markup::parse_document(src)?;
+        let roots: Vec<usize> = doc.roots.iter().copied().filter(|&i| matches!(doc.nodes[i].kind, NodeKind::Element { .. })).collect();
+        if roots.len() != 1 {
+            let pos = roots.get(1).map_or(Pos { line: 1, col: 1 }, |&i| doc.nodes[i].pos);
+            return Err(vec![diag(pos, format!("markup must have exactly one root element, found {}; wrap them in <box>", roots.len()))]);
+        }
+        let mut errors = Vec::new();
+        let mut created = Vec::new();
+        let root = self.build_element(&doc, roots[0], &mut errors, &mut created);
+        match root {
+            Some(root) if errors.is_empty() => {
+                if !doc.stylesheets.is_empty() {
+                    let mut merged = rf_markup::Stylesheet::default();
+                    for s in doc.stylesheets {
+                        merged.rules.extend(s.rules);
+                    }
+                    self.put_stylesheet(&sheet_name(root), merged);
+                }
+                Ok(root)
+            }
+            _ => {
+                // all or nothing
+                for n in created {
+                    let _ = self.ctx.destroy(n);
+                }
+                Err(errors)
+            }
+        }
+    }
+
+    /// Hot reload: build `src`, and if it loads, put it in place of `old`
+    /// (same parent position, root status kept). On errors `old` stays.
+    pub fn reload_markup(&mut self, old: NodeId, src: &str) -> Result<NodeId, Vec<Diagnostic>> {
+        let new = self.load_markup(src)?;
+        let parent = self.ctx.node(old).and_then(|n| n.parent);
+        let was_root = self.ctx.root() == Some(old);
+        if let Some(p) = parent {
+            let siblings = self.ctx.node(p).map(|n| n.children.clone()).unwrap_or_default();
+            let _ = self.ctx.append_child(p, new);
+            // move the new node to the old one's position
+            let idx = siblings.iter().position(|&c| c == old).unwrap_or(siblings.len());
+            for &after in &siblings[idx + 1..] {
+                let _ = self.ctx.append_child(p, after);
+            }
+        }
+        if was_root {
+            let _ = self.ctx.set_root(new);
+        }
+        self.remove_stylesheet(&sheet_name(old));
+        let _ = self.ctx.destroy(old);
+        Ok(new)
+    }
+
+    fn build_element(&mut self, doc: &Document, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        let mnode = &doc.nodes[i];
+        let NodeKind::Element { tag, attrs } = &mnode.kind else { return None };
+        let node = match self.ctx.create(tag.as_str()) {
+            Ok(n) => n,
+            Err(_) => {
+                let known: Vec<String> = self.type_names();
+                errors.push(diag(mnode.pos, format!("unknown element <{tag}>{}", suggest(tag, &known))));
+                return None;
+            }
+        };
+        created.push(node);
+
+        for a in attrs {
+            let r = match &a.value {
+                AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
+                AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
+                AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
+                AttrValue::Binding(expr) => {
+                    errors.push(diag(a.pos, format!("data bindings are not supported yet: {}={{{expr}}}", a.name)));
+                    continue;
+                }
+            };
+            if let Err(e) = r {
+                errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e)));
+            }
+        }
+
+        let is_text = self.ctx.type_info(node).is_some_and(|t| t.property(atoms::TEXT).is_some());
+        let mut text = String::new();
+        for &c in &mnode.children {
+            match &doc.nodes[c].kind {
+                NodeKind::Text(t) if is_text => {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(t);
+                }
+                NodeKind::Text(t) => {
+                    // loose text inside a container becomes its own text node
+                    match self.ctx.create(atoms::TEXT) {
+                        Ok(tn) => {
+                            created.push(tn);
+                            let _ = self.ctx.set(tn, atoms::TEXT, t.as_str());
+                            let _ = self.ctx.append_child(node, tn);
+                        }
+                        Err(e) => errors.push(diag(doc.nodes[c].pos, e.to_string())),
+                    }
+                }
+                NodeKind::Element { tag: ctag, .. } if is_text => {
+                    errors.push(diag(doc.nodes[c].pos, format!("<{tag}> holds text only; <{ctag}> inside it is not supported yet")));
+                }
+                NodeKind::Element { .. } => {
+                    if let Some(child) = self.build_element(doc, c, errors, created) {
+                        let _ = self.ctx.append_child(node, child);
+                    }
+                }
+            }
+        }
+        if is_text && !text.is_empty() {
+            let _ = self.ctx.set(node, atoms::TEXT, text);
+        }
+        Some(node)
+    }
+
+    fn type_names(&self) -> Vec<String> {
+        let r = self.ctx.registry();
+        r.ids().filter_map(|t| r.get(t).and_then(|i| self.ctx.atom_name(i.name))).map(|s| s.to_string()).collect()
+    }
+
+    fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
+        match e {
+            Error::UnknownProperty => {
+                let props: Vec<String> = self
+                    .ctx
+                    .type_info(node)
+                    .map(|t| t.props.iter().filter_map(|p| self.ctx.atom_name(p.name)).map(|s| s.to_string()).collect())
+                    .unwrap_or_default();
+                format!("unknown attribute '{name}'{}", suggest(name, &props))
+            }
+            other => format!("attribute '{name}': {other}"),
+        }
+    }
+}
+
+/// Stylesheet slot used for a markup root's `<style>` blocks.
+fn sheet_name(root: NodeId) -> String {
+    format!("markup:{:x}", root.0)
+}
+
+fn diag(pos: Pos, message: String) -> Diagnostic {
+    Diagnostic { pos, message }
+}
+
+/// "; did you mean 'x'?" for the closest name, if it is close enough.
+fn suggest(word: &str, options: &[String]) -> String {
+    let best = options.iter().map(|o| (edit_distance(word, o), o)).min_by_key(|(d, _)| *d);
+    match best {
+        Some((d, o)) if d <= 2.max(word.len() / 3) => format!("; did you mean '{o}'?"),
+        _ => String::new(),
+    }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, &cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}

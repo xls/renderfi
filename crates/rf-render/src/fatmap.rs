@@ -1,6 +1,6 @@
 //! fatmap backend: the display list on the CPU, multithreaded and deterministic.
 
-use crate::{Cmd, DisplayList, Fill, Rect};
+use crate::{Cmd, DisplayList, Fill, FillRule, LineCap, LineJoin, Paint, PathVerb, Rect, Spread, Transform};
 use fatmap_sys as fm;
 use rf_text::{FontCollection, FontId, GlyphId, OutlineSink};
 use std::collections::HashMap;
@@ -43,6 +43,14 @@ impl Surface {
             std::slice::from_raw_parts((s.data as *const u8).add(y * s.stride as usize) as *const u32, s.width as usize)
         })
     }
+    /// All pixels (premultiplied 0xAARRGGBB) and the row stride in pixels.
+    pub fn pixels(&self) -> (&[u32], u32) {
+        let s = unsafe { &*self.raw };
+        let stride = s.stride as usize / 4;
+        let len = stride * (s.height as usize - 1) + s.width as usize;
+        (unsafe { std::slice::from_raw_parts(s.data as *const u32, len) }, stride as u32)
+    }
+
     /// FNV-1a over the pixels: a cheap fingerprint for golden tests.
     pub fn hash(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -111,6 +119,9 @@ pub struct FatmapRenderer {
     executor: *mut fm::fm_executor,
     /// Glyph outlines in font units (y up), flattened once by fatmap per use.
     glyphs: HashMap<(FontId, GlyphId), Option<Path2D>>,
+    /// Vector paths by `Path::id`, with the frame they were last used in.
+    paths: HashMap<u64, (Path2D, u64)>,
+    frame: u64,
     stats: RenderStats,
 }
 
@@ -129,7 +140,7 @@ impl FatmapRenderer {
     pub fn new(threads: u32) -> FatmapRenderer {
         unsafe { fm::fm_init() };
         let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
-        FatmapRenderer { executor, glyphs: HashMap::new(), stats: RenderStats::default() }
+        FatmapRenderer { executor, glyphs: HashMap::new(), paths: HashMap::new(), frame: 0, stats: RenderStats::default() }
     }
 
     pub fn stats(&self) -> RenderStats {
@@ -139,6 +150,7 @@ impl FatmapRenderer {
     /// Render `list` into `target`. `scale` = device pixels per logical pixel.
     pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
         let t0 = std::time::Instant::now();
+        self.frame += 1;
         let mut glyph_count = 0;
         // paths and paints referenced by deferred commands stay alive until the flush
         let mut keep_paths: Vec<Path2D> = Vec::new();
@@ -208,6 +220,35 @@ impl FatmapRenderer {
                         fm::fm2d_fill_path(ctx, run.0, fm::FM_FILL_NONZERO);
                         keep_paths.push(run);
                     }
+                    Cmd::Path { path, transform, fill, stroke } => {
+                        let id = path.id();
+                        let entry = self.paths.entry(id).or_insert_with(|| (build_path(&path.verbs), 0));
+                        entry.1 = self.frame;
+                        let p = entry.0.0;
+                        let t = transform;
+                        fm::fm2d_save(ctx);
+                        fm::fm2d_set_transform(ctx, t[0] * scale, t[1] * scale, t[2] * scale, t[3] * scale, t[4] * scale, t[5] * scale);
+                        if let Some((paint, rule)) = fill {
+                            if let Some(fp) = set_paint(ctx, paint, true) {
+                                keep_paints.push(fp);
+                            }
+                            let r = if *rule == FillRule::EvenOdd { fm::FM_FILL_EVENODD } else { fm::FM_FILL_NONZERO };
+                            fm::fm2d_fill_path(ctx, p, r);
+                        }
+                        if let Some((paint, st)) = stroke {
+                            if let Some(sp) = set_paint(ctx, paint, false) {
+                                keep_paints.push(sp);
+                            }
+                            fm::fm2d_set_line_width(ctx, st.width);
+                            fm::fm2d_set_line_cap(ctx, match st.cap { LineCap::Butt => 0, LineCap::Round => 1, LineCap::Square => 2 });
+                            fm::fm2d_set_line_join(ctx, match st.join { LineJoin::Miter => 0, LineJoin::Round => 1, LineJoin::Bevel => 2 });
+                            fm::fm2d_set_miter_limit(ctx, st.miter_limit);
+                            fm::fm2d_set_line_dash(ctx, st.dash.as_ptr(), st.dash.len() as i32);
+                            fm::fm2d_set_line_dash_offset(ctx, st.dash_offset);
+                            fm::fm2d_stroke_path(ctx, p);
+                        }
+                        fm::fm2d_restore(ctx);
+                    }
                     Cmd::PushClip { rect, radius } => {
                         fm::fm2d_save(ctx);
                         fm::fm2d_begin_path(ctx);
@@ -229,6 +270,11 @@ impl FatmapRenderer {
             }
         }
         drop(keep_paths);
+        // forget paths not drawn for a while (their owners were dropped or hidden)
+        if self.paths.len() > 256 {
+            let keep_after = self.frame.saturating_sub(120);
+            self.paths.retain(|_, (_, used)| *used >= keep_after);
+        }
         self.stats = RenderStats {
             commands: list.cmds.len(),
             glyphs: glyph_count,
@@ -249,6 +295,68 @@ impl Drop for FatmapRenderer {
         if !self.executor.is_null() {
             unsafe { fm::fm_executor_destroy(self.executor) }
         }
+    }
+}
+
+fn build_path(verbs: &[PathVerb]) -> Path2D {
+    let p = Path2D::new();
+    for v in verbs {
+        unsafe {
+            match *v {
+                PathVerb::MoveTo(x, y) => fm::fm2d_path_move_to(p.0, x, y),
+                PathVerb::LineTo(x, y) => fm::fm2d_path_line_to(p.0, x, y),
+                PathVerb::QuadTo(cx, cy, x, y) => fm::fm2d_path_quad_to(p.0, cx, cy, x, y),
+                PathVerb::CubicTo(a, b, c, d, x, y) => fm::fm2d_path_bezier_to(p.0, a, b, c, d, x, y),
+                PathVerb::Close => fm::fm2d_path_close(p.0),
+            }
+        }
+    }
+    p
+}
+
+/// Set the fill or stroke paint. Returns a gradient object to release after the flush.
+unsafe fn set_paint(ctx: *mut fm::fm2d_ctx, paint: &Paint, fill: bool) -> Option<*mut fm::fm2d_paint> {
+    let spread = |s: &Spread| match s {
+        Spread::Pad => fm::FM_EXTEND_PAD,
+        Spread::Reflect => fm::FM_EXTEND_REFLECT,
+        Spread::Repeat => fm::FM_EXTEND_REPEAT,
+    };
+    let affine = |t: &Transform| fm::fm_affine { a: t[0], b: t[1], c: t[2], d: t[3], e: t[4], f: t[5] };
+    unsafe {
+        let p = match paint {
+            Paint::Solid(c) => {
+                if fill {
+                    fm::fm2d_set_fill_color(ctx, *c)
+                } else {
+                    fm::fm2d_set_stroke_color(ctx, *c)
+                }
+                return None;
+            }
+            Paint::Linear { x1, y1, x2, y2, stops, spread: sp, transform } => {
+                let p = fm::fm2d_paint_linear(*x1, *y1, *x2, *y2);
+                for (o, c) in stops.iter() {
+                    fm::fm2d_paint_add_stop(p, *o, *c);
+                }
+                fm::fm2d_paint_set_extend(p, spread(sp));
+                fm::fm2d_paint_set_transform(p, &affine(transform));
+                p
+            }
+            Paint::Radial { cx, cy, r, fx, fy, stops, spread: sp, transform } => {
+                let p = fm::fm2d_paint_radial(*fx, *fy, 0.0, *cx, *cy, *r);
+                for (o, c) in stops.iter() {
+                    fm::fm2d_paint_add_stop(p, *o, *c);
+                }
+                fm::fm2d_paint_set_extend(p, spread(sp));
+                fm::fm2d_paint_set_transform(p, &affine(transform));
+                p
+            }
+        };
+        if fill {
+            fm::fm2d_set_fill_paint(ctx, p)
+        } else {
+            fm::fm2d_set_stroke_paint(ctx, p)
+        }
+        Some(p)
     }
 }
 

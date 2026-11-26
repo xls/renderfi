@@ -15,3 +15,6 @@ rf-core = { path = "../rf-core" }
 rf-layout = { path = "../rf-layout" }
 rf-text = { path = "../rf-text" }
 rf-render = { path = "../rf-render" }
+rf-markup = { path = "../rf-markup" }
+rf-svg = { path = "../rf-svg" }
+

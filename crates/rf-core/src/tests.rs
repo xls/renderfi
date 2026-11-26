@@ -14,7 +14,10 @@ fn builtin_types_are_reflected() {
     let ti = r.get(text).unwrap();
     // inherited properties first, then own
     assert_eq!(ti.props.first().unwrap().name, atoms::DISPLAY);
-    assert_eq!(ti.props.last().unwrap().name, atoms::TEXT);
+    // own properties come after the inherited ones
+    let own_start = ti.props.iter().position(|p| p.declared_by == text).unwrap();
+    assert!(ti.props[..own_start].iter().all(|p| p.declared_by == node));
+    assert!(ti.props[own_start..].iter().any(|p| p.name == atoms::TEXT));
     let w = ti.property(atoms::WIDTH).unwrap();
     assert_eq!(w.default, Value::Length(Length::AUTO));
     assert!(w.flags & flags::LAYOUT != 0);

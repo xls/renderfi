@@ -1,0 +1,22 @@
+# Deutsch
+app.title = renderfi Modellierer
+menu.file = Datei
+menu.edit = Bearbeiten
+menu.add = Hinzufügen
+menu.object = Objekt
+menu.render = Rendern
+menu.help = Hilfe
+tool.select = Auswählen
+tool.move = Verschieben
+tool.rotate = Drehen
+tool.scale = Skalieren
+panel.outliner = Gliederung
+panel.transform = Transformation
+panel.material = Material
+panel.modifiers = Modifikatoren
+field.location = Position
+field.rotation = Drehung
+field.scale = Skalierung
+anim.play = Abspielen
+anim.frame = Bild {frame} / {total}
+status.selection = {name} ausgewählt · {verts} Eckpunkte

@@ -10,18 +10,30 @@
 //!   whitespace and on empty lines exact.
 //! - Combining marks (U+0300–U+036F and the other combining blocks) share the
 //!   cluster of their base character, so a base + marks is one caret unit.
+//! - Ligatures (GSUB `liga`/`clig`/`rlig`) are found per run of characters
+//!   with the same span and font and no break opportunity, space, mark or
+//!   control character inside. The ligature glyph keeps the first character's
+//!   cluster; each later character becomes an invisible *continuation glyph*
+//!   (the space glyph) at an even share of the ligature's advance, so carets
+//!   inside a ligature still work. Line breaking only looks at characters.
 //! - `LineInfo::end` excludes the line break characters; for soft-wrapped lines
 //!   `end` equals the next line's `start`, and that offset belongs to the next line.
 
 use crate::*;
 
-const F_SPACE: u8 = 1;
-const F_BREAK_AFTER: u8 = 2;
-const F_NO_BREAK_BEFORE: u8 = 4;
-const F_CJK: u8 = 8;
-const F_MARK: u8 = 16;
-const F_TERM: u8 = 32;
-const F_DIGIT: u8 = 64;
+const F_SPACE: u16 = 1;
+const F_BREAK_AFTER: u16 = 2;
+const F_NO_BREAK_BEFORE: u16 = 4;
+const F_CJK: u16 = 8;
+const F_MARK: u16 = 16;
+const F_TERM: u16 = 32;
+const F_DIGIT: u16 = 64;
+/// Continuation glyph: a later character of a ligature.
+const F_LIG: u16 = 128;
+/// Never part of a substitution (tabs, controls).
+const F_NOSUB: u16 = 256;
+/// Items that end a substitution run.
+const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB;
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -33,7 +45,7 @@ struct Item {
     /// Index into `spans`, or `spans.len()` for the default style.
     style: u32,
     glyph: u16,
-    flags: u8,
+    flags: u16,
 }
 
 struct FontData<'a> {
@@ -44,10 +56,12 @@ struct FontData<'a> {
     asc: f32,
     desc: f32,
     kerning: bool,
+    /// The font has GSUB lookups for the enabled features.
+    gsub: bool,
 }
 
 impl FontData<'_> {
-    fn new(font: Option<&Font>) -> FontData<'_> {
+    fn new(font: Option<&Font>, gsub_mask: u8) -> FontData<'_> {
         match font {
             Some(f) => {
                 let m = f.metrics();
@@ -58,9 +72,10 @@ impl FontData<'_> {
                     asc: m.ascender * inv,
                     desc: -m.descender * inv,
                     kerning: f.has_kerning(),
+                    gsub: f.gsub_features() & gsub_mask != 0,
                 }
             }
-            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, kerning: false },
+            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, kerning: false, gsub: false },
         }
     }
 }
@@ -76,7 +91,7 @@ fn is_cjk(c: char) -> bool {
 }
 
 #[inline]
-fn classify(c: char) -> u8 {
+fn classify(c: char) -> u16 {
     if c.is_ascii_alphabetic() {
         return 0;
     }
@@ -102,7 +117,7 @@ fn is_invisible(c: char) -> bool {
 
 #[inline]
 fn can_break_before(prev: &Item, cur: &Item) -> bool {
-    if cur.flags & (F_SPACE | F_NO_BREAK_BEFORE | F_MARK | F_TERM) != 0 {
+    if cur.flags & (F_SPACE | F_NO_BREAK_BEFORE | F_MARK | F_TERM | F_LIG) != 0 {
         return false;
     }
     if prev.flags & F_SPACE != 0 {
@@ -174,12 +189,13 @@ impl KernCache {
     }
 }
 
-pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions) -> TextLayout {
+pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions, features: &Features) -> TextLayout {
+    let gsub_mask = features.gsub_mask();
     let ctx = Ctx {
         fonts,
         spans,
-        fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)))).collect(),
-        missing: FontData::new(None),
+        fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask)).collect(),
+        missing: FontData::new(None, 0),
         default_style: TextStyle::default(),
     };
     let text_len: usize = spans.iter().map(|s| s.text.len()).sum();
@@ -248,13 +264,13 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
                 font = f.0;
                 glyph = g.0;
                 advance = 4.0 * ctx.advance_px(font, glyph, st.size) + st.letter_spacing;
-                flags = F_SPACE;
+                flags = F_SPACE | F_NOSUB;
             } else if is_invisible(ch) {
                 let (f, g) = ctx.space_glyph(st.font);
                 font = f.0;
                 glyph = g.0;
                 advance = 0.0;
-                flags = classify(ch);
+                flags = classify(ch) | F_NOSUB;
             } else {
                 if (ch as u32) < 128 {
                     if cache.font != st.font.0 {
@@ -288,21 +304,6 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
             }
             let cluster = if mark { items[items.len() - 1].cluster } else { cluster };
 
-            // Kerning with the previous glyph (same font and size, no marks).
-            if !mark && items.len() > para_start {
-                let pi = items.len() - 1;
-                let prev = items[pi];
-                if prev.font == font && prev.flags & (F_MARK | F_TERM) == 0 && ctx.style(prev.style).size == st.size {
-                    let fd = ctx.fd(font);
-                    if fd.kerning
-                        && let Some(f) = fd.font {
-                            let k = kern_cache.get(f, font, prev.glyph, glyph);
-                            if k != 0.0 {
-                                items[pi].kern = k * fd.inv_upem * st.size;
-                            }
-                        }
-                }
-            }
             items.push(Item { cluster, advance, kern: 0.0, font, style: si, glyph, flags });
         }
         base += span.text.len();
@@ -310,6 +311,11 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
     let end_style = if spans.is_empty() { spans.len() as u32 } else { last_style };
     push_term(&mut items, text_len, end_style, &ctx);
     para_ends.push(items.len());
+
+    if ctx.fdata.iter().any(|fd| fd.gsub) {
+        substitute(&ctx, &mut items, gsub_mask);
+    }
+    apply_kerning(&ctx, &mut items, &mut kern_cache);
 
     let mut out =
         TextLayout { glyphs: Vec::with_capacity(items.len()), lines: Vec::new(), width: 0.0, height: 0.0, text_len };
@@ -343,6 +349,111 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
     out
 }
 
+/// Apply GSUB substitutions to runs of items (see the module docs).
+fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
+    let mut buf: Vec<(u16, u16)> = Vec::new();
+    let n = items.len();
+    let mut s = 0;
+    while s < n {
+        let first = items[s];
+        let fd = ctx.fd(first.font);
+        let font = match fd.font {
+            Some(f) if fd.gsub && first.flags & NOSUB_MASK == 0 => f,
+            _ => {
+                s += 1;
+                continue;
+            }
+        };
+        let mut hit = font.gsub_may_cover(first.glyph);
+        let mut e = s + 1;
+        while e < n {
+            let c = &items[e];
+            if c.font != first.font
+                || c.style != first.style
+                || c.flags & NOSUB_MASK != 0
+                || can_break_before(&items[e - 1], c)
+            {
+                break;
+            }
+            hit |= font.gsub_may_cover(c.glyph);
+            e += 1;
+        }
+        if hit {
+            substitute_run(ctx, font, &mut items[s..e], mask, &mut buf);
+        }
+        s = e;
+    }
+}
+
+fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, buf: &mut Vec<(u16, u16)>) {
+    let st = *ctx.style(run[0].style);
+    // Like browsers: no ligatures with letter spacing (single substitutions still apply).
+    let lig_ok = st.letter_spacing == 0.0;
+    buf.clear();
+    buf.extend(run.iter().map(|it| (it.glyph, 1u16)));
+    font.gsub_apply(mask, buf);
+    let fid = run[0].font;
+    let mut p = 0usize;
+    for &(g, count) in buf.iter() {
+        let count = (count as usize).max(1);
+        if p + count > run.len() || (count > 1 && !lig_ok) {
+            break; // never happens with consistent counts; keep the rest as it is
+        }
+        if count == 1 {
+            if run[p].glyph != g {
+                run[p].glyph = g;
+                run[p].advance = ctx.advance_px(fid, g, st.size) + st.letter_spacing;
+            }
+            p += 1;
+            continue;
+        }
+        let part = ctx.advance_px(fid, g, st.size) / count as f32;
+        run[p].glyph = g;
+        run[p].advance = part;
+        let (sf, sg) = ctx.space_glyph(st.font);
+        for it in &mut run[p + 1..p + count] {
+            it.font = sf.0;
+            it.glyph = sg.0;
+            it.advance = part;
+            it.flags |= F_LIG;
+        }
+        p += count;
+    }
+}
+
+/// Pair kerning between neighbours with the same font and size. Marks and
+/// paragraph terminators do not kern; a ligature kerns with its glyph (the
+/// value goes on its last continuation item, just before the next glyph).
+fn apply_kerning(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
+    let mut left: Option<usize> = None;
+    for i in 0..items.len() {
+        let cur = items[i];
+        if cur.flags & F_LIG != 0 {
+            continue;
+        }
+        if cur.flags & F_MARK == 0
+            && let Some(li) = left
+        {
+            let l = items[li];
+            let fd = ctx.fd(cur.font);
+            if l.font == cur.font
+                && l.flags & (F_MARK | F_TERM) == 0
+                && fd.kerning
+                && let Some(f) = fd.font
+            {
+                let size = ctx.style(cur.style).size;
+                if ctx.style(l.style).size == size {
+                    let k = cache.get(f, cur.font, l.glyph, cur.glyph);
+                    if k != 0.0 {
+                        items[i - 1].kern = k * fd.inv_upem * size;
+                    }
+                }
+            }
+        }
+        left = Some(i);
+    }
+}
+
 fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, out: &mut TextLayout) {
     let mut ls = ps;
     let mut last_brk = 0usize;
@@ -362,7 +473,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
                 } else {
                     // Emergency break at a character (unit) boundary.
                     let mut b = i;
-                    while b > ls && items[b].flags & F_MARK != 0 {
+                    while b > ls && items[b].flags & (F_MARK | F_LIG) != 0 {
                         b -= 1;
                     }
                     b
@@ -414,7 +525,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
         if it.flags & F_SPACE == 0 {
             width = x;
         }
-        if (it.flags & F_TERM == 0 || only_term)
+        if (it.flags & (F_TERM | F_LIG) == 0 || only_term)
             && last_metrics != (it.style, it.font) {
                 last_metrics = (it.style, it.font);
                 let fd = ctx.fd(it.font);

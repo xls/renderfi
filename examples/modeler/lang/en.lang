@@ -1,0 +1,22 @@
+# English (also the text written in the markup)
+app.title = renderfi Modeler
+menu.file = File
+menu.edit = Edit
+menu.add = Add
+menu.object = Object
+menu.render = Render
+menu.help = Help
+tool.select = Select
+tool.move = Move
+tool.rotate = Rotate
+tool.scale = Scale
+panel.outliner = Outliner
+panel.transform = Transform
+panel.material = Material
+panel.modifiers = Modifiers
+field.location = Location
+field.rotation = Rotation
+field.scale = Scale
+anim.play = Play
+anim.frame = Frame {frame} / {total}
+status.selection = {name} selected · {verts} vertices

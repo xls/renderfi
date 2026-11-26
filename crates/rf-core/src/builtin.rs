@@ -73,8 +73,29 @@ pub const ATOMS: &[&str] = &[
     "start",
     "end",
     "id",
-    "box",
+    "class",
+    "cursor",
+    "default",
+    "pointer",
     "text",
+    "move",
+    "ew-resize",
+    "ns-resize",
+    "grab",
+    "grabbing",
+    "not-allowed",
+    "crosshair",
+    "pointer-events",
+    "disabled",
+    "transition",
+    "on-click",
+    "on-press",
+    "on-release",
+    "box",
+    "text-key",
+    "text-args",
+    "svg",
+    "src",
 ];
 
 /// Atom constants for every built-in name.
@@ -146,8 +167,29 @@ pub mod atoms {
     pub const START: Atom = Atom(64);
     pub const END: Atom = Atom(65);
     pub const ID: Atom = Atom(66);
-    pub const BOX: Atom = Atom(67);
-    pub const TEXT: Atom = Atom(68);
+    pub const CLASS: Atom = Atom(67);
+    pub const CURSOR: Atom = Atom(68);
+    pub const DEFAULT: Atom = Atom(69);
+    pub const POINTER: Atom = Atom(70);
+    pub const TEXT: Atom = Atom(71);
+    pub const MOVE: Atom = Atom(72);
+    pub const EW_RESIZE: Atom = Atom(73);
+    pub const NS_RESIZE: Atom = Atom(74);
+    pub const GRAB: Atom = Atom(75);
+    pub const GRABBING: Atom = Atom(76);
+    pub const NOT_ALLOWED: Atom = Atom(77);
+    pub const CROSSHAIR: Atom = Atom(78);
+    pub const POINTER_EVENTS: Atom = Atom(79);
+    pub const DISABLED: Atom = Atom(80);
+    pub const TRANSITION: Atom = Atom(81);
+    pub const ON_CLICK: Atom = Atom(82);
+    pub const ON_PRESS: Atom = Atom(83);
+    pub const ON_RELEASE: Atom = Atom(84);
+    pub const BOX: Atom = Atom(85);
+    pub const TEXT_KEY: Atom = Atom(86);
+    pub const TEXT_ARGS: Atom = Atom(87);
+    pub const SVG: Atom = Atom(88);
+    pub const SRC: Atom = Atom(89);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -194,6 +236,14 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "line-height", kind: PropKind::Float, default: "1.25", flags: flags::LAYOUT | flags::INHERITED, doc: "Multiple of font-size." },
             BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
             BuiltinProp { name: "id", kind: PropKind::String, default: "", flags: 0, doc: "Name used by markup, scripts and tests to find the node." },
+            BuiltinProp { name: "class", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Space-separated class names for CSS selectors." },
+            BuiltinProp { name: "cursor", kind: PropKind::Enum(&["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"]), default: "default", flags: flags::INHERITED, doc: "Mouse cursor shown over the node." },
+            BuiltinProp { name: "pointer-events", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, doc: "none: the node and its children ignore the pointer." },
+            BuiltinProp { name: "disabled", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "Disabled nodes get no input and match :disabled." },
+            BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
+            BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
+            BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },
+            BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes up on the node." },
         ],
     },
     BuiltinType {
@@ -208,7 +258,17 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A run of text (wraps to its width).",
         props: &[
-            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "UTF-8 content." },
+            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "UTF-8 content. Shown when text-key is empty or has no translation." },
+            BuiltinProp { name: "text-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args." },
+            BuiltinProp { name: "text-args", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Placeholder values for text-key, as 'name=value; other=value'." },
+        ],
+    },
+    BuiltinType {
+        name: "svg",
+        base: Some("node"),
+        doc: "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.",
+        props: &[
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color." },
         ],
     },
 ];

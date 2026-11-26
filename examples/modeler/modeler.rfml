@@ -1,0 +1,129 @@
+<!-- The modeler layout in renderfi markup. Styles: modeler.css + a theme.
+     Text uses text-key, so the language tables in lang/ translate it. -->
+<box id="root">
+  <box class="menubar">
+    <text class="brand" text-key="app.title">renderfi Modeler</text>
+    <text text-key="menu.file">File</text>
+    <text text-key="menu.edit">Edit</text>
+    <text text-key="menu.add">Add</text>
+    <text text-key="menu.object">Object</text>
+    <text text-key="menu.render">Render</text>
+    <text text-key="menu.help">Help</text>
+  </box>
+
+  <box class="toolbar">
+    <box class="button" on-click="tool.select"><text text-key="tool.select">Select</text></box>
+    <box class="button active" on-click="tool.move"><text text-key="tool.move">Move</text></box>
+    <box class="button" on-click="tool.rotate"><text text-key="tool.rotate">Rotate</text></box>
+    <box class="button" on-click="tool.scale"><text text-key="tool.scale">Scale</text></box>
+    <box class="separator"/>
+    <box class="button" on-click="snap"><text>Snap: Grid</text></box>
+    <box class="spacer"/>
+    <box class="button active" on-click="shading.solid"><text>Solid</text></box>
+    <box class="button" on-click="shading.wire"><text>Wire</text></box>
+  </box>
+
+  <box class="body">
+    <box class="tools">
+      <box class="tool" on-click="tool.select"><svg class="icon" src="select"/></box>
+      <box class="tool active" on-click="tool.move"><svg class="icon" src="move"/></box>
+      <box class="tool" on-click="tool.rotate"><svg class="icon" src="rotate"/></box>
+      <box class="tool" on-click="tool.scale"><svg class="icon" src="scale"/></box>
+      <box class="tool" on-click="tool.extrude"><svg class="icon" src="extrude"/></box>
+      <box class="tool" on-click="tool.knife"><svg class="icon" src="knife"/></box>
+    </box>
+
+    <box class="views">
+      <box class="views-row">
+        <box class="view" id="view-top" on-click="view.focus">
+          <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+          <box class="view-title"><text class="name">Top</text><text class="mode">Orthographic</text></box>
+        </box>
+        <box class="view" id="view-front" on-click="view.focus">
+          <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+          <box class="view-title"><text class="name">Front</text><text class="mode">Orthographic</text></box>
+        </box>
+      </box>
+      <box class="views-row">
+        <box class="view" id="view-right" on-click="view.focus">
+          <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+          <box class="view-title"><text class="name">Right</text><text class="mode">Orthographic</text></box>
+        </box>
+        <box class="view active" id="view-persp" on-click="view.focus">
+          <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+          <box class="view-title"><text class="name">Perspective</text><text class="mode">User Persp · Solid</text></box>
+        </box>
+      </box>
+    </box>
+
+    <box class="inspector" id="inspector">
+      <box class="section" on-click="toggle.outliner"><text>▾</text><text text-key="panel.outliner">Outliner</text></box>
+      <box class="section-body" id="outliner">
+        <box class="row" on-click="select"><text>Scene Collection</text></box>
+        <box class="row depth-1" on-click="select"><text>Camera</text></box>
+        <box class="row depth-1" on-click="select"><text>Light</text></box>
+        <box class="row depth-1 selected" on-click="select"><text>Cube</text></box>
+        <box class="row depth-2" on-click="select"><text>Bevel modifier</text></box>
+        <box class="row depth-1" on-click="select"><text>Suzanne</text></box>
+      </box>
+
+      <box class="section" on-click="toggle.transform"><text>▾</text><text text-key="panel.transform">Transform</text></box>
+      <box class="section-body" id="transform">
+        <box class="field-row"><text class="label" text-key="field.location">Location</text>
+          <box class="field"><text>0.000</text></box><box class="field"><text>1.250</text></box><box class="field"><text>0.000</text></box></box>
+        <box class="field-row"><text class="label" text-key="field.rotation">Rotation</text>
+          <box class="field"><text>0°</text></box><box class="field"><text>45°</text></box><box class="field"><text>0°</text></box></box>
+        <box class="field-row"><text class="label" text-key="field.scale">Scale</text>
+          <box class="field"><text>1.000</text></box><box class="field"><text>1.000</text></box><box class="field"><text>1.000</text></box></box>
+      </box>
+
+      <box class="section" on-click="toggle.material"><text>▾</text><text text-key="panel.material">Material</text></box>
+      <box class="section-body" id="material">
+        <text>Copper (Principled). Metallic 1.0, roughness 0.35. Long text wraps inside the panel.</text>
+      </box>
+
+      <box class="section" on-click="toggle.modifiers"><text>▸</text><text text-key="panel.modifiers">Modifiers</text></box>
+      <box class="section-body closed" id="modifiers"><text>Bevel · Subdivision</text></box>
+    </box>
+  </box>
+
+  <box class="animator">
+    <box class="anim-bar">
+      <box class="button" on-click="anim.start"><text>|&lt;</text></box>
+      <box class="button active" on-click="anim.play"><text text-key="anim.play">Play</text></box>
+      <box class="button" on-click="anim.end"><text>&gt;|</text></box>
+      <text class="frame" text-key="anim.frame" text-args="frame=48; total=250">Frame 48 / 250</text>
+      <box class="spacer"/>
+    </box>
+    <box class="anim-body">
+      <box class="track-names">
+        <box class="track-name"><text>Cube · Location</text></box>
+        <box class="track-name"><text>Cube · Rotation</text></box>
+        <box class="track-name"><text>Camera · Focal</text></box>
+      </box>
+      <box class="tracks">
+        <box class="ruler"/>
+        <box class="track odd">
+          <box class="key" style="left: 4%" on-click="key.select"/>
+          <box class="key selected" style="left: 31%" on-click="key.select"/>
+          <box class="key" style="left: 72%" on-click="key.select"/>
+        </box>
+        <box class="track">
+          <box class="key" style="left: 12%" on-click="key.select"/>
+          <box class="key" style="left: 55%" on-click="key.select"/>
+        </box>
+        <box class="track odd">
+          <box class="key" style="left: 22%" on-click="key.select"/>
+          <box class="key" style="left: 88%" on-click="key.select"/>
+        </box>
+        <box class="playhead"/>
+      </box>
+    </box>
+  </box>
+
+  <box class="statusbar">
+    <text text-key="status.selection" text-args="name=Cube; verts=8">Cube selected · 8 vertices</text>
+    <box class="spacer"/>
+    <text style="font-family: mono">backend: fatmap (CPU)</text>
+  </box>
+</box>
