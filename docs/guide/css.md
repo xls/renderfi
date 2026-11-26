@@ -42,6 +42,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
+| `:host`, `:host(.x)` | `:host(.wide) .title` | in a component's `<style scoped>`: the component node ([components](components.md#scoped-style)) |
+| `::part(name)` | `card::part(subtitle)` | a node inside a component with `part="name"`, styled from outside ([components](components.md#scoped-style)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
 | list | `.a, .b` | |
@@ -66,7 +68,7 @@ input:user-invalid { border-color: #e5534b }
 .btn.primary:hover { background-color: #6aa0ff }
 ```
 
-**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
+**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
 
 ```css bad
 .a:not(.b) { color: #ff0000 }
