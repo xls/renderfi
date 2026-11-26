@@ -245,7 +245,7 @@ impl Ui {
     /// Byte length of the IME composition shown in `node` (0: none).
     fn preedit_in(&self, node: NodeId) -> usize {
         match self.input.edit {
-            Some(e) if e.node == node => self.input.preedit.len(),
+            Some(e) if e.node == node && !self.is_password(node) => self.input.preedit.len(),
             _ => 0,
         }
     }
@@ -253,11 +253,27 @@ impl Ui {
     /// A text offset as an offset in the layout, which holds the IME
     /// composition at the caret.
     fn layout_offset(&self, e: &EditState, i: usize) -> usize {
+        if self.is_password(e.node) {
+            return crate::frame::mask_offset(&self.text_of(e.node), i);
+        }
         if i > e.caret { i + self.preedit_in(e.node) } else { i }
+    }
+
+    /// Where the caret is drawn in the layout: after the IME composition.
+    fn caret_offset(&self, e: &EditState) -> usize {
+        if self.is_password(e.node) { self.layout_offset(e, e.caret) } else { e.caret + self.input.preedit.len() }
+    }
+
+    /// A field with `password` set: its layout holds one dot per character.
+    pub(crate) fn is_password(&self, node: NodeId) -> bool {
+        crate::frame::is_password(&self.ctx, node)
     }
 
     /// An offset in the layout as a text offset (see `layout_offset`).
     fn text_offset(&self, node: NodeId, i: usize, text: &str) -> usize {
+        if self.is_password(node) {
+            return crate::frame::unmask_offset(text, i);
+        }
         let pre = self.preedit_in(node);
         let i = match self.input.edit {
             Some(e) if pre > 0 && i > e.caret => i.saturating_sub(pre).max(e.caret),
@@ -390,15 +406,22 @@ impl Ui {
 
     /// Where the caret is, in window coordinates (logical): the place for an
     /// input method's candidate window. For a focused native widget: the
-    /// area it gave with `WidgetCx::set_ime_area`. None when no field is
-    /// edited and no native widget gave an area.
+    /// area it gave with `WidgetCx::set_ime_area`. Else, while no field is
+    /// edited, the area set with [`Ui::set_ime_area`]; else None.
     pub fn ime_area(&self) -> Option<crate::Rect> {
-        let Some(e) = self.input.edit else { return self.native_ime_area() };
+        let Some(e) = self.input.edit else { return self.native_ime_area().or(self.input.ime_area) };
         let l = self.frame.layout(e.node)?;
         let b = l.field.as_ref()?;
-        let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(e.caret + self.input.preedit.len()) };
+        let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(self.caret_offset(&e)) };
         let (sx, sy) = self.scroll_offset(e.node);
         Some(crate::Rect::new(l.content.x + x - sx, l.content.y + top - sy, 2.0, h))
+    }
+
+    /// The IME area of a view that takes typed text its own way (a terminal
+    /// puts its cursor cell here), in window coordinates (logical). Used by
+    /// [`Ui::ime_area`] while no field is edited. `None` clears it.
+    pub fn set_ime_area(&mut self, area: Option<crate::Rect>) {
+        self.input.ime_area = area;
     }
 
     /// Start editing a field: an input with its whole text selected, a
@@ -450,7 +473,8 @@ impl Ui {
     /// The selected text, for copy (the app owns the clipboard).
     pub fn selected_text(&self) -> Option<String> {
         let (n, a, b) = self.selection()?;
-        (a < b).then(|| self.text_of(n)[a..b].to_string())
+        // a password is never copied
+        (a < b && !self.is_password(n)).then(|| self.text_of(n)[a..b].to_string())
     }
 
     /// Replace the selection with `s` (typing, paste). An input drops line
@@ -562,6 +586,10 @@ impl Ui {
         let text = self.text_of(e.node);
         let (a, b) = e.selection();
         let word = mods.ctrl || mods.alt;
+        // in a password, word moves go to the ends: they would tell where the words are
+        let password = self.is_password(e.node);
+        let prev_word = |t: &str, i| if password { 0 } else { prev_word(t, i) };
+        let next_word = |t: &str, i| if password { t.len() } else { next_word(t, i) };
         let ctrl = |c: char| mods.ctrl && matches!(key, Key::Char(k) if k.eq_ignore_ascii_case(&c));
         if ctrl('z') {
             return self.undo(mods.shift);
@@ -684,7 +712,7 @@ impl Ui {
         }
         let (vw, vh) = (l.content.width.max(1.0), l.content.height.max(1.0));
         let (x, top, h) = match self.field_text(e.node) {
-            Some(b) => b.caret(e.caret + self.input.preedit.len()),
+            Some(b) => b.caret(self.caret_offset(&e)),
             None => (0.0, 0.0, 0.0),
         };
         let (mut sx, mut sy) = self.scroll_offset(e.node);

@@ -56,6 +56,9 @@ const PROPS: &[(&str, &[&str])] = &[
     ("vertical-align", &["baseline", "middle", "top"]),
     ("kind", &["", "note"]),
     ("len", &["1", "4", "9"]),
+    ("inert", &["true", "false"]),
+    ("modal", &["true", "false"]),
+    ("password", &["true", "false"]),
 ];
 
 /// A native widget with a size of its own: `len` characters wide, wrapped
@@ -219,11 +222,13 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!(la.content, lb.content, "{name}: content box");
         assert_eq!(la.content_size, lb.content_size, "{name}: content size");
         assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
+        assert_eq!((la.inert, la.modal), (lb.inert, lb.modal), "{name}: inert, modal");
         assert_eq!(la.spans, lb.spans, "{name}: spans");
         assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
         assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
     }
     assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
+    assert_eq!(a.frame.modals, b.frame.modals, "{what}: focus scopes");
     assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
 }
 

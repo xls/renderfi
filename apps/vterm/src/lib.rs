@@ -1,22 +1,30 @@
 //! vterm: a terminal emulator on renderfi.
 //!
 //! [`Vterm`] joins an rf-term [`Terminal`] and a [`TermView`] and turns
-//! input into bytes for the program. It knows no window system and no
-//! clipboard, so tests and the headless example use it as is; `main.rs`
-//! adds the window, the pty and the clipboard.
+//! input into bytes for the program. It knows no window system: what it
+//! needs from the platform (the clipboard, opening a link) comes out as
+//! [`Request`]s that the app carries out, so tests and the headless example
+//! use it as is; `main.rs` adds the window, the pty and the clipboard.
+//!
+//! Mouse input (selection, links) is in `input.rs`.
 
 pub mod boxdraw;
 pub mod demo;
 pub mod dropped;
 pub mod fonts;
 pub mod images;
+mod input;
+pub mod links;
 pub mod termtheme;
 pub mod view;
 
 use renderfi::Ui;
-use rf_term::Terminal;
-use rf_term::keys::{self, Key, Mods, MouseButton, MouseEvent};
+use rf_term::keys::{self, Key, KeyAction, Mods, MouseButton};
 use rf_term::selection::{Point, Selection};
+use rf_term::{ClipboardPolicy, ClipboardRequest, Terminal};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+pub use links::Hover;
 pub use view::{Metrics, Palette, SyncStats, TermView};
 
 /// Lines of history kept.
@@ -29,9 +37,77 @@ pub enum KeyResult {
     Send(Vec<u8>),
     /// Copy this text to the clipboard (Ctrl+Shift+C).
     Copy(String),
-    /// Paste from the clipboard (Ctrl+Shift+V): call [`Vterm::paste`] with the text.
+    /// Paste from the clipboard (Ctrl+Shift+V): ask the platform for the
+    /// clipboard and give the answer to [`Vterm::clipboard_text`].
     Paste,
     Nothing,
+}
+
+/// Something only the app can do, from [`Vterm::take_requests`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Put text on the clipboard, or with `primary` on the primary
+    /// selection (the program asked, with OSC 52; targets `p` and `s` are primary).
+    SetClipboard { text: String, primary: bool },
+    /// Ask the platform for the clipboard's text and give the answer to
+    /// [`Vterm::clipboard_text`] (the program asked, with OSC 52).
+    ReadClipboard,
+    /// Open a link (Ctrl+click): see [`links::open`].
+    OpenUrl(String),
+}
+
+/// Who waits for a clipboard answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waiter {
+    Paste,
+    /// An OSC 52 read with this selection letter.
+    Osc52(u8),
+}
+
+/// Choices of the user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Characters that belong to a word for double-click selection,
+    /// besides letters and digits.
+    pub word_chars: String,
+    /// Ctrl+click opens links (with `xdg-open`).
+    pub open_links: bool,
+    /// What programs may do with the clipboard (OSC 52). Reading is off
+    /// by default.
+    pub clipboard: ClipboardPolicy,
+    /// How long a program may hold the picture with synchronized output
+    /// (mode 2026) before it is shown anyway.
+    pub sync_timeout: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { word_chars: rf_term::selection::WORD_CHARS.into(), open_links: true, clipboard: ClipboardPolicy::default(), sync_timeout: Duration::from_millis(150) }
+    }
+}
+
+impl Settings {
+    /// The defaults changed by environment variables:
+    /// `RF_TERM_WORD_CHARS`, `RF_TERM_OPEN_LINKS=0`,
+    /// `RF_TERM_CLIPBOARD_READ=1`, `RF_TERM_CLIPBOARD_WRITE=0`.
+    pub fn from_env() -> Settings {
+        let mut s = Settings::default();
+        let var = |name: &str| std::env::var(name).ok();
+        if let Some(v) = var("RF_TERM_WORD_CHARS") {
+            s.word_chars = v;
+        }
+        let on = |v: String| !matches!(v.trim(), "0" | "no" | "false" | "off" | "");
+        if let Some(v) = var("RF_TERM_OPEN_LINKS") {
+            s.open_links = on(v);
+        }
+        if let Some(v) = var("RF_TERM_CLIPBOARD_READ") {
+            s.clipboard.read = on(v);
+        }
+        if let Some(v) = var("RF_TERM_CLIPBOARD_WRITE") {
+            s.clipboard.write = on(v);
+        }
+        s
+    }
 }
 
 /// A terminal in a renderfi UI.
@@ -39,13 +115,29 @@ pub struct Vterm {
     pub term: Terminal,
     pub view: TermView,
     pub selection: Option<Selection>,
+    settings: Settings,
     selecting: bool,
     focused: bool,
     /// The mouse button held for mouse reporting.
     held: Option<MouseButton>,
+    /// The last left press, for double and triple clicks: time, cell, count.
+    clicks: Option<(Instant, Point, u32)>,
+    /// The link under the mouse.
+    hover: Option<Hover>,
+    /// Where the mouse is (logical pixels).
+    pointer: Option<(f32, f32)>,
     /// Wheel movement not yet turned into whole lines.
     wheel_rest: f32,
     size: (usize, usize),
+    requests: Vec<Request>,
+    waiters: VecDeque<Waiter>,
+    /// The key just sent as an escape code (kitty "all keys"): its text,
+    /// which comes next, is not sent again.
+    swallow_text: bool,
+    /// The input method's text being composed.
+    preedit: String,
+    /// Since when synchronized output holds the picture.
+    held_since: Option<Instant>,
 }
 
 impl Vterm {
@@ -55,9 +147,37 @@ impl Vterm {
         // drops from other apps: renderfi finds this handler and asks for files or text
         let _ = ui.set(view.root, renderfi::atoms::ON_DROP, dropped::DROP_ACTION);
         let (cols, rows) = view.layout(ui, width, height);
-        let mut vt = Vterm { term: Terminal::new(cols, rows, SCROLLBACK), view, selection: None, selecting: false, focused: true, held: None, wheel_rest: 0.0, size: (cols, rows) };
+        let mut vt = Vterm {
+            term: Terminal::new(cols, rows, SCROLLBACK),
+            view,
+            selection: None,
+            settings: Settings::default(),
+            selecting: false,
+            focused: true,
+            held: None,
+            clicks: None,
+            hover: None,
+            pointer: None,
+            wheel_rest: 0.0,
+            size: (cols, rows),
+            requests: Vec::new(),
+            waiters: VecDeque::new(),
+            swallow_text: false,
+            preedit: String::new(),
+            held_since: None,
+        };
         vt.update_cell_px();
+        vt.update_theme_colors();
         vt
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.term.screen.set_clipboard_policy(settings.clipboard);
+        self.settings = settings;
     }
 
     /// Device pixels per logical pixel (the window's scale). Image sizes
@@ -71,10 +191,24 @@ impl Vterm {
         }
     }
 
+    /// Read the theme again (after a stylesheet change).
+    pub fn read_theme(&mut self, ui: &mut Ui) {
+        self.view.read_theme(ui);
+        self.update_cell_px();
+        self.update_theme_colors();
+    }
+
     fn update_cell_px(&mut self) {
         if let Some(m) = self.view.metrics() {
             let s = self.view.images.scale;
             self.term.screen.set_cell_size_px(m.cell_w * s, m.cell_h * s);
+        }
+    }
+
+    /// The colors programs get when they ask (OSC 10, 11, 12).
+    fn update_theme_colors(&mut self) {
+        if let Some(p) = self.view.palette() {
+            self.term.screen.set_theme_colors(p.fg & 0xFF_FFFF, p.bg & 0xFF_FFFF, p.cursor & 0xFF_FFFF);
         }
     }
 
@@ -90,7 +224,8 @@ impl Vterm {
         self.size
     }
 
-    /// Fit a new window size. Returns the new (columns, rows) when they changed.
+    /// Fit a new window size. Returns the new (columns, rows) when they
+    /// changed. The text is reflowed; a selection is cleared.
     pub fn resize(&mut self, ui: &mut Ui, width: f32, height: f32) -> Option<(usize, usize)> {
         let size = self.view.layout(ui, width, height);
         if size == self.size {
@@ -98,6 +233,9 @@ impl Vterm {
         }
         self.size = size;
         self.term.screen.resize(size.0, size.1);
+        self.selection = None;
+        self.selecting = false;
+        self.hover = None;
         self.update_cell_px();
         Some(size)
     }
@@ -105,26 +243,74 @@ impl Vterm {
     /// Output of the program. Returns answers to send back (device reports).
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.term.feed(bytes);
+        for r in self.term.screen.take_clipboard_requests() {
+            match r {
+                ClipboardRequest::Set { text, target } => self.requests.push(Request::SetClipboard { text, primary: matches!(target, b'p' | b's') }),
+                ClipboardRequest::Get { target } => {
+                    self.waiters.push_back(Waiter::Osc52(target));
+                    self.requests.push(Request::ReadClipboard);
+                }
+            }
+        }
         self.term.screen.take_responses()
     }
 
-    /// Update the nodes from the screen.
+    /// What the app should do for the terminal (clipboard, links).
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.requests)
+    }
+
+    /// The platform's answer to a clipboard read ([`KeyResult::Paste`] or
+    /// [`Request::ReadClipboard`]), in the order asked. Returns the bytes
+    /// to send to the program.
+    pub fn clipboard_text(&mut self, text: Option<&str>) -> Vec<u8> {
+        match self.waiters.pop_front() {
+            Some(Waiter::Paste) => text.map_or(Vec::new(), |t| self.paste(t)),
+            Some(Waiter::Osc52(target)) => {
+                self.term.screen.clipboard_reply(target, text.unwrap_or(""));
+                self.term.screen.take_responses()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Update the nodes from the screen. While the program draws a frame
+    /// with synchronized output (mode 2026), nothing changes until it ends
+    /// or [`Settings::sync_timeout`] passes (see [`Vterm::wake_at`]).
     pub fn sync(&mut self, ui: &mut Ui) -> SyncStats {
         rf_trace::zone!("vterm.sync");
+        if self.term.screen.modes.synchronized {
+            let since = *self.held_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < self.settings.sync_timeout {
+                return SyncStats { held: true, ..SyncStats::default() };
+            }
+        } else {
+            self.held_since = None;
+        }
         let events = self.term.screen.take_image_events();
         if !events.is_empty() {
             self.view.images.apply_events(ui, events);
         }
-        self.view.sync(ui, &self.term.screen, self.selection.as_ref(), self.focused)
+        let stats = self.view.sync(ui, &self.term.screen, &view::Overlay { selection: self.selection.as_ref(), hover: self.hover.as_ref(), preedit: &self.preedit, focused: self.focused });
+        // the input method's candidate window goes next to the cursor
+        let area = self.term.screen.view_cursor().and_then(|(x, y)| self.view.cell_rect(ui, x, y));
+        ui.set_ime_area(area.map(|(x, y, w, h)| renderfi::Rect::new(x, y, w, h)));
+        stats
+    }
+
+    /// When the loop must wake up for the terminal: a frame held by
+    /// synchronized output is shown at this time at the latest.
+    pub fn wake_at(&self) -> Option<Instant> {
+        self.held_since.filter(|_| self.term.screen.modes.synchronized).map(|t| t + self.settings.sync_timeout)
     }
 
     /// Wait until the images being decoded are done, then sync (for tests
     /// and headless use; a window app just syncs again when woken).
     pub fn finish_images(&mut self, ui: &mut Ui, width: f32, height: f32) {
         self.sync(ui);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while ui.images_loading() > 0 && start.elapsed().as_secs() < 30 {
-            std::thread::sleep(std::time::Duration::from_micros(200));
+            std::thread::sleep(Duration::from_micros(200));
             ui.update(width, height);
         }
         ui.update(width, height);
@@ -136,40 +322,70 @@ impl Vterm {
         keys::encode_focus(focused, &self.term.screen.modes)
     }
 
+    /// The input method's text being composed: shown at the cursor
+    /// (underlined) until it is committed as text or cleared (empty).
+    pub fn set_preedit(&mut self, text: &str) {
+        if text != self.preedit {
+            self.preedit = text.to_string();
+        }
+    }
+
+    pub fn preedit(&self) -> &str {
+        &self.preedit
+    }
+
     /// A key press.
     pub fn key(&mut self, key: Key, mods: Mods) -> KeyResult {
+        self.key_event(key, mods, KeyAction::Press)
+    }
+
+    /// A key press, repeat or release. Releases go to the program only
+    /// when it asked for them (kitty keyboard protocol).
+    pub fn key_event(&mut self, key: Key, mods: Mods, action: KeyAction) -> KeyResult {
         let screen = &mut self.term.screen;
-        if mods.ctrl && mods.shift {
-            match key {
-                Key::Char('c') => return self.selected_text().map_or(KeyResult::Nothing, KeyResult::Copy),
-                Key::Char('v') => return KeyResult::Paste,
-                _ => {}
+        if action != KeyAction::Release {
+            if mods.ctrl && mods.shift && !mods.alt {
+                match key {
+                    Key::Char('c') => return self.selected_text().map_or(KeyResult::Nothing, KeyResult::Copy),
+                    Key::Char('v') => {
+                        self.waiters.push_back(Waiter::Paste);
+                        return KeyResult::Paste;
+                    }
+                    _ => {}
+                }
+            }
+            if mods.shift && !mods.ctrl && !screen.is_alt_screen() {
+                let page = screen.rows() as isize - 1;
+                match key {
+                    Key::PageUp => {
+                        screen.scroll_view(page);
+                        return KeyResult::Nothing;
+                    }
+                    Key::PageDown => {
+                        screen.scroll_view(-page);
+                        return KeyResult::Nothing;
+                    }
+                    _ => {}
+                }
             }
         }
-        if mods.shift && !mods.ctrl && !screen.is_alt_screen() {
-            let page = screen.rows() as isize - 1;
-            match key {
-                Key::PageUp => {
-                    screen.scroll_view(page);
-                    return KeyResult::Nothing;
-                }
-                Key::PageDown => {
-                    screen.scroll_view(-page);
-                    return KeyResult::Nothing;
-                }
-                _ => {}
-            }
-        }
-        let bytes = keys::encode_key(key, mods, &screen.modes);
+        let bytes = keys::encode_key_event(key, mods, action, &screen.modes);
+        // with "all keys as escape codes" the text of a text key is in the code
+        self.swallow_text = matches!(key, Key::Char(_)) && action != KeyAction::Release && !bytes.is_empty() && !mods.ctrl && !mods.alt && screen.modes.keyboard & keys::kitty::ALL_KEYS != 0;
         if bytes.is_empty() {
             return KeyResult::Nothing;
         }
-        screen.reset_view();
+        if action != KeyAction::Release && !matches!(key, Key::Shift | Key::Ctrl | Key::Alt | Key::Super) {
+            screen.reset_view();
+        }
         KeyResult::Send(bytes)
     }
 
-    /// Typed text (characters without Ctrl or Alt).
+    /// Typed text (characters without Ctrl or Alt, and input method commits).
     pub fn text(&mut self, text: &str) -> Vec<u8> {
+        if std::mem::take(&mut self.swallow_text) {
+            return Vec::new();
+        }
         self.term.screen.reset_view();
         keys::encode_text(text)
     }
@@ -182,93 +398,6 @@ impl Vterm {
 
     pub fn selected_text(&self) -> Option<String> {
         self.selection.filter(|s| !s.is_empty()).map(|s| s.text(&self.term.screen))
-    }
-
-    /// The program wants the mouse (and Shift is not held to select anyway).
-    pub fn reporting(&self, mods: Mods) -> bool {
-        self.term.screen.modes.mouse != rf_term::MouseMode::Off && !mods.shift
-    }
-
-    fn point(&self, ui: &Ui, x: f32, y: f32) -> Point {
-        let (cols, rows) = self.size;
-        let (col, row) = self.view.cell_at(ui, x, y, cols, rows, true);
-        Point { line: self.term.screen.line_number(row), col }
-    }
-
-    fn mouse(&self, ui: &Ui, button: MouseButton, event: MouseEvent, x: f32, y: f32, mods: Mods) -> Vec<u8> {
-        let (cols, rows) = self.size;
-        let (col, row) = self.view.cell_at(ui, x, y, cols, rows, false);
-        keys::encode_mouse(button, event, col, row, mods, &self.term.screen.modes)
-    }
-
-    /// A mouse button went down (logical pixels). Returns bytes to send.
-    pub fn pointer_down(&mut self, ui: &Ui, button: MouseButton, x: f32, y: f32, mods: Mods) -> Vec<u8> {
-        if self.reporting(mods) {
-            self.held = Some(button);
-            return self.mouse(ui, button, MouseEvent::Press, x, y, mods);
-        }
-        if button == MouseButton::Left {
-            self.selection = Some(Selection::new(self.point(ui, x, y)));
-            self.selecting = true;
-        }
-        Vec::new()
-    }
-
-    pub fn pointer_move(&mut self, ui: &Ui, x: f32, y: f32, mods: Mods) -> Vec<u8> {
-        if self.selecting {
-            let p = self.point(ui, x, y);
-            if let Some(s) = &mut self.selection {
-                s.head = p;
-            }
-            return Vec::new();
-        }
-        if self.reporting(mods) {
-            return self.mouse(ui, self.held.unwrap_or(MouseButton::None), MouseEvent::Motion, x, y, mods);
-        }
-        Vec::new()
-    }
-
-    pub fn pointer_up(&mut self, ui: &Ui, button: MouseButton, x: f32, y: f32, mods: Mods) -> Vec<u8> {
-        if self.selecting && button == MouseButton::Left {
-            self.selecting = false;
-            if self.selection.is_some_and(|s| s.is_empty()) {
-                self.selection = None;
-            }
-            return Vec::new();
-        }
-        if self.reporting(mods) {
-            self.held = None;
-            return self.mouse(ui, button, MouseEvent::Release, x, y, mods);
-        }
-        Vec::new()
-    }
-
-    /// Wheel movement in logical pixels (positive `dy`: towards later lines).
-    /// Scrolls the history, or goes to the program as mouse wheel events
-    /// (when it asked for the mouse) or arrow keys (on the alternate screen).
-    pub fn wheel(&mut self, ui: &Ui, dy: f32, x: f32, y: f32, mods: Mods) -> Vec<u8> {
-        let cell_h = self.view.metrics().map_or(16.0, |m| m.cell_h);
-        self.wheel_rest += dy / cell_h;
-        let lines = self.wheel_rest.trunc() as isize;
-        if lines == 0 {
-            return Vec::new();
-        }
-        self.wheel_rest -= lines as f32;
-        let mut out = Vec::new();
-        if self.reporting(mods) {
-            let b = if lines < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
-            for _ in 0..lines.unsigned_abs() {
-                out.extend(self.mouse(ui, b, MouseEvent::Press, x, y, mods));
-            }
-        } else if self.term.screen.is_alt_screen() {
-            let k = if lines < 0 { Key::Up } else { Key::Down };
-            for _ in 0..lines.unsigned_abs() {
-                out.extend(keys::encode_key(k, Mods::default(), &self.term.screen.modes));
-            }
-        } else {
-            self.term.screen.scroll_view(-lines);
-        }
-        out
     }
 }
 

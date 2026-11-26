@@ -1,7 +1,8 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: Vulkan when available, else the CPU reference renderer
-//!   (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS, Vulkan
+//!   elsewhere: [`GpuRenderer`]), else the CPU reference renderer (fatmap).
+//!   `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -15,14 +16,29 @@
 //! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
+//! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
+//!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`services`], [`wake_services`], [`parent_window`]: desktop services
+//!   (rf-services: file dialogs, notifications, single instance, opening
+//!   URLs) whose answers wake the event loop.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
+pub use rf_services;
 use rf_platform as pf;
-use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// The GPU backend of this system: Metal on macOS and iOS, Vulkan elsewhere.
+/// Both have the same methods (`rf_render::gpu::Renderer`, `RenderTargets`).
+#[cfg(target_vendor = "apple")]
+pub use rf_metal::{LayerTarget as GpuTarget, MetalOptions as GpuOptions, MetalRenderer as GpuRenderer};
+#[cfg(not(target_vendor = "apple"))]
+pub use rf_vulkan::{SwapchainTarget as GpuTarget, VulkanOptions as GpuOptions, VulkanRenderer as GpuRenderer};
+
+/// Name of the GPU API behind [`GpuRenderer`].
+pub const GPU_API: &str = if cfg!(target_vendor = "apple") { "Metal" } else { "Vulkan" };
 
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
@@ -130,35 +146,35 @@ impl AppWindow {
 
 /// The GPU renderer, or the CPU one as a fallback.
 pub enum Renderer {
-    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
+    Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
     Cpu { surface: Option<Surface> },
 }
 
 impl Renderer {
-    /// Vulkan on the window's surface, else the CPU renderer (with a note on stderr).
+    /// The GPU on the window's surface, else the CPU renderer (with a note on stderr).
     pub fn new(window: &pf::Window) -> Renderer {
         if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
             return Renderer::Cpu { surface: None };
         }
-        let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
+        let gpu = match GpuRenderer::new(&GpuOptions::default()) {
             Ok(g) => g,
             Err(e) => {
-                eprintln!("Vulkan not available ({e}); using the CPU renderer");
+                eprintln!("{GPU_API} not available ({e}); using the CPU renderer");
                 return Renderer::Cpu { surface: None };
             }
         };
         Renderer::on_window(Box::new(gpu), window)
     }
 
-    /// A renderer for another window. With Vulkan it shares this one's
-    /// device (one GPU device for all windows, a swapchain per window);
+    /// A renderer for another window. On the GPU it shares this one's
+    /// device (one GPU device for all windows, a swapchain or layer per window);
     /// otherwise it is a CPU renderer too. Declare it after its window.
     pub fn for_window(&self, window: &pf::Window) -> Renderer {
         match self {
-            Renderer::Gpu { gpu, .. } => match gpu.share_device(&VulkanOptions::default()) {
+            Renderer::Gpu { gpu, .. } => match gpu.share_device(&GpuOptions::default()) {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
-                    eprintln!("no second Vulkan renderer ({e}); using the CPU renderer");
+                    eprintln!("no second {GPU_API} renderer ({e}); using the CPU renderer");
                     Renderer::Cpu { surface: None }
                 }
             },
@@ -167,25 +183,33 @@ impl Renderer {
     }
 
     /// `gpu` drawing into `window`, or the CPU renderer when the window
-    /// has no Vulkan surface.
-    fn on_window(mut gpu: Box<VulkanRenderer>, window: &pf::Window) -> Renderer {
+    /// has nothing the GPU can draw to.
+    fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
-            pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+            // SAFETY: the platform gives its live view, and windows are made
+            // and drawn on the main thread.
+            #[cfg(target_os = "macos")]
+            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
+            #[cfg(target_os = "ios")]
+            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
+            _ => return Renderer::Cpu { surface: None },
         };
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
             Err(e) => {
-                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
+                eprintln!("no {GPU_API} surface ({e}); using the CPU renderer");
                 Renderer::Cpu { surface: None }
             }
         }
     }
 
-    /// The GPU renderer, when Vulkan runs (for render targets: 3D views,
+    /// The GPU renderer, when one runs (for render targets: 3D views,
     /// custom renderers).
-    pub fn gpu(&mut self) -> Option<&mut VulkanRenderer> {
+    pub fn gpu(&mut self) -> Option<&mut GpuRenderer> {
         match self {
             Renderer::Gpu { gpu, .. } => Some(gpu),
             Renderer::Cpu { .. } => None,
@@ -194,7 +218,7 @@ impl Renderer {
 
     pub fn name(&self) -> String {
         match self {
-            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
+            Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
             Renderer::Cpu { .. } => "CPU (fatmap)".into(),
         }
     }
@@ -380,6 +404,22 @@ pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
     }
 }
 
+/// Read asset files from `shipped` (usually the bundle made by
+/// `rf_bundle::embed` in build.rs), or from the `RF_ASSETS_DIR` folder when
+/// it is set (development: edited files reload live). Finished loads, image
+/// decodes and changed files wake `platform.wait_events`.
+pub fn use_assets(ui: &mut Ui, platform: &pf::Platform, shipped: impl renderfi::AssetSource) {
+    ui.set_assets_or_env(shipped);
+    wake_on_assets(ui, platform);
+}
+
+/// Wake `platform.wait_events` when asset files arrive or change, and when
+/// async image decodes end.
+pub fn wake_on_assets(ui: &mut Ui, platform: &pf::Platform) {
+    let waker = platform.waker();
+    ui.set_wake_callback(move || waker.wake());
+}
+
 /// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a
 /// window without a person). `None` when unset.
 pub fn auto_close() -> Option<std::time::Duration> {
@@ -400,6 +440,35 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// Desktop services (see `rf_services`) whose answers wake
+/// `platform.wait_events`. Nothing runs until a service is used. In the
+/// event loop, handle `services.take_events()` after the window events.
+pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_services::Services {
+    let mut s = rf_services::Services::new(options);
+    wake_services(&mut s, platform);
+    s
+}
+
+/// Makes `services` wake `platform.wait_events`, for services made before
+/// the platform (single instance is checked first thing in `main`).
+pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
+    let waker = platform.waker();
+    services.set_waker(move || waker.wake());
+}
+
+/// The window as a dialog parent. X11 windows give the portal
+/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
+/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
+/// not do yet, so the dialog opens without a parent.
+pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
+    match window.raw_handle() {
+        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
+        // macOS: the dialog opens as a sheet on the window
+        pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
+        _ => rf_services::ParentWindow::None,
+    }
 }
 
 #[cfg(test)]

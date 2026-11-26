@@ -97,11 +97,15 @@ impl Widgets {
         let tip = ui.add(Some(root), "tooltip", "")?;
         let text = ui.add(Some(tip), "text", "")?;
         copy_props(ui, owner, text, &[(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY)])?;
-        // under the pointer, or above it: the gap on both sides
-        let around = Rect::new(x, y - POINTER_GAP, 0.0, 2.0 * POINTER_GAP);
+        // under the pointer, or above it: the gap on both sides; at the
+        // side of an item of a vertical toolbar
+        let anchor = match super::toolbar::tip_side(ui, &self.n, owner) {
+            Some(r) => Anchor::Side(r),
+            None => Anchor::Below(Rect::new(x, y - POINTER_GAP, 0.0, 2.0 * POINTER_GAP)),
+        };
         crate::tree::place_at(ui, tip, x, y + POINTER_GAP)?;
         self.tip.shown = Some(tip);
-        self.tip.place = Some(Anchor::Below(around));
+        self.tip.place = Some(anchor);
         Ok(())
     }
 }

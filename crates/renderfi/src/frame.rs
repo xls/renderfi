@@ -53,8 +53,13 @@ pub struct NodeLayout {
     pub text: Option<Arc<TextLayout>>,
     /// The `cursor` property (inherited).
     pub cursor: Atom,
-    /// `pointer-events: none` or `disabled` (inherited down the tree).
+    /// `pointer-events: none`, `disabled` or `inert` (inherited down the tree).
     pub ignores_pointer: bool,
+    /// `inert` here or above: no pointer, no keys, no focus, not in the
+    /// accessibility tree.
+    pub inert: bool,
+    /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
+    pub modal: bool,
     /// The image of an `svg` node.
     pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
@@ -162,6 +167,10 @@ pub(crate) struct FrameState {
     media: u64,
     /// How many nodes are under the root (the ones with a style).
     count: usize,
+    /// The nodes with `modal`, in tree order (see `Ui::modal_scope`).
+    pub(crate) modals: Vec<NodeId>,
+    /// The same nodes, kept between updates.
+    modal_set: FastSet<NodeId>,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -173,6 +182,9 @@ pub(crate) struct FrameState {
     visual_version: u64,
     warnings: Vec<String>,
     warned: HashSet<String>,
+    /// `svg` and `image` nodes laid out without their image: (node, src,
+    /// is svg). The Ui takes them after each update (assets/mod.rs).
+    pub(crate) missing: Vec<(NodeId, String, bool)>,
     animator: Animator,
     /// A transition is running: the next update must restyle.
     animating: bool,
@@ -250,7 +262,9 @@ struct Inherited {
     text: TextStyle,
     vars: Arc<Vars>,
     cursor: Atom,
+    /// Ignores the pointer.
     ignores: bool,
+    inert: bool,
 }
 
 /// What one style pass shares between its nodes.
@@ -292,6 +306,25 @@ fn depth_under(ctx: &Context, root: NodeId, node: NodeId) -> Option<u32> {
         depth += 1;
     }
     (n.id == root).then_some(depth)
+}
+
+/// `nodes` in the order of the tree (a parent, then what is under it, then
+/// the next sibling).
+fn tree_order(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
+    // the place of each node among its siblings, from the root down
+    let path = |n: NodeId| {
+        let mut path: Vec<usize> = Vec::new();
+        let mut node = n;
+        while let Some(p) = ctx.node(node).and_then(|n| n.parent) {
+            path.push(ctx.node(p).map_or(0, |p| p.children.iter().position(|&c| c == node).unwrap_or(0)));
+            node = p;
+        }
+        path.reverse();
+        path
+    };
+    let mut list: Vec<(Vec<usize>, NodeId)> = nodes.map(|n| (path(n), n)).collect();
+    list.sort_unstable();
+    list.into_iter().map(|e| e.1).collect()
 }
 
 /// `nodes` sorted so that parents come before their children.
@@ -573,7 +606,12 @@ fn pieces<'a>(
     if !rich {
         let own = styles(node).unwrap_or(TextStyle::ROOT);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
+        let hidden = !placeholder && is_password(ctx, node);
+        if hidden {
+            text = Cow::Owned(mask_text(&text));
+        }
+        // a password field shows no composition (input methods are off there, as in browsers)
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
             let at = caret.min(base.len());
@@ -601,7 +639,7 @@ fn pieces<'a>(
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
-/// else `text`. `{name}` placeholders are filled from `text-args`.
+/// else `text`. `{name}` placeholders are filled from `text-args` (see `locale::fill`).
 pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>) -> Cow<'a, str> {
     let Some(n) = ctx.node(node) else { return Cow::Borrowed("") };
     let plain = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
@@ -614,13 +652,38 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
     if args.is_empty() || !template.contains('{') {
         return Cow::Borrowed(template);
     }
-    let mut out = template.to_string();
-    for pair in args.split(';') {
-        if let Some((k, v)) = pair.split_once('=') {
-            out = out.replace(&format!("{{{}}}", k.trim()), v.trim());
-        }
-    }
-    Cow::Owned(out)
+    // `{n:number:2}` writes the value the language's way; plain `{n}` needs no locale
+    let locale = match language {
+        Some(table) if template.contains(':') => crate::locale::Locale::from_table(table),
+        _ => crate::locale::Locale::ENGLISH,
+    };
+    crate::locale::fill(template, args, &locale)
+}
+
+/// The dot a `password` field shows for every character.
+pub(crate) const MASK: char = '\u{2022}';
+
+/// A text field with `password` set: it shows dots.
+pub(crate) fn is_password(ctx: &Context, node: NodeId) -> bool {
+    ctx.node(node).and_then(|n| n.get_set(atoms::PASSWORD)) == Some(&Value::Bool(true))
+}
+
+/// One dot per character of `text`.
+pub(crate) fn mask_text(text: &str) -> String {
+    let n = text.chars().count();
+    let mut out = String::with_capacity(n * MASK.len_utf8());
+    out.extend(std::iter::repeat_n(MASK, n));
+    out
+}
+
+/// A byte offset in `text` as a byte offset in its dots.
+pub(crate) fn mask_offset(text: &str, i: usize) -> usize {
+    text[..i.min(text.len())].chars().count() * MASK.len_utf8()
+}
+
+/// A byte offset in the dots of `text` as a byte offset in `text`.
+pub(crate) fn unmask_offset(text: &str, i: usize) -> usize {
+    text.char_indices().nth(i / MASK.len_utf8()).map_or(text.len(), |(b, _)| b)
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.
@@ -713,6 +776,15 @@ impl Element for El<'_> {
         }
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
+        }
+        if let Some(Value::Atom(v)) = self.node().get_set(atoms::VALIDITY) {
+            use rf_markup::state::{INVALID, USER_INVALID, VALID};
+            s |= match *v {
+                atoms::VALID => VALID,
+                atoms::INVALID => INVALID,
+                atoms::USER_INVALID => INVALID | USER_INVALID,
+                _ => 0,
+            };
         }
         s
     }
@@ -1017,18 +1089,40 @@ fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
     }
 }
 
-/// The image of an `svg` node (None for other nodes or a bad `src`).
+/// Why an `svg` or `image` node has no graphic.
+pub(crate) enum NoImage {
+    /// A broken inline SVG.
+    Bad(String),
+    /// No image of that name (yet): the asset loader may fetch it
+    /// (assets/mod.rs). `placeholder` is the graphic to show meanwhile.
+    Missing { src: String, svg: bool, placeholder: Option<Graphic> },
+}
+
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, String>> {
-    let src = || ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str);
-    if is_kind(ctx, node, svg_type) {
-        return Some(vectors.get(src()?).map(Graphic::Vector));
-    }
-    if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
-        let name = src()?;
-        return Some(images.get(name).cloned().map(Graphic::Pixels).ok_or_else(|| format!("image: no image named '{name}' (set it with Ui::set_image)")));
-    }
-    None
+fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+    let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
+    let svg = is_kind(ctx, node, svg_type);
+    let found = if svg {
+        let src = get(atoms::SRC)?;
+        match vectors.get(src) {
+            Ok(v) => return Some(Ok(Graphic::Vector(v))),
+            Err(e) if src.trim_start().starts_with('<') => return Some(Err(NoImage::Bad(e))),
+            Err(_) => src,
+        }
+    } else if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
+        let src = get(atoms::SRC)?;
+        match images.get(src) {
+            Some(p) => return Some(Ok(Graphic::Pixels(p.clone()))),
+            None => src,
+        }
+    } else {
+        return None;
+    };
+    let placeholder = get(atoms::PLACEHOLDER).and_then(|name| match svg {
+        true => vectors.get(name).ok().map(Graphic::Vector),
+        false => images.get(name).cloned().map(Graphic::Pixels),
+    });
+    Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 
 impl L::LayoutTree for &Adapter<'_> {
@@ -1060,7 +1154,7 @@ impl L::LayoutTree for &Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().style.layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -1201,6 +1295,8 @@ impl FrameState {
         self.inline.clear();
         self.boxed.clear();
         self.placing.clear();
+        self.modal_set.clear();
+        self.modals.clear();
         self.sheets.clear();
         self.vars.clear();
         self.styled_at.clear();
@@ -1233,6 +1329,7 @@ impl FrameState {
                 self.inline.remove(&n);
                 self.boxed.remove(&n);
                 self.placing.remove(&n);
+                self.modal_set.remove(&n);
             }
             if let Some(node) = ctx.node(n) {
                 stack.extend(node.children.iter().copied());
@@ -1244,7 +1341,7 @@ impl FrameState {
     fn inherited(&self, node: NodeId) -> Option<Inherited> {
         let i = node.index()?;
         let l = self.layouts.get(i)?.as_ref().filter(|l| l.id == node)?;
-        Some(Inherited { text: l.style.text, vars: self.vars.get(i)?.clone()?, cursor: l.cursor, ignores: l.ignores_pointer })
+        Some(Inherited { text: l.style.text, vars: self.vars.get(i)?.clone()?, cursor: l.cursor, ignores: l.ignores_pointer, inert: l.inert })
     }
 
     /// Compute the style of `node`, and of its whole subtree when `deep`
@@ -1378,16 +1475,20 @@ impl FrameState {
             Some(Value::Atom(c)) => c,
             _ => parent.cursor,
         };
+        let inert = parent.inert || matches!(explicit(atoms::INERT), Some(Value::Bool(true)));
         let ignores = parent.ignores
+            || inert
             || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
             || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
         let text = cs.text;
         // a span in a text node has no box of its own to point at
         let span = is_kind(ctx, id, pass.types.span) && ctx.node(id).and_then(|n| n.parent).is_some_and(|p| is_kind(ctx, p, pass.types.text));
+        let modal = !span && matches!(explicit(atoms::MODAL), Some(Value::Bool(true)));
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 l.cursor = cursor;
                 l.ignores_pointer = ignores || span;
+                (l.inert, l.modal) = (inert, modal);
                 l.transform_animating = transform_animating;
                 Some(std::mem::replace(&mut l.style, cs))
             }
@@ -1403,6 +1504,8 @@ impl FrameState {
                     text: None,
                     cursor,
                     ignores_pointer: ignores || span,
+                    inert,
+                    modal,
                     image: None,
                     placeholder: false,
                     field: None,
@@ -1418,6 +1521,12 @@ impl FrameState {
         pass.restyled.push((id, old));
         self.vars[i] = Some(vars.clone());
         self.styled_at[i] = self.epoch;
+        // a focus scope (a span has no box: it cannot be one)
+        if modal {
+            self.modal_set.insert(id);
+        } else if !self.modal_set.is_empty() {
+            self.modal_set.remove(&id);
+        }
         // a text node with boxes inside (most nodes: no children, or not text)
         let is = |ty, kind: Option<TypeId>| kind.is_some_and(|k| ctx.registry().is_a(ty, k));
         let types = pass.types;
@@ -1433,7 +1542,7 @@ impl FrameState {
         } else if !self.placing.is_empty() {
             self.placing.remove(&id);
         }
-        Inherited { text, vars, cursor, ignores }
+        Inherited { text, vars, cursor, ignores, inert }
     }
 
     /// Frame boundary: bring styles, layout and text up to date with the
@@ -1510,7 +1619,7 @@ impl FrameState {
             restyled: Vec::new(),
             any_running: false,
         };
-        let top = Inherited { text: TextStyle::ROOT, vars: Arc::new(Vars::new()), cursor: atoms::DEFAULT, ignores: false };
+        let top = Inherited { text: TextStyle::ROOT, vars: Arc::new(Vars::new()), cursor: atoms::DEFAULT, ignores: false, inert: false };
         if all {
             self.style_subtree(ctx, &mut pass, root, top, true, false);
         } else {
@@ -1554,6 +1663,10 @@ impl FrameState {
             self.warn(w);
         }
         self.animating = any_running;
+        // the focus scopes, in tree order
+        if !self.modal_set.is_empty() || !self.modals.is_empty() {
+            self.modals = tree_order(ctx, self.modal_set.iter().copied());
+        }
         let nodes = self.count;
         if self.animator.len() > 2 * nodes + 64 {
             self.animator.prune(|n| ctx.node(n).is_some());
@@ -1787,9 +1900,14 @@ impl FrameState {
             };
             nl.image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
-                Some(Err(e)) => {
+                Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
                     None
+                }
+                Some(Err(NoImage::Missing { src, svg, placeholder })) => {
+                    // the Ui loads it from its assets or warns (assets/mod.rs)
+                    self.missing.push((id, src, svg));
+                    placeholder
                 }
                 None => None,
             };

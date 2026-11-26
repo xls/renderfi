@@ -528,6 +528,7 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 
 - Each frame: `window.set_ime_allowed(ui.editing().is_some())`.
 - `ui.ime_area()` is the caret rectangle (of the edited text field, or the one a focused native widget gave with `set_ime_area`). Pass it to `window.set_ime_cursor_area(x, y, w, h)` so the candidate list appears next to it.
+- A view that takes typed text its own way (a terminal) sets the area with `ui.set_ime_area(Some(rect))`; `ui.ime_area()` gives it while no text field is edited. `vterm` puts its cursor cell there and shows the text being composed over the cells at the cursor, underlined.
 - The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
 - When the user commits, `ImePreedit` with empty text comes first, then `Text`.
 
@@ -542,6 +543,114 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 - `Ui::activate(node)` is the click a screen reader asks for: the node gets the focus and its `on-click` action comes back.
 - The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`.
 - Limits: positions are relative to the window (Wayland does not say where a window is), the extents of a character are those of its whole node, and lines are split at line breaks only.
+
+## Desktop services
+
+`rf-services` gives apps the system's file dialogs, notifications, single instance, URL schemes and "open with the default app". It has one async API: a call starts the work and returns a `RequestId`, and the answer comes later as an `Event` from `services.take_events()`. Nothing blocks the UI thread, and nothing runs until a service is first used.
+
+- `rf_app::services(&platform, Options::new(app_id, name))` makes the services and connects their answers to the platform `Waker`, so a sleeping `wait_events` wakes up. Handle `services.take_events()` in each turn of the loop.
+- **File dialogs**: `services.open_files(&dialog)`, `save_file`, `choose_folder`. A `FileDialog` has a title, filters (`.filter("Images", &["*.png", "*.jpg"])`), a start folder, a suggested name (save), `multiple()` and a parent window (`rf_app::parent_window(&window)`). The answer is `Event::Files { request, paths }`; `paths` is empty when the user cancelled.
+- **Notifications**: `services.notify(&Notification::new(title, body).icon(name).action(id, label))`. A click gives `Event::NotificationAction` with the action `"default"`, a button gives its id; `Event::NotificationClosed` when it goes. `services.close_notification(id)` takes it away.
+- **Open a URL or file** with the default app: `services.open_url(url)`, `services.open_path(path)`. Only the schemes in `Options::allowed_schemes` are opened (`http`, `https`, `mailto` and `file` by default); others fail at once.
+
+```rust
+// from: crates/rf-services/examples/services.rs#services
+/// The parts of a notes app that use desktop services.
+pub struct Notes {
+    pub services: Services,
+    open: Option<RequestId>,
+    saved: Option<(RequestId, PathBuf)>,
+    /// What the app opened, for the tests.
+    pub opened: Vec<String>,
+}
+
+impl Notes {
+    pub fn new(services: Services) -> Notes {
+        Notes { services, open: None, saved: None, opened: Vec::new() }
+    }
+
+    /// File > Open…: the answer comes later, as an event.
+    pub fn open_dialog(&mut self) {
+        let dialog = FileDialog::new("Open a note").filter("Notes", &["*.txt", "*.md"]).filter("All files", &["*"]).multiple();
+        self.open = Some(self.services.open_files(&dialog));
+    }
+
+    /// After File > Save: say so, with a button that shows the folder.
+    pub fn saved(&mut self, path: PathBuf) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = self.services.notify(&Notification::new("Note saved", &name).icon("document-save").action("show", "Show folder"));
+        self.saved = Some((id, path));
+    }
+
+    /// Each turn of the event loop. Returns true when something happened.
+    pub fn events(&mut self) -> bool {
+        let events = self.services.take_events();
+        for e in &events {
+            match e {
+                Event::Files { request, paths } if Some(*request) == self.open => {
+                    // empty when the dialog was cancelled
+                    self.opened.extend(paths.iter().map(|p| p.display().to_string()));
+                }
+                Event::NotificationAction { request, action } if action == "show" && self.saved.as_ref().is_some_and(|s| s.0 == *request) => {
+                    let folder = self.saved.as_ref().and_then(|s| s.1.parent()).map(PathBuf::from).unwrap_or_default();
+                    if let Err(e) = self.services.open_path(&folder) {
+                        eprintln!("cannot open {}: {e}", folder.display());
+                    }
+                }
+                // a second launch, a notes:// link or a file from the file manager
+                Event::Launch(launch) => self.opened.extend(launch.urls.iter().cloned()),
+                Event::Failed { error, .. } => eprintln!("{error}"),
+                _ => {}
+            }
+        }
+        !events.is_empty()
+    }
+}
+```
+
+**Single instance.** Call `services.single_instance()` first thing in `main`, before opening a window. The first instance gets `Claim::Primary(launch)` with its own arguments. A later launch gets `Claim::Forwarded`: its arguments and working folder went to the first instance, which receives them as `Event::Launch`, and it should exit. Make the services before the platform, and connect them later with `rf_app::wake_services(&mut services, &platform)`.
+
+```rust
+// from: crates/rf-services/examples/services.rs#single-instance
+    let mut options = Options::new("org.example.Notes", "Notes");
+    options.url_schemes = vec!["notes".into()];
+    let mut services = Services::new(options);
+    // first thing: is the app running already?
+    let launch = match services.single_instance() {
+        Ok(Claim::Primary(launch)) => launch,
+        Ok(Claim::Forwarded) => return, // the running instance got our arguments
+        Err(e) => {
+            eprintln!("single instance: {e}");
+            Launch::current(&services.options().url_schemes)
+        }
+    };
+    // with rf-platform: let waker = platform.waker(); services.set_waker(move || waker.wake());
+```
+
+**URL schemes and file types.** `rf_services::register(&registration)` makes the app the handler of `notes://` links and `.note` files for the current user; `unregister` takes it back. It writes only when the app calls it (from an installer or a settings switch). On Linux it writes a `.desktop` file and `mimeapps.list` entries, on Windows registry keys under `HKEY_CURRENT_USER`; on macOS the bundle's `Info.plist` declares them (see the `rf_services::register` docs). The URLs come back in `Launch::urls`, on the first launch and in `Event::Launch` for later ones.
+
+```rust
+// from: crates/rf-services/examples/services.rs#register
+    if std::env::args().any(|a| a == "--register" || a == "--unregister") {
+        let mut r = Registration::new("org.example.Notes", "Notes");
+        r.schemes = vec!["notes".into()];
+        r.file_types = vec![FileType { mime: "application/x-example-note".into(), extensions: vec!["note".into()], description: "Note".into() }];
+        let done = if std::env::args().any(|a| a == "--register") { rf_services::register(&r) } else { rf_services::unregister(&r) };
+        if let Err(e) = done {
+            eprintln!("{e}");
+        }
+        return;
+    }
+```
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| dialogs | xdg-desktop-portal | `IFileOpenDialog`, `IFileSaveDialog` | `NSOpenPanel`, `NSSavePanel` (a sheet) |
+| notifications | `org.freedesktop.Notifications` (the portal in Flatpak) | tray balloon, no buttons | `UNUserNotificationCenter` (needs an app bundle) |
+| single instance | unix socket in `$XDG_RUNTIME_DIR` | named mutex and pipe | the bundle; the unix socket outside one |
+| open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
+
+The modeler uses it: File > Open… and File > Save show the system's dialogs, and a notification after saving has a button that opens the folder.
 
 ## Threads
 
@@ -591,13 +700,13 @@ Inside a frame the work is parallel: after the changes are applied the tree is r
 ## Bigger examples
 
 - `apps/modeler`: a 3D editor with docking, menus, number fields, a timeline and four 3D views (GPU render targets). Its UI is in `examples/modeler`.
-- `apps/vterm` and `crates/rf-term`: a terminal emulator. `rf-term` has no dependencies and knows nothing about drawing (parser, screen, keys, selection, a pty). `vterm` shows its screen with renderfi nodes and a canvas. It is a good example of a custom view with a lot of changing content, of the clipboard and of input methods.
+- `apps/vterm` and `crates/rf-term`: a terminal emulator. `rf-term` has no dependencies and knows nothing about drawing (parser, screen with reflow, keys with the kitty keyboard protocol, selection, a pty, the terminfo entry). `vterm` shows its screen with renderfi nodes and a canvas. It is a good example of a custom view with a lot of changing content, of the clipboard and of input methods. See [Terminal features](#terminal-features).
 
 ## Fonts and lines in the terminal
 
 `vterm` uses the system's monospace font, as other terminals do: the family is `RF_TERM_FONT`, else the CSS variable `--term-font-family` (default `monospace`), found with `fc-match` (or by file name in the usual font folders); the bundled Noto Sans Mono is the last fallback. The size is in points, like ghostty: `RF_TERM_FONT_SIZE`, else `--term-font-size` (default 9; px = pt * 96 / 72, times the screen scale). The cell is the advance of `M` and the font's ascent + descent + line gap, each rounded to whole device pixels (JetBrains Mono at 9 pt: 7 x 16 pixels at scale 1). Bold and italic text use the family's bold and italic files (`FontSet::mono_bold`, `mono_italic`, `mono_bold_italic`, picked by `font-weight` and `font-style`).
 
-Box drawing (U+2500..257F), block elements, Powerline separators (U+E0B0..E0BF) and braille are drawn as shapes on a `canvas` per row, snapped to device pixels, so lines join with no gaps between cells and rows at any scale. Icons from Nerd Fonts (private use characters) are one cell wide, or two when a space follows.
+Box drawing (U+2500..257F), block elements, Powerline separators (U+E0B0..E0BF) and braille are drawn as shapes on a `canvas` per row, snapped to device pixels, so lines join with no gaps between cells and rows at any scale. Underlines of every style and strikethrough are drawn on the same canvas. Icons from Nerd Fonts (private use characters) are one cell wide, or two when a space follows.
 
 ## Images in the terminal
 
@@ -623,3 +732,25 @@ viu photo.png                  # picks the kitty protocol
 ```
 
 Without a window, `cargo run --release -p vterm --example headless` writes `out/vterm-images.png` with one image per protocol.
+
+**Unicode placeholders** (kitty's `U=1`, for images inside tmux): the program makes a virtual placement of `c x r` cells, then prints U+10EEEE with its image id as the text color and row and column diacritics. rf-term keeps the diacritics with the cell, and vterm draws the matching part of the image in those cells, wherever tmux moves them. `kitten icat --unicode-placeholder photo.png` (inside tmux: `tmux set -g allow-passthrough on`) shows it.
+
+## Terminal features
+
+`vterm` aims to be a daily terminal. What it does beyond plain text, and how to try each:
+
+| feature | how to try it |
+|---|---|
+| **Reflow on resize.** Lines that wrapped are wrapped again at the new width, in the screen and the history; the cursor, the saved cursor and image anchors stay on their text; hard line ends stay. The alternate screen (vim, htop) is not reflowed: the program redraws it | `seq -s ' ' 1 200`, then make the window narrower and wider |
+| **Selection.** Drag selects cells, a double click a word (letters, digits and `-_./~:@%+?=&#`, so paths and URLs select whole; `RF_TERM_WORD_CHARS` changes the set), a triple click a line (a wrapped line counts as one), Alt+drag a rectangle, Shift+click extends. When the program uses the mouse, hold Shift to select (xterm's rule) | `ls -l`, then double click a file name; Ctrl+Shift+C copies |
+| **OSC 52 clipboard.** Programs (tmux, neovim over ssh) can set the clipboard, up to 1 MB. Reading it is off by default, because a program could read secrets; `RF_TERM_CLIPBOARD_READ=1` turns it on, `RF_TERM_CLIPBOARD_WRITE=0` turns writing off | `printf '\e]52;c;%s\a' $(printf hello \| base64)`, then paste; in tmux `set -g set-clipboard on` |
+| **Hyperlinks.** OSC 8 links are underlined under the mouse; with Ctrl held, URLs in the text too. Ctrl+click opens the link with `xdg-open`: only `http`, `https`, `file` and `mailto` links, started without a shell. `RF_TERM_OPEN_LINKS=0` turns it off | `ls --hyperlink=auto`, `printf '\e]8;;https://example.com\e\\link\e]8;;\e\\\n'` |
+| **Kitty keyboard protocol.** Programs that ask for it (`CSI > flags u`) get unambiguous keys: Ctrl+I is not Tab, Escape is not the start of a sequence, all modifiers (Super too) on all keys, key release events if asked. The legacy xterm encoding stays the default | `nvim` and `hx` turn it on by themselves; `kitten show-key -m kitty` shows the codes |
+| **Input methods.** The text being composed shows at the cursor, underlined, and the candidate window opens at the cursor cell | Fcitx5 or IBus with a Chinese or Japanese input method |
+| **Styled underlines** (`CSI 4:1..5 m`: single, double, curly, dotted, dashed) in their own color (`CSI 58`), drawn as shapes like box drawing | `printf '\e[4:3;58:2::255:0:0mcurly\e[0m\n'`; neovim's spell check |
+| **Synchronized output** (`CSI ? 2026 h` .. `l`): the picture is held while the program draws a frame, for at most 150 ms, so full-screen programs never show half a frame | neovim and tmux use it on their own |
+| **Terminal identity.** `TERM=rf-term` once its terminfo entry is installed (else `xterm-256color`), `COLORTERM=truecolor`, `TERM_PROGRAM=vterm`. The entry is xterm-256color plus truecolor (`Tc`, `RGB`), styled underlines (`Smulx`, `Setulc`), `Sync`, bracketed paste and focus events. Queries are answered: XTVERSION (`CSI > q`, with "kitty graphics" in the name, which timg looks for), DA1 with sixel, DECRQM, DECRQSS, OSC 10/11/12 colors, XTSMGRAPHICS, the kitty keyboard flags | `vterm --install-terminfo` (runs `tic -x -o ~/.terminfo`), then `infocmp rf-term` |
+
+Writes to the pty go through a thread of their own (`Pty::writer`), so pasting megabytes never blocks the window; bracketed paste (`CSI ? 2004 h`) wraps it as before.
+
+Nothing here reaches the platform directly. The terminal gives the app **requests** (`Vterm::take_requests`: set or read the clipboard, open a link), and the app carries them out with `rf-platform`. Tests give answers by hand (`Vterm::clipboard_text`), so they never touch the real clipboard and never open a link.

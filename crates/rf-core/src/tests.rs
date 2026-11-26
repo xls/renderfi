@@ -153,6 +153,7 @@ fn runtime_registered_types_are_first_class() {
                 default: Value::Float(0.0),
                 flags: flags::PAINT | flags::ANIMATABLE,
                 doc: "Degrees".into(),
+                category: "Color".into(),
             }],
         })
         .unwrap();

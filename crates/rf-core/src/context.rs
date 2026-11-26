@@ -250,6 +250,7 @@ impl Context {
                 default: value.clone(),
                 flags: p.flags,
                 doc: p.doc.to_string(),
+                category: self.atom_name(p.category).map(|s| s.to_string()).unwrap_or_default(),
             });
         }
         self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
@@ -296,9 +297,9 @@ impl Context {
         };
         let pflags = pinfo.flags;
         // can stylesheet selectors see the change?
-        let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED) || self.selector_props.contains(&prop);
+        let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
-        let subtree = selectors || pflags & flags::INHERITED != 0 || prop == atoms::POINTER_EVENTS;
+        let subtree = selectors || pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
         if self.tree.get_mut(node).unwrap().store(prop, v) {
             let mut bits = dirty::PAINT;
             if pflags & flags::LAYOUT != 0 {

@@ -93,8 +93,12 @@ pub struct Document {
     pub nodes: Vec<MarkupNode>,
     /// Top-level nodes.
     pub roots: Vec<usize>,
-    /// Contents of every `<style>` element, in document order (not in `nodes`).
+    /// Contents of every `<style>` element and every `<link rel="stylesheet">`
+    /// (as a sheet with one import), in document order (not in `nodes`).
     pub stylesheets: Vec<Stylesheet>,
+    /// Which file nodes came from, when files were put together (`<include>`):
+    /// (first node index, file path), sorted by index. Empty for one source.
+    pub files: Vec<(usize, String)>,
 }
 
 impl MarkupNode {
@@ -124,6 +128,12 @@ impl MarkupNode {
 }
 
 impl Document {
+    /// The file node `idx` came from (see `files`).
+    pub fn file_of(&self, idx: usize) -> Option<&str> {
+        let i = self.files.partition_point(|(start, _)| *start <= idx);
+        i.checked_sub(1).map(|i| self.files[i].1.as_str()).filter(|f| !f.is_empty())
+    }
+
     /// The element children of node `idx` (text nodes skipped).
     pub fn element_children(&self, idx: usize) -> impl Iterator<Item = usize> + '_ {
         self.nodes[idx].children.iter().copied().filter(|&c| self.nodes[c].tag().is_some())
@@ -168,10 +178,16 @@ pub enum PseudoClass {
     Checked,
     /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
     DropTarget,
+    /// `:valid`, `:invalid`, `:user-invalid`: the `validity` property (form validation).
+    Valid,
+    Invalid,
+    UserInvalid,
     FirstChild,
     LastChild,
     /// `:root`: an element with no parent.
     Root,
+    /// `:loading`: an image, svg or include waiting for its file.
+    Loading,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,6 +242,21 @@ pub struct Stylesheet {
     pub rules: Vec<Rule>,
     /// `@keyframes` blocks, in source order.
     pub keyframes: Vec<Keyframes>,
+    /// `@import "file.css";` at the top, in order. The parser only records
+    /// them; the engine loads the files (their rules come before `rules`).
+    /// A markup `<link rel="stylesheet" href="...">` is a sheet with one import.
+    pub imports: Vec<Import>,
+}
+
+/// A stylesheet file to load: from `@import` or `<link rel="stylesheet">`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Import {
+    pub href: String,
+    pub pos: Pos,
+    /// `<link on-load="...">`: the action sent when the file is loaded.
+    pub on_load: Option<String>,
+    /// `<link on-error="...">`: the action sent when it cannot be loaded.
+    pub on_error: Option<String>,
 }
 
 /// One `@keyframes name { from {..} 50% {..} to {..} }` block.
@@ -272,6 +303,12 @@ pub mod state {
     pub const CHECKED: u32 = 16;
     /// `:drop-target`.
     pub const DROP_TARGET: u32 = 32;
+    /// `:loading`.
+    pub const LOADING: u32 = 64;
+    pub const VALID: u32 = 128;
+    /// Set for both `invalid` and `user-invalid` validity.
+    pub const INVALID: u32 = 256;
+    pub const USER_INVALID: u32 = 512;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

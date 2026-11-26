@@ -144,6 +144,9 @@ pub const ATOMS: &[&str] = &[
     "menu",
     "menuitem",
     "dialog",
+    "alertdialog",
+    "status",
+    "alert",
     "tooltip",
     "image",
     "group",
@@ -152,6 +155,14 @@ pub const ATOMS: &[&str] = &[
     "splitter",
     "tree",
     "treeitem",
+    "radio",
+    "radiogroup",
+    "progressbar",
+    "separator",
+    "link",
+    "navigation",
+    "region",
+    "searchbox",
     "label",
     "label-key",
     "value-text",
@@ -160,6 +171,9 @@ pub const ATOMS: &[&str] = &[
     "true",
     "false",
     "selected",
+    "inert",
+    "modal",
+    "active-descendant",
     "focusable",
     "on-click",
     "on-press",
@@ -171,16 +185,31 @@ pub const ATOMS: &[&str] = &[
     "on-drag",
     "on-drop",
     "drop-accept",
+    "validity",
+    "valid",
+    "invalid",
+    "user-invalid",
+    "described-by",
     "box",
     "text-key",
     "text-args",
     "svg",
     "src",
-    "input",
     "placeholder",
+    "on-load",
+    "on-error",
+    "input",
     "placeholder-key",
     "on-change",
     "on-submit",
+    "password",
+    "required",
+    "min-length",
+    "max-length",
+    "pattern",
+    "min",
+    "max",
+    "validate",
     "textarea",
     "tab-inserts",
     "resizes",
@@ -197,6 +226,7 @@ pub const ATOMS: &[&str] = &[
     "contain",
     "cover",
     "fill",
+    "include",
     "canvas",
 ];
 
@@ -340,60 +370,90 @@ pub mod atoms {
     pub const MENU: Atom = Atom(135);
     pub const MENUITEM: Atom = Atom(136);
     pub const DIALOG: Atom = Atom(137);
-    pub const TOOLTIP: Atom = Atom(138);
-    pub const IMAGE: Atom = Atom(139);
-    pub const GROUP: Atom = Atom(140);
-    pub const TOOLBAR: Atom = Atom(141);
-    pub const STATUSBAR: Atom = Atom(142);
-    pub const SPLITTER: Atom = Atom(143);
-    pub const TREE: Atom = Atom(144);
-    pub const TREEITEM: Atom = Atom(145);
-    pub const LABEL: Atom = Atom(146);
-    pub const LABEL_KEY: Atom = Atom(147);
-    pub const VALUE_TEXT: Atom = Atom(148);
-    pub const LEVEL: Atom = Atom(149);
-    pub const EXPANDED: Atom = Atom(150);
-    pub const TRUE: Atom = Atom(151);
-    pub const FALSE: Atom = Atom(152);
-    pub const SELECTED: Atom = Atom(153);
-    pub const FOCUSABLE: Atom = Atom(154);
-    pub const ON_CLICK: Atom = Atom(155);
-    pub const ON_PRESS: Atom = Atom(156);
-    pub const ON_RELEASE: Atom = Atom(157);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(158);
-    pub const ON_KEY: Atom = Atom(159);
-    pub const ON_HOVER: Atom = Atom(160);
-    pub const ON_DISMISS: Atom = Atom(161);
-    pub const ON_DRAG: Atom = Atom(162);
-    pub const ON_DROP: Atom = Atom(163);
-    pub const DROP_ACCEPT: Atom = Atom(164);
-    pub const BOX: Atom = Atom(165);
-    pub const TEXT_KEY: Atom = Atom(166);
-    pub const TEXT_ARGS: Atom = Atom(167);
-    pub const SVG: Atom = Atom(168);
-    pub const SRC: Atom = Atom(169);
-    pub const INPUT: Atom = Atom(170);
-    pub const PLACEHOLDER: Atom = Atom(171);
-    pub const PLACEHOLDER_KEY: Atom = Atom(172);
-    pub const ON_CHANGE: Atom = Atom(173);
-    pub const ON_SUBMIT: Atom = Atom(174);
-    pub const TEXTAREA: Atom = Atom(175);
-    pub const TAB_INSERTS: Atom = Atom(176);
-    pub const RESIZES: Atom = Atom(177);
-    pub const AXIS: Atom = Atom(178);
-    pub const HORIZONTAL: Atom = Atom(179);
-    pub const VERTICAL: Atom = Atom(180);
-    pub const INVERT: Atom = Atom(181);
-    pub const SPAN: Atom = Atom(182);
-    pub const B: Atom = Atom(183);
-    pub const CODE: Atom = Atom(184);
-    pub const REPEAT: Atom = Atom(185);
-    pub const ROW_HEIGHT: Atom = Atom(186);
-    pub const FIT: Atom = Atom(187);
-    pub const CONTAIN: Atom = Atom(188);
-    pub const COVER: Atom = Atom(189);
-    pub const FILL: Atom = Atom(190);
-    pub const CANVAS: Atom = Atom(191);
+    pub const ALERTDIALOG: Atom = Atom(138);
+    pub const STATUS: Atom = Atom(139);
+    pub const ALERT: Atom = Atom(140);
+    pub const TOOLTIP: Atom = Atom(141);
+    pub const IMAGE: Atom = Atom(142);
+    pub const GROUP: Atom = Atom(143);
+    pub const TOOLBAR: Atom = Atom(144);
+    pub const STATUSBAR: Atom = Atom(145);
+    pub const SPLITTER: Atom = Atom(146);
+    pub const TREE: Atom = Atom(147);
+    pub const TREEITEM: Atom = Atom(148);
+    pub const RADIO: Atom = Atom(149);
+    pub const RADIOGROUP: Atom = Atom(150);
+    pub const PROGRESSBAR: Atom = Atom(151);
+    pub const SEPARATOR: Atom = Atom(152);
+    pub const LINK: Atom = Atom(153);
+    pub const NAVIGATION: Atom = Atom(154);
+    pub const REGION: Atom = Atom(155);
+    pub const SEARCHBOX: Atom = Atom(156);
+    pub const LABEL: Atom = Atom(157);
+    pub const LABEL_KEY: Atom = Atom(158);
+    pub const VALUE_TEXT: Atom = Atom(159);
+    pub const LEVEL: Atom = Atom(160);
+    pub const EXPANDED: Atom = Atom(161);
+    pub const TRUE: Atom = Atom(162);
+    pub const FALSE: Atom = Atom(163);
+    pub const SELECTED: Atom = Atom(164);
+    pub const INERT: Atom = Atom(165);
+    pub const MODAL: Atom = Atom(166);
+    pub const ACTIVE_DESCENDANT: Atom = Atom(167);
+    pub const FOCUSABLE: Atom = Atom(168);
+    pub const ON_CLICK: Atom = Atom(169);
+    pub const ON_PRESS: Atom = Atom(170);
+    pub const ON_RELEASE: Atom = Atom(171);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(172);
+    pub const ON_KEY: Atom = Atom(173);
+    pub const ON_HOVER: Atom = Atom(174);
+    pub const ON_DISMISS: Atom = Atom(175);
+    pub const ON_DRAG: Atom = Atom(176);
+    pub const ON_DROP: Atom = Atom(177);
+    pub const DROP_ACCEPT: Atom = Atom(178);
+    pub const VALIDITY: Atom = Atom(179);
+    pub const VALID: Atom = Atom(180);
+    pub const INVALID: Atom = Atom(181);
+    pub const USER_INVALID: Atom = Atom(182);
+    pub const DESCRIBED_BY: Atom = Atom(183);
+    pub const BOX: Atom = Atom(184);
+    pub const TEXT_KEY: Atom = Atom(185);
+    pub const TEXT_ARGS: Atom = Atom(186);
+    pub const SVG: Atom = Atom(187);
+    pub const SRC: Atom = Atom(188);
+    pub const PLACEHOLDER: Atom = Atom(189);
+    pub const ON_LOAD: Atom = Atom(190);
+    pub const ON_ERROR: Atom = Atom(191);
+    pub const INPUT: Atom = Atom(192);
+    pub const PLACEHOLDER_KEY: Atom = Atom(193);
+    pub const ON_CHANGE: Atom = Atom(194);
+    pub const ON_SUBMIT: Atom = Atom(195);
+    pub const PASSWORD: Atom = Atom(196);
+    pub const REQUIRED: Atom = Atom(197);
+    pub const MIN_LENGTH: Atom = Atom(198);
+    pub const MAX_LENGTH: Atom = Atom(199);
+    pub const PATTERN: Atom = Atom(200);
+    pub const MIN: Atom = Atom(201);
+    pub const MAX: Atom = Atom(202);
+    pub const VALIDATE: Atom = Atom(203);
+    pub const TEXTAREA: Atom = Atom(204);
+    pub const TAB_INSERTS: Atom = Atom(205);
+    pub const RESIZES: Atom = Atom(206);
+    pub const AXIS: Atom = Atom(207);
+    pub const HORIZONTAL: Atom = Atom(208);
+    pub const VERTICAL: Atom = Atom(209);
+    pub const INVERT: Atom = Atom(210);
+    pub const SPAN: Atom = Atom(211);
+    pub const B: Atom = Atom(212);
+    pub const CODE: Atom = Atom(213);
+    pub const REPEAT: Atom = Atom(214);
+    pub const ROW_HEIGHT: Atom = Atom(215);
+    pub const FIT: Atom = Atom(216);
+    pub const CONTAIN: Atom = Atom(217);
+    pub const COVER: Atom = Atom(218);
+    pub const FILL: Atom = Atom(219);
+    pub const INCLUDE: Atom = Atom(220);
+    pub const CANVAS: Atom = Atom(221);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -402,87 +462,92 @@ pub static TYPES: &[BuiltinType] = &[
         base: None,
         doc: "Base of every UI node: CSS box model + flexbox.",
         props: &[
-            BuiltinProp { name: "display", kind: PropKind::Enum(&["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"]), default: "flex", flags: flags::LAYOUT, doc: "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is." },
-            BuiltinProp { name: "position", kind: PropKind::Enum(&["relative", "absolute"]), default: "relative", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "left", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "Inset for absolute positioning." },
-            BuiltinProp { name: "top", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "right", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "bottom", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "min-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "min-height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "max-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "max-height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "margin", kind: PropKind::Edges, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "top right bottom left" },
-            BuiltinProp { name: "padding", kind: PropKind::Edges, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "top right bottom left" },
-            BuiltinProp { name: "flex-direction", kind: PropKind::Enum(&["row", "column", "row-reverse", "column-reverse"]), default: "row", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "flex-wrap", kind: PropKind::Enum(&["nowrap", "wrap"]), default: "nowrap", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]), default: "flex-start", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center"]), default: "stretch", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "align-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center"]), default: "auto", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "align-content", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"]), default: "stretch", flags: flags::LAYOUT, doc: "" },
-            BuiltinProp { name: "flex-grow", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "flex-shrink", kind: PropKind::Float, default: "1", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "flex-basis", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "gap", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "Space between children (flex items, grid tracks)." },
-            BuiltinProp { name: "grid-template-columns", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'." },
-            BuiltinProp { name: "grid-template-rows", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Grid rows, same syntax as grid-template-columns." },
-            BuiltinProp { name: "grid-auto-columns", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, doc: "Size of implicit columns." },
-            BuiltinProp { name: "grid-auto-rows", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, doc: "Size of implicit rows." },
-            BuiltinProp { name: "grid-auto-flow", kind: PropKind::Enum(&["row", "column", "row-dense", "column-dense"]), default: "row", flags: flags::LAYOUT, doc: "How grid items without a position are placed." },
-            BuiltinProp { name: "grid-column", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, doc: "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'." },
-            BuiltinProp { name: "grid-row", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, doc: "Grid lines of an item, like grid-column." },
-            BuiltinProp { name: "justify-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center"]), default: "stretch", flags: flags::LAYOUT, doc: "Inline-axis alignment of grid items." },
-            BuiltinProp { name: "justify-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center"]), default: "auto", flags: flags::LAYOUT, doc: "Inline-axis alignment of one grid item." },
-            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "visible", flags: flags::LAYOUT | flags::PAINT, doc: "hidden and scroll clip the children." },
-            BuiltinProp { name: "background-color", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "background-gradient-to", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, doc: "When set, background is a vertical gradient from background-color." },
-            BuiltinProp { name: "border-width", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "border-color", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "border-radius", kind: PropKind::Float, default: "0", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "box-shadow", kind: PropKind::String, default: "", flags: flags::PAINT, doc: "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it." },
-            BuiltinProp { name: "opacity", kind: PropKind::Float, default: "1", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
-            BuiltinProp { name: "transform", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, doc: "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported." },
-            BuiltinProp { name: "transform-origin", kind: PropKind::String, default: "", flags: flags::PAINT, doc: "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center." },
-            BuiltinProp { name: "color", kind: PropKind::Color, default: "#e6e6e6", flags: flags::PAINT | flags::INHERITED | flags::ANIMATABLE, doc: "Text color." },
-            BuiltinProp { name: "font-size", kind: PropKind::Float, default: "13", flags: flags::LAYOUT | flags::INHERITED | flags::ANIMATABLE, doc: "Pixels." },
-            BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
-            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "sans", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
-            BuiltinProp { name: "font-style", kind: PropKind::Enum(&["normal", "italic"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, doc: "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face." },
-            BuiltinProp { name: "line-height", kind: PropKind::Float, default: "1.25", flags: flags::LAYOUT | flags::INHERITED, doc: "Multiple of font-size." },
-            BuiltinProp { name: "letter-spacing", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::INHERITED, doc: "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0." },
-            BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
-            BuiltinProp { name: "white-space", kind: PropKind::Enum(&["normal", "nowrap", "pre"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, doc: "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)." },
-            BuiltinProp { name: "font-smooth", kind: PropKind::Enum(&["auto", "subpixel", "grayscale", "none"]), default: "auto", flags: flags::PAINT | flags::INHERITED, doc: "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque." },
-            BuiltinProp { name: "text-rendering", kind: PropKind::Enum(&["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"]), default: "auto", flags: flags::PAINT | flags::INHERITED, doc: "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD." },
-            BuiltinProp { name: "vertical-align", kind: PropKind::Enum(&["baseline", "middle", "top", "bottom"]), default: "baseline", flags: flags::LAYOUT, doc: "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line." },
-            BuiltinProp { name: "id", kind: PropKind::String, default: "", flags: 0, doc: "Name used by markup, scripts and tests to find the node." },
-            BuiltinProp { name: "class", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Space-separated class names for CSS selectors." },
-            BuiltinProp { name: "cursor", kind: PropKind::Enum(&["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"]), default: "default", flags: flags::INHERITED, doc: "Mouse cursor shown over the node." },
-            BuiltinProp { name: "pointer-events", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, doc: "none: the node and its children ignore the pointer." },
-            BuiltinProp { name: "disabled", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "Disabled nodes get no input and match :disabled." },
-            BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
-            BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
-            BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
-            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
-            BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, doc: "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)." },
-            BuiltinProp { name: "label-key", kind: PropKind::String, default: "", flags: 0, doc: "Like label, from the active language table." },
-            BuiltinProp { name: "value-text", kind: PropKind::String, default: "", flags: 0, doc: "Accessible value of sliders, spin buttons and similar (e.g. '0.35')." },
-            BuiltinProp { name: "level", kind: PropKind::Int, default: "0", flags: 0, doc: "Accessible level of a tree item: 1 for a top-level item. 0: not set." },
-            BuiltinProp { name: "expanded", kind: PropKind::Enum(&["none", "true", "false"]), default: "none", flags: 0, doc: "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open." },
-            BuiltinProp { name: "selected", kind: PropKind::Bool, default: "false", flags: 0, doc: "Accessible state: the item is selected (tree items, list options)." },
-            BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false." },
-            BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
-            BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },
-            BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes up on the node." },
-            BuiltinProp { name: "on-double-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent on a second click on the same node within 0.4 s." },
-            BuiltinProp { name: "on-key", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent for key presses while the node (or a child) has the focus." },
-            BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
-            BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
-            BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
-            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text." },
-            BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
+            BuiltinProp { name: "display", kind: PropKind::Enum(&["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"]), default: "flex", flags: flags::LAYOUT, category: "Layout", doc: "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is." },
+            BuiltinProp { name: "position", kind: PropKind::Enum(&["relative", "absolute"]), default: "relative", flags: flags::LAYOUT, category: "Layout", doc: "" },
+            BuiltinProp { name: "left", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "Inset for absolute positioning." },
+            BuiltinProp { name: "top", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "right", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "bottom", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "min-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "min-height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "max-width", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "max-height", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
+            BuiltinProp { name: "margin", kind: PropKind::Edges, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "top right bottom left" },
+            BuiltinProp { name: "padding", kind: PropKind::Edges, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "top right bottom left" },
+            BuiltinProp { name: "flex-direction", kind: PropKind::Enum(&["row", "column", "row-reverse", "column-reverse"]), default: "row", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "flex-wrap", kind: PropKind::Enum(&["nowrap", "wrap"]), default: "nowrap", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]), default: "flex-start", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "align-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center"]), default: "auto", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "align-content", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "flex-grow", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "" },
+            BuiltinProp { name: "flex-shrink", kind: PropKind::Float, default: "1", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "" },
+            BuiltinProp { name: "flex-basis", kind: PropKind::Length, default: "auto", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "" },
+            BuiltinProp { name: "gap", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Flex", doc: "Space between children (flex items, grid tracks)." },
+            BuiltinProp { name: "grid-template-columns", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Grid", doc: "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'." },
+            BuiltinProp { name: "grid-template-rows", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Grid", doc: "Grid rows, same syntax as grid-template-columns." },
+            BuiltinProp { name: "grid-auto-columns", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Size of implicit columns." },
+            BuiltinProp { name: "grid-auto-rows", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Size of implicit rows." },
+            BuiltinProp { name: "grid-auto-flow", kind: PropKind::Enum(&["row", "column", "row-dense", "column-dense"]), default: "row", flags: flags::LAYOUT, category: "Grid", doc: "How grid items without a position are placed." },
+            BuiltinProp { name: "grid-column", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'." },
+            BuiltinProp { name: "grid-row", kind: PropKind::String, default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Grid lines of an item, like grid-column." },
+            BuiltinProp { name: "justify-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center"]), default: "stretch", flags: flags::LAYOUT, category: "Grid", doc: "Inline-axis alignment of grid items." },
+            BuiltinProp { name: "justify-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center"]), default: "auto", flags: flags::LAYOUT, category: "Grid", doc: "Inline-axis alignment of one grid item." },
+            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "visible", flags: flags::LAYOUT | flags::PAINT, category: "Layout", doc: "hidden and scroll clip the children." },
+            BuiltinProp { name: "background-color", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "" },
+            BuiltinProp { name: "background-gradient-to", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "When set, background is a vertical gradient from background-color." },
+            BuiltinProp { name: "border-width", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Appearance", doc: "" },
+            BuiltinProp { name: "border-color", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "" },
+            BuiltinProp { name: "border-radius", kind: PropKind::Float, default: "0", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "" },
+            BuiltinProp { name: "box-shadow", kind: PropKind::String, default: "", flags: flags::PAINT, category: "Appearance", doc: "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it." },
+            BuiltinProp { name: "opacity", kind: PropKind::Float, default: "1", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "" },
+            BuiltinProp { name: "transform", kind: PropKind::String, default: "", flags: flags::PAINT | flags::ANIMATABLE, category: "Appearance", doc: "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported." },
+            BuiltinProp { name: "transform-origin", kind: PropKind::String, default: "", flags: flags::PAINT, category: "Appearance", doc: "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center." },
+            BuiltinProp { name: "color", kind: PropKind::Color, default: "#e6e6e6", flags: flags::PAINT | flags::INHERITED | flags::ANIMATABLE, category: "Text", doc: "Text color." },
+            BuiltinProp { name: "font-size", kind: PropKind::Float, default: "13", flags: flags::LAYOUT | flags::INHERITED | flags::ANIMATABLE, category: "Text", doc: "Pixels." },
+            BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "" },
+            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "sans", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "" },
+            BuiltinProp { name: "font-style", kind: PropKind::Enum(&["normal", "italic"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face." },
+            BuiltinProp { name: "line-height", kind: PropKind::Float, default: "1.25", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "Multiple of font-size." },
+            BuiltinProp { name: "letter-spacing", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0." },
+            BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "" },
+            BuiltinProp { name: "white-space", kind: PropKind::Enum(&["normal", "nowrap", "pre"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)." },
+            BuiltinProp { name: "font-smooth", kind: PropKind::Enum(&["auto", "subpixel", "grayscale", "none"]), default: "auto", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque." },
+            BuiltinProp { name: "text-rendering", kind: PropKind::Enum(&["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"]), default: "auto", flags: flags::PAINT | flags::INHERITED, category: "Text", doc: "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD." },
+            BuiltinProp { name: "vertical-align", kind: PropKind::Enum(&["baseline", "middle", "top", "bottom"]), default: "baseline", flags: flags::LAYOUT, category: "Text", doc: "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line." },
+            BuiltinProp { name: "id", kind: PropKind::String, default: "", flags: 0, category: "Identity", doc: "Name used by markup, scripts and tests to find the node." },
+            BuiltinProp { name: "class", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "Identity", doc: "Space-separated class names for CSS selectors." },
+            BuiltinProp { name: "cursor", kind: PropKind::Enum(&["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"]), default: "default", flags: flags::INHERITED, category: "Behavior", doc: "Mouse cursor shown over the node." },
+            BuiltinProp { name: "pointer-events", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, category: "Behavior", doc: "none: the node and its children ignore the pointer." },
+            BuiltinProp { name: "disabled", kind: PropKind::Bool, default: "false", flags: flags::PAINT, category: "Behavior", doc: "Disabled nodes get no input and match :disabled." },
+            BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, category: "Behavior", doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
+            BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, category: "Animation", doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
+            BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, category: "Animation", doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
+            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox"]), default: "auto", flags: 0, category: "Accessibility", doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
+            BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)." },
+            BuiltinProp { name: "label-key", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "Like label, from the active language table." },
+            BuiltinProp { name: "value-text", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "Accessible value of sliders, spin buttons and similar (e.g. '0.35')." },
+            BuiltinProp { name: "level", kind: PropKind::Int, default: "0", flags: 0, category: "Accessibility", doc: "Accessible level of a tree item: 1 for a top-level item. 0: not set." },
+            BuiltinProp { name: "expanded", kind: PropKind::Enum(&["none", "true", "false"]), default: "none", flags: 0, category: "Accessibility", doc: "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open." },
+            BuiltinProp { name: "selected", kind: PropKind::Bool, default: "false", flags: 0, category: "Accessibility", doc: "Accessible state: the item is selected (tree items, list options)." },
+            BuiltinProp { name: "inert", kind: PropKind::Bool, default: "false", flags: 0, category: "Accessibility", doc: "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows." },
+            BuiltinProp { name: "modal", kind: PropKind::Bool, default: "false", flags: 0, category: "Accessibility", doc: "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was." },
+            BuiltinProp { name: "active-descendant", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused." },
+            BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, category: "Behavior", doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false." },
+            BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when the node (or a child without its own handler) is clicked." },
+            BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when a pointer button goes down on the node." },
+            BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when a pointer button goes up on the node." },
+            BuiltinProp { name: "on-double-click", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent on a second click on the same node within 0.4 s." },
+            BuiltinProp { name: "on-key", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent for key presses while the node (or a child) has the focus." },
+            BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
+            BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
+            BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
+            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text." },
+            BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
+            BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
+            BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
         ],
     },
     BuiltinType {
@@ -497,9 +562,9 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.",
         props: &[
-            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "UTF-8 content. Shown when text-key is empty or has no translation." },
-            BuiltinProp { name: "text-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args." },
-            BuiltinProp { name: "text-args", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Placeholder values for text-key, as 'name=value; other=value'." },
+            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "UTF-8 content. Shown when text-key is empty or has no translation." },
+            BuiltinProp { name: "text-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args." },
+            BuiltinProp { name: "text-args", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Placeholder values for text-key, as 'name=value; other=value'." },
         ],
     },
     BuiltinType {
@@ -507,7 +572,10 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.",
         props: &[
-            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color." },
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color." },
+            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "A registered SVG name shown while src is loading." },
+            BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
+            BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
         ],
     },
     BuiltinType {
@@ -515,10 +583,18 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("text"),
         doc: "A single-line text field. The typed text is its text property.",
         props: &[
-            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Shown, faded, while the text is empty." },
-            BuiltinProp { name: "placeholder-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Like placeholder, from the active language table." },
-            BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent after each edit." },
-            BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)." },
+            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Shown, faded, while the text is empty." },
+            BuiltinProp { name: "placeholder-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Like placeholder, from the active language table." },
+            BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent after each edit." },
+            BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)." },
+            BuiltinProp { name: "password", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too." },
+            BuiltinProp { name: "required", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Form validation: the text must not be empty." },
+            BuiltinProp { name: "min-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at least this many characters (when not empty)." },
+            BuiltinProp { name: "max-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at most this many characters. 0: no limit. Typing more is not blocked." },
+            BuiltinProp { name: "pattern", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the whole text must match this pattern (a small regex subset, see the guide)." },
+            BuiltinProp { name: "min", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at least this one. Empty: no limit." },
+            BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
+            BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: names of validators the app registered, separated by spaces." },
         ],
     },
     BuiltinType {
@@ -526,8 +602,8 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("input"),
         doc: "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.",
         props: &[
-            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "scroll", flags: flags::LAYOUT | flags::PAINT, doc: "Scrolls by default." },
-            BuiltinProp { name: "tab-inserts", kind: PropKind::Bool, default: "false", flags: 0, doc: "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)." },
+            BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "scroll", flags: flags::LAYOUT | flags::PAINT, category: "", doc: "Scrolls by default." },
+            BuiltinProp { name: "tab-inserts", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)." },
         ],
     },
     BuiltinType {
@@ -535,9 +611,9 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("box"),
         doc: "A bar you drag to resize another node (panels, docks).",
         props: &[
-            BuiltinProp { name: "resizes", kind: PropKind::String, default: "", flags: 0, doc: "id of the node to resize." },
-            BuiltinProp { name: "axis", kind: PropKind::Enum(&["horizontal", "vertical"]), default: "horizontal", flags: 0, doc: "horizontal changes the width, vertical the height." },
-            BuiltinProp { name: "invert", kind: PropKind::Bool, default: "false", flags: 0, doc: "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller." },
+            BuiltinProp { name: "resizes", kind: PropKind::String, default: "", flags: 0, category: "", doc: "id of the node to resize." },
+            BuiltinProp { name: "axis", kind: PropKind::Enum(&["horizontal", "vertical"]), default: "horizontal", flags: 0, category: "", doc: "horizontal changes the width, vertical the height." },
+            BuiltinProp { name: "invert", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller." },
         ],
     },
     BuiltinType {
@@ -545,7 +621,7 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only.",
         props: &[
-            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "UTF-8 content of this piece." },
+            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "UTF-8 content of this piece." },
         ],
     },
     BuiltinType {
@@ -553,7 +629,7 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("span"),
         doc: "Bold rich text.",
         props: &[
-            BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "bold", flags: flags::LAYOUT | flags::INHERITED, doc: "Bold by default." },
+            BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "bold", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Bold by default." },
         ],
     },
     BuiltinType {
@@ -561,7 +637,7 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("span"),
         doc: "Monospace rich text.",
         props: &[
-            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "mono", flags: flags::LAYOUT | flags::INHERITED, doc: "Mono by default." },
+            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "mono", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Mono by default." },
         ],
     },
     BuiltinType {
@@ -569,7 +645,7 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("box"),
         doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.",
         props: &[
-            BuiltinProp { name: "row-height", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, doc: "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall." },
+            BuiltinProp { name: "row-height", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, category: "", doc: "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall." },
         ],
     },
     BuiltinType {
@@ -577,8 +653,21 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.",
         props: &[
-            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Name given to Ui::set_image or Ui::create_target." },
-            BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread." },
+            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "A registered image name shown while src is loading." },
+            BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
+            BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
+            BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, category: "", doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+        ],
+    },
+    BuiltinType {
+        name: "include",
+        base: Some("box"),
+        doc: "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then.",
+        props: &[
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Asset path or URL of the markup file." },
+            BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the file has loaded." },
+            BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the file cannot be loaded." },
         ],
     },
     BuiltinType {
@@ -586,7 +675,7 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.",
         props: &[
-            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::PAINT, doc: "Name given to Ui::set_drawing." },
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::PAINT, category: "", doc: "Name given to Ui::set_drawing." },
         ],
     },
 ];

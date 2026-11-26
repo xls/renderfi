@@ -11,7 +11,7 @@
 //! `toggle-track` with a `toggle-knob`) and a `check-label`.
 
 use super::{Names, Widgets, parts};
-use crate::tree::{copy_props, flag, is};
+use crate::tree::{flag, is};
 use renderfi::{Error, NodeId, Ui, atoms};
 
 /// Is it checked (on)?
@@ -37,10 +37,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId) -> Result<(), Error> {
         }
         parts::add(ui, node, 1, "check-label", "")?;
     }
-    let label = parts::part(ui, node, 1)?;
-    copy_props(ui, node, label, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY)])?;
-    let has_text = ui.context().get_set(label, atoms::TEXT).is_some() || ui.context().get_set(label, atoms::TEXT_KEY).is_some();
-    parts::show(ui, label, has_text)
+    parts::label(ui, node, parts::part(ui, node, 1)?)
 }
 
 impl Widgets {

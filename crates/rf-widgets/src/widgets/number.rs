@@ -23,6 +23,7 @@
 
 use super::{Names, Widgets, parts};
 use crate::tree::{copy_props, number, parent, string};
+use renderfi::locale::{Digits, Locale};
 use renderfi::{Action, Error, Key, NodeId, Ui, Value, atoms};
 
 /// Part positions.
@@ -54,10 +55,19 @@ pub fn set_value(ui: &mut Ui, field: NodeId, v: f64) -> Result<(), Error> {
     sync(ui, &n, field)
 }
 
-/// `v` with `precision` digits after the point and `unit` after it.
+/// `v` with `precision` digits after the point and `unit` after it, the
+/// English way (`1234.50`). The field itself uses [`format_number_in`]
+/// with the active language (`ui.locale()`): `1234,50` in German.
 pub fn format_number(v: f64, precision: usize, unit: &str) -> String {
-    // + 0.0 turns -0 into 0
-    format!("{:.*}{unit}", precision, round_to(v, precision) + 0.0)
+    format_number_in(&Locale::ENGLISH, v, precision, unit)
+}
+
+/// `v` with `precision` digits after the point, the language's decimal
+/// separator, no group separators, and `unit` after it.
+pub fn format_number_in(locale: &Locale, v: f64, precision: usize, unit: &str) -> String {
+    let mut s = locale.format_plain(v, Digits::Fixed(precision.min(255) as u8));
+    s.push_str(unit);
+    s
 }
 
 fn round_to(v: f64, precision: usize) -> f64 {
@@ -76,7 +86,7 @@ fn limit(ui: &Ui, n: &Names, field: NodeId, v: f64) -> f64 {
 }
 
 /// Read typed text: the unit and spaces are optional, a comma works as a point.
-fn parse(text: &str, unit: &str) -> Option<f64> {
+pub(crate) fn parse(text: &str, unit: &str) -> Option<f64> {
     let t = text.trim();
     let t = t.strip_suffix(unit.trim()).unwrap_or(t).trim().replace(',', ".");
     t.parse::<f64>().ok().filter(|v| v.is_finite())
@@ -99,8 +109,15 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     let has_label = ui.context().get_set(label, atoms::TEXT).is_some() || ui.context().get_set(label, atoms::TEXT_KEY).is_some();
     let editing = ui.has_class(field, "editing");
     parts::show(ui, label, has_label && !editing)?;
-    let text = format_number(number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
+    let text = format_number_in(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
+    ui.set(field, atoms::VALUE_TEXT, text)
+}
+
+/// Show `text` in place of the number (a property grid shows "—" for a
+/// value that differs between objects). The next change shows the number again.
+pub(crate) fn show_text(ui: &mut Ui, field: NodeId, text: &str) -> Result<(), Error> {
+    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text)?;
     ui.set(field, atoms::VALUE_TEXT, text)
 }
 
@@ -174,7 +191,7 @@ impl Widgets {
         }
         self.commit_edit(ui)?;
         let editor = parts::part(ui, field, EDITOR)?;
-        let text = format_number(value(ui, field), precision(ui, &self.n, field), "");
+        let text = format_number_in(&ui.locale(), value(ui, field), precision(ui, &self.n, field), "");
         ui.set(editor, atoms::TEXT, text)?;
         ui.add_class(field, "editing")?;
         self.show_editor(ui, field, true)?;
@@ -259,6 +276,9 @@ mod tests {
         assert_eq!(format_number(1.23456, 3, ""), "1.235");
         assert_eq!(format_number(-0.0001, 2, "°"), "0.00°");
         assert_eq!(format_number(45.0, 0, "°"), "45°");
+        assert_eq!(format_number(1234.5, 1, ""), "1234.5"); // no group separators in a field
+        let table = std::collections::HashMap::from([("locale.decimal".to_string(), ",".to_string()), ("locale.group".to_string(), ".".to_string())]);
+        assert_eq!(format_number_in(&Locale::from_table(&table), 1234.5, 2, " m"), "1234,50 m");
         assert_eq!(parse(" 12,5 m", " m"), Some(12.5));
         assert_eq!(parse("90°", "°"), Some(90.0));
         assert_eq!(parse("abc", ""), None);
