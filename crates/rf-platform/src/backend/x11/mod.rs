@@ -1104,6 +1104,15 @@ impl WindowImpl for X11Window {
         }
     }
 
+    fn screen_position(&self) -> Option<(i32, i32)> {
+        let conn = self.conn.borrow();
+        let i = conn.win_index(self.id)?;
+        let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
+        // SAFETY: open display, live window, valid out pointers.
+        let ok = unsafe { (conn.x.XTranslateCoordinates)(conn.display, conn.windows[i].window, conn.root, 0, 0, &mut x, &mut y, &mut child) };
+        (ok != 0).then_some((x, y))
+    }
+
     fn set_cursor(&mut self, cursor: CursorIcon) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id) {

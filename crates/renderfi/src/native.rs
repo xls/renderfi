@@ -800,24 +800,10 @@ impl AccessBuilder {
     /// Start a node. `id` names it in [`Event::AccessAction`] (not 0);
     /// `role` is a role keyword ("cell", "button", "group"...); `bounds` are local.
     pub fn begin(&mut self, id: u64, role: &str, name: &str, bounds: Rect) {
-        self.open.push(AccessNode {
-            node: self.node,
-            virtual_id: id,
-            role: role.to_string(),
-            name: name.to_string(),
-            description: String::new(),
-            value: None,
-            multiline: false,
-            bounds: Rect::new(bounds.x + self.origin.0, bounds.y + self.origin.1, bounds.width, bounds.height),
-            focused: false,
-            disabled: false,
-            checked: None,
-            expanded: None,
-            level: 0,
-            selected: false,
-            actions: Vec::new(),
-            children: Vec::new(),
-        });
+        let mut n = AccessNode::new(self.node, role.to_string(), Rect::new(bounds.x + self.origin.0, bounds.y + self.origin.1, bounds.width, bounds.height));
+        n.virtual_id = id;
+        n.name = name.to_string();
+        self.open.push(n);
     }
 
     fn top(&mut self) -> Option<&mut AccessNode> {
@@ -860,6 +846,26 @@ impl AccessBuilder {
     pub fn disabled(&mut self, disabled: bool) {
         if let Some(n) = self.top() {
             n.disabled = disabled;
+        }
+    }
+
+    /// The node begun last is a table or grid with this many rows and
+    /// columns, also those not in view (a long grid makes only the rows
+    /// it shows).
+    pub fn table(&mut self, rows: u32, cols: u32) {
+        if let Some(n) = self.top() {
+            n.table.rows = Some(rows);
+            n.table.cols = Some(cols);
+        }
+    }
+
+    /// The node begun last is a row (only `row`), a column header (only
+    /// `col`) or a cell of a table, at this row and column (from 0,
+    /// counting the rows and columns not in view).
+    pub fn cell(&mut self, row: Option<u32>, col: Option<u32>) {
+        if let Some(n) = self.top() {
+            n.table.row = row;
+            n.table.col = col;
         }
     }
 
@@ -1769,7 +1775,7 @@ impl Ui {
 
     /// The accessibility nodes inside the native widget `node`, in window
     /// coordinates. Empty for other nodes.
-    pub(crate) fn native_access(&self, node: NodeId) -> Vec<AccessNode> {
+    pub(crate) fn native_access(&self, node: NodeId, off: (f32, f32)) -> Vec<AccessNode> {
         let store = self.native.borrow();
         let Some(slot) = store.slot(node) else { return Vec::new() };
         let Some(l) = self.frame.layout(node) else { return Vec::new() };
@@ -1787,8 +1793,8 @@ impl Ui {
             sizer: None,
             out: &mut out,
         };
-        // like the bounds of normal nodes: layout coordinates, not scrolled
-        let mut b = AccessBuilder { node, origin: (l.content.x, l.content.y), open: Vec::new(), done: Vec::new() };
+        // like the bounds of normal nodes: moved by the scroll of the nodes above (`off`)
+        let mut b = AccessBuilder { node, origin: (l.content.x - off.0, l.content.y - off.1), open: Vec::new(), done: Vec::new() };
         slot.widget.access(&cx, &mut b);
         b.finish()
     }

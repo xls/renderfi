@@ -198,12 +198,13 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         // What a screen reader asked for (press a button, set a field's text), handled like input.
-        let asked = access.actions(&mut app.ui);
+        let mut asked = access.actions(&mut app.ui);
+        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut app.ui, a)); // copy, cut, paste: the app owns the clipboard
         if !app.asked(asked) {
             return Ok(());
         }
         let drew = app.draw(&mut window, &mut renderer);
-        access.update(&app.ui, drew);
+        rf_app::update_access(&mut access, &window, &app.ui, drew);
     }
 }
 ```
@@ -226,6 +227,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `platform.appearance()` | the desktop settings: `dark`, `accent`, `reduced_motion`, `high_contrast`. Cheap. When the user changes one, every window gets `RedrawRequested`: ask again when drawing |
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
+| `window.screen_position()` | the window's top left corner on the screen in device pixels: X11 only (Wayland does not tell; `None`). Screen readers use it |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit` or `Headless`) |
 | `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
 | `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
@@ -264,6 +266,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
+| `accessibility`, `update_access`, `clipboard_action`, `AppWindow::update_access` | the [screen reader](#screen-readers) bridge of the app, the window's place on the screen, copy and paste a screen reader asks for, and one frame per window |
 | `answer_drag`, `start_drag_out`, `outside`, `encode_png` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
 
 Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
@@ -549,11 +552,15 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 
 - It is **off until a screen reader runs**: the AT-SPI bus says so (`org.a11y.Status`), even when Orca starts after the app. While off, `access.update` is one atomic load. `RF_ACCESSIBILITY=1` turns it on anyway (for tools like Accerciser), `RF_ACCESSIBILITY=0` turns it off.
 - All D-Bus work runs on its own threads. The UI thread never waits for it.
-- Three calls in the loop (the `app` listing above has them): `access.set_window(title, focused)` on `Event::Focused`; `access.actions(&mut ui)` gives what the screen reader asked for (press a button, toggle a checkbox, set a field's text) as normal actions, so handle them like input (with widgets: `widgets.handle_all` first); `access.update(&ui, drew)` after each turn. While a screen reader runs, it sends the tree after each drawn frame, and only the changes are announced (focus, names, values, states, text, caret, added and removed nodes).
-- What the screen reader gets comes from the same tree as `ui.dump_accessibility()`: roles, `label`, `value-text`, `checked`, `expanded`, `selected`, `level`, and the `on-click` handlers as actions. So the markup rules in [accessibility attributes](markup.md#accessibility-attributes) are all you need.
-- `Ui::activate(node)` is the click a screen reader asks for: the node gets the focus and its `on-click` action comes back.
-- The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`.
-- Limits: positions are relative to the window (Wayland does not say where a window is), the extents of a character are those of its whole node, and lines are split at line breaks only.
+- Three calls in the loop (the `app` listing above has them): `access.set_window(title, focused)` on `Event::Focused`; `access.actions(&mut ui)` gives what the screen reader asked for as normal actions, so handle them like input (with widgets: `widgets.handle_all` first); `rf_app::update_access(&mut access, &window, &ui, drew)` after each turn (it is `access.update` plus the window's place on the screen). While a screen reader runs, it sends the tree after drawn frames, and only the changes are announced (focus, names, descriptions, values, states, text, caret, added and removed nodes).
+- What a screen reader can ask for: press and toggle (`Ui::activate(node)` is that click: the node gets the focus and its `on-click` action comes back), focus, set a field's text, move the caret or the selection (`Ui::select_text`), insert and delete text, set a slider's or number field's value (an action with the event `set-value` for the node's `on-key` handler: rf-widgets sets the value and sends `on-change`), and copy, cut and paste. The clipboard is the app's: copy, cut and paste come as an action named `rf_access::CLIPBOARD` (event `copy`, `cut` or `paste`) with the text already selected; `rf_app::clipboard_action(&mut window, &mut ui, &action)` does what the keys do.
+- What the screen reader gets comes from the same tree as `ui.dump_accessibility()`: roles, `label`, `value-text`, `checked`, `expanded`, `selected`, `level`, relations (`labelled-by`, `described-by`, `controls`, and radio groups), tables (`row-count`, `col-count`, `row-index`, `col-index`), and the `on-click` handlers as actions. So the markup rules in [accessibility attributes](markup.md#accessibility-attributes) are all you need. The data grid and the tree-view with columns are tables; a node with the role `terminal` is a text with a caret (vterm).
+- Text: each character has its box from the glyphs, lines are the lines as drawn (also where text wraps), and the screen reader can ask which character is at a point.
+- Positions: on X11 they are screen positions (in device pixels). Wayland does not tell a window where it is, so there they are relative to the window.
+- During animations (frames without input) at most `Options::snapshots_per_second` trees go out (10 by default); after input the next one goes at once.
+- The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`. `AccessBuilder::table` and `cell` make a widget's parts a table.
+- **Several windows, one app.** Keep one bridge for the app; each window is one frame in it. With rf-app's `AppWindow`: `w.access_actions(&mut access)` (handle them like `w.event`), `w.update_access(&mut access, drew)` after `w.draw()`, and `w.close_access(&mut access)` when it closes. Without it: `access.window(key)` has the same calls for any window key. The multiwindow example does this.
+- **Try it with Orca.** Start Orca (`orca`, or Super+Alt+S in GNOME), then the app: the bridge starts by itself. Without Orca, `RF_ACCESSIBILITY=1` turns it on for tools like Accerciser.
 
 ## Desktop services
 

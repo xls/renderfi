@@ -76,6 +76,7 @@ dependencies = [
  "renderfi",
  "rf-dbus",
  "rf-util",
+ "rf-widgets",
 ]
 
 [[package]]

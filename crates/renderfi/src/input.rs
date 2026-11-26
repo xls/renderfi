@@ -162,6 +162,9 @@ fn button_index(b: PointerButton) -> u32 {
 
 #[derive(Default)]
 pub(crate) struct InputState {
+    /// Counts the input a user means (keys, text, presses; not pointer
+    /// moves): see [`Ui::input_serial`].
+    pub serial: u64,
     pub pointer: Option<(f32, f32)>,
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
@@ -251,6 +254,9 @@ impl Ui {
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
         rf_trace::zone!("ui.input");
+        if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. }) {
+            self.input.serial += 1;
+        }
         // native widgets (native.rs) get captured moves, the wheel and keys first
         let native_after = match self.native_before(&event) {
             Ok(after) => after,
@@ -494,6 +500,13 @@ impl Ui {
             return c;
         }
         self.input.hovered.and_then(|n| self.frame.layout(n)).map_or(atoms::DEFAULT, |l| l.cursor)
+    }
+
+    /// Goes up by one for each input a user means: keys, typed text,
+    /// presses, the wheel, drops, `insert_text` (not pointer moves). Screen reader bridges
+    /// use it to send the tree at once after input.
+    pub fn input_serial(&self) -> u64 {
+        self.input.serial
     }
 
     /// Scroll offset of a scroll container.

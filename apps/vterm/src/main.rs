@@ -157,7 +157,7 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now))].into_iter().flatten().min()
+            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), profiler.timeout(&ui)].into_iter().flatten().min()
         };
         for event in platform.wait_events(timeout) {
             if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
@@ -320,17 +320,18 @@ fn main() {
         }
         let t_sync = Instant::now();
         let synced = vt.sync(&mut ui);
+        vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
         let sync_us = t_sync.elapsed().as_micros();
         let profiler_changed = profiler.frame(&mut ui);
         let drew = ui.needs_render(lw, lh) || profiler_changed || force;
-        access.update(&ui, drew);
+        rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
             continue;
         }
         let layout = ui.stats();
         force = false;
         let t = Instant::now();
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         // the input method's candidate list goes next to the cursor

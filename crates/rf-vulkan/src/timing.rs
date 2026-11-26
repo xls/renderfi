@@ -13,8 +13,9 @@
 //! - The clocks: with `VK_EXT_calibrated_timestamps` the driver reads its
 //!   clock and the system's monotonic clock at the same moment (Linux), or
 //!   we note the CPU clock around the driver's call (elsewhere). Without
-//!   the extension, each frame's first timestamp is put at the moment the
-//!   frame was submitted.
+//!   the extension (or with `VulkanOptions::calibrated_timestamps` set to
+//!   `Some(false)`) the submit times place the frames, narrowed down by
+//!   the waits for frames that block (see `GpuZones`).
 //!
 //! While tracing is off nothing here runs: no queries are written or read.
 
@@ -41,7 +42,7 @@ impl Timing {
     pub const NONE: Timing = Timing(None);
 
     /// Make the query pool: `frames` slots of timestamps.
-    pub fn new(gpu: &Gpu, frames: usize) -> Timing {
+    pub fn new(gpu: &Gpu, frames: usize, calibrate: bool) -> Timing {
         let f = &gpu.instance_fns;
         let mut props = VkPhysicalDeviceProperties::default();
         unsafe { (f.vkGetPhysicalDeviceProperties)(gpu.physical_device, &mut props) };
@@ -66,7 +67,7 @@ impl Timing {
             .ok()
         });
         let has = |domain| domains.as_ref().is_some_and(|d| d.contains(&domain));
-        let calibrated = has(VK_TIME_DOMAIN_DEVICE_EXT);
+        let calibrated = calibrate && has(VK_TIME_DOMAIN_DEVICE_EXT);
         let monotonic = calibrated && has(VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT) && monotonic_ns().is_some();
         Timing(Some(GpuTiming {
             pool,
@@ -112,6 +113,15 @@ impl Timing {
         }
     }
 
+    /// Open a zone of a tool's work (the profiler's overlay): it goes to
+    /// the lane "GPU tools". Closed by [`Timing::end`].
+    pub fn begin_tool(&mut self, gpu: &Gpu, slot: usize, cmd: VkCommandBuffer, site: &'static Site) {
+        let Some(t) = &mut self.0 else { return };
+        if let Some(query) = t.zones.begin_tool(slot, site) {
+            t.stamp(gpu, slot, cmd, query);
+        }
+    }
+
     /// Close the zone opened last.
     pub fn end(&mut self, gpu: &Gpu, slot: usize, cmd: VkCommandBuffer) {
         let Some(t) = &mut self.0 else { return };
@@ -128,10 +138,29 @@ impl Timing {
         }
     }
 
-    /// The frame in `slot` was given to the GPU.
-    pub fn submitted(&mut self, slot: usize) {
+    /// The frame in `slot` was given to the GPU. `submit_ns`: the CPU clock
+    /// just before the submit call ([`Timing::submit_time`]).
+    pub fn submitted(&mut self, slot: usize, submit_ns: u64) {
         if let Some(t) = &mut self.0 {
-            t.zones.submitted(slot);
+            t.zones.submitted_at(slot, submit_ns);
+        }
+    }
+
+    /// The CPU clock for [`Timing::submitted`], read only while tracing is on.
+    pub fn submit_time(&self) -> u64 {
+        if self.0.is_some() && rf_trace::enabled() { rf_trace::now_ns() } else { 0 }
+    }
+
+    /// True when the frame in `slot` was timed and its results were not
+    /// read yet: then a wait for its fence tells when it ended.
+    pub fn pending(&self, slot: usize) -> bool {
+        self.0.as_ref().is_some_and(|t| t.zones.pending(slot).is_some())
+    }
+
+    /// The CPU waited for the frame in `slot` and saw it done at `ns`.
+    pub fn seen_done(&mut self, slot: usize, ns: u64) {
+        if let Some(t) = &mut self.0 {
+            t.zones.seen_done(slot, ns);
         }
     }
 

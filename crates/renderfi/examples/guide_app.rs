@@ -226,12 +226,13 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         // What a screen reader asked for (press a button, set a field's text), handled like input.
-        let asked = access.actions(&mut app.ui);
+        let mut asked = access.actions(&mut app.ui);
+        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut app.ui, a)); // copy, cut, paste: the app owns the clipboard
         if !app.asked(asked) {
             return Ok(());
         }
         let drew = app.draw(&mut window, &mut renderer);
-        access.update(&app.ui, drew);
+        rf_app::update_access(&mut access, &window, &app.ui, drew);
     }
 }
 // endregion

@@ -20,7 +20,11 @@
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
-//! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
+//!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
+//!   gives it each window of an app with several.
+//! - [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]:
+//!   the profiler (rf-profiler) over the app, with the desktop's file dialogs.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -71,6 +75,10 @@ pub struct AppWindow {
     pub ui: Ui,
     /// Draw at the next `draw` even if the UI did not change.
     pub force: bool,
+    /// The title screen readers say (set it when you change the window's).
+    pub title: String,
+    /// The window has the keyboard focus (from `Event::Focused`).
+    pub focused: bool,
     last_cursor: pf::CursorIcon,
 }
 
@@ -85,7 +93,7 @@ impl AppWindow {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
-        Ok(AppWindow { renderer, window, ui, force: true, last_cursor: pf::CursorIcon::Default })
+        Ok(AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default })
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -105,6 +113,10 @@ impl AppWindow {
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
+                Vec::new()
+            }
+            pf::Event::Focused { focused, .. } => {
+                self.focused = *focused;
                 Vec::new()
             }
             pf::Event::Key { key, pressed, mods, .. } => {
@@ -171,6 +183,36 @@ impl AppWindow {
             return Some(std::time::Duration::from_millis(8));
         }
         self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
+    }
+
+    /// This window's key in the app's screen reader bridge.
+    pub fn access_key(&self) -> rf_access::WindowKey {
+        self.id().0
+    }
+
+    /// What a screen reader asked of this window (press, set a value...),
+    /// as actions: handle them like those of [`AppWindow::event`].
+    pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
+        access.window(self.access_key()).actions(&mut self.ui)
+    }
+
+    /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
+    /// title, focus, place and tree for the app's one screen reader
+    /// bridge, where it is one frame. Costs nothing while no screen reader
+    /// runs.
+    pub fn update_access(&self, access: &mut rf_access::Bridge, drew: bool) {
+        let active = access.is_active();
+        let mut w = access.window(self.access_key());
+        w.set_window(&self.title, self.focused);
+        if active {
+            w.set_geometry(self.window.screen_position(), self.window.scale());
+            w.update(&self.ui, drew);
+        }
+    }
+
+    /// The window closes: its frame leaves the bridge.
+    pub fn close_access(&self, access: &mut rf_access::Bridge) {
+        access.window(self.access_key()).close();
     }
 }
 
@@ -335,23 +377,45 @@ impl Renderer {
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     /// For the profiler (rf-trace) this is the end of a frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, window, pw, ph, scale);
+        let drawn = self.draw_frame(ui, None, window, pw, ph, scale);
         rf_trace::frame_mark();
         drawn
     }
 
-    fn draw_frame(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// [`Renderer::draw`] with the profiler's viewer on top while it is
+    /// open over the app. The viewer is a UI of its own: its layout and
+    /// drawing are recorded as the profiler's work, not the app's.
+    pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        let drawn = self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale);
+        rf_trace::frame_mark();
+        drawn
+    }
+
+    fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
         rf_trace::zone!("app.draw");
         // the screen's color stripes, for LCD text (they can change with the screen)
         ui.set_subpixel_order(subpixel_order(window.subpixel()));
+        let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
-                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())?;
+                let (list, fonts) = ui.prepare_frame(w, h);
+                match overlay {
+                    None => gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string()),
+                    Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) => {
+                        // the viewer's layout and its share of the drawing are the profiler's work
+                        let over = {
+                            let _lane = lane.enter();
+                            rf_trace::zone!("profiler.prepare");
+                            viewer.set_pixel_scale(scale);
+                            viewer.prepare_frame(w, h).0
+                        };
+                        present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale)
+                    }
+                }?;
                 // the swapchain committed a frame: popups waiting for it open
                 window.frame_presented();
                 Ok(())
@@ -362,11 +426,42 @@ impl Renderer {
                 }
                 let s = surface.as_mut().unwrap();
                 ui.render_into(s, scale);
+                if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = overlay {
+                    let _lane = lane.enter();
+                    rf_trace::zone!("profiler.draw");
+                    viewer.render_over(s, scale);
+                }
                 let (pixels, stride) = s.pixels();
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
         }
     }
+}
+
+/// Present the frame's list with the profiler's viewer on top. Vulkan
+/// draws the viewer's list after the app's and times it on the lane "GPU
+/// tools", so it does not count as the app's GPU time.
+#[cfg(not(any(target_vendor = "apple", windows)))]
+#[allow(clippy::too_many_arguments)]
+fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    let overlay = rf_vulkan::Overlay { list: over, lane };
+    gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+}
+
+/// Present the frame's list with the profiler's viewer on top. Metal and
+/// Direct3D 12 draw one list: the app's is copied with the viewer's after
+/// it (on the profiler's lane), and the viewer's GPU time is not split
+/// from the app's yet.
+#[cfg(any(target_vendor = "apple", windows))]
+#[allow(clippy::too_many_arguments)]
+fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    let both = {
+        let _lane = lane.enter();
+        let mut both = list.clone();
+        both.list(std::sync::Arc::new(over.clone()), (0.0, 0.0));
+        both
+    };
+    gpu.present(target, &both, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
@@ -511,19 +606,25 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
 /// Give a window event to the profiler before the app uses it: one line at
 /// the top of the event loop,
 /// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
-/// True when the profiler used the event: its shortcut (Ctrl+Shift+P), or
-/// any input while it lies over the app.
+/// True when the profiler used the event: its shortcut (Ctrl+Shift+P),
+/// pointer input over the viewer, keys after a click into the viewer, or
+/// all input while it is modal. Draw with [`Renderer::draw_profiled`], and
+/// add [`rf_profiler::Profiler::timeout`] to the loop's timeout so that the
+/// live view refreshes while the app is idle.
 pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
     // the wheel has no modifiers of its own in the UI: Ctrl+wheel zooms the flame chart
     if let pf::Event::Wheel { mods, .. } = event {
         ui.set_modifiers(map_mods(*mods));
     }
-    match map_event(event) {
-        // typed text is only for a text field (the viewer's filter box)
-        Some(Input::Text(_)) if ui.editing().is_none() => profiler.is_modal(),
-        Some(input) => profiler.event(ui, &input),
-        // while the viewer lies over the app, the app gets no keys at all
-        None => profiler.is_modal() && matches!(event, pf::Event::Key { .. } | pf::Event::Clipboard { .. }),
+    match (map_event(event), event) {
+        (Some(input), _) => profiler.event(ui, &input),
+        (None, pf::Event::Clipboard { text: Some(text), .. }) if profiler.takes_keys() => {
+            profiler.insert_text(text);
+            true
+        }
+        // keys the UI has no name for (Shift alone) are the viewer's too while it has the keys
+        (None, pf::Event::Key { .. } | pf::Event::Clipboard { .. }) => profiler.takes_keys(),
+        (None, _) => false,
     }
 }
 
@@ -566,20 +667,55 @@ pub fn auto_close() -> Option<std::time::Duration> {
     std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
 }
 
-/// The screen reader bridge for an app's window (see `rf_access`). It
-/// wakes the event loop when a screen reader asks for something. It stays
-/// off, and costs nothing, while no screen reader runs, and always on the
-/// headless backend (so tests never touch the session bus).
+/// The screen reader bridge of an app (see `rf_access`): one for all its
+/// windows. It wakes the event loop when a screen reader asks for
+/// something. It stays off, and costs nothing, while no screen reader
+/// runs, and always on the headless backend (so tests never touch the
+/// session bus).
 ///
-/// In the event loop: give `Event::Focused` to `Bridge::set_window`, handle
-/// the actions of `Bridge::actions` like those of `Ui::input`, and call
-/// `Bridge::update(&ui, drew)` after each turn.
+/// In the event loop of an app with one window: give `Event::Focused` to
+/// `Bridge::set_window`, handle the actions of `Bridge::actions` like those
+/// of `Ui::input`, and call [`update_access`] after each turn. With several
+/// windows: [`AppWindow::access_actions`] and [`AppWindow::update_access`].
 pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Bridge {
     if platform.backend() == pf::Backend::Headless {
         return rf_access::Bridge::off();
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// `Bridge::update` for an app with one window, plus the window's place
+/// on the screen (X11), so screen readers get screen coordinates. Call it
+/// after each turn of the loop; it costs nothing while no screen reader
+/// runs.
+pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    if access.is_active() {
+        access.set_geometry(window.screen_position(), window.scale());
+        access.update(ui, drew);
+    }
+}
+
+/// Carries out a screen reader's copy, cut or paste (an action named
+/// `rf_access::CLIPBOARD`) as the keys do: copy and cut put the selected
+/// text on the clipboard, paste asks for the clipboard (the text comes as
+/// `Event::Clipboard`). Returns false for other actions.
+pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -> bool {
+    if &*action.name != rf_access::CLIPBOARD {
+        return false;
+    }
+    match action.event {
+        "paste" => window.request_clipboard(),
+        cut_or_copy => {
+            if let Some(text) = ui.selected_text() {
+                window.set_clipboard(&text);
+                if cut_or_copy == "cut" {
+                    ui.insert_text("");
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Desktop services (see `rf_services`) whose answers wake
@@ -619,6 +755,54 @@ pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
         // macOS: the dialog opens as a sheet on the window
         pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
         _ => window.export_handle().map_or(rf_services::ParentWindow::None, rf_services::ParentWindow::Portal),
+    }
+}
+
+/// The profiler's Save, Load and Export JSON through the desktop's file
+/// dialogs (rf-services) instead of the path field. Once per loop turn call
+/// [`ProfilerFiles::ask`]; give each event of `Services::take_events` to
+/// [`ProfilerFiles::answer`] first.
+pub struct ProfilerFiles {
+    parent: rf_services::ParentWindow,
+    /// The open dialog and what its file is for.
+    asked: Option<(rf_services::RequestId, rf_profiler::FileAction)>,
+}
+
+impl ProfilerFiles {
+    /// Turns the profiler's path field off: it asks for files from now on.
+    pub fn new(profiler: &mut rf_profiler::Profiler, parent: rf_services::ParentWindow) -> ProfilerFiles {
+        profiler.set_ask_for_files(true);
+        ProfilerFiles { parent, asked: None }
+    }
+
+    /// Open a file dialog when the viewer asked for a file.
+    pub fn ask(&mut self, profiler: &mut rf_profiler::Profiler, services: &mut rf_services::Services) {
+        use rf_profiler::FileAction;
+        let Some(request) = profiler.take_file_request() else { return };
+        let (title, filter, patterns) = match request.action {
+            FileAction::Save => ("Save the capture", "Captures", ["*.rftrace"]),
+            FileAction::Load => ("Load a capture", "Captures", ["*.rftrace"]),
+            FileAction::Export => ("Export Chrome trace JSON", "Chrome trace JSON", ["*.json"]),
+        };
+        let dialog = rf_services::FileDialog::new(title).filter(filter, &patterns).filter("All files", &["*"]).parent(self.parent.clone());
+        let id = match request.action {
+            FileAction::Load => services.open_files(&dialog),
+            _ => services.save_file(&dialog.name(&request.suggested)),
+        };
+        self.asked = Some((id, request.action));
+    }
+
+    /// Give a services event to the profiler if it is the answer to its
+    /// dialog. True when it was.
+    pub fn answer(&mut self, profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &rf_services::Event) -> bool {
+        let Some((id, action)) = self.asked else { return false };
+        match event {
+            rf_services::Event::Files { request, paths } if *request == id => profiler.file_chosen(ui, action, paths.first().map(|p| p.as_path())),
+            rf_services::Event::Failed { request, .. } if *request == id => profiler.file_chosen(ui, action, None),
+            _ => return false,
+        }
+        self.asked = None;
+        true
     }
 }
 

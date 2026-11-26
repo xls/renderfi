@@ -2,6 +2,7 @@
 //!
 //! Not written yet: [`start`] says "cannot run", so the bridge stays off
 //! and costs nothing (like on a Linux desktop without a screen reader).
+//! `docs/DESIGN.md` (2.4.4, "Other OSes") has the same plan.
 //!
 //! # Plan
 //!
@@ -15,21 +16,31 @@
 //!    hook needs.
 //! 2. This module answers the hook with `UiaReturnRawElementProvider` and
 //!    a root provider (`IRawElementProviderSimple`,
-//!    `IRawElementProviderFragment`, `IRawElementProviderFragmentRoot`),
-//!    built from the last [`crate::Snapshot`]: one provider per node, by
-//!    the node's `AccessId`. COM objects by hand, as in
+//!    `IRawElementProviderFragment`, `IRawElementProviderFragmentRoot`)
+//!    per window of the bridge (`Update::Snapshot(key, ..)`), built from
+//!    that window's last [`crate::Snapshot`]: one provider per item, by
+//!    its `AccessId`. COM objects by hand, as in
 //!    `rf-platform/src/backend/windows/com.rs`.
-//! 3. Actions (`IInvokeProvider`, `IValueProvider`, `IToggleProvider`,
-//!    `ISelectionItemProvider`, text through `ITextProvider`) become
-//!    `link.request(..)`, exactly as the AT-SPI backend does.
+//! 3. Patterns from the snapshot: Invoke and Toggle (actions), RangeValue
+//!    (`SetValue` makes `Request::SetValue`), Value, Text and TextRange
+//!    (`TextGeometry` for the character boxes and lines), SelectionItem
+//!    and Selection, ExpandCollapse, Grid, GridItem, Table and TableItem
+//!    (`Snapshot::table`). `LabeledBy`, `DescribedBy` and `ControllerFor`
+//!    come from `Snapshot::relations`. What a screen reader asks to do
+//!    becomes `link.request(window, ..)`, exactly as the AT-SPI backend
+//!    does, so apps get the same actions.
 //! 4. Changes between two snapshots ([`crate::diff`]) become
 //!    `UiaRaiseAutomationEvent`, `UiaRaiseAutomationPropertyChangedEvent`
 //!    and `UiaRaiseStructureChangedEvent`.
 //! 5. `link.set_active(true)` when the first `WM_GETOBJECT` arrives (a
 //!    screen reader listens), so apps without one pay nothing.
+//! 6. Rectangles are screen pixels: Win32 knows where a window is
+//!    (`ClientToScreen`).
 //!
-//! UIA calls providers on the UI thread (the thread of the window), so
-//! unlike AT-SPI this backend needs no thread of its own.
+//! With `ProviderOptions_UseComThreading`, UIA calls the providers on the
+//! window's thread (the UI thread), so this backend needs no thread of
+//! its own; the providers answer from the last snapshot, never by asking
+//! the UI.
 
 use crate::{Link, Options, Update};
 

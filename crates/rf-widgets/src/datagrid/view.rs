@@ -1591,10 +1591,12 @@ impl NativeWidget for DataGrid {
     }
 
     /// A grid with the header row and the rows in view; every row holds its
-    /// cells in view.
+    /// cells in view. Rows and cells say where they are in the whole grid,
+    /// so screen readers count the rows and columns not in view too.
     fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
         let size = cx.size();
         b.begin(1, "grid", &cx.prop_string("label"), Rect::new(0.0, 0.0, size.width, size.height));
+        b.table(self.nrows() as u32, self.ncols() as u32);
         let (c0, c1) = self.cols_in_view();
         let cols: Vec<usize> = (0..self.frozen()).chain(c0..(c1 + 1).min(self.ncols())).collect();
         let per_row = self.ncols() as u64 + 1;
@@ -1603,6 +1605,7 @@ impl NativeWidget for DataGrid {
             for &pos in &cols {
                 let col = self.column_at(pos);
                 b.begin(ACCESS_HEADERS + pos as u64, "columnheader", &col.title, Rect::new(self.col_x(pos), 0.0, self.col_w(pos), self.header_h));
+                b.cell(None, Some(pos as u32));
                 if let Some((_, order)) = self.sort.filter(|s| s.0 == self.order[pos]) {
                     b.value(if order == SortOrder::Ascending { "ascending" } else { "descending" });
                 }
@@ -1619,14 +1622,17 @@ impl NativeWidget for DataGrid {
                 RowRef::Group(g) => {
                     let group = &self.rows.groups[g];
                     b.begin(row_id, "row", &group.title, Rect::new(0.0, y, size.width, self.row_h));
+                    b.cell(Some(r as u32), None);
                     b.value(if group.collapsed { "collapsed" } else { "expanded" });
                     b.end();
                 }
                 RowRef::Data(row) => {
                     b.begin(row_id, "row", &format!("{}", row + 1), Rect::new(0.0, y, size.width, self.row_h));
+                    b.cell(Some(r as u32), None);
                     for &pos in &cols {
                         let col = self.column_at(pos);
                         b.begin(row_id + 1 + pos as u64, "gridcell", &col.title, self.cell_rect(r, pos));
+                        b.cell(Some(r as u32), Some(pos as u32));
                         text.clear();
                         self.cell_text(row, pos, &mut text);
                         b.value(&text);

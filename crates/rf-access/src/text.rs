@@ -1,8 +1,12 @@
 //! Text offsets for screen readers: characters (not bytes), and the
 //! character, word, sentence and line around an offset.
 //!
-//! Lines are the text's own lines (split at `\n`); where the layout wraps
-//! a long line is not known here.
+//! Without a layout, lines are the text's own lines (split at `\n`). With
+//! one ([`TextGeometry`]), lines are the lines as drawn, split where the
+//! text wraps too, and each character has its box on the screen.
+
+use renderfi::{Rect, TextBlock};
+use std::sync::Arc;
 
 /// What to find around an offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,13 +26,24 @@ pub fn char_count(s: &str) -> usize {
 
 /// The text from character `start` to character `end` (clamped).
 pub fn slice(s: &str, start: usize, end: usize) -> &str {
-    let byte = |c: usize| s.char_indices().nth(c).map_or(s.len(), |(b, _)| b);
-    let (a, b) = (byte(start), byte(end.max(start)));
+    let (a, b) = (byte_of(s, start), byte_of(s, end.max(start)));
     &s[a..b]
 }
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '\''
+}
+
+/// Like [`range_at`], with the lines as drawn when they are known
+/// (`lines`: from [`TextGeometry::lines`]).
+pub fn range_in(s: &str, offset: usize, unit: Unit, lines: Option<&[(usize, usize)]>) -> (usize, usize) {
+    match (unit, lines) {
+        (Unit::Line, Some(lines)) if !lines.is_empty() => {
+            let i = lines.partition_point(|l| l.0 <= offset).saturating_sub(1);
+            lines[i]
+        }
+        _ => range_at(s, offset, unit),
+    }
 }
 
 /// The range `[start, end)` in characters of the unit at `offset`.
@@ -89,6 +104,84 @@ pub fn edit_between<'a>(old: &'a str, new: &'a str) -> Option<(usize, &'a str, &
     let removed = slice(o, 0, char_count(o) - suffix);
     let inserted = slice(n, 0, char_count(n) - suffix);
     Some((prefix, removed, inserted))
+}
+
+/// The byte offset of character `c` (the text's length past the end).
+pub fn byte_of(s: &str, c: usize) -> usize {
+    s.char_indices().nth(c).map_or(s.len(), |(b, _)| b)
+}
+
+/// The character offset of byte `b`.
+pub fn char_of(s: &str, b: usize) -> usize {
+    s.get(..b.min(s.len())).map_or_else(|| s.char_indices().take_while(|(i, _)| *i < b).count(), |t| t.chars().count())
+}
+
+/// Where a node's text is drawn: its laid-out lines and glyphs (shared
+/// with the UI, not copied), and the place of the layout's top left corner
+/// in window coordinates (logical px). Offsets in and out are characters
+/// of the text the layout shows.
+#[derive(Clone, Debug)]
+pub struct TextGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub block: Arc<TextBlock>,
+}
+
+impl PartialEq for TextGeometry {
+    fn eq(&self, o: &TextGeometry) -> bool {
+        self.x == o.x && self.y == o.y && Arc::ptr_eq(&self.block, &o.block)
+    }
+}
+
+impl TextGeometry {
+    /// The lines as drawn, as character ranges `[start, end)` that cover
+    /// the whole text: a line ends where the next one starts, so a line
+    /// holds its `\n`, and a wrapped line the space it wraps at.
+    pub fn lines(&self, s: &str) -> Vec<(usize, usize)> {
+        let mut starts: Vec<usize> = self.block.lines_in(f32::MIN, f32::MAX).map(|(_, l)| char_of(s, l.start)).collect();
+        starts.dedup();
+        if starts.first() != Some(&0) {
+            starts.insert(0, 0);
+        }
+        let n = char_count(s);
+        starts.iter().enumerate().map(|(i, &a)| (a, starts.get(i + 1).copied().unwrap_or(n).max(a))).collect()
+    }
+
+    /// The box of character `c`: from its caret place to the next one on
+    /// the same line (the place after the last character of a wrapped
+    /// line stays on that line). A line break has no width.
+    pub fn char_rect(&self, s: &str, c: usize) -> Rect {
+        let b = &self.block;
+        let (at, next) = (byte_of(s, c), byte_of(s, c + 1));
+        let (x0, top, h) = b.caret(at);
+        let (x1, top1, _) = b.caret_at(next, true);
+        let x1 = if top1 == top && next > at { x1 } else { x0 };
+        Rect::new(self.x + x0.min(x1), self.y + top, (x1 - x0).abs(), h)
+    }
+
+    /// The box around characters `a..b` (one character's box when empty).
+    pub fn range_rect(&self, s: &str, a: usize, b: usize) -> Rect {
+        let mut r = self.char_rect(s, a);
+        for c in a + 1..b {
+            let o = self.char_rect(s, c);
+            let (x0, y0) = (r.x.min(o.x), r.y.min(o.y));
+            let (x1, y1) = ((r.x + r.width).max(o.x + o.width), (r.y + r.height).max(o.y + o.height));
+            r = Rect::new(x0, y0, x1 - x0, y1 - y0);
+        }
+        r
+    }
+
+    /// The character drawn at (x, y) in window coordinates, or the nearest
+    /// one on the line at that height.
+    pub fn offset_at(&self, s: &str, x: f32, y: f32) -> usize {
+        let (lx, ly) = (x - self.x, y - self.y);
+        let at = self.block.hit_test(lx, ly);
+        let c = char_of(s, at);
+        // the hit is the nearest caret place: a point left of it is in the character before
+        let (cx, top, _) = self.block.caret(at);
+        let before = c.checked_sub(1).filter(|&p| cx > lx && self.block.caret(byte_of(s, p)).1 == top);
+        before.unwrap_or(c).min(char_count(s).saturating_sub(1))
+    }
 }
 
 #[cfg(test)]
