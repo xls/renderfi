@@ -20,11 +20,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{Appearance, Backend, CursorIcon, Error, Event, ImeState, RawHandle, Subpixel, WindowDesc, WindowId};
+use crate::{
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection,
+    Subpixel, WindowDesc, WindowId,
+};
+use clipboard::Want;
 
-// Shared by the native backends (pure Rust, no OS calls).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-mod clipboard;
+// Shared by the backends (pure Rust, no OS calls).
+pub(crate) mod clipboard;
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 mod ime;
 mod pacer;
@@ -81,6 +84,11 @@ pub trait BackendImpl {
     fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event>;
     /// Queue `event` so the next `wait_events` returns it.
     fn inject(&mut self, event: Event);
+    /// See `Platform::inject_drop`. Real backends queue a drop of the first item.
+    fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
+        let data = data.items.first().cloned();
+        self.inject(Event::Drop { window, x, y, action: DragAction::Copy, data });
+    }
     /// A handle that makes `wait_events` return. Must work from any thread.
     fn waker(&self) -> Arc<dyn WakeImpl>;
     /// See `Platform::appearance`. Must be cheap: keep the answer, and
@@ -121,10 +129,21 @@ pub trait WindowImpl {
     fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
         None
     }
-    fn set_clipboard(&mut self, text: &str);
-    /// Must lead to exactly one `Event::Clipboard` for this window, also
-    /// when there is no clipboard or the transfer fails.
-    fn request_clipboard(&mut self);
+    /// Own `selection` with `data` (all its formats; see
+    /// `clipboard::offer_targets`).
+    fn set_selection(&mut self, selection: Selection, data: MimeData);
+    /// Must lead to exactly one answer for this window (`Event::Clipboard`
+    /// for `Want::Text`, else `Event::ClipboardData`), also when there is
+    /// no clipboard or the transfer fails. `clipboard::Answer` makes it.
+    fn request_selection(&mut self, selection: Selection, want: Want);
+    /// Answer the drag over this window: take `mime` with `action`, or refuse.
+    fn accept_drop(&mut self, mime: Option<&str>, action: DragAction);
+    /// `actions` is not empty.
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], icon: Option<&DragIcon>);
+    /// Only the headless backend records this.
+    fn drag_state(&self) -> Option<DragState> {
+        None
+    }
     fn set_ime_allowed(&mut self, allowed: bool);
     /// Logical pixels.
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32);

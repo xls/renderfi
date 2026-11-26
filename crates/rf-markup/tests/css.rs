@@ -149,16 +149,24 @@ fn recovery_per_declaration_and_rule() {
 
 #[test]
 fn unknown_at_rules_are_skipped() {
-    let (s, e) = partial("@import url(x.css);\n@font-face { font-family: x; src: url(a) }\n.a { x: 1 }");
+    let (s, e) = partial("@charset x;\n@font-face { font-family: x; src: url(a) }\n.a { x: 1 }");
     assert_eq!(s.rules.len(), 1);
     assert_eq!(e.len(), 2);
     assert_eq!(e[0].pos, pos(1, 1));
-    assert_eq!(
-        e[0].message,
-        "unsupported at-rule '@import' was skipped; supported: @media, @keyframes; put the CSS in a <style> element instead"
-    );
+    assert_eq!(e[0].message, "unsupported at-rule '@charset' was skipped; supported: @media, @keyframes, @import");
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.starts_with("unsupported at-rule '@font-face' was skipped"));
+}
+
+#[test]
+fn imports_are_recorded_in_order() {
+    let (s, e) = partial("@import \"theme.css\";\n@import url(icons/a.css);\n@import url('b.css');\n.a { color: red }\n@import \"late.css\";\n@import nothing;");
+    let hrefs: Vec<&str> = s.imports.iter().map(|i| i.href.as_str()).collect();
+    assert_eq!(hrefs, ["theme.css", "icons/a.css", "b.css"]);
+    assert_eq!(s.imports[1].pos, pos(2, 1));
+    assert_eq!(s.rules.len(), 1);
+    let msgs: Vec<String> = e.iter().map(|d| d.to_string()).collect();
+    assert_eq!(msgs, ["5:1: @import must come before all rules; move it to the top", "6:1: @import needs a file: @import \"theme.css\"; or @import url(theme.css);"]);
 }
 
 #[test]

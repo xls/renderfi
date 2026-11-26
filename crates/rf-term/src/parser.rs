@@ -61,8 +61,8 @@ pub trait Perform {
     fn apc_put(&mut self, _bytes: &[u8]) {}
     /// End of an APC string. `aborted`: CAN or SUB cut it.
     fn apc_end(&mut self, _aborted: bool) {}
-    /// An OSC string reached a ':' or '=' (`sep`, the last byte of the
-    /// last part). Return true to get the rest of the string as a payload
+    /// An OSC string reached a ':' or '=' (`sep`, the last byte of the last
+    /// part) or a ';' (`sep` is ';', the last part is empty). Return true to get the rest of the string as a payload
     /// ([`Perform::osc_payload`], then [`Perform::osc_payload_end`])
     /// instead of [`Perform::osc_dispatch`]. Asked only while the string
     /// is short.
@@ -408,6 +408,9 @@ impl Parser {
                 b';' if self.osc_parts < MAX_OSC_PARTS - 1 => {
                     self.osc_ends[self.osc_parts] = self.osc.len();
                     self.osc_parts += 1;
+                    if self.osc.len() <= MAX_OSC_HEADER && self.with_osc_parts(|parts| p.osc_payload_start(parts, b';')) {
+                        self.state = State::OscPayload;
+                    }
                 }
                 _ => {
                     if self.osc.len() < MAX_OSC {

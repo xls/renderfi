@@ -39,6 +39,48 @@
 //! - The `filter` property shows only items whose label contains it (any
 //!   case), with their parents.
 //!
+//! # Row templates and columns
+//!
+//! ```text
+//! <tree-view on-edit="layer.edit" on-sort="layer.sort">
+//!   <tree-columns>
+//!     <tree-column sort="label">Layer</tree-column>
+//!     <tree-column width="34">On</tree-column>
+//!   </tree-columns>
+//!   <tree-template>
+//!     <tree-cell><tree-indent/><tree-twirl/><tree-label/></tree-cell>
+//!     <tree-cell><checkbox checked={item.visible}/></tree-cell>
+//!   </tree-template>
+//! </tree-view>
+//! ```
+//!
+//! With a `tree-template` child every row is built from that markup: any
+//! nodes and widgets. `{item.x}` binds a property to field `x` of the
+//! row's item ([`Item::fields`]; `label`, `icon` and `id` are the item's
+//! own). The parts `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label`
+//! and `tree-toggle` are filled by the view as in the built-in row.
+//!
+//! - The template is built once per pooled row, with a data scope of its
+//!   own (the engine's `repeat` bindings). Showing another item in a row
+//!   sets only the fields that differ.
+//! - When the user changes a bound property (a checkbox, a select, a
+//!   number), the view writes it to the item's field and sends `on-edit`
+//!   with the item id as payload ([`TreeEvent::Edit`]). The model is
+//!   up to date before the app sees the actions of that input.
+//!   [`Widgets::tree_item_at`] gives the item of any node in a row.
+//! - A press on a widget in a row is the widget's: it does not select.
+//!   Tab goes from the tree-view into the widgets of the active row and
+//!   through them, then out of the tree; Escape goes back to the
+//!   tree-view. Keys in a row widget are never type-ahead.
+//! - A popup opened from a row closes when the view scrolls. A row that
+//!   gets another item gives the focus to the tree-view.
+//! - `tree-columns` is a header that stays at the top. The k-th
+//!   `tree-cell` of every row is as wide as the k-th `tree-column` (no
+//!   `width`: the room left). The user resizes a column by its right
+//!   edge. A click on a column with a `sort` key turns its `order` and
+//!   sends `on-sort` ([`TreeEvent::Sort`]); the app sorts the model
+//!   ([`TreeModel::sort_by`]).
+//!
 //! # Events
 //!
 //! The view changes the selection, the expanded state, the toggles and the
@@ -51,6 +93,8 @@
 //! | `on-rename` | `rename` | a label |
 //! | `on-move` | `move` | nothing yet: the app applies the move |
 //! | `on-context-menu` | `context-menu` | nothing: open a menu at the action's x, y |
+//! | `on-edit` | `edit` | a field of an item (a widget in a template row) |
+//! | `on-sort` | `sort` | nothing: the app sorts the model |
 //!
 //! [`Widgets::tree_event`] tells the details ([`TreeEvent`]) while the app
 //! handles the action.
@@ -70,12 +114,14 @@ mod model;
 pub use model::{DropPosition, Item, ItemId, Toggle, TreeModel, TreeMove};
 
 use super::{Widgets, action, parts};
-use crate::tree::{add_type, children, number, prop, string, type_id};
+use crate::tree::{add_type, children, inside, number, prop, string, type_id, type_of};
 use renderfi::{Atom, Context, Error, Kind, NodeId, TypeId, Ui, Value, atoms};
 use std::sync::Arc;
 
 /// Rows built above and below the view, so small scrolls need no work.
 const OVERSCAN: usize = 4;
+/// The narrowest a column gets when its edge is dragged.
+const MIN_COLUMN: f32 = 24.0;
 
 /// What happened, for the action the view just sent.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +136,12 @@ pub enum TreeEvent {
     Move(TreeMove),
     /// A right-click, on an item (now selected) or on empty space.
     ContextMenu { item: Option<ItemId> },
+    /// The user changed a widget in a template row: `field` of `item` has
+    /// the new value.
+    Edit { item: ItemId, field: Arc<str> },
+    /// The user clicked column number `column` to sort by its `sort` key.
+    /// The model is not sorted yet (see [`TreeModel::sort_by`]).
+    Sort { column: usize, key: Arc<str>, descending: bool },
 }
 
 /// Type ids and property atoms of the tree-view, looked up once.
@@ -99,6 +151,18 @@ pub(crate) struct TreeNames {
     pub body: TypeId,
     pub line: TypeId,
     pub twirl: TypeId,
+    pub template: TypeId,
+    pub indent_part: TypeId,
+    pub icon: TypeId,
+    pub label: TypeId,
+    pub toggle: TypeId,
+    pub cell: TypeId,
+    pub columns: TypeId,
+    pub column: TypeId,
+    pub on_edit: Atom,
+    pub on_sort: Atom,
+    pub sort: Atom,
+    pub order: Atom,
     pub row_height: Atom,
     pub indent: Atom,
     pub filter: Atom,
@@ -121,6 +185,18 @@ impl TreeNames {
             body: type_id(ui, "tree-body")?,
             line: type_id(ui, "tree-drop-line")?,
             twirl: type_id(ui, "tree-twirl")?,
+            template: type_id(ui, "tree-template")?,
+            indent_part: type_id(ui, "tree-indent")?,
+            icon: type_id(ui, "tree-icon")?,
+            label: type_id(ui, "tree-label")?,
+            toggle: type_id(ui, "tree-toggle")?,
+            cell: type_id(ui, "tree-cell")?,
+            columns: type_id(ui, "tree-columns")?,
+            column: type_id(ui, "tree-column")?,
+            on_edit: a("on-edit"),
+            on_sort: a("on-sort"),
+            sort: a("sort"),
+            order: a("order"),
             row_height: a("row-height"),
             indent: a("indent"),
             filter: a("filter"),
@@ -152,7 +228,22 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-rename", "Action name sent when an item was renamed (event 'rename')."),
             s("on-toggle", "Action name sent when a toggle icon of a row was switched (event 'toggle')."),
             s("on-context-menu", "Action name sent on a right-click (event 'context-menu')."),
+            s("on-edit", "Action name sent when the user changed a widget in a template row (event 'edit'; the payload is the item id)."),
+            s("on-sort", "Action name sent when the user clicked a tree-column with a sort key (event 'sort'; the payload is the key); the app sorts the model."),
         ])?;
+    add_type(ctx, "tree-columns", "box", "Inside a tree-view: the header of a tree table, a row of tree-column. It stays at the top while the rows scroll.",
+        &[("position", "absolute"), ("left", "0"), ("right", "0"), ("top", "0"), ("height", "22"), ("flex-direction", "row"), ("align-items", "center")], vec![])?;
+    add_type(ctx, "tree-column", "box", "A column of a tree table: the k-th tree-cell of every row is as wide as the k-th column (a column without a width takes the room left). Drag its right edge to resize it; a click sorts when `sort` is set.",
+        &[("on-click", action::TREE_COLUMN), ("focusable", "false"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")],
+        vec![
+            s("sort", "The key sent with on-sort when the user clicks the column. Empty: a click does nothing."),
+            s("order", "'asc' or 'desc' while the rows are sorted by this column (shows an arrow). The view sets it on a click."),
+        ])?;
+    add_type(ctx, "tree-column-grip", "box", "The right edge of a tree-column: drag it to resize the column. Made by the widget.",
+        &[("on-drag", action::TREE_GRIP), ("on-click", action::TREE_GRIP), ("focusable", "false"), ("position", "absolute"), ("right", "0"), ("top", "0"), ("bottom", "0"), ("width", "6"), ("cursor", "ew-resize")], vec![])?;
+    add_type(ctx, "tree-template", "box", "Inside a tree-view: the markup of one row, with {item.field} bindings. Not shown itself.", &[("display", "none")], vec![])?;
+    add_type(ctx, "tree-cell", "box", "A cell of a template row: the k-th cell is as wide as the k-th tree-column.",
+        &[("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")], vec![])?;
     add_type(ctx, "tree-body", "box", "Holds the rows of a tree-view; as tall as all visible rows. Made by the widget.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tree-row", "box", "A row of a tree-view. Rows are reused while scrolling. Made by the widget.",
         &[("on-press", action::TREE), ("on-click", action::TREE), ("on-double-click", action::TREE), ("on-drag", action::TREE), ("focusable", "false"),
@@ -215,15 +306,103 @@ struct Shown {
     renaming: bool,
 }
 
-/// A pooled row and its parts.
+/// Where a field of a template row comes from.
+enum Source {
+    /// `{item.label}`, `{item.icon}`, `{item.id}`: the item itself.
+    Label,
+    Icon,
+    Id,
+    /// `{item.<name>}`: one of [`Item::fields`].
+    Named(Arc<str>),
+}
+
+impl Source {
+    fn new(name: &str) -> Source {
+        match name {
+            "label" => Source::Label,
+            "icon" => Source::Icon,
+            "id" => Source::Id,
+            _ => Source::Named(name.into()),
+        }
+    }
+
+    fn name(&self) -> Arc<str> {
+        match self {
+            Source::Label => "label".into(),
+            Source::Icon => "icon".into(),
+            Source::Id => "id".into(),
+            Source::Named(n) => n.clone(),
+        }
+    }
+
+    /// Is `shown` the value the item has now? (Compares without making a value.)
+    fn same(&self, shown: &Value, item: &Item, id: ItemId) -> bool {
+        match (self, shown) {
+            (Source::Label, Value::String(s)) => **s == *item.label,
+            (Source::Icon, Value::String(s)) => *s == item.icon,
+            (Source::Id, Value::Int(i)) => *i == id.0 as i64,
+            (Source::Named(n), v) => item.field(n).unwrap_or(&Value::Null) == v,
+            _ => false,
+        }
+    }
+
+    fn value(&self, item: &Item, id: ItemId) -> Value {
+        match self {
+            Source::Label => Value::from(item.label.as_str()),
+            Source::Icon => Value::String(item.icon.clone()),
+            Source::Id => Value::Int(id.0 as i64),
+            Source::Named(n) => item.field(n).cloned().unwrap_or(Value::Null),
+        }
+    }
+}
+
+/// A field a template row shows: the data path its bindings read, and
+/// the value there now.
+struct Field {
+    source: Source,
+    path: String,
+    value: Value,
+}
+
+/// A binding of a template row: a property that shows a field.
+struct Bind {
+    field: usize,
+    node: NodeId,
+    prop: Atom,
+    /// The property's value when the view last set it. Another value
+    /// means the user changed the widget.
+    seen: Value,
+}
+
+/// A pooled row and its parts. A template row has only the parts its
+/// markup has.
 struct Slot {
     row: NodeId,
-    indent: NodeId,
-    twirl: NodeId,
-    icon: NodeId,
-    label: NodeId,
+    indent: Option<NodeId>,
+    twirl: Option<NodeId>,
+    icon: Option<NodeId>,
+    label: Option<NodeId>,
     toggles: Vec<NodeId>,
+    /// Template rows: what `{item.x}` bindings they have.
+    fields: Vec<Field>,
+    binds: Vec<Bind>,
+    /// The `tree-cell`s, in order (columns size them).
+    cells: Vec<NodeId>,
     shown: Option<Shown>,
+    /// Not in the window now: `display: none`.
+    hidden: bool,
+}
+
+/// A column of the header.
+struct Column {
+    node: NodeId,
+    /// The sort arrow (an svg part).
+    arrow: NodeId,
+    /// The width the cells have now: pixels, or None for "the room left".
+    /// The outer None: not applied yet.
+    width: Option<Option<f32>>,
+    /// The `order` shown by the arrow: 0 none, 1 asc, 2 desc.
+    order: u8,
 }
 
 /// A running drag of rows.
@@ -246,6 +425,29 @@ pub(crate) struct TreeView {
     body: NodeId,
     line: NodeId,
     editor: NodeId,
+    /// The `tree-template` child, if markup gave one: rows are built from it.
+    template: Option<NodeId>,
+    /// The `tree-columns` child, if markup gave one, and its columns.
+    header: Option<NodeId>,
+    columns: Vec<Column>,
+    /// How far the rows start below the top of the content box: the part
+    /// of the header that covers it.
+    header_height: f32,
+    /// The header's `left` and `right`, so it is as wide as the rows.
+    header_inset: (f32, f32),
+    /// The scroll position the header was moved to.
+    header_at: std::cell::Cell<f32>,
+    /// The width of the column whose edge is dragged, at the start.
+    resize_from: f32,
+    /// `paint_version` when the template rows were last checked for edits.
+    scanned: u64,
+    /// Rows whose bindings changed since `Widgets` last looked, and whether
+    /// each shows another item now (or none).
+    touched: Vec<(NodeId, bool)>,
+    /// The scroll position at the last refresh, and if it changed since
+    /// `Widgets` last looked.
+    scroll_seen: f32,
+    scrolled: bool,
     model: TreeModel,
     /// The app changed the model: build the visible rows again.
     dirty: bool,
@@ -291,11 +493,23 @@ impl TreeView {
             let line = parts::add(ui, body, 0, "tree-drop-line", "")?;
             (body, line, parts::add(ui, node, 1, "tree-rename", "")?)
         };
+        let template = children(ui, node).iter().copied().find(|&c| crate::tree::is(ui, c, tn.template) && ui.has_template(c));
         Ok(TreeView {
             node,
             body,
             line,
             editor,
+            template,
+            header: children(ui, node).iter().copied().find(|&c| crate::tree::is(ui, c, tn.columns)),
+            columns: Vec::new(),
+            header_height: 0.0,
+            header_inset: (0.0, 0.0),
+            header_at: std::cell::Cell::new(0.0),
+            resize_from: 0.0,
+            scanned: u64::MAX,
+            touched: Vec::new(),
+            scroll_seen: 0.0,
+            scrolled: false,
             model: TreeModel::new(),
             dirty: true,
             stale: true,
@@ -464,7 +678,9 @@ impl TreeView {
         let first = ((sy / rh) as usize).saturating_sub(OVERSCAN).min(count);
         let last = (((sy + view) / rh).ceil() as usize + OVERSCAN).min(count);
         // enough slots for any scroll position at this height
-        let slots = (view / rh).ceil() as usize + 1 + 2 * OVERSCAN;
+        // an even number: a slot then shows only odd or only even rows, so
+        // its `odd` class (and the styles of all its parts) stays while scrolling
+        let slots = ((view / rh).ceil() as usize + 2 + 2 * OVERSCAN) & !1;
         (first, last, slots)
     }
 
@@ -475,21 +691,31 @@ impl TreeView {
         let count = self.rows.len();
         ui.set(self.body, atoms::HEIGHT, count as f32 * rh)?;
         self.scroll_into_view(ui, rh);
+        let sy = ui.scroll_offset(self.node).1;
+        if sy != self.scroll_seen {
+            self.scroll_seen = sy;
+            self.scrolled = true;
+        }
+        let columns_changed = self.sync_columns(ui, tn)?;
         let (first, last, want_slots) = self.wanted_window(ui, rh);
         if !self.stale && (first, last) == self.window && want_slots.min(count) <= self.slots.len() {
-            return Ok(false);
+            return Ok(columns_changed);
         }
         self.stale = false;
         self.window = (first, last);
         let toggles = self.model.toggles.len();
-        if self.slots.first().is_some_and(|s| s.toggles.len() != toggles) {
+        if self.template.is_none() && self.slots.first().is_some_and(|s| s.toggles.len() != toggles) {
             for s in self.slots.drain(..) {
                 ui.destroy(s.row)?;
             }
         }
         // no more rows than items: a small tree has few nodes
         while self.slots.len() < want_slots.min(count).max(last - first) {
-            let slot = new_slot(ui, self.body, toggles)?;
+            let slot = match self.template {
+                Some(t) => template_slot(ui, tn, self.node, self.body, t, self.slots.len())?,
+                None => new_slot(ui, self.body, toggles)?,
+            };
+            size_cells(ui, &slot, &self.columns)?;
             self.slots.push(slot);
             // a new slot count moves rows between slots
             for s in &mut self.slots {
@@ -503,10 +729,13 @@ impl TreeView {
         }
         // slots not in the window are hidden
         for s in &mut self.slots {
-            if s.shown.as_ref().is_some_and(|sh| sh.index < first || sh.index >= last) || (s.shown.is_none() && !ui.has_class(s.row, "unused")) {
-                s.shown = None;
+            if s.shown.as_ref().is_some_and(|sh| sh.index < first || sh.index >= last) || (s.shown.is_none() && !s.hidden) {
+                if s.shown.take().is_some() && !s.binds.is_empty() {
+                    self.touched.push((s.row, true));
+                }
+                // the class stays: the row comes back without new styles
                 ui.set(s.row, atoms::DISPLAY, atoms::NONE)?;
-                ui.set(s.row, atoms::CLASS, "unused")?;
+                s.hidden = true;
                 changed = true;
             }
         }
@@ -530,6 +759,11 @@ impl TreeView {
             | bit(drop_into, DROP_INTO);
         let renaming = self.renaming == Some(id);
         let slot = &mut self.slots[si];
+        // template rows: the fields the bindings show
+        let bound = !slot.fields.is_empty() && bind_fields(ui, slot, item, id);
+        if bound {
+            self.touched.push((slot.row, slot.shown.as_ref().is_some_and(|s| s.id != id)));
+        }
         if let Some(s) = &slot.shown
             && s.index == index
             && s.id == id
@@ -540,33 +774,42 @@ impl TreeView {
             && s.label == item.label
             && s.renaming == renaming
         {
-            return Ok(false);
+            return Ok(bound);
         }
         let old = slot.shown.take();
         let row = slot.row;
-        if old.is_none() {
+        if slot.hidden {
             ui.set(row, atoms::DISPLAY, Value::Null)?;
+            slot.hidden = false;
         }
         ui.set(row, atoms::TOP, index as f32 * rh)?;
         ui.set(row, atoms::HEIGHT, rh)?;
         ui.set(row, atoms::CLASS, class_text(state))?;
         let indent = number(ui, self.node, tn.indent) as f32;
-        ui.set(slot.indent, atoms::WIDTH, depth as f32 * indent)?;
-        ui.set(slot.twirl, atoms::SRC, if open && !leaf { "rf-down" } else { "rf-right" })?;
-        if old.as_ref().is_none_or(|o| o.icon != item.icon) {
+        if let Some(n) = slot.indent {
+            ui.set(n, atoms::WIDTH, depth as f32 * indent)?;
+        }
+        if let Some(n) = slot.twirl {
+            ui.set(n, atoms::SRC, if open && !leaf { "rf-down" } else { "rf-right" })?;
+        }
+        if let Some(n) = slot.icon
+            && old.as_ref().is_none_or(|o| o.icon != item.icon)
+        {
             if item.icon.is_empty() {
-                ui.set(slot.icon, atoms::DISPLAY, atoms::NONE)?;
+                ui.set(n, atoms::DISPLAY, atoms::NONE)?;
             } else {
-                ui.set(slot.icon, atoms::DISPLAY, Value::Null)?;
-                ui.set(slot.icon, atoms::SRC, Value::String(item.icon.clone()))?;
+                ui.set(n, atoms::DISPLAY, Value::Null)?;
+                ui.set(n, atoms::SRC, Value::String(item.icon.clone()))?;
             }
         }
-        if old.as_ref().is_none_or(|o| o.label != item.label) {
-            ui.set(slot.label, atoms::TEXT, item.label.as_str())?;
+        if let Some(n) = slot.label
+            && old.as_ref().is_none_or(|o| o.label != item.label)
+        {
+            ui.set(n, atoms::TEXT, item.label.as_str())?;
         }
-        for (k, &t) in slot.toggles.iter().enumerate() {
+        // a template may have more toggle parts than the model has toggles
+        for (k, (&t, spec)) in slot.toggles.iter().zip(&self.model.toggles).enumerate() {
             let on = item.flags & (1 << k) != 0;
-            let spec = &self.model.toggles[k];
             ui.set(t, atoms::SRC, Value::String(if on { spec.on.clone() } else { spec.off.clone() }))?;
             ui.set(t, atoms::CLASS, if on { "" } else { "off" })?;
             ui.set(t, atoms::LABEL, Value::String(spec.name.clone()))?;
@@ -586,7 +829,8 @@ impl TreeView {
             self.reveal = None;
             return;
         };
-        let view = ui.layout(self.node).map_or(0.0, |l| l.rect.height);
+        // the header covers the top of the view
+        let view = ui.layout(self.node).map_or(0.0, |l| l.rect.height) - self.header_height;
         let (sx, sy) = ui.scroll_offset(self.node);
         let (top, bottom) = (i as f32 * rh, (i + 1) as f32 * rh);
         let to = if top < sy { top } else if bottom > sy + view { bottom - view } else { sy };
@@ -608,14 +852,17 @@ impl TreeView {
     /// The rename field goes into the row of the item being renamed, in
     /// place of its label; else it waits hidden at the end of the view.
     fn place_editor(&mut self, ui: &mut Ui) -> Result<(), Error> {
-        let at = self.renaming.and_then(|id| self.slots.iter().find(|s| s.shown.as_ref().is_some_and(|sh| sh.id == id))).map(|s| (s.row, s.label));
+        // a template row without a label part cannot be renamed in place
+        let at = self.renaming.and_then(|id| self.slots.iter().find(|s| s.shown.as_ref().is_some_and(|sh| sh.id == id))).and_then(|s| Some((s.row, s.label?)));
         let parent = crate::tree::parent(ui, self.editor);
         match at {
             Some((row, label)) => {
-                if parent != Some(row) {
+                let holder = crate::tree::parent(ui, label).unwrap_or(row);
+                if parent != Some(holder) {
                     self.unplace_editor(ui)?;
-                    let at = children(ui, row).iter().position(|&c| c == label).unwrap_or(0);
-                    ui.insert_child(row, at + 1, self.editor)?;
+                    // next to the label, wherever the template put it
+                    let at = children(ui, holder).iter().position(|&c| c == label).unwrap_or(0);
+                    ui.insert_child(holder, at + 1, self.editor)?;
                     parts::show(ui, label, false)?;
                     parts::show(ui, self.editor, true)?;
                 }
@@ -628,10 +875,10 @@ impl TreeView {
 
     /// Put the rename field back, hidden, and show the label it covered.
     fn unplace_editor(&self, ui: &mut Ui) -> Result<(), Error> {
-        if let Some(row) = crate::tree::parent(ui, self.editor).filter(|&p| p != self.node)
-            && let Some(s) = self.slots.iter().find(|s| s.row == row)
+        if let Some(holder) = crate::tree::parent(ui, self.editor).filter(|&p| p != self.node)
+            && let Some(label) = self.slots.iter().filter_map(|s| s.label).find(|&l| crate::tree::parent(ui, l) == Some(holder))
         {
-            parts::show(ui, s.label, true)?;
+            parts::show(ui, label, true)?;
         }
         ui.set(self.editor, atoms::DISPLAY, atoms::NONE)?;
         if crate::tree::parent(ui, self.editor) != Some(self.node) {
@@ -661,6 +908,128 @@ impl TreeView {
         Ok(())
     }
 
+    /// Keep the header at the top of the view, find its columns, show
+    /// their sort arrows and give their widths to the cells of the rows.
+    /// Returns true if a width changed.
+    fn sync_columns(&mut self, ui: &mut Ui, tn: &TreeNames) -> Result<bool, Error> {
+        let Some(header) = self.header else { return Ok(false) };
+        self.stick_header(ui)?;
+        // the header lies over the top of the view (also over its padding),
+        // as wide as the rows; the rows start below it
+        if let (Some(view), Some(h)) = (ui.layout(self.node).map(|l| l.content), ui.layout(header).map(|l| l.rect)) {
+            let inset = (self.header_inset.0 + view.x - h.x, self.header_inset.1 + (h.x + h.width) - (view.x + view.width));
+            if (inset.0 - self.header_inset.0).abs() > 0.01 || (inset.1 - self.header_inset.1).abs() > 0.01 {
+                self.header_inset = inset;
+                ui.set(header, atoms::LEFT, inset.0)?;
+                ui.set(header, atoms::RIGHT, inset.1)?;
+            }
+            let height = (h.y + h.height - view.y).max(0.0);
+            if height != self.header_height {
+                self.header_height = height;
+                ui.set(self.body, atoms::MARGIN, Value::Edges([height, 0.0, 0.0, 0.0]))?;
+            }
+        }
+        // new columns get their parts: the sort arrow and the edge to drag
+        let is_column = |c: &&NodeId| crate::tree::is(ui, **c, tn.column);
+        if !children(ui, header).iter().filter(is_column).eq(self.columns.iter().map(|c| &c.node)) {
+            let nodes: Vec<NodeId> = children(ui, header).iter().filter(is_column).copied().collect();
+            self.columns.clear();
+            for node in nodes {
+                let arrow = match children(ui, node).iter().rev().nth(1).copied().filter(|&a| ui.has_class(a, "tree-column-arrow")) {
+                    Some(a) => a,
+                    None => {
+                        let arrow = parts::icon(ui, node, usize::MAX, "rf-up", "tree-column-arrow")?;
+                        parts::add(ui, node, usize::MAX, "tree-column-grip", "")?;
+                        arrow
+                    }
+                };
+                self.columns.push(Column { node, arrow, width: None, order: u8::MAX });
+            }
+        }
+        let mut changed = false;
+        for c in &mut self.columns {
+            let order = match string(ui, c.node, tn.order).as_str() {
+                "asc" => 1,
+                "desc" => 2,
+                _ => 0,
+            };
+            if order != c.order {
+                c.order = order;
+                parts::show(ui, c.arrow, order != 0)?;
+                ui.set(c.arrow, atoms::SRC, if order == 2 { "rf-down" } else { "rf-up" })?;
+            }
+            let width = match ui.get(c.node, atoms::WIDTH) {
+                Ok(Value::Length(l)) if l.unit == renderfi::LengthUnit::Px => Some(l.value),
+                _ => None,
+            };
+            if c.width != Some(width) {
+                c.width = Some(width);
+                // a column without a width takes the room that is left
+                ui.set(c.node, atoms::FLEX_GROW, if width.is_some() { 0.0 } else { 1.0 })?;
+                ui.set(c.node, atoms::FLEX_BASIS, if width.is_some() { Value::Null } else { Value::from(0.0) })?;
+                changed = true;
+            }
+        }
+        if changed {
+            for slot in &self.slots {
+                size_cells(ui, slot, &self.columns)?;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Keep the header at the top of the view while the rows scroll. A
+    /// transform moves it: scrolling needs no new layout.
+    fn stick_header(&self, ui: &mut Ui) -> Result<(), Error> {
+        let Some(header) = self.header else { return Ok(()) };
+        let sy = ui.scroll_offset(self.node).1;
+        if sy == self.header_at.get() {
+            return Ok(());
+        }
+        self.header_at.set(sy);
+        ui.set(header, atoms::TRANSFORM, if sy == 0.0 { Value::Null } else { Value::from(format!("translate(0, {sy}px)")) })
+    }
+
+    /// Template rows: find properties the user changed (a checkbox, a
+    /// select, a typed number), write them to the fields of their items
+    /// and to the row's other bindings of the field. Returns the last
+    /// edit: the item and the field's name.
+    fn take_edits(&mut self, ui: &mut Ui) -> Option<(ItemId, Arc<str>)> {
+        let mut edit = None;
+        for slot in &mut self.slots {
+            let Some(id) = slot.shown.as_ref().map(|s| s.id).filter(|&id| self.model.contains(id)) else { continue };
+            for b in 0..slot.binds.len() {
+                let Bind { field, node, prop, .. } = slot.binds[b];
+                let Ok(now) = ui.get(node, prop) else { continue };
+                if now == slot.binds[b].seen {
+                    continue;
+                }
+                let f = &mut slot.fields[field];
+                let item = self.model.item_mut(id);
+                match (&f.source, &now) {
+                    (Source::Label, Value::String(s)) => item.label = s.to_string(),
+                    (Source::Named(n), _) => item.set_field(n, now.clone()),
+                    // the id and the icon are not for editing
+                    _ => {
+                        slot.binds[b].seen = now;
+                        continue;
+                    }
+                }
+                f.value = now.clone();
+                let _ = ui.set_data(&f.path, now);
+                edit = Some((id, f.source.name()));
+                see(ui, &mut slot.binds, field);
+                self.stale = true;
+            }
+        }
+        edit
+    }
+
+    /// The slot whose row holds `node`.
+    fn slot_at(&self, ui: &Ui, node: NodeId) -> Option<&Slot> {
+        self.slots.iter().find(|s| inside(ui, node, s.row))
+    }
+
     /// Number of row nodes (for tests: it stays small with any model).
     pub(crate) fn node_count(&self) -> usize {
         self.slots.len()
@@ -688,14 +1057,99 @@ fn class_text(state: u8) -> String {
 
 /// A new pooled row with its parts.
 fn new_slot(ui: &mut Ui, body: NodeId, toggles: usize) -> Result<Slot, Error> {
-    let row = parts::add(ui, body, usize::MAX, "tree-row", "unused")?;
+    let row = parts::add(ui, body, usize::MAX, "tree-row", "")?;
     ui.set(row, atoms::DISPLAY, atoms::NONE)?;
     let indent = parts::add(ui, row, 0, "tree-indent", "")?;
     let twirl = parts::add(ui, row, 1, "tree-twirl", "")?;
     let icon = parts::add(ui, row, 2, "tree-icon", "")?;
     let label = parts::add(ui, row, 3, "tree-label", "")?;
     let toggles = (0..toggles).map(|k| parts::add(ui, row, 4 + k, "tree-toggle", "")).collect::<Result<Vec<_>, _>>()?;
-    Ok(Slot { row, indent, twirl, icon, label, toggles, shown: None })
+    Ok(Slot { row, indent: Some(indent), twirl: Some(twirl), icon: Some(icon), label: Some(label), toggles, fields: Vec::new(), binds: Vec::new(), cells: Vec::new(), shown: None, hidden: true })
+}
+
+/// A new pooled row built from the template node `template`. Slot `k` of
+/// the view has its own data scope: `{item.x}` in the row reads the path
+/// `<scope>.x`, and showing an item is setting those few values.
+fn template_slot(ui: &mut Ui, tn: &TreeNames, tree: NodeId, body: NodeId, template: NodeId, k: usize) -> Result<Slot, Error> {
+    let row = parts::add(ui, body, usize::MAX, "tree-row", "")?;
+    ui.set(row, atoms::DISPLAY, atoms::NONE)?;
+    let scope = format!("rf-tree.t{}-{}.s{k}", tree.index().unwrap_or(0), tree.generation());
+    for n in ui.instantiate_template(template, &scope) {
+        ui.append_child(row, n)?;
+    }
+    let mut slot = Slot { row, indent: None, twirl: None, icon: None, label: None, toggles: Vec::new(), fields: Vec::new(), binds: Vec::new(), cells: Vec::new(), shown: None, hidden: true };
+    // the parts the view fills itself, by type, in tree order
+    let mut stack: Vec<NodeId> = children(ui, row).iter().rev().copied().collect();
+    while let Some(n) = stack.pop() {
+        let first = |part: &mut Option<NodeId>| *part = part.or(Some(n));
+        match type_of(ui, n) {
+            Some(t) if t == tn.indent_part => first(&mut slot.indent),
+            Some(t) if t == tn.twirl => first(&mut slot.twirl),
+            Some(t) if t == tn.icon => first(&mut slot.icon),
+            Some(t) if t == tn.label => first(&mut slot.label),
+            Some(t) if t == tn.toggle => slot.toggles.push(n),
+            Some(t) if t == tn.cell => slot.cells.push(n),
+            _ => {}
+        }
+        stack.extend(children(ui, n).iter().rev());
+    }
+    for (name, node, prop) in ui.bindings_under(&scope) {
+        let field = match slot.fields.iter().position(|f| f.path.len() == scope.len() + 1 + name.len() && f.path.ends_with(&name)) {
+            Some(i) => i,
+            None => {
+                slot.fields.push(Field { source: Source::new(&name), path: format!("{scope}.{name}"), value: Value::Null });
+                slot.fields.len() - 1
+            }
+        };
+        let seen = ui.get(node, prop).unwrap_or(Value::Null);
+        slot.binds.push(Bind { field, node, prop, seen });
+    }
+    Ok(slot)
+}
+
+/// Make the cells of a row as wide as the columns.
+fn size_cells(ui: &mut Ui, slot: &Slot, columns: &[Column]) -> Result<(), Error> {
+    for (&cell, c) in slot.cells.iter().zip(columns) {
+        match c.width.flatten() {
+            Some(w) => {
+                ui.set(cell, atoms::WIDTH, w)?;
+                ui.set(cell, atoms::FLEX_GROW, 0.0)?;
+                ui.set(cell, atoms::FLEX_BASIS, Value::Null)?;
+            }
+            None => {
+                ui.set(cell, atoms::WIDTH, Value::Null)?;
+                ui.set(cell, atoms::FLEX_GROW, 1.0)?;
+                ui.set(cell, atoms::FLEX_BASIS, 0.0)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the bindings of a field show now: the properties as they are
+/// after the engine took the value (a number may have become a length).
+fn see(ui: &Ui, binds: &mut [Bind], field: usize) {
+    for b in binds.iter_mut().filter(|b| b.field == field) {
+        b.seen = ui.get(b.node, b.prop).unwrap_or(Value::Null);
+    }
+}
+
+/// Show `item` in a template row: set the fields that differ from what
+/// the row shows. Returns true if any did.
+fn bind_fields(ui: &mut Ui, slot: &mut Slot, item: &Item, id: ItemId) -> bool {
+    let mut changed = false;
+    for i in 0..slot.fields.len() {
+        let f = &mut slot.fields[i];
+        if f.source.same(&f.value, item, id) {
+            continue;
+        }
+        f.value = f.source.value(item, id);
+        // a value a property cannot take leaves that property as it was
+        let _ = ui.set_data(&f.path, f.value.clone());
+        see(ui, &mut slot.binds, i);
+        changed = true;
+    }
+    changed
 }
 
 /// True if `hay` contains `needle` (already lower case), in any case.
@@ -732,7 +1186,7 @@ impl Widgets {
         t.anchor = None;
         t.drag = None;
         t.filter.text = String::from("\u{0}");
-        t.frame(ui, &self.n.tree)?;
+        self.tree_frame(ui, i)?;
         Ok(())
     }
 
@@ -776,13 +1230,213 @@ impl Widgets {
         let i = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
         let t = &mut self.trees[i];
         t.reveal = Some(item);
-        t.frame(ui, &self.n.tree).map(|_| ())
+        self.tree_frame(ui, i).map(|_| ())
     }
 
     /// Start renaming `item` in place, as F2 does.
     pub fn tree_rename(&mut self, ui: &mut Ui, tree: NodeId, item: ItemId) -> Result<(), Error> {
         let i = self.tree_index(tree).ok_or(Error::InvalidHandle)?;
         self.start_rename(ui, i, item)
+    }
+
+    /// The tree-view and the item of the row that `node` is in: for the
+    /// actions of widgets in template rows (`action.node`).
+    pub fn tree_item_at(&self, ui: &Ui, node: NodeId) -> Option<(NodeId, ItemId)> {
+        let t = self.trees.iter().find(|t| inside(ui, node, t.body))?;
+        Some((t.node, t.slot_at(ui, node)?.shown.as_ref()?.id))
+    }
+
+    /// Bring tree `ti` in line with its model, filter and scroll position.
+    /// Edits in template rows are kept first; the widgets in rows that
+    /// show something new are synced after. True if any row changed.
+    pub(crate) fn tree_frame(&mut self, ui: &mut Ui, ti: usize) -> Result<bool, Error> {
+        let tn = self.n.tree;
+        self.tree_edit(ui, ti);
+        let changed = self.trees[ti].frame(ui, &tn)?;
+        self.tree_after(ui, ti);
+        Ok(changed)
+    }
+
+    /// After an input event: write what the user changed in template rows
+    /// back to the items and tell the app (`on-edit`); keep the column
+    /// headers at the top when the event scrolled a view.
+    pub(crate) fn trees_after_input(&mut self, ui: &mut Ui) {
+        for ti in 0..self.trees.len() {
+            self.tree_edit(ui, ti);
+            let r = self.trees[ti].stick_header(ui);
+            debug_assert!(r.is_ok(), "tree header: {r:?}");
+        }
+    }
+
+    /// A click on a column with a `sort` key: the order turns (ascending
+    /// first), the other columns lose theirs, and the app hears `on-sort`.
+    pub(crate) fn tree_column_sort(&mut self, ui: &mut Ui, a: &renderfi::Action) -> Result<(), Error> {
+        let tn = self.n.tree;
+        let key = string(ui, a.node, tn.sort);
+        let Some(ti) = crate::tree::closest(ui, a.node, tn.view).and_then(|v| self.tree_index(v)) else { return Ok(()) };
+        let Some(column) = self.trees[ti].columns.iter().position(|c| c.node == a.node).filter(|_| !key.is_empty()) else { return Ok(()) };
+        let descending = string(ui, a.node, tn.order) == "asc";
+        for (k, c) in self.trees[ti].columns.iter().enumerate() {
+            let order = if k != column { "" } else if descending { "desc" } else { "asc" };
+            ui.set(c.node, tn.order, order)?;
+        }
+        let at = self.out.len();
+        self.tree_emit(ui, ti, tn.on_sort, "sort", TreeEvent::Sort { column, key: key.as_str().into(), descending }, None);
+        if let Some(a) = self.out.get_mut(at) {
+            a.payload = Value::from(key.as_str());
+        }
+        self.tree_frame(ui, ti).map(|_| ())
+    }
+
+    /// A drag of the right edge of a column: its width follows.
+    pub(crate) fn tree_column_resize(&mut self, ui: &mut Ui, a: &renderfi::Action) -> Result<(), Error> {
+        let tn = self.n.tree;
+        let Some(column) = crate::tree::parent(ui, a.node) else { return Ok(()) };
+        let Some(ti) = crate::tree::closest(ui, column, tn.view).and_then(|v| self.tree_index(v)) else { return Ok(()) };
+        if a.event == "drag-start" {
+            self.trees[ti].resize_from = ui.layout(column).map_or(0.0, |l| l.rect.width);
+        }
+        let width = (self.trees[ti].resize_from + a.dx).round().max(MIN_COLUMN);
+        ui.set(column, atoms::WIDTH, width)?;
+        self.tree_frame(ui, ti).map(|_| ())
+    }
+
+    fn tree_edit(&mut self, ui: &mut Ui, ti: usize) {
+        let t = &mut self.trees[ti];
+        // nothing changed anywhere since the last look: nothing to find
+        if t.template.is_none() || t.scanned == ui.context().paint_version() {
+            return;
+        }
+        let edit = t.take_edits(ui);
+        t.scanned = ui.context().paint_version();
+        if let Some((item, field)) = edit {
+            let at = self.out.len();
+            self.tree_emit(ui, ti, self.n.tree.on_edit, "edit", TreeEvent::Edit { item, field }, None);
+            if let Some(a) = self.out.get_mut(at) {
+                a.payload = Value::Int(item.0 as i64);
+            }
+        }
+    }
+
+    /// After the rows of a template tree were filled: sync the widgets in
+    /// rows that show new values. A row that shows another item gives up
+    /// the focus (to the tree-view) and its popup closes; a popup opened
+    /// from a row also closes when the view scrolls.
+    pub(crate) fn tree_after(&mut self, ui: &mut Ui, ti: usize) {
+        let t = &mut self.trees[ti];
+        if t.template.is_none() {
+            return;
+        }
+        let scrolled = std::mem::take(&mut t.scrolled);
+        if t.touched.is_empty() && !scrolled {
+            return;
+        }
+        let mut touched = std::mem::take(&mut t.touched);
+        let (node, body, editor) = (t.node, t.body, t.editor);
+        let moved = |ui: &Ui, n: NodeId| touched.iter().any(|&(row, moved)| moved && inside(ui, n, row));
+        if let Some(owner) = self.popup.as_ref().map(|p| p.owner)
+            && inside(ui, owner, body)
+            && (scrolled || moved(ui, owner))
+        {
+            self.close_popup(ui);
+        }
+        if self.edit.is_some_and(|e| moved(ui, e)) {
+            self.cancel_edit(ui);
+        }
+        if ui.focused().is_some_and(|f| f != editor && moved(ui, f)) {
+            ui.focus(Some(node));
+        }
+        // the widgets in the rows: their parts follow the new values now
+        let mut widgets = Vec::new();
+        let mut stack: Vec<NodeId> = touched.iter().map(|t| t.0).collect();
+        while let Some(n) = stack.pop() {
+            if let Some(kind) = type_of(ui, n).and_then(|ty| self.kind(ty)) {
+                widgets.push((n, kind));
+            }
+            stack.extend(children(ui, n));
+        }
+        for (n, kind) in widgets {
+            let r = self.sync_kind(ui, n, kind);
+            debug_assert!(r.is_ok(), "sync in a tree row: {r:?}");
+        }
+        touched.clear();
+        self.trees[ti].touched = touched;
+    }
+
+    /// The template tree that has the focus `f`, and the row `f` is in
+    /// (None: the tree-view itself has it).
+    fn tree_focus(&self, ui: &Ui, f: NodeId) -> Option<(usize, Option<NodeId>)> {
+        let ti = self.trees.iter().position(|t| t.template.is_some() && (t.node == f || inside(ui, f, t.body)))?;
+        Some((ti, self.trees[ti].slot_at(ui, f).map(|s| s.row)))
+    }
+
+    /// Tab in a tree-view with a row template. From the tree-view it goes
+    /// into the widgets of the active item's row; in a row it steps
+    /// through the row's widgets; past the last one it leaves the tree
+    /// (Shift+Tab before the first one goes back to the tree-view).
+    /// Returns false when the core's Tab should run.
+    pub(crate) fn tree_tab(&mut self, ui: &mut Ui, forward: bool) -> bool {
+        let Some(f) = ui.focused() else { return false };
+        let Some((ti, row)) = self.tree_focus(ui, f) else { return false };
+        let t = &self.trees[ti];
+        let node = t.node;
+        // the next node after the tree-view that is not inside it
+        let leave = |ui: &mut Ui| {
+            let order: Vec<NodeId> = ui.focus_order(None).into_iter().filter(|&n| n == node || !inside(ui, n, node)).collect();
+            if let Some(i) = order.iter().position(|&n| n == node) {
+                ui.focus(Some(order[(i + 1) % order.len()]));
+            }
+        };
+        match row {
+            None if !forward => return false,
+            None => {
+                let row = t.model.active().and_then(|a| t.slots.iter().find(|s| s.shown.as_ref().is_some_and(|sh| sh.id == a))).map(|s| s.row);
+                match row.and_then(|r| ui.focus_order(Some(r)).first().copied()) {
+                    Some(first) => ui.focus(Some(first)),
+                    None => leave(ui),
+                }
+            }
+            Some(row) => {
+                let list = ui.focus_order(Some(row));
+                match (list.iter().position(|&n| n == f), forward) {
+                    (Some(i), true) if i + 1 < list.len() => ui.focus(Some(list[i + 1])),
+                    (Some(i), false) if i > 0 => ui.focus(Some(list[i - 1])),
+                    (_, false) => ui.focus(Some(node)),
+                    (_, true) => leave(ui),
+                }
+            }
+        }
+        true
+    }
+
+    /// The core's Tab moved the focus from `before` into a row of a
+    /// template tree (rows are reused, so their order means nothing):
+    /// the tree-view itself takes it.
+    pub(crate) fn tree_tab_landed(&mut self, ui: &mut Ui, before: Option<NodeId>) {
+        let Some((ti, Some(_))) = ui.focused().and_then(|f| self.tree_focus(ui, f)) else { return };
+        let node = self.trees[ti].node;
+        if !before.is_some_and(|b| inside(ui, b, node)) {
+            ui.focus(Some(node));
+        }
+    }
+
+    /// Escape in a widget of a template row: back to the tree-view, where
+    /// the arrow keys move between rows. True if it did that.
+    pub(crate) fn tree_escape(&mut self, ui: &mut Ui) -> bool {
+        match ui.focused().and_then(|f| self.tree_focus(ui, f)) {
+            Some((ti, Some(_))) => {
+                let node = self.trees[ti].node;
+                ui.focus(Some(node));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Is the press or click on `target` for a widget inside the row (a
+    /// checkbox, a field, a button), not for the row?
+    pub(crate) fn tree_row_widget(&self, ui: &Ui, ti: usize, target: NodeId, row: NodeId) -> bool {
+        self.trees[ti].template.is_some() && crate::tree::ancestors(ui, target).take_while(|&n| n != row).any(|n| ui.can_focus(n))
     }
 
     /// Follow the trees' models, filters and scroll positions; auto-scroll
@@ -793,7 +1447,7 @@ impl Widgets {
         self.trees.retain(|t| ui.context().node(t.node).is_some());
         for i in 0..self.trees.len() {
             changed |= self.drag_frame(ui, i, now);
-            let r = self.trees[i].frame(ui, &self.n.tree);
+            let r = self.tree_frame(ui, i);
             debug_assert!(r.is_ok(), "tree-view: {r:?}");
             changed |= r.unwrap_or(false);
         }

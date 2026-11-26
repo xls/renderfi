@@ -4,6 +4,9 @@
 //!
 //! Each step is the input (or property change), `Widgets::frame`,
 //! `Ui::update` and a new display list, like one frame of an app.
+//!
+//! It runs twice: with the built-in rows, and with a row template of four
+//! widgets (checkbox, select, number-field, a bound text) under columns.
 
 use renderfi::{Input, Key, Modifiers, PointerButton, Ui};
 use rf_widgets::Widgets;
@@ -31,11 +34,32 @@ fn time(n: usize, mut f: impl FnMut(usize)) -> f64 {
     t.elapsed().as_secs_f64() * 1e6 / n as f64
 }
 
+/// The rows of the template run: four widgets with bindings per row.
+const TEMPLATE: &str = r#"
+  <tree-columns><tree-column>Name</tree-column><tree-column width="24"/><tree-column width="80"/><tree-column width="60"/><tree-column width="50"/></tree-columns>
+  <tree-template>
+    <tree-cell><tree-indent/><tree-twirl/><tree-label/></tree-cell>
+    <tree-cell><checkbox checked={item.on}/></tree-cell>
+    <tree-cell><select style="flex-grow: 1" value={item.kind}><option value="a">Mesh</option><option value="b">Light</option></select></tree-cell>
+    <tree-cell><number-field style="flex-grow: 1" value={item.size} precision="0"/></tree-cell>
+    <tree-cell><text text={item.kind}/></tree-cell>
+  </tree-template>"#;
+
 fn main() {
+    println!("-- built-in rows --");
+    bench("");
+    println!("-- row template: 4 widgets per row, 5 columns --");
+    bench(TEMPLATE);
+}
+
+fn bench(template: &str) {
     let mut ui = Ui::with_threads(1);
     rf_widgets::register(&mut ui).unwrap();
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
-    let root = ui.load_markup(r#"<box style="padding: 4; flex-direction: column"><box on-click="pad" style="height: 20"/><tree-view id="tree" style="flex-grow: 1" on-change="sel"/></box>"#).unwrap();
+    // a small indent in the template run: the labels stay in their column
+    let indent = if template.is_empty() { 16 } else { 4 };
+    let markup = format!(r#"<box style="padding: 4; flex-direction: column"><box on-click="pad" style="height: 20"/><tree-view id="tree" indent="{indent}" style="flex-grow: 1" on-change="sel">{template}</tree-view></box>"#);
+    let root = ui.load_markup(&markup).unwrap_or_else(|e| panic!("{e:#?}"));
     ui.set_root(root).unwrap();
     ui.update(W, H);
     let mut w = Widgets::new(&mut ui).unwrap();
@@ -49,6 +73,11 @@ fn main() {
         let p = parents[i % parents.len()];
         let id = m.add(p, format!("Item {i}"));
         m.set_expanded(id, true);
+        if !template.is_empty() {
+            m.set_field(id, "on", i % 3 != 0);
+            m.set_field(id, "kind", if i % 2 == 0 { "a" } else { "b" });
+            m.set_field(id, "size", (i % 1000) as f64);
+        }
         if parents.len() < 10 {
             parents.push(Some(id));
         }
@@ -81,9 +110,11 @@ fn main() {
 
     // selecting with clicks and keys; first a click on a plain box, to
     // see what any click costs (hover, :active, focus, restyle)
+    // on the label, not on a widget of the row
+    let click_x = if template.is_empty() { 350.0 } else { 150.0 };
     let click = |ui: &mut Ui, w: &mut Widgets, y: f32| {
-        w.input(ui, Input::PointerDown { x: 350.0, y, button: PointerButton::Primary, mods: Modifiers::default() });
-        w.input(ui, Input::PointerUp { x: 350.0, y, button: PointerButton::Primary });
+        w.input(ui, Input::PointerDown { x: click_x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        w.input(ui, Input::PointerUp { x: click_x, y, button: PointerButton::Primary });
     };
     let us = time(200, |i| {
         ui.set_time(i as f64);
@@ -92,7 +123,7 @@ fn main() {
     });
     println!("click on a plain box (baseline): {us:.1} us");
     let us = time(200, |i| {
-        let y = 34.0 + (i % 30) as f32 * 20.0;
+        let y = 60.0 + (i % 30) as f32 * 20.0;
         ui.set_time(i as f64);
         click(&mut ui, &mut w, y);
         frame(&mut ui, &mut w);
@@ -104,6 +135,22 @@ fn main() {
         frame(&mut ui, &mut w);
     });
     println!("key down/up: {us:.1} us");
+    if !template.is_empty() {
+        // an edit: click the checkbox of a row on screen (the model follows)
+        ui.set_scroll_offset(tree, 0.0, 0.0);
+        frame(&mut ui, &mut w);
+        let row = w.tree_row(tree, ItemId(5)).unwrap();
+        let cell = ui.context().node(row).unwrap().children[1];
+        let r = ui.layout(cell).unwrap().rect;
+        let (x, y) = (r.x + 8.0, r.y + r.height / 2.0);
+        ui.input(Input::PointerMove { x, y });
+        let us = time(200, |_| {
+            w.input(&mut ui, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+            w.input(&mut ui, Input::PointerUp { x, y, button: PointerButton::Primary });
+            frame(&mut ui, &mut w);
+        });
+        println!("click a checkbox in a row (edit written back): {us:.1} us");
+    }
 
     // collapse and expand the first item (all 100,000 rows are inside it
     // or after it)
@@ -132,7 +179,9 @@ fn main() {
     frame(&mut ui, &mut w);
     println!("  'item 9999' shows {} rows", w.tree_visible(tree).len());
 
-    // an idle frame
+    // an idle frame (the clock moves on first, so no transition is running)
+    ui.set_time(1e6);
+    frame(&mut ui, &mut w);
     let us = time(1000, |_| frame(&mut ui, &mut w));
     println!("idle frame: {us:.2} us");
 }

@@ -102,11 +102,12 @@ impl TextCache {
         scale: f32,
         lcd: bool,
         size: (u32, u32),
+        offset: (f32, f32),
         keep: &mut Vec<Surface>,
     ) {
         let gamma = gamma_table(coverage_gamma(color, render.contrast));
         let mut line = std::mem::take(&mut self.line);
-        let mut run = GlyphRun::new(render, scale, lcd);
+        let mut run = GlyphRun::new(render, scale, lcd).with_offset(offset);
         let is_lcd = run.is_lcd();
         let mut rest = glyphs;
         while let Some(first) = rest.first() {

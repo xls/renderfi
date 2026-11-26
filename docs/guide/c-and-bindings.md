@@ -29,7 +29,9 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | tree | `rfCreateNode`, `rfDestroyNode`, `rfAppendChild`, `rfInsertChild`, `rfDetachNode`, `rfSetRoot` |
 | properties | `rfSetProperty` (a null-typed value resets it), `rfGetProperty` |
 | markup and style | `rfLoadMarkup`, `rfSetStylesheet`, `rfSetLanguageText`, `rfAddSvg` |
+| files ([assets](assets.md#c-and-c)) | `rfSetAssetBundle` (an archive from `rf-bundle pack`, also as a C array), `rfSetAssetDirectory`, `rfLoadMarkupFile`, `rfSetStylesheetFile`, `rfLoadLanguageFile`, `rfAssetsPending`; `RF_ACTION_LOAD` / `RF_ACTION_ERROR` actions |
 | data | `rfSetData`, `rfSetList`, `rfBind` |
+| property schemas | `rfSetPropertySchema`: describe an app object (an array of `RfPropertyField`) for `<property-grid schema="name"/>` |
 | pictures | `rfSetImage`, `rfLoadImage` (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS), `rfSetDrawing` |
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
@@ -222,6 +224,8 @@ static void* worker(void* p) {
 }
 ```
 
+A type registered with `rfRegisterType` is known on every thread from then on: a worker can `rfCreateNode` it and read it with `rfFindType`, `rfEnumerateTypes`, `rfGetTypeInfo` and `rfGetPropertyInfo`. Registering itself is an owner-thread call (`RF_ERROR_WRONG_THREAD` elsewhere). `examples/c/hello.c` does this.
+
 Render targets, image files and your own widget type:
 
 ```c
@@ -405,6 +409,7 @@ Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `
 
 - Strings are UTF-8 pointer + length. Keep the Python `bytes` alive while the pointer is used (the code below keeps them in a list).
 - Check every result: a negative number is an error.
+- A widget drawn and driven by Python: `rf.NativeWidget` and `rf.register_native_widget`, see [native-widgets.md](native-widgets.md#python).
 
 ```python
 # from: examples/python/guide.py#py-helpers
