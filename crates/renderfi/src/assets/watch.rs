@@ -145,6 +145,9 @@ fn run(dir: Option<PathBuf>, src: Arc<dyn super::AssetSource>, paths: Arc<Mutex<
     }
     let _ = dir;
     // compare modification times twice a second
+    // files may have changed before the thread began: check once
+    dirty.store(true, Ordering::Relaxed);
+    wake(&notify);
     let mut seen: HashMap<String, Option<SystemTime>> = HashMap::new();
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(500));
@@ -203,6 +206,9 @@ mod inotify {
             unsafe { close(fd) };
             return false;
         }
+        // files may have changed before the watch began: check once
+        dirty.store(true, Ordering::Relaxed);
+        wake(notify);
         let mut buf = [0u8; 4096];
         while !stop.load(Ordering::Relaxed) {
             let mut p = PollFd { fd, events: POLLIN, revents: 0 };

@@ -1,7 +1,6 @@
 //! The modeler needs no files next to it: everything comes from the bundle
 //! that build.rs embeds, and it looks the same as when read from disk.
 
-#[allow(dead_code)]
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
 

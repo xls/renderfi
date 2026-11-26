@@ -9,7 +9,7 @@ use common::{Harness, THEME_DARK, THEME_LIGHT, base_ui};
 use renderfi::{Action, AssetEvent, AssetSource, Color, DirAssets, Diagnostic, Input, Key, NodeId, PointerButton, Row, Ui};
 use rf_widgets::dock::Dock;
 use rf_widgets::{check, color, number, slider};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn main() {
     inspector();

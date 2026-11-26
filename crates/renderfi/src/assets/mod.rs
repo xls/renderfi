@@ -123,10 +123,13 @@ impl Drop for AssetSink {
     }
 }
 
+/// A finished request: (ticket, the file or why it failed).
+type Arrived = (u64, Result<Vec<u8>, String>);
+
 /// Finished requests, filled by any thread, emptied by `update`.
 #[derive(Default)]
 struct Inbox {
-    done: Mutex<Vec<(u64, Result<Vec<u8>, String>)>>,
+    done: Mutex<Vec<Arrived>>,
     notify: SharedNotify,
 }
 
@@ -406,8 +409,6 @@ struct Pending {
 struct ImageLoad {
     nodes: Vec<NodeId>,
     svg: bool,
-    /// Set when it failed: it is not tried again (until `set_assets`).
-    failed: bool,
     /// The resolved path.
     path: String,
 }
@@ -467,6 +468,8 @@ pub(crate) struct Assets {
     next_ticket: u64,
     cache: Cache,
     images: HashMap<String, ImageLoad>,
+    /// srcs that failed: not tried again (until `set_assets`).
+    failed: HashSet<String>,
     /// Stylesheet slots put together from files (refs.rs).
     pub(crate) sheets: HashMap<String, SheetSource>,
     /// The latest `load_language_file`: (code, path).
@@ -623,7 +626,7 @@ impl Ui {
 
     fn assets_reset(&mut self) {
         // images that failed may be there now
-        self.assets.images.retain(|_, l| !l.failed);
+        self.assets.failed.clear();
         self.assets.watch = watch::Watch::default();
         self.frame.invalidate();
     }
@@ -650,7 +653,7 @@ impl Ui {
 
     /// How many files are still loading (requests, image decodes, stylesheet parts).
     pub fn assets_pending(&self) -> usize {
-        let decoding = self.assets.images.values().filter(|l| !l.failed && !l.svg && !self.assets.pending.contains_key(&l.path)).count();
+        let decoding = self.assets.images.values().filter(|l| !l.svg && !self.assets.pending.contains_key(&l.path)).count();
         self.assets.pending.len() + decoding
     }
 
@@ -749,12 +752,12 @@ impl Ui {
                 // decode on a worker; `asset_image_done` follows
                 Ok(b) => self.loader.submit(&src, crate::images::Input::Bytes(b.to_vec())),
                 Err(e) => {
-                    self.image_load_done(&src, Err(e.to_string()));
+                    self.image_load_done(&src, Err(e.to_string()), true);
                 }
             },
             Waiter::Svg(src) => {
                 let r = result.map_err(str::to_string).and_then(|b| self.put_svg(&src, b));
-                self.image_load_done(&src, r);
+                self.image_load_done(&src, r, true);
             }
             Waiter::Include { node, chain } => self.include_arrived(node, path, chain, result),
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
@@ -780,8 +783,11 @@ impl Ui {
     /// An `svg` or `image` node wants `src`, which is not registered.
     /// Returns true when it was loaded at once.
     fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
+        if self.assets.failed.contains(src) {
+            return false;
+        }
         if let Some(l) = self.assets.images.get_mut(src) {
-            if !l.failed && !l.nodes.contains(&node) {
+            if !l.nodes.contains(&node) {
                 l.nodes.push(node);
                 self.set_loading(node, true);
             }
@@ -803,13 +809,13 @@ impl Ui {
                 return false;
             }
         };
-        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, failed: false, path: path.clone() });
+        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone() });
         self.set_loading(node, true);
         if !svg && self.assets.is_sync(&path) {
             // read and decode on a worker
             let local = self.assets.local.clone().expect("a local source");
             if !local.exists(&path) {
-                self.image_load_done(src, Err(format!("{path}: not found in the assets")));
+                self.image_load_done(src, Err(format!("{path}: not found in the assets")), true);
                 return false;
             }
             self.loader.submit(src, crate::images::Input::Asset(local, path.clone()));
@@ -823,14 +829,14 @@ impl Ui {
                 if r.is_ok() && self.assets.is_sync(&path) {
                     self.watch_file(&path, Use::Svg(src.to_string()));
                 }
-                self.image_load_done(src, r)
+                self.image_load_done(src, r, true)
             }
             Got::Now(b) => {
                 self.loader.submit(src, crate::images::Input::Bytes(b));
                 false
             }
             Got::Later => false,
-            Got::Err(e) => self.image_load_done(src, Err(e)),
+            Got::Err(e) => self.image_load_done(src, Err(e), true),
         }
     }
 
@@ -842,23 +848,18 @@ impl Ui {
     /// Called for every finished async image decode (images.rs).
     pub(crate) fn asset_image_done(&mut self, name: &str, r: Result<(), String>) {
         if self.assets.images.contains_key(name) {
-            self.image_load_done(name, r);
+            self.image_load_done(name, r, false); // finish_load warned already
         }
     }
 
     /// The load of `src` ended: clear `:loading`, send `on-load` /
     /// `on-error`. Returns true when it worked.
-    fn image_load_done(&mut self, src: &str, r: Result<(), String>) -> bool {
-        let Some(l) = self.assets.images.get_mut(src) else { return false };
-        let nodes = std::mem::take(&mut l.nodes);
-        let (svg, path) = (l.svg, l.path.clone());
-        match &r {
-            Ok(()) => {
-                self.assets.images.remove(src);
-            }
-            Err(e) => {
-                l.failed = true;
-                // decode errors were reported by finish_load already
+    fn image_load_done(&mut self, src: &str, r: Result<(), String>, warn: bool) -> bool {
+        let Some(l) = self.assets.images.remove(src) else { return false };
+        let (nodes, svg, path) = (l.nodes, l.svg, l.path);
+        if let Err(e) = &r {
+            self.assets.failed.insert(src.to_string());
+            if warn {
                 self.frame.warn(format!("{} '{src}': {e}", if svg { "svg" } else { "image" }));
             }
         }
@@ -877,7 +878,7 @@ impl Ui {
     /// requests nobody wants. Runs only while images load.
     fn prune_image_loads(&mut self) {
         let mut dead = Vec::new();
-        for (src, l) in self.assets.images.iter_mut().filter(|(_, l)| !l.failed) {
+        for (src, l) in self.assets.images.iter_mut() {
             let ctx = &self.ctx;
             l.nodes.retain(|&n| ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(src.as_str()));
             let registered = self.images.contains_key(src) || (l.svg && self.vectors.get(src).is_ok());
