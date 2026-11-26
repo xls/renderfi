@@ -213,6 +213,14 @@ impl MetalRenderer {
         self.lcd
     }
 
+    /// True when the program was started with Metal's API validation
+    /// (`MTL_DEBUG_LAYER=1`, or from Xcode with validation on). It makes
+    /// every call slower, so timings do not count then.
+    pub fn validation_enabled(&self) -> bool {
+        let on = |name: &str| std::env::var(name).is_ok_and(|v| v != "0" && !v.is_empty());
+        on("MTL_DEBUG_LAYER") || on("METAL_DEVICE_WRAPPER_TYPE")
+    }
+
     pub fn stats(&self) -> FrameStats {
         self.stats
     }
