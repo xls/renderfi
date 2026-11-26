@@ -431,7 +431,8 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
         None => Frame::normal(desc),
     };
     let is_popup = popup.is_some();
-    let (x, y) = at.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
+    // a popup's place, else a place asked for (a window opened again where it was)
+    let (x, y) = at.or(desc.position.filter(|_| !is_popup)).unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
     let class = to_wide(CLASS_NAME);
     let title = to_wide(&desc.title);
     // SAFETY: the class is registered, the strings end with a NUL. The
@@ -516,6 +517,12 @@ impl Drop for WindowsWindow {
 impl WindowImpl for WindowsWindow {
     fn id(&self) -> WindowId {
         self.state.id
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a valid rectangle; a closed window makes the call fail.
+        (unsafe { GetWindowRect(self.state.hwnd.get(), &mut rect) } != 0).then_some((rect.left, rect.top))
     }
 
     fn size(&self) -> (u32, u32, f32) {

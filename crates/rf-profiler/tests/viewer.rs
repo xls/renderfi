@@ -908,3 +908,117 @@ fn labels_are_cut_where_the_measured_text_stops_fitting() {
     assert!(!shown[2].is_empty() && shown[2].len() < shown[3].len(), "{shown:?}");
     assert_eq!(shown[4..], ["", ""], "not even one letter");
 }
+
+const HOTKEY_MODS: Modifiers = Modifiers { ctrl: true, shift: true, alt: false, logo: false };
+
+#[test]
+fn the_viewer_moves_between_its_three_places_and_keeps_what_it_shows() {
+    use rf_profiler::Mode;
+    let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = Ui::new();
+    ui.set_time(0.0);
+    let root = ui.load_markup(r#"<box id="app" style="flex-direction: column"><box style="height: 100"/><box id="panel" style="flex-grow: 1; flex-direction: column"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let mut profiler = Profiler::with_options(&mut ui, Options { background: false, open_at_start: false, ..Options::default() }).unwrap();
+    assert_eq!(profiler.mode(), Mode::Overlay);
+    profiler.open(&mut ui).unwrap();
+    let mut clock = 0.0;
+    let mut turn_once = |ui: &mut Ui, profiler: &mut Profiler| {
+        {
+            rf_trace::zone!("app.work");
+        }
+        clock += 0.2;
+        ui.set_time(clock);
+        let redraw = profiler.frame(ui);
+        ui.update(W, H);
+        rf_trace::frame_mark();
+        redraw
+    };
+    for _ in 0..5 {
+        turn_once(&mut ui, &mut profiler);
+    }
+    profiler.select(Some((1, 2)));
+    let first = profiler.capture().frames.front().copied().expect("frames were gathered");
+    let kept = |profiler: &Profiler| {
+        assert!(profiler.is_open());
+        assert_eq!(profiler.capture().frames.front().copied(), Some(first), "the capture is kept");
+        assert_eq!(profiler.selection(), Some((1, 2)), "the selection is kept");
+    };
+    let click = |name: &str| Action { name: format!("rf-profiler:{name}").into(), event: "click", ..Action::default() };
+    let detach_text = |profiler: &Profiler, ui: &Ui| {
+        let viewer = profiler.ui().unwrap_or(ui);
+        let button = rf_widgets::tree::find_class(viewer, profiler.node("window").unwrap(), "pf-detach-text").unwrap();
+        viewer.get(button, renderfi::atoms::TEXT).unwrap().as_str().unwrap().to_string()
+    };
+
+    // over the app -> its own window: the app draws once more (the overlay
+    // went), then the viewer's changes are the window's, not the app's
+    profiler.set_mode(&mut ui, Mode::Window).unwrap();
+    assert_eq!(profiler.mode(), Mode::Window);
+    kept(&profiler);
+    assert!(profiler.overlay().is_none());
+    assert!(turn_once(&mut ui, &mut profiler), "the overlay went away");
+    assert!(profiler.window_frame(800.0, 600.0, false).is_some(), "the window has a first picture");
+    if let Some(f) = profiler.window_frame(800.0, 600.0, false) {
+        f.ui.prepare_frame(800.0, 600.0);
+    }
+    assert!(profiler.window_frame(800.0, 600.0, false).is_none(), "nothing changed since");
+    for _ in 0..3 {
+        assert!(!turn_once(&mut ui, &mut profiler), "the app does not draw for the viewer");
+    }
+    assert!(profiler.window_frame(800.0, 600.0, false).is_some(), "the live view refreshed");
+    assert_eq!(detach_text(&profiler, &ui), "Attach");
+    // all input of its window is the viewer's; the app's is not (but the shortcut)
+    let move_to = Input::PointerMove { x: 10.0, y: 10.0 };
+    assert!(!profiler.event(&mut ui, &move_to));
+    assert!(profiler.window_event(&move_to, Modifiers::default()));
+    // the viewer fills its window
+    if let Some(f) = profiler.window_frame(800.0, 600.0, true) {
+        f.ui.prepare_frame(800.0, 600.0);
+    }
+    let viewer = profiler.ui().unwrap();
+    assert_eq!(viewer.layout(profiler.node("panel").unwrap()).unwrap().rect.height, 600.0);
+    kept(&profiler);
+
+    // its own window -> a panel -> its own window again
+    let panel = ui.find("panel").unwrap();
+    profiler.mount(&mut ui, panel).unwrap();
+    assert!(profiler.mode() == Mode::Panel && profiler.is_docked() && profiler.ui().is_none());
+    turn_once(&mut ui, &mut profiler);
+    kept(&profiler);
+    assert_eq!(detach_text(&profiler, &ui), "Detach");
+    assert!(profiler.handle(&mut ui, &click("detach")));
+    turn_once(&mut ui, &mut profiler);
+    assert_eq!(profiler.mode(), Mode::Window);
+    assert!(ui.find_by_class("pf-window").is_empty(), "the panel's nodes are gone");
+    kept(&profiler);
+    // Attach goes back to the panel it came from: the app makes the panel
+    assert!(profiler.handle(&mut ui, &click("detach")));
+    turn_once(&mut ui, &mut profiler);
+    assert_eq!(profiler.mode(), Mode::Overlay, "over the app until the app docks it");
+    assert_eq!(profiler.take_request(), Some(Mode::Panel));
+    assert_eq!(profiler.take_request(), None);
+    profiler.mount(&mut ui, panel).unwrap();
+    kept(&profiler);
+    // a panel back to over the app, also without closing
+    profiler.set_mode(&mut ui, Mode::Overlay).unwrap();
+    assert!(profiler.mode() == Mode::Overlay && profiler.ui().is_some());
+    assert!(profiler.set_mode(&mut ui, Mode::Panel).is_err());
+    kept(&profiler);
+
+    // the shortcut shows and hides the viewer where it is, and never moves it
+    profiler.set_mode(&mut ui, Mode::Window).unwrap();
+    let hotkey = Input::Key { key: Key::Char('P'), pressed: true, mods: HOTKEY_MODS };
+    assert!(profiler.window_event(&hotkey, HOTKEY_MODS));
+    assert!(!profiler.is_open() && profiler.mode() == Mode::Window);
+    assert!(profiler.event(&mut ui, &hotkey));
+    assert!(profiler.is_open() && profiler.mode() == Mode::Window);
+    assert!(profiler.event(&mut ui, &hotkey));
+    assert!(!profiler.is_open());
+    // while closed, a move is kept for the next time
+    profiler.set_mode(&mut ui, Mode::Overlay).unwrap();
+    assert!(!profiler.is_open() && profiler.mode() == Mode::Overlay);
+    rf_trace::set_enabled(false);
+    drop(turn);
+}

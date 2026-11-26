@@ -691,7 +691,9 @@ impl Conn {
                 attrs.override_redirect = 1;
                 mask |= CW_OVERRIDE_REDIRECT;
             }
-            let (x, y) = at.unwrap_or((0, 0));
+            // a place asked for (a window opened again where it was)
+            let placed = desc.position.filter(|_| at.is_none());
+            let (x, y) = at.or(placed).unwrap_or((0, 0));
             let window = (self.x.XCreateWindow)(
                 self.display,
                 self.root,
@@ -714,16 +716,19 @@ impl Conn {
             (self.x.XSetClassHint)(self.display, window, &mut class);
             let mut delete = self.wm_delete_window;
             (self.x.XSetWMProtocols)(self.display, window, &mut delete, 1);
-            if !desc.resizable {
-                let (w, h) = (px.0 as c_int, px.1 as c_int);
-                let mut hints = XSizeHints {
-                    flags: P_MIN_SIZE | P_MAX_SIZE,
-                    min_width: w,
-                    min_height: h,
-                    max_width: w,
-                    max_height: h,
-                    ..XSizeHints::default()
-                };
+            if !desc.resizable || placed.is_some() {
+                let mut hints = XSizeHints::default();
+                if !desc.resizable {
+                    let (w, h) = (px.0 as c_int, px.1 as c_int);
+                    hints.flags |= P_MIN_SIZE | P_MAX_SIZE;
+                    (hints.min_width, hints.min_height, hints.max_width, hints.max_height) = (w, h, w, h);
+                }
+                if let Some((x, y)) = placed {
+                    // the user's place, for the window itself (not its frame):
+                    // what `position` reads back
+                    hints.flags |= US_POSITION | P_WIN_GRAVITY;
+                    (hints.x, hints.y, hints.win_gravity) = (x, y, STATIC_GRAVITY);
+                }
                 (self.x.XSetWMNormalHints)(self.display, window, &mut hints);
             }
             if let (Some(parent), Some((kind, popup_menu))) = (parent, window_type) {
@@ -1093,6 +1098,15 @@ impl WindowImpl for X11Window {
             }
             None => (1, 1, conn.scale),
         }
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        let conn = self.conn.borrow();
+        let i = conn.win_index(self.id)?;
+        let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
+        // SAFETY: open display, live window, valid out pointers.
+        unsafe { (conn.x.XTranslateCoordinates)(conn.display, conn.windows[i].window, conn.root, 0, 0, &mut x, &mut y, &mut child) };
+        Some((x, y))
     }
 
     fn set_title(&mut self, title: &str) {

@@ -30,6 +30,8 @@ pub struct SwapchainTarget {
     /// Size of the buffers: the window size they were made for.
     width: u32,
     height: u32,
+    /// Wait for the display at present (sync interval 1). Off: interval 0.
+    vsync: bool,
 }
 
 // SAFETY: as for the renderer: COM objects and a window handle that is only
@@ -44,7 +46,7 @@ impl D3d12Renderer {
             return Err(Error::Unsupported("a null window handle".into()));
         }
         let views = self.gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, BUFFER_COUNT, false)?;
-        Ok(SwapchainTarget { gpu: self.gpu.clone(), window: hwnd, swapchain: None, buffers: Vec::new(), views, width: 0, height: 0 })
+        Ok(SwapchainTarget { gpu: self.gpu.clone(), window: hwnd, swapchain: None, buffers: Vec::new(), views, width: 0, height: 0, vsync: true })
     }
 
     /// Draw `list` into the window and show it. `width` and `height` are the
@@ -82,8 +84,9 @@ impl D3d12Renderer {
         self.record(slot, &attachment, list, fonts, scale, clear)?;
         self.submit(slot)?;
         rf_trace::zone!("d3d12.present");
-        // interval 1: show at the next refresh, and wait when frames queue up
-        let result = unsafe { swapchain.Present(1, 0) };
+        // interval 1: show at the next refresh, and wait when frames queue up;
+        // 0 (`set_vsync(false)`): the newest frame replaces a waiting one
+        let result = unsafe { swapchain.Present(target.vsync as u32, 0) };
         if result == DXGI_STATUS_OCCLUDED {
             return Ok(()); // the window is covered: the frame was not shown
         }
@@ -92,6 +95,13 @@ impl D3d12Renderer {
 }
 
 impl SwapchainTarget {
+    /// Show frames in step with the display (the default), or as soon as
+    /// they are drawn: then a present never waits for the display (a tool
+    /// window, the profiler's, uses it so that it cannot hold up the app).
+    pub fn set_vsync(&mut self, on: bool) {
+        self.vsync = on;
+    }
+
     /// The size of the swapchain buffers in device pixels (0 before the first frame).
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

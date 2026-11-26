@@ -10,6 +10,9 @@
 .pf-overlay.pf-modal { padding: 24; background-color: rgba(8, 10, 14, 0.55) }
 .pf-overlay.pf-modal > .pf-window { flex-grow: 1; height: auto; border-radius: 10; border-width: 1; box-shadow: 0 16 48 rgba(0, 0, 0, 0.55) }
 .pf-docked { flex-grow: 1; flex-direction: column; min-height: 0 }
+/* in its own window: the whole window, no frame */
+.pf-overlay.pf-own { justify-content: flex-start; padding: 0; background-color: rgba(0, 0, 0, 0) }
+.pf-overlay.pf-own > .pf-window { flex-grow: 1; height: auto; min-height: 0; border-width: 0; border-radius: 0; box-shadow: none }
 
 .pf-window { flex-grow: 1; min-height: 0; flex-direction: column; overflow: hidden; background-color: var(--panel, #26282d); color: var(--fg, #d8dbe0); font-size: 12 }
 

@@ -2,7 +2,9 @@
 //!
 //! The host gives raw window handles (Wayland, Xlib or Win32). The swapchain is made
 //! on the first `present` and made again when the size changes or the window
-//! system says it is out of date. Present mode is FIFO (vsync).
+//! system says it is out of date. Present mode is FIFO (vsync), or with
+//! `set_vsync(false)` a mode that never waits for the display (mailbox,
+//! else immediate).
 
 use crate::gpu::{Error, Gpu, check, enumerate};
 use crate::vk::*;
@@ -32,6 +34,8 @@ pub struct SwapchainTarget {
     drawn: Vec<VkSemaphore>,
     /// The swapchain no longer fits the window: make a new one next frame.
     stale: bool,
+    /// Wait for the display (FIFO). Off: a present never blocks.
+    vsync: bool,
 }
 
 // SAFETY: as for the renderer: plain handles, used through `&mut`.
@@ -93,6 +97,7 @@ impl VulkanRenderer {
             acquired: Vec::new(),
             drawn: Vec::new(),
             stale: true,
+            vsync: true,
         };
         let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
         gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
@@ -211,6 +216,30 @@ impl SwapchainTarget {
         (self.width, self.height)
     }
 
+    /// Show frames in step with the display (the default: FIFO), or as soon
+    /// as they are drawn (mailbox, else immediate, else FIFO when the window
+    /// system has nothing else). Off, a present never waits for the display:
+    /// a tool window (the profiler's) uses it, so that a hidden or covered
+    /// window cannot hold up the app's loop.
+    pub fn set_vsync(&mut self, on: bool) {
+        if self.vsync != on {
+            self.vsync = on;
+            self.stale = true;
+        }
+    }
+
+    /// The present mode for `vsync`, from the ones the surface has.
+    fn present_mode(&self) -> i32 {
+        if self.vsync {
+            return VK_PRESENT_MODE_FIFO_KHR;
+        }
+        let Some(fns) = self.gpu.surface_fns.as_ref() else { return VK_PRESENT_MODE_FIFO_KHR };
+        let modes: Vec<i32> =
+            enumerate("vkGetPhysicalDeviceSurfacePresentModesKHR", |n, p| unsafe { (fns.vkGetPhysicalDeviceSurfacePresentModesKHR)(self.gpu.physical_device, self.surface, n, p) })
+                .unwrap_or_default();
+        [VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR].into_iter().find(|m| modes.contains(m)).unwrap_or(VK_PRESENT_MODE_FIFO_KHR)
+    }
+
     fn semaphore(&self) -> Result<VkSemaphore, Error> {
         let mut semaphore = VK_NULL_HANDLE;
         let info = VkSemaphoreCreateInfo::default();
@@ -273,7 +302,7 @@ impl SwapchainTarget {
             imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
             preTransform: caps.currentTransform,
             compositeAlpha: alpha,
-            presentMode: VK_PRESENT_MODE_FIFO_KHR, // always supported
+            presentMode: self.present_mode(), // FIFO is always supported
             clipped: 1,
             oldSwapchain: old,
             ..Default::default()

@@ -584,6 +584,8 @@ pub struct GpuZones {
     frames: Vec<FrameZones>,
     /// Places frames that have no clock pair.
     submit_clock: SubmitClock,
+    /// All of this renderer's work is a tool's (see [`GpuZones::set_tool`]).
+    tool: bool,
 }
 
 impl GpuZones {
@@ -597,7 +599,15 @@ impl GpuZones {
             tool_lane: Lane::new("GPU tools", LaneKind::GpuTool),
             frames: (0..frames).map(|_| FrameZones::default()).collect(),
             submit_clock: SubmitClock::default(),
+            tool: false,
         }
+    }
+
+    /// Make all zones a tool's: the renderer draws a tool's own window
+    /// (the profiler's). They go to the lane "GPU tools" and are not tied
+    /// to the app's frames, so they never count as the app's GPU time.
+    pub fn set_tool(&mut self, on: bool) {
+        self.tool = on;
     }
 
     /// The bits of a timestamp that count.
@@ -640,6 +650,7 @@ impl GpuZones {
     }
 
     fn open(&mut self, slot: usize, site: &'static Site, tool: bool) -> Option<u32> {
+        let tool = tool || self.tool;
         let frame = &mut self.frames[slot];
         // room for this zone's two timestamps and the ends of the open ones
         if !frame.active || frame.used + 2 + frame.open.len() as u32 > GPU_QUERIES {
@@ -729,7 +740,8 @@ impl GpuZones {
             let Some(end) = zone.end else { continue };
             let (start, end) = (to_cpu(ticks(zone.begin)), to_cpu(ticks(end)));
             let lane = if zone.tool { &mut self.tool_lane } else { &mut self.lane };
-            if zone.depth == 0 {
+            // a tool window's frames are not the app's: not tied to a frame
+            if zone.depth == 0 && !self.tool {
                 lane.frame_zone(zone.site, start, end.max(start), frame.frame);
             } else {
                 lane.zone(zone.site, start, end.max(start), zone.depth);
@@ -950,6 +962,30 @@ mod tests {
         let (gpu, cpu) = clock.place(899, 1500, 1.0, mask);
         assert_eq!(gpu, 899);
         assert!((1999..=2000).contains(&cpu), "{cpu}");
+    }
+
+    #[test]
+    fn a_tool_renderers_gpu_time_is_on_the_tool_lane_and_tied_to_no_frame() {
+        // the only test here that turns tracing on
+        rf_trace::set_enabled(true);
+        let mut collector = rf_trace::Collector::new(10.0);
+        collector.collect();
+        let mut zones = GpuZones::new(2, 1.0, 64);
+        zones.set_tool(true);
+        assert!(zones.begin_frame(0));
+        zones.set_sync(0, Some((0, rf_trace::now_ns())));
+        assert_eq!(zones.begin(0, rf_trace::site!("gpu.frame")), Some(0));
+        assert_eq!(zones.begin(0, rf_trace::site!("gpu.ui_pass")), Some(1));
+        assert_eq!((zones.end(0), zones.end(0)), (Some(2), Some(3)));
+        zones.submitted(0);
+        zones.emit(0, &[0, 100, 200, 300]);
+        collector.collect();
+        rf_trace::set_enabled(false);
+        let c = collector.capture();
+        let lane = |kind| c.threads.iter().filter(move |t| t.kind == kind).flat_map(|t| t.rows.iter().flatten()).count();
+        assert_eq!(lane(rf_trace::LaneKind::GpuTool), 2, "both zones on \"GPU tools\"");
+        assert_eq!(lane(rf_trace::LaneKind::Gpu), 0, "none on the app's GPU lane");
+        assert!(c.work.is_empty(), "not tied to an app frame");
     }
 
     #[test]

@@ -224,6 +224,13 @@ impl D3d12Renderer {
         self.timing.calibrated()
     }
 
+    /// Make all GPU work of this renderer a tool's: it draws a tool's own
+    /// window (the profiler's). Its GPU time then goes to the lane "GPU
+    /// tools" and never counts as the app's.
+    pub fn set_tool_timing(&mut self, on: bool) {
+        self.timing.set_tool(on);
+    }
+
     /// Read the GPU timestamps of finished frames now (it never waits).
     /// Each new frame does this itself; call it when no frame follows.
     pub fn collect_gpu_timing(&mut self) {

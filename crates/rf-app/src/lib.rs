@@ -21,8 +21,10 @@
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
-//! - [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]:
-//!   the profiler (rf-profiler) over the app, with the desktop's file dialogs.
+//! - [`ProfilerHost`]: the profiler (rf-profiler) over the app, in a panel,
+//!   or in its own window, with a few lines in the app's loop.
+//!   [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]
+//!   are its parts (the viewer over the app, the desktop's file dialogs).
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -33,6 +35,9 @@ use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
+
+mod profiler;
+pub use profiler::ProfilerHost;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
 /// Windows, Vulkan elsewhere.
@@ -109,14 +114,7 @@ impl AppWindow {
             }
             pf::Event::Key { key, pressed, mods, .. } => {
                 // a lone modifier has no UI key: tell the UI anyway (drags read it)
-                let mut m = map_mods(*mods);
-                match key {
-                    pf::Key::Shift => m.shift = *pressed,
-                    pf::Key::Control => m.ctrl = *pressed,
-                    pf::Key::Alt => m.alt = *pressed,
-                    _ => {}
-                }
-                ui.set_modifiers(m);
+                ui.set_modifiers(key_mods(key, *pressed, *mods));
                 map_event(event).map(|i| ui.input(i)).unwrap_or_default()
             }
             // typed text only goes to a text field
@@ -148,18 +146,7 @@ impl AppWindow {
         if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
-        self.window.set_ime_allowed(self.ui.editing().is_some());
-        if let Some(r) = self.ui.ime_area() {
-            self.window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
-        }
-        let cursor = cursor_icon(&self.ui);
-        if cursor != self.last_cursor {
-            self.window.set_cursor(cursor);
-            self.last_cursor = cursor;
-        }
-        for w in self.ui.take_warnings() {
-            eprintln!("warning: {w}");
-        }
+        follow_ui(&mut self.ui, &mut self.window, &mut self.last_cursor);
         true
     }
 
@@ -171,6 +158,36 @@ impl AppWindow {
             return Some(std::time::Duration::from_millis(8));
         }
         self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
+    }
+}
+
+/// The modifiers held after a key event. A lone modifier has no UI key,
+/// so its own press or release counts too (drags and Ctrl+wheel read it).
+pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Modifiers {
+    let mut m = map_mods(mods);
+    match key {
+        pf::Key::Shift => m.shift = pressed,
+        pf::Key::Control => m.ctrl = pressed,
+        pf::Key::Alt => m.alt = pressed,
+        _ => {}
+    }
+    m
+}
+
+/// After a window was drawn: its input method, cursor and warnings follow
+/// the UI.
+pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
+    window.set_ime_allowed(ui.editing().is_some());
+    if let Some(r) = ui.ime_area() {
+        window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
+    }
+    let cursor = cursor_icon(ui);
+    if cursor != *last_cursor {
+        window.set_cursor(cursor);
+        *last_cursor = cursor;
+    }
+    for w in ui.take_warnings() {
+        eprintln!("warning: {w}");
     }
 }
 
@@ -289,6 +306,20 @@ impl Renderer {
         }
     }
 
+    /// A renderer for a tool's own window (the profiler's): on the same GPU
+    /// as this one ([`Renderer::for_window`]), its GPU time on the lane "GPU
+    /// tools" (never the app's), and a present that does not wait for the
+    /// display, so the tool's window cannot hold up the app's loop (a
+    /// hidden window on Wayland would otherwise block it).
+    pub fn for_tool_window(&self, window: &pf::Window) -> Renderer {
+        let mut r = self.for_window(window);
+        if let Renderer::Gpu { gpu, target } = &mut r {
+            gpu.set_tool_timing(true);
+            target.set_vsync(false);
+        }
+        r
+    }
+
     /// `gpu` drawing into `window`, or the CPU renderer when the window
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
@@ -335,7 +366,10 @@ impl Renderer {
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     /// For the profiler (rf-trace) this is the end of a frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, None, window, pw, ph, scale);
+        let drawn = {
+            rf_trace::zone!("app.draw");
+            self.draw_frame(ui, None, window, pw, ph, scale)
+        };
         rf_trace::frame_mark();
         drawn
     }
@@ -344,16 +378,20 @@ impl Renderer {
     /// open over the app. The viewer is a UI of its own: its layout and
     /// drawing are recorded as the profiler's work, not the app's.
     pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale);
+        let drawn = {
+            rf_trace::zone!("app.draw");
+            self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale)
+        };
         rf_trace::frame_mark();
         drawn
     }
 
-    fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// Render `ui` and show it, with `overlay` on top. No zone of its own
+    /// and no frame mark: the caller says whose work it is.
+    pub(crate) fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
-        rf_trace::zone!("app.draw");
         // the screen's color stripes, for LCD text (they can change with the screen)
         ui.set_subpixel_order(subpixel_order(window.subpixel()));
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);

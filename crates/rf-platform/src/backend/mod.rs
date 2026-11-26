@@ -127,6 +127,10 @@ pub trait WindowImpl {
     fn subpixel(&self) -> Subpixel {
         Subpixel::Unknown
     }
+    /// Where the window is on the screen (see `Window::position`).
+    fn position(&self) -> Option<(i32, i32)> {
+        None
+    }
     fn set_title(&mut self, title: &str);
     fn set_cursor(&mut self, cursor: CursorIcon);
     fn request_redraw(&mut self);
