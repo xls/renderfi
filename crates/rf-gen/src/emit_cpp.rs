@@ -17,6 +17,9 @@
 //!   name drops the prefix those functions share: `rfPaintRect` -> `rect`.
 //!   The class converts to its handle, and a function that returns such a
 //!   handle returns the class (`widget.layoutText(...)` is an `rf::TextLayout`).
+//! - Functions that take no handle and share a group name become free
+//!   functions in a namespace by the same rules: `rfTraceBegin(name)` ->
+//!   `rf::trace::begin(name)`. `rf::trace::Zone` times a C++ scope.
 //! - `rf::NativeWidget` is a base class with virtual methods for the
 //!   callbacks of `RfNativeWidgetInfo`; `rf::registerNativeWidget<T>` fills
 //!   the C callback table with functions that call them.
@@ -63,7 +66,7 @@ pub fn header(spec: &Spec) -> String {
     o.push_str("    ~Context() { if (ctx_) rfDestroyContext(ctx_); }\n    Context(const Context&) = delete;\n    Context& operator=(const Context&) = delete;\n    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)) {}\n    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); return *this; }\n    RfContext handle() const { return ctx_; }\n");
     o.push_str("    /// Intern a name (atoms identify types and properties).\n    RfAtom atom(std::string_view s) const { return rfIntern(ctx_, s.data(), s.size()); }\n\n");
 
-    methods(&mut o, spec, "RfContext", "ctx_", "ctx_", "rf");
+    methods(&mut o, spec, Some("RfContext"), "ctx_", "ctx_", "rf");
     o.push_str("\nprivate:\n    RfContext ctx_ = nullptr;\n};\n\n");
 
     // a class per other dispatchable handle
@@ -76,11 +79,20 @@ pub fn header(spec: &Spec) -> String {
         let prefix = common_prefix(spec, name);
         let _ = writeln!(o, "/// {}", doc.replace('\n', " "));
         let _ = writeln!(o, "class {class} {{\npublic:\n    explicit {class}({name} h) : h_(h) {{}}\n    {name} handle() const {{ return h_; }}\n    operator {name}() const {{ return h_; }}\n");
-        methods(&mut o, spec, name, "h_", "nullptr", &prefix);
+        methods(&mut o, spec, Some(name), "h_", "nullptr", &prefix);
         let _ = writeln!(o, "\nprivate:\n    {name} h_;\n}};\n");
     }
     if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
         o.push_str(NATIVE_WIDGET);
+    }
+    // free functions by group: rfTraceBegin -> rf::trace::begin
+    for group in free_groups(spec) {
+        let _ = writeln!(o, "namespace {} {{\n", group.to_ascii_lowercase());
+        methods(&mut o, spec, None, "", "nullptr", &format!("rf{group}"));
+        if group == "Trace" && spec.funcs().any(|f| f.name == "rfTraceBegin") {
+            o.push_str(TRACE_ZONE);
+        }
+        let _ = writeln!(o, "\n}} // namespace {}\n", group.to_ascii_lowercase());
     }
     o.push_str("} // namespace rf\n");
     o
@@ -184,16 +196,61 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
 
 "#;
 
+/// True when `f` takes a handle first (it is a method of that handle's class).
+fn takes_handle(spec: &Spec, f: &Func) -> bool {
+    f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle { name, .. } if *name == p.ty.base)))
+}
+
+/// The group of a free function: the word after "rf" (`rfTraceBegin` -> "Trace").
+fn group_of(name: &str) -> &str {
+    let rest = name.strip_prefix("rf").unwrap_or(name);
+    let end = rest.char_indices().skip(1).find(|(_, c)| c.is_ascii_uppercase()).map_or(rest.len(), |(i, _)| i);
+    &rest[..end]
+}
+
+/// Groups of two or more functions that take no handle (and are not the
+/// context's constructor), in the order of the spec.
+fn free_groups(spec: &Spec) -> Vec<String> {
+    let free: Vec<&str> = spec.funcs().filter(|f| !takes_handle(spec, f) && f.name != "rfCreateContext").map(|f| group_of(&f.name)).collect();
+    let mut groups: Vec<String> = Vec::new();
+    for g in &free {
+        if free.iter().filter(|x| x == &g).count() >= 2 && !groups.iter().any(|x| x == g) {
+            groups.push(g.to_string());
+        }
+    }
+    groups
+}
+
+/// Times a C++ scope as a profiler zone (`rfTraceBegin` / `rfTraceEnd`).
+const TRACE_ZONE: &str = r#"
+/// Times the rest of a C++ scope as a profiler zone:
+/// `static const uint32_t id = rf::trace::name("load"); rf::trace::Zone zone(id);`
+/// Costs next to nothing while tracing is off.
+class Zone {
+public:
+    explicit Zone(uint32_t name) { rfTraceBegin(name); }
+    ~Zone() { rfTraceEnd(); }
+    Zone(const Zone&) = delete;
+    Zone& operator=(const Zone&) = delete;
+};
+"#;
+
 /// The methods of the class around `handle`: every function that takes it
 /// first. `this` is the member holding the handle, `ctx` the context given
-/// to `check` for error messages, `prefix` what method names drop.
-fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, prefix: &str) {
+/// to `check` for error messages, `prefix` what method names drop. With no
+/// handle: the free functions whose names start with `prefix`, as inline
+/// functions.
+fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &str, prefix: &str) {
+    let lead = if handle.is_some() { "    " } else { "inline " };
     for f in spec.funcs() {
-        let Some(first) = f.params.first() else { continue };
-        if first.ty.base != handle || first.ty.ptr != 0 || f.name == "rfDestroyContext" || f.name == "rfIntern" {
+        let skip = match handle {
+            Some(handle) => f.params.first().is_none_or(|first| first.ty.base != handle || first.ty.ptr != 0) || f.name == "rfDestroyContext" || f.name == "rfIntern",
+            None => takes_handle(spec, f) || !f.name.starts_with(prefix) || group_of(&f.name) != &prefix[2..],
+        };
+        if skip {
             continue;
         }
-        let ps = &f.params[1..];
+        let ps = &f.params[handle.is_some() as usize..];
         let mut args: Vec<Arg> = Vec::new();
         let mut i = 0;
         while i < ps.len() {
@@ -233,10 +290,10 @@ fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, pre
         let decls: Vec<String> = args.iter().filter_map(|a| if let Arg::In { decl, .. } = a { Some(decl.clone()) } else { None }).collect();
         let doc = f.doc.replace('\n', " ");
         if !doc.is_empty() {
-            let _ = writeln!(o, "    /// {doc}");
+            let _ = writeln!(o, "{}/// {doc}", if handle.is_some() { "    " } else { "" });
         }
         let call_args = |args: &[Arg]| -> String {
-            let mut v = vec![this.to_string()];
+            let mut v = if handle.is_some() { vec![this.to_string()] } else { Vec::new() };
             for a in args {
                 v.push(match a {
                     Arg::In { pass, .. } | Arg::Out { pass, .. } | Arg::StrOut { pass } => pass.clone(),
@@ -248,10 +305,10 @@ fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, pre
         let name = method_name(f, prefix);
         match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
             None if returns_result => {
-                let _ = writeln!(o, "    RfResult {name}({}) {{ return check({ctx}, {}({}), \"{}\"); }}", decls.join(", "), f.name, call_args(&args), f.name);
+                let _ = writeln!(o, "{lead}RfResult {name}({}) {{ return check({ctx}, {}({}), \"{}\"); }}", decls.join(", "), f.name, call_args(&args), f.name);
             }
             None => {
-                let _ = writeln!(o, "    {} {name}({}) {{ return {}({}); }}", plain(&f.ret), decls.join(", "), f.name, call_args(&args));
+                let _ = writeln!(o, "{lead}{} {name}({}) {{ return {}({}); }}", plain(&f.ret), decls.join(", "), f.name, call_args(&args));
             }
             Some(Arg::Out { ty, pass }) => {
                 let var = pass.trim_start_matches('&');
@@ -266,7 +323,7 @@ fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, pre
                 };
                 let _ = writeln!(
                     o,
-                    "    {ret} {name}({}) {{ {ty} {var}{{}};{init} check({ctx}, {}({}), \"{}\"); return {value}; }}",
+                    "{lead}{ret} {name}({}) {{ {ty} {var}{{}};{init} check({ctx}, {}({}), \"{}\"); return {value}; }}",
                     decls.join(", "),
                     f.name,
                     call_args(&args),
@@ -277,7 +334,7 @@ fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, pre
                 let var = pass.split(',').next().unwrap().trim_start_matches('&').to_string();
                 let _ = writeln!(
                     o,
-                    "    std::string_view {name}({}) {{ const char* {var} = nullptr; size_t {var}Length = 0; check({ctx}, {}({}), \"{}\"); return std::string_view({var}, {var}Length); }}",
+                    "{lead}std::string_view {name}({}) {{ const char* {var} = nullptr; size_t {var}Length = 0; check({ctx}, {}({}), \"{}\"); return std::string_view({var}, {var}Length); }}",
                     decls.join(", "),
                     f.name,
                     call_args(&args),
@@ -288,7 +345,7 @@ fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, pre
                 let first_call = call_args(&args).replace("out.data()", "nullptr");
                 let _ = writeln!(
                     o,
-                    "    std::vector<{elem}> {name}({}) {{ uint32_t {count} = 0; check({ctx}, {}({}), \"{}\"); std::vector<{elem}> out({count}); check({ctx}, {}({}), \"{}\"); out.resize({count}); return out; }}",
+                    "{lead}std::vector<{elem}> {name}({}) {{ uint32_t {count} = 0; check({ctx}, {}({}), \"{}\"); std::vector<{elem}> out({count}); check({ctx}, {}({}), \"{}\"); out.resize({count}); return out; }}",
                     decls.join(", "),
                     f.name,
                     first_call,

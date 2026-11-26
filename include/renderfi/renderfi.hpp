@@ -361,4 +361,34 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
     return ctx.registerType(&ci);
 }
 
+namespace trace {
+
+/// Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.
+inline void setEnabled(uint32_t enabled) { return rfTraceSetEnabled(enabled); }
+/// The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments.
+inline uint32_t name(std::string_view name) { return rfTraceName(name.data(), name.size()); }
+/// Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest.
+inline void begin(uint32_t name) { return rfTraceBegin(name); }
+/// End the zone of the last rfTraceBegin on the calling thread.
+inline void end() { return rfTraceEnd(); }
+/// Record a number that changes over time (nodes, draw calls). It is shown as a graph.
+inline void counter(uint32_t name, double value) { return rfTraceCounter(name, value); }
+/// Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded.
+inline void frameMark() { return rfTraceFrameMark(); }
+/// Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.
+inline RfResult save(std::string_view path) { return check(nullptr, rfTraceSave(path.data(), path.size()), "rfTraceSave"); }
+
+/// Times the rest of a C++ scope as a profiler zone:
+/// `static const uint32_t id = rf::trace::name("load"); rf::trace::Zone zone(id);`
+/// Costs next to nothing while tracing is off.
+class Zone {
+public:
+    explicit Zone(uint32_t name) { rfTraceBegin(name); }
+    ~Zone() { rfTraceEnd(); }
+    Zone(const Zone&) = delete;
+    Zone& operator=(const Zone&) = delete;
+};
+
+} // namespace trace
+
 } // namespace rf

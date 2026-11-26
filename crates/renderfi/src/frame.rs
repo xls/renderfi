@@ -1832,6 +1832,8 @@ impl FrameState {
         rf_trace::zone!(_phase => "ui.text");
         let changed = std::mem::take(&mut self.local.get_mut().changed);
         self.last_changed = changed.len();
+        // incremental layout: how many boxes this update changed
+        rf_trace::counter!("new boxes", changed.len());
         // nodes to build again (the others only move)
         let mut rebuild: FastSet<NodeId> = relaid.iter().chain(&redo).copied().collect();
         rebuild.extend(changed.iter().filter(|c| c.1).map(|c| c.0));
