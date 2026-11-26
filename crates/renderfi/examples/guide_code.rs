@@ -7,11 +7,14 @@ mod common;
 
 use common::{Harness, base_ui};
 use renderfi::{Action, Input, Key, Modifiers, NodeId, Ui};
+use rf_lsp::{Config, Lsp, LspEvent};
+use std::path::Path;
 use rf_widgets::code::{self, CodeEvent, CompletionItem, CompletionKind, Completions, Diagnostic, FindOptions, Marker, MarkerKind, Pos, SemanticToken, Severity, SignatureHelp, TextEdit};
 
 pub fn main() {
     editor();
     grammar();
+    servers();
 }
 
 // region: code-markup
@@ -148,6 +151,56 @@ pub fn add_ini_grammar() {
 }
 // endregion
 
+// region: code-lsp
+/// Language servers for the editors of an app (rf-lsp). The config has
+/// the built-in servers (used when their program is on PATH), then the
+/// app's `lsp.toml`, then the folder's `.lsp.toml`.
+pub fn start_servers(folder: &Path, wake: impl Fn() + Send + Sync + 'static) -> Lsp {
+    let (config, problems) = Config::load("my-editor", Some(folder));
+    for p in problems {
+        eprintln!("{p}");
+    }
+    let mut lsp = Lsp::new(config);
+    lsp.add_folder(folder);
+    // a server answered on another thread: wake the event loop
+    // (rf_platform::Waker::wake), then call after_frame
+    lsp.set_wake_callback(wake);
+    lsp
+}
+
+/// A file is in the editor (from `ui.load_file`): its server gets it.
+/// False when no server takes its language.
+pub fn file_loaded(ui: &mut Ui, lsp: &mut Lsp, src: NodeId, file: &Path, text: &str) -> bool {
+    code::set_text(ui, src, text);
+    lsp.open(ui, src, file)
+}
+
+/// Every editor action: the events go to the server first. It sends the
+/// changes and takes the requests it can answer.
+pub fn on_editor_action(ui: &mut Ui, lsp: &mut Lsp, src: NodeId) {
+    for event in code::take_events(ui, src) {
+        if !lsp.handle(ui, src, &event) {
+            language_service(ui, src, &event);
+        }
+    }
+}
+
+/// After each frame (and when the wake callback ran): the answers go into
+/// the editors; the app does what only it can do.
+pub fn after_frame(ui: &mut Ui, lsp: &mut Lsp, status: &mut String) {
+    lsp.update(ui);
+    for event in lsp.take_events() {
+        match event {
+            // a definition in a file that is not open: open it in a tab,
+            // and when it is in, `lsp.reveal(ui, tab_editor, &place)`
+            LspEvent::Show(place) => *status = format!("open {}", place.path.display()),
+            LspEvent::Message { text, .. } => *status = text,
+            _ => {}
+        }
+    }
+}
+// endregion
+
 fn editor() {
     let mut h = Harness::new(base_ui(), EDITOR, (560.0, 260.0));
     let src = h.ui.find("src").unwrap();
@@ -193,6 +246,20 @@ fn editor() {
     let a = h.press(Key::Char(' '), ctrl);
     run(&mut h, a, &mut clipboard);
     h.png("code-editor");
+}
+
+/// The language server calls with a file no server takes (so nothing
+/// starts here): the editor keeps the app's own service.
+fn servers() {
+    let mut h = Harness::new(base_ui(), EDITOR, (560.0, 260.0));
+    let src = h.ui.find("src").unwrap();
+    let folder = std::env::temp_dir();
+    let mut lsp = start_servers(&folder, || {});
+    assert!(!file_loaded(&mut h.ui, &mut lsp, src, &folder.join("notes.unknown-language"), SOURCE));
+    on_editor_action(&mut h.ui, &mut lsp, src);
+    let mut status = String::new();
+    after_frame(&mut h.ui, &mut lsp, &mut status);
+    assert!(status.is_empty());
 }
 
 fn grammar() {

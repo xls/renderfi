@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 0
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 1
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -808,6 +808,7 @@ RF_CODE_EVENT_HOVER = 10
 RF_CODE_EVENT_SIGNATURE = 11
 RF_CODE_EVENT_DEFINITION = 12
 RF_CODE_EVENT_GUTTER_CLICK = 13
+RF_CODE_EVENT_COMPLETION_ACCEPTED = 14
 
 
 class RfCodePosition(ctypes.Structure):
@@ -894,6 +895,7 @@ class RfCodeEvent(ctypes.Structure):
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_CODE_EVENT
 
+RfWakeFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 
 _SIGNATURES = {
     "rfGetApiVersion": (ctypes.c_uint32, []),
@@ -1034,6 +1036,11 @@ _SIGNATURES = {
     "rfCodeEditorPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfCodeEditorApplyEdits": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeTextEdit), ctypes.c_uint32]),
     "rfCodeEditorNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeEvent)]),
+    "rfLanguageServerConfigure": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfLanguageServerSetWakeCallback": (RfResult, [RfContext, RfWakeFn, ctypes.c_void_p]),
+    "rfCodeEditorStartLanguageServer": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCodeEditorStopLanguageServer": (RfResult, [RfContext, RfNode]),
+    "rfCodeEditorGetLanguageServerStatus": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
 }
 
 def load(path):

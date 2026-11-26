@@ -11,6 +11,17 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.1
+
+Adds (callers of 0.2.0 keep working):
+
+- Language servers for code editors (`rf-lsp`): `rfLanguageServerConfigure`,
+  `rfLanguageServerSetWakeCallback` (`RfWakeFn`),
+  `rfCodeEditorStartLanguageServer`, `rfCodeEditorStopLanguageServer`,
+  `rfCodeEditorGetLanguageServerStatus`.
+- `RF_CODE_EVENT_COMPLETION_ACCEPTED` (14): an item of the completion list
+  went in.
+
 ## 0.2.0
 
 Breaks callers of 0.1:

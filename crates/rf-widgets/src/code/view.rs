@@ -491,13 +491,16 @@ impl CodeEditor {
     pub(crate) fn accept_completion(&mut self, cx: &mut WidgetCx) -> bool {
         let Some(c) = self.completion.take() else { return false };
         let Some(item) = c.current() else { return false };
+        let index = c.shown[c.selected];
         let s = self.doc.primary_sel();
-        let end = c.list.end.unwrap_or(s.head).max(s.head);
+        let line_end = self.doc.line_end(self.doc.pos(s.head).line);
+        let end = c.list.end.unwrap_or(s.head).max((s.head + item.replace_after).min(line_end));
         let text = item.insert.clone().unwrap_or_else(|| item.label.clone());
-        let start = c.list.start.min(s.head);
+        let start = item.replace_start.unwrap_or(c.list.start).min(s.head);
         self.doc.apply(vec![TextEdit::new(start, end, text.clone())], Some(vec![Sel::caret(start + text.len())]), EditKind::Other);
         self.reveal = true;
         self.flush(cx);
+        self.notify(cx, CodeEvent::CompletionAccepted { index });
         true
     }
 
@@ -986,6 +989,11 @@ impl CodeEditor {
             self.tooltip = Some((x, y, lines.join("\n")));
             cx.request_repaint();
         }
+    }
+
+    /// The text the app gave for the place under the pointer.
+    pub(crate) fn hover_text(&self) -> Option<&str> {
+        self.hover_text.as_ref().map(|h| h.2.as_str())
     }
 
     /// The app answered a hover request.

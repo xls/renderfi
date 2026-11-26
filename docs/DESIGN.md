@@ -1120,7 +1120,7 @@ paragraph. The editor uses the public API only. Guide:
   again. When lines come or go, the tiles after the edit are drawn again.
 - **Editor services.** The editor asks with events: completion, hover,
   signature help and definition. The app answers through the API. A
-  language server client needs no editor changes. Change events have byte
+  language server client (`rf-lsp`, section 2.11) needs no editor changes. Change events have byte
   offsets, line and byte column, and UTF-16 columns (for LSP).
 - **New engine hooks.** `Painter::draw_text_runs` and
   `Painter::draw_image` are new. When no field is edited, pasted text
@@ -1145,6 +1145,76 @@ the paint keeps the tokens of each line.
 
 Not done yet: wrapped lines, tab stops, drawing inlay hints, embedded
 languages and find across line breaks.
+
+### 2.11 Language servers (`rf-lsp`)
+
+`rf-lsp` is a client of the Language Server Protocol (LSP). It connects
+code editors to language servers such as rust-analyzer and clangd. It
+uses only the editor's public API (section 2.10). Guide: the "Language
+servers" section of `docs/guide/code-editor.md`.
+
+- **Transport.** Each server is a child process (`std::process`, the
+  same code on every OS). Messages are JSON-RPC 2.0 with a
+  `Content-Length` header (`rf_lsp::framing`). Three worker threads do
+  the slow work: one writes to stdin, one reads stdout and parses the
+  JSON, one reads stderr into a log. Parsed messages go to the UI thread
+  through a channel. A wake callback starts the event loop, as for asset
+  files. So the UI thread never waits on a pipe and never parses a big
+  answer.
+- **JSON.** `rf_util::Json` is the one JSON value of the workspace: a
+  parser and a writer with no dependencies. The inspector protocol and
+  the rf-trace tests use the same type.
+- **Documents.** The editor's change events become incremental
+  `didChange` ranges. All changes until the next update go out as one
+  message. Before a request, the client sends the changes it holds, so
+  the server always sees the editor's text. A server that wants whole
+  texts gets them.
+- **Positions.** The client offers UTF-8 and UTF-16 columns. UTF-8
+  columns are the editor's byte columns, so nothing is converted. For
+  UTF-16, the editor's helpers convert. Semantic tokens are decoded with
+  one walk per line, so a line with many tokens costs its length.
+- **Stale answers.** Each request keeps the editor document's version.
+  For hover, signature help, semantic tokens and formatting, an answer
+  for an older text is dropped. A newer request of the
+  same kind sends `$/cancelRequest` for the older one. An edit cancels
+  hover, signature help, token and code action requests of that file.
+- **Completion feels instant.** The editor filters the list while the
+  user types, so one request per word is enough. At the same word, the
+  last list shows at once. A new word that is not a member shows the
+  last list of names. The server's answer then replaces the list. Each item
+  keeps its own range: the editor's `CompletionItem` has `replace_start`
+  and `replace_after` (bytes after the caret), which stay right while
+  the user types. `CodeEvent::CompletionAccepted` lets the client add an
+  item's imports (`completionItem/resolve`).
+- **Edits.** Formatting, rename and code actions go in through
+  `code::apply_edits`: one undo step in each file. A rename changes every
+  open file it touches. The client reports the files that are not open.
+- **Crashes.** A server that ends without being asked starts again after
+  0.5 s, then 1, 2, 4 s and so on, up to 30 s. It gets its open files
+  again. After 6 crashes in a row it stays off.
+- **Configuration.** A small TOML-like file maps languages to servers.
+  The app's config folder has one, and the workspace can have one. If
+  the program of a built-in server is not on `PATH`, that server does
+  not run. The
+  workspace file cannot set a command: opening a folder must never run a
+  program that the folder names.
+- **Tests.** A fake server (`crates/rf-lsp/fake/server.rs`) answers from
+  a script and logs what it gets. The tests run it as a child process,
+  with real editors in a headless Ui. If rust-analyzer or clangd is
+  installed, an opt-in test runs it.
+
+Measured on a Ryzen in release mode: a typed character with its
+`didChange` costs 12 µs on the UI thread, in a file of 100,000 lines as
+in a small one. From Ctrl+Space to the list takes 2 ms with the fake
+server. clangd answers a hover in 2 ms.
+
+Not done yet:
+
+- drawing inlay hints;
+- snippets with placeholders (an item goes in as plain text);
+- file operations in a rename (create, rename, delete);
+- pull diagnostics (`textDocument/diagnostic`);
+- edits to files that are not open.
 
 ## 3. The C ABI and the spec
 

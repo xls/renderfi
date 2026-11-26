@@ -7,6 +7,7 @@ members = [
     "crates/rf-layout",
     "crates/rf-text",
     "crates/rf-syntax",
+    "crates/rf-lsp",
     "crates/rf-core",
     "crates/rf-render",
     "crates/fatmap-sys",
