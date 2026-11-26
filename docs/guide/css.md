@@ -71,7 +71,7 @@ checkbox:checked { color: #4a8cff }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :first-child, :last-child, :root; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
 3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped

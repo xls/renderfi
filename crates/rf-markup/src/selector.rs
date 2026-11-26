@@ -5,7 +5,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{AttrMatch, Combinator, Compound, Diagnostic, Element, Pos, PseudoClass, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :drop-target, :first-child, :last-child, :root";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
