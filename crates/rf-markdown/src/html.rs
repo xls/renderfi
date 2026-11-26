@@ -50,6 +50,11 @@ fn block(b: &Block, out: &mut String, tight: bool) {
             escape(text, out);
             out.push_str("</code></pre>\n");
         }
+        Block::Math(tex) => {
+            out.push_str("<p>");
+            inlines(&[Inline::Math { tex: tex.clone(), display: true }], out);
+            out.push_str("</p>\n");
+        }
         Block::Quote(inner) => {
             out.push_str("<blockquote>\n");
             for b in inner {
@@ -119,6 +124,13 @@ fn inlines(list: &[Inline], out: &mut String) {
     for i in list {
         match i {
             Inline::Text(t) => escape(t, out),
+            // as pandoc writes math for MathJax and KaTeX
+            Inline::Math { tex, display } => {
+                let (class, open, close) = if *display { ("display", "\\[", "\\]") } else { ("inline", "\\(", "\\)") };
+                out.push_str(&format!("<span class=\"math {class}\">{open}"));
+                escape(tex, out);
+                out.push_str(&format!("{close}</span>"));
+            }
             Inline::Code(t) => {
                 out.push_str("<code>");
                 escape(t, out);

@@ -2,6 +2,10 @@
 //! images, autolinks, hard breaks, backslash escapes and entities. The
 //! emphasis rules are CommonMark's (delimiter runs, left and right
 //! flanking, the rule of three).
+//!
+//! Math is not CommonMark: `$x^2$` is a formula in the line and
+//! `$$x^2$$` one in display style, with the rules of pandoc that keep
+//! prices like "$5 and $6" as text. Write `\$` for a dollar sign.
 
 /// A piece of inline content.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +17,8 @@ pub enum Inline {
     Strike(Vec<Inline>),
     Link { href: String, title: String, children: Vec<Inline> },
     Image { src: String, alt: String, title: String },
+    /// TeX math: `$...$`, or `$$...$$` (`display`).
+    Math { tex: String, display: bool },
     /// A hard line break (two spaces or `\` at the end of a line).
     Break,
     /// A line end inside a paragraph: shown as a space.
@@ -25,7 +31,7 @@ pub fn plain(inlines: &[Inline]) -> String {
     fn walk(list: &[Inline], out: &mut String) {
         for i in list {
             match i {
-                Inline::Text(t) | Inline::Code(t) => out.push_str(t),
+                Inline::Text(t) | Inline::Code(t) | Inline::Math { tex: t, .. } => out.push_str(t),
                 Inline::Emph(c) | Inline::Strong(c) | Inline::Strike(c) | Inline::Link { children: c, .. } => walk(c, out),
                 Inline::Image { alt, .. } => out.push_str(alt),
                 Inline::Break | Inline::SoftBreak => out.push(' '),
@@ -91,6 +97,20 @@ pub fn parse(text: &str) -> Vec<Inline> {
                     Some(end) => {
                         flush(&mut buf, &mut toks);
                         toks.push(Tok::Node(Inline::Code(code_text(&text[i + run..end]))));
+                        i = end + run;
+                    }
+                    None => {
+                        buf.push_str(&text[i..i + run]);
+                        i += run;
+                    }
+                }
+            }
+            b'$' => {
+                let run = if b.get(i + 1) == Some(&b'$') { 2 } else { 1 };
+                match find_math_end(b, i + run, run) {
+                    Some(end) => {
+                        flush(&mut buf, &mut toks);
+                        toks.push(Tok::Node(Inline::Math { tex: text[i + run..end].trim().to_string(), display: run == 2 }));
                         i = end + run;
                     }
                     None => {
@@ -194,6 +214,30 @@ fn find_code_end(b: &[u8], from: usize, run: usize) -> Option<usize> {
         } else {
             j += 1;
         }
+    }
+    None
+}
+
+/// The end of math opened by `run` dollar signs at `from - run`. One
+/// dollar: the formula starts and ends with a character that is not a
+/// space, and no digit follows it (so "$5 and $6" is text). A backslash
+/// keeps the next character (`\$` inside a formula).
+fn find_math_end(b: &[u8], from: usize, run: usize) -> Option<usize> {
+    if run == 1 && b.get(from).is_none_or(|c| c.is_ascii_whitespace()) {
+        return None;
+    }
+    let mut j = from;
+    while j < b.len() {
+        match b[j] {
+            b'\\' => j += 1,
+            b'$' if run == 2 && b.get(j + 1) == Some(&b'$') && j > from => return Some(j),
+            b'$' if run == 1 => {
+                let closes = !b[j - 1].is_ascii_whitespace() && !b.get(j + 1).is_some_and(u8::is_ascii_digit);
+                return closes.then_some(j);
+            }
+            _ => {}
+        }
+        j += 1;
     }
     None
 }

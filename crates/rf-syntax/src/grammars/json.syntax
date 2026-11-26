@@ -1,0 +1,27 @@
+name JSON
+aliases json jsonc json5 webmanifest
+comment // /* */
+brackets [] {}
+pairs [] {} ""
+indent { [
+fold brackets
+constant true false null
+
+state main
+  //.*                          comment
+  /\*                           comment push block
+  "(\\.|[^"\\])*"(?=\s*:)        property
+  "                             string push str
+  -?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?  number
+  [A-Za-z_]\w*                  word=invalid
+  [{}\[\]]                      punctuation
+  [,:]                          punctuation
+
+state block comment
+  \*/                           comment pop
+  [^*]+                         comment
+
+state str string line
+  \\(u[0-9a-fA-F]{4}|.)         escape
+  "                             string pop
+  [^"\\]+                       string

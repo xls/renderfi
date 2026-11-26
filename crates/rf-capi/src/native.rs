@@ -100,10 +100,10 @@ struct CWidget {
 unsafe impl Send for CWidget {}
 
 /// Marks "inside a callback" while it lives.
-struct Busy<'a>(&'a AtomicU32);
+pub(crate) struct Busy<'a>(&'a AtomicU32);
 
 impl<'a> Busy<'a> {
-    fn enter(counter: &'a AtomicU32) -> Busy<'a> {
+    pub(crate) fn enter(counter: &'a AtomicU32) -> Busy<'a> {
         counter.fetch_add(1, Ordering::Relaxed);
         Busy(counter)
     }
@@ -124,12 +124,17 @@ impl CWidget {
     }
 }
 
-fn text_style_from_c(s: &RfTextStyle, base: TextStyle) -> TextStyle {
-    TextStyle { color: s.color, font_size: if s.fontSize > 0.0 { s.fontSize } else { base.font_size }, bold: s.bold != 0, family: if s.monospace != 0 { FontFamily::MONO } else { FontFamily::SANS }, ..base }
+/// The style a C caller gave (NULL: `base`). Err: the result for a wrong sType.
+unsafe fn style_arg(p: *const RfTextStyle, base: TextStyle) -> Result<TextStyle, RfResult> {
+    let Some(s) = (unsafe { p.as_ref() }) else { return Ok(base) };
+    if s.sType != RF_STRUCTURE_TYPE_TEXT_STYLE {
+        return Err(fail(RF_ERROR_INVALID_ARGUMENT, "RfTextStyle.sType must be RF_STRUCTURE_TYPE_TEXT_STYLE"));
+    }
+    Ok(TextStyle { color: s.color, font_size: if s.fontSize > 0.0 { s.fontSize } else { base.font_size }, bold: s.bold != 0, family: if s.monospace != 0 { FontFamily::MONO } else { FontFamily::SANS }, ..base })
 }
 
 fn empty_event(ty: RfWidgetEventType) -> RfWidgetEvent {
-    RfWidgetEvent { r#type: ty, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, buttons: 0, key: RF_KEY_UNKNOWN, character: 0, modifiers: 0, text: std::ptr::null(), textLength: 0, time: 0.0, accessId: 0 }
+    RfWidgetEvent { sType: RF_STRUCTURE_TYPE_WIDGET_EVENT, pNext: std::ptr::null(), r#type: ty, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, buttons: 0, key: RF_KEY_UNKNOWN, character: 0, modifiers: 0, text: std::ptr::null(), textLength: 0, time: 0.0, accessId: 0 }
 }
 
 fn button_to_c(b: PointerButton) -> u32 {
@@ -311,6 +316,8 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
     let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
     let (size, text) = (cx.size(), cx.text_style());
     *out = RfWidgetState {
+        sType: RF_STRUCTURE_TYPE_WIDGET_STATE,
+        pNext: std::ptr::null(),
         context: h.context as RfContext,
         node: cx.node().0,
         width: size.width,
@@ -322,7 +329,6 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
         fontSize: text.font_size,
         bold: text.bold as RfBool32,
         monospace: (text.family == FontFamily::MONO) as RfBool32,
-        mode: cx.mode() as RfMode,
     };
     RF_SUCCESS
 }
@@ -376,12 +382,26 @@ pub unsafe extern "C" fn rfWidgetMeasureText(widget_: RfWidget, text: *const c_c
     if pWidth.is_null() || pHeight.is_null() {
         return RF_ERROR_INVALID_ARGUMENT;
     }
-    let style = unsafe { pStyle.as_ref() }.map_or(cx.text_style(), |s| text_style_from_c(s, cx.text_style()));
+    let style = match unsafe { style_arg(pStyle, cx.text_style()) } {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
     let t = cx.text_layout(text, &style, (maxWidth > 0.0).then_some(maxWidth));
     unsafe {
         *pWidth = t.width();
         *pHeight = t.height();
     }
+    RF_SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetGetMode(widget_: RfWidget, pMode: *mut RfMode) -> RfResult {
+    let (_, cx) = match unsafe { widget(widget_, false) } {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let Some(out) = (unsafe { pMode.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    *out = cx.mode() as RfMode;
     RF_SUCCESS
 }
 
@@ -444,12 +464,12 @@ fn rect_from_c(r: &RfRect) -> Rect {
     Rect::new(r.x, r.y, r.width, r.height)
 }
 
-fn rect_to_c(r: Rect) -> RfRect {
+pub(crate) fn rect_to_c(r: Rect) -> RfRect {
     RfRect { x: r.x, y: r.y, width: r.width, height: r.height }
 }
 
 /// The two-call idiom: write the count, or as many items as fit.
-unsafe fn write_array<T>(items: impl ExactSizeIterator<Item = T>, pCount: *mut u32, pItems: *mut T) -> RfResult {
+pub(crate) unsafe fn write_array<T>(items: impl ExactSizeIterator<Item = T>, pCount: *mut u32, pItems: *mut T) -> RfResult {
     let Some(count) = (unsafe { pCount.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
     let total = items.len() as u32;
     if pItems.is_null() {
@@ -557,7 +577,10 @@ pub unsafe extern "C" fn rfWidgetLayoutText(widget_: RfWidget, text: *const c_ch
         Err(r) => return r,
     };
     let (Some(text), Some(out)) = (unsafe { str_arg(text, textLength) }, unsafe { pLayout.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
-    let style = unsafe { pStyle.as_ref() }.map_or(cx.text_style(), |s| text_style_from_c(s, cx.text_style()));
+    let style = match unsafe { style_arg(pStyle, cx.text_style()) } {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
     let layout = cx.text_layout(text, &style, (maxWidth > 0.0).then_some(maxWidth));
     h.layouts.push(Box::new(TextHandle { magic: TEXT_MAGIC, layout }));
     *out = &mut **h.layouts.last_mut().unwrap() as *mut TextHandle as RfTextLayout;
@@ -587,12 +610,12 @@ unsafe fn text_query<T>(l: RfTextLayout, out: *mut T, f: impl FnOnce(&TextLayout
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTextLayoutGetMetrics(layout: RfTextLayout, pMetrics: *mut RfTextMetrics) -> RfResult {
-    unsafe { text_query(layout, pMetrics, |t| Some(RfTextMetrics { width: t.width(), height: t.height(), lineCount: t.line_count() as u32, textLength: t.text_len() })) }
+    unsafe { text_query(layout, pMetrics, |t| Some(RfTextMetrics { sType: RF_STRUCTURE_TYPE_TEXT_METRICS, pNext: std::ptr::null(), width: t.width(), height: t.height(), lineCount: t.line_count() as u32, textLength: t.text_len() })) }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTextLayoutGetLine(layout: RfTextLayout, index: u32, pLine: *mut RfTextLine) -> RfResult {
-    unsafe { text_query(layout, pLine, |t| t.line(index as usize).map(|l| RfTextLine { start: l.start, end: l.end, top: l.top, height: l.height, baseline: l.baseline, width: l.width })) }
+    unsafe { text_query(layout, pLine, |t| t.line(index as usize).map(|l| RfTextLine { sType: RF_STRUCTURE_TYPE_TEXT_LINE, pNext: std::ptr::null(), start: l.start, end: l.end, top: l.top, height: l.height, baseline: l.baseline, width: l.width })) }
 }
 
 #[unsafe(no_mangle)]
@@ -672,9 +695,13 @@ pub unsafe extern "C" fn rfPaintText(painter: RfPainter, text: *const c_char, te
     let Some(text) = (unsafe { str_arg(text, textLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
     unsafe {
         paint(painter, |p, base| {
-            let style = pStyle.as_ref().map_or(*base, |s| text_style_from_c(s, *base));
-            p.text(text, &style, x, y);
-            RF_SUCCESS
+            match style_arg(pStyle, *base) {
+                Ok(style) => {
+                    p.text(text, &style, x, y);
+                    RF_SUCCESS
+                }
+                Err(r) => r,
+            }
         })
     }
 }

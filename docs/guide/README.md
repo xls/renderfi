@@ -178,6 +178,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
+| [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
 | [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
@@ -185,6 +186,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
+| [code-editor.md](code-editor.md) | `code-editor`: a code editor with syntax colors, folding, many carets, find, a minimap and editor services for language servers |
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |

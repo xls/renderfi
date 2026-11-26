@@ -24,9 +24,12 @@
 #else
 cbuffer Push : register(b0) {
 #endif
-    float4x4 mvp; // model to clip space: y up, depth 0..1
-    float4 color; // straight alpha
-    float4 light; // xyz: light direction in model space; w: 1 = lit, 0 = unlit
+    float4x4 mvp;     // model to clip space: y up, depth 0..1
+    float4 color;     // straight alpha
+    // xyz: a row of the normal matrix (mesh normals to world space, so a
+    // model stretched along one axis is lit right). w: one part of the
+    // light's unit direction in world space; all three 0 = unlit.
+    float4 normal[3];
 };
 
 struct VsIn {
@@ -46,8 +49,11 @@ static const float AMBIENT = 0.25;
 VsOut main(VsIn input) {
     VsOut output;
     // the formula of rf_render::soft3d::brightness
-    float lit = AMBIENT + (1.0 - AMBIENT) * max(-dot(input.in_normal, light.xyz), 0.0);
-    float k = lerp(1.0, lit, light.w);
+    float3 world = float3(dot(normal[0].xyz, input.in_normal), dot(normal[1].xyz, input.in_normal), dot(normal[2].xyz, input.in_normal));
+    world /= max(length(world), 1e-12);
+    float3 light = float3(normal[0].w, normal[1].w, normal[2].w);
+    float lit = AMBIENT + (1.0 - AMBIENT) * max(-dot(world, light), 0.0);
+    float k = dot(light, light) > 0.0 ? lit : 1.0;
     output.v_color = float4(color.rgb * k * color.a, color.a);
     output.position = mul(mvp, float4(input.in_position, 1.0));
 #ifdef VULKAN_CHECK

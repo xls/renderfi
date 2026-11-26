@@ -188,6 +188,8 @@ pub(crate) struct FrameState {
     /// is svg). The Ui takes them after each update (assets/mod.rs).
     pub(crate) missing: Vec<(NodeId, String, bool)>,
     animator: Animator,
+    /// Transforms the app changes from code in frame after frame.
+    code_moves: crate::animate::CodeMoves,
     /// A transition is running: the next update must restyle.
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
@@ -353,6 +355,8 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
         && a.line_height == b.line_height
         && a.letter_spacing == b.letter_spacing
         && a.align == b.align
+        && a.rtl == b.rtl
+        && a.bidi == b.bidi
         && a.nowrap == b.nowrap
         && new.vertical_align == old.vertical_align
         && (!whole_text || a == b)
@@ -532,7 +536,8 @@ impl Widths {
 /// other text (textareas too) wraps to its box.
 fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Widths {
     if types.one_line(ctx, node) {
-        Widths::default()
+        // (right-to-left text starts at the right edge of the field)
+        Widths { wrap: None, align: needs_width(text).then_some(width) }
     } else if text.nowrap {
         Widths { wrap: None, align: Some(width) }
     } else {
@@ -559,8 +564,28 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         TextAlign::Start => rf_text::TextAlign::Start,
         TextAlign::Center => rf_text::TextAlign::Center,
         TextAlign::End => rf_text::TextAlign::End,
+        TextAlign::Left => rf_text::TextAlign::Left,
+        TextAlign::Right => rf_text::TextAlign::Right,
     };
-    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align })
+    let (direction, bidi_override) = text_direction(para);
+    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override })
+}
+
+/// Whether one-line text of this style depends on the width it is aligned
+/// in: not when it starts at the left.
+fn needs_width(para: &TextStyle) -> bool {
+    !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext
+}
+
+/// The paragraph direction of a text node and whether it overrides the
+/// direction of its characters (CSS `direction` and `unicode-bidi`).
+fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
+    use rf_core::style::UnicodeBidi;
+    match (para.bidi, para.rtl) {
+        (UnicodeBidi::Plaintext, _) => (rf_text::Direction::Auto, false),
+        (bidi, true) => (rf_text::Direction::Rtl, bidi == UnicodeBidi::Override),
+        (bidi, false) => (rf_text::Direction::Ltr, bidi == UnicodeBidi::Override),
+    }
 }
 
 /// Text layouts by content: the pieces' text and styles, the sizes of the
@@ -583,7 +608,7 @@ impl TextCache {
         use std::hash::Hasher as _;
         // Start-aligned text does not depend on the width it is aligned
         // in: measuring and the final layout of `nowrap` text share one entry.
-        let w = if matches!(para.align, TextAlign::Start) { Widths { align: None, ..w } } else { w };
+        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
         // The full key as bytes (numbers as raw bytes: no formatting, as
         // this runs for every text node in every layout); its hash finds
         // the bucket. Each piece has a fixed-size header with its length,
@@ -591,6 +616,7 @@ impl TextCache {
         let mut sig = std::mem::take(&mut self.key);
         sig.clear();
         sig.push(para.align as u8);
+        sig.push(para.rtl as u8 | (para.bidi as u8) << 1);
         sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
@@ -1029,9 +1055,16 @@ impl<'a> Adapter<'a> {
             let (top, text) = self.final_text(node)?;
             return Some(top + text.lines.first()?.baseline);
         }
-        // a widget that places its children does so later: no boxes to look at yet
-        if self.native.is_some_and(|n| n.places(node)) {
-            return None;
+        if let Some(native) = self.native {
+            // a native widget may name its baseline (a formula)
+            if let Some(b) = native.store.borrow().baseline(node) {
+                let r = self.rect(node)?;
+                return Some(content_box(Rect::new(r.x, r.y, r.width, r.height), s).y - r.y + b);
+            }
+            // a widget that places its children does so later: no boxes to look at yet
+            if native.places(node) {
+                return None;
+            }
         }
         self.ctx.node(node)?.children.iter().find_map(|&c| {
             let b = self.first_baseline(c)?;
@@ -1534,7 +1567,7 @@ impl FrameState {
         // set on the node, else CSS, else the node type's own default
         let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
         let now = pass.inputs.now;
-        let mut transform_animating = false;
+        let (mut transform_animating, mut origin_animated) = (false, false);
         let no_transform = cs.paint.transform.is_none();
         match explicit(atoms::TRANSITION) {
             Some(Value::String(t)) if !t.is_empty() => {
@@ -1551,12 +1584,22 @@ impl FrameState {
                 let r = self.animator.animate(id, &mut cs, &a, pass.inputs.keyframes, now, &mut pass.warnings);
                 pass.any_running |= r.any;
                 transform_animating |= r.transform;
+                origin_animated = r.origin;
             }
             _ => self.animator.stop_animations(id),
         }
-        if no_transform && let Some(t) = &mut cs.paint.transform {
+        if no_transform && !origin_animated && let Some(t) = &mut cs.paint.transform {
             // an animation brought a transform: now its origin matters
+            // (unless the keyframes set the origin too)
             t.origin = style::transform_origin(explicit(atoms::TRANSFORM_ORIGIN), &mut pass.warnings);
+        }
+        if !transform_animating {
+            // no CSS animation moves it: does the app, frame after frame?
+            let before = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| &l.style.paint.transform);
+            transform_animating = match before {
+                Some(before) if *before != cs.paint.transform => self.code_moves.changed(id, now),
+                _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
+            };
         }
         let cursor = match explicit(atoms::CURSOR) {
             Some(Value::Atom(c)) => c,
@@ -1682,6 +1725,15 @@ impl FrameState {
         };
         self.root = Some(root);
         self.epoch += 1;
+        // transforms the app moved from code and that rest now: sharp again
+        if !self.code_moves.is_empty() {
+            let layouts = &mut self.layouts;
+            self.code_moves.settle(inputs.now, |node| {
+                if let Some(l) = node.index().and_then(|i| layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) {
+                    l.transform_animating = false;
+                }
+            });
+        }
         let cap = ctx.tree().capacity();
         if self.layouts.len() < cap {
             self.layouts.resize_with(cap, || None);
@@ -1753,7 +1805,8 @@ impl FrameState {
         for w in warnings {
             self.warn(w);
         }
-        self.animating = any_running;
+        // (a transform moved from code needs one more frame once it rests)
+        self.animating = any_running || self.code_moves.any_moving();
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
             self.modals = tree_order(ctx, self.modal_set.iter().copied());
@@ -2149,8 +2202,19 @@ impl FrameState {
                 dl.rect(bm.content, 0.0, Fill::Solid(0xA86F_A8DC));
             }
             _ => {
-                dl.rect(r, 0.0, Fill::Solid(0x224A_8CFF));
-                dl.border(r, 0.0, 1.0, 0xFF4A_8CFF);
+                // The outline is the node's box as it is drawn: scrolled, and
+                // turned and scaled by the transforms at and above it.
+                let m = self.node_to_screen(ctx, scroll, node);
+                let shape = if rf_render::only_moves(&m) { rf_render::map_rect(&m, &l.rect) } else { l.rect };
+                let turned = !rf_render::only_moves(&m);
+                if turned {
+                    dl.push_transform(m, false);
+                }
+                dl.rect(shape, 0.0, Fill::Solid(0x224A_8CFF));
+                dl.border(shape, 0.0, 1.0, 0xFF4A_8CFF);
+                if turned {
+                    dl.pop_transform();
+                }
             }
         }
         if look.is_some_and(|h| h.layout) && matches!(l.style.layout.display, L::Display::Flex | L::Display::Grid) {
@@ -2351,7 +2415,8 @@ impl FrameState {
                             if cut {
                                 dl.push_clip(content, 0.0);
                             }
-                            dl.image(snapped(r), p.clone());
+                            // app pixels and render targets take the node's opacity too
+                            dl.image_with_opacity(snapped(r), p.clone(), op);
                             if cut {
                                 dl.pop_clip();
                             }
@@ -2402,7 +2467,8 @@ impl FrameState {
         let h = l.rect.height;
         let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
-        let x = l.rect.x - off.0 + l.rect.width - 8.0;
+        // at the end of the lines: the left edge in a right-to-left node
+        let x = l.rect.x - off.0 + if l.style.text.rtl { 3.0 } else { l.rect.width - 8.0 };
         dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
     }
 
@@ -2419,32 +2485,48 @@ impl FrameState {
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true)
     }
 
-    /// Hook for native widgets (native.rs): the window point (x, y) seen
-    /// from the content box of `node`, with the scrolling and the transforms
-    /// at and above the node undone (the way `hit` walks down).
-    pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+    /// Layout coordinates of `node` to the window (`Ui::node_to_screen`):
+    /// the scroll offsets and the transforms of the nodes above it, and its
+    /// own transform, the way `display_list` applies them.
+    pub(crate) fn node_to_screen(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> Transform {
         let mut chain = vec![node];
         while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
             chain.push(p);
         }
-        let (mut x, mut y, mut off) = (x, y, (0.0, 0.0));
+        // boxes are drawn at their layout place minus `off`, through `turns`
+        let (mut off, mut turns) = ((0.0, 0.0), rf_render::IDENTITY);
         for &id in chain.iter().rev() {
             let Some(l) = self.layout(id) else { continue };
             match l.placement(off) {
                 None => {}
                 Some(Placement::Offset(moved)) => off = moved,
-                Some(Placement::Matrix(m)) => (x, y) = rf_render::invert(&m).map_or((x, y), |inv| rf_render::map_point(&inv, x, y)),
+                // the innermost transform is applied first, as the picture is drawn
+                Some(Placement::Matrix(m)) => turns = rf_render::mul(&turns, &m),
             }
-            if id == node {
-                return (x - (l.content.x - off.0), y - (l.content.y - off.1));
-            }
-            if l.style.paint.clip
+            if id != node
+                && l.style.paint.clip
                 && let Some(s) = scroll.get(&id)
             {
                 off = (off.0 + s.0, off.1 + s.1);
             }
         }
-        (x, y)
+        rf_render::mul(&turns, &[1.0, 0.0, 0.0, 1.0, -off.0, -off.1])
+    }
+
+    /// The box in the window around `r`, a rectangle in the layout
+    /// coordinates of `node` (`Ui::screen_rect` for the node's own box).
+    pub(crate) fn rect_to_screen(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, r: Rect) -> Rect {
+        rf_render::map_rect(&self.node_to_screen(ctx, scroll, node), &r)
+    }
+
+    /// Hook for native widgets (native.rs): the window point (x, y) seen
+    /// from the content box of `node`, with the scrolling and the transforms
+    /// at and above the node undone (the way `hit` walks down).
+    pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        let Some(l) = self.layout(node) else { return (x, y) };
+        // (a node squashed to nothing cannot be hit: any answer will do)
+        let (x, y) = rf_render::invert(&self.node_to_screen(ctx, scroll, node)).map_or((x, y), |back| rf_render::map_point(&back, x, y));
+        (x - l.content.x, y - l.content.y)
     }
 
     /// The names of the images that `image` nodes show on screen (inside
@@ -2469,37 +2551,8 @@ impl FrameState {
     /// The box in the window around `r`, a rectangle in the content box of
     /// `node`, with the scrolling and the transforms at and above the node.
     pub(crate) fn rect_out(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, r: Rect) -> Rect {
-        let mut chain = vec![node];
-        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
-            chain.push(p);
-        }
-        let mut off = (0.0, 0.0);
-        let mut turns: Vec<Transform> = Vec::new();
-        let mut origin = (0.0, 0.0);
-        for &id in chain.iter().rev() {
-            let Some(l) = self.layout(id) else { continue };
-            match l.placement(off) {
-                None => {}
-                Some(Placement::Offset(moved)) => off = moved,
-                Some(Placement::Matrix(m)) => turns.push(m),
-            }
-            if id == node {
-                origin = (l.content.x - off.0, l.content.y - off.1);
-            } else if l.style.paint.clip
-                && let Some(s) = scroll.get(&id)
-            {
-                off = (off.0 + s.0, off.1 + s.1);
-            }
-        }
-        let (x0, y0, x1, y1) = (origin.0 + r.x, origin.1 + r.y, origin.0 + r.x + r.width, origin.1 + r.y + r.height);
-        if turns.is_empty() {
-            return Rect::new(x0, y0, r.width, r.height);
-        }
-        // the innermost transform first, as the picture is drawn
-        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| turns.iter().rev().fold((x, y), |(x, y), m| rf_render::map_point(m, x, y)));
-        let min = corners.iter().fold((f32::MAX, f32::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
-        let max = corners.iter().fold((f32::MIN, f32::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
-        Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
+        let origin = self.layout(node).map_or((0.0, 0.0), |l| (l.content.x, l.content.y));
+        self.rect_to_screen(ctx, scroll, node, Rect::new(origin.0 + r.x, origin.1 + r.y, r.width, r.height))
     }
 
     /// `all`: nodes that ignore the pointer count too.

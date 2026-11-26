@@ -8,7 +8,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | source | how | strength |
 |---|---|---|
 | a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
-| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `text-rendering`, `cursor` come from the parent | |
+| inherited value | `color`, `font-*`, `line-height`, `text-align`, `direction`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
 | `<link rel="stylesheet" href="app.css"/>` in markup | a file from the [assets](assets.md), in order with the `<style>` blocks | |
 | `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
@@ -99,6 +99,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `left`, `top`, `right`, `bottom` | length | `auto` |
 | `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length | `auto` |
 | `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
+| `margin-inline-start`, `margin-inline-end`, `padding-inline-start`, `padding-inline-end` | length. One side of `margin` or `padding`: the side where text starts (left, or right with `direction: rtl`) or ends. `auto` means not set. See [Right to left](#right-to-left) | `auto` |
 | `flex-direction` | `row`, `column`, `row-reverse`, `column-reverse` | `row` |
 | `flex-wrap` | `nowrap`, `wrap` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
@@ -141,7 +142,9 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
 | `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
-| `text-align` | `start`, `center`, `end` | `start` | yes |
+| `text-align` | `start`, `center`, `end`, `left`, `right`. `start` is left, or right for right-to-left text | `start` | yes |
+| `direction` | `ltr`, `rtl` (see [Right to left](#right-to-left)) | `ltr` | yes |
+| `unicode-bidi` | `normal`, `embed`, `isolate`, `bidi-override`, `plaintext` (for the text of a text node) | `normal` | no |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
 | `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
 | `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
@@ -151,6 +154,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | property | values | default |
 |---|---|---|
 | `id`, `class` | text | empty |
+| `dir` | `auto` (no effect), `ltr`, `rtl`: sets `direction` for the node and all below it, like the HTML attribute | `auto` |
 | `cursor` | `default`, `pointer`, `text`, `move`, `ew-resize`, `ns-resize`, `grab`, `grabbing`, `not-allowed`, `crosshair` (inherited) | `default` |
 | `pointer-events` | `auto`, `none` (the node and its children ignore the pointer) | `auto` |
 | `disabled`, `checked` | true or false | false |
@@ -317,7 +321,7 @@ Text is fitted to the pixel rows (light hinting): the baseline, the height of sm
 | `geometricPrecision` | the exact outlines, no hinting. For text that is animated or zoomed, so it does not jump from row to row |
 | `optimizeSpeed` | hinted, and never LCD smoothing |
 
-LCD smoothing uses the red, green and blue stripes of the screen's pixels as extra resolution. It needs to know their order: the window layer reports it and the app passes it on with `ui.set_subpixel_order` (C: `rfSetSubpixelOrder`; apps that draw with `rf_app::Renderer` get this for free; `RF_SUBPIXEL=rgb` forces an order). Without an order all text is gray. `auto` uses LCD smoothing at a scale below 2. LCD text always falls back to gray where it would be wrong: text that is not opaque (an `opacity` or a color with alpha), a window that is not opaque, text inside a `transform` that turns or scales, and GPUs without dual-source blending. Text inside such a transform is also drawn without hinting.
+LCD smoothing uses the red, green and blue stripes of the screen's pixels as extra resolution. It needs to know their order: the window layer reports it and the app passes it on with `ui.set_subpixel_order` (C: `rfSetSubpixelOrder`; apps that draw with `rf_app::Renderer` get this for free; `RF_SUBPIXEL=rgb` forces an order). Without an order all text is gray. `auto` uses LCD smoothing at a scale below 2. LCD text always falls back to gray where it would be wrong: text that is not opaque (an `opacity` or a color with alpha), a window that is not opaque, text inside a `transform` that turns, scales or animates, and GPUs without dual-source blending. Text inside such a transform is also drawn without hinting. A transform that only moves keeps LCD text. Each window has its own order: it can be on another screen.
 
 `ui.set_text_contrast(0.0..=1.0)` (C: `rfSetTextContrast`) sets how much light text is strengthened and small strokes are widened. The default is `0.5`; `0` draws the plain outlines.
 
@@ -400,6 +404,43 @@ pub fn fonts_and_emoji() {
 
 Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), font weights other than normal and bold, `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
 
+### Right to left
+
+Arabic and Hebrew are written from right to left. Text with such letters is put in the right order by itself (the Unicode bidirectional algorithm, UAX #9): an Arabic word inside an English sentence, or a number inside Hebrew, needs no CSS. Arabic letters join, and marks sit on their letters. Text without such letters is not touched and costs nothing.
+
+`direction: rtl` (inherited) makes a node right to left. Use it for a UI in a right-to-left language, most simply as `dir="rtl"` on the root:
+
+- **Text**: a paragraph starts at the right. `text-align: start` is the right side and `end` the left; `left` and `right` are always those sides. A bracket shows its mirror image, so `(` still opens.
+- **Layout**: a flex `row` runs from right to left (`row-reverse` from left to right), and so do grid columns. In a `column`, `align-items: flex-start` is the right edge. A `block` child that is narrower than its parent sits at the right. An `absolute` box without `left` and `right` starts at the right edge.
+- **Not mirrored**: `left` and `right`, the four numbers of `margin` and `padding`, and `transform`. Use `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and `padding-inline-end` for a side that should follow the direction.
+
+```css
+.row { flex-direction: row; gap: 8 }                  /* right to left under direction: rtl */
+.icon { margin-inline-end: 6 }                        /* the gap is on the side of the text */
+.item { padding: 4 0; padding-inline-start: 12 }      /* indent at the start side */
+.price { direction: ltr; text-align: end }            /* a part that stays left to right */
+.arabic { direction: rtl }
+```
+
+`unicode-bidi` is for the text of one text node:
+
+| value | meaning |
+|---|---|
+| `normal`, `embed`, `isolate` | the node's `direction` is the direction of its paragraphs |
+| `plaintext` | every paragraph takes its direction from its first letter (a chat message, a file name, a text field for any language) |
+| `bidi-override` | every character runs in the node's `direction`, also Latin letters in `rtl` |
+
+```html
+<box style="flex-direction: column; gap: 4; padding: 8">
+  <text>English with עברית inside.</text>
+  <text style="direction: rtl">טקסט בעברית עם English בפנים.</text>
+  <text style="unicode-bidi: plaintext">שלום: the first letter decides.</text>
+  <text style="direction: rtl; text-align: left">ימין לשמאל, מיושר לשמאל</text>
+</box>
+```
+
+The built-in fonts have no Arabic or Hebrew letters: add a font or turn on system fonts ([Themes and languages](themes-and-languages.md#right-to-left-languages) shows how, with a whole mirrored form).
+
 ### Transform
 
 `transform` moves, turns and scales a node and everything in it. It changes what is painted and where the pointer hits. It never changes the layout: the neighbors stay where they are.
@@ -410,7 +451,13 @@ Not supported yet: right-to-left layout and Arabic joining (the letters show, un
 - A list has up to four functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
 - `transform-origin` is the point the node turns and scales around. Default: its center.
 
-Not supported: `matrix`, `skew` and all 3D functions (a warning, and no transform). `transform-origin` does not animate.
+Not supported: `matrix`, `skew` and all 3D functions (a warning, and no transform).
+
+`transform-origin` animates like `transform` (in `transition` and in `@keyframes`).
+
+Code that must know where a transformed node is on screen asks the UI: `ui.screen_rect(node)` is its box in the window, `ui.node_to_screen(node)` the transform from layout coordinates to the window, `ui.screen_to_node(node)` the way back for a pointer position. `ui.layout(node).rect` stays the layout box (not scrolled, not transformed).
+
+A transform your code changes in every frame (a node that follows the pointer) is seen as animating from the second change on: its text is drawn from the same sprites until it rests, then sharp again.
 
 ```css
 .arrow { transition: transform 200ms ease-in-out }
@@ -432,7 +479,7 @@ Transforms animate with `transition` and `@keyframes`. Two lists with the same f
 
 `transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`, `transform-origin`.
 `px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`.
 
 ```css
@@ -469,7 +516,7 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `flex: 1` | **silently ignored** | `flex-grow: 1` (and `flex-basis: 0` if needed) |
 | `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
 | `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
-| `padding-left` and other per-side forms | unknown property | `padding: t r b l` |
+| `padding-left` and other per-side forms | unknown property | `padding: t r b l`, or `padding-inline-start` and `padding-inline-end` |
 | `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
 | `font-weight: 600` | error | `normal` or `bold` |
 | `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |

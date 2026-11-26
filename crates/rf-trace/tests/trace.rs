@@ -365,146 +365,33 @@ fn a_capture_survives_the_binary_file() {
     }
 }
 
-// ---- a small JSON reader, to check the export ---------------------------------
+// ---- reading the export with rf-util's JSON parser -----------------------------
 
-#[derive(Debug, PartialEq)]
-enum Json {
-    Null,
-    Bool(bool),
-    Number(f64),
-    String(String),
-    Array(Vec<Json>),
-    Object(Vec<(String, Json)>),
+use rf_util::Json;
+
+trait Field {
+    fn str(&self) -> &str;
+    fn num(&self) -> f64;
 }
 
-impl Json {
-    fn get(&self, key: &str) -> &Json {
-        match self {
-            Json::Object(fields) => fields.iter().find(|(k, _)| k == key).map_or(&Json::Null, |(_, v)| v),
-            _ => &Json::Null,
-        }
-    }
+impl Field for Json {
     fn str(&self) -> &str {
-        if let Json::String(s) = self { s } else { panic!("not a string: {self:?}") }
+        self.as_str().unwrap_or_else(|| panic!("not a string: {self:?}"))
     }
     fn num(&self) -> f64 {
-        if let Json::Number(n) = self { *n } else { panic!("not a number: {self:?}") }
-    }
-}
-
-struct Parser<'a> {
-    s: &'a [u8],
-    at: usize,
-}
-
-impl Parser<'_> {
-    fn space(&mut self) {
-        while self.at < self.s.len() && self.s[self.at].is_ascii_whitespace() {
-            self.at += 1;
-        }
-    }
-    fn eat(&mut self, c: u8) {
-        self.space();
-        assert_eq!(self.s[self.at] as char, c as char, "at byte {}", self.at);
-        self.at += 1;
-    }
-    fn peek(&mut self) -> u8 {
-        self.space();
-        self.s[self.at]
-    }
-    fn string(&mut self) -> String {
-        self.eat(b'"');
-        let mut out = Vec::new();
-        loop {
-            let c = self.s[self.at];
-            self.at += 1;
-            match c {
-                b'"' => return String::from_utf8(out).unwrap(),
-                b'\\' => {
-                    let e = self.s[self.at];
-                    self.at += 1;
-                    match e {
-                        b'n' => out.push(b'\n'),
-                        b'u' => {
-                            let hex = std::str::from_utf8(&self.s[self.at..self.at + 4]).unwrap();
-                            out.push(u8::from_str_radix(hex, 16).unwrap());
-                            self.at += 4;
-                        }
-                        other => out.push(other),
-                    }
-                }
-                c => {
-                    assert!(c >= 0x20, "a raw control character in a string");
-                    out.push(c);
-                }
-            }
-        }
-    }
-    fn value(&mut self) -> Json {
-        match self.peek() {
-            b'{' => {
-                self.eat(b'{');
-                let mut fields = Vec::new();
-                while self.peek() != b'}' {
-                    if !fields.is_empty() {
-                        self.eat(b',');
-                    }
-                    let key = self.string();
-                    self.eat(b':');
-                    fields.push((key, self.value()));
-                }
-                self.eat(b'}');
-                Json::Object(fields)
-            }
-            b'[' => {
-                self.eat(b'[');
-                let mut items = Vec::new();
-                while self.peek() != b']' {
-                    if !items.is_empty() {
-                        self.eat(b',');
-                    }
-                    items.push(self.value());
-                }
-                self.eat(b']');
-                Json::Array(items)
-            }
-            b'"' => Json::String(self.string()),
-            b't' => {
-                self.at += 4;
-                Json::Bool(true)
-            }
-            b'f' => {
-                self.at += 5;
-                Json::Bool(false)
-            }
-            b'n' => {
-                self.at += 4;
-                Json::Null
-            }
-            _ => {
-                let start = self.at;
-                while self.at < self.s.len() && matches!(self.s[self.at], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E') {
-                    self.at += 1;
-                }
-                Json::Number(std::str::from_utf8(&self.s[start..self.at]).unwrap().parse().unwrap())
-            }
-        }
+        self.as_f64().unwrap_or_else(|| panic!("not a number: {self:?}"))
     }
 }
 
 fn parse(text: &str) -> Json {
-    let mut p = Parser { s: text.as_bytes(), at: 0 };
-    let v = p.value();
-    p.space();
-    assert_eq!(p.at, text.len(), "text after the JSON value");
-    v
+    Json::parse(text).expect("valid JSON")
 }
 
 #[test]
 fn the_chrome_export_is_valid_trace_event_json() {
     let c = sample();
     let root = parse(&c.to_chrome_json());
-    let Json::Array(events) = root.get("traceEvents") else { panic!("no traceEvents array") };
+    let Json::Arr(events) = root.get("traceEvents") else { panic!("no traceEvents array") };
     let of = |ph: &str| events.iter().filter(|e| e.get("ph").str() == ph).collect::<Vec<_>>();
 
     // every event has a phase, a process and a name; timed ones a time

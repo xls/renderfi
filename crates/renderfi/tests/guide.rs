@@ -43,6 +43,9 @@ mod guide_composite;
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_code.rs"]
+mod guide_code;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_datagrid.rs"]
 mod guide_datagrid;
 #[allow(dead_code, unused)]
@@ -65,6 +68,9 @@ mod guide_native;
 mod guide_overlays;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_rtl.rs"]
+mod guide_rtl;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
@@ -101,8 +107,16 @@ fn example_forms() {
     guide_forms::main();
 }
 #[test]
+fn example_rtl() {
+    guide_rtl::main();
+}
+#[test]
 fn example_datagrid() {
     guide_datagrid::main();
+}
+#[test]
+fn example_code() {
+    guide_code::main();
 }
 #[test]
 fn example_dialogs() {
@@ -224,6 +238,7 @@ fn app_ui() -> Ui {
     rf_widgets::nodegraph::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
+    rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();

@@ -384,6 +384,8 @@ pub enum AssetEvent {
     /// place. Node ids the app keeps from the old tree are stale; find them
     /// again by id. State kept in nodes (scroll, text being typed) is lost.
     MarkupReplaced { path: String, old: NodeId, new: NodeId },
+    /// A file the app asked for with `Ui::load_file` arrived, or why not.
+    File { path: String, data: Result<Arc<[u8]>, String> },
 }
 
 // ---- the Ui's asset state ----------------------------------------------------------
@@ -397,6 +399,8 @@ pub(crate) enum Waiter {
     Include { node: NodeId, chain: Vec<String> },
     Sheet(String),
     Language(String),
+    /// The app (`Ui::load_file`).
+    App,
 }
 
 struct Pending {
@@ -540,6 +544,36 @@ impl Assets {
         Got::Later
     }
 
+    /// Like `fetch`, but a local file is read on a thread too, so nothing
+    /// blocks: the file always arrives at a later update.
+    pub(crate) fn fetch_in_background(&mut self, path: &str, waiter: Waiter) -> Result<(), String> {
+        let (src, remote) = self.route(path)?;
+        if let Some(p) = self.pending.get_mut(path) {
+            if !p.waiters.contains(&waiter) {
+                p.waiters.push(waiter);
+            }
+            return Ok(());
+        }
+        self.next_ticket += 1;
+        let ticket = self.next_ticket;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pending.insert(path.to_string(), Pending { ticket, cancel: cancel.clone(), waiters: vec![waiter] });
+        self.tickets.insert(ticket, path.to_string());
+        let sink = AssetSink { ticket, inbox: self.inbox.clone(), cancel, done: false };
+        match self.cache.get(path) {
+            Some(b) => sink.finish(Ok(b.to_vec())),
+            None if remote => src.request(path, sink),
+            None => {
+                let path = path.to_string();
+                std::thread::spawn(move || {
+                    let r = src.read(&path).map(Cow::into_owned).ok_or_else(|| "not found".to_string());
+                    sink.finish(r);
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Stop waiting for `path` on behalf of `waiter`; the request is
     /// cancelled when nobody else waits.
     pub(crate) fn unwait(&mut self, path: &str, waiter: &Waiter) {
@@ -645,8 +679,18 @@ impl Ui {
         }
     }
 
+    /// Load a file from the asset source (a path, or a URL with a URL
+    /// source) without blocking: it is read on a thread (or by the async
+    /// source) and arrives as `AssetEvent::File` from `asset_events` at a
+    /// later update. The wake callback runs when it is there. Err: no
+    /// source can have it (the path is bad or there is no source).
+    pub fn load_file(&mut self, path: &str) -> Result<(), String> {
+        let p = if is_url(path) { path.to_string() } else { normalize_path(path).ok_or_else(|| format!("{path}: not a valid asset path"))? };
+        self.assets.fetch_in_background(&p, Waiter::App)
+    }
+
     /// What happened to asset files since the last call: loaded, failed,
-    /// changed on disk, markup rebuilt.
+    /// changed on disk, markup rebuilt, files for `load_file`.
     pub fn asset_events(&mut self) -> Vec<AssetEvent> {
         std::mem::take(&mut self.assets.events)
     }
@@ -735,7 +779,10 @@ impl Ui {
         for (ticket, result) in done {
             let Some(path) = self.assets.tickets.remove(&ticket) else { continue }; // cancelled
             let Some(p) = self.assets.pending.remove(&path) else { continue };
-            if let Ok(b) = &result {
+            // (files only the app asked for are the app's to keep)
+            if let Ok(b) = &result
+                && p.waiters.iter().any(|w| *w != Waiter::App)
+            {
                 self.assets.cache.put(&path, Arc::from(b.as_slice()));
             }
             // each waiter reports its own event (an image is loaded once decoded)
@@ -760,6 +807,7 @@ impl Ui {
                 self.image_load_done(&src, r, true);
             }
             Waiter::Include { node, chain } => self.include_arrived(node, path, chain, result),
+            Waiter::App => self.assets.event(AssetEvent::File { path: path.to_string(), data: result.map(Arc::from).map_err(str::to_string) }),
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
             Waiter::Language(code) => {
                 if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path) {

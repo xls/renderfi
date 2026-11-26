@@ -401,8 +401,16 @@ every Objective-C program calls methods.
   `MTLCounterSampleBuffer`, also public API).
 - **What the crate holds:** only the Metal calls. Batching, the atlas, clips, the
   rules of render targets, the mesh cache and the frame numbers are in
-  `rf-render::gpu`, used by rf-vulkan too. The tests are shared as well:
-  `crates/rf-render/tests/gpu/`.
+  `rf-render::gpu`, used by rf-vulkan and rf-d3d12 too. So are the steps of
+  a frame: which slot it takes (`FrameRing`), its draw calls (`draws`),
+  which atlas regions changed (`plan_uploads`; Metal copies them straight
+  from the CPU page, with no staging buffer), and which render targets it
+  fills and which need mipmaps (`TargetTable::fill_shown`). The tests are
+  shared as well: `crates/rf-render/tests/gpu/`.
+- **Mipmaps of render targets:** a target's texture has all mip levels. A
+  frame that shows it smaller than it is asks Metal to make them
+  (`generateMipmapsForTexture:` on a blit encoder) and reads it with a
+  trilinear sampler.
 
 ### iOS
 
@@ -477,6 +485,25 @@ Needs: Rust, Xcode's command line tools (the C compiler for fatmap), and
 
 9. **An Intel Mac, if there is one.** The offscreen texture is "managed"
    there and is synchronized before it is read; the tests cover that path.
+
+10. **What changed last and never ran on Metal.** In step 2 look at:
+    - `a_target_shown_smaller_is_read_from_its_mipmaps` (`targets`):
+      `out/gpu/target-mipmaps-metal.png` shows three even gray squares, no
+      stripes. If the MSL does not compile here, suspect `gradient2d` and
+      `mip_filter::linear` in `target_color` / `target_sampler`.
+    - `mesh3d_matches_soft3d`: the orange slab (lighting with the normal
+      matrix; `Push` is 128 bytes with `float4 normal[3]`).
+    - `rounded_clips_keep_their_corners_through_rotation`,
+      `a_large_image_shows_no_seam_inside_a_rotation`,
+      `image_opacity_matches`,
+      `images_shown_smaller_are_read_from_smaller_copies` and
+      `lcd_text_stays_lcd_inside_a_move` (`compare`). The clip entry is 112
+      bytes now (seven `float4`).
+    - The frame loop itself moved onto the shared helpers (slots, draw
+      calls, atlas uploads, target fills). Every test uses it, so a mistake
+      shows at once: a wrong picture, or a validation message in step 3
+      about a buffer that is still in use (the slot order) or about
+      `generateMipmapsForTexture:` (the texture must have mip levels).
 
 What is most likely to need a fix after the first run, most likely first:
 the MSL (never compiled), then the picture's y direction in the UI or the

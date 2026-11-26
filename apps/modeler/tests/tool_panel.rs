@@ -4,6 +4,7 @@
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
+#[allow(dead_code)]
 #[path = "../src/tool_panel.rs"]
 mod tool_panel;
 

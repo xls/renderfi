@@ -89,6 +89,8 @@ A line breaks next to it only where the text can break. `vertical-align` (`basel
 <text>Press <box style="padding: 0 5; border-radius: 3; background-color: #383b42; vertical-align: middle">Ctrl+S</box> to save.</text>
 ```
 
+A formula is such a child too: `<text>The area is <math tex="A = \pi r^2"/>.</text>` (the `math` type of `rf-math`, see [math.md](math.md)). It sits on the baseline of the text.
+
 Not supported: boxes inside an `input`, and a caret or selection around a box.
 
 Translated text uses `text-key`. See [themes and languages](themes-and-languages.md).
@@ -224,6 +226,7 @@ Every CSS property is also an attribute, and the other way round. These are the 
 - `style="..."` is CSS declarations. It is the strongest source (like an inline style). It cannot use `var()`: put that in a stylesheet.
 - An unknown name inside `style` is reported as `unknown attribute 'style'`. Look at the names inside it.
 - `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
+- `dir="rtl"` makes the node and everything below it right to left (`dir="ltr"` turns a part back). On the root it mirrors the whole UI: see [right-to-left languages](themes-and-languages.md#right-to-left-languages).
 
 The list of properties is in [CSS](css.md#properties). `docs/api.json` has the same list as data (also from C: `rfGetSchemaJson`).
 
@@ -497,7 +500,7 @@ Rules to know:
 
 | attribute | meaning |
 |---|---|
-| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `terminal` (its `value-text` is the screen, its `caret-offset` the cursor), `table`, `grid`, `treegrid`, `row`, `cell`, `gridcell`, `columnheader`, `rowheader`, `none`. Default `auto`: from the type and handlers. |
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `terminal` (its `value-text` is the screen, its `caret-offset` the cursor), `table`, `grid`, `treegrid`, `row`, `cell`, `gridcell`, `columnheader`, `rowheader`, `math` (a formula, see [math.md](math.md)), `none`. Default `auto`: from the type and handlers. |
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |
@@ -537,7 +540,7 @@ An app runs in one of three modes: `release` (for users), `debug` (for the devel
 - In another mode the element and everything inside it are **not made at all**: no nodes, no styles, no layout. So debug panels and editor handles cost nothing in a release build.
 - Set the mode before loading markup. A later `set_mode` changes the styles, but it does not make or remove elements.
 - `debug-only="false"` is the same as leaving the attribute out.
-- Styles ask with [`@media (renderfi-mode: debug)`](css.md#media). A native widget asks with `cx.mode()`. From C: `rfGetMode`, `rfSetMode` and `RfWidgetState.mode`.
+- Styles ask with [`@media (renderfi-mode: debug)`](css.md#media). A native widget asks with `cx.mode()`. From C: `rfGetMode`, `rfSetMode` and `rfWidgetGetMode`.
 - In debug and editor mode the inspector is on: see [inspecting a running app](inspecting.md).
 
 ## Hot reload

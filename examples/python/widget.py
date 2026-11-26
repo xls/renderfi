@@ -80,7 +80,7 @@ class BarChart(rf.NativeWidget):
 
 
 def main():
-    info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_MAKE_API_VERSION(0, 1, 0), 1, 1)
+    info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 1, 1)
     ctx = rf.RfContext()
     assert lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)) == rf.RF_SUCCESS
 

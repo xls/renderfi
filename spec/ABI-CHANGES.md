@@ -1,0 +1,65 @@
+# ABI changes
+
+Every change of `spec/renderfi.abi` (a struct size or offset, an enum value,
+a function signature) needs a new version in the `api` line of
+`spec/renderfi.rfspec` and a section here that says what changed. rf-gen
+refuses to write the manifest without both, and `cargo test -p rf-gen`
+fails when the manifest is stale.
+
+While the major version is 0, a new minor version may break callers: a
+context accepts only callers written for the same 0.minor. From 1.0 on, a
+minor version only adds (functions, enum values, struct types behind
+`pNext`), and a break needs a new major version.
+
+## 0.2.2
+
+Adds (callers of 0.2.1 keep working):
+
+- Modes: the enum `RfMode` (release, debug, editor), `rfGetMode`,
+  `rfSetMode`, and `rfWidgetGetMode` for native widgets.
+- The node properties `debug-only` and `editor-only` (reflection only: no
+  struct or function changes).
+
+## 0.2.1
+
+Adds (callers of 0.2.0 keep working):
+
+- Language servers for code editors (`rf-lsp`): `rfLanguageServerConfigure`,
+  `rfLanguageServerSetWakeCallback` (`RfWakeFn`),
+  `rfCodeEditorStartLanguageServer`, `rfCodeEditorStopLanguageServer`,
+  `rfCodeEditorGetLanguageServerStatus`.
+- `RF_CODE_EVENT_COMPLETION_ACCEPTED` (14): an item of the completion list
+  went in.
+
+## 0.2.0
+
+Breaks callers of 0.1:
+
+- `sType`/`pNext` at the start of `RfInputEvent`, `RfAction`, `RfWidgetEvent`,
+  `RfWidgetState`, `RfTextStyle`, `RfTextMetrics`, `RfTextLine`,
+  `RfScrollToInfo`, `RfPropertyDesc` and `RfPropertyField`. Structs the app
+  fills (`RfInputEvent`, `RfTextStyle`, `RfScrollToInfo`, `RfPropertyDesc`,
+  `RfPropertyField`) must have `sType` set, else the call returns
+  `RF_ERROR_INVALID_ARGUMENT`.
+- `sType`/`pNext` also at the start of the code editor's `RfCodeDiagnostic`,
+  `RfCodeMarker` (the app fills them: `sType` must be set) and `RfCodeEvent`.
+- `RfInputEvent` gains `pointerKind`, `pointerId`, `pressure`, `tiltX`,
+  `tiltY` and `timestampNs` (kept for touch, pen and latency work; not used yet).
+- `RfTypeCreateInfo` gains `pEvents`/`eventCount`; `RfTypeInfo` gains `eventCount`.
+- New `RfStructureType` values 7 to 24.
+
+Adds:
+
+- Tree reads: `rfGetRoot`, `rfGetParent`, `rfGetFirstChild`, `rfGetLastChild`,
+  `rfGetNextSibling`, `rfGetPreviousSibling`, `rfGetChildCount`,
+  `rfGetChildren`, `rfGetNodeType`, `rfGetNodeById`, `rfQuerySelector`,
+  `rfQuerySelectorAll`, `rfHitTest`, `rfGetNodeBox` (`RfNodeBox`),
+  `rfGetComputedValue`, `rfGetText`, `rfGetTextContent`.
+- Events in reflection: `rfGetEventInfo` (`RfEventInfo`), `RfEventDesc` for
+  `rfRegisterType`.
+- Node life-cycle: `rfSetNodesDestroyedCallback` (`RfNodesDestroyedFn`,
+  `RfDestroyedNode`), `rfSetNodeUserData`, `rfGetNodeUserData`.
+- Batches: `rfApplyCommands` (`RfCommand`, `RfCommandType`).
+- Loaders: `rfGetProcAddress` (`RfVoidFunction`), `rfEnumerateExtensions`
+  (`RfExtensionProperties`), the `RfPointerKind` enum, `RF_MAKE_VERSION`,
+  `RF_EXTENSION_ENUM_BASE`.

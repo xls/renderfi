@@ -9,6 +9,8 @@ members = [
     "crates/rf-inspector",
     "crates/rf-layout",
     "crates/rf-text",
+    "crates/rf-syntax",
+    "crates/rf-lsp",
     "crates/rf-core",
     "crates/rf-render",
     "crates/fatmap-sys",
@@ -18,6 +20,7 @@ members = [
     "crates/rf-widgets",
     "crates/rf-charts",
     "crates/rf-markdown",
+    "crates/rf-math",
     "crates/rf-timeline",
     "crates/rf-markup",
     "crates/rf-objc",
@@ -42,6 +45,7 @@ members = [
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",
+    "apps/code",
 ]
 
 [workspace.package]

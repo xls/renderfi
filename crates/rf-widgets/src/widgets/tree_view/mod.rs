@@ -920,7 +920,10 @@ impl TreeView {
         let y = if pos == DropPosition::Before { i } else { i + 1 } as f32 * rh;
         parts::show(ui, self.line, true)?;
         ui.set(self.line, atoms::TOP, y - 1.0)?;
-        ui.set(self.line, atoms::LEFT, self.rows[i].depth as f32 * indent)?;
+        // the line starts where the row's text does
+        let (near, far) = if crate::tree::is_rtl(ui, self.node) { (atoms::RIGHT, atoms::LEFT) } else { (atoms::LEFT, atoms::RIGHT) };
+        ui.set(self.line, near, self.rows[i].depth as f32 * indent)?;
+        ui.set(self.line, far, 0.0)?;
         // the line paints over the rows
         if children(ui, self.body).last() != Some(&self.line) {
             ui.append_child(self.body, self.line)?;

@@ -60,7 +60,7 @@ use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
 use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
-use rf_text::FontCollection;
+use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -173,6 +173,14 @@ pub trait NativeWidget: Any + Send {
     /// on a call per frame.
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
         let _ = (cx, size, children);
+    }
+
+    /// For a widget inside a `text`: how far below the top of its content
+    /// box the baseline of the text goes (a formula, a chip with a label).
+    /// Asked after `measure`. `None`: the bottom of the box sits on the
+    /// baseline (or what `vertical-align` says).
+    fn baseline(&self) -> Option<f32> {
+        None
     }
 }
 
@@ -452,6 +460,18 @@ impl WidgetCx<'_> {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
     }
 
+    /// The fonts of the UI: for a widget that places glyphs itself
+    /// ([`Painter::glyphs`]).
+    pub fn fonts(&self) -> &FontCollection {
+        self.text.fonts
+    }
+
+    /// The font the engine draws text of `style` with (its `font-family`,
+    /// weight and slant). `None`: the UI has no fonts.
+    pub fn font(&self, style: &TextStyle) -> Option<FontId> {
+        self.text.set.map(|set| crate::frame::font_for(self.text.fonts, &set, style))
+    }
+
     /// Shape text with the engine's fonts. `max_width`: wrap there.
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
@@ -654,15 +674,62 @@ impl Painter<'_> {
 
     /// Draw text shaped before ([`WidgetCx::text_layout`], [`Painter::text_layout`]).
     pub fn draw_text(&mut self, layout: &TextLayout, x: f32, y: f32, color: u32) {
+        self.glyphs(color, layout.inner.glyphs.iter().map(|g| (g.font, g.glyph, x + g.x, y + g.y, g.size)));
+    }
+
+    /// Glyphs the widget placed itself: (font, glyph, x, y, size), with
+    /// the glyph's origin on its baseline at (x, y) and `size` pixels per
+    /// em. One draw command, like a run of text. For glyphs that no text
+    /// layout gives: the parts of a stretched bracket, music, icons of a
+    /// symbol font. Every glyph the painter draws goes through here.
+    pub fn glyphs(&mut self, color: u32, glyphs: impl IntoIterator<Item = (FontId, GlyphId, f32, f32, f32)>) {
         let color = self.color(color);
-        // moved and scaled text is placed here; turned text goes through
+        // moved and scaled glyphs are placed here; turned ones go through
         // the display list's transform
         let t = if self.simple { self.cur } else { IDENTITY };
-        let glyphs = layout.inner.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] }).collect();
+        let glyphs = glyphs.into_iter().map(|(font, glyph, x, y, size)| GlyphInstance { font, glyph, x: x * t[0] + t[4], y: y * t[3] + t[5], size: size * t[0] }).collect();
         if self.simple {
             self.dl.glyphs(color, glyphs);
         } else {
             self.turned(|dl| dl.glyphs(color, glyphs));
+        }
+    }
+
+    /// Draw text in several colors: `runs` holds (end byte, color) in
+    /// order, each run from the end of the one before (syntax colors).
+    /// Bytes past the last run take its color. One shaping, one glyph run
+    /// per color change.
+    pub fn draw_text_runs(&mut self, layout: &TextLayout, x: f32, y: f32, runs: &[(usize, u32)]) {
+        let Some(&(_, last)) = runs.last() else { return };
+        let (mut run, mut cur, mut out) = (0, None, Vec::new());
+        for g in &layout.inner.glyphs {
+            // glyphs follow the text order, so the run only moves forward
+            // (a cluster before the current run, as a ligature may give, keeps it)
+            while run + 1 < runs.len() && runs[run].0 <= g.cluster {
+                run += 1;
+            }
+            let color = if runs[run].0 > g.cluster { runs[run].1 } else { last };
+            if let Some(c) = cur.filter(|c| *c != color) {
+                self.glyphs(c, std::mem::take(&mut out));
+            }
+            cur = Some(color);
+            out.push((g.font, g.glyph, x + g.x, y + g.y, g.size));
+        }
+        if let Some(c) = cur {
+            self.glyphs(c, out);
+        }
+    }
+
+    /// Draw an image the widget keeps itself (pixels it makes, such as a
+    /// minimap) scaled into `rect`. Keep the `Arc` between paints and make
+    /// a changed picture with `Image::next`: backends keep the upload by
+    /// the image's id and version.
+    pub fn draw_image(&mut self, image: &Arc<Image>, rect: Rect) {
+        if self.simple {
+            self.dl.image(self.map(rect), image.clone());
+        } else {
+            let img = image.clone();
+            self.turned(|dl| dl.image(rect, img));
         }
     }
 
@@ -701,11 +768,11 @@ impl Painter<'_> {
     pub fn image(&mut self, name: &str, rect: Rect) -> bool {
         match self.images.get(name) {
             Some(img) => {
-                let img = img.clone();
+                let (img, opacity) = (img.clone(), self.opacity);
                 if self.simple {
-                    self.dl.image(self.map(rect), img);
+                    self.dl.image_with_opacity(self.map(rect), img, opacity);
                 } else {
-                    self.turned(|dl| dl.image(rect, img));
+                    self.turned(|dl| dl.image_with_opacity(rect, img, opacity));
                 }
                 true
             }
@@ -1028,6 +1095,11 @@ impl NativeStore {
 
     pub(crate) fn has(&self, node: NodeId) -> bool {
         self.slot(node).is_some()
+    }
+
+    /// The text baseline the widget of `node` gives (`NativeWidget::baseline`).
+    pub(crate) fn baseline(&self, node: NodeId) -> Option<f32> {
+        self.slot(node)?.widget.baseline()
     }
 
     fn take(&mut self, node: NodeId) -> Option<Box<Slot>> {
@@ -1747,6 +1819,15 @@ impl Ui {
         }
     }
 
+    /// Text for the focused native widget (pasted text when no field is
+    /// edited: hook in `insert_text`).
+    pub(crate) fn native_text(&mut self, s: &str) -> Vec<Action> {
+        match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
+            Some(f) if self.native_event(f, &Event::Text(s.to_string())) == Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Is the focus on a native widget? Apps turn the input method on then,
     /// as they do while a text field is edited.
     pub fn native_focused(&self) -> bool {
@@ -1782,7 +1863,7 @@ impl Ui {
 
     /// The accessibility nodes inside the native widget `node`, in window
     /// coordinates. Empty for other nodes.
-    pub(crate) fn native_access(&self, node: NodeId, off: (f32, f32)) -> Vec<AccessNode> {
+    pub(crate) fn native_access(&self, node: NodeId) -> Vec<AccessNode> {
         let store = self.native.borrow();
         let Some(slot) = store.slot(node) else { return Vec::new() };
         let Some(l) = self.frame.layout(node) else { return Vec::new() };
@@ -1800,10 +1881,22 @@ impl Ui {
             sizer: None,
             out: &mut out,
         };
-        // like the bounds of normal nodes: moved by the scroll of the nodes above (`off`)
-        let mut b = AccessBuilder { node, origin: (l.content.x - off.0, l.content.y - off.1), open: Vec::new(), done: Vec::new() };
+        // The widget gives rectangles in its content box. On screen they are
+        // where the widget's content is: moved by its own scroll offset, then
+        // scrolled and transformed like the widget (as the bounds of other nodes).
+        let own = self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0));
+        let mut b = AccessBuilder { node, origin: (l.content.x - own.0, l.content.y - own.1), open: Vec::new(), done: Vec::new() };
         slot.widget.access(&cx, &mut b);
-        b.finish()
+        let mut parts = b.finish();
+        let to_screen = self.frame.node_to_screen(&self.ctx, &self.input.scroll, node);
+        fn place(parts: &mut [AccessNode], to_screen: &Transform) {
+            for part in parts {
+                part.bounds = rf_render::map_rect(to_screen, &part.bounds);
+                place(&mut part.children, to_screen);
+            }
+        }
+        place(&mut parts, &to_screen);
+        parts
     }
 }
 

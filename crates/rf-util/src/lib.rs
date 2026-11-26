@@ -2,6 +2,7 @@
 
 pub mod json;
 mod mode;
+pub mod paths;
 pub mod uri;
 
 pub use json::Json;

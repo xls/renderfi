@@ -196,7 +196,7 @@ fn solid_paths_use_masks_and_gradients_use_color() {
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &FontCollection::new(), 120, 40, 1.0);
     let got: Vec<_> = f.instances.iter().map(|i| (i.kind, i.color0)).collect();
-    assert_eq!(got, [(KIND_MASK, 0xFF00_FF00), (KIND_MASK, 0xFF00_0011), (KIND_COLOR, 0), (KIND_MASK, 0xFFFF_0000)]);
+    assert_eq!(got, [(KIND_MASK, 0xFF00_FF00), (KIND_MASK, 0xFF00_0011), (KIND_COLOR, 0xFFFF_FFFF), (KIND_MASK, 0xFFFF_0000)]);
     // the fill mask is shared by the first and the last path; the stroke is wider
     assert_eq!(f.instances[0].uv, f.instances[3].uv);
     assert_eq!(f.instances[0].rect, [5.0, 5.0, 25.0, 21.0]);
@@ -335,6 +335,177 @@ fn transforms_make_local_instances_and_a_clip_entry() {
     assert_eq!(f.clips.len(), 1);
     assert_eq!(f.instances[0], f.instances[1]);
     assert!(f.batches.iter().all(|b| !b.transformed));
+}
+
+#[test]
+fn a_transform_that_only_moves_is_an_offset_and_keeps_lcd_text() {
+    let (fonts, font) = fonts();
+    let lcd = TextRender { smoothing: Smoothing::Lcd(crate::SubpixelOrder::Rgb), ..TextRender::default() };
+    let content = |dl: &mut DisplayList| {
+        dl.rect(Rect::new(1.0, 2.0, 30.0, 10.0), 3.0, Fill::Solid(0xFF00_0001));
+        dl.push_clip(Rect::new(0.0, 0.0, 100.0, 40.0), 6.0);
+        dl.glyphs_with(0xFFFF_FFFF, text(&fonts, font, "ab", 4.0, 12.0, 13.0), lcd);
+        dl.pop_clip();
+    };
+    // moved by transforms (one inside the other), and the same commands at their final place
+    let mut moved = DisplayList::new();
+    moved.push_transform([1.0, 0.0, 0.0, 1.0, 20.0, 10.5], false);
+    moved.push_transform([1.0, 0.0, 0.0, 1.0, 5.25, 7.0], false);
+    content(&mut moved);
+    moved.pop_transform();
+    moved.pop_transform();
+    moved.rect(Rect::new(0.0, 0.0, 5.0, 5.0), 0.0, Fill::Solid(0xFF00_0002)); // the offset is gone again
+    let mut inner = DisplayList::new();
+    content(&mut inner);
+    let mut placed = DisplayList::new();
+    placed.list(Arc::new(inner), (25.25, 17.5));
+    placed.rect(Rect::new(0.0, 0.0, 5.0, 5.0), 0.0, Fill::Solid(0xFF00_0002));
+
+    let mut b = Builder::new(BuilderOptions::default());
+    b.set_lcd(true);
+    let f = b.build(&moved, &fonts, 200, 100, 1.5);
+    let (instances, clips, batches) = (f.instances.to_vec(), f.clips.to_vec(), f.batches.to_vec());
+    assert!(instances.iter().any(|i| i.kind == KIND_LCD), "the text is still LCD text");
+    assert!(instances.iter().all(|i| i.kind & KIND_LOCAL == 0) && clips.iter().all(|c| c.transformed == 0.0), "no transform reaches the shaders");
+    assert!(batches.iter().all(|b| !b.transformed));
+    assert_eq!(instances.last().unwrap().rect, [0.0, 0.0, 7.5, 7.5]);
+    let f = b.build(&placed, &fonts, 200, 100, 1.5);
+    assert_eq!((f.instances, f.clips, f.batches), (&instances[..], &clips[..], &batches[..]));
+
+    // a move that animates, or one inside a turn, is a real transform: gray text
+    for list in [
+        {
+            let mut dl = DisplayList::new();
+            dl.push_transform([1.0, 0.0, 0.0, 1.0, 20.0, 10.5], true);
+            content(&mut dl);
+            dl.pop_transform();
+            dl
+        },
+        {
+            let mut dl = DisplayList::new();
+            dl.push_transform([0.0, 1.0, -1.0, 0.0, 100.0, 0.0], false);
+            dl.push_transform([1.0, 0.0, 0.0, 1.0, 20.0, 10.5], false);
+            content(&mut dl);
+            dl.pop_transform();
+            dl.pop_transform();
+            dl
+        },
+    ] {
+        let f = b.build(&list, &fonts, 200, 100, 1.5);
+        assert!(f.instances.iter().all(|i| i.kind != KIND_LCD) && f.batches.iter().all(|b| b.transformed));
+    }
+}
+
+#[test]
+fn a_rounded_clip_stays_in_the_pixels_it_was_pushed_in() {
+    let turn = [0.0, 1.0, -1.0, 0.0, 100.0, 0.0]; // 90 degrees, then 100 to the right
+    let mut dl = DisplayList::new();
+    dl.push_clip(Rect::new(10.0, 10.0, 60.0, 40.0), 8.0); // clip 1: in device pixels
+    dl.push_transform(turn, false); // clip 2
+    dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0001));
+    dl.push_clip(Rect::new(20.0, 20.0, 30.0, 30.0), 5.0); // clip 3: in the turned pixels
+    dl.push_transform([2.0, 0.0, 0.0, 2.0, 0.0, 0.0], false); // clip 4
+    dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0002));
+    dl.pop_transform();
+    dl.pop_clip();
+    dl.pop_transform();
+    dl.pop_clip();
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 200, 200, 2.0);
+    assert_eq!(f.instances.iter().map(|i| i.clip).collect::<Vec<_>>(), [2, 4]);
+    // through the turn the outer clip is what it was: a rounded rectangle in device pixels
+    let c = f.clips[2];
+    assert_eq!((c.round, c.radius, c.round_space, c.round_offset), ([20.0, 20.0, 140.0, 100.0], 16.0, [1.0, 0.0, 0.0, 1.0], [0.0, 0.0]));
+    assert_eq!(c.transformed, 1.0);
+    // the inner clip is in the turned pixels, also seen through the scale after it
+    for c in [f.clips[3], f.clips[4]] {
+        assert_eq!((c.round, c.radius), ([40.0, 40.0, 100.0, 100.0], 10.0));
+        // device to turned pixels: a quarter turn back, after moving 200 to the left
+        let back = [c.round_space[0], c.round_space[1], c.round_space[2], c.round_space[3], c.round_offset[0], c.round_offset[1]];
+        let (x, y) = map_point(&back, 150.0, 40.0);
+        assert!((x - 40.0).abs() < 1e-4 && (y - 50.0).abs() < 1e-4, "{x} {y}");
+    }
+}
+
+#[test]
+fn images_carry_their_opacity_and_large_ones_join_their_tiles() {
+    let image = Arc::new(crate::Image::new(100, 40, vec![0xFF10_2030; 4000]));
+    let mut dl = DisplayList::new();
+    dl.image_with_opacity(Rect::new(0.0, 0.0, 100.0, 40.0), image.clone(), 0.5);
+    dl.push_transform([0.0, 1.0, -1.0, 0.0, 150.0, 0.0], true);
+    dl.image(Rect::new(0.0, 0.0, 100.0, 40.0), image.clone());
+    dl.pop_transform();
+    dl.image_with_opacity(Rect::new(0.0, 0.0, 100.0, 40.0), image.clone(), 0.0); // not seen: no command
+    assert_eq!(dl.len(), 4);
+    // pages of 64: tiles of 62 with one texel of the next tile
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX });
+    let f = b.build(&dl, &FontCollection::new(), 200, 200, 1.0);
+    let got: Vec<_> = f.instances.iter().map(|i| (i.kind, i.color0, i.rect)).collect();
+    assert_eq!(
+        got,
+        [
+            // texel for pixel: nothing to join
+            (KIND_COLOR, 0x80FF_FFFF, [0.0, 0.0, 62.0, 40.0]),
+            (KIND_COLOR, 0x80FF_FFFF, [62.0, 0.0, 100.0, 40.0]),
+            // filtered through the turn: the tiles say which edge they share
+            (KIND_COLOR | KIND_LOCAL | KIND_JOIN_RIGHT, 0xFFFF_FFFF, [0.0, 0.0, 62.0, 40.0]),
+            (KIND_COLOR | KIND_LOCAL | KIND_JOIN_LEFT, 0xFFFF_FFFF, [62.0, 0.0, 100.0, 40.0]),
+        ]
+    );
+    // the second tile starts one texel into its region: the texel before it is the first tile's last
+    let (second, batch) = (f.instances[1], f.batches.iter().find(|b| b.first == 1).expect("the second tile is in another page"));
+    let (u, v, page) = (second.uv[0] as u32, second.uv[1] as u32, batch.color_page as usize);
+    assert_eq!(u, 1, "one texel into its region");
+    let texel = |x: u32| u32::from_le_bytes(b.atlas().pages()[page].row(v, x, x + 1).try_into().unwrap());
+    assert_eq!((texel(u), texel(u - 1)), (0xFF10_2030, 0xFF10_2030));
+    // drawn once, reused by both commands and by the next frame
+    assert_eq!(b.stats().sprites_drawn, 1);
+    b.build(&dl, &FontCollection::new(), 200, 200, 1.0);
+    assert_eq!(b.stats().sprites_drawn, 0);
+}
+
+#[test]
+fn an_image_shown_smaller_is_scaled_from_a_smaller_copy() {
+    // stripes one pixel wide: read directly at a fifth of the size, most are skipped
+    let pixels: Vec<u32> = (0..200 * 200).map(|i| if i % 2 == 0 { 0xFFFF_FFFF } else { 0xFF00_0000 }).collect();
+    let image = Arc::new(crate::Image::new(200, 200, pixels));
+    let mut dl = DisplayList::new();
+    dl.image(Rect::new(0.0, 0.0, 40.0, 40.0), image);
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 64, 64, 1.0);
+    let i = f.instances[0];
+    let page = &b.atlas().pages()[0];
+    for y in 0..40 {
+        for x in 0..40 {
+            let p = page.row(i.uv[1] as u32 + y, i.uv[0] as u32 + x, i.uv[0] as u32 + x + 1);
+            assert!((p[0] as i32 - 128).abs() <= 2 && p[3] == 255, "every pixel is the mean gray: {p:?} at {x},{y}");
+        }
+    }
+}
+
+#[test]
+fn a_target_shown_smaller_asks_for_its_mipmaps() {
+    let (big, same) = (Arc::new(crate::Image::target("big", 200, 100)), Arc::new(crate::Image::target("same", 50, 50)));
+    let mut dl = DisplayList::new();
+    dl.image_with_opacity(Rect::new(0.0, 0.0, 50.0, 50.0), same.clone(), 0.25);
+    dl.image(Rect::new(0.0, 60.0, 100.0, 50.0), big.clone());
+    // scaled to a quarter by an animating transform: smaller on screen
+    dl.push_transform([0.2, 0.15, -0.15, 0.2, 100.0, 0.0], true);
+    dl.image(Rect::new(0.0, 0.0, 50.0, 50.0), same.clone());
+    dl.pop_transform();
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 200, 200, 1.0);
+    let got: Vec<_> = f.instances.iter().map(|i| (i.kind, i.radius, i.color0)).collect();
+    assert_eq!(got, [(KIND_TARGET, 0.0, 0x40FF_FFFF), (KIND_TARGET, 1.0, 0xFFFF_FFFF), (KIND_TARGET | KIND_LOCAL, 1.0, 0xFFFF_FFFF)]);
+    assert_eq!(b.targets().iter().map(|t| &**t.target_name().unwrap()).collect::<Vec<_>>(), ["same", "big"]);
+    assert_eq!(b.targets_minified(), [true, true]);
+    // at their size (also at a scale of 2, when the image says device pixels): no mipmaps
+    let mut dl = DisplayList::new();
+    dl.image(Rect::new(0.0, 0.0, 100.0, 50.0), big);
+    dl.image(Rect::new(0.0, 60.0, 80.0, 80.0), same); // shown larger
+    let f = b.build(&dl, &FontCollection::new(), 400, 400, 2.0);
+    assert!(f.instances.iter().all(|i| i.radius == 0.0));
+    assert_eq!(b.targets_minified(), [false, false]);
 }
 
 /// A list with every kind of command, and a frame that shows it nested:

@@ -1264,6 +1264,16 @@ A table for a lot of data, in the class of a spreadsheet: virtual in both direct
 </box>
 ```
 
+## code-editor
+
+A code editor for IDEs and shader editors: syntax colors, folding, many carets, find and replace with regexes, a minimap, diagnostics, and editor services for language servers. A million lines stay fast. It has its own page: [code-editor.md](code-editor.md).
+
+```html
+<box style="flex-direction: column; height: 200">
+  <code-editor id="code" language="glsl" on-change="code.edit" style="flex-grow: 1"/>
+</box>
+```
+
 ## chart and markdown
 
 Two content widgets live in their own crates, with their own page: [charts and Markdown](charts-and-markdown.md).
@@ -1521,6 +1531,8 @@ A UI with no composite widget pays one test per frame for all this. With them, `
 Start at the top and go down only when the row above cannot do it. A composite widget may contain native widgets and the other way round.
 
 ## Styling widgets
+
+Right-to-left UIs: the widgets mirror with `dir="rtl"` on the root. See [right-to-left languages](themes-and-languages.md#right-to-left-languages).
 
 The widgets set only what they need to work. `STYLE` is the default look. Change it with CSS on the types and parts:
 

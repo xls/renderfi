@@ -5,5 +5,16 @@ edition.workspace = true
 license.workspace = true
 description = "A Markdown viewer for renderfi: a CommonMark subset parser and a renderer to nodes that updates only the changed blocks"
 
+[features]
+default = ["math"]
+# `$...$` and `$$...$$` are shown as formulas (rf-math). Without it they
+# are shown as their TeX source.
+math = ["dep:rf-math"]
+
 [dependencies]
 renderfi = { path = "../renderfi" }
+rf-syntax = { path = "../rf-syntax" }
+rf-math = { path = "../rf-math", optional = true }
+
+[dev-dependencies]
+rf-math = { path = "../rf-math" }

@@ -14,12 +14,25 @@
 #   enum <Name> <int-type> "doc" / <VALUE> <int> "doc" / end
 #   flags <Name> <uint-type> "doc" / <BIT> <int> "doc" / end
 #   struct <Name> [stype=<VALUE>] "doc" / <c-type> <name>[N] "doc" / end
-#   fn <name> -> <c-type> thread=free|any|owner "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#   fn <name> -> <c-type> thread=free|any|owner [read] "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#       `read`: the function only reads (tree, layout, reflection) and changes nothing
 #   callback <Name> -> <c-type> "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
 #       a function pointer type the app implements; usable as a struct field after it
 #   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
 #       a line `category <Name>` puts the props after it in that group (tools such as a
 #       property grid show one section per category)
+#       a line `event <name> handler=<prop> [payload=<kind>] "doc"` names an action event the
+#       type sends (RfAction.event), the handler property holding the action name, and what
+#       RfAction.payload holds (default none); rfGetEventInfo lists them
+#
+# ABI rules (checked by rf-gen and the tests):
+#   - Structs that can grow start with sType and pNext. Structs the app fills must have
+#     sType set (the library refuses others); structs the library fills come back with
+#     sType set and pNext NULL.
+#   - Enum values from 1000000000 (RF_EXTENSION_ENUM_BASE) up are reserved for extensions.
+#     Code that reads enums from the library must accept values it does not know.
+#   - spec/renderfi.abi records every size, offset, enum value and signature. Changing it
+#     needs a new version below and a `## <version>` note in spec/ABI-CHANGES.md.
 #
 # Thread annotations:
 #   free   callable from any thread at any time, never queued
@@ -31,7 +44,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.1.0
+api renderfi 0.2.2
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -71,6 +84,24 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4 ""
   RF_STRUCTURE_TYPE_TYPE_CREATE_INFO 5 ""
   RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO 6 ""
+  RF_STRUCTURE_TYPE_INPUT_EVENT 7 ""
+  RF_STRUCTURE_TYPE_ACTION 8 ""
+  RF_STRUCTURE_TYPE_WIDGET_EVENT 9 ""
+  RF_STRUCTURE_TYPE_WIDGET_STATE 10 ""
+  RF_STRUCTURE_TYPE_TEXT_STYLE 11 ""
+  RF_STRUCTURE_TYPE_TEXT_METRICS 12 ""
+  RF_STRUCTURE_TYPE_TEXT_LINE 13 ""
+  RF_STRUCTURE_TYPE_SCROLL_TO_INFO 14 ""
+  RF_STRUCTURE_TYPE_PROPERTY_DESC 15 ""
+  RF_STRUCTURE_TYPE_PROPERTY_FIELD 16 ""
+  RF_STRUCTURE_TYPE_EVENT_DESC 17 ""
+  RF_STRUCTURE_TYPE_EVENT_INFO 18 ""
+  RF_STRUCTURE_TYPE_NODE_BOX 19 ""
+  RF_STRUCTURE_TYPE_COMMAND 20 ""
+  RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES 21 ""
+  RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC 22 ""
+  RF_STRUCTURE_TYPE_CODE_MARKER 23 ""
+  RF_STRUCTURE_TYPE_CODE_EVENT 24 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -187,7 +218,7 @@ enum RfSubpixelOrder int32_t "How the color stripes of the screen's pixels are l
   RF_SUBPIXEL_ORDER_VERTICAL_BGR 5 "Blue, green, red from top to bottom."
 end
 
-enum RfMode int32_t "How the app runs. Styles ask with '@media (renderfi-mode: debug)', markup with the debug-only and editor-only attributes, native widgets with RfWidgetState.mode. Debug includes the editor: RF_MODE_EDITOR also counts as debug."
+enum RfMode int32_t "How the app runs. Styles ask with '@media (renderfi-mode: debug)', markup with the debug-only and editor-only attributes, native widgets with rfWidgetGetMode. Debug includes the editor: RF_MODE_EDITOR also counts as debug."
   RF_MODE_RELEASE 0 "For users: no debug tools, no editor parts."
   RF_MODE_DEBUG 1 "For the developer: the inspector and the inspection protocol are on, source positions are kept."
   RF_MODE_EDITOR 2 "Inside an editor that shows and changes the app. Everything of debug mode holds too."
@@ -239,7 +270,15 @@ struct RfSize "A width and a height in logical pixels."
   float height ""
 end
 
-struct RfInputEvent "One input event in logical pixels. Fields not used by the type are ignored."
+enum RfPointerKind int32_t "What made a pointer event."
+  RF_POINTER_KIND_MOUSE 0 "A mouse or a touchpad (also when not known)."
+  RF_POINTER_KIND_PEN 1 "A pen on a tablet: pressure and tilt mean something."
+  RF_POINTER_KIND_TOUCH 2 "A finger on a touch screen."
+end
+
+struct RfInputEvent stype=RF_STRUCTURE_TYPE_INPUT_EVENT "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."
+  RfStructureType sType ""
+  const void* pNext ""
   RfInputType type ""
   float x ""
   float y ""
@@ -248,14 +287,22 @@ struct RfInputEvent "One input event in logical pixels. Fields not used by the t
   uint32_t button "0 = primary, 1 = secondary, 2 = middle."
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER."
-  RfModifierFlags modifiers ""
+  RfModifierFlags modifiers "Modifier keys held (any event type may set it)."
+  RfPointerKind pointerKind "Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet."
+  uint32_t pointerId "Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet."
+  float pressure "Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet."
+  float tiltX "Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet."
+  float tiltY "Pen: the same towards +y. Not used yet."
+  uint64_t timestampNs "When it happened, in nanoseconds on a monotonic clock; 0 when not known. Kept for gestures and latency measurements: not used yet."
   const char* text "RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type."
   size_t textLength ""
   const void* data "RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput."
   size_t dataLength ""
 end
 
-struct RfScrollToInfo "Where rfScrollTo scrolls a scroll container."
+struct RfScrollToInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INFO "Where rfScrollTo scrolls a scroll container."
+  RfStructureType sType ""
+  const void* pNext ""
   float x "The new horizontal offset in logical pixels, used when setX is true."
   float y "The new vertical offset, used when setY is true."
   RfBool32 setX ""
@@ -263,7 +310,9 @@ struct RfScrollToInfo "Where rfScrollTo scrolls a scroll container."
   RfScrollBehavior behavior ""
 end
 
-struct RfAction "Something the user did that the app may act on (see the on-* properties)."
+struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the app may act on (see the on-* properties)."
+  RfStructureType sType ""
+  const void* pNext ""
   RfActionEvent event ""
   const char* name "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."
   size_t nameLength ""
@@ -286,7 +335,9 @@ struct RfField "One named value of a data list row."
   RfValue value ""
 end
 
-struct RfPropertyDesc "A new property of a type made with rfRegisterType."
+struct RfPropertyDesc stype=RF_STRUCTURE_TYPE_PROPERTY_DESC "A new property of a type made with rfRegisterType."
+  RfStructureType sType ""
+  const void* pNext ""
   const char* name "e.g. 'value'."
   size_t nameLength ""
   RfValueType valueType "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."
@@ -298,6 +349,18 @@ struct RfPropertyDesc "A new property of a type made with rfRegisterType."
   size_t docLength ""
   const char* category "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."
   size_t categoryLength ""
+end
+
+struct RfEventDesc stype=RF_STRUCTURE_TYPE_EVENT_DESC "An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* name "The event name (the name rfWidgetEmit sends), e.g. 'value-changed'."
+  size_t nameLength ""
+  const char* handler "The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself)."
+  size_t handlerLength ""
+  RfValueType payloadType "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."
+  const char* doc ""
+  size_t docLength ""
 end
 
 struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node type for markup (a widget): new properties plus new defaults for the base type's properties."
@@ -313,6 +376,8 @@ struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node typ
   uint32_t propertyCount ""
   const RfField* pDefaults len=defaultCount "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."
   uint32_t defaultCount ""
+  const RfEventDesc* pEvents len=eventCount "New events (the base type's events are kept)."
+  uint32_t eventCount ""
 end
 
 # ---- native widgets: a node type drawn and driven by app code ---------------
@@ -334,7 +399,9 @@ enum RfWidgetEventType int32_t "Kind of an RfWidgetEvent."
   RF_WIDGET_EVENT_ACCESS_ACTION 13 "accessId, text + textLength (the action name): an accessibility action on a part of the widget"
 end
 
-struct RfWidgetEvent "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0."
+struct RfWidgetEvent stype=RF_STRUCTURE_TYPE_WIDGET_EVENT "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0."
+  RfStructureType sType ""
+  const void* pNext ""
   RfWidgetEventType type ""
   float x ""
   float y ""
@@ -351,7 +418,9 @@ struct RfWidgetEvent "One event for a native widget. Positions are local: logica
   uint64_t accessId "The id given to rfAccessBegin."
 end
 
-struct RfWidgetState "What a native widget can ask about its node."
+struct RfWidgetState stype=RF_STRUCTURE_TYPE_WIDGET_STATE "What a native widget can ask about its node."
+  RfStructureType sType ""
+  const void* pNext ""
   RfContext context "The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback."
   RfNode node ""
   float width "Width of the content box from the last layout (0 while measuring)."
@@ -363,24 +432,29 @@ struct RfWidgetState "What a native widget can ask about its node."
   float fontSize "Computed font-size."
   RfBool32 bold "Computed font-weight is bold."
   RfBool32 monospace "Computed font-family is monospace."
-  RfMode mode "How the app runs (rfGetMode): draw editor handles or debug read-outs with it."
 end
 
-struct RfTextStyle "How to draw or measure text in a native widget. Start from the RfWidgetState values."
+struct RfTextStyle stype=RF_STRUCTURE_TYPE_TEXT_STYLE "How to draw or measure text in a native widget. Start from the RfWidgetState values."
+  RfStructureType sType ""
+  const void* pNext ""
   uint32_t color "Straight alpha 0xAARRGGBB."
   float fontSize ""
   RfBool32 bold ""
   RfBool32 monospace ""
 end
 
-struct RfTextMetrics "The size of a text layout."
+struct RfTextMetrics stype=RF_STRUCTURE_TYPE_TEXT_METRICS "The size of a text layout."
+  RfStructureType sType ""
+  const void* pNext ""
   float width "Width of the widest line."
   float height "Sum of the line heights."
   uint32_t lineCount ""
   size_t textLength "Byte length of the text."
 end
 
-struct RfTextLine "One line of a text layout. Positions are relative to the top left of the text."
+struct RfTextLine stype=RF_STRUCTURE_TYPE_TEXT_LINE "One line of a text layout. Positions are relative to the top left of the text."
+  RfStructureType sType ""
+  const void* pNext ""
   size_t start "Byte offset of the first character."
   size_t end "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."
   float top ""
@@ -494,7 +568,9 @@ flags RfPropertyFieldFlags uint32_t "Options of a field of a property schema."
   RF_PROPERTY_FIELD_COLLAPSED_BIT 16 "On the first field of a category: the category starts closed."
 end
 
-struct RfPropertyField "One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs."
+struct RfPropertyField stype=RF_STRUCTURE_TYPE_PROPERTY_FIELD "One field of a property schema (see rfSetPropertySchema). Zero the struct, set sType, then set what the field needs."
+  RfStructureType sType ""
+  const void* pNext ""
   const char* id "The name the app uses for the property. Unique in the schema."
   size_t idLength ""
   const char* label "Shown in the label column."
@@ -538,6 +614,7 @@ struct RfTypeInfo stype=RF_STRUCTURE_TYPE_TYPE_INFO "Reflection data of a node t
   RfTypeId base "Base type or 0."
   uint32_t propertyCount "Properties including inherited ones (index them with rfGetPropertyInfo)."
   const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
+  uint32_t eventCount "Events including inherited ones (index them with rfGetEventInfo)."
 end
 
 struct RfPropertyInfo stype=RF_STRUCTURE_TYPE_PROPERTY_INFO "Reflection data of a property."
@@ -563,7 +640,7 @@ struct RfRenderToPngInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO "Headless re
   float scale "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."
 end
 
-fn rfGetApiVersion -> uint32_t thread=free "Version of the implementation, as RF_MAKE_API_VERSION."
+fn rfGetApiVersion -> uint32_t thread=free read "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."
 end
 
 fn rfCreateContext -> RfResult thread=free "Create a context. The calling thread becomes its owner."
@@ -575,7 +652,7 @@ fn rfDestroyContext -> void thread=owner "Destroy a context and everything it ow
   in RfContext context ""
 end
 
-fn rfGetSchemaJson -> RfResult thread=free "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."
+fn rfGetSchemaJson -> RfResult thread=free read "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."
   in RfContext context ""
   out const char** pJson ""
   out size_t* pLength ""
@@ -587,14 +664,14 @@ fn rfIntern -> RfAtom thread=free "Intern a UTF-8 string. Returns 0 on invalid a
   in size_t nameLength ""
 end
 
-fn rfGetAtomName -> RfResult thread=free "The string of an atom; the pointer is valid for the context's lifetime."
+fn rfGetAtomName -> RfResult thread=free read "The string of an atom; the pointer is valid for the context's lifetime."
   in RfContext context ""
   in RfAtom atom ""
   out const char** pName ""
   out size_t* pLength ""
 end
 
-fn rfEnumerateTypes -> RfResult thread=free "Two-call idiom: pass NULL to get the count, then an array."
+fn rfEnumerateTypes -> RfResult thread=free read "Two-call idiom: pass NULL to get the count, then an array."
   in RfContext context ""
   inout uint32_t* pCount ""
   out RfTypeId* pTypes len=pCount optional ""
@@ -606,18 +683,18 @@ fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can
   out RfTypeId* pType ""
 end
 
-fn rfWidgetGetState -> RfResult thread=owner "Size, scale, time, focus and computed text style of the widget's node."
+fn rfWidgetGetState -> RfResult thread=owner read "Size, scale, time, focus and computed text style of the widget's node."
   in RfWidget widget ""
   out RfWidgetState* pState ""
 end
 
-fn rfWidgetGetProperty -> RfResult thread=owner "A property of the widget's node (the default when unset). String data is valid until the callback returns."
+fn rfWidgetGetProperty -> RfResult thread=owner read "A property of the widget's node (the default when unset). String data is valid until the callback returns."
   in RfWidget widget ""
   in RfAtom property ""
   out RfValue* pValue ""
 end
 
-fn rfWidgetGetVariable -> RfResult thread=owner "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
+fn rfWidgetGetVariable -> RfResult thread=owner read "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
   in RfWidget widget ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -625,7 +702,7 @@ fn rfWidgetGetVariable -> RfResult thread=owner "A CSS variable in effect at the
   out size_t* pLength ""
 end
 
-fn rfWidgetMeasureText -> RfResult thread=owner "The size of text shaped with the engine's fonts."
+fn rfWidgetMeasureText -> RfResult thread=owner read "The size of text shaped with the engine's fonts."
   in RfWidget widget ""
   in const char* text len=textLength ""
   in size_t textLength ""
@@ -633,6 +710,11 @@ fn rfWidgetMeasureText -> RfResult thread=owner "The size of text shaped with th
   in float maxWidth "Wrap at this width; 0 or less: one line."
   out float* pWidth ""
   out float* pHeight ""
+end
+
+fn rfWidgetGetMode -> RfResult thread=owner "How the app runs (as rfGetMode says), for a native widget during a callback: draw editor handles or debug read-outs with it."
+  in RfWidget widget ""
+  out RfMode* pMode ""
 end
 
 fn rfWidgetRequestRepaint -> RfResult thread=owner "Paint the widget again before the next frame is shown."
@@ -669,7 +751,7 @@ fn rfWidgetSetImeArea -> RfResult thread=owner "Tell the input method where the 
   in const RfRect* pCaret optional "NULL: no caret area any more."
 end
 
-fn rfWidgetGetChildren -> RfResult thread=owner "The child nodes of the widget's node, in tree order. Two-call idiom."
+fn rfWidgetGetChildren -> RfResult thread=owner read "The child nodes of the widget's node, in tree order. Two-call idiom."
   in RfWidget widget ""
   inout uint32_t* pCount ""
   out RfNode* pChildren len=pCount optional ""
@@ -683,12 +765,12 @@ fn rfWidgetMeasureChild -> RfResult thread=owner "The size (border box) a child 
   out RfSize* pSize ""
 end
 
-fn rfChildrenGetCount -> RfResult thread=owner "How many child nodes the widget has."
+fn rfChildrenGetCount -> RfResult thread=owner read "How many child nodes the widget has."
   in RfChildren children ""
   out uint32_t* pCount ""
 end
 
-fn rfChildrenGetNode -> RfResult thread=owner "The child at an index, in tree order."
+fn rfChildrenGetNode -> RfResult thread=owner read "The child at an index, in tree order."
   in RfChildren children ""
   in uint32_t index ""
   out RfNode* pNode ""
@@ -717,31 +799,31 @@ fn rfWidgetLayoutText -> RfResult thread=owner "Shape text with the engine's fon
   out RfTextLayout* pLayout ""
 end
 
-fn rfTextLayoutGetMetrics -> RfResult thread=owner "Width, height, line count and byte length."
+fn rfTextLayoutGetMetrics -> RfResult thread=owner read "Width, height, line count and byte length."
   in RfTextLayout layout ""
   out RfTextMetrics* pMetrics ""
 end
 
-fn rfTextLayoutGetLine -> RfResult thread=owner "Line `index` (0..lineCount)."
+fn rfTextLayoutGetLine -> RfResult thread=owner read "Line `index` (0..lineCount)."
   in RfTextLayout layout ""
   in uint32_t index ""
   out RfTextLine* pLine ""
 end
 
-fn rfTextLayoutGetCaret -> RfResult thread=owner "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start."
+fn rfTextLayoutGetCaret -> RfResult thread=owner read "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start."
   in RfTextLayout layout ""
   in size_t offset ""
   out RfRect* pCaret ""
 end
 
-fn rfTextLayoutHitTest -> RfResult thread=owner "The byte offset of the character boundary nearest to a point (relative to the top left of the text)."
+fn rfTextLayoutHitTest -> RfResult thread=owner read "The byte offset of the character boundary nearest to a point (relative to the top left of the text)."
   in RfTextLayout layout ""
   in float x ""
   in float y ""
   out size_t* pOffset ""
 end
 
-fn rfTextLayoutGetSelectionRects -> RfResult thread=owner "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom."
+fn rfTextLayoutGetSelectionRects -> RfResult thread=owner read "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom."
   in RfTextLayout layout ""
   in size_t start ""
   in size_t end ""
@@ -847,19 +929,19 @@ fn rfAccessEnd -> RfResult thread=owner "Finish the node begun last."
   in RfAccessBuilder builder ""
 end
 
-fn rfFindType -> RfResult thread=free "Look a type up by name."
+fn rfFindType -> RfResult thread=free read "Look a type up by name."
   in RfContext context ""
   in RfAtom name ""
   out RfTypeId* pType ""
 end
 
-fn rfGetTypeInfo -> RfResult thread=free ""
+fn rfGetTypeInfo -> RfResult thread=free read ""
   in RfContext context ""
   in RfTypeId type ""
   out RfTypeInfo* pInfo ""
 end
 
-fn rfGetPropertyInfo -> RfResult thread=free "Property `index` (0..propertyCount) of a type, base type properties first."
+fn rfGetPropertyInfo -> RfResult thread=free read "Property `index` (0..propertyCount) of a type, base type properties first."
   in RfContext context ""
   in RfTypeId type ""
   in uint32_t index ""
@@ -915,7 +997,7 @@ fn rfSetProperty -> RfResult thread=any "Set a property. A NULL-typed value rese
   in const RfValue* pValue ""
 end
 
-fn rfGetProperty -> RfResult thread=owner "Read a property (the default when unset). String data is valid until the node changes."
+fn rfGetProperty -> RfResult thread=owner read "Read a property (the default when unset). String data is valid until the node changes."
   in RfContext context ""
   in RfNode node ""
   in RfAtom property ""
@@ -928,13 +1010,13 @@ fn rfUpdate -> RfResult thread=owner "Frame boundary: apply queued changes, reso
   in float height ""
 end
 
-fn rfGetLayout -> RfResult thread=owner "Border box of a node in viewport coordinates, from the last rfUpdate."
+fn rfGetLayout -> RfResult thread=owner read "Border box of a node in viewport coordinates, from the last rfUpdate."
   in RfContext context ""
   in RfNode node ""
   out RfRect* pRect ""
 end
 
-fn rfGetLastError -> RfResult thread=free "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call."
+fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call."
   in RfContext context ""
   out const char** pMessage ""
   out size_t* pLength ""
@@ -998,7 +1080,7 @@ fn rfLoadLanguageFile -> RfResult thread=owner "Like rfSetLanguageText, from an 
   in size_t pathLength ""
 end
 
-fn rfAssetsPending -> RfResult thread=owner "How many asset files are still loading (from the network or decoding)."
+fn rfAssetsPending -> RfResult thread=owner read "How many asset files are still loading (from the network or decoding)."
   in RfContext context ""
   out uint32_t* pCount ""
 end
@@ -1126,18 +1208,18 @@ fn rfAcceptDrop -> RfResult thread=owner "After RF_INPUT_DROP_ENTER and RF_INPUT
   out size_t* pMimeLength ""
 end
 
-fn rfGetImeArea -> RfResult thread=owner "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
+fn rfGetImeArea -> RfResult thread=owner read "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
   in RfContext context ""
   out RfRect* pRect ""
 end
 
-fn rfDumpTree -> RfResult thread=owner "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."
+fn rfDumpTree -> RfResult thread=owner read "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."
   in RfContext context ""
   out const char** pText ""
   out size_t* pLength ""
 end
 
-fn rfDumpAccessibility -> RfResult thread=owner "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
+fn rfDumpAccessibility -> RfResult thread=owner read "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
   in RfContext context ""
   out const char** pText ""
   out size_t* pLength ""
@@ -1212,12 +1294,449 @@ fn rfTraceSave -> RfResult thread=free "Write what was recorded to a file: Chrom
   in size_t pathLength ""
 end
 
+# ==== Tree reads ================================================================
+# Walk and query the tree that markup or code built: what inspectors, script
+# hosts, test drivers and AI agents start from. All are owner-thread reads.
+# A node that is not there (no parent, no child, no match) is node 0 with RF_EMPTY.
+
+struct RfNodeBox stype=RF_STRUCTURE_TYPE_NODE_BOX "Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfRect borderBox "The border box (the same as rfGetLayout)."
+  RfRect contentBox "Inside the border and the padding: where the children and the text go."
+  RfSize scrollSize "The size of the children's area (more than the content box when it scrolls)."
+  RfRect screenBox "The border box on screen: scrolled and transformed (for a turned node, the upright box around it)."
+  float toScreen[6] "From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it."
+end
+
+fn rfGetRoot -> RfResult thread=owner read "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."
+  in RfContext context ""
+  out RfNode* pNode ""
+end
+
+fn rfGetParent -> RfResult thread=owner read "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNode* pParent ""
+end
+
+fn rfGetFirstChild -> RfResult thread=owner read "The first child of a node. Node 0 and RF_EMPTY when it has none."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNode* pChild ""
+end
+
+fn rfGetLastChild -> RfResult thread=owner read "The last child of a node. Node 0 and RF_EMPTY when it has none."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNode* pChild ""
+end
+
+fn rfGetNextSibling -> RfResult thread=owner read "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNode* pSibling ""
+end
+
+fn rfGetPreviousSibling -> RfResult thread=owner read "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNode* pSibling ""
+end
+
+fn rfGetChildCount -> RfResult thread=owner read "How many children a node has."
+  in RfContext context ""
+  in RfNode node ""
+  out uint32_t* pCount ""
+end
+
+fn rfGetChildren -> RfResult thread=owner read "The children of a node in order. Two-call idiom: pass NULL to get the count, then an array."
+  in RfContext context ""
+  in RfNode node ""
+  inout uint32_t* pCount ""
+  out RfNode* pChildren len=pCount optional ""
+end
+
+fn rfGetNodeType -> RfResult thread=owner read "The type of a node (rfGetTypeInfo tells its name and properties)."
+  in RfContext context ""
+  in RfNode node ""
+  out RfTypeId* pType ""
+end
+
+fn rfGetNodeById -> RfResult thread=owner read "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none."
+  in RfContext context ""
+  in const char* id len=idLength ""
+  in size_t idLength ""
+  out RfNode* pNode ""
+end
+
+fn rfQuerySelector -> RfResult thread=owner read "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector."
+  in RfContext context ""
+  in RfNode scope ""
+  in const char* selectors len=selectorsLength ""
+  in size_t selectorsLength ""
+  out RfNode* pNode ""
+end
+
+fn rfQuerySelectorAll -> RfResult thread=owner read "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once."
+  in RfContext context ""
+  in RfNode scope ""
+  in const char* selectors len=selectorsLength ""
+  in size_t selectorsLength ""
+  inout uint32_t* pCount ""
+  out RfNode* pNodes len=pCount optional ""
+end
+
+fn rfHitTest -> RfResult thread=owner read "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."
+  in RfContext context ""
+  in float x ""
+  in float y ""
+  out RfNode* pNode ""
+end
+
+fn rfGetNodeBox -> RfResult thread=owner read "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made)."
+  in RfContext context ""
+  in RfNode node ""
+  out RfNodeBox* pBox ""
+end
+
+fn rfGetComputedValue -> RfResult thread=owner read "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call."
+  in RfContext context ""
+  in RfNode node ""
+  in RfAtom property ""
+  out RfValue* pValue ""
+end
+
+fn rfGetText -> RfResult thread=owner read "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."
+  in RfContext context ""
+  in RfNode node ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+fn rfGetTextContent -> RfResult thread=owner read "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."
+  in RfContext context ""
+  in RfNode node ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+# ==== Events in reflection ======================================================
+
+struct RfEventInfo stype=RF_STRUCTURE_TYPE_EVENT_INFO "Reflection data of an event a node type sends as an action."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfAtom name "The event, e.g. 'drag-start'."
+  RfActionEvent event "RfAction.event of its actions (RF_ACTION_EMIT for events of native widgets)."
+  RfAtom handler "The handler property that holds the action name, e.g. 'on-drag'; 0 for none."
+  RfValueType payloadType "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."
+  const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
+end
+
+fn rfGetEventInfo -> RfResult thread=free read "Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first."
+  in RfContext context ""
+  in RfTypeId type ""
+  in uint32_t index ""
+  out RfEventInfo* pInfo ""
+end
+
+# ==== Node life-cycle for script hosts ==========================================
+# A host that keeps an object per node (a wrapper in a garbage-collected
+# language) stores it as the node's user data and drops it in the destroy
+# callback. Re-entrancy: while a callback of the engine runs (native widget
+# callbacks, the destroy callback), owner functions return RF_ERROR_BUSY,
+# changes through functions marked `any` are queued for the next frame,
+# and `free` functions, rfSetNodeUserData and rfGetNodeUserData work.
+
+struct RfDestroyedNode "A node that was destroyed, with the user data it had."
+  RfNode node "Its handle (already invalid)."
+  void* userData "What rfSetNodeUserData gave it, or NULL."
+end
+
+callback RfNodesDestroyedFn -> void "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call."
+  in void* userData "The userData given to rfSetNodesDestroyedCallback."
+  in const RfDestroyedNode* pNodes len=nodeCount "Valid during the call."
+  in uint32_t nodeCount ""
+end
+
+fn rfSetNodesDestroyedCallback -> RfResult thread=owner "Set the one destroy callback of the context; a second call replaces it, NULL removes it."
+  in RfContext context ""
+  in RfNodesDestroyedFn callback optional ""
+  in void* userData optional "Given back to the callback."
+end
+
+fn rfSetNodeUserData -> RfResult thread=owner "Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks."
+  in RfContext context ""
+  in RfNode node ""
+  in void* userData optional "NULL clears it."
+end
+
+fn rfGetNodeUserData -> RfResult thread=owner read "The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks."
+  in RfContext context ""
+  in RfNode node ""
+  out void** ppUserData ""
+end
+
+# ==== Batches: many changes in one call =========================================
+
+enum RfCommandType int32_t "What one RfCommand does."
+  RF_COMMAND_CREATE_NODE 0 "Make a node of the type `name` (an atom). Its handle goes to pNodes; later commands of the batch name it with nodeRef or otherRef."
+  RF_COMMAND_DESTROY_NODE 1 "Destroy `node` and its subtree."
+  RF_COMMAND_APPEND_CHILD 2 "Move `other` to the end of the children of `node`."
+  RF_COMMAND_INSERT_CHILD 3 "Move `other` to position `index` among the children of `node` (a large index appends)."
+  RF_COMMAND_DETACH_NODE 4 "Take `node` out of its parent (it stays alive)."
+  RF_COMMAND_SET_ROOT 5 "Make `node` the root."
+  RF_COMMAND_SET_PROPERTY 6 "Set the property `name` of `node` to `value`; a NULL-typed value resets it."
+end
+
+struct RfCommand stype=RF_STRUCTURE_TYPE_COMMAND "One change for rfApplyCommands. Zero it, set sType, then the fields its type uses."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCommandType type ""
+  RfAtom name "CREATE_NODE: the type name. SET_PROPERTY: the property."
+  RfNode node "The node the command changes (the parent for APPEND_CHILD and INSERT_CHILD)."
+  RfNode other "APPEND_CHILD and INSERT_CHILD: the child."
+  uint32_t nodeRef "Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch."
+  uint32_t otherRef "Not 0: the same for `other`."
+  uint32_t index "INSERT_CHILD: the position."
+  RfValue value "SET_PROPERTY: the value (string data is copied)."
+end
+
+fn rfApplyCommands -> RfResult thread=any "Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes."
+  in RfContext context ""
+  in const RfCommand* pCommands len=commandCount ""
+  in uint32_t commandCount ""
+  out RfNode* pNodes len=commandCount optional "commandCount handles: the node each CREATE_NODE command made (valid at once, even when queued), 0 for the other commands. NULL when not wanted."
+end
+
+# ==== Loaders and extensions ====================================================
+
+callback RfVoidFunction -> void "A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it."
+end
+
+fn rfGetProcAddress -> RfVoidFunction thread=free read "A function of this library by its name ('rfCreateContext'), for loaders and bindings that open the library at run time. NULL for an unknown name."
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+end
+
+struct RfExtensionProperties stype=RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES "An extension the library has."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* name "UTF-8, valid for the process lifetime."
+  size_t nameLength ""
+  uint32_t specVersion "The version of the extension."
+end
+
+fn rfEnumerateExtensions -> RfResult thread=free read "The extensions this library has. Two-call idiom. There are none yet: the count is 0."
+  inout uint32_t* pCount ""
+  out RfExtensionProperties* pProperties len=pCount optional ""
+end
+
 # ---------------------------------------------------------------------------
 # Built-in node types (runtime reflection). Property kinds:
 #   bool int float string color length edges enum(a|b|c)
 # Defaults: lengths are 'auto', '12px' or '50%'; colors '#rrggbb[aa]'.
 # Names follow CSS so markup, scripts and AI share one vocabulary.
 # ---------------------------------------------------------------------------
+
+# ---- the code editor (rf_widgets::code): <code-editor> ----
+
+enum RfCodeSeverity int32_t "How bad a diagnostic is."
+  RF_CODE_SEVERITY_ERROR 0 "A red squiggle."
+  RF_CODE_SEVERITY_WARNING 1 "A yellow squiggle."
+  RF_CODE_SEVERITY_INFO 2 "A blue squiggle."
+  RF_CODE_SEVERITY_HINT 3 "A thin gray line."
+end
+
+enum RfCodeMarkerKind int32_t "What a gutter marker shows."
+  RF_CODE_MARKER_BREAKPOINT 0 "A red dot."
+  RF_CODE_MARKER_BREAKPOINT_DISABLED 1 "A hollow dot."
+  RF_CODE_MARKER_BOOKMARK 2 "A bookmark."
+  RF_CODE_MARKER_ADDED 3 "A line added since the last commit (a green bar)."
+  RF_CODE_MARKER_MODIFIED 4 "A changed line (a blue bar)."
+  RF_CODE_MARKER_DELETED 5 "Lines were deleted after this line (a red wedge)."
+  RF_CODE_MARKER_CURRENT 6 "The line where a debugger stopped."
+end
+
+enum RfCodeEventType int32_t "What the user did in a code editor (rfCodeEditorNextEvent)."
+  RF_CODE_EVENT_CHANGE 0 "The text changed: offset and removed (bytes), start and end (the replaced range in the text before) and text (the new text). Changes come in the order they were applied."
+  RF_CODE_EVENT_RESYNC 1 "Many changes at once or a new text: read the whole text."
+  RF_CODE_EVENT_CURSOR 2 "A caret or selection moved."
+  RF_CODE_EVENT_SAVE 3 "Ctrl+S."
+  RF_CODE_EVENT_COPY 4 "Ctrl+C: put text on the clipboard."
+  RF_CODE_EVENT_CUT 5 "Ctrl+X: put text on the clipboard (it was removed)."
+  RF_CODE_EVENT_PASTE 6 "Ctrl+V: read the clipboard and call rfCodeEditorPaste."
+  RF_CODE_EVENT_FIND 7 "Ctrl+F: show a find bar."
+  RF_CODE_EVENT_REPLACE 8 "Ctrl+H: show a find and replace bar."
+  RF_CODE_EVENT_COMPLETION 9 "A completion list is wanted at offset (trigger: the typed character, or 0)."
+  RF_CODE_EVENT_HOVER 10 "The pointer rests on offset."
+  RF_CODE_EVENT_SIGNATURE 11 "Signature help is wanted at offset (trigger: an opening bracket or a comma)."
+  RF_CODE_EVENT_DEFINITION 12 "Go to the definition of what is at offset (Alt+click, F12)."
+  RF_CODE_EVENT_GUTTER_CLICK 13 "The marker column was clicked on line (toggle a breakpoint)."
+  RF_CODE_EVENT_COMPLETION_ACCEPTED 14 "An item of the completion list went in: offset is its index in the list."
+end
+
+struct RfCodePosition "A place in a code editor's text: line (from 0) and byte column."
+  uint32_t line ""
+  uint32_t column "Bytes from the line start (UTF-8)."
+end
+
+struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC "A problem in the text: a squiggly line with a message on hover."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCodePosition start ""
+  RfCodePosition end ""
+  RfCodeSeverity severity ""
+  const char* message ""
+  size_t messageLength ""
+  const char* source "Who found it (shown before the message), or NULL."
+  size_t sourceLength ""
+end
+
+struct RfCodeMarker stype=RF_STRUCTURE_TYPE_CODE_MARKER "A gutter marker."
+  RfStructureType sType ""
+  const void* pNext ""
+  uint32_t line ""
+  RfCodeMarkerKind kind ""
+end
+
+struct RfCodeFoldRange "Lines that can fold: the first stays visible, the rest up to the last hide."
+  uint32_t firstLine ""
+  uint32_t lastLine ""
+end
+
+struct RfCodeTextEdit "Replace the bytes start..end of the text with new text."
+  uint64_t start ""
+  uint64_t end ""
+  const char* text ""
+  size_t textLength ""
+end
+
+struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCodeEventType type ""
+  uint64_t offset "The byte offset it is about (CHANGE: where the replaced range starts)."
+  uint64_t removed "CHANGE: bytes replaced."
+  RfCodePosition start "CHANGE: the replaced range, in the text before the change."
+  RfCodePosition end ""
+  uint32_t startUtf16 "CHANGE: the columns of start and end in UTF-16 code units (as language servers count)."
+  uint32_t endUtf16 ""
+  uint32_t line "GUTTER_CLICK: the line."
+  uint32_t trigger "COMPLETION, SIGNATURE: the typed character (a code point), or 0."
+  const char* text "CHANGE: the new text. COPY, CUT: the text for the clipboard."
+  size_t textLength ""
+end
+
+fn rfCodeEditorRegister -> RfResult thread=owner "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."
+  in RfContext context ""
+end
+
+fn rfCodeEditorSetText -> RfResult thread=owner "Give a code editor a new text (undo, folds and diagnostics start over)."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+fn rfCodeEditorGetText -> RfResult thread=owner read "The whole text of a code editor. Valid until the next call of this function or a dump call."
+  in RfContext context ""
+  in RfNode node ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+fn rfCodeEditorSetLanguage -> RfResult thread=owner "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* language len=languageLength ""
+  in size_t languageLength ""
+end
+
+fn rfCodeEditorSetDiagnostics -> RfResult thread=owner "Set the diagnostics of a code editor (they replace the ones before)."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeDiagnostic* pDiagnostics len=diagnosticCount optional ""
+  in uint32_t diagnosticCount ""
+end
+
+fn rfCodeEditorSetMarkers -> RfResult thread=owner "Set the gutter markers of a code editor (they replace the ones before)."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeMarker* pMarkers len=markerCount optional ""
+  in uint32_t markerCount ""
+end
+
+fn rfCodeEditorSetFoldRanges -> RfResult thread=owner "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeFoldRange* pRanges len=rangeCount optional ""
+  in uint32_t rangeCount ""
+end
+
+fn rfCodeEditorFold -> RfResult thread=owner "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."
+  in RfContext context ""
+  in RfNode node ""
+  in uint32_t line ""
+  in RfBool32 fold "1 folds, 0 unfolds."
+end
+
+fn rfCodeEditorPaste -> RfResult thread=owner "Paste text at every caret (one line per caret when the counts match)."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+fn rfCodeEditorApplyEdits -> RfResult thread=owner "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeTextEdit* pEdits len=editCount ""
+  in uint32_t editCount ""
+end
+
+fn rfCodeEditorNextEvent -> RfResult thread=owner "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."
+  in RfContext context ""
+  in RfNode node ""
+  out RfCodeEvent* pEvent ""
+end
+
+callback RfWakeFn -> void "Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it."
+  in void* userData "The userData given with the callback."
+end
+
+fn rfLanguageServerConfigure -> RfResult thread=owner "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."
+  in RfContext context ""
+  in const char* configPath len=configPathLength optional "A config file, or NULL for the built-in servers only."
+  in size_t configPathLength ""
+  in const char* workspace len=workspaceLength optional "The workspace folder, or NULL."
+  in size_t workspaceLength ""
+end
+
+fn rfLanguageServerSetWakeCallback -> RfResult thread=owner "Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run."
+  in RfContext context ""
+  in RfWakeFn callback optional ""
+  in void* userData optional "Given back to the callback."
+end
+
+fn rfCodeEditorStartLanguageServer -> RfResult thread=owner "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+end
+
+fn rfCodeEditorStopLanguageServer -> RfResult thread=owner "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."
+  in RfContext context ""
+  in RfNode node ""
+end
+
+fn rfCodeEditorGetLanguageServerStatus -> RfResult thread=owner "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."
+  in RfContext context ""
+  in RfNode node ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
 
 type node "Base of every UI node: CSS box model + flexbox."
   category Layout
@@ -1235,6 +1754,10 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop max-height length auto flags=layout,animatable ""
   prop margin edges 0 flags=layout,animatable "top right bottom left"
   prop padding edges 0 flags=layout,animatable "top right bottom left"
+  prop margin-inline-start length auto flags=layout "The margin on the side where text starts: left, or right with direction: rtl. Replaces that side of margin. auto: not set."
+  prop margin-inline-end length auto flags=layout "The margin on the side where text ends. auto: not set."
+  prop padding-inline-start length auto flags=layout "The padding on the side where text starts: left, or right with direction: rtl. Replaces that side of padding. auto: not set."
+  prop padding-inline-end length auto flags=layout "The padding on the side where text ends. auto: not set."
   category Flex
   prop flex-direction enum(row|column|row-reverse|column-reverse) row flags=layout ""
   prop flex-wrap enum(nowrap|wrap) nowrap flags=layout ""
@@ -1276,13 +1799,16 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop font-style enum(normal|italic|oblique) normal flags=layout,inherited "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop letter-spacing float 0 flags=layout,inherited "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."
-  prop text-align enum(start|center|end) start flags=layout,inherited ""
+  prop text-align enum(start|center|end|left|right) start flags=layout,inherited "start and end follow the direction: start is the left side, or the right side of right-to-left text. left and right are fixed sides."
+  prop direction enum(ltr|rtl) ltr flags=layout,inherited "The base direction of text and layout. rtl: paragraphs start at the right, flex rows and grid columns run from right to left, blocks and start-aligned items sit at the right, and the inline-start side is the right side. Text of the other direction inside a paragraph is still ordered by the Unicode bidirectional algorithm."
+  prop unicode-bidi enum(normal|embed|isolate|bidi-override|plaintext) normal flags=layout "For the text of a text node. bidi-override: every character runs in the node's direction, whatever it is. plaintext: each paragraph takes its direction from its first strong character (direction is used for alignment only when there is none). normal, embed and isolate: the node's direction is the paragraph direction."
   prop white-space enum(normal|nowrap|pre) normal flags=layout,inherited "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."
   prop font-smooth enum(auto|subpixel|grayscale|none) auto flags=paint,inherited "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."
   prop text-rendering enum(auto|optimizeLegibility|geometricPrecision|optimizeSpeed) auto flags=paint,inherited "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."
   prop vertical-align enum(baseline|middle|top|bottom) baseline flags=layout "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."
   category Identity
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
+  prop dir enum(auto|ltr|rtl) auto flags=layout "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
   category Behavior
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
@@ -1295,7 +1821,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
   category Accessibility
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox|terminal|table|grid|treegrid|row|cell|gridcell|columnheader|rowheader) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox|terminal|table|grid|treegrid|row|cell|gridcell|columnheader|rowheader|math) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
   prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."
@@ -1333,6 +1859,21 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop scroll-snap-type string "" flags= "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."
   prop scroll-snap-align string "" flags= "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."
   prop scroll-padding edges 0 flags= "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."
+  event click handler=on-click "The node (or a child without its own handler) was clicked."
+  event press handler=on-press "A pointer button went down on the node."
+  event release handler=on-release "A pointer button went up on the node."
+  event double-click handler=on-double-click "A second click on the same node within 0.4 s."
+  event key handler=on-key "A key was pressed while the node or a child had the focus (RfAction.key and character)."
+  event enter handler=on-hover "The pointer entered the node."
+  event leave handler=on-hover "The pointer left the node."
+  event dismiss handler=on-dismiss "A press outside the node, or Escape."
+  event drag-start handler=on-drag "The pointer moved 4 px while pressed."
+  event drag handler=on-drag "The pointer moved during a drag (RfAction.dx and dy: from the start)."
+  event drag-end handler=on-drag "The button was released; RfAction.target is the drop target."
+  event drag-cancel handler=on-drag "Escape was pressed during the drag."
+  event drop-enter handler=on-drop "A drag from another app or window moved onto the node."
+  event drop-leave handler=on-drop "That drag moved off the node, left the window or was dropped elsewhere."
+  event drop handler=on-drop payload=string "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image."
 end
 
 type box : node "A rectangle that lays out its children (like an HTML div)."
@@ -1349,6 +1890,8 @@ type svg : node "A vector image (SVG subset). It takes the image's size unless w
   prop placeholder string "" flags=layout "A registered SVG name shown while src is loading."
   prop on-load string "" flags= "Action name sent when the src file has loaded."
   prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
+  event load handler=on-load payload=string "The src file arrived; the payload is its path."
+  event error handler=on-error payload=string "The src file could not be loaded; the payload is 'path: reason'."
 end
 
 type input : text "A single-line text field. The typed text is its text property."
@@ -1364,6 +1907,8 @@ type input : text "A single-line text field. The typed text is its text property
   prop min string "" flags= "Form validation: the text must be a number, at least this one. Empty: no limit."
   prop max string "" flags= "Form validation: the text must be a number, at most this one. Empty: no limit."
   prop validate string "" flags= "Form validation: names of validators the app registered, separated by spaces."
+  event change handler=on-change "The text was edited (read it with rfGetText)."
+  event submit handler=on-submit "Enter was pressed (Ctrl+Enter in a textarea)."
 end
 
 type textarea : input "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
@@ -1404,12 +1949,16 @@ type image : node "Pixels the app provides with Ui::set_image (a 3D view, a phot
   prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
   prop playing bool true flags=paint "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."
+  event load handler=on-load payload=string "The src file arrived and was decoded; the payload is its path."
+  event error handler=on-error payload=string "The src file could not be loaded; the payload is 'path: reason'."
 end
 
 type include : box "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then."
   prop src string "" flags= "Asset path or URL of the markup file."
   prop on-load string "" flags= "Action name sent when the file has loaded."
   prop on-error string "" flags= "Action name sent when the file cannot be loaded."
+  event load handler=on-load payload=string "The markup file arrived; the payload is its path."
+  event error handler=on-error payload=string "The markup file could not be loaded; the payload is 'path: reason'."
 end
 
 type canvas : node "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS."

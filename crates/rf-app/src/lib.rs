@@ -137,8 +137,8 @@ impl AppWindow {
                 ui.set_modifiers(key_mods(key, *pressed, *mods));
                 map_event(event).map(|i| ui.input(i)).unwrap_or_default()
             }
-            // typed text only goes to a text field
-            pf::Event::Text { .. } if ui.editing().is_none() => Vec::new(),
+            // typed text only goes to a text field or a native widget (a code editor)
+            pf::Event::Text { .. } if ui.editing().is_none() && !ui.native_focused() => Vec::new(),
             pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
             _ => {
                 let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
@@ -159,6 +159,8 @@ impl AppWindow {
         }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
+        // before asking the UI: a window moved to another screen draws again
+        follow_screen(&mut self.ui, &self.window);
         if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
             return false;
         }
@@ -227,7 +229,7 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
 /// After a window was drawn: its input method, cursor and warnings follow
 /// the UI.
 pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
-    window.set_ime_allowed(ui.editing().is_some());
+    window.set_ime_allowed(ui.editing().is_some() || ui.native_focused());
     if let Some(r) = ui.ime_area() {
         window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
     }
@@ -444,8 +446,7 @@ impl Renderer {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
-        // the screen's color stripes, for LCD text (they can change with the screen)
-        ui.set_subpixel_order(subpixel_order(window.subpixel()));
+        follow_screen(ui, window);
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
@@ -502,6 +503,14 @@ impl Renderer {
             }
         }
     }
+}
+
+/// Tell `ui` about the screen `window` is on: the layout of its color
+/// stripes, for LCD text. Each window has its own UI, and each can be on
+/// another screen (or move to one), so this is done per window before every
+/// frame. A changed layout makes the UI want a new frame.
+pub fn follow_screen(ui: &mut Ui, window: &pf::Window) {
+    ui.set_subpixel_order(subpixel_order(window.subpixel()));
 }
 
 /// Present the frame's list with the profiler's viewer on top. Vulkan
@@ -972,5 +981,43 @@ mod tests {
         }
         assert_eq!(names, ["tools.click", "main.click"]);
         assert!(main.window.last_frame().is_some() && tools.window.last_frame().is_some());
+    }
+
+    /// How the text of a window's last frame is smoothed.
+    fn smoothing(w: &mut AppWindow) -> Vec<rf_render::Smoothing> {
+        let cmds = &w.ui.display_list().cmds;
+        cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { render, .. } = c { Some(render.smoothing) } else { None }).collect()
+    }
+
+    #[test]
+    fn each_window_draws_lcd_text_for_its_own_screen() {
+        use rf_render::Smoothing;
+        // (RF_SUBPIXEL would force one layout for every window)
+        if std::env::var("RF_SUBPIXEL").is_ok() {
+            return;
+        }
+        let mut platform = pf::Platform::headless();
+        let ui = || {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(r##"<box style="width: 200; height: 100; background-color: #ffffff"><text style="color: #000000">Text</text></box>"##).unwrap();
+            ui.set_root(root).unwrap();
+            ui
+        };
+        let desc = pf::WindowDesc { width: 200, height: 100, ..Default::default() };
+        let mut left = AppWindow::open(&mut platform, &desc, ui(), None).unwrap();
+        let mut right = AppWindow::open(&mut platform, &desc, ui(), Some(&left.renderer)).unwrap();
+        // two monitors with other stripe layouts
+        platform.inject_subpixel(left.id(), pf::Subpixel::Rgb);
+        platform.inject_subpixel(right.id(), pf::Subpixel::VerticalBgr);
+        assert!(left.draw() && right.draw());
+        assert_eq!(smoothing(&mut left), [Smoothing::Lcd(renderfi::SubpixelOrder::Rgb)]);
+        assert_eq!(smoothing(&mut right), [Smoothing::Lcd(renderfi::SubpixelOrder::VBgr)]);
+        assert!(!left.draw() && !right.draw());
+        // one window moves to a screen without stripes: only that one draws again, in gray
+        platform.inject_subpixel(right.id(), pf::Subpixel::None);
+        assert!(!left.draw(), "the other window's screen did not change");
+        assert!(right.draw(), "an idle window draws again when its screen changes");
+        assert_eq!(smoothing(&mut right), [Smoothing::Gray]);
+        assert_eq!(smoothing(&mut left), [Smoothing::Lcd(renderfi::SubpixelOrder::Rgb)]);
     }
 }

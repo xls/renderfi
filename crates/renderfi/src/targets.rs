@@ -10,6 +10,8 @@
 //!   a target (UI to texture). The CPU renderer draws the queue in
 //!   `render_into`; a GPU app takes it with `take_target_jobs` and gives each
 //!   job to its backend's `run_target_job`.
+//! - `destroy_target` queues the end of a target the same way: the job
+//!   tells the backend to free the texture. The app calls nothing else.
 
 use crate::{DisplayList, Error, NodeId, Ui};
 use rf_render::gpu::TargetJob;
@@ -36,12 +38,17 @@ impl Ui {
         self.images.get(name).filter(|i| i.target_name().is_some()).map(|i| (i.width, i.height))
     }
 
-    /// Forget the target (the image node shows nothing). A GPU app also
-    /// calls its backend's `destroy_target` to free the texture.
+    /// Forget the target: the image node shows nothing, and the renderer
+    /// frees the texture. That goes through the jobs a GPU app hands to its
+    /// backend anyway (`take_target_jobs`, `run_target_job`), so this is
+    /// the one call that ends a target.
     pub fn destroy_target(&mut self, name: &str) {
+        // lists still waiting for it are not drawn
         self.target_jobs.retain(|j| j.name != name);
         if self.target_size(name).is_some() {
             self.remove_image(name);
+            self.target_jobs.push(TargetJob::destroy(name));
+            self.frame.invalidate_paint(); // a frame hands the job on
         }
     }
 
@@ -52,8 +59,9 @@ impl Ui {
         let Some((width, height)) = self.target_size(name) else {
             return Err(Error::InvalidArgument("no render target with this name (create_target makes one)"));
         };
-        self.target_jobs.retain(|j| j.name != name);
-        self.target_jobs.push(TargetJob { name: name.to_string(), width, height, list, scale, clear });
+        // (a waiting `destroy` stays: it ends the texture this target had before)
+        self.target_jobs.retain(|j| j.name != name || j.destroy);
+        self.target_jobs.push(TargetJob { name: name.to_string(), width, height, list, scale, clear, destroy: false });
         self.frame.invalidate_paint(); // a new frame is needed
         Ok(())
     }
@@ -86,7 +94,8 @@ impl Ui {
 
     /// The CPU path: draw the waiting lists into the pixels of their targets.
     pub(crate) fn run_target_jobs(&mut self, renderer: &mut FatmapRenderer) {
-        for job in std::mem::take(&mut self.target_jobs) {
+        // (a destroyed target has no image any more: nothing to free here)
+        for job in std::mem::take(&mut self.target_jobs).into_iter().filter(|j| !j.destroy) {
             let Some(image) = self.images.get(&job.name).filter(|i| i.target_name().is_some()) else { continue };
             let (width, height) = (image.width.max(1), image.height.max(1));
             let mut surface = Surface::new(width, height);
@@ -160,5 +169,23 @@ mod tests {
         assert_eq!(rects, [(0.0, 0.0, 40.0), (0.0, 0.0, 10.0)]);
         assert!(ui.take_target_jobs().is_empty());
         assert_eq!(ui.display_list().len(), frame_cmds, "the frame's own list is kept");
+
+        // destroying the target tells the backend through the same queue
+        ui.render_node_to_target("copy", card, 2.0, 0xFF00_0000).unwrap();
+        ui.destroy_target("copy");
+        assert!(ui.needs_render(100.0, 80.0), "a frame hands the job on");
+        let jobs = ui.take_target_jobs();
+        assert_eq!(jobs.iter().map(|j| (j.name.as_str(), j.destroy)).collect::<Vec<_>>(), [("copy", true)], "the waiting list is dropped");
+        // made again right away: the old texture goes first, then the new list is drawn
+        ui.create_target("copy", 80, 40);
+        ui.destroy_target("copy");
+        ui.create_target("copy", 20, 10);
+        ui.update(100.0, 80.0);
+        ui.render_node_to_target("copy", card, 1.0, 0xFF00_0000).unwrap();
+        let jobs = ui.take_target_jobs();
+        assert_eq!(jobs.iter().map(|j| (j.destroy, j.width)).collect::<Vec<_>>(), [(true, 0), (false, 20)]);
+        // a target that never was: nothing to do
+        ui.destroy_target("nothing");
+        assert!(ui.take_target_jobs().is_empty());
     }
 }

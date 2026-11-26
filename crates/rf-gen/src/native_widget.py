@@ -55,7 +55,7 @@ def _rect(x, y, width, height):
 
 def text_style(color, size=0.0, bold=False, monospace=False):
     """How to draw or measure text. Size 0: the node's CSS font-size."""
-    return RfTextStyle(color, size, int(bold), int(monospace))
+    return RfTextStyle(color=color, fontSize=size, bold=int(bold), monospace=int(monospace))
 
 def _style_arg(style):
     return ctypes.byref(style) if style is not None else None
@@ -462,6 +462,7 @@ def register_native_widget(lib, ctx, name, cls, base="box", properties=None, def
     properties = properties or {}
     props = (RfPropertyDesc * max(len(properties), 1))()
     for i, (pname, default) in enumerate(properties.items()):
+        props[i].sType = RF_STRUCTURE_TYPE_PROPERTY_DESC  # arrays do not run __init__
         props[i].name, props[i].nameLength = chars(pname)
         props[i].valueType = kinds[type(default)]
         props[i].flags = RF_PROPERTY_PAINT_BIT
