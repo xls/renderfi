@@ -233,7 +233,7 @@ fn main() {
 }
 
 fn map_mods(m: pf::Modifiers) -> Mods {
-    Mods { shift: m.shift, ctrl: m.ctrl, alt: m.alt }
+    Mods { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
 }
 
 fn map_button(b: pf::MouseButton) -> Option<MouseButton> {

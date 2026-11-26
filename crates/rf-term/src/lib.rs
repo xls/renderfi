@@ -3,7 +3,8 @@
 //! - [`parser`]: the DEC/ANSI state machine (Paul Williams), UTF-8 text.
 //! - [`screen`]: the cell grid with attributes, cursor, scroll region,
 //!   alternate screen, scrollback, wide characters, tabs and modes.
-//! - [`keys`]: keys, paste and mouse events to bytes for the program.
+//! - [`keys`]: keys (legacy xterm or the kitty keyboard protocol), paste
+//!   and mouse events to bytes for the program.
 //! - [`selection`]: text selection that follows lines into the scrollback.
 //! - [`pty`]: run the shell on a pseudo terminal (Linux).
 //! - [`graphics`]: images: the kitty graphics protocol, iTerm2 inline
@@ -19,9 +20,8 @@
 //! assert_eq!(t.screen.line(0).text(0, 80, true), "red");
 //! ```
 //!
-//! Not handled yet: grapheme clusters (combining marks are dropped),
-//! reflow on resize, OSC 52 clipboard, hyperlinks, kitty animation and
-//! unicode placeholders.
+//! Not handled yet: grapheme clusters (combining marks are dropped) and
+//! kitty animation.
 
 pub mod cell;
 pub mod graphics;
@@ -33,8 +33,8 @@ pub mod selection;
 mod width;
 mod width_table;
 
-pub use cell::{Attr, Cell, Color, Row, flags};
-pub use screen::{CursorShape, Modes, MouseMode, Screen};
+pub use cell::{Attr, Cell, Color, Extra, Row, UnderlineStyle, flags};
+pub use screen::{ClipboardPolicy, ClipboardRequest, CursorShape, Modes, MouseMode, PLACEHOLDER, Screen};
 pub use width::char_width;
 
 /// A parser and a screen: feed it the program's output.
@@ -59,3 +59,6 @@ mod tests;
 
 #[cfg(test)]
 mod tests_images;
+
+#[cfg(test)]
+mod tests_features;

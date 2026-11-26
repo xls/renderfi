@@ -154,8 +154,21 @@ pub enum Event {
 pub struct Graphics {
     images: Vec<Image>,
     placements: Vec<Placement>,
+    /// Kitty virtual placements (`U=1`), shown by unicode placeholder cells.
+    virtual_placements: Vec<VirtualPlacement>,
     events: Vec<Event>,
     seq: u64,
+}
+
+/// A kitty virtual placement (`a=p,U=1`): the image fitted into
+/// `cols x rows` cells, shown where the text has placeholder cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VirtualPlacement {
+    pub uid: u64,
+    /// Kitty placement id, 0 when none.
+    pub id: u32,
+    pub cols: u32,
+    pub rows: u32,
 }
 
 fn next_uid() -> u64 {
@@ -169,6 +182,27 @@ impl Graphics {
     }
     pub fn placements(&self) -> &[Placement] {
         &self.placements
+    }
+    pub fn virtual_placements(&self) -> &[VirtualPlacement] {
+        &self.virtual_placements
+    }
+    /// The virtual placement of the image with kitty id `id` and placement
+    /// id `pid` (0: any of the image's).
+    pub fn virtual_placement(&self, id: u32, pid: u32) -> Option<VirtualPlacement> {
+        let uid = self.by_id(id)?.uid;
+        self.virtual_placements.iter().find(|v| v.uid == uid && (pid == 0 || v.id == pid || v.id == 0)).copied()
+    }
+    /// Remove the virtual placements of image `uid` (with id `pid`, or all
+    /// when 0). True when one was removed.
+    pub(crate) fn remove_virtual(&mut self, uid: u64, pid: u32) -> bool {
+        let n = self.virtual_placements.len();
+        self.virtual_placements.retain(|v| !(v.uid == uid && (pid == 0 || v.id == pid)));
+        n != self.virtual_placements.len()
+    }
+    /// Add a virtual placement; one with the same image and id is replaced.
+    pub fn place_virtual(&mut self, v: VirtualPlacement) {
+        self.virtual_placements.retain(|q| !(q.uid == v.uid && q.id == v.id));
+        self.virtual_placements.push(v);
     }
     /// Change placements with `f`; those it returns false for are removed.
     pub(crate) fn update_placements(&mut self, f: impl FnMut(&mut Placement) -> bool) {
@@ -227,6 +261,11 @@ impl Graphics {
                     p.uid = uid;
                 }
             }
+            for p in &mut self.virtual_placements {
+                if p.uid == old_uid {
+                    p.uid = uid;
+                }
+            }
             self.events.push(Event::Removed(old_uid));
         } else {
             self.images.push(img);
@@ -248,6 +287,7 @@ impl Graphics {
         if let Some(i) = self.images.iter().position(|i| i.uid == uid) {
             self.images.remove(i);
             self.placements.retain(|p| p.uid != uid);
+            self.virtual_placements.retain(|p| p.uid != uid);
             self.events.push(Event::Removed(uid));
         }
     }
@@ -286,6 +326,7 @@ impl Graphics {
             self.events.push(Event::Removed(img.uid));
         }
         self.placements.clear();
+        self.virtual_placements.clear();
     }
 
     /// The image to drop first: the oldest one without placements, else the oldest one.

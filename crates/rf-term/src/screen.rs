@@ -2,13 +2,19 @@
 //! alternate screen. [`Screen`] implements [`Perform`], so the parser drives
 //! it directly.
 
-use crate::cell::{Attr, Cell, Color, Row, flags};
+use crate::cell::{Attr, Cell, Color, Row, UnderlineStyle, flags};
 use crate::graphics::{self, Graphics};
 use crate::parser::{Params, Perform};
 use crate::width::char_width;
 use std::collections::VecDeque;
 
+mod extras;
 mod images;
+mod io;
+mod reflow;
+
+pub use extras::PLACEHOLDER;
+pub use io::{ClipboardPolicy, ClipboardRequest};
 
 /// How mouse events are reported to the program (DECSET 9/1000/1002/1003).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +67,12 @@ pub struct Modes {
     pub mouse_sgr: bool,
     /// Mode 1004: send focus in/out.
     pub focus_events: bool,
+    /// Mode 2026: the program is drawing a frame; hold rendering until it
+    /// ends (the app decides how long to wait at most).
+    pub synchronized: bool,
+    /// Kitty keyboard protocol flags (`CSI > flags u`); 0 is the legacy
+    /// encoding. See [`crate::keys::kitty`].
+    pub keyboard: u8,
 }
 
 impl Default for Modes {
@@ -79,6 +91,8 @@ impl Default for Modes {
             mouse: MouseMode::Off,
             mouse_sgr: false,
             focus_events: false,
+            synchronized: false,
+            keyboard: 0,
         }
     }
 }
@@ -156,6 +170,16 @@ pub struct Screen {
     kitty: Option<graphics::kitty::Transfer>,
     iterm: Option<images::ItermLoad>,
     sixel: Option<graphics::sixel::Sixel>,
+    extras: extras::Extras,
+    clipboard_policy: io::ClipboardPolicy,
+    clipboard: Vec<io::ClipboardRequest>,
+    osc52: Option<io::Osc52>,
+    /// Kitty keyboard flag stacks of the primary [0] and alternate [1]
+    /// screens, and the flags of the screen not in use.
+    keyboard: [Vec<u8>; 2],
+    other_keyboard: u8,
+    /// Text, background and cursor color (0xRRGGBB) for OSC 10/11/12 queries.
+    theme_colors: [u32; 3],
 }
 
 impl Screen {
@@ -196,6 +220,13 @@ impl Screen {
             kitty: None,
             iterm: None,
             sixel: None,
+            extras: extras::Extras::default(),
+            clipboard_policy: io::ClipboardPolicy::default(),
+            clipboard: Vec::new(),
+            osc52: None,
+            keyboard: [Vec::new(), Vec::new()],
+            other_keyboard: 0,
+            theme_colors: [0xD0D0D0, 0x000000, 0xD0D0D0],
         }
     }
 
@@ -303,47 +334,128 @@ impl Screen {
 
     // ---- size ---------------------------------------------------------------
 
-    /// Change the size. Lines are cut or padded (no reflow). When the
-    /// screen gets shorter, lines above the cursor go to the scrollback;
-    /// when it gets taller, lines come back from it.
+    /// Change the size. The primary screen and its scrollback are reflowed
+    /// (see `screen/reflow.rs`): lines that wrapped are wrapped again at
+    /// the new width, and the cursor, the saved cursor and image anchors
+    /// stay on their text. The cursor keeps its row when it can; when the
+    /// screen gets shorter, lines above it go to the scrollback, and when
+    /// it gets taller, lines come back from it. The alternate screen is cut
+    /// or padded (no reflow), as in other terminals.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let (cols, rows) = (cols.max(1), rows.max(1));
         if (cols, rows) == (self.cols, self.rows) {
             return;
         }
+        let alt_shift = self.resize_alt(cols, rows);
+        self.reflow_primary(cols, rows);
+        self.cols = cols;
+        self.rows = rows;
+        self.cursor.x = self.cursor.x.min(cols - 1);
+        self.cursor.y = self.cursor.y.min(rows - 1);
+        for s in &mut self.saved {
+            s.cursor.x = s.cursor.x.min(cols - 1);
+            s.cursor.y = s.cursor.y.min(rows - 1);
+        }
+        self.top = 0;
+        self.bottom = rows - 1;
+        let old = self.tabs.len();
+        self.tabs.resize(cols, false);
+        for x in old..cols {
+            self.tabs[x] = x % 8 == 0;
+        }
+        self.view_offset = self.view_offset.min(self.scrollback.len());
+        let alt_g = if self.alt_active { &mut self.graphics } else { &mut self.other_graphics };
+        Self::shift_images(alt_g, alt_shift, 0);
+        self.version += 1;
+    }
+
+    /// Reflow the primary screen and its scrollback to `cols x rows`.
+    fn reflow_primary(&mut self, cols: usize, rows: usize) {
+        let alt = self.alt_active;
+        let sb = self.scrollback.len();
+        let grid = std::mem::take(if alt { &mut self.other } else { &mut self.grid });
+        // the cursor of the primary screen: saved by 1049 while the alternate one is shown
+        let cursor = if alt { self.saved[0].cursor } else { self.cursor };
+        // points: the cursor, the saved cursor, the screen's first row, image anchors
+        let mut points: Vec<reflow::Point> = vec![(sb + cursor.y, cursor.x + cursor.pending_wrap as usize), (sb + self.saved[0].cursor.y, self.saved[0].cursor.x), (sb, 0)];
+        let g = if alt { &self.other_graphics } else { &self.graphics };
+        let anchors: Vec<i64> = g.placements().iter().map(|p| p.row).collect();
+        for (p, &row) in g.placements().iter().zip(&anchors) {
+            points.push(((sb as i64 + row).max(0) as usize, p.col));
+        }
+        let mut all: Vec<Row> = Vec::with_capacity(sb + grid.len());
+        all.extend(self.scrollback.drain(..));
+        all.extend(grid);
+        let all = if cols != self.cols { reflow::reflow(all, cols, &mut points) } else { all };
+        let mut all: VecDeque<Row> = all.into();
+        // the screen's first line stays at the top; lines come back from the
+        // scrollback when the screen grows; the cursor stays on the screen
+        let c = points[0].0;
+        let grow = rows.saturating_sub(self.rows);
+        let mut top = points[2].0.saturating_sub(grow).min(c);
+        if c - top >= rows {
+            top = c + 1 - rows;
+        }
+        // lines with text below the cursor stay on the screen if they can
+        let content_end = all.iter().rposition(|r| !r.is_blank()).map_or(0, |i| i + 1);
+        if content_end > top + rows {
+            top = (content_end - rows).min(c);
+        }
+        all.truncate(top + rows);
+        while all.len() < top + rows {
+            all.push_back(Row::new(cols, Cell::default()));
+        }
+        let new_grid = all.split_off(top);
+        // the history, within its limit
+        let over = all.len().saturating_sub(self.scrollback_limit);
+        all.drain(..over);
+        self.dropped += over as u64;
+        self.scrollback = all;
+        let top = top as i64;
+        let place = |(r, x): reflow::Point| -> (usize, usize, bool) {
+            let y = (r as i64 - top).clamp(0, rows as i64 - 1) as usize;
+            if x >= cols { (cols - 1, y, true) } else { (x, y, false) }
+        };
+        let (x, y, pending) = place(points[0]);
+        let primary = if alt { &mut self.saved[0].cursor } else { &mut self.cursor };
+        primary.x = x;
+        primary.y = y;
+        primary.pending_wrap = pending && !alt;
+        if !alt {
+            let (x, y, _) = place(points[1]);
+            self.saved[0].cursor.x = x;
+            self.saved[0].cursor.y = y;
+        }
+        if alt {
+            self.other = new_grid;
+        } else {
+            self.grid = new_grid;
+        }
+        // image anchors follow their cells
+        let first = -(self.scrollback.len() as i64);
+        let g = if alt { &mut self.other_graphics } else { &mut self.graphics };
+        let mut i = 3;
+        g.update_placements(|p| {
+            let (r, x) = points[i];
+            let old_abs = sb as i64 + anchors[i - 3];
+            i += 1;
+            // an anchor above the history keeps its distance to the first row
+            p.row = if old_abs < 0 { old_abs - top } else { r as i64 - top };
+            p.col = x.min(cols - 1);
+            p.cut_top = p.cut_top.max((first - p.row).max(0) as usize);
+            p.cut_top + p.cut_bottom < p.rows
+        });
+    }
+
+    /// Cut or pad the alternate screen. Returns the rows it moved by.
+    fn resize_alt(&mut self, cols: usize, rows: usize) -> i64 {
         let blank = Cell::default();
-        for row in self.grid.iter_mut().chain(self.other.iter_mut()) {
+        let mut alt = std::mem::take(if self.alt_active { &mut self.grid } else { &mut self.other });
+        for row in alt.iter_mut() {
             resize_row(row, cols, blank);
         }
-        // the primary screen keeps history; the alternate one does not
-        let (mut primary, mut alt) = if self.alt_active { (std::mem::take(&mut self.other), std::mem::take(&mut self.grid)) } else { (std::mem::take(&mut self.grid), std::mem::take(&mut self.other)) };
-        let mut primary_y = if self.alt_active { self.saved[0].cursor.y } else { self.cursor.y };
         let mut alt_y = if self.alt_active { self.cursor.y } else { 0 };
-        // rows the primary and the alternate screen moved down (images follow)
-        let (mut primary_shift, mut alt_shift) = (0i64, 0i64);
-        // primary: keep the cursor line on screen
-        while primary.len() > rows {
-            // drop empty lines below the cursor first
-            if primary.len() - 1 > primary_y && primary.back().is_some_and(|r| r.cells.iter().all(|c| *c == blank)) {
-                primary.pop_back();
-            } else {
-                let r = primary.pop_front().unwrap();
-                self.push_scrollback(r);
-                primary_y = primary_y.saturating_sub(1);
-                primary_shift -= 1;
-            }
-        }
-        while primary.len() < rows {
-            match self.scrollback.pop_back() {
-                Some(mut r) => {
-                    resize_row(&mut r, cols, blank);
-                    primary.push_front(r);
-                    primary_y += 1;
-                    primary_shift += 1;
-                }
-                None => primary.push_back(Row::new(cols, blank)),
-            }
-        }
+        let mut alt_shift = 0i64;
         while alt.len() > rows {
             if alt.len() - 1 > alt_y {
                 alt.pop_back();
@@ -358,35 +470,12 @@ impl Screen {
         }
         if self.alt_active {
             self.grid = alt;
-            self.other = primary;
             self.cursor.y = alt_y;
-            self.saved[0].cursor.y = primary_y.min(rows - 1);
+            self.cursor.pending_wrap = false;
         } else {
-            self.grid = primary;
             self.other = alt;
-            self.cursor.y = primary_y;
         }
-        self.cols = cols;
-        self.rows = rows;
-        self.cursor.x = self.cursor.x.min(cols - 1);
-        self.cursor.y = self.cursor.y.min(rows - 1);
-        self.cursor.pending_wrap = false;
-        for s in &mut self.saved {
-            s.cursor.x = s.cursor.x.min(cols - 1);
-            s.cursor.y = s.cursor.y.min(rows - 1);
-        }
-        self.top = 0;
-        self.bottom = rows - 1;
-        let old = self.tabs.len();
-        self.tabs.resize(cols, false);
-        for x in old..cols {
-            self.tabs[x] = x % 8 == 0;
-        }
-        self.view_offset = self.view_offset.min(self.scrollback.len());
-        let (primary_g, alt_g) = if self.alt_active { (&mut self.other_graphics, &mut self.graphics) } else { (&mut self.graphics, &mut self.other_graphics) };
-        Self::shift_images(primary_g, primary_shift, -(self.scrollback.len() as i64));
-        Self::shift_images(alt_g, alt_shift, 0);
-        self.version += 1;
+        alt_shift
     }
 
     // ---- helpers --------------------------------------------------------------
@@ -547,7 +636,9 @@ impl Screen {
         };
         let w = char_width(c);
         if w == 0 {
-            // combining marks and joiners: grapheme clusters are not kept yet
+            // combining marks and joiners: grapheme clusters are not kept
+            // yet, but the diacritics of a kitty image placeholder are
+            self.placeholder_mark(c);
             return;
         }
         if self.cursor.pending_wrap && self.modes.autowrap {
@@ -563,6 +654,7 @@ impl Screen {
                 // a wide character does not fit in the last column: wrap first
                 let (x, y) = (self.cursor.x, self.cursor.y);
                 self.erase_cells(y, x, x + 1);
+                self.grid[y].cells[x].attr.flags |= flags::WRAP_PAD;
                 self.grid[y].wrapped = true;
                 self.cursor.x = 0;
                 self.index();
@@ -679,6 +771,7 @@ impl Screen {
         std::mem::swap(&mut self.grid, &mut self.other);
         std::mem::swap(&mut self.graphics, &mut self.other_graphics);
         self.alt_active = on;
+        std::mem::swap(&mut self.modes.keyboard, &mut self.other_keyboard);
         if on && clear {
             let blank = Cell::blank(self.cursor.attr);
             for r in &mut self.grid {
@@ -728,6 +821,9 @@ impl Screen {
         self.other_graphics.clear();
         self.sixel_scrolling = true;
         (self.kitty, self.iterm, self.sixel) = (None, None, None);
+        self.osc52 = None;
+        self.keyboard = [Vec::new(), Vec::new()];
+        self.other_keyboard = 0;
         self.cursor = Cursor::default();
         self.saved = [Saved::default(); 2];
         self.top = 0;
@@ -806,36 +902,51 @@ impl Screen {
                 }
             }
             2004 => self.modes.bracketed_paste = on,
+            2026 => self.modes.synchronized = on,
             _ => {}
         }
         self.version += 1;
     }
 
     fn sgr(&mut self, params: &Params) {
+        // the underline color lives in the extra table: changed after the loop
+        let mut underline_color: Option<Color> = None;
         let a = &mut self.cursor.attr;
+        // a reset keeps the hyperlink (OSC 8 is not an SGR attribute)
+        let reset = |a: &mut Attr, ul: &mut Option<Color>| {
+            *a = Attr { extra: a.extra, ..Attr::default() };
+            *ul = Some(Color::Default);
+        };
         if params.is_empty() {
-            *a = Attr::default();
-            return;
+            reset(a, &mut underline_color);
         }
         let mut it = params.groups();
         while let Some(g) = it.next() {
             match g[0] {
-                0 => *a = Attr::default(),
+                0 => reset(a, &mut underline_color),
                 1 => a.flags |= flags::BOLD,
                 2 => a.flags |= flags::FAINT,
                 3 => a.flags |= flags::ITALIC,
                 4 => {
                     // 4:0 turns it off; 4:1..4:5 are underline styles
-                    if g.get(1) == Some(&0) { a.flags &= !flags::UNDERLINE } else { a.flags |= flags::UNDERLINE }
+                    let style = match g.get(1) {
+                        Some(0) => None,
+                        Some(2) => Some(UnderlineStyle::Double),
+                        Some(3) => Some(UnderlineStyle::Curly),
+                        Some(4) => Some(UnderlineStyle::Dotted),
+                        Some(5) => Some(UnderlineStyle::Dashed),
+                        _ => Some(UnderlineStyle::Single),
+                    };
+                    a.set_underline(style);
                 }
                 5 | 6 => a.flags |= flags::BLINK,
                 7 => a.flags |= flags::INVERSE,
                 8 => a.flags |= flags::HIDDEN,
                 9 => a.flags |= flags::STRIKE,
-                21 => a.flags |= flags::UNDERLINE,
+                21 => a.set_underline(Some(UnderlineStyle::Double)),
                 22 => a.flags &= !(flags::BOLD | flags::FAINT),
                 23 => a.flags &= !flags::ITALIC,
-                24 => a.flags &= !flags::UNDERLINE,
+                24 => a.set_underline(None),
                 25 => a.flags &= !flags::BLINK,
                 27 => a.flags &= !flags::INVERSE,
                 28 => a.flags &= !flags::HIDDEN,
@@ -855,13 +966,20 @@ impl Screen {
                 }
                 49 => a.bg = Color::Default,
                 58 => {
-                    // underline color: read and ignore
-                    let _ = extended_color(g, &mut it);
+                    if let Some(c) = extended_color(g, &mut it) {
+                        underline_color = Some(c);
+                    }
                 }
+                59 => underline_color = Some(Color::Default),
                 n @ 90..=97 => a.fg = Color::Indexed((n - 90 + 8) as u8),
                 n @ 100..=107 => a.bg = Color::Indexed((n - 100 + 8) as u8),
                 _ => {}
             }
+        }
+        if let Some(c) = underline_color
+            && self.extra(&self.cursor.attr).underline != c
+        {
+            self.update_extra(|e| e.underline = c);
         }
     }
 
@@ -1098,6 +1216,11 @@ impl Perform for Screen {
                 self.modes.cursor_blink = blink;
             }
             ([b'!'], b'p') => self.soft_reset(),
+            ([b'>'], b'q') => self.version_report(),
+            ([m @ (b'>' | b'<' | b'=' | b'?')], b'u') => self.keyboard_csi(*m, p),
+            ([b'?', b'$'], b'p') => self.mode_report(true, p.get(0)),
+            ([b'$'], b'p') => self.mode_report(false, p.get(0)),
+            ([b'?'], b'S') => self.graphics_attributes(p),
             _ => return,
         }
         self.version += 1;
@@ -1136,7 +1259,7 @@ impl Perform for Screen {
         self.version += 1;
     }
 
-    fn osc_dispatch(&mut self, params: &[&[u8]], _bell: bool) {
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell: bool) {
         match params {
             [b"0", rest @ ..] | [b"2", rest @ ..] => {
                 // the title may itself contain ';'
@@ -1147,6 +1270,12 @@ impl Perform for Screen {
                 }
             }
             [b"1337", ..] => self.iterm_osc(params),
+            [b"8", link_params, uri @ ..] => {
+                // the URI may itself contain ';'
+                let uri = uri.join(&b';');
+                self.hyperlink(link_params, &uri);
+            }
+            [which @ (b"10" | b"11" | b"12"), b"?"] => self.color_query(which[1] - b'0' + 10, bell),
             _ => {}
         }
     }
@@ -1175,12 +1304,23 @@ impl Perform for Screen {
         self.kitty_apc_end(aborted);
     }
     fn osc_payload_start(&mut self, params: &[&[u8]], sep: u8) -> bool {
-        self.iterm_payload_start(params, sep)
+        match (params, sep) {
+            ([b"52", target, b""], b';') => self.osc52_start(target),
+            _ => self.iterm_payload_start(params, sep),
+        }
     }
     fn osc_payload(&mut self, bytes: &[u8]) {
-        self.iterm_payload(bytes);
+        if self.osc52.is_some() {
+            self.osc52_payload(bytes);
+        } else {
+            self.iterm_payload(bytes);
+        }
     }
     fn osc_payload_end(&mut self, aborted: bool) {
-        self.iterm_payload_end(aborted);
+        if self.osc52.is_some() {
+            self.osc52_end(aborted);
+        } else {
+            self.iterm_payload_end(aborted);
+        }
     }
 }

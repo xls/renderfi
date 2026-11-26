@@ -114,7 +114,7 @@ fn drag_selects_and_ctrl_shift_c_copies() {
     let (x, y) = at(6.0, 1.0);
     vt.pointer_move(&ui, x, y, Mods::default());
     vt.pointer_up(&ui, MouseButton::Left, x, y, Mods::default());
-    let ctrl_shift = Mods { ctrl: true, shift: true, alt: false };
+    let ctrl_shift = Mods { ctrl: true, shift: true, ..Mods::default() };
     assert_eq!(vt.key(Key::Char('c'), ctrl_shift), KeyResult::Copy("world\nsecond".into()));
     assert_eq!(vt.key(Key::Char('v'), ctrl_shift), KeyResult::Paste);
     // the selected cells are drawn with the selection color
