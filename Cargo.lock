@@ -20,6 +20,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "multiwindow"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "nodegraph"
 version = "0.1.0"
 dependencies = [
@@ -117,6 +126,7 @@ name = "rf-platform"
 version = "0.1.0"
 dependencies = [
  "rf-objc",
+ "rf-util",
 ]
 
 [[package]]

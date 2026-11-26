@@ -59,6 +59,8 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 
 /* outliner and properties */
 .outliner { padding: 6 8; gap: 4; overflow: hidden }
+/* files dragged from another app over the outliner */
+.outliner:drop-target { background-color: var(--selection) }
 /* the outliner's tree scrolls itself and shows only the rows on screen */
 .outliner-tree { flex-grow: 1; min-height: 0 }
 .properties { padding: 6; gap: 4; overflow: scroll }

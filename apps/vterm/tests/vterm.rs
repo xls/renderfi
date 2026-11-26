@@ -24,6 +24,28 @@ fn columns_with(s: &renderfi::Surface, vt: &Vterm, row: usize, color: u32) -> Ve
 }
 
 #[test]
+fn drops_type_quoted_paths_or_text() {
+    use renderfi::Input;
+    let (mut ui, mut vt) = setup();
+    vt.sync(&mut ui);
+    ui.update(W, H);
+    let offered = vec!["text/uri-list".to_string(), "UTF8_STRING".to_string()];
+    let a = ui.input(Input::DropEnter { x: 100.0, y: 100.0, mimes: offered });
+    assert_eq!(a.iter().map(|a| a.event).collect::<Vec<_>>(), ["drop-enter"]);
+    // files are taken as a file list, and typed as quoted paths
+    assert_eq!(ui.drop_accept().as_deref(), Some("text/uri-list"));
+    let data = b"file:///home/me/a.txt\r\nfile:///tmp/my%20notes.txt\r\n".to_vec();
+    let a = ui.input(Input::Drop { x: 100.0, y: 100.0, mime: "text/uri-list".into(), data });
+    let drop = a.iter().find(|a| a.event == "drop").expect("a drop action");
+    assert_eq!(&*drop.name, vterm::dropped::DROP_ACTION);
+    let files = ui.drop_data().is_some_and(|(m, _)| m == "text/uri-list");
+    let typed = vterm::dropped::dropped_text(drop.payload.as_str().unwrap(), files);
+    assert_eq!(typed, "/home/me/a.txt '/tmp/my notes.txt' ");
+    // the program gets it as a paste
+    assert_eq!(vt.paste(&typed), typed.as_bytes());
+}
+
+#[test]
 fn renders_the_theme_and_cell_colors() {
     let (mut ui, mut vt) = setup();
     let (cols, rows) = vt.size();

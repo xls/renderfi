@@ -1,17 +1,20 @@
 //! A native widget: one node that measures, paints and handles input in
 //! Rust (docs/guide/native-widgets.md).
 //!
-//!   cargo run --release -p renderfi --example guide_native   # -> out/guide/native.png
+//!   cargo run --release -p renderfi --example guide_native   # -> out/guide/native.png, native_layout.png
 
 #[path = "../tests/common/guide.rs"]
 mod common;
 
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx, prop};
-use renderfi::{Atom, Input, Key, Kind, Modifiers, PointerButton, Ui, Value};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx, prop};
+use renderfi::{Atom, Input, Key, Kind, Modifiers, PointerButton, PropDesc, Ui, Value, flags};
 
 pub fn main() {
     let actions = level_meter();
     assert_eq!(actions, ["level.changed 0.5", "level.changed 0.75", "level.changed 0.8"]);
+    let (ime, text) = masonry_and_text();
+    assert_eq!(text, "Hello there");
+    assert!(ime.x > 220.0 && ime.y > 20.0 && ime.width == 2.0, "{ime:?}");
 }
 
 // region: widget
@@ -160,5 +163,157 @@ pub fn level_meter() -> Vec<String> {
     ui.render_to_png("out/guide/native.png".as_ref(), 360, 140, 1.0).expect("png");
     assert!(ui.take_warnings().is_empty());
     sent
+}
+// endregion
+
+// region: layout
+/// `<masonry columns="2">`: each child goes under the shortest column.
+pub struct Masonry;
+
+impl Masonry {
+    const GAP: f32 = 8.0;
+
+    /// Walk the children for a content box `width` wide: `place` gets the
+    /// rectangle of each one; returns the height used.
+    fn flow(cx: &WidgetCx, width: f32, mut place: impl FnMut(usize, Rect)) -> f32 {
+        let columns = (cx.prop_f32("columns") as usize).max(1);
+        let w = (width - Self::GAP * (columns - 1) as f32) / columns as f32;
+        let mut heights = vec![0.0f32; columns];
+        for (i, &child) in cx.children().iter().enumerate() {
+            // the size the child wants in a column: its CSS size, else its content
+            let size = cx.measure_child(child, Size::new(w, f32::INFINITY));
+            let c = (0..columns).min_by(|a, b| heights[*a].total_cmp(&heights[*b])).unwrap();
+            place(i, Rect::new(c as f32 * (w + Self::GAP), heights[c], w, size.height));
+            heights[c] += size.height + Self::GAP;
+        }
+        heights.iter().fold(0.0f32, |a, h| a.max(h - Self::GAP))
+    }
+}
+
+impl NativeWidget for Masonry {
+    /// This widget places its child nodes itself.
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    /// The height depends on the children: measure may ask them.
+    fn measure(&mut self, cx: &mut WidgetCx, available: Size) -> Option<Size> {
+        let width = if available.width.is_finite() { available.width } else { 400.0 };
+        Some(Size::new(width, Self::flow(cx, width, |_, _| {})))
+    }
+
+    /// Give every child a rectangle in local coordinates. The engine lays
+    /// out what is inside each child for that size.
+    fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        Self::flow(cx, size.width, |i, rect| children.place(i, rect));
+    }
+
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+}
+// endregion
+
+// region: editor
+/// `<name-tag text="..."/>`: text with a selection and a caret, drawn with
+/// a text layout. It tells the input method where the caret is.
+pub struct NameTag {
+    text: String,
+    /// The selection in bytes: from the anchor to the caret.
+    anchor: usize,
+    caret: usize,
+}
+
+impl NameTag {
+    fn shape(&self, cx: &WidgetCx) -> TextLayout {
+        cx.text_layout(&self.text, &cx.text_style(), Some(cx.size().width))
+    }
+
+    fn move_caret(&mut self, cx: &mut WidgetCx, to: usize, select: bool) {
+        self.caret = to;
+        if !select {
+            self.anchor = to;
+        }
+        // the input method opens its candidate window at this rectangle
+        let (x, top, height) = self.shape(cx).caret(self.caret);
+        cx.set_ime_area(Rect::new(x, top, 2.0, height));
+        cx.request_repaint();
+    }
+}
+
+impl NativeWidget for NameTag {
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        let text = self.shape(cx);
+        let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+        for r in text.selection_rects(a, z) {
+            p.rounded_rect(r, 2.0, 0x664A_8CFF); // one rectangle per line
+        }
+        p.draw_text(&text, 0.0, 0.0, cx.text_style().color);
+        if cx.is_focused() {
+            let (x, top, height) = text.caret(self.caret);
+            p.rect(Rect::new(x, top, 1.5, height), cx.text_style().color);
+        }
+    }
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        match event {
+            // a point to a byte offset
+            Event::PointerDown { x, y, .. } => self.move_caret(cx, self.shape(cx).hit_test(*x, *y), false),
+            Event::PointerMove { x, y, buttons: 1, .. } => self.move_caret(cx, self.shape(cx).hit_test(*x, *y), true),
+            // committed text (typing or an input method) replaces the selection
+            Event::Text(t) => {
+                let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+                self.text.replace_range(a..z, t);
+                cx.set("text", self.text.clone());
+                self.move_caret(cx, a + t.len(), false);
+            }
+            Event::FocusIn => self.move_caret(cx, self.caret, true),
+            Event::FocusOut => cx.request_repaint(),
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+}
+// endregion
+
+// region: layout-use
+/// Both in a page: cards in a masonry, one of them with the text view.
+pub fn masonry_and_text() -> (Rect, String) {
+    let mut ui = common::base_ui();
+    ui.register_native("masonry", "box", vec![PropDesc { flags: flags::LAYOUT, ..prop("columns", Kind::Int, 2i64) }], &[], |_| Box::new(Masonry)).expect("masonry");
+    let defaults = [("focusable", Value::Bool(true))];
+    ui.register_native("name-tag", "box", vec![prop("text", Kind::String, "")], &defaults, |cx| Box::new(NameTag { text: cx.prop_string("text").to_string(), anchor: 0, caret: 0 })).expect("name-tag");
+    let root = ui
+        .load_markup(
+            r##"
+<box style="padding: 16; background-color: #101214; color: #c8ccd2; flex-direction: column">
+  <style> .card { background-color: #1c2026; border-radius: 6; padding: 10 } </style>
+  <masonry columns="2">
+    <box class="card" style="height: 64"><text>One</text></box>
+    <box class="card"><name-tag id="tag" text="Hello world" style="flex-grow: 1; height: 40"/></box>
+    <box class="card"><text>Three: as high as its text, wrapped in the column the widget gave it.</text></box>
+    <box class="card"><button>Four</button></box>
+  </masonry>
+</box>"##,
+        )
+        .expect("markup");
+    ui.set_root(root).unwrap();
+    ui.update(420.0, 220.0);
+
+    // select "world" with the pointer, then type over it
+    let tag = ui.find("tag").unwrap();
+    let r = ui.layout(tag).unwrap().content;
+    let x_of = |ui: &mut Ui, byte: usize| ui.with_native::<NameTag, _>(tag, |t, cx| t.shape(cx).caret(byte).0).unwrap();
+    let (x0, x1) = (r.x + x_of(&mut ui, 6), r.x + x_of(&mut ui, 11));
+    ui.input(Input::PointerMove { x: x0, y: r.y + 5.0 });
+    ui.input(Input::PointerDown { x: x0, y: r.y + 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    ui.input(Input::PointerMove { x: x1, y: r.y + 5.0 });
+    ui.input(Input::PointerUp { x: x1, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.input(Input::Text("there".into()));
+    ui.update(420.0, 220.0);
+    // the caret area in window coordinates: give it to the platform window
+    let ime = ui.ime_area().expect("the focused widget gave its caret");
+    std::fs::create_dir_all("out/guide").ok();
+    ui.render_to_png("out/guide/native_layout.png".as_ref(), 420, 220, 1.0).expect("png");
+    assert!(ui.take_warnings().is_empty());
+    (ime, ui.get(tag, "text").unwrap().as_str().unwrap_or("").to_string())
 }
 // endregion

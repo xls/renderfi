@@ -1,0 +1,12 @@
+[package]
+name = "multiwindow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Several renderfi windows in one app: a canvas, a tool palette and a popup menu, with drag and drop between them"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }

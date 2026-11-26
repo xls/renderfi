@@ -2,6 +2,7 @@
 //! icon, and expanded / selected state. Plain Rust, no UI: an app builds
 //! it, changes it and gives it to the view.
 
+use renderfi::Value;
 use std::sync::Arc;
 
 /// An item of a [`TreeModel`]. Ids are given by [`TreeModel::add`] and stay
@@ -29,6 +30,10 @@ pub struct Item {
     pub flags: u32,
     /// Free for the app (an object id, an index into its own data).
     pub data: u64,
+    /// Named values for the bindings of a row template: `{item.size}`
+    /// shows the field "size" (see the tree-view docs). Set them with
+    /// [`Item::set_field`]; the view writes the user's edits back here.
+    pub fields: Vec<(Arc<str>, Value)>,
     selected: bool,
     parent: Option<ItemId>,
     children: Vec<ItemId>,
@@ -44,6 +49,18 @@ impl Item {
     }
     pub fn children(&self) -> &[ItemId] {
         &self.children
+    }
+    /// The field `name` (None if it was never set).
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        self.fields.iter().find(|f| &*f.0 == name).map(|f| &f.1)
+    }
+    /// Set the field `name` (see [`Item::fields`]).
+    pub fn set_field(&mut self, name: &str, value: impl Into<Value>) {
+        let value = value.into();
+        match self.fields.iter_mut().find(|f| &*f.0 == name) {
+            Some(f) => f.1 = value,
+            None => self.fields.push((name.into(), value)),
+        }
     }
 }
 
@@ -127,6 +144,11 @@ impl TreeModel {
         id
     }
 
+    /// Set a field of an item, for row templates (see [`Item::fields`]).
+    pub fn set_field(&mut self, id: ItemId, name: &str, value: impl Into<Value>) {
+        self.item_mut(id).set_field(name, value);
+    }
+
     /// Like [`TreeModel::add`], with an icon.
     pub fn add_with_icon(&mut self, parent: Option<ItemId>, label: impl Into<String>, icon: &str) -> ItemId {
         let id = self.add(parent, label);
@@ -154,6 +176,20 @@ impl TreeModel {
         });
         if self.active.is_some_and(|a| !self.contains(a)) {
             self.active = None;
+        }
+    }
+
+    /// Sort the children of every item, and the roots, with `compare`
+    /// (for a click on a column of a tree table). Stable: equal items
+    /// keep their order.
+    pub fn sort_by(&mut self, mut compare: impl FnMut(&Item, &Item) -> std::cmp::Ordering) {
+        let mut lists = std::mem::take(&mut self.roots);
+        lists.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
+        self.roots = lists;
+        for i in 0..self.items.len() {
+            let mut kids = std::mem::take(&mut self.items[i].children);
+            kids.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
+            self.items[i].children = kids;
         }
     }
 

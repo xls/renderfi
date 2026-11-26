@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build and run the C, C++ and Python code of docs/guide/c-and-bindings.md.
+# Build and run the C, C++ and Python code of docs/guide/c-and-bindings.md
+# and the Python native widget of docs/guide/native-widgets.md.
 # (The Rust code is run by `cargo test -p renderfi --test guide`.)
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,3 +13,4 @@ c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/guide.cpp \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/guide_cpp
 ./out/guide_cpp
 python3 examples/python/guide.py
+python3 examples/python/widget.py

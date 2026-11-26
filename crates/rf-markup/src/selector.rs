@@ -251,6 +251,7 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "focus" => PseudoClass::Focus,
         "disabled" => PseudoClass::Disabled,
         "checked" => PseudoClass::Checked,
+        "drop-target" => PseudoClass::DropTarget,
         "first-child" => PseudoClass::FirstChild,
         "last-child" => PseudoClass::LastChild,
         "root" => PseudoClass::Root,
@@ -287,6 +288,7 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Focus => ":focus",
             PseudoClass::Disabled => ":disabled",
             PseudoClass::Checked => ":checked",
+            PseudoClass::DropTarget => ":drop-target",
             PseudoClass::FirstChild => ":first-child",
             PseudoClass::LastChild => ":last-child",
             PseudoClass::Root => ":root",
@@ -404,6 +406,7 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
                 PseudoClass::Focus => st & state::FOCUS != 0,
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
+                PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
                 PseudoClass::FirstChild => el.sibling_position().0 == 0,
                 PseudoClass::LastChild => {
                     let (i, n) = el.sibling_position();
