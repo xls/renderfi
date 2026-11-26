@@ -1,12 +1,19 @@
-//! The four 3D views: a lit cube on a grid, rendered on the CPU
-//! (rf_render::soft3d) into the `<image>` of each view.
+//! The four 3D views: a lit cube on a grid, in the `<image>` of each view.
 //!
-//! A view is rendered again only when its size, the frame (the cube turns
+//! Each view is described once as a `Scene3d`. With a GPU renderer the
+//! scene goes to a render target: the GPU draws it with 4x MSAA at device
+//! resolution and the UI shows the texture (no pixels are copied). Without
+//! one, the CPU draws the same scene (rf_render::soft3d) into image pixels.
+//!
+//! A view is drawn again only when its size, the frame (the cube turns
 //! with the timeline) or its camera changed. Top, Front and Right are
 //! orthographic; drag in the perspective view to orbit.
 
 use renderfi::Ui;
+use rf_render::gpu::RenderTargets;
+use rf_render::scene3d::Scene3d;
 use rf_render::soft3d::{IDENTITY4, Mat4, Mesh, Soft3d, look_at, mat_mul, orthographic, perspective, rotate_yx};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Camera {
@@ -17,19 +24,20 @@ enum Camera {
 }
 
 struct View {
-    /// The `<image src>` name and the node id of the image.
+    /// The `id` and `src` of the view's `<image>`.
     name: &'static str,
     camera: Camera,
-    r3d: Soft3d,
+    /// The CPU renderer (made when there is no GPU renderer).
+    soft: Option<Soft3d>,
     /// What the last picture was made for: size, frame, camera.
     drawn: Option<((u32, u32), f64, Camera)>,
 }
 
 pub struct Views {
     views: Vec<View>,
-    cube: Mesh,
-    grid: Mesh,
-    axes: [(Mesh, u32); 2],
+    cube: Arc<Mesh>,
+    grid: Arc<Mesh>,
+    axes: [(Arc<Mesh>, u32); 2],
     frame: f64,
 }
 
@@ -39,7 +47,7 @@ const GRID: u32 = 0xFF3A_3E46;
 
 impl Views {
     pub fn new() -> Views {
-        let view = |name, camera| View { name, camera, r3d: Soft3d::new(1, 1), drawn: None };
+        let view = |name, camera| View { name, camera, soft: None, drawn: None };
         Views {
             views: vec![
                 view("view-top-3d", Camera::Ortho([0.0, 1.0, 0.0], [0.0, 0.0, -1.0])),
@@ -47,11 +55,11 @@ impl Views {
                 view("view-right-3d", Camera::Ortho([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
                 view("view-persp-3d", Camera::Orbit(0.7, 0.45)),
             ],
-            cube: Mesh::cube(1.0),
-            grid: Mesh::grid(6.0, 1.0, 0.03),
+            cube: Arc::new(Mesh::cube(1.0)),
+            grid: Arc::new(Mesh::grid(6.0, 1.0, 0.03)),
             axes: [
-                (Mesh::line([-6.0, 0.001, 0.0], [6.0, 0.001, 0.0], [0.0, 0.0, 1.0], 0.06), 0xFFB0_4048),
-                (Mesh::line([0.0, 0.001, -6.0], [0.0, 0.001, 6.0], [1.0, 0.0, 0.0], 0.06), 0xFF60_A040),
+                (Arc::new(Mesh::line([-6.0, 0.001, 0.0], [6.0, 0.001, 0.0], [0.0, 0.0, 1.0], 0.06)), 0xFFB0_4048),
+                (Arc::new(Mesh::line([0.0, 0.001, -6.0], [0.0, 0.001, 6.0], [1.0, 0.0, 0.0], 0.06)), 0xFF60_A040),
             ],
             frame: 1.0,
         }
@@ -72,12 +80,32 @@ impl Views {
         }
     }
 
-    /// Render the views that changed and hand their pixels to the UI.
+    /// What one view shows: the grid, the axes and the cube.
+    fn scene(&self, camera: Camera, aspect: f32) -> Scene3d {
+        let (view, projection) = matrices(camera, aspect);
+        let mut scene = Scene3d::new(CLEAR, view, projection);
+        scene.light = [-0.4, -1.0, -0.7];
+        // the grid faces the camera of an ortho view (the ground in perspective)
+        let plane = grid_plane(camera);
+        scene.unlit(&self.grid, plane, GRID);
+        for (mesh, color) in &self.axes {
+            scene.unlit(mesh, plane, *color);
+        }
+        // the cube turns once over 250 frames and tips a little; it sits a
+        // hair above the grid, so its bottom face and the grid do not fight
+        let turn = rotate_yx(((self.frame - 1.0) / 250.0 * std::f64::consts::TAU) as f32, 0.15);
+        scene.lit(&self.cube, mat_mul(&translate(0.0, 1.01, 0.0), &turn), CUBE);
+        scene
+    }
+
+    /// Draw the views that changed. With `gpu`, each view is a render target
+    /// the GPU fills; without, the CPU draws it and the UI gets the pixels.
     /// `scale`: device pixels per logical pixel (sharp on HiDPI).
-    pub fn update(&mut self, ui: &mut Ui, scale: f32) {
-        // the cube turns once over 250 frames and tips a little
-        let model = rotate_yx(((self.frame - 1.0) / 250.0 * std::f64::consts::TAU) as f32, 0.15);
-        for v in &mut self.views {
+    /// Returns true when a view changed (a new frame is needed).
+    pub fn update<R: RenderTargets>(&mut self, ui: &mut Ui, scale: f32, mut gpu: Option<&mut R>) -> bool {
+        let mut changed = false;
+        for i in 0..self.views.len() {
+            let v = &self.views[i];
             let Some(node) = ui.find(v.name) else { continue };
             let Some(rect) = ui.layout(node).map(|l| l.rect) else { continue };
             let size = (((rect.width * scale).round() as u32).max(1), ((rect.height * scale).round() as u32).max(1));
@@ -85,24 +113,34 @@ impl Views {
             if v.drawn == Some(key) {
                 continue;
             }
+            let scene = self.scene(v.camera, size.0 as f32 / size.1 as f32);
+            let v = &mut self.views[i];
             v.drawn = Some(key);
-            v.r3d.resize(size.0, size.1);
-            let aspect = size.0 as f32 / size.1 as f32;
-            let (view, proj) = camera(v.camera, aspect);
-            v.r3d.begin(CLEAR, &view, &proj);
-            // the grid faces the camera of an ortho view (the ground in perspective)
-            let plane = grid_plane(v.camera);
-            v.r3d.draw_unlit(&self.grid, &plane, GRID);
-            for (m, c) in &self.axes {
-                v.r3d.draw_unlit(m, &plane, *c);
+            changed = true;
+            match gpu.as_deref_mut() {
+                Some(gpu) => {
+                    // the image shows the target; the GPU makes its texture
+                    ui.create_target(v.name, size.0, size.1);
+                    gpu.set_target_scene(v.name, scene);
+                }
+                None => {
+                    let soft = v.soft.get_or_insert_with(|| {
+                        let mut soft = Soft3d::new(1, 1);
+                        soft.set_msaa(4); // smooth edges
+                        soft
+                    });
+                    soft.resize(size.0, size.1);
+                    soft.render(&scene);
+                    ui.set_image(v.name, size.0, size.1, soft.pixels());
+                }
             }
-            v.r3d.draw(&self.cube, &mat_mul(&translate(0.0, 1.0, 0.0), &model), CUBE, [-0.4, -1.0, -0.7]);
-            ui.set_image(v.name, size.0, size.1, v.r3d.pixels());
         }
+        changed
     }
 }
 
-fn camera(c: Camera, aspect: f32) -> (Mat4, Mat4) {
+/// View and projection matrix of a camera.
+fn matrices(c: Camera, aspect: f32) -> (Mat4, Mat4) {
     let target = [0.0, 0.6, 0.0];
     match c {
         Camera::Ortho(dir, up) => {

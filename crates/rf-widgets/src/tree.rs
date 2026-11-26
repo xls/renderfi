@@ -1,7 +1,7 @@
 //! Small helpers shared by all widgets: walking the tree, registering
 //! types, copying text properties and reading screen positions.
 
-use renderfi::{Atom, Context, Error, Kind, NodeId, PropDesc, Rect, TypeDesc, TypeId, Ui, Value, atoms};
+use renderfi::{Atom, Context, Error, Kind, NodeId, PropDesc, Rect, TypeId, Ui, Value, atoms};
 
 pub(crate) fn parent(ui: &Ui, node: NodeId) -> Option<NodeId> {
     ui.context().node(node)?.parent
@@ -107,13 +107,9 @@ pub(crate) fn prop(name: &str, kind: Kind, default: impl Into<Value>, doc: &str)
 /// change them. The engine reads type defaults everywhere (cursor, role,
 /// handlers, ...), so a widget sets them once here, not on every node.
 /// `props` are new properties.
-pub(crate) fn add_type(ctx: &mut Context, name: &str, base: &str, doc: &str, defaults: &[(&str, &str)], mut props: Vec<PropDesc>) -> Result<TypeId, Error> {
-    let base_info = ctx.registry().find(ctx.intern(base)).and_then(|t| ctx.registry().get(t)).ok_or(Error::UnknownType)?.clone();
-    for &(prop, value) in defaults {
-        let p = base_info.property(ctx.intern(prop)).ok_or(Error::UnknownProperty)?;
-        props.push(PropDesc { name: prop.into(), kind: p.kind.clone(), default: value.into(), flags: p.flags, doc: p.doc.to_string() });
-    }
-    ctx.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
+pub(crate) fn add_type(ctx: &mut Context, name: &str, base: &str, doc: &str, defaults: &[(&str, &str)], props: Vec<PropDesc>) -> Result<TypeId, Error> {
+    let defaults: Vec<(&str, Value)> = defaults.iter().map(|&(p, v)| (p, Value::from(v))).collect();
+    ctx.add_type(name, base, doc, &defaults, props)
 }
 
 /// Look up a type id by name.

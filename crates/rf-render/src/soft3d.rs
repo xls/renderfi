@@ -2,9 +2,10 @@
 //!
 //! It renders lit, depth-tested meshes into pixels that a UI shows with an
 //! `<image>` node (`Ui::set_image`). This is the reference path for 3D views
-//! and tests; GPU 3D views will plug into the same image node later.
+//! and tests. GPU backends draw the same [`Scene3d`] into a render target.
 
 use crate::fatmap::Surface;
+use crate::scene3d::{AMBIENT, Scene3d};
 use fatmap_sys as fm;
 
 /// Column-major 4x4 matrix (the glm layout).
@@ -76,6 +77,21 @@ pub fn rotate_yx(y: f32, x: f32) -> Mat4 {
     let ry = [cy, 0.0, -sy, 0.0, 0.0, 1.0, 0.0, 0.0, sy, 0.0, cy, 0.0, 0.0, 0.0, 0.0, 1.0];
     let rx = [1.0, 0.0, 0.0, 0.0, 0.0, cx, sx, 0.0, 0.0, -sx, cx, 0.0, 0.0, 0.0, 0.0, 1.0];
     mat_mul(&ry, &rx)
+}
+
+/// The light direction `light` in the space of a mesh drawn with `model`
+/// (unit length). Lighting with it needs no normal in world space: the
+/// brightness of a vertex is [`brightness`]. Right for models made of a
+/// rotation, a translation and a uniform scale.
+pub fn local_light(model: &Mat4, light: [f32; 3]) -> [f32; 3] {
+    let m = model;
+    norm([dot([m[0], m[1], m[2]], light), dot([m[4], m[5], m[6]], light), dot([m[8], m[9], m[10]], light)])
+}
+
+/// How bright a vertex with the unit normal `n` is under `local_light`: 0..1.
+/// GPU shaders use the same formula (shaders/mesh3d.vert).
+pub fn brightness(n: [f32; 3], local_light: [f32; 3]) -> f32 {
+    AMBIENT + (1.0 - AMBIENT) * (-dot(n, local_light)).max(0.0)
 }
 
 /// Triangles with a normal per vertex.
@@ -196,6 +212,11 @@ impl Soft3d {
         self.bind();
     }
 
+    /// Anti-aliasing: 1 (off), 4 or 8 samples per pixel (MSAA).
+    pub fn set_msaa(&mut self, samples: u32) {
+        unsafe { fm::fm3d_set_msaa(self.ctx, samples as i32) };
+    }
+
     /// Clear color (straight 0xAARRGGBB) and depth, and set the camera.
     pub fn begin(&mut self, clear: u32, view: &Mat4, projection: &Mat4) {
         unsafe {
@@ -209,17 +230,11 @@ impl Soft3d {
     /// Draw a mesh lit by one directional light (`light` points from the
     /// light into the scene) plus some ambient light.
     pub fn draw(&mut self, mesh: &Mesh, model: &Mat4, color: u32, light: [f32; 3]) {
-        let l = norm(light);
+        let l = local_light(model, light);
         let (a, r, g, b) = (color >> 24, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
         self.vertices.clear();
         for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
-            // the normal in world space (the model has no scaling)
-            let wn = norm([
-                model[0] * n[0] + model[4] * n[1] + model[8] * n[2],
-                model[1] * n[0] + model[5] * n[1] + model[9] * n[2],
-                model[2] * n[0] + model[6] * n[1] + model[10] * n[2],
-            ]);
-            let k = 0.25 + 0.75 * (-dot(wn, l)).max(0.0);
+            let k = brightness(*n, l);
             let ch = |c: u32| ((c as f32 * k).round() as u32).min(255);
             let c = (a << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
             self.vertices.push(fm::fm3d_vertex { x: p[0], y: p[1], z: p[2], nx: n[0], ny: n[1], nz: n[2], u: 0.0, v: 0.0, color: c });
@@ -242,8 +257,22 @@ impl Soft3d {
         }
     }
 
+    /// Clear, then draw every mesh of `scene`.
+    pub fn render(&mut self, scene: &Scene3d) {
+        self.begin(scene.clear, &scene.view, &scene.projection);
+        for d in &scene.draws {
+            if d.lit {
+                self.draw(&d.mesh, &d.model, d.color, scene.light);
+            } else {
+                self.draw_unlit(&d.mesh, &d.model, d.color);
+            }
+        }
+    }
+
     /// The rendered pixels (premultiplied 0xAARRGGBB), tightly packed rows.
-    pub fn pixels(&self) -> Vec<u32> {
+    pub fn pixels(&mut self) -> Vec<u32> {
+        // finish drawing (and resolve MSAA samples)
+        unsafe { fm::fm3d_flush(self.ctx) };
         let (w, h) = self.size();
         let mut out = Vec::with_capacity((w * h) as usize);
         for row in self.color.rows() {
@@ -252,7 +281,8 @@ impl Soft3d {
         out
     }
 
-    pub fn surface(&self) -> &Surface {
+    pub fn surface(&mut self) -> &Surface {
+        unsafe { fm::fm3d_flush(self.ctx) };
         &self.color
     }
 }
@@ -287,6 +317,14 @@ mod tests {
         shades.sort();
         shades.dedup();
         assert!(shades.len() >= 3, "three visible faces, lit differently");
+        // MSAA: edges get in-between shades
+        r.set_msaa(4);
+        r.begin(0xFF10_1010, &view, &proj);
+        r.draw(&Mesh::cube(1.0), &IDENTITY4, 0xFFCC_8844, [-0.4, -1.0, -0.6]);
+        let mut aa: Vec<u32> = r.pixels();
+        aa.sort();
+        aa.dedup();
+        assert!(aa.len() > shades.len() + 10, "antialiased edges: {} shades vs {}", aa.len(), shades.len());
         // resizing keeps working
         r.resize(32, 16);
         r.begin(0xFF00_0000, &view, &perspective(0.9, 2.0, 0.1, 50.0));

@@ -65,6 +65,7 @@ pub const RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO: RfStructureType = 1;
 pub const RF_STRUCTURE_TYPE_TYPE_INFO: RfStructureType = 2;
 pub const RF_STRUCTURE_TYPE_PROPERTY_INFO: RfStructureType = 3;
 pub const RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO: RfStructureType = 4;
+pub const RF_STRUCTURE_TYPE_TYPE_CREATE_INFO: RfStructureType = 5;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -124,7 +125,7 @@ pub const RF_ACTION_PRESS: RfActionEvent = 1;
 pub const RF_ACTION_RELEASE: RfActionEvent = 2;
 /// on-change (input edited)
 pub const RF_ACTION_CHANGE: RfActionEvent = 3;
-/// on-submit (Enter in an input)
+/// on-submit (Enter in an input, Ctrl+Enter in a textarea)
 pub const RF_ACTION_SUBMIT: RfActionEvent = 4;
 /// on-drag: the pointer moved 4 px while pressed
 pub const RF_ACTION_DRAG_START: RfActionEvent = 5;
@@ -305,6 +306,49 @@ pub struct RfField {
     pub value: RfValue,
 }
 
+/// A new property of a type made with rfRegisterType.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyDesc {
+    /// e.g. 'value'.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords).
+    pub valueType: RfValueType,
+    /// What it affects (layout, paint, inherited...).
+    pub flags: RfPropertyFlags,
+    /// The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small').
+    pub defaultValue: RfValue,
+    /// ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL.
+    pub keywords: *const c_char,
+    pub keywordsLength: usize,
+    /// Shown in docs and tools.
+    pub doc: *const c_char,
+    pub docLength: usize,
+}
+
+/// A new node type for markup (a widget): new properties plus new defaults for the base type's properties.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTypeCreateInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Its markup name, e.g. 'knob'.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The type it derives from, e.g. 'box' (empty: 'node').
+    pub base: *const c_char,
+    pub baseLength: usize,
+    pub doc: *const c_char,
+    pub docLength: usize,
+    /// New properties.
+    pub pProperties: *const RfPropertyDesc,
+    pub propertyCount: u32,
+    /// New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles.
+    pub pDefaults: *const RfField,
+    pub defaultCount: u32,
+}
+
 /// One row of a data list: a key unique in the list, and its fields.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -389,6 +433,7 @@ pub type PFN_rfGetSchemaJson = unsafe extern "C" fn(RfContext, *mut *const c_cha
 pub type PFN_rfIntern = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfAtom;
 pub type PFN_rfGetAtomName = unsafe extern "C" fn(RfContext, RfAtom, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfEnumerateTypes = unsafe extern "C" fn(RfContext, *mut u32, *mut RfTypeId) -> RfResult;
+pub type PFN_rfRegisterType = unsafe extern "C" fn(RfContext, *const RfTypeCreateInfo, *mut RfTypeId) -> RfResult;
 pub type PFN_rfFindType = unsafe extern "C" fn(RfContext, RfAtom, *mut RfTypeId) -> RfResult;
 pub type PFN_rfGetTypeInfo = unsafe extern "C" fn(RfContext, RfTypeId, *mut RfTypeInfo) -> RfResult;
 pub type PFN_rfGetPropertyInfo = unsafe extern "C" fn(RfContext, RfTypeId, u32, *mut RfPropertyInfo) -> RfResult;
@@ -410,6 +455,10 @@ pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, us
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
+pub type PFN_rfCreateTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
+pub type PFN_rfResizeTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
+pub type PFN_rfDestroyTarget = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfRenderNodeToTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, RfNode, f32, u32) -> RfResult;
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
@@ -435,6 +484,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfIntern = rfIntern;
         const _: $crate::generated::PFN_rfGetAtomName = rfGetAtomName;
         const _: $crate::generated::PFN_rfEnumerateTypes = rfEnumerateTypes;
+        const _: $crate::generated::PFN_rfRegisterType = rfRegisterType;
         const _: $crate::generated::PFN_rfFindType = rfFindType;
         const _: $crate::generated::PFN_rfGetTypeInfo = rfGetTypeInfo;
         const _: $crate::generated::PFN_rfGetPropertyInfo = rfGetPropertyInfo;
@@ -456,6 +506,10 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
+        const _: $crate::generated::PFN_rfCreateTarget = rfCreateTarget;
+        const _: $crate::generated::PFN_rfResizeTarget = rfResizeTarget;
+        const _: $crate::generated::PFN_rfDestroyTarget = rfDestroyTarget;
+        const _: $crate::generated::PFN_rfRenderNodeToTarget = rfRenderNodeToTarget;
         const _: $crate::generated::PFN_rfSetDrawing = rfSetDrawing;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
         const _: $crate::generated::PFN_rfSetList = rfSetList;
@@ -480,6 +534,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfIntern", "free"),
     ("rfGetAtomName", "free"),
     ("rfEnumerateTypes", "free"),
+    ("rfRegisterType", "owner"),
     ("rfFindType", "free"),
     ("rfGetTypeInfo", "free"),
     ("rfGetPropertyInfo", "free"),
@@ -501,6 +556,10 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetLanguageText", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
+    ("rfCreateTarget", "owner"),
+    ("rfResizeTarget", "owner"),
+    ("rfDestroyTarget", "owner"),
+    ("rfRenderNodeToTarget", "owner"),
     ("rfSetDrawing", "owner"),
     ("rfSetData", "owner"),
     ("rfSetList", "owner"),

@@ -41,7 +41,7 @@ pub struct TextStyle {
     pub family: FontFamily,
     pub line_height: f32,
     pub align: TextAlign,
-    /// white-space: nowrap
+    /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
 }
 
@@ -579,7 +579,7 @@ pub fn compute_layered(
                 _ => TextAlign::Start,
             })
             .unwrap_or(parent_text.align),
-        nowrap: set(a::WHITE_SPACE).map(|v| atom(v) == a::NOWRAP).unwrap_or(parent_text.nowrap),
+        nowrap: set(a::WHITE_SPACE).map(|v| matches!(atom(v), a::NOWRAP | a::PRE)).unwrap_or(parent_text.nowrap),
     };
 
     let vertical_align = match atom(g(a::VERTICAL_ALIGN)) {

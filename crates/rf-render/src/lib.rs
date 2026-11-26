@@ -7,6 +7,7 @@
 
 mod fatmap;
 pub mod gpu;
+pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
 
@@ -99,6 +100,10 @@ impl Path {
 /// Premultiplied 0xAARRGGBB, `width * height` pixels, rows top to bottom.
 /// Backends cache an image by (`id`, `version`): updating it (`next`) keeps
 /// the id and bumps the version, so only changed images are uploaded again.
+///
+/// An image can also stand for a **render target** ([`Image::target`]): a
+/// texture the GPU backend owns and fills (a 3D view, UI drawn to a texture).
+/// It is drawn like any other image. See [`gpu::RenderTargets`].
 #[derive(Debug, PartialEq)]
 pub struct Image {
     id: u64,
@@ -106,19 +111,34 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u32>,
+    /// The name of the render target this image shows.
+    target: Option<Arc<str>>,
 }
 
 impl Image {
     /// `pixels.len()` must be `width * height` (missing pixels are transparent).
     pub fn new(width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         pixels.resize(width as usize * height as usize, 0);
-        Image { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), version: 1, width, height, pixels }
+        Image { id: Self::new_id(), version: 1, width, height, pixels, target: None }
+    }
+    fn new_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The render target `name`, `width x height` device pixels. It has no
+    /// CPU pixels: a GPU backend draws the target's texture. The CPU backend
+    /// draws it only once it got pixels (`next`).
+    pub fn target(name: &str, width: u32, height: u32) -> Image {
+        Image { id: Self::new_id(), version: 1, width, height, pixels: Vec::new(), target: Some(name.into()) }
+    }
+    /// The name of the render target this image shows, if it is one.
+    pub fn target_name(&self) -> Option<&Arc<str>> {
+        self.target.as_ref()
     }
     /// The next version of this image (same id).
     pub fn next(&self, width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
         pixels.resize(width as usize * height as usize, 0);
-        Image { id: self.id, version: self.version + 1, width, height, pixels }
+        Image { id: self.id, version: self.version + 1, width, height, pixels, target: self.target.clone() }
     }
     pub fn id(&self) -> u64 {
         self.id

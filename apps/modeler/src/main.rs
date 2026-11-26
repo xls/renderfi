@@ -6,7 +6,10 @@
 //! the menus; T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
 //! R = back to the first panel layout.
-//! Click tools, buttons, views, outliner rows and keyframes; click section
+//! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
+//! select, F2 or a double-click renames, drag rows to move them, type to
+//! jump to an item, right-click for its menu; it holds a "Big collection"
+//! of 10,000 items. Click tools, buttons, views and keyframes; click section
 //! headers to open and close them; scroll the properties with the wheel.
 //! Drag a tab to move its panel: onto an edge of an area to split it, onto
 //! the middle to add a tab. Drag the bars between areas to resize them.
@@ -18,7 +21,9 @@
 //! printed at exit when `RF_VERBOSE` is set.
 //!
 //! Rendering: Vulkan when available, else the CPU reference renderer
-//! (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! (fatmap). `RF_RENDERER=cpu` forces the CPU path. With Vulkan the four 3D
+//! views are render targets the GPU draws (4x MSAA); on the CPU path
+//! soft3d draws the same scenes (see views.rs).
 //!
 //! This file is the app. renderfi itself has no OS code: the app maps
 //! rf-platform events to renderfi input and hands frames to a renderer.
@@ -31,6 +36,7 @@ use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use rf_widgets::dock::Dock;
+use rf_widgets::tree_view::TreeEvent;
 use rf_widgets::{Widgets, check, color, number, select, slider};
 use std::time::Instant;
 
@@ -57,6 +63,7 @@ fn main() {
     let first_layout = dock.save(&ui);
     // the other widgets: menus, fields, popups, tooltips
     let mut widgets = Widgets::new(&mut ui).expect("widgets");
+    modeler::fill_outliner(&mut ui, &mut widgets);
     if let Ok(layout) = std::env::var("RF_LAYOUT")
         && let Err(e) = dock.restore(&mut ui, &layout)
     {
@@ -107,7 +114,9 @@ fn main() {
                     ui.set_modifiers(m);
                     // app shortcuts only while no text field is being edited
                     // and no popup is open (Escape closes the popup then)
-                    if pressed && ui.editing().is_none() && !widgets.popup_open() {
+                    // (a focused outliner takes plain letters to find items)
+                    let taken = map_key(&key).is_some_and(|k| widgets.wants_key(&ui, &k, map_mods(mods)));
+                    if pressed && !taken && !widgets.popup_open() {
                         match key {
                             pf::Key::Escape if ui.dragging().is_none() => break 'run,
                             pf::Key::Char('t') => app.switch_theme(&mut ui),
@@ -158,13 +167,13 @@ fn main() {
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
-        // 3D views that changed (size, frame, camera) get new pixels
-        app.views.update(&mut ui, scale);
+        // 3D views that changed (size, frame, camera) are drawn again
+        let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
-        dirty = dock.frame(&mut ui) || widgets_changed || changed || force;
+        dirty = dock.frame(&mut ui) || widgets_changed || changed || views_changed || force;
         if !dirty {
             continue;
         }
@@ -227,6 +236,14 @@ impl Renderer {
                 eprintln!("no Vulkan surface ({e}); using the CPU renderer");
                 Renderer::Cpu { surface: None }
             }
+        }
+    }
+
+    /// The GPU renderer, for the render targets of the 3D views.
+    fn gpu(&mut self) -> Option<&mut VulkanRenderer> {
+        match self {
+            Renderer::Gpu { gpu, .. } => Some(gpu),
+            Renderer::Cpu { .. } => None,
         }
     }
 
@@ -324,6 +341,10 @@ impl App {
     /// App logic: what the named actions from the markup do.
     fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
         let name = &*a.name;
+        if name.starts_with("outliner.") {
+            self.outliner(ui, widgets, a);
+            return;
+        }
         if a.event == "change" {
             self.changed(ui, a);
             return;
@@ -343,19 +364,6 @@ impl App {
                 && let Some(menu) = ui.find("view-menu")
             {
                 widgets.open_context_menu(ui, menu, a.x, a.y).expect("context menu");
-            }
-            return;
-        }
-        if name == "outliner.filter" {
-            // show only rows whose label contains the search text
-            let query = match ui.get(a.node, atoms::TEXT) {
-                Ok(Value::String(s)) => s.to_lowercase(),
-                _ => String::new(),
-            };
-            for row in ui.find_by_class("row") {
-                let label = ui.context().node(row).and_then(|n| n.children.first().copied());
-                let text = label.and_then(|l| ui.get(l, atoms::TEXT).ok()).and_then(|v| v.as_str().map(str::to_lowercase)).unwrap_or_default();
-                let _ = ui.set(row, "display", if text.contains(&query) { "flex" } else { "none" });
             }
             return;
         }
@@ -379,13 +387,6 @@ impl App {
             }
         } else if name == "view.focus" {
             select_one(ui, "view", "active", a.node);
-        } else if name == "select" {
-            select_one(ui, "row", "selected", a.node);
-            // the status bar is bound to this data path
-            let label = ui.context().node(a.node).and_then(|n| n.children.first().copied());
-            let text = label.and_then(|l| ui.get(l, atoms::TEXT).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-            let verts = text.len() * 4; // demo value
-            ui.set_data("status.args", format!("name={text}; verts={verts}"));
         } else if name == "key.select" {
             select_one(ui, "key", "selected", a.node);
         } else if name == "file.quit" {
@@ -395,6 +396,61 @@ impl App {
             let _ = check::set_checked(ui, a.node, !check::checked(ui, a.node));
         }
         println!("action: {name}");
+    }
+
+    /// The outliner (a tree-view with a TreeModel) and its search box.
+    fn outliner(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
+        let tree = modeler::outliner_node(ui);
+        let name = a.name.strip_prefix("outliner.").unwrap_or_default();
+        match (name, a.event) {
+            // the search box filters the tree: matches and their parents show
+            ("filter", _) => {
+                let text = ui.get(a.node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                let _ = ui.set(tree, "filter", text);
+            }
+            ("select", _) => {
+                // the status bar is bound to this data path
+                let Some(m) = widgets.tree_model(tree) else { return };
+                let text = m.active().map(|i| m.item(i).label.clone()).unwrap_or_default();
+                let verts = text.len() * 4; // demo value
+                ui.set_data("status.args", format!("name={text}; verts={verts}"));
+                println!("outliner: {} selected", m.selection().len());
+            }
+            ("move", _) => {
+                // the tree only asks; the app moves the items in its model
+                if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned()
+                    && let Some(model) = widgets.tree_model_mut(tree)
+                {
+                    model.apply_move(&m);
+                    println!("outliner: moved {} item(s) {:?}", m.items.len(), m.position);
+                }
+            }
+            ("rename" | "toggle", _) => println!("outliner: {:?}", widgets.tree_event(tree)),
+            ("menu", _) => {
+                if let Some(menu) = ui.find("outliner-menu") {
+                    widgets.open_context_menu(ui, menu, a.x, a.y).expect("context menu");
+                }
+            }
+            // the outliner's context menu
+            ("rename-item", _) => {
+                if let Some(item) = widgets.tree_model(tree).and_then(|m| m.active()) {
+                    let _ = widgets.tree_rename(ui, tree, item);
+                }
+            }
+            ("expand-all" | "collapse-all", _) => {
+                let Some(m) = widgets.tree_model_mut(tree) else { return };
+                for item in m.selected() {
+                    m.set_expanded_all(item, name == "expand-all");
+                }
+            }
+            ("delete", _) => {
+                let Some(m) = widgets.tree_model_mut(tree) else { return };
+                for item in m.selected() {
+                    m.remove(item);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A widget changed its value: show what the app would do with it.

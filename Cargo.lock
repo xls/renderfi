@@ -24,10 +24,12 @@ dependencies = [
  "rf-core",
  "rf-layout",
  "rf-markup",
+ "rf-platform",
  "rf-render",
  "rf-svg",
  "rf-text",
  "rf-util",
+ "rf-vulkan",
  "rf-widgets",
 ]
 

@@ -50,6 +50,9 @@
 //!   sprites as `KIND_LOCAL` instances, read with bilinear filtering: no
 //!   new sprites while something turns or grows.
 //!
+//! Render targets (textures the backend fills and an image shows) are the
+//! one more thing a backend does: see `target.rs` and [`RenderTargets`].
+//!
 //! # Limits
 //!
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
@@ -70,8 +73,10 @@
 
 mod atlas;
 mod sprites;
+mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
@@ -238,6 +243,8 @@ pub struct Builder {
     clip_stack: Vec<(u32, Space)>,
     /// Scratch list for the sprites of one path.
     path_sprites: Vec<(Region, [i32; 2])>,
+    /// The render targets this frame shows (see `target.rs`).
+    targets: Vec<std::sync::Arc<crate::Image>>,
     stats: BuildStats,
 }
 
@@ -253,6 +260,7 @@ impl Builder {
             batches: Vec::new(),
             clip_stack: Vec::new(),
             path_sprites: Vec::new(),
+            targets: Vec::new(),
             stats: BuildStats::default(),
         }
     }
@@ -294,6 +302,7 @@ impl Builder {
         self.batches.clear();
         self.clips.clear();
         self.clip_stack.clear();
+        self.targets.clear();
         let viewport = [0.0, 0.0, width as f32, height as f32];
         self.clips.push(Clip {
             bounds: viewport,
@@ -425,6 +434,10 @@ impl Builder {
                         (r, local) = (device_box(&r, clip), 0);
                     }
                     let r = r.map(f32::round);
+                    if image.target_name().is_some() {
+                        self.push_target(image, r, local);
+                        continue;
+                    }
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
                     let mut tiles = std::mem::take(&mut self.path_sprites);
                     self.sprites.image(image, w, h, &mut tiles);

@@ -34,6 +34,7 @@ const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
 const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
+const uint KIND_TARGET = 4u; // a render target: u_color is its texture
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
@@ -111,6 +112,12 @@ float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
     return clamp(value, 0.0, 1.0);
 }
 
+// A render target, stretched over the rectangle: its color at the position
+// `at`. Texel for pixel when the sizes are equal.
+vec4 target_color(vec2 at) {
+    return textureLod(u_color, (at - v_rect.xy) / (v_rect.zw - v_rect.xy), 0.0);
+}
+
 // ---- with a transform -------------------------------------------------------
 // Shapes are given in local pixels (before the transform). The pixel is
 // mapped back to local pixels, and each edge of the shape is seen from the
@@ -179,7 +186,13 @@ vec4 transformed(vec2 p) {
     vec4 color;
     if ((v_kind & KIND_LOCAL) == 0u) {
         // a sprite drawn for this transform: device pixels, as without one
-        color = kind == KIND_MASK ? v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r : texelFetch(u_color, ivec2(p) + v_texel, 0);
+        if (kind == KIND_MASK) {
+            color = v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r;
+        } else if (kind == KIND_TARGET) {
+            color = target_color(p);
+        } else {
+            color = texelFetch(u_color, ivec2(p) + v_texel, 0);
+        }
     } else if (kind == KIND_RECT) {
         float radius = v_shape.x;
         float width = v_shape.y;
@@ -199,6 +212,8 @@ vec4 transformed(vec2 p) {
         float reach = 3.0 * sigma + 1.0;
         vec4 box = v_rect + vec4(reach, reach, -reach, -reach);
         color = v_color0 * (sigma < 0.01 ? local_round_coverage(q, box, v_shape.x) : shadow_alpha(q, box, v_shape.x, sigma));
+    } else if (kind == KIND_TARGET) {
+        color = target_color(q) * local_round_coverage(q, v_rect, 0.0);
     } else {
         color = filtered(u_color, q);
     }
@@ -232,6 +247,8 @@ void main() {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
         color = v_color0 * shadow_alpha(p, v_rect + vec4(reach, reach, -reach, -reach), v_shape.x, sigma);
+    } else if (v_kind == KIND_TARGET) {
+        color = target_color(p);
     } else {
         color = texelFetch(u_color, ivec2(p) + v_texel, 0);
     }

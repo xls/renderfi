@@ -21,9 +21,11 @@ mod animate;
 mod builder;
 mod data;
 mod edit;
+mod textfield;
 mod frame;
 mod input;
 mod markup;
+mod targets;
 mod vectors;
 
 pub use access::AccessNode;
@@ -37,7 +39,8 @@ pub use rf_core::{
 };
 pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
-pub use rf_text::{Font, FontCollection, FontId};
+pub use rf_text::{Font, FontCollection, FontId, TextBlock};
+pub use rf_render::gpu::TargetJob;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
@@ -69,6 +72,8 @@ pub struct Ui {
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
     images: HashMap<String, std::sync::Arc<rf_render::Image>>,
+    /// Display lists waiting to be drawn into render targets (targets.rs).
+    target_jobs: Vec<TargetJob>,
     /// Canvas drawings by name (set_drawing).
     drawings: HashMap<String, canvas::Prepared>,
     data: data::DataStore,
@@ -103,6 +108,7 @@ impl Ui {
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
+            target_jobs: Vec::new(),
             drawings: HashMap::new(),
             data: data::DataStore::default(),
             built: builder::Built::default(),
@@ -416,6 +422,7 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        self.edit_autoscroll();
         stats
     }
 
@@ -441,9 +448,9 @@ impl Ui {
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
-    /// True while a transition runs: draw another frame soon.
+    /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating()
+        self.frame.is_animating() || self.input.autoscroll.is_some()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
@@ -460,7 +467,7 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x, preedit: self.input.preedit.len() })
+        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
@@ -492,6 +499,9 @@ impl Ui {
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
         self.set_pixel_scale(scale);
+        if !self.target_jobs.is_empty() {
+            self.run_target_jobs(&mut renderer);
+        }
         let (dl, fonts) = self.prepare_frame(w, h);
         renderer.render(dl, fonts, target, scale, 0xFF00_0000);
         self.frame.stats.render_micros = renderer.stats().micros;

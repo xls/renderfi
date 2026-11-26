@@ -20,12 +20,19 @@ pub struct AccessNode {
     pub name: String,
     /// For text fields: the current text.
     pub value: Option<String>,
+    /// A text field with more than one line (a textarea).
+    pub multiline: bool,
     /// Window coordinates (logical px).
     pub bounds: Rect,
     pub focused: bool,
     pub disabled: bool,
     /// Checkboxes, switches, checkable menu items: on or off.
     pub checked: Option<bool>,
+    /// Tree items and other items that open: their children show or not.
+    pub expanded: Option<bool>,
+    /// Tree items: 1 for top-level items, 0 when not set.
+    pub level: u32,
+    pub selected: bool,
     /// Actions the node supports: "click", "drag", "dismiss", "edit".
     pub actions: Vec<&'static str>,
     pub children: Vec<AccessNode>,
@@ -48,10 +55,14 @@ impl Ui {
                 role: "group".into(),
                 name: String::new(),
                 value: None,
+                multiline: false,
                 bounds: self.layout(root).map_or_else(Rect::default, |l| l.rect),
                 focused: false,
                 disabled: false,
                 checked: None,
+                expanded: None,
+                level: 0,
+                selected: false,
                 actions: Vec::new(),
                 children: std::mem::take(&mut kids),
             }),
@@ -68,6 +79,9 @@ impl Ui {
             if let Some(v) = &n.value {
                 let _ = write!(out, " value={v:?}");
             }
+            if n.multiline {
+                out.push_str(" multiline");
+            }
             let b = n.bounds;
             let _ = write!(out, " [{} {} {}x{}]", b.x, b.y, b.width, b.height);
             if n.focused {
@@ -78,6 +92,15 @@ impl Ui {
             }
             if let Some(c) = n.checked {
                 out.push_str(if c { " checked" } else { " unchecked" });
+            }
+            if n.level > 0 {
+                let _ = write!(out, " level={}", n.level);
+            }
+            if let Some(e) = n.expanded {
+                out.push_str(if e { " expanded" } else { " collapsed" });
+            }
+            if n.selected {
+                out.push_str(" selected");
             }
             if !n.actions.is_empty() {
                 let _ = write!(out, " ({})", n.actions.join(", "));
@@ -192,15 +215,28 @@ impl Ui {
             _ if matches!(role.as_str(), "checkbox" | "switch") => Some(false),
             _ => None,
         };
+        let expanded = match self.ctx.get_set(node, atoms::EXPANDED) {
+            Some(Value::Atom(a)) if *a == atoms::TRUE => Some(true),
+            Some(Value::Atom(a)) if *a == atoms::FALSE => Some(false),
+            _ => None,
+        };
+        let level = match self.ctx.get_set(node, atoms::LEVEL) {
+            Some(Value::Int(i)) => (*i).clamp(0, u32::MAX as i64) as u32,
+            _ => 0,
+        };
         Some(AccessNode {
             node,
             role,
             name,
             value,
+            multiline: self.is_textarea(node),
             bounds: l.rect,
             focused: self.focused() == Some(node) || self.editing() == Some(node),
             disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),
             checked,
+            expanded,
+            level,
+            selected: self.ctx.get_set(node, atoms::SELECTED) == Some(&Value::Bool(true)),
             actions,
             children: Vec::new(),
         })
@@ -252,11 +288,11 @@ impl Ui {
 /// Roles named by the text inside them when they have no label.
 /// Containers (lists, menus, toolbars, groups) are not.
 fn named_by_content(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "combobox" | "listitem" | "heading" | "text" | "tooltip" | "link" | "cell")
+    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
 }
 
 /// Roles read as one item: the text inside is their name or value, so it
 /// is not listed again as children.
 fn is_leaf(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "checkbox" | "option" | "switch" | "combobox" | "spinbutton")
+    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "combobox" | "spinbutton")
 }

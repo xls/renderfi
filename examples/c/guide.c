@@ -1,0 +1,143 @@
+/* The C code of docs/guide/c-and-bindings.md. Build and run: scripts/check_guide.sh */
+#include <renderfi/renderfi.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+
+/* region: c-helpers */
+/* Every call returns an RfResult. Negative values are errors. */
+#define CHECK(call) do { RfResult r_ = (call); if (r_ < 0) { fprintf(stderr, "%s:%d %s -> %d\n", __FILE__, __LINE__, #call, r_); return 1; } } while (0)
+
+/* Types and properties are named by atoms (interned strings). */
+static RfAtom atom(RfContext ctx, const char* s) { return rfIntern(ctx, s, strlen(s)); }
+
+/* RfValue is a tagged struct, not a union. A string value points at your bytes: keep them alive during the call. */
+static RfValue string_value(const char* s) {
+    RfValue v; memset(&v, 0, sizeof v);
+    v.type = RF_VALUE_TYPE_STRING; v.string = s; v.stringLength = strlen(s);
+    return v;
+}
+
+static int set(RfContext ctx, RfNode node, const char* prop, const char* value) {
+    RfValue v = string_value(value);
+    return rfSetProperty(ctx, node, atom(ctx, prop), &v);
+}
+/* endregion */
+
+/* region: c-setup */
+static const char* MARKUP =
+    "<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>"
+    "  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>"
+    "  <text text={title}>Title</text>"
+    "  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>"
+    "  <canvas src='plot' style='height: 60; background-color: #111317'/>"
+    "</box>";
+
+/* Load markup, style it, fill its data, and add a button made in code. */
+static int setup(RfContext ctx, RfNode* root, RfNode* button) {
+    CHECK(rfLoadMarkup(ctx, MARKUP, strlen(MARKUP), root)); /* RF_ERROR_PARSE: read the text with rfGetLastError */
+    CHECK(rfSetRoot(ctx, *root));
+
+    const char* css = ".btn:hover { background-color: #454953 }";
+    CHECK(rfSetStylesheet(ctx, "theme", 5, css, strlen(css))); /* same name again: replace it */
+
+    RfValue title = string_value("Hello from C");
+    CHECK(rfSetData(ctx, "title", 5, &title));
+    RfField f1[1] = { { "name", 4, string_value("main.c") } };
+    RfField f2[1] = { { "name", 4, string_value("renderfi.h") } };
+    RfRow rows[2] = { { "a", 1, f1, 1 }, { "b", 1, f2, 1 } };
+    CHECK(rfSetList(ctx, "files", 5, rows, 2));
+
+    /* markup gives no handles to its nodes: keep the handles of nodes you make yourself */
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), button));
+    CHECK(set(ctx, *button, "class", "btn"));
+    CHECK(set(ctx, *button, "on-click", "go"));
+    RfNode label;
+    CHECK(rfCreateNode(ctx, atom(ctx, "text"), &label));
+    CHECK(set(ctx, label, "text", "Go"));
+    CHECK(rfAppendChild(ctx, *button, label));
+    CHECK(rfAppendChild(ctx, *root, *button));
+    return 0;
+}
+/* endregion */
+
+/* region: c-input */
+/* Click a node like a user, then read the actions it caused. Returns how many were named `expect`. */
+static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
+    RfRect r;
+    CHECK(rfUpdate(ctx, 480, 300)); /* input needs a layout */
+    CHECK(rfGetLayout(ctx, node, &r));
+
+    RfInputEvent e; memset(&e, 0, sizeof e);
+    e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
+    e.type = RF_INPUT_POINTER_MOVE; CHECK(rfInput(ctx, &e));
+    e.type = RF_INPUT_POINTER_DOWN; e.button = 0; CHECK(rfInput(ctx, &e));
+    e.type = RF_INPUT_POINTER_UP; CHECK(rfInput(ctx, &e));
+
+    /* the UI never calls your code: it queues actions, and you read them */
+    RfAction a;
+    while (rfNextAction(ctx, &a) == RF_SUCCESS) { /* RF_EMPTY when the queue is empty */
+        printf("action %.*s (event %d)\n", (int)a.nameLength, a.name, a.event); /* name: valid until the next rfInput or rfUpdate */
+        if (a.nameLength == strlen(expect) && memcmp(a.name, expect, a.nameLength) == 0) (*found)++;
+    }
+    return 0;
+}
+/* endregion */
+
+/* region: c-draw */
+/* A canvas takes a list of draw commands. An image takes pixels (premultiplied 0xAARRGGBB). */
+static int draw(RfContext ctx) {
+    RfDrawCommand cmds[3]; memset(cmds, 0, sizeof cmds);
+    cmds[0].verb = RF_DRAW_VERB_MOVE_TO;  cmds[0].v[0] = 0;  cmds[0].v[1] = 50;
+    cmds[1].verb = RF_DRAW_VERB_CUBIC_TO; cmds[1].v[0] = 80; cmds[1].v[1] = 50; cmds[1].v[2] = 120; cmds[1].v[3] = 5; cmds[1].v[4] = 300; cmds[1].v[5] = 10;
+    cmds[2].verb = RF_DRAW_VERB_STROKE;   cmds[2].color = 0xFF4A8CFF; cmds[2].v[0] = 2;
+    CHECK(rfSetDrawing(ctx, "plot", 4, cmds, 3));
+
+    uint32_t pixels[4] = { 0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF };
+    CHECK(rfSetImage(ctx, "dots", 4, 2, 2, pixels, 4));
+    return 0;
+}
+/* endregion */
+
+/* region: c-thread */
+typedef struct { RfContext ctx; RfNode parent; } Job;
+
+/* Another thread may call functions marked `any` in the spec. Its changes are queued
+   and applied together at the next rfUpdate on the owner thread. */
+static void* worker(void* p) {
+    Job* job = (Job*)p;
+    RfNode text;
+    rfBeginTransaction(job->ctx);
+    rfCreateNode(job->ctx, atom(job->ctx, "text"), &text); /* the handle is valid at once */
+    set(job->ctx, text, "text", "added from a worker thread");
+    rfAppendChild(job->ctx, job->parent, text);
+    RfResult r = rfCommitTransaction(job->ctx); /* RF_QUEUED: not applied yet */
+    return r == RF_QUEUED ? p : NULL;
+}
+/* endregion */
+
+int main(void) {
+    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
+    RfContext ctx;
+    CHECK(rfCreateContext(&ci, &ctx));
+    RfNode root, button;
+    if (setup(ctx, &root, &button)) return 1;
+    if (draw(ctx)) return 1;
+    int found = 0;
+    if (click(ctx, button, "go", &found)) return 1;
+    if (found != 1) { fprintf(stderr, "the click made no action\n"); return 1; }
+
+    pthread_t th;
+    Job job = { ctx, root };
+    pthread_create(&th, NULL, worker, &job);
+    void* queued = NULL;
+    pthread_join(th, &queued);
+    if (!queued) { fprintf(stderr, "the worker was not queued\n"); return 1; }
+
+    const char* out = "out/guide_c.png";
+    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 480, 300, 1.0f };
+    CHECK(rfRenderToPng(ctx, &ri)); /* updates first: the worker's node is in the picture */
+    printf("wrote %s\n", out);
+    rfDestroyContext(ctx);
+    return 0;
+}
