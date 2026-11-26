@@ -1,19 +1,20 @@
-//! Clipboard data that moves through a pipe, without blocking the event
-//! loop. `wait_events` polls the pipe together with the display socket and
-//! calls [`Transfer::step`] when it can move data.
+//! Clipboard and drag and drop data that moves through a pipe, without
+//! blocking the event loop. `wait_events` polls the pipe together with the
+//! display socket and calls [`Transfer::step`] when it can move data.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::time::Instant;
 
-use crate::backend::clipboard::{PASTE_TIMEOUT, TextFormat};
+use crate::backend::clipboard::{Answer, PASTE_TIMEOUT};
 use crate::backend::linux_sys::{POLLIN, POLLOUT, PollFd, set_nonblocking};
-use crate::{Error, Event, WindowId};
+use crate::{Error, Event};
 
 enum Dir {
-    /// We paste: read until the other app closes the pipe.
-    Read { buf: Vec<u8>, format: TextFormat, window: WindowId },
+    /// We paste or take a drop: read until the other app closes the pipe.
+    /// `answer` is `None` once it is used.
+    Read { buf: Vec<u8>, answer: Option<Answer> },
     /// Another app pastes our text: write it all, then close.
     Write { data: Vec<u8>, pos: usize },
 }
@@ -34,9 +35,9 @@ pub enum Step {
 }
 
 impl Transfer {
-    /// Reads text of `format` from `fd` for `window`.
-    pub fn read(fd: OwnedFd, format: TextFormat, window: WindowId) -> Result<Transfer, Error> {
-        Transfer::new(fd, Dir::Read { buf: Vec::new(), format, window })
+    /// Reads from `fd`; `answer` makes the event at the end.
+    pub fn read(fd: OwnedFd, answer: Answer) -> Result<Transfer, Error> {
+        Transfer::new(fd, Dir::Read { buf: Vec::new(), answer: Some(answer) })
     }
 
     /// Writes `data` into `fd`.
@@ -64,14 +65,15 @@ impl Transfer {
     pub fn step(&mut self, now: Instant) -> Step {
         let timed_out = now >= self.deadline;
         match &mut self.dir {
-            Dir::Read { buf, format, window } => {
+            Dir::Read { buf, answer } => {
                 // read_to_end keeps what it read when it stops with an error.
-                let text = match self.file.read_to_end(buf) {
-                    Ok(_) => Some(format.decode(buf)),
+                let ok = match self.file.read_to_end(buf) {
+                    Ok(_) => true,
                     Err(e) if e.kind() == ErrorKind::WouldBlock && !timed_out => return Step::Busy,
-                    Err(_) => None,
+                    Err(_) => false,
                 };
-                Step::Done(Some(Event::Clipboard { window: *window, text }))
+                let bytes = ok.then(|| std::mem::take(buf));
+                Step::Done(answer.take().map(|a| a.event(bytes)))
             }
             Dir::Write { data, pos } => {
                 while *pos < data.len() {
@@ -93,6 +95,8 @@ impl Transfer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::clipboard::TextFormat;
+    use crate::{DataItem, DragAction, WindowId};
     use std::time::Duration;
 
     const W: WindowId = WindowId(3);
@@ -101,10 +105,14 @@ mod tests {
         Step::Done(Some(Event::Clipboard { window: W, text: text.map(String::from) }))
     }
 
+    fn text(format: TextFormat) -> Answer {
+        Answer::Text { window: W, format }
+    }
+
     #[test]
     fn read_in_pieces_until_closed() {
         let (reader, mut writer) = std::io::pipe().unwrap();
-        let mut t = Transfer::read(reader.into(), TextFormat::Utf8Mime, W).unwrap();
+        let mut t = Transfer::read(reader.into(), text(TextFormat::Utf8Mime)).unwrap();
         let now = Instant::now();
         assert_eq!(t.step(now), Step::Busy);
         writer.write_all("hé".as_bytes()).unwrap();
@@ -117,16 +125,27 @@ mod tests {
     #[test]
     fn read_decodes_latin1() {
         let (reader, mut writer) = std::io::pipe().unwrap();
-        let mut t = Transfer::read(reader.into(), TextFormat::Latin1, W).unwrap();
+        let mut t = Transfer::read(reader.into(), text(TextFormat::Latin1)).unwrap();
         writer.write_all(b"caf\xe9").unwrap();
         drop(writer);
         assert_eq!(t.step(Instant::now()), clip(Some("café")));
     }
 
     #[test]
+    fn read_a_drop() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let answer = Answer::Drop { window: W, x: 3.0, y: 4.0, action: DragAction::Copy, mime: "text/uri-list".into(), text: None };
+        let mut t = Transfer::read(reader.into(), answer).unwrap();
+        writer.write_all(b"file:///tmp/a\r\n").unwrap();
+        drop(writer);
+        let item = DataItem::new("text/uri-list", "file:///tmp/a\r\n");
+        assert_eq!(t.step(Instant::now()), Step::Done(Some(Event::Drop { window: W, x: 3.0, y: 4.0, action: DragAction::Copy, data: Some(item) })));
+    }
+
+    #[test]
     fn read_times_out() {
         let (reader, writer) = std::io::pipe().unwrap();
-        let mut t = Transfer::read(reader.into(), TextFormat::Utf8Mime, W).unwrap();
+        let mut t = Transfer::read(reader.into(), text(TextFormat::Utf8Mime)).unwrap();
         assert_eq!(t.step(Instant::now()), Step::Busy);
         assert_eq!(t.step(t.deadline() + Duration::from_millis(1)), clip(None));
         drop(writer);

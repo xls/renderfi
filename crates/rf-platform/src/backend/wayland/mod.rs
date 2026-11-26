@@ -18,14 +18,21 @@
 //! or, without it, from the integer scale. Without a viewporter we use
 //! `wl_surface.set_buffer_scale` with the integer scale.
 //!
-//! # Clipboard
+//! # Clipboard, primary selection, drag and drop
 //!
-//! `wl_data_device` of the first seat. Copy: a `wl_data_source` that offers
-//! the formats of [`TextFormat::ALL`]; when another app pastes, we write the
-//! text into its pipe ([`Transfer`]). Paste: the current selection offer
-//! gets a pipe, and `wait_events` reads it as data arrives. A paste while we
-//! own the clipboard is answered from memory. Writing relies on SIGPIPE
-//! being ignored, as Rust programs do by default (a C host must do the same).
+//! `wl_data_device` and `zwp_primary_selection_device_v1` of the first
+//! seat (see `data_device.rs`). Copy: a source that offers every format of
+//! the data (text under all text names); when another app pastes, we write
+//! the data into its pipe ([`Transfer`]). Paste: the current selection
+//! offer gets a pipe, and `wait_events` reads it as data arrives. A paste
+//! while we own the clipboard is answered from memory. Drops and drags
+//! out use the same pipes. Writing relies on SIGPIPE being ignored, as Rust
+//! programs do by default (a C host must do the same).
+//!
+//! # Popups
+//!
+//! `xdg_popup` with an `xdg_positioner`: below the anchor rectangle, and
+//! the compositor flips or slides it to keep it on the screen.
 //!
 //! # Input method
 //!
@@ -40,8 +47,9 @@
 //! - No client-side decorations. We ask for server-side ones
 //!   (xdg-decoration). A compositor without that protocol shows no title bar.
 //! - Without `wp_cursor_shape_v1` the cursor is left as it is.
-//! - No primary selection (middle click paste), drag and drop or touch.
+//! - No touch. The drag icon is not scaled for the output.
 
+mod data_device;
 mod ffi;
 mod keyboard;
 mod protocol;
@@ -56,11 +64,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use self::data_device::{DragOut, DropIn, Offer, Proto, Source};
 use self::ffi::*;
 use self::keyboard::Keyboard;
 use self::protocol as p;
 use self::transfer::{Step, Transfer};
-use super::clipboard::{Answer, TextFormat, Want, best_offer};
+use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
@@ -100,8 +109,12 @@ enum Kind {
     DataOffer,
     DataSource,
     TextInput,
+    PrimaryDevice,
+    PrimaryOffer,
+    PrimarySource,
+    Popup,
 }
-const KINDS: [Kind; 16] = [
+const KINDS: [Kind; 20] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -118,6 +131,10 @@ const KINDS: [Kind; 16] = [
     Kind::DataOffer,
     Kind::DataSource,
     Kind::TextInput,
+    Kind::PrimaryDevice,
+    Kind::PrimaryOffer,
+    Kind::PrimarySource,
+    Kind::Popup,
 ];
 
 impl Kind {
@@ -126,6 +143,7 @@ impl Kind {
     fn child(self) -> Option<Kind> {
         match self {
             Kind::DataDevice => Some(Kind::DataOffer),
+            Kind::PrimaryDevice => Some(Kind::PrimaryOffer),
             _ => None,
         }
     }
@@ -412,7 +430,10 @@ struct Win {
     id: WindowId,
     surface: *mut wl_proxy,
     xdg_surface: *mut wl_proxy,
+    /// Null for popups.
     toplevel: *mut wl_proxy,
+    /// `xdg_popup` of a popup, else null.
+    popup: *mut wl_proxy,
     /// Null when the compositor has no viewporter.
     viewport: *mut wl_proxy,
     fractional: *mut wl_proxy,
@@ -442,17 +463,6 @@ struct Win {
     ime_area: Option<[i32; 4]>,
 }
 
-/// A `wl_data_offer` and the MIME types it offers.
-struct Offer {
-    proxy: *mut wl_proxy,
-    mimes: Vec<String>,
-}
-
-/// Our clipboard content while we own the clipboard.
-struct Source {
-    proxy: *mut wl_proxy,
-    text: String,
-}
 
 /// State of `zwp_text_input_v3`.
 #[derive(Default)]
@@ -494,6 +504,8 @@ struct Conn {
     cursor_device: *mut wl_proxy,
     data_manager: *mut wl_proxy,
     data_device: *mut wl_proxy,
+    primary_manager: *mut wl_proxy,
+    primary_device: *mut wl_proxy,
     text_input_manager: *mut wl_proxy,
     text_input: *mut wl_proxy,
     outputs: Vec<Output>,
@@ -515,11 +527,23 @@ struct Conn {
     /// Serial of the last key press, click or keyboard enter. Setting the
     /// clipboard needs it.
     input_serial: u32,
-    /// Offers announced by the data device that are not the clipboard yet.
+    /// Serial of the last button press, and how many buttons are down
+    /// (`start_drag` needs a held button).
+    button_serial: u32,
+    buttons_down: u32,
+    /// Offers announced by the devices that are not used yet.
     offers: Vec<Offer>,
-    /// What the clipboard holds now (another app's or our own offer).
-    selection: Option<Offer>,
-    source: Option<Source>,
+    /// What the clipboard and the primary selection hold now (another
+    /// app's or our own offer), by `data_device::index`.
+    selections: [Option<Offer>; 2],
+    /// Our data while we own the clipboard or the primary selection.
+    sources: [Option<Source>; 2],
+    /// A drag over one of our windows.
+    drop_in: Option<DropIn>,
+    /// A drop whose data is being read.
+    dropping: Option<DropIn>,
+    /// A drag out of one of our windows.
+    drag_out: Option<DragOut>,
     transfers: Vec<Transfer>,
     /// Reused for every `poll`.
     poll_set: Vec<PollFd>,
@@ -754,13 +778,18 @@ impl Conn {
     /// transfers. Never waits.
     fn step_transfers(&mut self, now: Instant) {
         let events = &mut self.events;
+        let mut dropped = false;
         self.transfers.retain_mut(|t| match t.step(now) {
             Step::Busy => true,
             Step::Done(ev) => {
+                dropped |= matches!(ev, Some(Event::Drop { .. }));
                 events.extend(ev);
                 false
             }
         });
+        if dropped {
+            self.finish_drop();
+        }
     }
 
     /// When the next transfer gives up, if any.
@@ -930,16 +959,27 @@ impl Conn {
                     self.announce(i);
                 }
             }
-            Kind::DataDevice => self.on_data_device(raw),
-            Kind::DataOffer => {
-                if let (p::wl_data_offer::EV_OFFER, [Arg::Str(mime)]) = (raw.opcode, raw.args.as_slice())
-                    && let Some(o) = self.offers.iter_mut().chain(&mut self.selection).find(|o| o.proxy == raw.proxy)
-                {
-                    o.mimes.push(mime.clone());
-                }
-            }
-            Kind::DataSource => self.on_data_source(raw),
+            Kind::DataDevice => self.on_device(Proto::Data, raw),
+            Kind::DataOffer => self.on_offer(Proto::Data, raw),
+            Kind::DataSource => self.on_source(Proto::Data, raw),
+            Kind::PrimaryDevice => self.on_device(Proto::Primary, raw),
+            Kind::PrimaryOffer => self.on_offer(Proto::Primary, raw),
+            Kind::PrimarySource => self.on_source(Proto::Primary, raw),
             Kind::TextInput => self.on_text_input(raw),
+            Kind::Popup => self.on_popup(raw),
+        }
+    }
+
+    fn on_popup(&mut self, raw: Raw) {
+        use p::xdg_popup as ev;
+        let Some(i) = self.win_by(|w| w.popup, raw.proxy) else { return };
+        match (raw.opcode, raw.args.as_slice()) {
+            (ev::EV_CONFIGURE, [_x, _y, Arg::Int(width), Arg::Int(height)]) if *width > 0 && *height > 0 => {
+                self.windows[i].pending_size = Some((*width as u32, *height as u32));
+            }
+            // dismissed (a click outside): the app closes it
+            (ev::EV_POPUP_DONE, _) => self.events.push(Event::CloseRequested { window: self.windows[i].id }),
+            _ => {}
         }
     }
 
@@ -994,6 +1034,10 @@ impl Conn {
                         self.data_manager = bind(self.core.data_device_manager, 3);
                         self.init_seat_objects();
                     }
+                    "zwp_primary_selection_device_manager_v1" if self.primary_manager.is_null() => {
+                        self.primary_manager = bind(&p::zwp_primary_selection_device_manager_v1::INTERFACE.0, 1);
+                        self.init_seat_objects();
+                    }
                     "zwp_text_input_manager_v3" if self.text_input_manager.is_null() => {
                         self.text_input_manager = bind(&p::zwp_text_input_manager_v3::INTERFACE.0, 1);
                         self.init_seat_objects();
@@ -1027,6 +1071,17 @@ impl Conn {
             self.data_device =
                 self.send_new(self.data_manager, p::wl_data_device_manager::REQ_GET_DATA_DEVICE, self.core.data_device, None, args);
             self.listen(self.data_device, Kind::DataDevice);
+        }
+        if self.primary_device.is_null() && !self.primary_manager.is_null() {
+            // zwp_primary_selection_device_manager_v1.get_device(id: new_id, seat: object)
+            self.primary_device = self.send_new(
+                self.primary_manager,
+                p::zwp_primary_selection_device_manager_v1::REQ_GET_DEVICE,
+                &p::zwp_primary_selection_device_v1::INTERFACE.0,
+                None,
+                &mut [new_id(), obj(self.seat)],
+            );
+            self.listen(self.primary_device, Kind::PrimaryDevice);
         }
         if self.text_input.is_null() && !self.text_input_manager.is_null() {
             // zwp_text_input_manager_v3.get_text_input(id: new_id, seat: object)
@@ -1108,6 +1163,8 @@ impl Conn {
                 }
             }
             (ev::EV_LEAVE, _) => {
+                // (a drag out takes the pointer while a button is down)
+                self.buttons_down = 0;
                 if let Some(window) = self.pointer_focus.take() {
                     self.events.push(Event::PointerLeft { window });
                 }
@@ -1120,6 +1177,12 @@ impl Conn {
             }
             (ev::EV_BUTTON, [Arg::Uint(serial), Arg::Uint(_time), Arg::Uint(button), Arg::Uint(state)]) => {
                 self.input_serial = *serial;
+                if *state == 1 {
+                    self.button_serial = *serial;
+                    self.buttons_down += 1;
+                } else {
+                    self.buttons_down = self.buttons_down.saturating_sub(1);
+                }
                 if let Some(window) = self.pointer_focus {
                     let (x, y) = self.pointer_pos;
                     self.events.push(Event::PointerButton {
@@ -1278,104 +1341,6 @@ impl Conn {
         }
     }
 
-    // -- clipboard ----------------------------------------------------------
-
-    fn on_data_device(&mut self, raw: Raw) {
-        use p::wl_data_device as ev;
-        match (raw.opcode, raw.args.as_slice()) {
-            // `dispatch` already listens to the new offer.
-            (ev::EV_DATA_OFFER, [Arg::Obj(offer)]) => self.offers.push(Offer { proxy: *offer, mimes: Vec::new() }),
-            // A drag enters. We take no drops: drop the offer at once.
-            (ev::EV_ENTER, [_, _, _, _, Arg::Obj(offer)]) => {
-                if let Some(i) = self.offers.iter().position(|o| o.proxy == *offer) {
-                    let o = self.offers.swap_remove(i);
-                    self.send_destroy(o.proxy, p::wl_data_offer::REQ_DESTROY);
-                }
-            }
-            (ev::EV_SELECTION, [Arg::Obj(offer)]) => {
-                let new = self.offers.iter().position(|o| o.proxy == *offer).map(|i| self.offers.swap_remove(i));
-                if let Some(old) = std::mem::replace(&mut self.selection, new) {
-                    self.send_destroy(old.proxy, p::wl_data_offer::REQ_DESTROY);
-                }
-                trace!("wayland: clipboard offers {:?}", self.selection.as_ref().map(|o| &o.mimes));
-            }
-            _ => {}
-        }
-    }
-
-    fn on_data_source(&mut self, raw: Raw) {
-        let Some(src) = self.source.as_ref().filter(|s| s.proxy == raw.proxy) else { return };
-        match (raw.opcode, raw.args) {
-            (p::wl_data_source::EV_SEND, mut args) => {
-                let (Some(Arg::Fd(fd)), Some(Arg::Str(mime))) = (args.pop(), args.pop()) else { return };
-                // An unknown format: dropping the fd closes it, the other
-                // app reads nothing.
-                let Some(format) = TextFormat::from_name(&mime) else { return };
-                match Transfer::write(fd, format.encode(&src.text).into_owned()) {
-                    // Small texts fit in the pipe at once.
-                    Ok(mut t) => {
-                        if t.step(Instant::now()) == Step::Busy {
-                            self.transfers.push(t);
-                        }
-                    }
-                    Err(e) => trace!("wayland: clipboard send failed: {e}"),
-                }
-            }
-            (p::wl_data_source::EV_CANCELLED, _) => {
-                // Another app owns the clipboard now.
-                self.send_destroy(raw.proxy, p::wl_data_source::REQ_DESTROY);
-                self.source = None;
-            }
-            _ => {}
-        }
-    }
-
-    fn set_clipboard(&mut self, text: &str) {
-        if self.dead || self.data_device.is_null() {
-            trace!("wayland: no data device, clipboard not set");
-            return;
-        }
-        let source = self.send_new(self.data_manager, p::wl_data_device_manager::REQ_CREATE_DATA_SOURCE, self.core.data_source, None, &mut [new_id()]);
-        if source.is_null() {
-            return;
-        }
-        self.listen(source, Kind::DataSource);
-        for format in TextFormat::ALL {
-            let mime = cstring(format.name());
-            self.send(source, p::wl_data_source::REQ_OFFER, &mut [wl_argument { s: mime.as_ptr() }]);
-        }
-        // wl_data_device.set_selection(source: ?object, serial: uint)
-        self.send(self.data_device, p::wl_data_device::REQ_SET_SELECTION, &mut [obj(source), uint(self.input_serial)]);
-        if let Some(old) = self.source.replace(Source { proxy: source, text: text.to_string() }) {
-            self.send_destroy(old.proxy, p::wl_data_source::REQ_DESTROY);
-        }
-        self.flush();
-    }
-
-    fn request_clipboard(&mut self, window: WindowId) {
-        if let Some(src) = &self.source {
-            let text = Some(src.text.clone());
-            self.events.push(Event::Clipboard { window, text });
-            return;
-        }
-        let offer = self.selection.as_ref().and_then(|o| {
-            best_offer(o.mimes.iter(), |m| TextFormat::from_name(m)).map(|(mime, format)| (o.proxy, cstring(mime), format))
-        });
-        let started = offer.and_then(|(proxy, mime, format)| {
-            let (reader, writer) = std::io::pipe().ok()?;
-            let t = Transfer::read(reader.into(), format, window).ok()?;
-            // wl_data_offer.receive(mime_type: string, fd: fd). libwayland
-            // sends a copy of the fd, so ours is closed right after.
-            self.send(proxy, p::wl_data_offer::REQ_RECEIVE, &mut [wl_argument { s: mime.as_ptr() }, wl_argument { h: writer.as_raw_fd() }]);
-            self.flush();
-            Some(t)
-        });
-        match started {
-            Some(t) if !self.dead => self.transfers.push(t),
-            _ => self.events.push(Event::Clipboard { window, text: None }),
-        }
-    }
-
     // -- input method -------------------------------------------------------
 
     fn on_text_input(&mut self, raw: Raw) {
@@ -1513,6 +1478,15 @@ impl Conn {
         if self.windows[i].buffers.len() >= MAX_BUFFERS {
             return Err(Error("present: the compositor has not released any buffer".into()));
         }
+        let (proxy, map) = self.create_shm_buffer(width, height)?;
+        self.listen(proxy, Kind::Buffer);
+        trace!("wayland: new {}x{} shm buffer for window {}", width, height, self.windows[i].id.0);
+        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false });
+        Ok(self.windows[i].buffers.len() - 1)
+    }
+
+    /// A new ARGB8888 `wl_buffer` in shared memory.
+    fn create_shm_buffer(&self, width: u32, height: u32) -> Result<(*mut wl_proxy, ShmMap), Error> {
         let stride = width as usize * 4;
         let len = stride * height as usize;
         let (map, fd) = ShmMap::new(len)?;
@@ -1537,12 +1511,9 @@ impl Conn {
         self.send_destroy(pool, p::wl_shm_pool::REQ_DESTROY);
         drop(fd);
         if proxy.is_null() {
-            return Err(Error("present: cannot create a wl_buffer".into()));
+            return Err(Error("cannot create a wl_buffer".into()));
         }
-        self.listen(proxy, Kind::Buffer);
-        trace!("wayland: new {}x{} shm buffer for window {}", width, height, self.windows[i].id.0);
-        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false });
-        Ok(self.windows[i].buffers.len() - 1)
+        Ok((proxy, map))
     }
 
     // -- windows ------------------------------------------------------------
@@ -1551,6 +1522,13 @@ impl Conn {
         if self.dead {
             return Err(self.lost_error());
         }
+        let parent = match desc.popup {
+            Some(pp) => match self.win_index(pp.parent) {
+                Some(pi) => Some((pp, self.windows[pi].xdg_surface)),
+                None => return Err(Error(format!("popup: the parent window {} is closed", pp.parent.0))),
+            },
+            None => None,
+        };
         let surface = self.send_new(self.compositor, p::wl_compositor::REQ_CREATE_SURFACE, self.core.surface, None, &mut [new_id()]);
         // xdg_wm_base.get_xdg_surface(id: new_id, surface: object)
         let xdg_surface = self.send_new(
@@ -1560,18 +1538,25 @@ impl Conn {
             None,
             &mut [new_id(), obj(surface)],
         );
-        let toplevel =
-            self.send_new(xdg_surface, p::xdg_surface::REQ_GET_TOPLEVEL, &p::xdg_toplevel::INTERFACE.0, None, &mut [new_id()]);
+        let (width, height) = (desc.width.max(1), desc.height.max(1));
+        let (toplevel, popup) = match parent {
+            None => {
+                let t = self.send_new(xdg_surface, p::xdg_surface::REQ_GET_TOPLEVEL, &p::xdg_toplevel::INTERFACE.0, None, &mut [new_id()]);
+                (t, ptr::null_mut())
+            }
+            Some((pp, parent_xdg)) => (ptr::null_mut(), self.create_popup(xdg_surface, parent_xdg, &pp, width, height)),
+        };
         let mut win = Win {
             id,
             surface,
             xdg_surface,
             toplevel,
+            popup,
             viewport: ptr::null_mut(),
             fractional: ptr::null_mut(),
             decoration: ptr::null_mut(),
-            width: desc.width.max(1),
-            height: desc.height.max(1),
+            width,
+            height,
             pending_size: None,
             configured: false,
             scale120: None,
@@ -1585,24 +1570,30 @@ impl Conn {
             ime_allowed: false,
             ime_area: None,
         };
-        if surface.is_null() || xdg_surface.is_null() || toplevel.is_null() {
+        if surface.is_null() || xdg_surface.is_null() || (toplevel.is_null() && popup.is_null()) {
             self.destroy_window_objects(&mut win);
             return Err(Error("cannot create Wayland surface objects".into()));
         }
         self.listen(surface, Kind::Surface);
         self.listen(xdg_surface, Kind::XdgSurface);
         self.listen(toplevel, Kind::Toplevel);
+        self.listen(popup, Kind::Popup);
 
         let title = cstring(&desc.title);
         let app_id = cstring(&desc.app_id);
         self.send(toplevel, p::xdg_toplevel::REQ_SET_TITLE, &mut [wl_argument { s: title.as_ptr() }]);
         self.send(toplevel, p::xdg_toplevel::REQ_SET_APP_ID, &mut [wl_argument { s: app_id.as_ptr() }]);
-        if !desc.resizable {
+        if !desc.resizable && !toplevel.is_null() {
             let (w, h) = (int(win.width as i32), int(win.height as i32));
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [w, h]);
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MAX_SIZE, &mut [w, h]);
         }
-        if !self.decoration_manager.is_null() {
+        if let Some((pp, _)) = parent.filter(|(pp, _)| pp.grab) {
+            // xdg_popup.grab(seat: object, serial: uint): menus take the input
+            self.send(popup, p::xdg_popup::REQ_GRAB, &mut [obj(self.seat), uint(self.input_serial)]);
+            trace!("wayland: popup grab for window {} (parent {})", id.0, pp.parent.0);
+        }
+        if !self.decoration_manager.is_null() && !toplevel.is_null() {
             // zxdg_decoration_manager_v1.get_toplevel_decoration(id: new_id, toplevel: object)
             win.decoration = self.send_new(
                 self.decoration_manager,
@@ -1658,6 +1649,27 @@ impl Conn {
         }
     }
 
+    /// An `xdg_popup` for `xdg_surface`, placed by `desc` next to its parent.
+    fn create_popup(&self, xdg_surface: *mut wl_proxy, parent: *mut wl_proxy, desc: &crate::Popup, width: u32, height: u32) -> *mut wl_proxy {
+        use p::xdg_positioner as pos;
+        let positioner = self.send_new(self.wm_base, p::xdg_wm_base::REQ_CREATE_POSITIONER, &pos::INTERFACE.0, None, &mut [new_id()]);
+        if positioner.is_null() {
+            return positioner;
+        }
+        let (x, y, w, h) = desc.anchor;
+        self.send(positioner, pos::REQ_SET_SIZE, &mut [int(width as i32), int(height as i32)]);
+        // the anchor rectangle must not be empty
+        self.send(positioner, pos::REQ_SET_ANCHOR_RECT, &mut [int(x), int(y), int(w.max(1) as i32), int(h.max(1) as i32)]);
+        self.send(positioner, pos::REQ_SET_ANCHOR, &mut [uint(pos::BOTTOM_LEFT)]);
+        self.send(positioner, pos::REQ_SET_GRAVITY, &mut [uint(pos::BOTTOM_RIGHT)]);
+        self.send(positioner, pos::REQ_SET_CONSTRAINT_ADJUSTMENT, &mut [uint(pos::ADJUST_SLIDE_FLIP)]);
+        // xdg_surface.get_popup(id: new_id, parent: ?object, positioner: object)
+        let args = &mut [new_id(), obj(parent), obj(positioner)];
+        let popup = self.send_new(xdg_surface, p::xdg_surface::REQ_GET_POPUP, &p::xdg_popup::INTERFACE.0, None, args);
+        self.send_destroy(positioner, pos::REQ_DESTROY);
+        popup
+    }
+
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
@@ -1665,6 +1677,7 @@ impl Conn {
         self.send_destroy(w.fractional, p::wp_fractional_scale_v1::REQ_DESTROY);
         self.send_destroy(w.viewport, p::wp_viewport::REQ_DESTROY);
         self.send_destroy(w.toplevel, p::xdg_toplevel::REQ_DESTROY);
+        self.send_destroy(w.popup, p::xdg_popup::REQ_DESTROY);
         self.send_destroy(w.xdg_surface, p::xdg_surface::REQ_DESTROY);
         self.send_destroy(w.surface, p::wl_surface::REQ_DESTROY);
         for b in w.buffers.drain(..) {
@@ -1675,6 +1688,7 @@ impl Conn {
         w.fractional = ptr::null_mut();
         w.viewport = ptr::null_mut();
         w.toplevel = ptr::null_mut();
+        w.popup = ptr::null_mut();
         w.xdg_surface = ptr::null_mut();
         w.surface = ptr::null_mut();
     }
@@ -1696,6 +1710,7 @@ impl Conn {
             // The surface is gone, so is its text input state.
             self.ime = TextInput::default();
         }
+        self.forget_window_drags(id);
         self.flush();
         trace!("wayland: window {} destroyed", id.0);
     }
@@ -1779,14 +1794,14 @@ impl Drop for Conn {
         }
         // Free our side of every remaining object. The server frees its
         // side when the connection closes.
-        let selection = self.selection.take().map(|o| o.proxy);
-        let source = self.source.take().map(|s| s.proxy);
-        for proxy in self.offers.drain(..).map(|o| o.proxy).chain(selection).chain(source).collect::<Vec<_>>() {
+        for proxy in self.data_proxies() {
             self.free_proxy(proxy);
         }
         let proxies = [
             self.text_input,
             self.text_input_manager,
+            self.primary_device,
+            self.primary_manager,
             self.data_device,
             self.data_manager,
             self.cursor_device,
@@ -1874,6 +1889,8 @@ impl WaylandBackend {
             cursor_device: ptr::null_mut(),
             data_manager: ptr::null_mut(),
             data_device: ptr::null_mut(),
+            primary_manager: ptr::null_mut(),
+            primary_device: ptr::null_mut(),
             text_input_manager: ptr::null_mut(),
             text_input: ptr::null_mut(),
             outputs: Vec::new(),
@@ -1889,9 +1906,14 @@ impl WaylandBackend {
             repeat_rate: 25,
             repeat_delay: 600,
             input_serial: 0,
+            button_serial: 0,
+            buttons_down: 0,
             offers: Vec::new(),
-            selection: None,
-            source: None,
+            selections: [None, None],
+            sources: [None, None],
+            drop_in: None,
+            dropping: None,
+            drag_out: None,
             transfers: Vec::new(),
             poll_set: Vec::new(),
             ime: TextInput::default(),
@@ -1919,12 +1941,13 @@ impl WaylandBackend {
         }
         trace!(
             "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {}, \
-             clipboard: {}, text input: {})",
+             clipboard: {}, primary selection: {}, text input: {})",
             !conn.viewporter.is_null(),
             !conn.fractional_manager.is_null(),
             !conn.decoration_manager.is_null(),
             !conn.cursor_manager.is_null(),
             !conn.data_device.is_null(),
+            !conn.primary_device.is_null(),
             !conn.text_input.is_null()
         );
         Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake })
@@ -2037,22 +2060,20 @@ impl WindowImpl for WaylandWindow {
     }
 
     fn set_selection(&mut self, selection: Selection, data: MimeData) {
-        if selection == Selection::Clipboard {
-            self.conn.borrow_mut().set_clipboard(&data.text().unwrap_or_default());
-        }
+        self.conn.borrow_mut().set_selection(selection, data);
     }
 
     fn request_selection(&mut self, selection: Selection, want: Want) {
-        let mut conn = self.conn.borrow_mut();
-        match (selection, &want) {
-            (Selection::Clipboard, Want::Text) => conn.request_clipboard(self.id),
-            _ => conn.events.push(Answer::for_want(self.id, selection, &want).event(None)),
-        }
+        self.conn.borrow_mut().request_selection(self.id, selection, want);
     }
 
-    fn accept_drop(&mut self, _mime: Option<&str>, _action: DragAction) {}
+    fn accept_drop(&mut self, mime: Option<&str>, action: DragAction) {
+        self.conn.borrow_mut().accept_drop(self.id, mime, action);
+    }
 
-    fn start_drag(&mut self, _data: MimeData, _actions: &[DragAction], _icon: Option<&DragIcon>) {}
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], icon: Option<&DragIcon>) {
+        self.conn.borrow_mut().start_drag(self.id, data, actions, icon);
+    }
 
     fn set_ime_allowed(&mut self, allowed: bool) {
         self.conn.borrow_mut().set_ime_allowed(self.id, allowed);
