@@ -59,6 +59,7 @@ const APP_CSS: &str = r#"@import "theme.css";
 | `ui.load_language_file(code, path)` | like `set_language_text`, from a file. |
 | `ui.add_font_file(path)` | adds a TTF or OTF font. Fonts load from local sources only. |
 | `ui.read_asset(path)`, `ui.asset_list(dir)` | read a local file, list the files of a folder. |
+| `ui.load_file(path)` | load any file (a path or a URL) without blocking: it is read on a thread, or by the async source, and arrives as `AssetEvent::File { path, data }` from `ui.asset_events()` at a later update. For documents an app opens, such as files in a code editor. |
 
 Problems with files are **warnings**, never load errors, and they name the file and the line: `b.css:3:9: missing value for 'color'`, `main.rfml:1:15: include cycle: main.rfml -> panels/loop.rfml -> panels/loop.rfml`. A missing file or a cycle skips that one file; the rest loads. Errors in the markup of an included file fail the load like any markup error, and name the file.
 

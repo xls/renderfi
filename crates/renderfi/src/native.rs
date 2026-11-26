@@ -667,11 +667,20 @@ impl Painter<'_> {
 
     /// Draw text shaped before ([`WidgetCx::text_layout`], [`Painter::text_layout`]).
     pub fn draw_text(&mut self, layout: &TextLayout, x: f32, y: f32, color: u32) {
+        self.glyphs(color, layout.inner.glyphs.iter().map(|g| (g.font, g.glyph, x + g.x, y + g.y, g.size)));
+    }
+
+    /// Glyphs the widget placed itself: (font, glyph, x, y, size), with
+    /// the glyph's origin on its baseline at (x, y) and `size` pixels per
+    /// em. One draw command, like a run of text. For glyphs that no text
+    /// layout gives: the parts of a stretched bracket, music, icons of a
+    /// symbol font. Every glyph the painter draws goes through here.
+    pub fn glyphs(&mut self, color: u32, glyphs: impl IntoIterator<Item = (FontId, GlyphId, f32, f32, f32)>) {
         let color = self.color(color);
-        // moved and scaled text is placed here; turned text goes through
+        // moved and scaled glyphs are placed here; turned ones go through
         // the display list's transform
         let t = if self.simple { self.cur } else { IDENTITY };
-        let glyphs = layout.inner.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] }).collect();
+        let glyphs = glyphs.into_iter().map(|(font, glyph, x, y, size)| GlyphInstance { font, glyph, x: x * t[0] + t[4], y: y * t[3] + t[5], size: size * t[0] }).collect();
         if self.simple {
             self.dl.glyphs(color, glyphs);
         } else {
@@ -679,19 +688,41 @@ impl Painter<'_> {
         }
     }
 
-    /// Glyphs the widget placed itself: (font, glyph, x, y, size), with
-    /// the glyph's origin on its baseline at (x, y) and `size` pixels per
-    /// em. One draw command, like a run of text. For glyphs that no text
-    /// layout gives: the parts of a stretched bracket, music, icons of a
-    /// symbol font.
-    pub fn glyphs(&mut self, color: u32, glyphs: impl IntoIterator<Item = (FontId, GlyphId, f32, f32, f32)>) {
-        let color = self.color(color);
-        let t = if self.simple { self.cur } else { IDENTITY };
-        let glyphs = glyphs.into_iter().map(|(font, glyph, x, y, size)| GlyphInstance { font, glyph, x: x * t[0] + t[4], y: y * t[3] + t[5], size: size * t[0] }).collect();
+    /// Draw text in several colors: `runs` holds (end byte, color) in
+    /// order, each run from the end of the one before (syntax colors).
+    /// Bytes past the last run take its color. One shaping, one glyph run
+    /// per color change.
+    pub fn draw_text_runs(&mut self, layout: &TextLayout, x: f32, y: f32, runs: &[(usize, u32)]) {
+        let Some(&(_, last)) = runs.last() else { return };
+        let (mut run, mut cur, mut out) = (0, None, Vec::new());
+        for g in &layout.inner.glyphs {
+            // glyphs follow the text order, so the run only moves forward
+            // (a cluster before the current run, as a ligature may give, keeps it)
+            while run + 1 < runs.len() && runs[run].0 <= g.cluster {
+                run += 1;
+            }
+            let color = if runs[run].0 > g.cluster { runs[run].1 } else { last };
+            if let Some(c) = cur.filter(|c| *c != color) {
+                self.glyphs(c, std::mem::take(&mut out));
+            }
+            cur = Some(color);
+            out.push((g.font, g.glyph, x + g.x, y + g.y, g.size));
+        }
+        if let Some(c) = cur {
+            self.glyphs(c, out);
+        }
+    }
+
+    /// Draw an image the widget keeps itself (pixels it makes, such as a
+    /// minimap) scaled into `rect`. Keep the `Arc` between paints and make
+    /// a changed picture with `Image::next`: backends keep the upload by
+    /// the image's id and version.
+    pub fn draw_image(&mut self, image: &Arc<Image>, rect: Rect) {
         if self.simple {
-            self.dl.glyphs(color, glyphs);
+            self.dl.image(self.map(rect), image.clone());
         } else {
-            self.turned(|dl| dl.glyphs(color, glyphs));
+            let img = image.clone();
+            self.turned(|dl| dl.image(rect, img));
         }
     }
 
@@ -1778,6 +1809,15 @@ impl Ui {
         }
         if let Some(n) = new {
             self.native_event(n, &Event::FocusIn);
+        }
+    }
+
+    /// Text for the focused native widget (pasted text when no field is
+    /// edited: hook in `insert_text`).
+    pub(crate) fn native_text(&mut self, s: &str) -> Vec<Action> {
+        match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
+            Some(f) if self.native_event(f, &Event::Text(s.to_string())) == Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
         }
     }
 

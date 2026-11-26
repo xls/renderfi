@@ -13,6 +13,7 @@ math = ["dep:rf-math"]
 
 [dependencies]
 renderfi = { path = "../renderfi" }
+rf-syntax = { path = "../rf-syntax" }
 rf-math = { path = "../rf-math", optional = true }
 
 [dev-dependencies]

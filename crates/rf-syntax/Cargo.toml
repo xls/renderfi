@@ -1,0 +1,9 @@
+[package]
+name = "rf-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Syntax highlighting for renderfi: a small regex engine (Pike VM and lazy DFA), an incremental line-state tokenizer, grammars as data files, and themes as CSS variables"
+
+[dependencies]
+rf-util = { path = "../rf-util" }

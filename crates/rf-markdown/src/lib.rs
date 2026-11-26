@@ -65,8 +65,9 @@ use std::sync::{Arc, Mutex};
 /// The default look. Colors are theme variables with fallbacks:
 /// `--md-fg`, `--md-heading`, `--md-muted`, `--md-link`, `--md-code-fg`,
 /// `--md-code-bg`, `--md-line`, `--md-quote`, `--md-table-head`,
-/// `--md-table-odd`, `--md-accent`, and `--md-tok-kw`, `--md-tok-str`,
-/// `--md-tok-com`, `--md-tok-num`, `--md-tok-ty` for code.
+/// `--md-table-odd`, `--md-accent`, and for code the code editor's
+/// variables (`--code-keyword`, `--code-string`, ... see
+/// `rf_syntax::theme`).
 pub const STYLE: &str = include_str!("markdown.css");
 
 /// The default `on-link` action name.

@@ -3,6 +3,19 @@
 version = 4
 
 [[package]]
+name = "code"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-platform",
+ "rf-syntax",
+ "rf-testkit",
+ "rf-widgets",
+]
+
+[[package]]
 name = "fatmap-sys"
 version = "0.1.0"
 
@@ -62,6 +75,7 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-svg",
+ "rf-syntax",
  "rf-testkit",
  "rf-text",
  "rf-timeline",
@@ -118,6 +132,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-trace",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -181,6 +196,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-math",
+ "rf-syntax",
 ]
 
 [[package]]
@@ -261,6 +277,13 @@ name = "rf-svg"
 version = "0.1.0"
 
 [[package]]
+name = "rf-syntax"
+version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
+
+[[package]]
 name = "rf-syslib"
 version = "0.1.0"
 
@@ -320,6 +343,7 @@ name = "rf-widgets"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-syntax",
  "rf-testkit",
  "rf-timeline",
  "rf-trace",

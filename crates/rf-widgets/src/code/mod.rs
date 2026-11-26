@@ -1,0 +1,418 @@
+//! `code-editor`: a code editor for IDEs, shader editors and tools.
+//!
+//! ```text
+//! <code-editor id="src" language="rust" minimap on-change="src.change"
+//!              on-save="src.save" on-request="src.ask" style="flex-grow: 1"/>
+//! ```
+//!
+//! It is a native widget (`renderfi::native`): one node draws the gutter,
+//! the text, the selections, the scroll bar and the popups. The text is an
+//! `rf_text::TextBuffer` (paragraphs in chunks with Fenwick trees), so
+//! typing, Ctrl+D and scrolling cost the same in ten lines and in a
+//! million. Why a native widget in rf-widgets and not a built-in text
+//! field: a code editor needs many carets, its own rows (folding), gutters
+//! and popups; the text field's internals have one caret and lay out every
+//! paragraph. Everything here uses the public API, like any app's widget.
+//!
+//! - **Highlighting** by `rf-syntax`: grammars as small data files, an
+//!   incremental line-state tokenizer (an edit tokenizes from the changed
+//!   line until the state matches again), colors from CSS variables
+//!   (`--code-keyword`, ...; [`rf_syntax::theme`] has dark and light ones).
+//!   The `language` property takes a name or a file extension.
+//! - **Gutter:** line numbers, fold markers, and markers the app sets
+//!   ([`set_markers`]: breakpoints, bookmarks, git changes, the current
+//!   line of a debugger), with diagnostics.
+//! - **Folding** by brackets or indentation (the grammar says), or ranges
+//!   the app gives ([`set_fold_ranges`]). Folded lines take no layout.
+//! - **Many carets:** Ctrl/Cmd+click, Ctrl+D (next match), Ctrl+Shift+L
+//!   (all matches), Ctrl+Alt+Up/Down, Alt+drag (a column). Typing,
+//!   deleting, copy and paste work at all carets; each command is one undo
+//!   step.
+//! - **Editing aids:** auto-indent, bracket and quote pairs, the matching
+//!   bracket, Ctrl+/ (comments), Tab and Shift+Tab, Alt+Up/Down (move
+//!   lines), Shift+Alt+Down (duplicate), Ctrl+Shift+K (delete lines).
+//! - **Find and replace** with regexes (`rf_syntax::regex`, no
+//!   backtracking): [`find`], [`find_next`], [`replace_next`],
+//!   [`replace_all`]. Matches show in the text and on the scroll bar.
+//! - **Minimap** (`minimap` property or `--code-minimap: on` in CSS): one
+//!   low-resolution picture, changed only where lines change.
+//! - **Diagnostics** ([`set_diagnostics`]): squiggly lines and messages on
+//!   hover.
+//! - **Editor services** for a language server: completion lists
+//!   ([`set_completions`]), hover text ([`set_hover`]), signature help
+//!   ([`set_signature`]), go to definition (Alt+click and F12 send
+//!   [`CodeEvent::Definition`]), semantic tokens ([`set_semantic_tokens`]),
+//!   inlay hints ([`set_inlay_hints`], kept but not drawn yet), change
+//!   events with UTF-16 columns, and edits applied as one undo step
+//!   ([`apply_edits`]).
+//!
+//! What the user did arrives as actions named by the `on-*` properties
+//! (event "emit", the payload names what happened) and in detail from
+//! [`take_events`]. The editor never touches the clipboard: Ctrl+C gives
+//! the text ([`CodeEvent::Copy`]); Ctrl+V asks ([`CodeEvent::Paste`]) and
+//! the app answers with [`paste`] (or `Ui::insert_text`, which gives text
+//! to a focused editor).
+
+mod aids;
+mod find;
+mod fold;
+mod model;
+mod services;
+mod view;
+
+pub use find::FindOptions;
+pub use fold::Folds;
+pub use model::{ChangeEvent, Diagnostic, Doc, EditKind, InlayHint, Marker, MarkerKind, Metrics, Mono, Pos, Sel, SemanticToken, Severity, TextEdit, col_from_utf16, utf16_col};
+pub use services::{CompletionItem, CompletionKind, Completions, SignatureHelp};
+pub use view::CodeEditor;
+
+use renderfi::native::prop;
+use renderfi::{Error, Kind, NodeId, TypeId, Ui, Value, WidgetCx};
+
+/// What the user did, oldest first ([`take_events`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CodeEvent {
+    /// The text changed (one per changed range, in the order applied).
+    /// Action: `on-change`, payload "change".
+    Change(ChangeEvent),
+    /// Many changes at once (or a new text): read the whole text.
+    /// Action: `on-change`, payload "resync".
+    Resync,
+    /// A caret or selection moved. Action: `on-cursor`, payload "cursor".
+    Cursor,
+    /// Ctrl+S. Action: `on-save`, payload "save".
+    Save,
+    /// Ctrl+C: put this text on the clipboard. Action: `on-clipboard`, payload "copy".
+    Copy(String),
+    /// Ctrl+X: the same, and the text was removed. Payload "cut".
+    Cut(String),
+    /// Ctrl+V: read the clipboard and call [`paste`]. Payload "paste".
+    Paste,
+    /// Ctrl+F (or Ctrl+H with `replace`): show a find bar. Action:
+    /// `on-find`, payload "find" or "replace".
+    Find { replace: bool },
+    /// A completion list is wanted at `offset` (a word started, a trigger
+    /// character such as `.` was typed, or Ctrl+Space). Answer with
+    /// [`set_completions`]. Action: `on-request`, payload "completion".
+    Completion { offset: usize, trigger: Option<char> },
+    /// The pointer rests on `offset`: answer with [`set_hover`] if there
+    /// is something to say. Payload "hover".
+    Hover { offset: usize },
+    /// `(` or `,` was typed: answer with [`set_signature`]. Payload "signature".
+    Signature { offset: usize, trigger: Option<char> },
+    /// Go to the definition of what is at `offset` (Alt+click, or
+    /// Ctrl+click when `multi-cursor-modifier` is "alt"; F12). Payload "definition".
+    Definition { offset: usize },
+    /// The marker column of the gutter was clicked (toggle a breakpoint).
+    /// Action: `on-gutter`, payload "gutter".
+    GutterClick { line: usize },
+}
+
+impl CodeEvent {
+    /// The property naming its action, and the payload.
+    fn action(&self) -> (&'static str, &'static str) {
+        match self {
+            CodeEvent::Change(_) => ("on-change", "change"),
+            CodeEvent::Resync => ("on-change", "resync"),
+            CodeEvent::Cursor => ("on-cursor", "cursor"),
+            CodeEvent::Save => ("on-save", "save"),
+            CodeEvent::Copy(_) => ("on-clipboard", "copy"),
+            CodeEvent::Cut(_) => ("on-clipboard", "cut"),
+            CodeEvent::Paste => ("on-clipboard", "paste"),
+            CodeEvent::Find { replace } => ("on-find", if *replace { "replace" } else { "find" }),
+            CodeEvent::Completion { .. } => ("on-request", "completion"),
+            CodeEvent::Hover { .. } => ("on-request", "hover"),
+            CodeEvent::Signature { .. } => ("on-request", "signature"),
+            CodeEvent::Definition { .. } => ("on-request", "definition"),
+            CodeEvent::GutterClick { .. } => ("on-gutter", "gutter"),
+        }
+    }
+}
+
+/// Register the `code-editor` type. [`crate::register`] calls it.
+pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {
+    let s = |name: &str, v: &str| prop(name, Kind::String, v);
+    let b = |name: &str, v: bool| prop(name, Kind::Bool, v);
+    let props = vec![
+        s("text", ""),
+        s("language", ""),
+        b("line-numbers", true),
+        b("minimap", false),
+        b("read-only", false),
+        prop("tab-size", Kind::Int, 4),
+        b("use-tabs", false),
+        s("multi-cursor-modifier", "ctrl"),
+        s("completion-triggers", "."),
+        s("on-change", ""),
+        s("on-cursor", ""),
+        s("on-save", ""),
+        s("on-clipboard", ""),
+        s("on-find", ""),
+        s("on-request", ""),
+        s("on-gutter", ""),
+    ];
+    let defaults = [
+        ("focusable", Value::Bool(true)),
+        ("role", Value::from("textbox")),
+        ("label", Value::from("Code editor")),
+        ("overflow", Value::from("hidden")),
+        ("font-family", Value::from("mono")),
+        ("cursor", Value::from("text")),
+    ];
+    ui.register_native("code-editor", "box", props, &defaults, |cx| Box::new(CodeEditor::new(cx)))
+}
+
+/// Run `f` on the editor of `node` and send what it caused (changes,
+/// caret moves) as events. None: not a code editor.
+pub fn with<R>(ui: &mut Ui, node: NodeId, f: impl FnOnce(&mut CodeEditor, &mut WidgetCx) -> R) -> Option<R> {
+    ui.with_native::<CodeEditor, _>(node, |e, cx| {
+        let r = f(e, cx);
+        e.flush(cx);
+        r
+    })
+}
+
+/// Read or change the document of `node` directly (the text, carets,
+/// folds, ...). Changes are sent as events like the user's.
+pub fn with_doc<R>(ui: &mut Ui, node: NodeId, f: impl FnOnce(&mut Doc) -> R) -> Option<R> {
+    with(ui, node, |e, _| f(&mut e.doc))
+}
+
+/// Give the editor a new text (undo and diagnostics start over).
+pub fn set_text(ui: &mut Ui, node: NodeId, text: &str) -> bool {
+    with(ui, node, |e, _| e.set_text(text)).is_some()
+}
+
+/// The whole text.
+pub fn text(ui: &mut Ui, node: NodeId) -> Option<String> {
+    with_doc(ui, node, |d| d.text())
+}
+
+/// Color as `language` (a name or file extension: `rust`, `rs`, `glsl`;
+/// "" for plain text). The same as the `language` property.
+pub fn set_language(ui: &mut Ui, node: NodeId, language: &str) -> bool {
+    ui.set(node, "language", language).is_ok() && ui.is_native(node)
+}
+
+/// The selections as (anchor, head) byte offsets; the primary one first.
+pub fn selections(ui: &mut Ui, node: NodeId) -> Vec<(usize, usize)> {
+    with_doc(ui, node, |d| {
+        let p = d.primary_sel();
+        std::iter::once((p.anchor, p.head)).chain(d.sels.iter().filter(|s| **s != p).map(|s| (s.anchor, s.head))).collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Set the selections ((anchor, head) byte offsets; the first is the
+/// primary one) and scroll to it.
+pub fn set_selections(ui: &mut Ui, node: NodeId, sels: &[(usize, usize)]) {
+    with(ui, node, |e, cx| {
+        let mut v: Vec<Sel> = sels.iter().map(|&(a, h)| Sel::new(a, h)).collect();
+        if v.is_empty() {
+            v.push(Sel::caret(0));
+        }
+        let first = v[0];
+        e.doc.seal();
+        e.doc.set_sels(v, 0);
+        // the first given stays the primary one after sorting
+        e.doc.primary = e.doc.sels.iter().position(|s| s.start() <= first.start() && s.end() >= first.end()).unwrap_or(0);
+        e.reveal_caret(cx);
+    });
+}
+
+/// Show line `line` (from 0) and put the caret at its start.
+pub fn go_to_line(ui: &mut Ui, node: NodeId, line: usize) {
+    with(ui, node, |e, cx| {
+        let at = e.doc.line_start(line.min(e.doc.line_count().saturating_sub(1)));
+        e.doc.folds.reveal(line);
+        e.doc.select(at, at);
+        e.reveal_caret(cx);
+    });
+}
+
+/// Set the diagnostics (they replace the ones before).
+pub fn set_diagnostics(ui: &mut Ui, node: NodeId, mut diagnostics: Vec<Diagnostic>) {
+    diagnostics.sort_by_key(|d| (d.start, d.end));
+    with(ui, node, |e, cx| {
+        e.doc.diagnostics = diagnostics;
+        cx.request_repaint();
+    });
+}
+
+/// Set the gutter markers (they replace the ones before).
+pub fn set_markers(ui: &mut Ui, node: NodeId, markers: Vec<Marker>) {
+    with(ui, node, |e, cx| {
+        e.doc.markers = markers;
+        cx.request_repaint();
+    });
+}
+
+/// Ranges (first line, last line) that can fold, from the app (a language
+/// server's folding ranges). They come before the grammar's own rule.
+pub fn set_fold_ranges(ui: &mut Ui, node: NodeId, ranges: Vec<(usize, usize)>) {
+    with(ui, node, |e, cx| {
+        e.doc.folds.ranges = ranges.into_iter().filter(|r| r.1 > r.0).collect();
+        cx.request_repaint();
+    });
+}
+
+/// Fold the block at `line`, or the lines `line..=last` when given.
+pub fn fold(ui: &mut Ui, node: NodeId, line: usize, last: Option<usize>) -> bool {
+    with(ui, node, |e, _| {
+        let end = last.or_else(|| e.doc.fold_end(line));
+        let done = end.is_some_and(|end| e.doc.folds.fold(line, end));
+        e.doc.carets_out_of_folds();
+        done
+    })
+    .unwrap_or(false)
+}
+
+pub fn unfold(ui: &mut Ui, node: NodeId, line: usize) -> bool {
+    with(ui, node, |e, _| e.doc.folds.unfold(line)).unwrap_or(false)
+}
+
+pub fn fold_all(ui: &mut Ui, node: NodeId) {
+    with(ui, node, |e, _| e.doc.fold_all());
+}
+
+pub fn unfold_all(ui: &mut Ui, node: NodeId) {
+    with(ui, node, |e, _| e.doc.folds.unfold_all());
+}
+
+/// The folded ranges (first line, last line).
+pub fn folded(ui: &mut Ui, node: NodeId) -> Vec<(usize, usize)> {
+    with_doc(ui, node, |d| d.folds.folded().to_vec()).unwrap_or_default()
+}
+
+/// Search and show every match; the caret goes to the next one. Returns
+/// the number of matches or why the regex is wrong. "" ends the search.
+pub fn find(ui: &mut Ui, node: NodeId, query: &str, options: FindOptions) -> Result<usize, String> {
+    with(ui, node, |e, cx| {
+        let n = e.doc.find(query, options)?;
+        if n > 0 {
+            // from the start of the selection, so a selected match stays
+            let s = e.doc.primary_sel();
+            e.doc.select(s.start(), s.start());
+            e.doc.find_next(false);
+            e.reveal_caret(cx);
+        }
+        Ok(n)
+    })
+    .unwrap_or(Ok(0))
+}
+
+/// Select the next (or previous) match. False: no match.
+pub fn find_next(ui: &mut Ui, node: NodeId, back: bool) -> bool {
+    with(ui, node, |e, cx| {
+        let r = e.doc.find_next(back);
+        e.reveal_caret(cx);
+        r
+    })
+    .unwrap_or(false)
+}
+
+/// The selected match and the number of matches: (index, count).
+pub fn find_position(ui: &mut Ui, node: NodeId) -> Option<(usize, usize)> {
+    with_doc(ui, node, |d| d.find_position())?
+}
+
+/// Replace the selected match and go to the next one.
+pub fn replace_next(ui: &mut Ui, node: NodeId, with_text: &str) -> bool {
+    with(ui, node, |e, cx| {
+        let r = e.doc.replace_next(with_text);
+        e.reveal_caret(cx);
+        r
+    })
+    .unwrap_or(false)
+}
+
+/// Replace every match as one undo step; returns how many.
+pub fn replace_all(ui: &mut Ui, node: NodeId, with_text: &str) -> usize {
+    with_doc(ui, node, |d| d.replace_all(with_text)).unwrap_or(0)
+}
+
+/// Paste text at every caret (one line per caret when the counts match).
+pub fn paste(ui: &mut Ui, node: NodeId, text: &str) {
+    with(ui, node, |e, cx| {
+        e.doc.paste(text);
+        e.reveal_caret(cx);
+    });
+}
+
+/// The selected text, as Ctrl+C gives it.
+pub fn copy(ui: &mut Ui, node: NodeId) -> String {
+    with_doc(ui, node, |d| d.copy_text()).unwrap_or_default()
+}
+
+pub fn undo(ui: &mut Ui, node: NodeId) -> bool {
+    with_doc(ui, node, |d| d.undo()).unwrap_or(false)
+}
+
+pub fn redo(ui: &mut Ui, node: NodeId) -> bool {
+    with_doc(ui, node, |d| d.redo()).unwrap_or(false)
+}
+
+/// Apply edits (byte ranges in the current text, such as a formatter's or
+/// a language server's) as one undo step. The carets move with the text.
+pub fn apply_edits(ui: &mut Ui, node: NodeId, edits: Vec<TextEdit>) -> bool {
+    with_doc(ui, node, |d| d.apply(edits, None, EditKind::Other)).unwrap_or(false)
+}
+
+/// Show a completion list (None closes it). Typing goes on filtering it;
+/// Enter or Tab puts the chosen item in.
+pub fn set_completions(ui: &mut Ui, node: NodeId, list: Option<Completions>) {
+    with(ui, node, |e, cx| e.set_completions(cx, list));
+}
+
+/// What to show for the place the pointer rests on (the answer to
+/// [`CodeEvent::Hover`]): the byte range it is about and the text ("" for nothing).
+pub fn set_hover(ui: &mut Ui, node: NodeId, range: (usize, usize), text: &str) {
+    with(ui, node, |e, cx| e.set_hover(cx, range, text.to_string()));
+}
+
+/// Show signature help over the caret (None hides it).
+pub fn set_signature(ui: &mut Ui, node: NodeId, help: Option<SignatureHelp>) {
+    with(ui, node, |e, cx| {
+        e.signature = help;
+        cx.request_repaint();
+    });
+}
+
+/// Colors from a language server; they win over the tokenizer's. They
+/// move with edits until the next call.
+pub fn set_semantic_tokens(ui: &mut Ui, node: NodeId, mut tokens: Vec<SemanticToken>) {
+    tokens.sort_by_key(|t| (t.start, t.end));
+    with(ui, node, |e, cx| {
+        e.doc.semantic = tokens;
+        cx.request_repaint();
+    });
+}
+
+/// Inlay hints (type and parameter hints). They are kept and moved with
+/// edits; drawing them is not done yet.
+pub fn set_inlay_hints(ui: &mut Ui, node: NodeId, hints: Vec<InlayHint>) {
+    with_doc(ui, node, |d| d.hints = hints);
+}
+
+/// What the user did since the last call, oldest first.
+pub fn take_events(ui: &mut Ui, node: NodeId) -> Vec<CodeEvent> {
+    with(ui, node, |e, _| std::mem::take(&mut e.events)).unwrap_or_default()
+}
+
+/// A place as (line, UTF-16 column), the way a language server counts.
+pub fn pos_utf16(ui: &mut Ui, node: NodeId, offset: usize) -> (usize, usize) {
+    with_doc(ui, node, |d| d.pos_utf16(offset)).unwrap_or_default()
+}
+
+/// The byte offset of (line, UTF-16 column).
+pub fn offset_utf16(ui: &mut Ui, node: NodeId, line: usize, col16: usize) -> usize {
+    with_doc(ui, node, |d| d.offset_utf16(line, col16)).unwrap_or(0)
+}
+
+impl CodeEditor {
+    /// Scroll the primary caret into view at the next paint.
+    pub(crate) fn reveal_caret(&mut self, cx: &mut WidgetCx) {
+        self.reveal_next();
+        cx.request_repaint();
+    }
+}

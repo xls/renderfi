@@ -129,8 +129,8 @@ impl AppWindow {
                 ui.set_modifiers(key_mods(key, *pressed, *mods));
                 map_event(event).map(|i| ui.input(i)).unwrap_or_default()
             }
-            // typed text only goes to a text field
-            pf::Event::Text { .. } if ui.editing().is_none() => Vec::new(),
+            // typed text only goes to a text field or a native widget (a code editor)
+            pf::Event::Text { .. } if ui.editing().is_none() && !ui.native_focused() => Vec::new(),
             pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
             _ => {
                 let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
@@ -221,7 +221,7 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
 /// After a window was drawn: its input method, cursor and warnings follow
 /// the UI.
 pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
-    window.set_ime_allowed(ui.editing().is_some());
+    window.set_ime_allowed(ui.editing().is_some() || ui.native_focused());
     if let Some(r) = ui.ime_area() {
         window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
     }

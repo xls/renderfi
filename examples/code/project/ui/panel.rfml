@@ -1,0 +1,10 @@
+<box class="panel" style="flex-direction: column; gap: 8">
+  <!-- the settings of the simulation -->
+  <text class="title">Simulation</text>
+  <box class="row">
+    <text>Gravity</text>
+    <slider id="gravity" min="0" max="20" value={sim.gravity} on-change="sim.gravity"/>
+  </box>
+  <checkbox id="trails" checked on-change="sim.trails">Show trails</checkbox>
+  <button on-click="sim.reset"><text>Reset</text></button>
+</box>

@@ -1,0 +1,42 @@
+name XML
+aliases xml rfml html htm svg xhtml plist
+comment - <!-- -->
+brackets <> () [] {}
+pairs "" '' {}
+indent >
+fold indent
+
+state main
+  <!--                          comment push block
+  <!\[CDATA\[                   string push cdata
+  <[!?][A-Za-z]*                keyword push tag
+  </?[A-Za-z_][\w:.-]*          tag push tag
+  &(#[0-9]+|#x[0-9a-fA-F]+|[A-Za-z]+);  escape
+  [^<&]+                        plain
+
+state tag
+  /?>                           tag pop
+  \?>                           keyword pop
+  [A-Za-z_][\w:.-]*             attribute
+  =                             operator
+  "                             string push dq
+  '                             string push sq
+  \{[^}]*\}                     variable
+
+state dq string
+  &[#\w]+;                      escape
+  "                             string pop
+  [^"&]+                        string
+
+state sq string
+  &[#\w]+;                      escape
+  '                             string pop
+  [^'&]+                        string
+
+state block comment
+  -->                           comment pop
+  [^-]+                         comment
+
+state cdata string
+  \]\]>                         string pop
+  [^\]]+                        string

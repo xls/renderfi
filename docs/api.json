@@ -1004,6 +1004,139 @@
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfCodeSeverity", "type": "int32_t", "doc": "How bad a diagnostic is.", "values": [
+      {"name": "RF_CODE_SEVERITY_ERROR", "value": 0, "doc": "A red squiggle."},
+      {"name": "RF_CODE_SEVERITY_WARNING", "value": 1, "doc": "A yellow squiggle."},
+      {"name": "RF_CODE_SEVERITY_INFO", "value": 2, "doc": "A blue squiggle."},
+      {"name": "RF_CODE_SEVERITY_HINT", "value": 3, "doc": "A thin gray line."}
+    ]},
+    {"kind": "enum", "name": "RfCodeMarkerKind", "type": "int32_t", "doc": "What a gutter marker shows.", "values": [
+      {"name": "RF_CODE_MARKER_BREAKPOINT", "value": 0, "doc": "A red dot."},
+      {"name": "RF_CODE_MARKER_BREAKPOINT_DISABLED", "value": 1, "doc": "A hollow dot."},
+      {"name": "RF_CODE_MARKER_BOOKMARK", "value": 2, "doc": "A bookmark."},
+      {"name": "RF_CODE_MARKER_ADDED", "value": 3, "doc": "A line added since the last commit (a green bar)."},
+      {"name": "RF_CODE_MARKER_MODIFIED", "value": 4, "doc": "A changed line (a blue bar)."},
+      {"name": "RF_CODE_MARKER_DELETED", "value": 5, "doc": "Lines were deleted after this line (a red wedge)."},
+      {"name": "RF_CODE_MARKER_CURRENT", "value": 6, "doc": "The line where a debugger stopped."}
+    ]},
+    {"kind": "enum", "name": "RfCodeEventType", "type": "int32_t", "doc": "What the user did in a code editor (rfCodeEditorNextEvent).", "values": [
+      {"name": "RF_CODE_EVENT_CHANGE", "value": 0, "doc": "The text changed: offset and removed (bytes), start and end (the replaced range in the text before) and text (the new text). Changes come in the order they were applied."},
+      {"name": "RF_CODE_EVENT_RESYNC", "value": 1, "doc": "Many changes at once or a new text: read the whole text."},
+      {"name": "RF_CODE_EVENT_CURSOR", "value": 2, "doc": "A caret or selection moved."},
+      {"name": "RF_CODE_EVENT_SAVE", "value": 3, "doc": "Ctrl+S."},
+      {"name": "RF_CODE_EVENT_COPY", "value": 4, "doc": "Ctrl+C: put text on the clipboard."},
+      {"name": "RF_CODE_EVENT_CUT", "value": 5, "doc": "Ctrl+X: put text on the clipboard (it was removed)."},
+      {"name": "RF_CODE_EVENT_PASTE", "value": 6, "doc": "Ctrl+V: read the clipboard and call rfCodeEditorPaste."},
+      {"name": "RF_CODE_EVENT_FIND", "value": 7, "doc": "Ctrl+F: show a find bar."},
+      {"name": "RF_CODE_EVENT_REPLACE", "value": 8, "doc": "Ctrl+H: show a find and replace bar."},
+      {"name": "RF_CODE_EVENT_COMPLETION", "value": 9, "doc": "A completion list is wanted at offset (trigger: the typed character, or 0)."},
+      {"name": "RF_CODE_EVENT_HOVER", "value": 10, "doc": "The pointer rests on offset."},
+      {"name": "RF_CODE_EVENT_SIGNATURE", "value": 11, "doc": "Signature help is wanted at offset (trigger: an opening bracket or a comma)."},
+      {"name": "RF_CODE_EVENT_DEFINITION", "value": 12, "doc": "Go to the definition of what is at offset (Alt+click, F12)."},
+      {"name": "RF_CODE_EVENT_GUTTER_CLICK", "value": 13, "doc": "The marker column was clicked on line (toggle a breakpoint)."}
+    ]},
+    {"kind": "struct", "name": "RfCodePosition", "sType": null, "doc": "A place in a code editor's text: line (from 0) and byte column.", "fields": [
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "column", "type": "uint32_t", "array": null, "len": null, "doc": "Bytes from the line start (UTF-8)."}
+    ]},
+    {"kind": "struct", "name": "RfCodeDiagnostic", "sType": null, "doc": "A problem in the text: a squiggly line with a message on hover.", "fields": [
+      {"name": "start", "type": "RfCodePosition", "array": null, "len": null, "doc": ""},
+      {"name": "end", "type": "RfCodePosition", "array": null, "len": null, "doc": ""},
+      {"name": "severity", "type": "RfCodeSeverity", "array": null, "len": null, "doc": ""},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "source", "type": "const char*", "array": null, "len": null, "doc": "Who found it (shown before the message), or NULL."},
+      {"name": "sourceLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCodeMarker", "sType": null, "doc": "A gutter marker.", "fields": [
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "kind", "type": "RfCodeMarkerKind", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCodeFoldRange", "sType": null, "doc": "Lines that can fold: the first stays visible, the rest up to the last hide.", "fields": [
+      {"name": "firstLine", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "lastLine", "type": "uint32_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCodeTextEdit", "sType": null, "doc": "Replace the bytes start..end of the text with new text.", "fields": [
+      {"name": "start", "type": "uint64_t", "array": null, "len": null, "doc": ""},
+      {"name": "end", "type": "uint64_t", "array": null, "len": null, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfCodeEvent", "sType": null, "doc": "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call.", "fields": [
+      {"name": "type", "type": "RfCodeEventType", "array": null, "len": null, "doc": ""},
+      {"name": "offset", "type": "uint64_t", "array": null, "len": null, "doc": "The byte offset it is about (CHANGE: where the replaced range starts)."},
+      {"name": "removed", "type": "uint64_t", "array": null, "len": null, "doc": "CHANGE: bytes replaced."},
+      {"name": "start", "type": "RfCodePosition", "array": null, "len": null, "doc": "CHANGE: the replaced range, in the text before the change."},
+      {"name": "end", "type": "RfCodePosition", "array": null, "len": null, "doc": ""},
+      {"name": "startUtf16", "type": "uint32_t", "array": null, "len": null, "doc": "CHANGE: the columns of start and end in UTF-16 code units (as language servers count)."},
+      {"name": "endUtf16", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "line", "type": "uint32_t", "array": null, "len": null, "doc": "GUTTER_CLICK: the line."},
+      {"name": "trigger", "type": "uint32_t", "array": null, "len": null, "doc": "COMPLETION, SIGNATURE: the typed character (a code point), or 0."},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "doc": "CHANGE: the new text. COPY, CUT: the text for the clipboard."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorRegister", "returns": "RfResult", "thread": "owner", "doc": "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorSetText", "returns": "RfResult", "thread": "owner", "doc": "Give a code editor a new text (undo, folds and diagnostics start over).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorGetText", "returns": "RfResult", "thread": "owner", "doc": "The whole text of a code editor. Valid until the next call of this function or a dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorSetLanguage", "returns": "RfResult", "thread": "owner", "doc": "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "language", "type": "const char*", "dir": "in", "len": "languageLength", "optional": false, "doc": ""},
+      {"name": "languageLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorSetDiagnostics", "returns": "RfResult", "thread": "owner", "doc": "Set the diagnostics of a code editor (they replace the ones before).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pDiagnostics", "type": "const RfCodeDiagnostic*", "dir": "in", "len": "diagnosticCount", "optional": true, "doc": ""},
+      {"name": "diagnosticCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorSetMarkers", "returns": "RfResult", "thread": "owner", "doc": "Set the gutter markers of a code editor (they replace the ones before).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pMarkers", "type": "const RfCodeMarker*", "dir": "in", "len": "markerCount", "optional": true, "doc": ""},
+      {"name": "markerCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorSetFoldRanges", "returns": "RfResult", "thread": "owner", "doc": "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRanges", "type": "const RfCodeFoldRange*", "dir": "in", "len": "rangeCount", "optional": true, "doc": ""},
+      {"name": "rangeCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorFold", "returns": "RfResult", "thread": "owner", "doc": "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "line", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "fold", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": "1 folds, 0 unfolds."}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorPaste", "returns": "RfResult", "thread": "owner", "doc": "Paste text at every caret (one line per caret when the counts match).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorApplyEdits", "returns": "RfResult", "thread": "owner", "doc": "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pEdits", "type": "const RfCodeTextEdit*", "dir": "in", "len": "editCount", "optional": false, "doc": ""},
+      {"name": "editCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCodeEditorNextEvent", "returns": "RfResult", "thread": "owner", "doc": "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pEvent", "type": "RfCodeEvent*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
       {"name": "position", "kind": "enum", "values": ["relative", "absolute"], "default": "relative", "flags": ["layout"], "category": "Layout", "doc": ""},

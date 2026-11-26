@@ -1,0 +1,47 @@
+name C++
+aliases c cpp c++ cc cxx h hpp hh hxx objc m mm
+comment // /* */
+brackets () [] {}
+pairs () [] {} "" ''
+indent { ( [
+fold brackets
+keyword alignas alignof asm auto break case catch class co_await co_return co_yield concept const consteval constexpr constinit const_cast continue decltype default delete do dynamic_cast else enum explicit export extern for friend goto if inline mutable namespace new noexcept operator private protected public register reinterpret_cast requires return sizeof static static_assert static_cast struct switch template this thread_local throw try typedef typeid typename union using virtual volatile while final override
+type bool char char8_t char16_t char32_t double float int long short signed unsigned void wchar_t size_t ssize_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t
+constant true false nullptr NULL
+call function
+
+state main
+  //.*                          comment
+  /\*                           comment push block
+  ^\s*#\s*include\s*<[^>]*>     macro
+  ^\s*#\s*[a-z]+                macro push pre
+  (u8|u|U|L)?"                  string push str
+  (u8|u|U|L)?R"\(               string push raw
+  (u|U|L)?'(\\.|[^\\'])+'       string
+  0[xX][0-9a-fA-F']+[uUlL]*     number
+  0[bB][01']+[uUlL]*            number
+  ([0-9][0-9']*\.?[0-9']*|\.[0-9]+)([eE][+-]?[0-9]+)?[fFuUlL]*  number
+  [A-Za-z_]\w*                  word
+  [{}()\[\]]                    punctuation
+  [;,.]                         punctuation
+  ::                            operator
+  [-+*/%=<>!&|^?:~]+            operator
+
+state block comment
+  \*/                           comment pop
+  [^*]+                         comment
+
+state str string line
+  \\.                           escape
+  "                             string pop
+  [^"\\]+                       string
+
+state raw string
+  \)"                           string pop
+  [^)]+                         string
+
+state pre macro line
+  //.*                          comment
+  /\*                           comment push block
+  "[^"]*"                       string
+  [A-Za-z_]\w*                  macro
