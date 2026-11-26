@@ -3,13 +3,17 @@
 //!
 //! Two command line styles are handled (see [`Style`]):
 //!
-//! - GNU (`cc`, `gcc`, `clang`) with `ar`: Linux, MinGW, and Apple clang on
-//!   macOS (arm64 and x86_64; fatmap supports macOS 11 and later).
+//! - GNU (the first of `cc`, `gcc`, `clang` that runs) with `ar`: Linux,
+//!   MinGW (Git Bash has `gcc` but no `cc`), and Apple clang on macOS
+//!   (arm64 and x86_64; fatmap supports macOS 11 and later).
 //! - MSVC (`clang-cl` or `cl`) with `llvm-lib` or `lib`: the Rust
-//!   `*-windows-msvc` targets. `clang-cl` is used when it is on `PATH`
-//!   (it finds Visual Studio's headers by itself, and its C11 support is
-//!   complete). `cl` needs a Visual Studio "Native Tools" prompt, and
-//!   Visual Studio 2019 16.8 or newer for C11.
+//!   `*-windows-msvc` targets, the default Rust toolchain on Windows.
+//!   `clang-cl` is used when it is on `PATH` or in `C:\Program Files\LLVM`
+//!   (it finds Visual Studio's headers by itself). Else `cl` from `PATH`
+//!   (a "Native Tools" prompt), else the newest Visual Studio with the C++
+//!   tools is found with `vswhere.exe` and its environment loaded, so a
+//!   plain terminal (Git Bash, PowerShell) works. `cl` needs Visual Studio
+//!   2019 16.8 or newer for C11. gcc cannot build for an MSVC target.
 //!
 //! Environment variables:
 //!
@@ -69,7 +73,7 @@ fn main() {
     write_if_changed(&cfg_dir.join("fm_config.h"), &cfg);
 
     let style = if target_env == "msvc" { Style::Msvc } else { Style::Gnu };
-    let (cc, ar) = style.tools();
+    let (cc, ar, tool_env) = style.tools();
     let debug = env::var("PROFILE").map(|p| p == "debug").unwrap_or(false) && env::var("OPT_LEVEL").map(|o| o == "0").unwrap_or(false);
     let is_clang = Path::new(&cc).file_stem().is_some_and(|s| s.to_string_lossy().contains("clang"));
 
@@ -149,6 +153,7 @@ fn main() {
             println!("cargo:rerun-if-changed={}", src_path.display());
             let obj = obj_dir.join(src.replace('/', "_")).with_extension(style.obj_ext());
             let mut cmd = Command::new(&cc);
+            cmd.envs(tool_env.iter().map(|(k, v)| (k, v)));
             cmd.args(&common).args(&extra).args(style.compile_args(&src_path, &obj));
             std::thread::spawn(move || {
                 let o = cmd.output().unwrap_or_else(|e| panic!("failed to run the C compiler {:?} ({e}); set CC", cmd.get_program()));
@@ -170,6 +175,7 @@ fn main() {
     let lib = out.join(style.lib_name());
     let _ = fs::remove_file(&lib);
     let st = Command::new(&ar)
+        .envs(tool_env.iter().map(|(k, v)| (k, v)))
         .args(style.archive_args(&lib))
         .args(&objs)
         .status()
@@ -201,21 +207,39 @@ enum Style {
 }
 
 impl Style {
-    /// The compiler and the archiver: `$CC` and `$AR`, else the defaults
-    /// of the style.
-    fn tools(self) -> (String, String) {
-        let cc = env::var("CC").unwrap_or_else(|_| match self {
-            Style::Gnu => "cc".into(),
-            Style::Msvc if runs("clang-cl") => "clang-cl".into(),
-            Style::Msvc => "cl".into(),
-        });
+    /// The compiler, the archiver, and environment variables both need:
+    /// `$CC` and `$AR` when set, else the first tool of the style that
+    /// runs. For MSVC outside a Visual Studio prompt, the environment of
+    /// the newest Visual Studio is loaded (found through `vswhere.exe`).
+    fn tools(self) -> (String, String, Vec<(String, String)>) {
+        let mut vars = Vec::new();
+        let cc = match env::var("CC") {
+            Ok(cc) => cc,
+            Err(_) => match self {
+                // Git Bash and MinGW have gcc but no cc
+                Style::Gnu => first_that_runs(&["cc", "gcc", "clang"]).unwrap_or_else(|| {
+                    panic!("no C compiler found: tried cc, gcc and clang on PATH. Install one, or set CC")
+                }),
+                Style::Msvc => match first_that_runs(&["clang-cl", r"C:\Program Files\LLVM\bin\clang-cl.exe", "cl"]) {
+                    // clang-cl finds the Visual Studio headers by itself
+                    Some(cc) => cc,
+                    None => {
+                        vars = visual_studio_env().unwrap_or_else(|| panic!("{}", NO_MSVC));
+                        "cl".into()
+                    }
+                },
+            },
+        };
         let ar = env::var("AR").unwrap_or_else(|_| match self {
-            Style::Gnu => "ar".into(),
+            Style::Gnu => first_that_runs(&["ar", "gcc-ar", "llvm-ar"]).unwrap_or_else(|| "ar".into()),
             // llvm-lib comes with clang-cl and needs no Visual Studio prompt
-            Style::Msvc if cc.contains("clang") && runs("llvm-lib") => "llvm-lib".into(),
+            Style::Msvc if cc.contains("clang") => {
+                let next_to_cc = Path::new(&cc).with_file_name("llvm-lib.exe").display().to_string();
+                first_that_runs(&["llvm-lib", &next_to_cc]).unwrap_or_else(|| "lib".into())
+            }
             Style::Msvc => "lib".into(),
         });
-        (cc, ar)
+        (cc, ar, vars)
     }
 
     /// Flags for every file. The floating point flags keep the SIMD
@@ -311,9 +335,56 @@ fn crt_static() -> bool {
     env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"))
 }
 
-/// True when `program` can be started (it is on `PATH`).
+/// True when `program` can be started (it is on `PATH`, or a full path).
 fn runs(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok()
+}
+
+fn first_that_runs(programs: &[&str]) -> Option<String> {
+    programs.iter().find(|p| runs(p)).map(|p| p.to_string())
+}
+
+const NO_MSVC: &str = "no MSVC C compiler found for the *-windows-msvc target.\n\
+    Do one of these:\n\
+    - install Visual Studio or the Build Tools with \"Desktop development with C++\" (cl is then found by itself), or\n\
+    - install LLVM (clang-cl), or\n\
+    - build from a \"x64 Native Tools Command Prompt\", or\n\
+    - use the GNU target with gcc (MinGW): rustup target add x86_64-pc-windows-gnu, then\n\
+      cargo build --target x86_64-pc-windows-gnu\n\
+    (gcc objects cannot be linked into an MSVC build.)";
+
+/// The environment of the newest Visual Studio with the C++ tools, as a
+/// developer prompt sets it (PATH, INCLUDE, LIB): `vswhere.exe` finds the
+/// installation, and `vcvarsall.bat` prints the variables.
+fn visual_studio_env() -> Option<Vec<(String, String)>> {
+    let program_files = env::var("ProgramFiles(x86)").or_else(|_| env::var("ProgramFiles")).ok()?;
+    let vswhere = Path::new(&program_files).join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    let out = Command::new(&vswhere)
+        .args(["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"])
+        .output()
+        .ok()?;
+    let install = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
+    let vcvars = Path::new(&install).join(r"VC\Auxiliary\Build\vcvarsall.bat");
+    if !vcvars.is_file() {
+        return None;
+    }
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86") => "x86",
+        Ok("aarch64") => "x64_arm64",
+        _ => "x64",
+    };
+    let out = Command::new("cmd").arg("/s").arg("/c").arg(format!("\"\"{}\" {arch} >nul && set\"", vcvars.display())).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let wanted = ["PATH", "INCLUDE", "LIB", "LIBPATH"];
+    let vars: Vec<(String, String)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| wanted.iter().any(|w| k.eq_ignore_ascii_case(w)))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    (!vars.is_empty()).then_some(vars)
 }
 
 fn write_if_changed(path: &Path, content: &str) {
