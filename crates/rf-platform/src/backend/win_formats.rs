@@ -58,7 +58,7 @@ pub fn hdrop_decode(data: &[u8]) -> Vec<String> {
     let u32_at = |at: usize| data.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let (Some(start), Some(wide)) = (u32_at(0), u32_at(16)) else { return Vec::new() };
     let Some(names) = data.get(start as usize..) else { return Vec::new() };
-    let units: Vec<u16> = if wide != 0 { names.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect() } else { names.iter().map(|&b| b as u16).collect() };
+    let units: Vec<u16> = if wide != 0 { names.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect() } else { names.iter().map(|&b| b as u16).collect() };
     // The list ends at an empty name (two NULs in a row).
     units.split(|&u| u == 0).take_while(|name| !name.is_empty()).map(String::from_utf16_lossy).collect()
 }

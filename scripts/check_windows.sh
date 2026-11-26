@@ -13,11 +13,16 @@ set -e
 cd "$(dirname "$0")/.."
 cmd=${1:-check}
 [ $# -gt 0 ] && shift
-[ $# -eq 0 ] && set -- -p rf-platform -p rf-app -p rf-access -p renderfi -p rf-widgets -p rf-term -p modeler -p vterm
+[ $# -eq 0 ] && set -- -p rf-platform -p rf-app -p rf-access -p rf-services -p renderfi -p rf-widgets -p rf-term -p modeler -p vterm -p multiwindow
 if [ -n "$RF_TOOLCHAIN_BIN" ]; then
     PATH="$RF_TOOLCHAIN_BIN:$PATH"
     export RUSTC="$RF_TOOLCHAIN_BIN/rustc"
 fi
 export RF_CHECK_ONLY=1
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-target/xcheck}
-exec cargo "$cmd" --target "${RF_WINDOWS_TARGET:-x86_64-pc-windows-msvc}" "$@"
+target=${RF_WINDOWS_TARGET:-x86_64-pc-windows-msvc}
+# Run clippy's own program: `cargo clippy` may find another toolchain's.
+if [ "$cmd" = clippy ] && command -v cargo-clippy >/dev/null; then
+    exec cargo-clippy clippy --target "$target" "$@"
+fi
+exec cargo "$cmd" --target "$target" "$@"

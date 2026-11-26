@@ -20,7 +20,7 @@ pub fn from_wide(units: &[u16]) -> String {
 /// UTF-16 units stored as bytes (little endian), as clipboard memory and
 /// IMM32 give them. An odd last byte is ignored.
 pub fn units_from_bytes(bytes: &[u8]) -> Vec<u16> {
-    bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
+    bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect()
 }
 
 /// `s` as UTF-16 bytes (little endian) with a NUL at the end.

@@ -553,6 +553,8 @@ pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platfo
 pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
     match window.raw_handle() {
         pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
+        // Windows: the dialog is owned by the window
+        pf::RawHandle::Win32 { hwnd, .. } => rf_services::ParentWindow::Win32(hwnd as isize),
         // macOS: the dialog opens as a sheet on the window
         pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
         _ => rf_services::ParentWindow::None,

@@ -124,7 +124,7 @@ impl WakeImpl for Wake {
 /// Fields are `Cell`s and short-lived `RefCell` borrows: window procedures
 /// are re-entered (Windows calls them from inside calls like
 /// `SetWindowPos`), so no borrow may be held across a Win32 call.
-pub(self) struct Shared {
+struct Shared {
     hinstance: HINSTANCE,
     /// A hidden window that only receives messages: wakes and a timer.
     helper: HWND,
