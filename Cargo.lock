@@ -24,6 +24,7 @@ version = "0.1.0"
 dependencies = [
  "rf-app",
  "rf-core",
+ "rf-image",
  "rf-layout",
  "rf-markup",
  "rf-platform",
@@ -59,6 +60,10 @@ dependencies = [
 
 [[package]]
 name = "rf-gen"
+version = "0.1.0"
+
+[[package]]
+name = "rf-image"
 version = "0.1.0"
 
 [[package]]

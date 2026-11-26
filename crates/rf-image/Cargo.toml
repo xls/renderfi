@@ -1,0 +1,8 @@
+[package]
+name = "rf-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi image decoders (PNG, JPEG, inflate) with no dependencies, and a pluggable decoder registry"
+
+[dependencies]
