@@ -15,8 +15,7 @@ use super::atlas::{Atlas, PageFormat, Region};
 use crate::fatmap::{Path2D, PathSink, build_path, rasterize_path};
 use crate::{FillRule, Paint, Path, PathVerb, StrokeStyle, Transform};
 use rf_text::{FontCollection, FontId, GlyphId, OutlineSink};
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 
 /// Positions within a pixel that get their own sprite (per axis).
 pub const SUBPIXEL_STEPS: i32 = 4;
@@ -31,35 +30,7 @@ fn subpixel_offset(step: u8) -> f32 {
     step as f32 / SUBPIXEL_STEPS as f32
 }
 
-/// A fast hasher for small keys (the "Fx" multiply-rotate hash).
-#[derive(Default)]
-pub struct FastHasher(u64);
-
-impl Hasher for FastHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u64(b as u64));
-    }
-    fn write_u8(&mut self, v: u8) {
-        self.write_u64(v as u64)
-    }
-    fn write_u16(&mut self, v: u16) {
-        self.write_u64(v as u64)
-    }
-    fn write_u32(&mut self, v: u32) {
-        self.write_u64(v as u64)
-    }
-    fn write_u64(&mut self, v: u64) {
-        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    fn write_usize(&mut self, v: usize) {
-        self.write_u64(v as u64)
-    }
-}
-
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+use rf_util::FastMap;
 
 /// Where a cached drawing is: its atlas region and the offset of its top
 /// left corner from the whole-pixel origin. An empty region draws nothing.

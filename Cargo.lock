@@ -13,6 +13,7 @@ dependencies = [
  "renderfi",
  "rf-platform",
  "rf-vulkan",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -25,6 +26,7 @@ dependencies = [
  "rf-render",
  "rf-svg",
  "rf-text",
+ "rf-util",
 ]
 
 [[package]]
@@ -52,6 +54,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-markup"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-platform"
@@ -63,6 +68,7 @@ version = "0.1.0"
 dependencies = [
  "fatmap-sys",
  "rf-text",
+ "rf-util",
 ]
 
 [[package]]
@@ -74,6 +80,10 @@ name = "rf-text"
 version = "0.1.0"
 
 [[package]]
+name = "rf-util"
+version = "0.1.0"
+
+[[package]]
 name = "rf-vulkan"
 version = "0.1.0"
 dependencies = [
@@ -81,4 +91,11 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-text",
+]
+
+[[package]]
+name = "rf-widgets"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
 ]

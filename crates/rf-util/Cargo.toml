@@ -1,0 +1,8 @@
+[package]
+name = "rf-util"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Small shared helpers for renderfi crates (no dependencies)"
+
+[dependencies]

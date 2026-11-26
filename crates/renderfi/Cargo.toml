@@ -11,6 +11,7 @@ default = ["default-fonts"]
 default-fonts = []
 
 [dependencies]
+rf-util = { path = "../rf-util" }
 rf-core = { path = "../rf-core" }
 rf-layout = { path = "../rf-layout" }
 rf-text = { path = "../rf-text" }

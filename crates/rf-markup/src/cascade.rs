@@ -1,34 +1,11 @@
 //! Rule index, cascade and `var()` substitution.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+
 
 use crate::selector::matches;
 use crate::{Cascaded, Declaration, Element, MediaQuery, Selector, Stylesheet, Vars};
 
-/// A small, fast hasher for short string keys (FxHash). Not DoS resistant,
-/// which is fine for selector names.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct FxHasher(u64);
-
-impl Hasher for FxHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        const K: u64 = 0x517c_c1b7_2722_0a95;
-        let (chunks, rest) = bytes.as_chunks::<8>();
-        for c in chunks {
-            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
-        }
-        for &b in rest {
-            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(K);
-        }
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+use rf_util::FastMap as FxMap;
 
 #[derive(Clone, Debug)]
 pub(crate) struct IndexedRule {

@@ -97,12 +97,17 @@ pub struct TypeInfo {
     pub doc: Arc<str>,
     /// All properties, base type first (index == C API property index).
     pub props: Vec<PropertyInfo>,
-    index: HashMap<Atom, usize>,
+    /// atom id -> property index + 1 (0 = none). Atoms are small dense
+    /// integers, so this is a plain array: lookups are O(1) with no hashing.
+    slots: Vec<u32>,
 }
 
 impl TypeInfo {
     pub fn property(&self, name: Atom) -> Option<&PropertyInfo> {
-        self.index.get(&name).map(|&i| &self.props[i])
+        match self.slots.get(name.0 as usize) {
+            Some(&i) if i > 0 => Some(&self.props[i as usize - 1]),
+            _ => None,
+        }
     }
 }
 
@@ -204,7 +209,12 @@ impl Registry {
                 }
             }
         }
-        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, index });
+        let max = props.iter().map(|p| p.name.0 as usize).max().unwrap_or(0);
+        let mut slots = vec![0u32; max + 1];
+        for (i, p) in props.iter().enumerate() {
+            slots[p.name.0 as usize] = i as u32 + 1;
+        }
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots });
         if (id.0 as usize) <= self.types.len() {
             self.types[id.0 as usize - 1] = info;
         } else {

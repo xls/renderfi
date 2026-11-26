@@ -16,12 +16,18 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
+use rf_util::{FastMap, FastSet};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub nodes: usize,
+    /// Whole update: cascade + styles + flexbox + text.
     pub layout_micros: u128,
+    /// Parts of `layout_micros`.
+    pub style_micros: u128,
+    pub flex_micros: u128,
+    pub text_micros: u128,
     pub display_list_micros: u128,
     pub render_micros: u128,
     pub commands: usize,
@@ -42,7 +48,7 @@ pub struct NodeLayout {
     pub content_size: (f32, f32),
     pub style: ComputedStyle,
     /// Laid-out text of text nodes; positions are relative to `content`.
-    pub text: Option<TextLayout>,
+    pub text: Option<Arc<TextLayout>>,
     /// The `cursor` property (inherited).
     pub cursor: Atom,
     /// `pointer-events: none` or `disabled` (inherited down the tree).
@@ -99,8 +105,19 @@ pub(crate) struct FrameState {
     animator: Animator,
     /// A transition is running: the next update must restyle.
     animating: bool,
-    /// Styles may have changed (state, stylesheets) but not the tree.
+    /// Every style may have changed (stylesheets): restyle all nodes.
     restyle: bool,
+    /// Nodes whose own state changed (hover, focus...): restyle them and
+    /// their subtrees only.
+    style_dirty: FastSet<NodeId>,
+    /// CSS variables in effect at each node (by node index), for reuse.
+    vars: Vec<Option<Arc<Vars>>>,
+    /// CSS text -> typed value, per node type and property. The same few
+    /// declarations repeat on many nodes and every frame; parse them once.
+    converted: FastMap<(TypeId, Atom, String), Option<Value>>,
+    /// CSS property name -> atom (None: unknown property).
+    names: FastMap<String, Option<Atom>>,
+    text_cache: RefCell<TextCache>,
 }
 
 fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
@@ -140,6 +157,45 @@ fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &T
         TextAlign::End => rf_text::TextAlign::End,
     };
     rf_text::layout(fonts, &spans, &LayoutOptions { max_width, align })
+}
+
+/// Text layouts by content: the pieces' text and styles, the alignment and the
+/// wrap width. Text that did not change is never laid out again, and nothing
+/// needs invalidating (a change makes a different key).
+#[derive(Default)]
+pub(crate) struct TextCache {
+    map: FastMap<u64, Vec<(String, Arc<TextLayout>)>>,
+    entries: usize,
+}
+
+impl TextCache {
+    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle, max_width: Option<f32>) -> Arc<TextLayout> {
+        use std::fmt::Write as _;
+        use std::hash::Hasher as _;
+        // the full key as text; its hash finds the bucket
+        let mut sig = String::with_capacity(64);
+        let _ = write!(sig, "{:?}|{}|", para.align, max_width.map_or(u32::MAX, f32::to_bits));
+        for p in pieces {
+            let st = &p.style;
+            let _ = write!(sig, "{}|{}|{}|{}|", font_for(set, st).0, st.font_size.to_bits(), st.line_height.to_bits(), p.text.len());
+            sig.push_str(&p.text);
+        }
+        let mut h = rf_util::FastHasher::default();
+        h.write(sig.as_bytes());
+        let bucket = self.map.entry(h.finish()).or_default();
+        if let Some((_, tl)) = bucket.iter().find(|(k, _)| *k == sig) {
+            return tl.clone();
+        }
+        let tl = Arc::new(text_layout(fonts, set, pieces, para, max_width));
+        bucket.push((sig, tl.clone()));
+        self.entries += 1;
+        if self.entries > 8192 {
+            // simple bound: start over (the visible text is laid out again once)
+            self.map.clear();
+            self.entries = 0;
+        }
+        tl
+    }
 }
 
 /// Types the text code needs to know.
@@ -294,7 +350,7 @@ struct Adapter<'a> {
     ime: Ime<'a>,
     vectors: &'a VectorStore,
     out: Vec<Option<L::Layout>>,
-    memo: RefCell<HashMap<(NodeId, u32), (f32, f32)>>,
+    text_cache: &'a RefCell<TextCache>,
 }
 
 /// True if `node` is of type `ty` or derives from it.
@@ -355,21 +411,16 @@ impl L::LayoutTree for Adapter<'_> {
                     .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
                     .map(|(word, p)| {
                         let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-                        text_layout(self.fonts, &set, &one, ts, None).width
+                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, ts, None).width
                     })
                     .fold(0.0f32, f32::max);
-                let h = text_layout(self.fonts, &set, &pieces, ts, Some(w.max(1.0))).height;
+                let h = self.text_cache.borrow_mut().layout(self.fonts, &set, &pieces, ts, Some(w.max(1.0))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
         };
-        let key = (node, max_width.map_or(u32::MAX, |w| w.to_bits()));
-        if let Some(&(w, h)) = self.memo.borrow().get(&key) {
-            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
-        }
-        let tl = text_layout(self.fonts, &set, &pieces, ts, max_width);
+        let tl = self.text_cache.borrow_mut().layout(self.fonts, &set, &pieces, ts, max_width);
         // round up so rounding never forces an extra line break
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
-        self.memo.borrow_mut().insert(key, (w, h));
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
     }
     fn set_layout(&mut self, node: NodeId, layout: L::Layout) {
@@ -385,12 +436,19 @@ impl FrameState {
     /// Force a full restyle and relayout on the next update.
     pub fn invalidate(&mut self) {
         self.force = true;
+        // types may have changed (hot reload): parse CSS values again
+        self.converted.clear();
     }
 
-    /// Recompute styles on the next update. Layout is redone only if a
+    /// Recompute all styles on the next update. Layout is redone only if a
     /// layout-relevant style changed (hover colors do not relayout).
     pub fn invalidate_style(&mut self) {
         self.restyle = true;
+    }
+
+    /// Recompute the styles of these nodes and their subtrees only.
+    pub fn invalidate_style_of(&mut self, nodes: &[NodeId]) {
+        self.style_dirty.extend(nodes.iter().copied());
     }
 
     /// Force a new display list (for paint-only changes such as scrolling).
@@ -444,13 +502,16 @@ impl FrameState {
     ) -> FrameStats {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
-        if same_tree && !self.restyle && !self.animating {
+        if same_tree && !self.restyle && !self.animating && self.style_dirty.is_empty() {
             self.stats.relayout = false;
             return self.stats;
         }
         let t0 = Instant::now();
         // same tree and size: try to keep the layout and only update styles
         let restyle_only = same_tree;
+        // a targeted restyle reuses the styles of nodes outside dirty subtrees
+        let targeted = restyle_only && !self.restyle;
+        let dirty = std::mem::take(&mut self.style_dirty);
         self.force = false;
         self.restyle = false;
         self.layout_key = key;
@@ -477,24 +538,70 @@ impl FrameState {
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
         let mut extra: Vec<(NodeId, Atom, bool)> = vec![(NodeId::NULL, Atom::NONE, false); 0];
-        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false)];
+        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
-        while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores)) = stack.pop() {
+        if self.vars.len() < cap {
+            self.vars.resize(cap, None);
+        }
+        while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores, parent_dirty)) = stack.pop() {
+            let i = id.index().unwrap();
+            let is_dirty = parent_dirty || dirty.contains(&id) || self.animator.is_active(id);
+            // clean node in a targeted restyle: keep its last style
+            if !is_dirty
+                && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
+            {
+                let (text, cursor, ignores, vars) = (prev.style.text, prev.cursor, prev.ignores_pointer, vars.clone());
+                styles[i] = Some(prev.style.clone());
+                extra.push((id, cursor, ignores));
+                self.order.push(id);
+                if let Some(n) = ctx.node(id) {
+                    for &c in n.children.iter().rev() {
+                        stack.push((c, text, vars.clone(), cursor, ignores, false));
+                    }
+                }
+                continue;
+            }
             let (sheet_values, vars) = match inputs.index {
                 Some(index) => {
                     let el = El { ctx, id, type_names: &type_names, atom_names: &atom_names, states: inputs.states };
                     let c = index.cascade(el, (width, height), &[], &parent_vars);
                     let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(c.declarations.len());
-                    for (name, value) in &c.declarations {
-                        let Some(a) = ctx.lookup_atom(name) else {
+                    let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+                    for (name, value) in c.declarations {
+                        let atom = match self.names.get(&name) {
+                            Some(a) => *a,
+                            None => {
+                                let a = ctx.lookup_atom(&name);
+                                self.names.insert(name.clone(), a);
+                                a
+                            }
+                        };
+                        let Some(a) = atom else {
                             new_warnings.push(format!("CSS: unknown property '{name}'"));
                             continue;
                         };
-                        match ctx.convert(id, a, &Value::from(value.as_str())) {
-                            Ok(v) => vals.push((a, v)),
-                            Err(rf_core::Error::UnknownProperty) => {} // fine: the rule also matched other node types
-                            Err(e) => new_warnings.push(format!("CSS: {name}: {value}: {e}")),
+                        let key = (ty, a, value);
+                        let v = match self.converted.get(&key) {
+                            Some(v) => v.clone(),
+                            None => {
+                                let v = match ctx.convert(id, a, &Value::from(key.2.as_str())) {
+                                    Ok(v) => Some(v),
+                                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                                    Err(e) => {
+                                        new_warnings.push(format!("CSS: {name}: {}: {e}", key.2));
+                                        None
+                                    }
+                                };
+                                if self.converted.len() > 8192 {
+                                    self.converted.clear();
+                                }
+                                self.converted.insert(key, v.clone());
+                                v
+                            }
+                        };
+                        if let Some(v) = v {
+                            vals.push((a, v));
                         }
                     }
                     (vals, Arc::new(c.vars))
@@ -537,11 +644,12 @@ impl FrameState {
                 || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
             extra.push((id, cursor, ignores));
             let text = cs.text;
-            styles[id.index().unwrap()] = Some(cs);
+            styles[i] = Some(cs);
+            self.vars[i] = Some(vars.clone());
             self.order.push(id);
             if let Some(n) = ctx.node(id) {
                 for &c in n.children.iter().rev() {
-                    stack.push((c, text, vars.clone(), cursor, ignores));
+                    stack.push((c, text, vars.clone(), cursor, ignores, true));
                 }
             }
         }
@@ -570,6 +678,7 @@ impl FrameState {
         self.layouts.clear();
 
         // 2. flexbox
+        let t_style = t0.elapsed().as_micros();
         let types = TextTypes::of(ctx);
         let svg_type = ctx.registry().find(atoms::SVG);
         let mut adapter = Adapter {
@@ -583,7 +692,7 @@ impl FrameState {
             ime: inputs.ime,
             vectors: inputs.vectors,
             out: vec![None; cap],
-            memo: RefCell::new(HashMap::new()),
+            text_cache: &self.text_cache,
         };
         L::compute_layout(
             &mut adapter,
@@ -591,6 +700,7 @@ impl FrameState {
             L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) },
         );
         let local = adapter.out;
+        let t_flex = t0.elapsed().as_micros();
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
@@ -632,7 +742,7 @@ impl FrameState {
                     }
                     // inputs are one line; other text wraps to its box
                     let wrap = (!is_kind(ctx, id, types.input)).then_some(content.width + 0.5);
-                    Some(text_layout(fonts, &set, &ps, &cs.text, wrap))
+                    Some(self.text_cache.borrow_mut().layout(fonts, &set, &ps, &cs.text, wrap))
                 }
                 _ => None,
             };
@@ -687,9 +797,13 @@ impl FrameState {
             });
         }
         ctx.clear_dirty();
+        let total = t0.elapsed().as_micros();
         self.stats = FrameStats {
             nodes: self.order.len(),
-            layout_micros: t0.elapsed().as_micros(),
+            layout_micros: total,
+            style_micros: t_style,
+            flex_micros: t_flex - t_style,
+            text_micros: total - t_flex,
             relayout: true,
             ..Default::default()
         };

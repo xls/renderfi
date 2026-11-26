@@ -266,13 +266,13 @@ impl Ui {
     /// (like :hover and :active in CSS).
     fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(self.chain(old), self.chain(new), bit);
-        self.restyle_if(changed);
+        self.restyle(&changed);
     }
 
     /// Move a state bit from one node to another (no ancestors, like :focus).
     fn set_state_chain_single(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(old.into_iter().collect(), new.into_iter().collect(), bit);
-        self.restyle_if(changed);
+        self.restyle(&changed);
     }
 
     fn chain(&self, node: Option<NodeId>) -> Vec<NodeId> {
@@ -285,34 +285,36 @@ impl Ui {
         out
     }
 
-    fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> bool {
-        let mut changed = false;
+    /// Move `bit` from the `old` nodes to the `new` nodes. Returns the nodes
+    /// whose state changed.
+    fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> Vec<NodeId> {
+        let mut changed = Vec::new();
         for n in &old {
             if !new.contains(n)
-                && let Some(s) = self.input.states.get_mut(n) {
-                    *s &= !bit;
-                    if *s == 0 {
-                        self.input.states.remove(n);
-                    }
-                    changed = true;
+                && let Some(s) = self.input.states.get_mut(n)
+            {
+                *s &= !bit;
+                if *s == 0 {
+                    self.input.states.remove(n);
                 }
+                changed.push(*n);
+            }
         }
         for n in new {
             let s = self.input.states.entry(n).or_insert(0);
             if *s & bit == 0 {
                 *s |= bit;
-                changed = true;
+                changed.push(n);
             }
         }
         changed
     }
 
-    fn restyle_if(&mut self, changed: bool) {
-        // Only stylesheets can react to state (:hover etc.).
-        // TODO(perf): restyle only the nodes whose rules use the changed state;
-        // for now all styles are recomputed, but layout is kept when it can be.
-        if changed && self.style_index.is_some() {
-            self.frame.invalidate_style();
+    /// Only stylesheets react to state (:hover etc.): restyle the nodes whose
+    /// state changed and their subtrees, nothing else.
+    fn restyle(&mut self, changed: &[NodeId]) {
+        if !changed.is_empty() && self.style_index.is_some() {
+            self.frame.invalidate_style_of(changed);
         }
     }
 

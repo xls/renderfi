@@ -17,9 +17,15 @@ fn main() {
         let path = format!("out/modeler-{theme}-{lang}.png");
         let s = ui.render_to_png(path.as_ref(), 1600, 1000, 1.0).expect("write png");
         println!(
-            "{path}: load {load_us} us, {} nodes, cascade+style+layout {} us, render {} us",
-            s.nodes, s.layout_micros, s.render_micros
+            "{path}: load {load_us} us, {} nodes, update {} us (cascade+style {}, flex {}, text+positions {}), render {} us",
+            s.nodes, s.layout_micros, s.style_micros, s.flex_micros, s.text_micros, s.render_micros
         );
+        // a forced full relayout, measured many times
+        let t = std::time::Instant::now();
+        for i in 0..100 {
+            ui.update(1600.0 + (i % 2) as f32, 1000.0);
+        }
+        println!("  full relayout: {:.1} us average", t.elapsed().as_micros() as f64 / 100.0);
         // hover across the toolbar: styles change, layout should be kept
         let t = std::time::Instant::now();
         let mut relayouts = 0;
