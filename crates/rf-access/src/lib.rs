@@ -11,8 +11,8 @@
 //!   app asks with [`Options::force`] or `RF_ACCESSIBILITY=1`. It starts
 //!   later when a screen reader is turned on while the app runs.
 //! - Other OSes: not yet; the bridge stays off. UIA (Windows) and
-//!   NSAccessibility (macOS) will be backends of the same shape: see
-//!   `backend.rs`.
+//!   NSAccessibility (macOS; `backend/macos.rs` holds the plan) will be
+//!   backends of the same shape: see `backend/mod.rs`.
 //!
 //! # Cost
 //!
@@ -41,6 +41,9 @@
 //!
 //! Environment: `RF_ACCESSIBILITY=1` starts the bridge even when no screen
 //! reader runs, `RF_ACCESSIBILITY=0` (or `NO_AT_BRIDGE=1`) keeps it off.
+
+// Only the Linux backend uses the link to the UI thread so far.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 mod backend;
 pub mod text;

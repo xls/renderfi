@@ -10,9 +10,37 @@
 //! (the logo key), in any order; the key is one character or a name (Enter,
 //! Tab, Space, Backspace, Delete, Escape, Left, Right, Up, Down, Home, End,
 //! PageUp, PageDown, F1..F24).
+//!
+//! An item can have more than one shortcut, separated by commas:
+//! `shortcut="Ctrl+Shift+Z, Ctrl+Y"`. Any of them chooses it; the menu
+//! shows the first. (`Ctrl+,` is the comma key.)
 
 use super::Widgets;
 use renderfi::{Key, Modifiers, NodeId, Ui, Value, atoms};
+
+/// The shortcuts of a `shortcut` text, split at commas (a comma right
+/// after `+` is the comma key).
+pub fn split(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.trim().is_empty() {
+            return None;
+        }
+        let bytes = rest.as_bytes();
+        let cut = (1..bytes.len()).find(|&i| bytes[i] == b',' && bytes[i - 1] != b'+');
+        let (one, next) = match cut {
+            Some(i) => (&rest[..i], &rest[i + 1..]),
+            None => (rest, ""),
+        };
+        rest = next;
+        Some(one.trim())
+    })
+}
+
+/// The text a menu shows for a `shortcut` text: the first shortcut.
+pub fn shown(text: &str) -> &str {
+    split(text).next().unwrap_or("")
+}
 
 /// Parse shortcut text. None when it names no key we know.
 pub fn parse(text: &str) -> Option<(Key, Modifiers)> {
@@ -89,7 +117,7 @@ impl Widgets {
             let node = ctx.node(n)?;
             if node.ty == self.n.menu_item
                 && let Some(Value::String(text)) = ctx.get_set(n, self.n.shortcut)
-                && parse(text).is_some_and(|s| matches(&s, key, mods))
+                && split(text).any(|t| parse(t).is_some_and(|s| matches(&s, key, mods)))
                 && !matches!(ctx.get_set(n, atoms::DISABLED), Some(Value::Bool(true)))
             {
                 return Some(n);
@@ -119,5 +147,11 @@ mod tests {
         assert_eq!(parse("F25"), None);
         assert!(matches(&parse("Shift+Ctrl+Z").unwrap(), &Key::Char('Z'), Modifiers { ctrl: true, shift: true, ..Default::default() }));
         assert!(!matches(&parse("Ctrl+Z").unwrap(), &Key::Char('z'), Modifiers { ctrl: true, shift: true, ..Default::default() }));
+        // several shortcuts; a comma after + is the comma key
+        assert_eq!(split("Ctrl+Shift+Z, Ctrl+Y").collect::<Vec<_>>(), ["Ctrl+Shift+Z", "Ctrl+Y"]);
+        assert_eq!(split("Ctrl+,, F1").collect::<Vec<_>>(), ["Ctrl+,", "F1"]);
+        assert_eq!(parse("Ctrl+,"), Some((Key::Char(','), ctrl)));
+        assert_eq!(shown("Ctrl+Shift+Z, Ctrl+Y"), "Ctrl+Shift+Z");
+        assert_eq!(split("").count(), 0);
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "rf-app-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "App pieces for renderfi: undo and redo, form validation"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+
+[dev-dependencies]
+rf-widgets = { path = "../rf-widgets" }

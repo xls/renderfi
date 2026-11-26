@@ -9,6 +9,7 @@ use Dimension::{Auto, Percent, Px};
 
 mod block;
 mod grid;
+mod incremental;
 
 #[derive(Clone, Copy)]
 enum Measure {
@@ -75,6 +76,15 @@ impl LayoutTree for Tree {
     }
     fn child(&self, node: usize, index: usize) -> usize {
         self.nodes[node].children[index]
+    }
+    fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes.iter().position(|n| n.children.contains(&node))
+    }
+    fn index(&self, node: usize) -> usize {
+        node
+    }
+    fn layout(&self, node: usize) -> Option<Layout> {
+        self.nodes[node].layout
     }
     fn style(&self, node: usize) -> &Style {
         &self.nodes[node].style
@@ -997,18 +1007,18 @@ fn a_node_is_measured_and_laid_out_for_a_given_size() {
     let pad = Edges::all(Px(10.0));
     let card = t.node(Style { flex_direction: FlexDirection::Column, padding: pad, ..Style::default() }, &[text, fixed, grow]);
     // as much room as wanted: the text on one line, plus the padding
-    let s = measure_node(&t, card, Size { width: MaxContent, height: MaxContent });
+    let s = measure_node(&t, card, Size { width: MaxContent, height: MaxContent }, &mut LayoutCache::new());
     assert_eq!((s.width, s.height), (180.0, 36.0));
     // 100 wide: the text wraps into two lines of 16
-    let s = measure_node(&t, card, Size { width: Definite(100.0), height: MaxContent });
+    let s = measure_node(&t, card, Size { width: Definite(100.0), height: MaxContent }, &mut LayoutCache::new());
     assert_eq!((s.width, s.height), (100.0, 52.0));
     // a CSS size wins, and a percentage is of the room offered
-    let s = measure_node(&t, fixed, Size { width: Definite(500.0), height: Definite(80.0) });
+    let s = measure_node(&t, fixed, Size { width: Definite(500.0), height: Definite(80.0) }, &mut LayoutCache::new());
     assert_eq!((s.width, s.height), (30.0, 40.0));
     assert!(t.nodes.iter().all(|n| n.layout.is_none()), "measuring writes no layouts");
 
     // laid out for a size given from outside: it wins over the content size
-    compute_layout_sized(&mut t, card, Size { width: 120.0, height: 200.0 }, Size { width: None, height: None });
+    compute_layout_sized(&mut t, card, Size { width: 120.0, height: 200.0 }, Size { width: None, height: None }, &mut LayoutCache::new());
     let r = t.layout(card).rect;
     assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 120.0, 200.0));
     assert_eq!(t.layout(text).rect, Rect { x: 10.0, y: 10.0, width: 100.0, height: 32.0 });
@@ -1016,6 +1026,6 @@ fn a_node_is_measured_and_laid_out_for_a_given_size() {
     assert_eq!(t.layout(fixed).rect, Rect { x: 10.0, y: 42.0, width: 30.0, height: 90.0 });
     assert_eq!(t.layout(grow).rect, Rect { x: 10.0, y: 132.0, width: 100.0, height: 58.0 });
     // a CSS size on the root does not change the size given
-    compute_layout_sized(&mut t, fixed, Size { width: 77.0, height: 9.0 }, Size { width: None, height: None });
+    compute_layout_sized(&mut t, fixed, Size { width: 77.0, height: 9.0 }, Size { width: None, height: None }, &mut LayoutCache::new());
     assert_eq!(t.layout(fixed).rect, Rect { x: 0.0, y: 0.0, width: 77.0, height: 9.0 });
 }

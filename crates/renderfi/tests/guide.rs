@@ -8,6 +8,7 @@
 //!   `// from: path#name` (`# from:` in Python) and must equal that region of
 //!   the file (the lines between `region: name` and `endregion`);
 //! - the examples behind those blocks run here (they render PNGs to out/guide);
+//!   the code of testing.md runs in rf-testkit's tests (tests/guide_testing.rs);
 //! - relative links in the guide point to files that exist.
 //!
 //! After you change an example, `RF_GUIDE_SYNC=1 cargo test -p renderfi --test guide`
@@ -32,11 +33,18 @@ mod guide_api;
 #[path = "../examples/guide_app.rs"]
 mod guide_app;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_appkit.rs"]
+mod guide_appkit;
+#[path = "../examples/guide_assets.rs"]
+mod guide_assets;
 #[path = "../examples/guide_composite.rs"]
 mod guide_composite;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_datagrid.rs"]
+mod guide_datagrid;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_dialogs.rs"]
 mod guide_dialogs;
@@ -52,6 +60,11 @@ mod guide_hello;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_native.rs"]
 mod guide_native;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_overlays.rs"]
+mod guide_overlays;
+#[path = "../examples/guide_propgrid.rs"]
+mod guide_propgrid;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
@@ -77,12 +90,24 @@ fn example_app() {
     guide_app::main();
 }
 #[test]
+fn example_appkit() {
+    guide_appkit::main();
+}
+#[test]
 fn example_forms() {
     guide_forms::main();
 }
 #[test]
+fn example_datagrid() {
+    guide_datagrid::main();
+}
+#[test]
 fn example_dialogs() {
     guide_dialogs::main();
+}
+#[test]
+fn example_assets() {
+    guide_assets::main();
 }
 #[test]
 fn example_data() {
@@ -103,6 +128,14 @@ fn example_composite() {
 #[test]
 fn example_native() {
     guide_native::main();
+}
+#[test]
+fn example_overlays() {
+    guide_overlays::main();
+}
+#[test]
+fn example_propgrid() {
+    guide_propgrid::main();
 }
 #[test]
 fn example_tree() {
@@ -180,7 +213,10 @@ fn app_ui() -> Ui {
     rf_widgets::dock::register(&mut ui).unwrap();
     rf_widgets::register(&mut ui).unwrap();
     rf_timeline::register(&mut ui).unwrap();
+    rf_app_kit::register(&mut ui).unwrap();
     rf_widgets::nodegraph::register(&mut ui).unwrap();
+    rf_charts::register(&mut ui).unwrap();
+    rf_markdown::Markdown::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
@@ -457,7 +493,7 @@ fn headings(page: &str) -> Vec<String> {
 fn links_in_the_guide_point_to_files() {
     let files = guide_files();
     let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
-    for want in ["README.md", "markup.md", "css.md", "widgets.md", "app-loop.md", "themes-and-languages.md", "drawing.md", "c-and-bindings.md", "native-widgets.md", "cookbook.md", "troubleshooting.md"] {
+    for want in ["README.md", "markup.md", "css.md", "widgets.md", "app-loop.md", "themes-and-languages.md", "drawing.md", "c-and-bindings.md", "native-widgets.md", "cookbook.md", "troubleshooting.md", "app-kit.md", "testing.md"] {
         assert!(names.contains(&want), "docs/guide/{want} is missing");
     }
     for (file, text) in &files {
@@ -501,15 +537,18 @@ fn every_type_and_property_is_documented() {
     let files = guide_files();
     let all = |names: &[&str]| -> String { files.iter().filter(|f| names.contains(&f.0.as_str())).map(|f| f.1.as_str()).collect::<Vec<_>>().join("\n") };
     let core_docs = all(&["markup.md", "css.md"]);
-    let widget_docs = all(&["widgets.md"]);
+    let widget_docs = all(&["widgets.md", "app-kit.md"]);
 
     let mut ui = Ui::new();
     rf_widgets::dock::register(&mut ui).unwrap();
     rf_widgets::register(&mut ui).unwrap();
     rf_timeline::register(&mut ui).unwrap();
+    rf_app_kit::register(&mut ui).unwrap();
+    rf_charts::register(&mut ui).unwrap();
+    rf_markdown::Markdown::register(&mut ui).unwrap();
     let ctx = ui.context();
     let reg = ctx.registry();
-    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas"];
+    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include"];
     // parts the widgets make themselves are listed as part names in the styling table
     let mut missing = Vec::new();
     for id in reg.ids() {

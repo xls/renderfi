@@ -339,6 +339,11 @@ pub trait LayoutTree {
 
     fn child_count(&self, node: Self::NodeId) -> usize;
     fn child(&self, node: Self::NodeId, index: usize) -> Self::NodeId;
+    /// The parent, for [`LayoutCache::propagate`] (`None` for a root).
+    fn parent(&self, node: Self::NodeId) -> Option<Self::NodeId>;
+    /// A small number that is unique among the live nodes: the node's place
+    /// in the dense tables of the [`LayoutCache`].
+    fn index(&self, node: Self::NodeId) -> usize;
     fn style(&self, node: Self::NodeId) -> &Style;
 
     /// Intrinsic content size of a leaf (text, image, custom widget).
@@ -353,6 +358,8 @@ pub trait LayoutTree {
     ) -> Option<Size<f32>>;
 
     fn set_layout(&mut self, node: Self::NodeId, layout: Layout);
+    /// The layout last given to `set_layout` (`None`: never laid out).
+    fn layout(&self, node: Self::NodeId) -> Option<Layout>;
 }
 
 /// Lay out the subtree under `root` within `available` space. The root's
@@ -375,8 +382,9 @@ pub trait LayoutTree {
 ///   auto-sized container) makes child percentages behave as `Auto`.
 /// - Absolutely positioned children with neither inset set on an axis are
 ///   placed at the parent's content-box start.
-/// - Measurements are cached for the duration of one call, so each node is
-///   measured a bounded number of times regardless of nesting depth.
+/// - Measurements are cached, so each node is measured a bounded number of
+///   times regardless of nesting depth. [`compute_layout_cached`] keeps the
+///   cache between calls and lays out only what changed.
 /// - The layout mode of a container comes from its `display`; any child can
 ///   use any mode. A child with no children is a leaf and is sized through
 ///   `measure`, except a grid, whose explicit tracks give it a size.
@@ -395,22 +403,59 @@ pub trait LayoutTree {
 ///   `fit-content()`, subgrid or baseline alignment. Absolute children are
 ///   placed against the grid's padding box, ignoring grid placement.
 pub fn compute_layout<T: LayoutTree>(tree: &mut T, root: T::NodeId, available: Size<AvailableSpace>) {
-    algo::compute_root(tree, root, available)
+    compute_layout_cached(tree, root, available, &mut LayoutCache::new())
 }
+
+/// [`compute_layout`] with a cache that is kept between calls: an
+/// incremental layout. It gives exactly the numbers of a full layout, but
+/// only visits what changed.
+///
+/// Before each call, report every node that changed since the last one (its
+/// style, what `measure` answers for it, its list of children; new nodes
+/// too): first [`LayoutCache::mark`] for each, then
+/// [`LayoutCache::propagate`] for each. Then:
+/// - nodes that kept their results and get the same constraints again are
+///   skipped with their whole subtree: `set_layout` is not called for them
+///   and they keep the layout they have;
+/// - going up from a changed node stops at a relayout boundary, a node
+///   whose size cannot come from its content (see [`LayoutCache`]).
+pub fn compute_layout_cached<T: LayoutTree>(
+    tree: &mut T,
+    root: T::NodeId,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) {
+    algo::compute_root(tree, root, available, cache)
+}
+
+pub use algo::LayoutCache;
 
 /// The border-box size `node` wants in `available` space, without laying it
 /// out: its CSS size where it has one, else the size of its content.
 /// Percentages resolve against definite available sizes. Margins are not
 /// included. For a parent that places its children itself (a custom layout).
-pub fn measure_node<T: LayoutTree>(tree: &T, node: T::NodeId, available: Size<AvailableSpace>) -> Size<f32> {
-    algo::measure_node(tree, node, available)
+/// `cache` may hold results of earlier calls for the same, unchanged tree.
+pub fn measure_node<T: LayoutTree>(
+    tree: &T,
+    node: T::NodeId,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) -> Size<f32> {
+    algo::measure_node(tree, node, available, cache)
 }
 
 /// Lay out the subtree under `root` with the root's border box exactly
 /// `size` (CSS sizes of the root do not change it), placed at (0, 0).
 /// `parent` is the percentage base for the root's own padding and margins.
-pub fn compute_layout_sized<T: LayoutTree>(tree: &mut T, root: T::NodeId, size: Size<f32>, parent: Size<Option<f32>>) {
-    algo::compute_sized(tree, root, size, parent)
+/// `cache` as for [`compute_layout_cached`].
+pub fn compute_layout_sized<T: LayoutTree>(
+    tree: &mut T,
+    root: T::NodeId,
+    size: Size<f32>,
+    parent: Size<Option<f32>>,
+    cache: &mut LayoutCache<T::NodeId>,
+) {
+    algo::compute_sized(tree, root, size, parent, cache)
 }
 
 pub use parse::{parse_placement, parse_track, parse_tracks};

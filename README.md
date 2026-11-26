@@ -22,15 +22,20 @@ RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference re
 cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
 cargo run --release -p renderfi --example viewport3d    # a CPU 3D view inside a UI -> out/viewport3d.png
 cargo run --release -p rf-timeline --example timeline   # the timeline editor: PNGs of both modes, timings
+cargo run --release -p rf-charts --example charts       # every chart kind, dark and light, and 1M points zoomed
+cargo run --release -p rf-markdown --example markdown   # the guide's README as Markdown, and a 5,000-line edit timing
 cargo run --release -p rf-platform --example window     # raw window + input test
 cargo run --release -p vterm                            # a terminal emulator running your shell
 cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
 cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
 ```
 
-In vterm: drag to select, **Ctrl+Shift+C** / **Ctrl+Shift+V** copy and
-paste, the wheel and **Shift+PageUp/PageDown** scroll the history. The theme
-(palette included) is `apps/vterm/theme.css`.
+In vterm: drag to select (double click: a word, triple click: a line,
+Alt+drag: a rectangle, Shift+click: extend), **Ctrl+Shift+C** /
+**Ctrl+Shift+V** copy and paste, **Ctrl+click** opens a link, the wheel and
+**Shift+PageUp/PageDown** scroll the history. `vterm --install-terminfo`
+installs its terminfo entry (`TERM=rf-term`). The theme (palette included)
+is `apps/vterm/theme.css`; more in the [guide](docs/guide/app-loop.md#terminal-features).
 
 In the modeler:
 - Hover and click buttons, tools, outliner rows and keyframes.
@@ -107,10 +112,14 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-text` | OpenType parsing, kerning, rich-text layout, hit testing |
 | `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`), CPU 3D views (`soft3d`) |
 | `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
-| `crates/rf-platform` | windows and input: Wayland, X11, headless |
+| `crates/rf-d3d12` | Direct3D 12 backend (Windows; written, not yet run: see `docs/platforms/windows.md`) |
+| `crates/rf-platform` | windows and input: Wayland, X11, macOS (AppKit), headless |
+| `crates/rf-objc` | the Objective-C runtime by hand (macOS code only) |
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
 | `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, time ruler, tooltip |
 | `crates/rf-timeline` | a timeline editor on rf-widgets: a data model with keyframe evaluation, layers and keys, a graph editor, audio waveforms, video film strips |
+| `crates/rf-charts` | `<chart>`: line, area, bar, stacked bar, scatter, pie, donut and sparkline charts; zoom, tooltips, a million points per series |
+| `crates/rf-markdown` | `<markdown>`: a CommonMark subset parser and a viewer that rebuilds only the changed blocks |
 | `apps/modeler` | the modeler demo app |
 | `crates/rf-term` | terminal emulation: VT parser, screen model, key encoding, Linux pty |
 | `crates/rf-app` | glue for apps in a native window: Vulkan with CPU fallback, input mapping |

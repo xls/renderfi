@@ -73,7 +73,7 @@ impl Composite for Stepper {
             }
             ("widget:stepper-presets", "click") => {
                 let sources: Vec<NodeId> = children(cx.ui, node)[3..].to_vec();
-                cx.open_list(ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current: None })
+                cx.open_list(ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current: None, keep_focus: false })
             }
             _ => Ok(()),
         }

@@ -6,5 +6,7 @@ license.workspace = true
 description = "Terminal emulation without outside dependencies: VT parser, screen model, images, key encoding, pty"
 
 [dependencies]
+# grapheme clusters (UAX #29) and emoji properties
+rf-text = { path = "../rf-text" }
 rf-trace = { path = "../rf-trace" }
 rf-image = { path = "../rf-image" }

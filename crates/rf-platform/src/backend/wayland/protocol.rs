@@ -461,3 +461,21 @@ pub mod zwp_primary_selection_source_v1 {
         [(c"offer", c"s"), (c"destroy", c"")],
         [(c"send", c"sh"), (c"cancelled", c"")]);
 }
+
+/// `zxdg_exporter_v2` version 1.
+pub mod zxdg_exporter_v2 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_EXPORT_TOPLEVEL: u32 = 1;
+    super::interface!(c"zxdg_exporter_v2", 1,
+        [(c"destroy", c""), (c"export_toplevel", c"no")],
+        []);
+}
+
+/// `zxdg_exported_v2` version 1.
+pub mod zxdg_exported_v2 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const EV_HANDLE: u32 = 0;
+    super::interface!(c"zxdg_exported_v2", 1,
+        [(c"destroy", c"")],
+        [(c"handle", c"s")]);
+}

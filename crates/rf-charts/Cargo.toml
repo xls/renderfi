@@ -1,0 +1,10 @@
+[package]
+name = "rf-charts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Charts for renderfi: line, area, bar, scatter, pie and sparkline in one native widget, fast with millions of points"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-timeline = { path = "../rf-timeline" }

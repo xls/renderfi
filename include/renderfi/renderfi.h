@@ -106,6 +106,11 @@ typedef enum RfInputType {
     RF_INPUT_KEY_UP = 6, /* key, modifiers */
     RF_INPUT_TEXT = 7, /* text + textLength: committed text (typing, IME) */
     RF_INPUT_IME_PREEDIT = 8, /* text + textLength: an input method's composition, not committed yet (empty clears it) */
+    RF_INPUT_DROP_ENTER = 9, /* x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept */
+    RF_INPUT_DROP_MOVE = 10, /* x, y: the drag moved over the window. Then ask rfAcceptDrop again */
+    RF_INPUT_DROP_LEAVE = 11, /* the drag left the window or was cancelled */
+    RF_INPUT_DROP = 12, /* x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped */
+    RF_INPUT_POINTER_CANCEL = 13, /* the system took the pointer (an OS drag started): ends a press or drag without a click */
     RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfInputType;
 
@@ -159,7 +164,9 @@ typedef enum RfActionEvent {
     RF_ACTION_EMIT = 14, /* Sent by a native widget (rfWidgetEmit): name and payload are the widget's */
     RF_ACTION_DROP_ENTER = 15, /* on-drop: a drag from another app or window moved onto the node */
     RF_ACTION_DROP_LEAVE = 16, /* on-drop: the drag moved off the node, left the window or was dropped elsewhere */
-    RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line) or the text */
+    RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...) */
+    RF_ACTION_LOAD = 18, /* on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it) */
+    RF_ACTION_ERROR = 19, /* on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -264,8 +271,10 @@ typedef struct RfInputEvent {
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers;
-    const char* text; /* RF_INPUT_TEXT: UTF-8. */
+    const char* text; /* RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type. */
     size_t textLength;
+    const void* data; /* RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput. */
+    size_t dataLength;
 } RfInputEvent;
 
 /* Something the user did that the app may act on (see the on-* properties). */
@@ -283,7 +292,7 @@ typedef struct RfAction {
     RfKey key; /* RF_ACTION_KEY: the key. */
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
-    RfValue payload; /* RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name. */
+    RfValue payload; /* RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */
 } RfAction;
 
 /* One named value of a data list row. */
@@ -304,6 +313,8 @@ typedef struct RfPropertyDesc {
     size_t keywordsLength;
     const char* doc; /* Shown in docs and tools. */
     size_t docLength;
+    const char* category; /* Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none. */
+    size_t categoryLength;
 } RfPropertyDesc;
 
 /* A new node type for markup (a widget): new properties plus new defaults for the base type's properties. */
@@ -451,6 +462,64 @@ typedef struct RfRow {
     uint32_t fieldCount;
 } RfRow;
 
+/* What a field of a property schema holds, and so which editor a property grid gives it. */
+typedef enum RfPropertyFieldKind {
+    RF_PROPERTY_FIELD_NUMBER = 0, /* A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT. */
+    RF_PROPERTY_FIELD_INT = 1, /* A whole number. */
+    RF_PROPERTY_FIELD_BOOL = 2, /* A checkbox. */
+    RF_PROPERTY_FIELD_ENUM = 3, /* One of `options`: a drop-down list. */
+    RF_PROPERTY_FIELD_COLOR = 4, /* A color picker. */
+    RF_PROPERTY_FIELD_TEXT = 5, /* A text field. */
+    RF_PROPERTY_FIELD_VEC2 = 6, /* Two numbers in one row. */
+    RF_PROPERTY_FIELD_VEC3 = 7, /* Three numbers in one row. */
+    RF_PROPERTY_FIELD_VEC4 = 8, /* Four numbers in one row. */
+    RF_PROPERTY_FIELD_ANGLE = 9, /* A number in degrees. */
+    RF_PROPERTY_FIELD_PATH = 10, /* A file path: a text field and a browse button. */
+    RF_PROPERTY_FIELD_GROUP = 11, /* A nested object or an array: a row with a twirl. Fields name it as their parent. */
+    RF_PROPERTY_FIELD_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfPropertyFieldKind;
+
+/* Options of a field of a property schema. */
+typedef enum RfPropertyFieldFlagBits {
+    RF_PROPERTY_FIELD_READ_ONLY_BIT = 0x00000001, /* Shown, but not editable. */
+    RF_PROPERTY_FIELD_HIDDEN_BIT = 0x00000002, /* Not shown. */
+    RF_PROPERTY_FIELD_SLIDER_BIT = 0x00000004, /* Show a number as a slider (give it a range). */
+    RF_PROPERTY_FIELD_INLINE_BIT = 0x00000008, /* The editor takes the whole row and shows the label itself (a checkbox with its text). */
+    RF_PROPERTY_FIELD_COLLAPSED_BIT = 0x00000010, /* On the first field of a category: the category starts closed. */
+    RF_PROPERTY_FIELD_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfPropertyFieldFlagBits;
+typedef uint32_t RfPropertyFieldFlags;
+
+/* One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs. */
+typedef struct RfPropertyField {
+    const char* id; /* The name the app uses for the property. Unique in the schema. */
+    size_t idLength;
+    const char* label; /* Shown in the label column. */
+    size_t labelLength;
+    const char* labelKey; /* Language key of the label, or NULL. */
+    size_t labelKeyLength;
+    const char* category; /* Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent. */
+    size_t categoryLength;
+    const char* parent; /* The id of the GROUP field this field is inside (given earlier in the array), or NULL. */
+    size_t parentLength;
+    RfPropertyFieldKind kind;
+    RfPropertyFieldFlags flags;
+    double minValue; /* Smallest number. No limits when minValue >= maxValue. */
+    double maxValue; /* Largest number. */
+    double step; /* Change per arrow or key press. 0: the default of the kind. */
+    int32_t precision; /* Digits after the point. Negative: the default of the kind. */
+    const char* unit; /* Text after a number, like ' m', or NULL. */
+    size_t unitLength;
+    const char* options; /* ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL. */
+    size_t optionsLength;
+    RfValue defaultValue; /* The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default. */
+    const char* visibleWhen; /* The id of another field: this field shows only while that one has visibleValue. NULL: always. */
+    size_t visibleWhenLength;
+    RfValue visibleValue; /* See visibleWhen. */
+    const char* doc; /* Shown as a tooltip on the row, or NULL. */
+    size_t docLength;
+} RfPropertyField;
+
 /* Parameters for rfCreateContext. */
 typedef struct RfContextCreateInfo {
     RfStructureType sType;
@@ -481,6 +550,7 @@ typedef struct RfPropertyInfo {
     const RfAtom* pEnumValues; /* Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL. */
     uint32_t enumValueCount;
     const char* doc; /* NUL terminated UTF-8, valid for the context's lifetime. */
+    RfAtom category; /* The group the property belongs to in tools ('Layout', 'Text'...), or 0. */
 } RfPropertyInfo;
 
 /* Headless rendering into a PNG file. */
@@ -561,6 +631,12 @@ typedef RfResult (RF_CALL *PFN_rfGetLastError)(RfContext context, const char** p
 typedef RfResult (RF_CALL *PFN_rfLoadMarkup)(RfContext context, const char* source, size_t sourceLength, RfNode* pRoot);
 typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+typedef RfResult (RF_CALL *PFN_rfSetAssetBundle)(RfContext context, const uint8_t* pBytes, size_t byteCount);
+typedef RfResult (RF_CALL *PFN_rfSetAssetDirectory)(RfContext context, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfLoadMarkupFile)(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
+typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
 typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
@@ -571,8 +647,10 @@ typedef RfResult (RF_CALL *PFN_rfLoadImage)(RfContext context, const char* name,
 typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
+typedef RfResult (RF_CALL *PFN_rfSetPropertySchema)(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMime, size_t* pMimeLength);
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
@@ -892,6 +970,39 @@ RF_API RfResult RF_CALL rfSetStylesheet(RfContext context, const char* name, siz
  */
 RF_API RfResult RF_CALL rfSetLanguageText(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 
+/* Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken. [thread: owner]
+ * pBytes (in, len=byteCount): The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c').
+ */
+RF_API RfResult RF_CALL rfSetAssetBundle(RfContext context, const uint8_t* pBytes, size_t byteCount);
+
+/* Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle. [thread: owner]
+ * path (in, len=pathLength): Folder (UTF-8).
+ */
+RF_API RfResult RF_CALL rfSetAssetDirectory(RfContext context, const char* path, size_t pathLength);
+
+/* Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing. [thread: owner]
+ * path (in, len=pathLength): Path in the assets, like 'ui/main.rfml'.
+ * pRoot (out)
+ */
+RF_API RfResult RF_CALL rfLoadMarkupFile(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
+
+/* Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings. [thread: owner]
+ * name (in, len=nameLength)
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfSetStylesheetFile(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
+
+/* Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing. [thread: owner]
+ * code (in, len=codeLength)
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfLoadLanguageFile(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
+
+/* How many asset files are still loading (from the network or decoding). [thread: owner]
+ * pCount (out)
+ */
+RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
+
 /* Register an SVG under a name for <svg src='name'/>. [thread: owner]
  * name (in, len=nameLength)
  * source (in, len=sourceLength)
@@ -952,6 +1063,12 @@ RF_API RfResult RF_CALL rfSetData(RfContext context, const char* path, size_t pa
  */
 RF_API RfResult RF_CALL rfSetList(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 
+/* Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust. [thread: owner]
+ * name (in, len=nameLength): The name markup uses.
+ * pFields (in, len=fieldCount, optional): The fields in row order. A field with a parent comes after it.
+ */
+RF_API RfResult RF_CALL rfSetPropertySchema(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
+
 /* Bind a node property to a data path. [thread: owner]
  * path (in, len=pathLength)
  */
@@ -959,6 +1076,12 @@ RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, 
 
 /* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
 RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
+
+/* After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [thread: owner]
+ * pMime (out)
+ * pMimeLength (out)
+ */
+RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size_t* pMimeLength);
 
 /* The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. [thread: owner]
  * pRect (out)

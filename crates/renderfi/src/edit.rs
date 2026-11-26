@@ -11,7 +11,7 @@
 use crate::input::{Action, DOUBLE_CLICK_TIME, DRAG_THRESHOLD, Key, Modifiers};
 use crate::{NodeId, Ui, atoms};
 use rf_core::{Atom, Value};
-use rf_text::TextBlock;
+use rf_text::{TextBlock, grapheme};
 use std::sync::Arc;
 
 /// What a click selected: a double click a word, a triple click a line.
@@ -85,57 +85,48 @@ pub(crate) struct History {
 /// Most undo steps kept per field.
 const UNDO_LIMIT: usize = 500;
 
-fn is_mark(c: char) -> bool {
-    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
-}
-
-/// Start of the character before `i`.
+/// Start of the character before `i`. A character here is what a reader
+/// sees as one: a grapheme cluster (a letter with its marks, an emoji
+/// sequence like a family or a flag). The caret never stops inside one.
 fn prev(text: &str, i: usize) -> usize {
-    let mut j = i.min(text.len());
-    while let Some(c) = text[..j].chars().next_back() {
-        j -= c.len_utf8();
-        if !is_mark(c) {
-            break;
-        }
-    }
-    j
+    grapheme::prev_boundary(text, i)
 }
 
-/// End of the character at `i` (with its combining marks).
+/// End of the character at `i`.
 fn next(text: &str, i: usize) -> usize {
-    let mut chars = text[i.min(text.len())..].char_indices();
-    match chars.next() {
-        None => text.len(),
-        Some(_) => {
-            for (k, c) in chars {
-                if !is_mark(c) {
-                    return i + k;
-                }
-            }
-            text.len()
-        }
-    }
+    grapheme::next_boundary(text, i)
 }
 
 /// Word moves and double clicks see three kinds of characters: spaces,
-/// word characters (letters, digits, `_`) and the rest (punctuation).
+/// word characters (letters, digits, `_`) and the rest (punctuation, emoji).
 fn class(c: char) -> u8 {
     if c.is_whitespace() {
         0
-    } else if c.is_alphanumeric() || c == '_' || is_mark(c) {
+    } else if c.is_alphanumeric() || c == '_' {
         1
     } else {
         2
     }
 }
 
+/// The kind of the character before `i` (by its first code point: marks
+/// and joiners count with their base).
+fn class_before(text: &str, i: usize) -> Option<u8> {
+    text[prev(text, i)..i].chars().next().map(class)
+}
+
+/// The kind of the character at `i`.
+fn class_after(text: &str, i: usize) -> Option<u8> {
+    text[i..].chars().next().map(class)
+}
+
 /// Ctrl+Left: back over spaces, then over one run of the same kind.
 fn prev_word(text: &str, mut i: usize) -> usize {
-    while text[..i].chars().next_back().is_some_and(|c| class(c) == 0) {
+    while class_before(text, i) == Some(0) {
         i = prev(text, i);
     }
-    if let Some(k) = text[..i].chars().next_back().map(class) {
-        while text[..i].chars().next_back().is_some_and(|c| class(c) == k) {
+    if let Some(k) = class_before(text, i) {
+        while class_before(text, i) == Some(k) {
             i = prev(text, i);
         }
     }
@@ -144,11 +135,11 @@ fn prev_word(text: &str, mut i: usize) -> usize {
 
 /// Ctrl+Right: over spaces, then to the end of the run of the same kind.
 fn next_word(text: &str, mut i: usize) -> usize {
-    while text[i..].chars().next().is_some_and(|c| class(c) == 0) {
+    while class_after(text, i) == Some(0) {
         i = next(text, i);
     }
-    if let Some(k) = text[i..].chars().next().map(class) {
-        while text[i..].chars().next().is_some_and(|c| class(c) == k) {
+    if let Some(k) = class_after(text, i) {
+        while class_after(text, i) == Some(k) {
             i = next(text, i);
         }
     }
@@ -158,21 +149,21 @@ fn next_word(text: &str, mut i: usize) -> usize {
 /// The word (or run of spaces or punctuation) at `i`, for a double click.
 /// Just after a word (on a space or at a line end) it is that word.
 fn word_at(text: &str, i: usize) -> (usize, usize) {
-    let after = text[i..].chars().next().filter(|&c| c != '\n');
-    let before = text[..i].chars().next_back().filter(|&c| c != '\n');
-    let k = match (after.map(class), before.map(class)) {
+    // a line break is no part of any run
+    let kind = |c: Option<u8>, ch: Option<char>| c.filter(|_| ch != Some('\n'));
+    let after = |i: usize| kind(class_after(text, i), text[i..].chars().next());
+    let before = |i: usize| kind(class_before(text, i), text[..i].chars().next_back());
+    let k = match (after(i), before(i)) {
         (Some(0) | None, Some(b)) if b != 0 => b,
         (Some(a), _) => a,
         (None, _) => return (i, i),
     };
-    let same = |c: char| c != '\n' && class(c) == k;
-    let mut a = i;
-    while let Some(c) = text[..a].chars().next_back().filter(|&c| same(c)) {
-        a -= c.len_utf8();
+    let (mut a, mut b) = (i, i);
+    while before(a) == Some(k) {
+        a = prev(text, a);
     }
-    let mut b = i;
-    while let Some(c) = text[b..].chars().next().filter(|&c| same(c)) {
-        b += c.len_utf8();
+    while after(b) == Some(k) {
+        b = next(text, b);
     }
     (a, b)
 }
@@ -184,13 +175,10 @@ fn line_at(text: &str, i: usize) -> (usize, usize) {
     (a, b)
 }
 
-/// `i` clamped to the text and moved back to a character boundary.
+/// `i` clamped to the text and moved back to the start of the character
+/// (grapheme cluster) it is in.
 fn snap(text: &str, i: usize) -> usize {
-    let mut i = i.min(text.len());
-    while !text.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
+    grapheme::floor_boundary(text, i.min(text.len()))
 }
 
 impl Ui {
@@ -221,13 +209,7 @@ impl Ui {
     fn fitted_edit(&self) -> Option<EditState> {
         let e = self.input.edit?;
         let text = self.text_of(e.node);
-        let fit = |mut i: usize| {
-            i = i.min(text.len());
-            while !text.is_char_boundary(i) {
-                i -= 1;
-            }
-            i
-        };
+        let fit = |i: usize| snap(&text, i);
         let (caret, anchor) = (fit(e.caret), fit(e.anchor));
         if (caret, anchor) == (e.caret, e.anchor) {
             return Some(e);
@@ -245,7 +227,7 @@ impl Ui {
     /// Byte length of the IME composition shown in `node` (0: none).
     fn preedit_in(&self, node: NodeId) -> usize {
         match self.input.edit {
-            Some(e) if e.node == node => self.input.preedit.len(),
+            Some(e) if e.node == node && !self.is_password(node) => self.input.preedit.len(),
             _ => 0,
         }
     }
@@ -253,11 +235,27 @@ impl Ui {
     /// A text offset as an offset in the layout, which holds the IME
     /// composition at the caret.
     fn layout_offset(&self, e: &EditState, i: usize) -> usize {
+        if self.is_password(e.node) {
+            return crate::frame::mask_offset(&self.text_of(e.node), i);
+        }
         if i > e.caret { i + self.preedit_in(e.node) } else { i }
+    }
+
+    /// Where the caret is drawn in the layout: after the IME composition.
+    fn caret_offset(&self, e: &EditState) -> usize {
+        if self.is_password(e.node) { self.layout_offset(e, e.caret) } else { e.caret + self.input.preedit.len() }
+    }
+
+    /// A field with `password` set: its layout holds one dot per character.
+    pub(crate) fn is_password(&self, node: NodeId) -> bool {
+        crate::frame::is_password(&self.ctx, node)
     }
 
     /// An offset in the layout as a text offset (see `layout_offset`).
     fn text_offset(&self, node: NodeId, i: usize, text: &str) -> usize {
+        if self.is_password(node) {
+            return crate::frame::unmask_offset(text, i);
+        }
         let pre = self.preedit_in(node);
         let i = match self.input.edit {
             Some(e) if pre > 0 && i > e.caret => i.saturating_sub(pre).max(e.caret),
@@ -390,15 +388,22 @@ impl Ui {
 
     /// Where the caret is, in window coordinates (logical): the place for an
     /// input method's candidate window. For a focused native widget: the
-    /// area it gave with `WidgetCx::set_ime_area`. None when no field is
-    /// edited and no native widget gave an area.
+    /// area it gave with `WidgetCx::set_ime_area`. Else, while no field is
+    /// edited, the area set with [`Ui::set_ime_area`]; else None.
     pub fn ime_area(&self) -> Option<crate::Rect> {
-        let Some(e) = self.input.edit else { return self.native_ime_area() };
+        let Some(e) = self.input.edit else { return self.native_ime_area().or(self.input.ime_area) };
         let l = self.frame.layout(e.node)?;
         let b = l.field.as_ref()?;
-        let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(e.caret + self.input.preedit.len()) };
+        let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(self.caret_offset(&e)) };
         let (sx, sy) = self.scroll_offset(e.node);
         Some(crate::Rect::new(l.content.x + x - sx, l.content.y + top - sy, 2.0, h))
+    }
+
+    /// The IME area of a view that takes typed text its own way (a terminal
+    /// puts its cursor cell here), in window coordinates (logical). Used by
+    /// [`Ui::ime_area`] while no field is edited. `None` clears it.
+    pub fn set_ime_area(&mut self, area: Option<crate::Rect>) {
+        self.input.ime_area = area;
     }
 
     /// Start editing a field: an input with its whole text selected, a
@@ -450,7 +455,8 @@ impl Ui {
     /// The selected text, for copy (the app owns the clipboard).
     pub fn selected_text(&self) -> Option<String> {
         let (n, a, b) = self.selection()?;
-        (a < b).then(|| self.text_of(n)[a..b].to_string())
+        // a password is never copied
+        (a < b && !self.is_password(n)).then(|| self.text_of(n)[a..b].to_string())
     }
 
     /// Replace the selection with `s` (typing, paste). An input drops line
@@ -562,6 +568,10 @@ impl Ui {
         let text = self.text_of(e.node);
         let (a, b) = e.selection();
         let word = mods.ctrl || mods.alt;
+        // in a password, word moves go to the ends: they would tell where the words are
+        let password = self.is_password(e.node);
+        let prev_word = |t: &str, i| if password { 0 } else { prev_word(t, i) };
+        let next_word = |t: &str, i| if password { t.len() } else { next_word(t, i) };
         let ctrl = |c: char| mods.ctrl && matches!(key, Key::Char(k) if k.eq_ignore_ascii_case(&c));
         if ctrl('z') {
             return self.undo(mods.shift);
@@ -684,7 +694,7 @@ impl Ui {
         }
         let (vw, vh) = (l.content.width.max(1.0), l.content.height.max(1.0));
         let (x, top, h) = match self.field_text(e.node) {
-            Some(b) => b.caret(e.caret + self.input.preedit.len()),
+            Some(b) => b.caret(self.caret_offset(&e)),
             None => (0.0, 0.0, 0.0),
         };
         let (mut sx, mut sy) = self.scroll_offset(e.node);
@@ -751,5 +761,34 @@ mod tests {
         assert_eq!(line_at(t, 2), (0, 7));
         assert_eq!(line_at(t, 10), (8, t.len()));
         assert_eq!(snap("é", 1), 0);
+    }
+
+    #[test]
+    fn steps_go_over_whole_clusters() {
+        // a family (7 code points), a flag (2), a thumb with a skin tone (2),
+        // a keycap (3), e with two marks (3)
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        let parts = ["a", family, "\u{1F1E9}\u{1F1EA}", "\u{1F44D}\u{1F3FD}", "1\u{FE0F}\u{20E3}", "e\u{301}\u{302}", "z"];
+        let text: String = parts.concat();
+        let mut edges = vec![0];
+        for p in parts {
+            edges.push(edges[edges.len() - 1] + p.len());
+        }
+        for w in edges.windows(2) {
+            assert_eq!(next(&text, w[0]), w[1]);
+            assert_eq!(prev(&text, w[1]), w[0]);
+            // an offset inside a cluster snaps to its start
+            for inside in w[0] + 1..w[1] {
+                assert_eq!(snap(&text, inside), w[0], "offset {inside}");
+            }
+        }
+        assert_eq!((prev(&text, 0), next(&text, text.len())), (0, text.len()));
+        // words: marks belong to their letter, emoji are a run of their own
+        let t = "ne\u{301}e \u{1F600}\u{1F600} ok";
+        assert_eq!(word_at(t, 1), (0, 5));
+        assert_eq!(next_word(t, 0), 5);
+        assert_eq!(next_word(t, 5), 14);
+        assert_eq!(prev_word(t, 14), 6);
+        assert_eq!(word_at(t, 10), (6, 14));
     }
 }

@@ -18,6 +18,8 @@
 #   callback <Name> -> <c-type> "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
 #       a function pointer type the app implements; usable as a struct field after it
 #   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
+#       a line `category <Name>` puts the props after it in that group (tools such as a
+#       property grid show one section per category)
 #
 # Thread annotations:
 #   free   callable from any thread at any time, never queued
@@ -81,6 +83,11 @@ enum RfInputType int32_t "Kind of an RfInputEvent."
   RF_INPUT_KEY_UP 6 "key, modifiers"
   RF_INPUT_TEXT 7 "text + textLength: committed text (typing, IME)"
   RF_INPUT_IME_PREEDIT 8 "text + textLength: an input method's composition, not committed yet (empty clears it)"
+  RF_INPUT_DROP_ENTER 9 "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"
+  RF_INPUT_DROP_MOVE 10 "x, y: the drag moved over the window. Then ask rfAcceptDrop again"
+  RF_INPUT_DROP_LEAVE 11 "the drag left the window or was cancelled"
+  RF_INPUT_DROP 12 "x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped"
+  RF_INPUT_POINTER_CANCEL 13 "the system took the pointer (an OS drag started): ends a press or drag without a click"
 end
 
 enum RfKey int32_t "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."
@@ -127,7 +134,9 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_EMIT 14 "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"
   RF_ACTION_DROP_ENTER 15 "on-drop: a drag from another app or window moved onto the node"
   RF_ACTION_DROP_LEAVE 16 "on-drop: the drag moved off the node, left the window or was dropped elsewhere"
-  RF_ACTION_DROP 17 "on-drop: dropped on the node; payload is the file paths (one per line) or the text"
+  RF_ACTION_DROP 17 "on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...)"
+  RF_ACTION_LOAD 18 "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"
+  RF_ACTION_ERROR 19 "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -215,8 +224,10 @@ struct RfInputEvent "One input event in logical pixels. Fields not used by the t
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER."
   RfModifierFlags modifiers ""
-  const char* text "RF_INPUT_TEXT: UTF-8."
+  const char* text "RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type."
   size_t textLength ""
+  const void* data "RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput."
+  size_t dataLength ""
 end
 
 struct RfAction "Something the user did that the app may act on (see the on-* properties)."
@@ -233,7 +244,7 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   RfKey key "RF_ACTION_KEY: the key."
   uint32_t character "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."
   RfModifierFlags modifiers "Modifier keys held (key and pointer actions)."
-  RfValue payload "RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name."
+  RfValue payload "RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name."
 end
 
 struct RfField "One named value of a data list row."
@@ -252,6 +263,8 @@ struct RfPropertyDesc "A new property of a type made with rfRegisterType."
   size_t keywordsLength ""
   const char* doc "Shown in docs and tools."
   size_t docLength ""
+  const char* category "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."
+  size_t categoryLength ""
 end
 
 struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node type for markup (a widget): new properties plus new defaults for the base type's properties."
@@ -422,6 +435,60 @@ struct RfRow "One row of a data list: a key unique in the list, and its fields."
   uint32_t fieldCount ""
 end
 
+# ---- property schemas: what an object's properties are, for a property grid ----
+
+enum RfPropertyFieldKind int32_t "What a field of a property schema holds, and so which editor a property grid gives it."
+  RF_PROPERTY_FIELD_NUMBER 0 "A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT."
+  RF_PROPERTY_FIELD_INT 1 "A whole number."
+  RF_PROPERTY_FIELD_BOOL 2 "A checkbox."
+  RF_PROPERTY_FIELD_ENUM 3 "One of `options`: a drop-down list."
+  RF_PROPERTY_FIELD_COLOR 4 "A color picker."
+  RF_PROPERTY_FIELD_TEXT 5 "A text field."
+  RF_PROPERTY_FIELD_VEC2 6 "Two numbers in one row."
+  RF_PROPERTY_FIELD_VEC3 7 "Three numbers in one row."
+  RF_PROPERTY_FIELD_VEC4 8 "Four numbers in one row."
+  RF_PROPERTY_FIELD_ANGLE 9 "A number in degrees."
+  RF_PROPERTY_FIELD_PATH 10 "A file path: a text field and a browse button."
+  RF_PROPERTY_FIELD_GROUP 11 "A nested object or an array: a row with a twirl. Fields name it as their parent."
+end
+
+flags RfPropertyFieldFlags uint32_t "Options of a field of a property schema."
+  RF_PROPERTY_FIELD_READ_ONLY_BIT 1 "Shown, but not editable."
+  RF_PROPERTY_FIELD_HIDDEN_BIT 2 "Not shown."
+  RF_PROPERTY_FIELD_SLIDER_BIT 4 "Show a number as a slider (give it a range)."
+  RF_PROPERTY_FIELD_INLINE_BIT 8 "The editor takes the whole row and shows the label itself (a checkbox with its text)."
+  RF_PROPERTY_FIELD_COLLAPSED_BIT 16 "On the first field of a category: the category starts closed."
+end
+
+struct RfPropertyField "One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs."
+  const char* id "The name the app uses for the property. Unique in the schema."
+  size_t idLength ""
+  const char* label "Shown in the label column."
+  size_t labelLength ""
+  const char* labelKey "Language key of the label, or NULL."
+  size_t labelKeyLength ""
+  const char* category "Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent."
+  size_t categoryLength ""
+  const char* parent "The id of the GROUP field this field is inside (given earlier in the array), or NULL."
+  size_t parentLength ""
+  RfPropertyFieldKind kind ""
+  RfPropertyFieldFlags flags ""
+  double minValue "Smallest number. No limits when minValue >= maxValue."
+  double maxValue "Largest number."
+  double step "Change per arrow or key press. 0: the default of the kind."
+  int32_t precision "Digits after the point. Negative: the default of the kind."
+  const char* unit "Text after a number, like ' m', or NULL."
+  size_t unitLength ""
+  const char* options "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."
+  size_t optionsLength ""
+  RfValue defaultValue "The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default."
+  const char* visibleWhen "The id of another field: this field shows only while that one has visibleValue. NULL: always."
+  size_t visibleWhenLength ""
+  RfValue visibleValue "See visibleWhen."
+  const char* doc "Shown as a tooltip on the row, or NULL."
+  size_t docLength ""
+end
+
 struct RfContextCreateInfo stype=RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO "Parameters for rfCreateContext."
   RfStructureType sType ""
   const void* pNext "Extension chain, NULL for now."
@@ -449,6 +516,7 @@ struct RfPropertyInfo stype=RF_STRUCTURE_TYPE_PROPERTY_INFO "Reflection data of 
   const RfAtom* pEnumValues "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."
   uint32_t enumValueCount ""
   const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
+  RfAtom category "The group the property belongs to in tools ('Layout', 'Text'...), or 0."
 end
 
 struct RfRenderToPngInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO "Headless rendering into a PNG file."
@@ -861,6 +929,46 @@ fn rfSetLanguageText -> RfResult thread=owner "Use a language table given as 'ke
   in size_t tableLength ""
 end
 
+fn rfSetAssetBundle -> RfResult thread=owner "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."
+  in RfContext context ""
+  in const uint8_t* pBytes len=byteCount "The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c')."
+  in size_t byteCount ""
+end
+
+fn rfSetAssetDirectory -> RfResult thread=owner "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."
+  in RfContext context ""
+  in const char* path len=pathLength "Folder (UTF-8)."
+  in size_t pathLength ""
+end
+
+fn rfLoadMarkupFile -> RfResult thread=owner "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing."
+  in RfContext context ""
+  in const char* path len=pathLength "Path in the assets, like 'ui/main.rfml'."
+  in size_t pathLength ""
+  out RfNode* pRoot ""
+end
+
+fn rfSetStylesheetFile -> RfResult thread=owner "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+end
+
+fn rfLoadLanguageFile -> RfResult thread=owner "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing."
+  in RfContext context ""
+  in const char* code len=codeLength ""
+  in size_t codeLength ""
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+end
+
+fn rfAssetsPending -> RfResult thread=owner "How many asset files are still loading (from the network or decoding)."
+  in RfContext context ""
+  out uint32_t* pCount ""
+end
+
 fn rfAddSvg -> RfResult thread=owner "Register an SVG under a name for <svg src='name'/>."
   in RfContext context ""
   in const char* name len=nameLength ""
@@ -943,6 +1051,14 @@ fn rfSetList -> RfResult thread=owner "Replace a data list; every <repeat each={
   in uint32_t rowCount ""
 end
 
+fn rfSetPropertySchema -> RfResult thread=owner "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."
+  in RfContext context ""
+  in const char* name len=nameLength "The name markup uses."
+  in size_t nameLength ""
+  in const RfPropertyField* pFields len=fieldCount optional "The fields in row order. A field with a parent comes after it."
+  in uint32_t fieldCount ""
+end
+
 fn rfBind -> RfResult thread=owner "Bind a node property to a data path."
   in RfContext context ""
   in RfNode node ""
@@ -954,6 +1070,12 @@ end
 fn rfInput -> RfResult thread=owner "Feed an input event. Actions it triggers are read with rfNextAction."
   in RfContext context ""
   in const RfInputEvent* pEvent ""
+end
+
+fn rfAcceptDrop -> RfResult thread=owner "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."
+  in RfContext context ""
+  out const char** pMime ""
+  out size_t* pMimeLength ""
 end
 
 fn rfGetImeArea -> RfResult thread=owner "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
@@ -1040,6 +1162,7 @@ end
 # ---------------------------------------------------------------------------
 
 type node "Base of every UI node: CSS box model + flexbox."
+  category Layout
   prop display enum(flex|block|grid|none|inline|inline-block|inline-flex) flex flags=layout "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."
   prop position enum(relative|absolute) relative flags=layout ""
   prop left length auto flags=layout,animatable "Inset for absolute positioning."
@@ -1054,6 +1177,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop max-height length auto flags=layout,animatable ""
   prop margin edges 0 flags=layout,animatable "top right bottom left"
   prop padding edges 0 flags=layout,animatable "top right bottom left"
+  category Flex
   prop flex-direction enum(row|column|row-reverse|column-reverse) row flags=layout ""
   prop flex-wrap enum(nowrap|wrap) nowrap flags=layout ""
   prop justify-content enum(flex-start|flex-end|center|space-between|space-around|space-evenly) flex-start flags=layout ""
@@ -1064,6 +1188,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop flex-shrink float 1 flags=layout,animatable ""
   prop flex-basis length auto flags=layout,animatable ""
   prop gap float 0 flags=layout,animatable "Space between children (flex items, grid tracks)."
+  category Grid
   prop grid-template-columns string "" flags=layout "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."
   prop grid-template-rows string "" flags=layout "Grid rows, same syntax as grid-template-columns."
   prop grid-auto-columns string "auto" flags=layout "Size of implicit columns."
@@ -1073,7 +1198,9 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop grid-row string "auto" flags=layout "Grid lines of an item, like grid-column."
   prop justify-items enum(stretch|flex-start|flex-end|center) stretch flags=layout "Inline-axis alignment of grid items."
   prop justify-self enum(auto|stretch|flex-start|flex-end|center) auto flags=layout "Inline-axis alignment of one grid item."
+  category Layout
   prop overflow enum(visible|hidden|scroll) visible flags=layout,paint "hidden and scroll clip the children."
+  category Appearance
   prop background-color color #00000000 flags=paint,animatable ""
   prop background-gradient-to color #00000000 flags=paint,animatable "When set, background is a vertical gradient from background-color."
   prop border-width float 0 flags=layout,animatable ""
@@ -1083,11 +1210,12 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop opacity float 1 flags=paint,animatable ""
   prop transform string "" flags=paint,animatable "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."
   prop transform-origin string "" flags=paint "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."
+  category Text
   prop color color #e6e6e6 flags=paint,inherited,animatable "Text color."
   prop font-size float 13 flags=layout,inherited,animatable "Pixels."
   prop font-weight enum(normal|bold) normal flags=layout,inherited ""
-  prop font-family enum(sans|mono) sans flags=layout,inherited ""
-  prop font-style enum(normal|italic) normal flags=layout,inherited "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face."
+  prop font-family string "sans" flags=layout,inherited "A list of font families, the first that exists is used: 'sans' and 'mono' (the built-in fonts; also sans-serif, monospace, system-ui), the family of a font the app added, and with system fonts on (Ui::enable_system_fonts) any installed family or CSS generic family (serif, cursive, emoji, ...), e.g. '\"Noto Serif\", serif'. Characters the font lacks come from the fallback fonts either way."
+  prop font-style enum(normal|italic|oblique) normal flags=layout,inherited "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop letter-spacing float 0 flags=layout,inherited "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."
   prop text-align enum(start|center|end) start flags=layout,inherited ""
@@ -1095,22 +1223,31 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop font-smooth enum(auto|subpixel|grayscale|none) auto flags=paint,inherited "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."
   prop text-rendering enum(auto|optimizeLegibility|geometricPrecision|optimizeSpeed) auto flags=paint,inherited "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."
   prop vertical-align enum(baseline|middle|top|bottom) baseline flags=layout "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."
+  category Identity
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
+  category Behavior
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
   prop pointer-events enum(auto|none) auto flags= "none: the node and its children ignore the pointer."
   prop disabled bool false flags=paint "Disabled nodes get no input and match :disabled."
   prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."
+  category Animation
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  category Accessibility
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
   prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."
   prop level int 0 flags= "Accessible level of a tree item: 1 for a top-level item. 0: not set."
   prop expanded enum(none|true|false) none flags= "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."
   prop selected bool false flags= "Accessible state: the item is selected (tree items, list options)."
+  prop inert bool false flags= "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows."
+  prop modal bool false flags= "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was."
+  prop active-descendant string "" flags= "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused."
+  category Behavior
   prop focusable bool false flags= "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."
+  category Events
   prop on-click string "" flags= "Action name sent when the node (or a child without its own handler) is clicked."
   prop on-press string "" flags= "Action name sent when a pointer button goes down on the node."
   prop on-release string "" flags= "Action name sent when a pointer button goes up on the node."
@@ -1119,8 +1256,10 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop on-hover string "" flags= "Action name sent as enter and leave when the pointer enters or leaves the node."
   prop on-dismiss string "" flags= "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."
   prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
-  prop on-drop string "" flags= "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."
+  prop on-drop string "" flags= "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done."
   prop drop-accept string "" flags= "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."
+  prop validity enum(none|valid|invalid|user-invalid) none flags=paint "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."
+  prop described-by string "" flags= "id of a node whose text describes this one, such as an error message; screen readers read it after the name."
 end
 
 type box : node "A rectangle that lays out its children (like an HTML div)."
@@ -1133,7 +1272,10 @@ type text : node "A run of text (wraps to its width). Children: span, b and code
 end
 
 type svg : node "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered."
-  prop src string "" flags=layout "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color."
+  prop src string "" flags=layout "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."
+  prop placeholder string "" flags=layout "A registered SVG name shown while src is loading."
+  prop on-load string "" flags= "Action name sent when the src file has loaded."
+  prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
 end
 
 type input : text "A single-line text field. The typed text is its text property."
@@ -1141,6 +1283,14 @@ type input : text "A single-line text field. The typed text is its text property
   prop placeholder-key string "" flags=layout "Like placeholder, from the active language table."
   prop on-change string "" flags= "Action name sent after each edit."
   prop on-submit string "" flags= "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."
+  prop password bool false flags=layout "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too."
+  prop required bool false flags= "Form validation: the text must not be empty."
+  prop min-length int 0 flags= "Form validation: at least this many characters (when not empty)."
+  prop max-length int 0 flags= "Form validation: at most this many characters. 0: no limit. Typing more is not blocked."
+  prop pattern string "" flags= "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."
+  prop min string "" flags= "Form validation: the text must be a number, at least this one. Empty: no limit."
+  prop max string "" flags= "Form validation: the text must be a number, at most this one. Empty: no limit."
+  prop validate string "" flags= "Form validation: names of validators the app registered, separated by spaces."
 end
 
 type textarea : input "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
@@ -1163,7 +1313,11 @@ type b : span "Bold rich text."
 end
 
 type code : span "Monospace rich text."
-  prop font-family enum(sans|mono) mono flags=layout,inherited "Mono by default."
+  prop font-family string "mono" flags=layout,inherited "Mono by default."
+end
+
+type i : span "Italic rich text."
+  prop font-style enum(normal|italic|oblique) italic flags=layout,inherited "Italic by default."
 end
 
 type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed."
@@ -1171,9 +1325,18 @@ type repeat : box "Builds its children once per row of a data list (each={list.p
 end
 
 type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set."
-  prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target."
+  prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."
+  prop placeholder string "" flags=layout "A registered image name shown while src is loading."
+  prop on-load string "" flags= "Action name sent when the src file has loaded."
+  prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
   prop playing bool true flags=paint "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."
+end
+
+type include : box "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then."
+  prop src string "" flags= "Asset path or URL of the markup file."
+  prop on-load string "" flags= "Action name sent when the file has loaded."
+  prop on-error string "" flags= "Action name sent when the file cannot be loaded."
 end
 
 type canvas : node "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS."

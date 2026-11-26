@@ -112,3 +112,221 @@ tree-column-grip:hover { background-color: var(--accent, #4a8cff) }
 tree-drop-line { border-radius: 1; background-color: var(--accent, #4a8cff) }
 tree-rename { height: 18; padding: 0 4; justify-content: center; overflow: hidden; border-radius: 3; border-width: 1;
               border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
+
+/* toolbar: buttons, separators, the » overflow button */
+toolbar { gap: 2; padding: 2 }
+toolbar > * { flex-shrink: 0 }
+toolbar > button { height: 26; min-width: 26; padding: 0 6; gap: 4; justify-content: center; border-radius: 4; border-width: 1;
+                   border-color: transparent }
+toolbar > button:hover { background-color: var(--button-hover, #454953) }
+toolbar > button:checked { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+toolbar > button:focus { border-color: var(--accent, #4a8cff) }
+toolbar > button > svg { width: 16; height: 16 }
+toolbar-separator { width: 1; height: 18; margin: 0 3; align-self: center; background-color: var(--line, #3a3d44) }
+toolbar.vertical toolbar-separator { width: 18; height: 1; margin: 3 0 }
+toolbar-overflow { width: 22; height: 26; border-radius: 4; color: var(--muted, #9aa0aa) }
+toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { background-color: var(--button-hover, #454953); color: var(--fg, #d8dbe0) }
+toolbar-overflow > svg { width: 14; height: 14 }
+toolbar.vertical toolbar-overflow { width: 26; height: 22 }
+toolbar.vertical toolbar-overflow > svg { transform: rotate(90deg) }
+.popup-icon { width: 14; height: 14 }
+
+/* tabs: the strip, an indicator that slides to the active tab, scroll arrows */
+tab-strip { height: 30; background-color: var(--header, #2b2e34) }
+tab-button { padding: 0 12; gap: 6; color: var(--muted, #9aa0aa) }
+tab-button:hover { color: var(--fg, #d8dbe0); background-color: var(--tab-hover, #ffffff0a) }
+tab-button.active { color: var(--fg, #d8dbe0) }
+tab-button:focus { background-color: var(--tab-hover, #ffffff0a) }
+tab-close { width: 16; height: 16; padding: 2; border-radius: 3; color: var(--muted, #9aa0aa) }
+tab-close:hover { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+tab-indicator { height: 2; border-radius: 1; background-color: var(--tab-indicator, var(--accent, #4a8cff));
+                transition: left 200ms ease-out, width 200ms ease-out }
+tab-scroll { width: 20; color: var(--muted, #9aa0aa) }
+tab-scroll:hover { color: var(--fg, #d8dbe0) }
+tab-scroll.off { opacity: 0.35 }
+tab-scroll > svg { width: 14; height: 14 }
+tab { padding: 10 }
+
+/* accordion: bodies slide open and shut (height animates to and from auto) */
+accordion { gap: 4 }
+accordion-header { height: 24; padding: 0 8; gap: 6; border-radius: 3; background-color: var(--header, #2b2e34); font-weight: bold }
+accordion-header:hover { background-color: var(--button, #383b42) }
+accordion-arrow { width: 12; height: 12; color: var(--muted, #9aa0aa); transition: transform 220ms ease-in-out }
+accordion-section.closed accordion-arrow { transform: rotate(-90deg) }
+accordion-body { padding: 6 8; gap: 4; transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
+accordion-section.closed accordion-body { padding: 0 8; opacity: 0 }
+
+/* radio, radio-group */
+radio-group { gap: 4 }
+radio { gap: 6; height: 20 }
+radio-circle { border-radius: 7; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21) }
+radio-dot { border-radius: 3; background-color: var(--accent-fg, #ffffff); opacity: 0; transform: scale(0.3);
+            transition: opacity 120ms ease-out, transform 120ms ease-out }
+radio:hover radio-circle, radio:focus radio-circle { border-color: var(--accent, #4a8cff) }
+radio:checked radio-circle { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff) }
+radio:checked radio-dot { opacity: 1; transform: scale(1) }
+
+/* segmented: a thumb slides under the chosen segment */
+segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21) }
+segment { padding: 0 10; gap: 4; border-radius: 4; color: var(--muted, #9aa0aa); transition: color 150ms ease-out }
+segment:hover { color: var(--fg, #d8dbe0) }
+segment:checked { color: var(--accent-fg, #ffffff) }
+segment > svg { width: 14; height: 14 }
+segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: var(--accent, #4a8cff);
+                  transition: left 180ms ease-out, width 180ms ease-out }
+
+/* progress and spinner */
+progress { height: 6; border-radius: 3; background-color: var(--progress-track, var(--line, #3a3d44)) }
+progress-fill { border-radius: 3; background-color: var(--accent, #4a8cff); transition: width 200ms ease-out }
+progress.indeterminate progress-fill { width: 35%; animation: rf-progress-run 1.2s ease-in-out infinite }
+@keyframes rf-progress-run { from { left: -35% } to { left: 100% } }
+spinner { width: 16; height: 16; color: var(--accent, #4a8cff); animation: rf-spin 0.8s linear infinite }
+@keyframes rf-spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+
+/* breadcrumbs */
+breadcrumbs { height: 24; gap: 2 }
+crumb { padding: 2 6; border-radius: 4; color: var(--muted, #9aa0aa) }
+crumb:hover, crumb:focus { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+crumb.current { color: var(--fg, #d8dbe0); font-weight: bold; cursor: default }
+crumb.current:hover { background-color: transparent }
+crumb-separator { width: 12; height: 12; color: var(--muted, #9aa0aa) }
+crumb-more { height: 20; padding: 0 6; border-radius: 4; color: var(--muted, #9aa0aa) }
+crumb-more:hover, crumb-more.open, crumb-more:focus { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+
+/* search-field and password-field */
+search-field, password-field { height: 24; padding: 0 3 0 6; gap: 4; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
+                               background-color: var(--field, #1b1d21) }
+search-field.focused, password-field.focused { border-color: var(--accent, #4a8cff) }
+search-icon { width: 14; height: 14; color: var(--muted, #9aa0aa) }
+search-clear, password-toggle { width: 18; height: 18; border-radius: 3; color: var(--muted, #9aa0aa) }
+search-clear:hover, password-toggle:hover, password-toggle:focus { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+search-clear > svg { width: 12; height: 12 }
+password-toggle > svg { width: 14; height: 14 }
+password-toggle:checked { color: var(--accent, #4a8cff) }
+/* dialogs: the backdrop fades, the dialog scales in */
+dialog-backdrop { background-color: var(--backdrop, rgba(0, 0, 0, 0.45)); animation: rf-backdrop-in 160ms ease-out }
+dialog-backdrop.closing { animation: rf-backdrop-out 120ms ease-in forwards }
+@keyframes rf-backdrop-in { from { background-color: rgba(0, 0, 0, 0) } }
+@keyframes rf-backdrop-out { to { background-color: rgba(0, 0, 0, 0) } }
+dialog { min-width: 280; max-width: 520; padding: 0 16 14 16; gap: 10; border-radius: 8; border-width: 1; border-color: var(--line, #3a3d44);
+         background-color: var(--popup, var(--panel, #26282d)); color: var(--fg, #d8dbe0); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5) }
+dialog.open { animation: rf-dialog-in 160ms ease-out }
+dialog.closing { animation: rf-dialog-out 120ms ease-in forwards }
+@keyframes rf-dialog-in { from { opacity: 0; transform: scale(0.94) } to { opacity: 1; transform: scale(1) } }
+@keyframes rf-dialog-out { from { opacity: 1; transform: scale(1) } to { opacity: 0; transform: scale(0.96) } }
+dialog-header { height: 38; margin: 0 -8 0 0; gap: 8 }
+dialog-header { cursor: move }
+dialog.modal dialog-header { cursor: default }
+dialog-title { font-size: 14; font-weight: bold }
+dialog-close { width: 22; height: 22; padding: 3; border-radius: 4; color: var(--muted, #9aa0aa) }
+dialog-close:hover { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+dialog-message { color: var(--fg, #d8dbe0); line-height: 1.4 }
+dialog-buttons { gap: 8; margin: 6 0 0 0 }
+dialog-button { min-width: 72; padding: 5 14; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
+                background-color: var(--button, #383b42) }
+dialog-button:hover { background-color: var(--button-hover, #454953) }
+dialog-button:focus { border-color: var(--accent, #4a8cff) }
+dialog-button[default] { background-color: var(--accent, #4a8cff); border-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+dialog-button[default]:focus { border-color: var(--accent-fg, #ffffff) }
+.dialog-input { height: 26; padding: 0 8; justify-content: center; overflow: hidden; border-radius: 4; border-width: 1;
+                border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21); cursor: text }
+.dialog-input:focus { border-color: var(--accent, #4a8cff) }
+
+/* toasts: they slide in from the right and out again */
+toast-stack { padding: 14; gap: 8 }
+toast { width: 320; padding: 8 8 8 12; gap: 10; border-radius: 6; border-width: 1; border-color: var(--line, #3a3d44);
+        background-color: var(--popup, var(--panel, #26282d)); color: var(--fg, #d8dbe0); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+        animation: rf-toast-in 220ms ease-out }
+toast.closing { animation: rf-toast-out 160ms ease-in forwards }
+@keyframes rf-toast-in { from { opacity: 0; transform: translateX(48px) } to { opacity: 1; transform: translateX(0) } }
+@keyframes rf-toast-out { from { opacity: 1; transform: translateX(0) } to { opacity: 0; transform: translateX(48px) } }
+.toast-icon { width: 18; height: 18; flex-shrink: 0 }
+toast.info .toast-icon { color: var(--accent, #4a8cff) }
+toast.success .toast-icon { color: var(--ok, #3fb950) }
+toast.warning .toast-icon { color: var(--warn, #d29922) }
+toast.error .toast-icon { color: var(--danger, #e5534b) }
+toast.success { border-color: var(--ok, #3fb950) }
+toast.warning { border-color: var(--warn, #d29922) }
+toast.error { border-color: var(--danger, #e5534b) }
+toast-action { padding: 3 8; border-radius: 4; color: var(--accent, #4a8cff); font-weight: bold }
+toast-action:hover { background-color: var(--button-hover, #454953) }
+toast-close { width: 20; height: 20; padding: 3; border-radius: 4; color: var(--muted, #9aa0aa) }
+toast-close:hover { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+
+/* combo-box and date-picker: a field with a button */
+combo-box, date-picker { height: 22; padding: 0 2 0 0; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
+                         background-color: var(--field, #1b1d21) }
+combo-box:hover, date-picker:hover { border-color: var(--button-hover, #5a5f6a) }
+combo-input, date-input { padding: 0 6; justify-content: center; overflow: hidden }
+combo-box.open, date-picker.open { border-color: var(--accent, #4a8cff) }
+combo-arrow, date-button { width: 18; height: 18; padding: 2; border-radius: 3; color: var(--muted, #9aa0aa); flex-shrink: 0 }
+combo-arrow:hover, date-button:hover { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+date-input { font-family: mono; font-size: 12 }
+
+/* the calendar of a date-picker */
+.calendar-popup { padding: 8; gap: 6 }
+.calendar-header { gap: 4; height: 26 }
+.calendar-title { gap: 5; font-weight: bold }
+calendar-nav { width: 24; height: 24; padding: 4; border-radius: 4; color: var(--muted, #9aa0aa) }
+calendar-nav:hover { color: var(--fg, #d8dbe0); background-color: var(--button-hover, #454953) }
+calendar-nav:disabled { opacity: 0.3 }
+.calendar-grid { gap: 2 }
+.calendar-weekday { width: 30; padding: 2 0; text-align: center; font-size: 11; color: var(--muted, #9aa0aa) }
+.calendar-week { width: 30; height: 26; padding: 7 0 0 0; text-align: center; font-size: 10; color: var(--muted, #9aa0aa); opacity: 0.7 }
+calendar-day { width: 30; height: 26; padding: 5 0 0 0; border-radius: 4; border-width: 1; border-color: #00000000 }
+calendar-day:hover { background-color: var(--button-hover, #454953) }
+calendar-day.outside { color: var(--muted, #9aa0aa); opacity: 0.55 }
+calendar-day.today { border-color: var(--accent, #4a8cff) }
+calendar-day.cursor { background-color: var(--button, #383b42) }
+calendar-day.selected { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff); opacity: 1 }
+calendar-day:disabled { opacity: 0.25 }
+calendar-today { padding: 4 0; border-radius: 4; color: var(--accent, #4a8cff) }
+calendar-today:hover { background-color: var(--button-hover, #454953) }
+calendar-today:disabled { opacity: 0.4 }
+
+/* time-picker */
+time-picker { height: 22; padding: 0 6; gap: 1; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
+              background-color: var(--field, #1b1d21); font-family: mono; font-size: 12 }
+time-picker:hover { border-color: var(--button-hover, #5a5f6a) }
+time-segment { padding: 1 2; border-radius: 3 }
+time-segment:focus { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+time-segment.ampm { margin: 0 0 0 2; font-family: sans }
+time-separator { color: var(--muted, #9aa0aa) }
+/* property-grid */
+property-grid { padding: 6; gap: 4 }
+prop-search { height: 22; padding: 0 6; border-radius: 3; background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44);
+              justify-content: center; overflow: hidden }
+prop-search:hover, prop-search:focus { border-color: var(--accent, #4a8cff) }
+prop-category { height: 24; padding: 0 8 0 4; gap: 4; border-radius: 3; background-color: var(--header, #2f3238); font-weight: bold }
+prop-category:focus { background-color: var(--button-hover, #454953) }
+.prop-twirl { width: 14; height: 14; flex-shrink: 0; color: var(--muted, #9aa0aa); transition: transform 180ms ease-in-out }
+.closed > .prop-twirl { transform: rotate(-90deg) }
+/* categories and groups slide open and shut: height animates to and from auto */
+prop-body { padding: 4 6 4 8; gap: 4; transition: height 200ms ease-in-out, padding 200ms ease-in-out, opacity 160ms ease-out }
+prop-body.closed { height: 0; padding: 0 6 0 8; opacity: 0; pointer-events: none }
+prop-body.nested { padding: 0 0 0 14 }
+prop-row { gap: 4 }
+prop-row.group { gap: 2; border-radius: 3; cursor: pointer }
+prop-row.group:hover, prop-row.group:focus { background-color: var(--button, #383b42) }
+prop-label { width: 36%; max-width: 150; color: var(--muted, #9aa0aa) }
+prop-row.group > prop-label { width: auto; max-width: 100%; flex-grow: 1; color: var(--fg, #d8dbe0) }
+prop-row.mixed > prop-label { font-style: normal }
+prop-cells { gap: 4 }
+prop-cells > number-field, prop-cells > slider, prop-cells > select, prop-cells > color-picker, prop-cells > .prop-input { flex-grow: 1; flex-basis: 0; min-width: 0 }
+.prop-input { height: 20; padding: 0 6; border-radius: 4; background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44);
+              justify-content: center; cursor: text; overflow: hidden }
+.prop-input:hover, .prop-input:focus { border-color: var(--accent, #4a8cff) }
+.prop-browse { width: 22; height: 20; flex-shrink: 0; justify-content: center; border-radius: 4; background-color: var(--button, #383b42) }
+.prop-browse:hover { background-color: var(--button-hover, #454953) }
+prop-row.read-only > prop-cells { opacity: 0.55 }
+/* a value that differs between the objects */
+slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
+color-picker.mixed color-swatch { opacity: 0.25 }
+checkbox.mixed check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
+/* data-grid: the editor over the cell being edited */
+.grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
+input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }
+input.grid-editor.end { text-align: end }
+select.grid-editor { padding: 0 2 0 6 }
+select.grid-editor:hover, select.grid-editor.open { background-color: var(--field, #1b1d21) }
+color-picker.grid-editor { padding: 3 }

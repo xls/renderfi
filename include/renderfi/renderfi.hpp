@@ -97,6 +97,18 @@ public:
     RfResult setStylesheet(std::string_view name, std::string_view css) { return check(ctx_, rfSetStylesheet(ctx_, name.data(), name.size(), css.data(), css.size()), "rfSetStylesheet"); }
     /// Use a language table given as 'key = value' lines for text-key properties.
     RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
+    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
+    RfResult setAssetBundle(const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
+    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
+    RfResult setAssetDirectory(std::string_view path) { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
+    /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.
+    RfNode loadMarkupFile(std::string_view path) { RfNode pRoot{}; check(ctx_, rfLoadMarkupFile(ctx_, path.data(), path.size(), &pRoot), "rfLoadMarkupFile"); return pRoot; }
+    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
+    RfResult setStylesheetFile(std::string_view name, std::string_view path) { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
+    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
+    RfResult loadLanguageFile(std::string_view code, std::string_view path) { return check(ctx_, rfLoadLanguageFile(ctx_, code.data(), code.size(), path.data(), path.size()), "rfLoadLanguageFile"); }
+    /// How many asset files are still loading (from the network or decoding).
+    uint32_t assetsPending() { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
@@ -117,10 +129,14 @@ public:
     RfResult setData(std::string_view path, const RfValue* pValue) { return check(ctx_, rfSetData(ctx_, path.data(), path.size(), pValue), "rfSetData"); }
     /// Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).
     RfResult setList(std::string_view path, const RfRow* pRows, uint32_t rowCount) { return check(ctx_, rfSetList(ctx_, path.data(), path.size(), pRows, rowCount), "rfSetList"); }
+    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
+    RfResult setPropertySchema(std::string_view name, const RfPropertyField* pFields, uint32_t fieldCount) { return check(ctx_, rfSetPropertySchema(ctx_, name.data(), name.size(), pFields, fieldCount), "rfSetPropertySchema"); }
     /// Bind a node property to a data path.
     RfResult bind(RfNode node, RfAtom property, std::string_view path) { return check(ctx_, rfBind(ctx_, node, property, path.data(), path.size()), "rfBind"); }
     /// Feed an input event. Actions it triggers are read with rfNextAction.
     RfResult input(const RfInputEvent* pEvent) { return check(ctx_, rfInput(ctx_, pEvent), "rfInput"); }
+    /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.
+    std::string_view acceptDrop() { const char* pMime = nullptr; size_t pMimeLength = 0; check(ctx_, rfAcceptDrop(ctx_, &pMime, &pMimeLength), "rfAcceptDrop"); return std::string_view(pMime, pMimeLength); }
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
     RfRect getImeArea() { RfRect pRect{}; check(ctx_, rfGetImeArea(ctx_, &pRect), "rfGetImeArea"); return pRect; }
     /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.

@@ -2,20 +2,21 @@
 //! pointer, and prints every input event. Escape or the close button quits.
 //!
 //! The input method is on, with its candidate list at the pointer, so
-//! `ImePreedit` events show up when you type with one. Ctrl+C copies a
-//! sample text; Ctrl+V pastes and prints how long the text is (not the text
+//! `ImePreedit` events show up when you type with one. Ctrl+C (Cmd+C on
+//! macOS) copies a sample text; Ctrl+V (Cmd+V) pastes and prints how long
+//! the text is (not the text
 //! itself, which may be private).
 //!
 //! Environment:
 //! - `RF_AUTOCLOSE_MS=3000`: quit after that many milliseconds.
-//! - `RF_PLATFORM=x11|wayland|headless`: force a backend.
+//! - `RF_PLATFORM=x11|wayland|macos|headless`: force a backend.
 //! - `RF_PLATFORM_LOG=1`: also print what the backend does.
 //!
 //! Run: `cargo run -p rf-platform --example window`
 
 use std::time::{Duration, Instant};
 
-use rf_platform::{CursorIcon, Event, Key, Modifiers, MouseButton, Platform, WindowDesc, physical_size};
+use rf_platform::{CursorIcon, Event, Key, MouseButton, Platform, WindowDesc, physical_size};
 
 fn main() {
     if let Err(e) = run() {
@@ -74,11 +75,11 @@ fn run() -> Result<(), rf_platform::Error> {
             match event {
                 Event::CloseRequested { .. } => break 'main,
                 Event::Key { key: Key::Escape, pressed: true, .. } => break 'main,
-                Event::Key { key: Key::Char('c'), pressed: true, mods: Modifiers { ctrl: true, .. }, .. } => {
+                Event::Key { key: Key::Char('c'), pressed: true, mods, .. } if mods.command() => {
                     window.set_clipboard("Hello from rf-platform ✓");
                     println!("copied a sample text");
                 }
-                Event::Key { key: Key::Char('v'), pressed: true, mods: Modifiers { ctrl: true, .. }, .. } => {
+                Event::Key { key: Key::Char('v'), pressed: true, mods, .. } if mods.command() => {
                     window.request_clipboard();
                 }
                 Event::PointerMoved { x, y, .. } => {

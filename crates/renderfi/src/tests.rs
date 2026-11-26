@@ -298,6 +298,54 @@ fn key(ui: &mut Ui, k: Key, mods: Modifiers) -> Vec<Action> {
 }
 
 #[test]
+fn password_fields_show_dots() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "padding: 10; gap: 4").unwrap();
+    let plain = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    let field = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    ui.set(field, "password", true).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    let caret_x = |ui: &mut Ui, node, text: &str| {
+        ui.focus(Some(node));
+        ui.set(node, "text", text).unwrap();
+        ui.update(300.0, 100.0);
+        key(ui, Key::End, none);
+        ui.update(300.0, 100.0);
+        ui.ime_area().unwrap().x
+    };
+    // every character is one dot: a text of wide letters ends where one of thin letters does
+    let (wide, thin) = (caret_x(&mut ui, field, "WWWW"), caret_x(&mut ui, field, "iiii"));
+    assert_eq!(wide, thin);
+    assert!(caret_x(&mut ui, plain, "WWWW") > caret_x(&mut ui, plain, "iiii"));
+
+    // editing works on the real text (é is two bytes, one dot)
+    caret_x(&mut ui, field, "pässwort");
+    key(&mut ui, Key::Left, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("pässwot"));
+    key(&mut ui, Key::Home, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("psswot"));
+    // a click lands between two characters
+    let r = ui.layout(field).unwrap().content;
+    ui.input(Input::PointerDown { x: r.x + r.width - 2.0, y: r.y + 5.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerUp { x: r.x + r.width - 2.0, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.input(Input::Text("!".into()));
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("psswot!"));
+
+    // the text is never copied, and screen readers hear dots
+    key(&mut ui, Key::Char('a'), Modifiers { ctrl: true, ..none });
+    assert_eq!(ui.selection().map(|s| (s.1, s.2)), Some((0, 7)));
+    assert_eq!(ui.selected_text(), None);
+    ui.update(300.0, 100.0);
+    assert!(ui.dump_accessibility().contains("textbox value=\"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\""), "{}", ui.dump_accessibility());
+}
+
+#[test]
 fn text_field_editing() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();
@@ -528,7 +576,7 @@ fn a_property_change_restyles_only_what_it_can_reach() {
         name: "pane".into(),
         base: Some("box".into()),
         doc: "".into(),
-        props: vec![crate::PropDesc { name: "axis".into(), kind: crate::Kind::String, default: "".into(), flags: 0, doc: "".into() }],
+        props: vec![crate::PropDesc::new("axis", crate::Kind::String, "")],
     })
     .unwrap();
     let root = ui.load_markup(r#"<box><pane id="p"><box class="leaf" id="a"/><box class="leaf"/><box class="leaf"/></pane></box>"#).unwrap();
@@ -2361,6 +2409,131 @@ fn css_variables_can_be_read_by_code() {
     assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
 }
 
+// ---- focus scopes and inert ---------------------------------------------------
+
+const SCOPES: &str = r#"<box style="flex-direction: column">
+     <box id="a" on-click="a" on-dismiss="pop" style="width: 20; height: 20"/>
+     <box id="b" on-click="b" on-key="b.key" style="width: 20; height: 20"/>
+     <box id="area" on-press="area" style="width: 100; height: 20"/>
+   </box>"#;
+
+fn tab(ui: &mut Ui, shift: bool) -> Option<NodeId> {
+    ui.input(Input::Key { key: Key::Tab, pressed: true, mods: Modifiers { shift, ..Default::default() } });
+    ui.focused()
+}
+
+/// A modal box at the end of the root: it has two focusable children.
+fn open_modal(ui: &mut Ui, left: f32) -> (NodeId, NodeId, NodeId) {
+    let root = ui.context().root().unwrap();
+    let m = ui.add(Some(root), "box", &format!("position: absolute; left: {left}; top: 0; width: 100; height: 100; on-key: m.key; focusable: false")).unwrap();
+    ui.set(m, "modal", true).unwrap();
+    let x = ui.add(Some(m), "box", "width: 20; height: 20; on-click: x").unwrap();
+    let y = ui.add(Some(m), "box", "width: 20; height: 20; on-click: y").unwrap();
+    ui.update(400.0, 200.0);
+    (m, x, y)
+}
+
+#[test]
+fn a_modal_scope_traps_tab_and_gives_the_focus_back() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let b = ui.find("b").unwrap();
+    ui.focus(Some(b));
+    ui.update(400.0, 200.0);
+    let (m, x, y) = open_modal(&mut ui, 200.0);
+    assert_eq!(ui.modal_scope(), Some(m));
+    assert_eq!(ui.focused(), Some(x), "the scope takes the focus: its first focusable node");
+    assert_eq!([tab(&mut ui, false), tab(&mut ui, false), tab(&mut ui, true)], [Some(y), Some(x), Some(y)], "Tab goes round inside");
+    // closing it gives the focus back
+    ui.destroy(m).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.modal_scope(), None);
+    assert_eq!(ui.focused(), Some(b));
+}
+
+#[test]
+fn outside_a_modal_scope_is_inert() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (m, x, _) = open_modal(&mut ui, 200.0);
+    // no clicks, presses or dismisses outside; keys go to the scope
+    let acts = click(&mut ui, 10.0, 30.0);
+    assert!(acts.is_empty(), "{acts:?}");
+    assert_eq!(ui.hit_test(10.0, 50.0), None);
+    assert_eq!(ui.hit_test(205.0, 5.0), Some(x));
+    let acts = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
+    assert_eq!(acts.iter().map(|a| &*a.name).collect::<Vec<_>>(), ["m.key"], "Escape does not dismiss nodes outside; the scope gets the key");
+    // only the scope is in the accessibility tree
+    let dump = ui.dump_accessibility();
+    assert!(dump.contains("button [200 0 20x20] focused") && !dump.contains("[0 0 20x20]"), "{dump}");
+    // a modal that stops being modal closes the scope
+    ui.set(m, "modal", false).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.modal_scope(), None);
+    assert!(click(&mut ui, 10.0, 30.0).iter().any(|a| &*a.name == "b"));
+}
+
+#[test]
+fn scopes_stack() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (m1, _, y1) = open_modal(&mut ui, 200.0);
+    tab(&mut ui, false);
+    assert_eq!(ui.focused(), Some(y1));
+    ui.update(400.0, 200.0);
+    let (m2, x2, _) = open_modal(&mut ui, 300.0);
+    assert_eq!((ui.modal_scope(), ui.focused()), (Some(m2), Some(x2)), "the newest scope is active");
+    assert!(click(&mut ui, 225.0, 5.0).iter().all(|a| &*a.name != "y"), "the older scope is inert now");
+    ui.destroy(m2).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!((ui.modal_scope(), ui.focused()), (Some(m1), Some(y1)), "back to the older scope and its focus");
+}
+
+#[test]
+fn inert_nodes_get_no_input() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (a, b) = (ui.find("a").unwrap(), ui.find("b").unwrap());
+    ui.set(root, "inert", true).unwrap();
+    ui.set(b, "inert", false).unwrap(); // inert covers the whole subtree: this does not undo it
+    ui.update(400.0, 200.0);
+    assert!(ui.is_inert(a) && ui.is_inert(b));
+    assert!(click(&mut ui, 10.0, 30.0).is_empty());
+    assert_eq!(tab(&mut ui, false), None, "nothing to focus");
+    ui.focus(Some(b));
+    let acts = ui.input(Input::Key { key: Key::Char('k'), pressed: true, mods: Modifiers::default() });
+    assert!(acts.is_empty(), "keys do not reach an inert node");
+    assert_eq!(ui.dump_accessibility().lines().count(), 1, "only the root group");
+    ui.set(root, "inert", Value::Null).unwrap();
+    ui.update(400.0, 200.0);
+    assert!(click(&mut ui, 10.0, 30.0).iter().any(|a| &*a.name == "b"));
+}
+
+#[test]
+fn active_descendant_reads_as_focused() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box><box id="field" role="combobox" focusable expanded="true" active-descendant="opt2" style="height: 20"/>
+             <box role="listbox"><text id="opt1" role="option">One</text><text id="opt2" role="option">Two</text></box></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    ui.focus(ui.find("field"));
+    let dump = ui.dump_accessibility();
+    assert!(dump.lines().any(|l| l.contains("\"Two\"") && l.contains("focused")), "{dump}");
+    assert!(dump.lines().any(|l| l.contains("combobox") && l.contains("focused expanded")), "{dump}");
+}
+
 // ---- drops from other apps (on-drop) --------------------------------------------
 
 fn mimes(list: &[&str]) -> Vec<String> {
@@ -2442,16 +2615,42 @@ fn a_drop_gives_file_paths_or_text() {
     let a = ui.input(Input::Drop { x: 150.0, y: 50.0, mime: "text/plain;charset=utf-8".into(), data: "héllo\0".as_bytes().to_vec() });
     assert_eq!(events(&a), [("drop", "notes.add")]);
     assert_eq!((a[0].node, a[0].payload.clone()), (notes, Value::from("héllo")));
-    // an image: no payload, the bytes are in drop_data
+    // an image: the payload names the image it is decoded into, the bytes are in drop_data
     ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["image/png"]) });
     assert_eq!(ui.drop_data(), None, "a new drag forgets the old drop");
     let a = ui.input(Input::Drop { x: 10.0, y: 10.0, mime: "image/png".into(), data: vec![0x89, b'P'] });
-    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::Null));
+    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::from("drop:1")));
     assert_eq!(ui.drop_data(), Some(("image/png", &[0x89, b'P'][..])));
     // dropped where nothing takes it: a leave for the old target, no drop
     ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
     let a = ui.input(Input::Drop { x: 250.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
     assert_eq!(events(&a), [("drop-leave", "open.files")]);
+}
+
+#[test]
+fn a_dropped_image_is_decoded_into_a_named_image() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="pic" drop-accept="image" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    // a 3 x 2 QOI image, all one gray
+    let mut qoi = b"qoif\0\0\0\x03\0\0\0\x02\x03\0".to_vec();
+    qoi.extend_from_slice(&[0xFE, 40, 40, 40, 0xC4, 0, 0, 0, 0, 0, 0, 0, 1]);
+    for (n, mime) in [(1, "image/png"), (2, "image/x-qoi")] {
+        ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: vec![mime.to_string()] });
+        assert_eq!(ui.drop_accept().as_deref(), Some(mime));
+        let a = ui.input(Input::Drop { x: 5.0, y: 5.0, mime: mime.into(), data: qoi.clone() });
+        let name = format!("drop:{n}");
+        assert_eq!((a[0].event, a[0].payload.clone()), ("drop", Value::from(name.as_str())), "each drop gets a new name");
+        let t = std::time::Instant::now();
+        while ui.images_loading() > 0 {
+            assert!(t.elapsed().as_secs() < 10, "decode did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.update(100.0, 100.0);
+        }
+        let img = &ui.images[name.as_str()];
+        assert_eq!((img.width, img.height, img.pixels[0]), (3, 2, 0xFF28_2828));
+    }
 }
 
 #[test]
@@ -2566,8 +2765,66 @@ fn mono_bold_and_italic_faces() {
     assert_eq!(font("r"), set.mono);
     assert_eq!(font("b"), set.sans);
     assert_eq!(font("i"), set.sans_bold);
-    // sans text has no italic face
-    assert_eq!(font("s"), set.sans);
-    // the default set uses the regular mono face for all of them
+    // sans text has no italic face: the regular one is slanted when drawn
+    assert_eq!(font("s"), FontId(set.sans.0 | FontId::OBLIQUE));
+    // The default set names no mono faces of its own (all are the regular
+    // one): bold and italic mono text is then made from the regular face.
     assert_eq!((set.mono_bold, set.mono_italic, set.mono_bold_italic), (set.mono, set.mono, set.mono));
+    ui.set_font_set(set);
+    ui.update(200.0, 100.0);
+    let font = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().text.as_ref().unwrap().glyphs[0].font;
+    assert_eq!(font("b"), FontId(set.mono.0 | FontId::BOLD));
+    assert_eq!(font("i"), FontId(set.mono.0 | FontId::OBLIQUE));
+}
+
+#[test]
+fn text_fields_step_over_grapheme_clusters() {
+    // a family, a flag and a letter with a mark: one caret stop each, with
+    // or without a font that can draw them
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let flag = "\u{1F1E9}\u{1F1EA}";
+    let text = format!("a{family}{flag}e\u{301}b");
+    for area in [false, true] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.add(None, "box", "padding: 10").unwrap();
+        let field = ui.add(Some(root), if area { "textarea" } else { "input" }, "width: 200; height: 60").unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 100.0);
+        ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: NONE });
+        ui.input(Input::PointerUp { x: 20.0, y: 20.0, button: PointerButton::Primary });
+        ui.input(Input::Text(text.as_str().into()));
+        ui.update(300.0, 100.0);
+        let stops = [0, 1, 1 + family.len(), 1 + family.len() + flag.len(), text.len() - 1, text.len()];
+        key(&mut ui, Key::Home, NONE);
+        for pair in stops.windows(2) {
+            assert_eq!(caret(&ui), pair[0]);
+            key(&mut ui, Key::Right, NONE);
+            assert_eq!(caret(&ui), pair[1], "right from {}", pair[0]);
+        }
+        for pair in stops.windows(2).rev() {
+            key(&mut ui, Key::Left, NONE);
+            assert_eq!(caret(&ui), pair[0], "left from {}", pair[1]);
+        }
+        // shift+right selects the whole family
+        key(&mut ui, Key::Right, NONE);
+        key(&mut ui, Key::Right, Modifiers { shift: true, ..NONE });
+        assert_eq!(ui.selected_text().as_deref(), Some(family));
+        // Delete takes the flag (after the family), Backspace the family
+        key(&mut ui, Key::Right, NONE);
+        key(&mut ui, Key::Delete, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from(format!("a{family}e\u{301}b")));
+        key(&mut ui, Key::Backspace, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from("ae\u{301}b"));
+        // and the letter with its mark goes as one
+        key(&mut ui, Key::Delete, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from("ab"));
+        // a click lands on a cluster edge
+        ui.input(Input::Text(family.into()));
+        ui.update(300.0, 100.0);
+        for x in 10..60 {
+            ui.input(Input::PointerDown { x: x as f32, y: 20.0, button: PointerButton::Primary, mods: NONE });
+            ui.input(Input::PointerUp { x: x as f32, y: 20.0, button: PointerButton::Primary });
+            assert!([0, 1, 1 + family.len(), 2 + family.len()].contains(&caret(&ui)), "click at {x}: caret {}", caret(&ui));
+        }
+    }
 }

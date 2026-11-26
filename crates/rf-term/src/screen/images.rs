@@ -414,11 +414,17 @@ impl Screen {
 
     /// Show image `uid` at the cursor as `cmd` says (`a=T` or `a=p`).
     fn kitty_place(&mut self, cmd: &Command, uid: u64) -> Result<(), &'static str> {
-        if cmd.unicode {
-            return Err("EINVAL:unicode placeholders are not supported");
-        }
         let img = self.graphics.image(uid).ok_or("ENOENT:no such image")?;
         let (iw, ih) = (img.width, img.height);
+        if cmd.unicode {
+            // a virtual placement: placeholder cells in the text show it
+            let (cw, ch) = self.cell_px;
+            let cols = if cmd.cols > 0 { cmd.cols } else { (iw as f32 / cw).ceil().max(1.0) as u32 };
+            let rows = if cmd.rows > 0 { cmd.rows } else { (ih as f32 / ch).ceil().max(1.0) as u32 };
+            self.graphics.place_virtual(graphics::VirtualPlacement { uid, id: cmd.placement, cols, rows });
+            self.version += 1;
+            return Ok(());
+        }
         let [x, y, w, h] = cmd.src;
         let (x, y) = (x.min(iw), y.min(ih));
         let w = if w == 0 || x + w > iw { iw - x } else { w };
@@ -483,7 +489,7 @@ impl Screen {
                         g.remove_image(uid);
                         true
                     }
-                    Some(uid) => g.remove_placements(|p, _| p.uid == uid && (pid == 0 || p.id == pid), free),
+                    Some(uid) => g.remove_virtual(uid, pid) | g.remove_placements(|p, _| p.uid == uid && (pid == 0 || p.id == pid), free),
                     None => false,
                 }
             }

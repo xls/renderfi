@@ -13,8 +13,8 @@ use vterm::{Vterm, demo};
 fn main() {
     let (w, h, scale) = (1000u32, 600u32, 1.0f32);
     let mut ui = Ui::with_threads(0);
-    let fonts = vterm::add_fallback_fonts(&mut ui);
-    println!("fallback fonts: {fonts:?}");
+    // emoji and other scripts come from the fonts of the system
+    ui.enable_system_fonts();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();
     println!("{cols}x{rows} cells, cell {:?}", vt.view.metrics());
@@ -28,7 +28,9 @@ fn main() {
     vt.feed(&demo::vim_exit());
     // select from "Cargo.toml" to the end of the next line
     let n = vt.term.screen.line_number(1);
-    vt.selection = Some(Selection { anchor: Point { line: n, col: 39 }, head: Point { line: n + 1, col: 20 } });
+    let mut sel = Selection::new(Point { line: n, col: 39 });
+    sel.head = Point { line: n + 1, col: 20 };
+    vt.selection = Some(sel);
     let stats = vt.sync(&mut ui);
     let st = ui.render_to_png("out/vterm.png".as_ref(), w, h, scale).expect("write png");
     println!("selected: {:?}", vt.selected_text());
@@ -39,7 +41,7 @@ fn main() {
 
     // images: one per protocol, next to text
     let mut ui = Ui::with_threads(0);
-    vterm::add_fallback_fonts(&mut ui);
+    ui.enable_system_fonts();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     vt.feed(&demo::images_session(200, 120));
     vt.finish_images(&mut ui, w as f32, h as f32);
