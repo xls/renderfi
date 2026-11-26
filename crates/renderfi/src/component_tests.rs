@@ -384,3 +384,26 @@ fn components_are_fast() {
     });
     println!("{N} cards from markup: {c:.1} ms; {N} written-out trees: {h:.1} ms; {N} cards from code: {code:.1} ms; {N} prop changes: {set:.1} ms");
 }
+
+/// A component on a native type is that native widget with a template:
+/// the engine lays out and paints the template's nodes over its drawing.
+#[test]
+fn a_component_can_be_a_native_widget() {
+    struct Meter;
+    impl native::NativeWidget for Meter {
+        fn paint(&mut self, cx: &mut WidgetCx, p: &mut native::Painter) {
+            let s = cx.size();
+            p.rect(Rect::new(0.0, 0.0, s.width * cx.prop_f32("level"), s.height), 0xFF40_C060);
+        }
+    }
+    let mut ui = Ui::with_threads(1);
+    ui.register_native("meter", "box", vec![native::prop("level", Kind::Float, 0.0)], &[], |_| Box::new(Meter)).unwrap();
+    ui.load_components(r#"<component name="labelled-meter" base="meter" props="label level" style="height: 20"><text class="l">{label}: {level}</text></component>"#).unwrap();
+    load(&mut ui, r#"<box><labelled-meter id="m" label="Disk" level="0.5"/></box>"#);
+    let m = ui.find("m").unwrap();
+    assert!(ui.is_native(m));
+    assert_eq!(text(&ui, inner(&ui, m, "l")), "Disk: 0.5");
+    // `level` is the native type's own property: the prop binds to it
+    ui.set(m, "level", 0.75).unwrap();
+    assert_eq!(text(&ui, inner(&ui, m, "l")), "Disk: 0.75");
+}
