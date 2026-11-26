@@ -1,5 +1,6 @@
 //! The built-in 3D pipeline: draws a [`Scene3d`] into a render target with
-//! 4x MSAA, a depth buffer, one directional light and flat (unlit) colors.
+//! 4x MSAA and a depth buffer, in every draw style (`rf_render::scene3d::DrawStyle`):
+//! shaded triangles, lines, points, outlines.
 //!
 //! It gives the same picture as the CPU path (`rf_render::soft3d`) and as
 //! rf-vulkan, so an app writes its scene once. It works like a custom
@@ -10,8 +11,11 @@
 //!   into). A pair that no scene used for a few frames is dropped. On iOS
 //!   they are memoryless: they exist only on the GPU's tiles.
 //! - A mesh is uploaded once and found again by its `Arc` pointer
-//!   (`rf_render::gpu::MeshCache`).
-//! - Per draw call only 128 bytes change (`rf_render::gpu::MeshPush`).
+//!   (`rf_render::gpu::MeshCache`). Lines and points are uploaded as quads
+//!   (`rf_render::mesh3d`), so they are triangles too.
+//! - One pipeline draws everything. Culling is set per draw; the depth
+//!   test and depth writes are four depth states (`MeshState::depth_index`).
+//! - Per draw call only 128 bytes change (`rf_render::mesh3d::MeshPush`).
 //!
 //! The shaders are in `shaders/msl/mesh3d.metal`.
 
@@ -20,9 +24,8 @@ use rf_objc::{Id, NIL, Obj, class, msg};
 use crate::shaders::{self, Library, PipelineInfo};
 use crate::targets::TargetPass;
 use crate::TARGET_FORMAT;
-use rf_render::gpu::{FRAMES_IN_FLIGHT, MeshCache, MeshPush, premultiplied_rgba};
-use rf_render::scene3d::Scene3d;
-use rf_render::soft3d::mat_mul;
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MeshCache, MeshPush, MeshState, premultiplied_rgba};
+use rf_render::scene3d::{Cull, Scene3d};
 use std::ffi::c_void;
 
 /// Samples per pixel.
@@ -48,8 +51,9 @@ struct Images {
 
 pub struct Mesh3d {
     pipeline: Obj,
-    /// Depth test "less or equal", depth written.
-    depth_state: Obj,
+    /// By `MeshState::depth_index`: the depth test on or off, depth
+    /// written or not.
+    depth_states: [Obj; 4],
     images: Vec<Images>,
     meshes: MeshCache<Buffer>,
     /// Counts the frames that draw scenes.
@@ -69,14 +73,22 @@ impl Mesh3d {
             depth_format: Some(FORMAT_DEPTH32),
         };
         let pipeline = shaders::pipeline(gpu, &info)?;
-        const LESS_EQUAL: usize = 3; // MTLCompareFunctionLessEqual
-        let depth_state = unsafe {
-            let d = made("MTLDepthStencilDescriptor", msg![Id: msg![Id: class!("MTLDepthStencilDescriptor"), "alloc"], "init"], NIL)?;
-            msg![(): d.id(), "setDepthCompareFunction:", LESS_EQUAL => usize];
-            msg![(): d.id(), "setDepthWriteEnabled:", true => bool];
-            made("newDepthStencilStateWithDescriptor", msg![Id: gpu.device.id(), "newDepthStencilStateWithDescriptor:", d.id() => Id], NIL)?
+        // MTLCompareFunction
+        const LESS_EQUAL: usize = 3;
+        const ALWAYS: usize = 7;
+        // A draw without the depth test compares with "always", so it can
+        // still write depth.
+        let depth_state = |depth_test: bool, depth_write: bool| -> Result<Obj, Error> {
+            unsafe {
+                let d = made("MTLDepthStencilDescriptor", msg![Id: msg![Id: class!("MTLDepthStencilDescriptor"), "alloc"], "init"], NIL)?;
+                msg![(): d.id(), "setDepthCompareFunction:", if depth_test { LESS_EQUAL } else { ALWAYS } => usize];
+                msg![(): d.id(), "setDepthWriteEnabled:", depth_write => bool];
+                made("newDepthStencilStateWithDescriptor", msg![Id: gpu.device.id(), "newDepthStencilStateWithDescriptor:", d.id() => Id], NIL)
+            }
         };
-        Ok(Mesh3d { pipeline, depth_state, images: Vec::new(), meshes: MeshCache::default(), frame: 0 })
+        // in the order of `MeshState::depth_index`
+        let depth_states = [depth_state(false, false)?, depth_state(false, true)?, depth_state(true, false)?, depth_state(true, true)?];
+        Ok(Mesh3d { pipeline, depth_states, images: Vec::new(), meshes: MeshCache::default(), frame: 0 })
     }
 
     /// Call once per frame that draws scenes: frees meshes the app dropped
@@ -109,12 +121,12 @@ impl Mesh3d {
     pub fn draw(&mut self, gpu: &Gpu, pass: &TargetPass, scene: &Scene3d) -> Result<(), Error> {
         // MTLCullMode, MTLWinding, MTLIndexType
         const CULL_NONE: usize = 0;
+        const CULL_FRONT: usize = 1;
         const CULL_BACK: usize = 2;
         const COUNTER_CLOCKWISE: usize = 1;
         const INDEX_UINT32: usize = 1;
         let images = self.images(gpu, pass.width, pass.height)?;
         let (color, depth) = (self.images[images].color.id(), self.images[images].depth.id());
-        let view_projection = mat_mul(&scene.projection, &scene.view);
         unsafe {
             // The samples are averaged into the target's texture at the end
             // of the pass; the multisampled images themselves are not kept.
@@ -129,14 +141,13 @@ impl Mesh3d {
                 return Err(Error::Metal { call: "renderCommandEncoderWithDescriptor", message: String::new() });
             }
             msg![(): encoder, "setRenderPipelineState:", self.pipeline.id() => Id];
-            msg![(): encoder, "setDepthStencilState:", self.depth_state.id() => Id];
             // Front faces are counter-clockwise with y up, and Metal's clip
             // space has y up too: they are counter-clockwise on the screen.
             msg![(): encoder, "setFrontFacingWinding:", COUNTER_CLOCKWISE => usize];
-            // what is bound now: the mesh and whether back faces are culled
-            let (mut bound, mut culled) = (usize::MAX, None);
-            for d in scene.draws.iter().filter(|d| !d.mesh.indices.is_empty()) {
-                let uploaded = self.meshes.get(&d.mesh, |vertices, indices| {
+            // what is bound now: the mesh and the states
+            let (mut bound, mut state): (usize, Option<MeshState>) = (usize::MAX, None);
+            for d in scene.draws.iter().filter(|d| d.index_count() > 0) {
+                let uploaded = self.meshes.get(&d.mesh, d.style.primitive.kind(), |vertices, indices| {
                     let mut buffer = gpu.buffer(vertices.len() + indices.len())?;
                     buffer.write(0, vertices);
                     buffer.write(vertices.len(), indices);
@@ -150,19 +161,25 @@ impl Mesh3d {
                     }
                 };
                 let mesh = self.meshes.mesh(index);
-                // lit meshes cull their back faces, unlit ones show both sides
-                if culled != Some(d.lit) {
-                    msg![(): encoder, "setCullMode:", if d.lit { CULL_BACK } else { CULL_NONE } => usize];
-                    culled = Some(d.lit);
+                let wanted = d.style.state();
+                if state != Some(wanted) {
+                    let cull = match wanted.cull {
+                        Cull::None => CULL_NONE,
+                        Cull::Back => CULL_BACK,
+                        Cull::Front => CULL_FRONT,
+                    };
+                    msg![(): encoder, "setCullMode:", cull => usize];
+                    msg![(): encoder, "setDepthStencilState:", self.depth_states[wanted.depth_index()].id() => Id];
+                    state = Some(wanted);
                 }
                 if bound != index {
                     msg![(): encoder, "setVertexBuffer:offset:atIndex:", mesh.buffer.id() => Id, 0 => usize, 0 => usize];
                     bound = index;
                 }
-                let push = MeshPush::new(&view_projection, d, scene.light);
+                let push = MeshPush::new(scene, d, (pass.width, pass.height));
                 msg![(): encoder, "setVertexBytes:length:atIndex:", (&raw const push).cast() => *const c_void, size_of::<MeshPush>() => usize, 1 => usize];
                 msg![(): encoder, "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:",
-                    TRIANGLES => usize, d.mesh.indices.len() => usize, INDEX_UINT32 => usize, mesh.buffer.id() => Id, mesh.index_offset => usize];
+                    TRIANGLES => usize, mesh.index_count as usize => usize, INDEX_UINT32 => usize, mesh.buffer.id() => Id, mesh.index_offset => usize];
             }
             msg![(): encoder, "endEncoding"];
         }

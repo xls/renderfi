@@ -360,7 +360,7 @@ A **render target** is a named texture that the renderer owns. `<image src="name
 There are three ways to fill a target:
 
 1. **A node's picture** (UI to texture): `ui.render_node_to_target(name, node, scale, clear)` draws a node and its subtree into the target: thumbnails, cached panels. `ui.render_to_target(name, display_list, ...)` takes any display list. The CPU renderer draws these jobs in `render_into`. A GPU app takes them with `ui.take_target_jobs()` and gives each to its backend (`run_target_job`).
-2. **A 3D scene** with the built-in pipeline. A `rf_render::scene3d::Scene3d` is a camera and a list of draws (mesh, model matrix, color, lit or unlit). The CPU (`Soft3d::render(&scene)`) and the GPU (`set_target_scene(name, scene)`: 4x MSAA, depth, one light) draw the same scene to the same picture, so you write the view code once. The modeler does this (`apps/modeler/src/views.rs`).
+2. **A 3D scene** with the built-in pipeline. A `rf_render::scene3d::Scene3d` is a camera and a list of draws (mesh, model matrix, color, style). `scene.lit(..)` adds a lit mesh, `scene.unlit(..)` one in a flat color, and `scene.draw(mesh, model, color, DrawStyle { .. })` anything else: lines and points with a size in pixels, studio and matcap shading, culling, depth test and depth write, a depth bias, and outlines (`inflate`). The CPU (`Soft3d::render(&scene)`) and the GPU (`set_target_scene(name, scene)`: 4x MSAA, depth) draw the same scene to the same picture, so you write the view code once. The modeler does this (`apps/modeler/src/views.rs`).
 3. **Your own renderer**: `gpu.set_target_renderer(name, Some(callback))`. The callback gets the backend's native handles (on Vulkan a `rf_vulkan::TargetPass`: instance, device, the frame's command buffer, the target's image and view, format, size, frame index) in each frame that shows the target while it is dirty. Rust only: the C API has no GPU backend yet.
 
 `ui.create_target(name, w, h)` makes the image of a target (the same size again does nothing; a new size loses the content). `ui.target_size(name)`, `ui.destroy_target(name)`. Destroying a target is one call: the UI queues a job, and the backend frees its texture when the app hands the jobs on (`take_target_jobs`, `run_target_job`), as it does for drawings. A scene or a callback runs only in a frame that shows its target while the target is dirty (`gpu.mark_target_dirty(name)`, a new scene, a new size). A frame without dirty targets does no target work.
@@ -417,9 +417,10 @@ pub fn custom_renderer(gpu: &mut VulkanRenderer) {
 | `Soft3d::new(w, h)`, `resize(w, h)`, `size()` | the color and depth buffers. `resize` does nothing when the size is the same |
 | `begin(clear_color, &view, &projection)` | clear and set the camera |
 | `draw(&mesh, &model, color, light)` | a mesh lit by one directional light (`light` points into the scene) plus ambient light |
-| `draw_unlit(&mesh, &model, color)` | one flat color, both sides: grids, axes, outlines |
+| `draw_unlit(&mesh, &model, color)` | one flat color, both sides: grids, axes |
+| `draw_styled(&mesh, &model, color, &style)` | any `DrawStyle` (see `rf_render::scene3d`): lines, points, shading, culling, depth states, outlines |
 | `pixels() -> Vec<u32>` | the picture, ready for `ui.set_image` |
-| `Mesh::cube(s)`, `Mesh::grid(half, step, width)`, `Mesh::line(a, b, side, width)` | meshes. Your own: `Mesh { positions, normals, indices }` |
+| `Mesh::cube(s)`, `Mesh::grid(half, step, width)`, `Mesh::line(a, b, side, width)` | meshes (`Mesh::sphere(radius, rings)` too). Your own: `Mesh { positions, normals, indices, ..Mesh::default() }`; `colors` gives each vertex a color |
 | `look_at(eye, target, up)`, `perspective(fov_y, aspect, near, far)`, `orthographic(half_height, aspect, near, far)`, `rotate_yx(y, x)`, `mat_mul(a, b)`, `IDENTITY4` | matrices |
 
 Matrices are column-major (`[f32; 16]`, the glm layout), the world is right-handed with y up, depth is 0 to 1, and triangles are counter-clockwise seen from outside.

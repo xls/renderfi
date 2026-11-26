@@ -1,11 +1,16 @@
 //! A small CPU 3D renderer for viewports, built on fatmap's fm3d.
 //!
-//! It renders lit, depth-tested meshes into pixels that a UI shows with an
+//! It renders depth-tested meshes into pixels that a UI shows with an
 //! `<image>` node (`Ui::set_image`). This is the reference path for 3D views
 //! and tests. GPU backends draw the same [`Scene3d`] into a render target.
+//!
+//! The vertices go through [`vertex_stage`], the vertex shader of the GPU
+//! backends written in Rust, so every [`DrawStyle`] looks the same here and
+//! there. fatmap then clips, fills and blends the triangles.
 
 use crate::fatmap::Surface;
-use crate::scene3d::{AMBIENT, Scene3d};
+use crate::mesh3d::{ClipVertex, MeshPush, expand_indices, expand_vertices, vertex_stage};
+use crate::scene3d::{AMBIENT, Cull, DrawStyle, Scene3d};
 use fatmap_sys as fm;
 
 /// Column-major 4x4 matrix (the glm layout).
@@ -51,7 +56,7 @@ pub fn orthographic(half_height: f32, aspect: f32, near: f32, far: f32) -> Mat4 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -100,20 +105,29 @@ pub fn unit_light(light: [f32; 3]) -> [f32; 3] {
     norm(light)
 }
 
-/// How bright a vertex with the mesh normal `n` is: 0..1. `normal` is
-/// [`normal_matrix`] of the model and `light` the unit direction of the
-/// light in world space. GPU shaders use the same formula
-/// (shaders/mesh3d.vert).
+/// How bright a vertex with the mesh normal `n` is: 0..1 (`Shade::Lit`).
+/// `normal` is [`normal_matrix`] of the model and `light` the unit
+/// direction of the light, both in the same space. The vertex stage
+/// (`mesh3d::vertex_stage`, shaders/mesh3d.vert) uses the same formula in
+/// view space.
 pub fn brightness(n: [f32; 3], normal: &[[f32; 3]; 3], light: [f32; 3]) -> f32 {
     let world = norm([dot(normal[0], n), dot(normal[1], n), dot(normal[2], n)]);
     AMBIENT + (1.0 - AMBIENT) * (-dot(world, light)).max(0.0)
 }
 
-/// Triangles with a normal per vertex.
+/// Vertices and indices. The indices are triangles (three each), line
+/// segments (two each) or points (one each): the `Primitive` of the draw
+/// says which.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
+    /// One per vertex, for lighting. Empty for lines and points.
     pub normals: Vec<[f32; 3]>,
+    /// Texture coordinates per vertex, or empty (not used yet).
+    pub uvs: Vec<[f32; 2]>,
+    /// A color per vertex (straight alpha 0xAARRGGBB), multiplied with the
+    /// color of the draw. Empty: white.
+    pub colors: Vec<u32>,
     pub indices: Vec<u32>,
 }
 
@@ -139,6 +153,30 @@ impl Mesh {
             let ccw = dot(cross(a, b), n) > 0.0;
             let tri: [u32; 6] = if ccw { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
             m.indices.extend(tri.iter().map(|k| base + k));
+        }
+        m
+    }
+
+    /// A sphere around the origin with smooth normals: `rings` bands from
+    /// pole to pole, twice as many around.
+    pub fn sphere(radius: f32, rings: u32) -> Mesh {
+        let (rings, around) = (rings.max(2), rings.max(2) * 2);
+        let mut m = Mesh::default();
+        for i in 0..=rings {
+            let (sin_v, cos_v) = (std::f32::consts::PI * i as f32 / rings as f32).sin_cos();
+            for j in 0..=around {
+                let (sin_u, cos_u) = (std::f32::consts::TAU * j as f32 / around as f32).sin_cos();
+                let n = [sin_v * cos_u, cos_v, sin_v * sin_u];
+                m.positions.push([n[0] * radius, n[1] * radius, n[2] * radius]);
+                m.normals.push(n);
+            }
+        }
+        for i in 0..rings {
+            for j in 0..around {
+                let (a, b) = (i * (around + 1) + j, (i + 1) * (around + 1) + j);
+                // counter-clockwise seen from outside
+                m.indices.extend([a, a + 1, b, a + 1, b + 1, b]);
+            }
         }
         m
     }
@@ -183,11 +221,32 @@ pub struct Soft3d {
     ctx: *mut fm::fm3d_ctx,
     color: Surface,
     depth: *mut fm::fm_surface,
-    vertices: Vec<fm::fm3d_vertex>,
+    /// The camera and the lights of the draws (it has no draws itself).
+    camera: Scene3d,
+    /// The vertices of the draw call at work, after the vertex stage.
+    vertices: Vec<ClipVertex>,
 }
 
 // The context and buffers are owned and used from one thread at a time.
 unsafe impl Send for Soft3d {}
+
+/// fatmap's vertex stage: the vertices are [`ClipVertex`], already in clip
+/// space. Copy the position, and u v r g b a for fatmap's fragment stage.
+unsafe extern "C" fn copy_clip_vertices(io: *const fm::fm3d_vs_io) {
+    const POSITION: usize = 4;
+    const VARYINGS: usize = 6;
+    const _: () = assert!(size_of::<ClipVertex>() == (POSITION + VARYINGS) * 4);
+    unsafe {
+        let io = &*io;
+        let vertices = std::slice::from_raw_parts(io.vertices as *const ClipVertex, io.count as usize);
+        for (i, v) in vertices.iter().enumerate() {
+            let at = i * io.out_stride as usize;
+            let v = (v as *const ClipVertex).cast::<f32>();
+            std::ptr::copy_nonoverlapping(v, io.pos.add(at), POSITION);
+            std::ptr::copy_nonoverlapping(v.add(POSITION), io.varyings.add(at), VARYINGS);
+        }
+    }
+}
 
 impl Soft3d {
     pub fn new(width: u32, height: u32) -> Soft3d {
@@ -196,18 +255,18 @@ impl Soft3d {
         assert!(!depth.is_null(), "out of memory");
         let ctx = unsafe { fm::fm3d_create() };
         assert!(!ctx.is_null(), "out of memory");
-        let mut s = Soft3d { ctx, color, depth, vertices: Vec::new() };
+        let mut s = Soft3d { ctx, color, depth, camera: Scene3d::default(), vertices: Vec::new() };
+        let program = fm::fm3d_program { vs: Some(copy_clip_vertices), nvaryings: 6, ..Default::default() };
+        unsafe {
+            fm::fm3d_set_program(ctx, &program);
+            fm::fm3d_set_clip_depth(ctx, fm::FM3D_DEPTH_ZERO_ONE);
+        }
         s.bind();
         s
     }
 
     fn bind(&mut self) {
-        unsafe {
-            fm::fm3d_set_target(self.ctx, self.color.raw(), self.depth);
-            fm::fm3d_set_clip_depth(self.ctx, fm::FM3D_DEPTH_ZERO_ONE);
-            fm::fm3d_set_cull(self.ctx, fm::FM3D_CULL_BACK, fm::FM3D_FRONT_CCW);
-            fm::fm3d_set_depth_test(self.ctx, fm::FM3D_LEQUAL, 1);
-        }
+        unsafe { fm::fm3d_set_target(self.ctx, self.color.raw(), self.depth) };
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -234,41 +293,44 @@ impl Soft3d {
 
     /// Clear color (straight 0xAARRGGBB) and depth, and set the camera.
     pub fn begin(&mut self, clear: u32, view: &Mat4, projection: &Mat4) {
+        (self.camera.clear, self.camera.view, self.camera.projection) = (clear, *view, *projection);
         unsafe {
             fm::fm3d_clear_color(self.ctx, clear);
             fm::fm3d_clear_depth(self.ctx, 1.0);
-            fm::fm3d_set_view(self.ctx, view);
-            fm::fm3d_set_projection(self.ctx, projection);
         }
     }
 
     /// Draw a mesh lit by one directional light (`light` points from the
     /// light into the scene) plus some ambient light.
     pub fn draw(&mut self, mesh: &Mesh, model: &Mat4, color: u32, light: [f32; 3]) {
-        let (normal, l) = (normal_matrix(model), unit_light(light));
-        let (a, r, g, b) = (color >> 24, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
-        self.vertices.clear();
-        for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
-            let k = brightness(*n, &normal, l);
-            let ch = |c: u32| ((c as f32 * k).round() as u32).min(255);
-            let c = (a << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
-            self.vertices.push(fm::fm3d_vertex { x: p[0], y: p[1], z: p[2], nx: n[0], ny: n[1], nz: n[2], u: 0.0, v: 0.0, color: c });
-        }
-        unsafe {
-            fm::fm3d_set_model(self.ctx, model);
-            fm::fm3d_draw_indexed(self.ctx, self.vertices.as_ptr(), self.vertices.len() as i32, mesh.indices.as_ptr(), mesh.indices.len() as i32);
-        }
+        self.camera.light = light;
+        self.draw_styled(mesh, model, color, &DrawStyle::default());
     }
 
-    /// Draw a mesh in one flat color (grids, axes, outlines).
+    /// Draw a mesh in one flat color, both sides (grids, axes).
     pub fn draw_unlit(&mut self, mesh: &Mesh, model: &Mat4, color: u32) {
+        self.draw_styled(mesh, model, color, &DrawStyle::flat());
+    }
+
+    /// Draw a mesh with any style. The lights are the ones of the last
+    /// [`Soft3d::render`] or [`Soft3d::draw`].
+    pub fn draw_styled(&mut self, mesh: &Mesh, model: &Mat4, color: u32, style: &DrawStyle) {
+        let push = MeshPush::with(&self.camera, model, color, style, self.size());
+        let kind = style.primitive.kind();
         self.vertices.clear();
-        self.vertices.extend(mesh.positions.iter().map(|p| fm::fm3d_vertex { x: p[0], y: p[1], z: p[2], color, ..Default::default() }));
+        expand_vertices(mesh, kind, |v| self.vertices.push(vertex_stage(&push, &v)));
+        let indices = expand_indices(mesh, kind);
+        // an index past the vertices: fatmap skips the draw
+        let state = style.state();
+        let cull = match state.cull {
+            Cull::None => fm::FM3D_CULL_NONE,
+            Cull::Back => fm::FM3D_CULL_BACK,
+            Cull::Front => fm::FM3D_CULL_FRONT,
+        };
         unsafe {
-            fm::fm3d_set_cull(self.ctx, fm::FM3D_CULL_NONE, fm::FM3D_FRONT_CCW);
-            fm::fm3d_set_model(self.ctx, model);
-            fm::fm3d_draw_indexed(self.ctx, self.vertices.as_ptr(), self.vertices.len() as i32, mesh.indices.as_ptr(), mesh.indices.len() as i32);
-            fm::fm3d_set_cull(self.ctx, fm::FM3D_CULL_BACK, fm::FM3D_FRONT_CCW);
+            fm::fm3d_set_cull(self.ctx, cull, fm::FM3D_FRONT_CCW);
+            fm::fm3d_set_depth_test(self.ctx, if state.depth_test { fm::FM3D_LEQUAL } else { fm::FM3D_ALWAYS }, state.depth_write as i32);
+            fm::fm3d_draw_vertices(self.ctx, self.vertices.as_ptr().cast(), size_of::<ClipVertex>() as i32, self.vertices.len() as i32, indices.as_ptr(), indices.len() as i32);
         }
     }
 
@@ -276,12 +338,9 @@ impl Soft3d {
     pub fn render(&mut self, scene: &Scene3d) {
         rf_trace::zone!("soft3d.render");
         self.begin(scene.clear, &scene.view, &scene.projection);
+        (self.camera.light, self.camera.light_in_view, self.camera.ambient) = (scene.light, scene.light_in_view, scene.ambient);
         for d in &scene.draws {
-            if d.lit {
-                self.draw(&d.mesh, &d.model, d.color, scene.light);
-            } else {
-                self.draw_unlit(&d.mesh, &d.model, d.color);
-            }
+            self.draw_styled(&d.mesh, &d.model, d.color, &d.style);
         }
     }
 
@@ -374,5 +433,270 @@ mod tests {
         r.begin(0xFF00_0000, &view, &perspective(0.9, 2.0, 0.1, 50.0));
         r.draw(&Mesh::cube(1.0), &rotate_yx(0.5, 0.2), 0xFFFF_FFFF, [0.0, -1.0, 0.0]);
         assert_eq!(r.pixels().len(), 32 * 16);
+    }
+
+    // ---- draw styles ----------------------------------------------------------
+
+    use crate::scene3d::{Primitive, Shade};
+    use std::sync::Arc;
+
+    const BLACK: u32 = 0xFF00_0000;
+    const SIZE: u32 = 64;
+
+    /// A camera on the z axis that looks at the origin: with perspective
+    /// from 5 units away, or orthographic (20 pixels per unit).
+    fn camera(ortho: bool) -> Scene3d {
+        let view = look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]);
+        Scene3d::new(BLACK, view, if ortho { orthographic(1.6, 1.0, 0.1, 50.0) } else { perspective(0.9, 1.0, 0.1, 50.0) })
+    }
+
+    /// The picture of `scene`, 64 x 64 pixels, without anti-aliasing.
+    fn picture(scene: &Scene3d) -> Vec<u32> {
+        let mut r = Soft3d::new(SIZE, SIZE);
+        r.render(scene);
+        r.pixels()
+    }
+
+    fn at(px: &[u32], x: u32, y: u32) -> u32 {
+        px[(y * SIZE + x) as usize]
+    }
+
+    /// The pixels of row `y` (or column `x`) that are not the background.
+    fn drawn_in_row(px: &[u32], y: u32) -> Vec<u32> {
+        (0..SIZE).filter(|&x| at(px, x, y) != BLACK).collect()
+    }
+    fn drawn_in_column(px: &[u32], x: u32) -> Vec<u32> {
+        (0..SIZE).filter(|&y| at(px, x, y) != BLACK).collect()
+    }
+
+    fn segment(a: [f32; 3], b: [f32; 3]) -> Arc<Mesh> {
+        Arc::new(Mesh { positions: vec![a, b], indices: vec![0, 1], ..Mesh::default() })
+    }
+
+    /// A square in the plane z = `z`, from -s to s, facing +z.
+    fn square(s: f32, z: f32) -> Arc<Mesh> {
+        Arc::new(Mesh { positions: vec![[-s, -s, z], [s, -s, z], [s, s, z], [-s, s, z]], normals: vec![[0.0, 0.0, 1.0]; 4], indices: vec![0, 1, 2, 0, 2, 3], ..Mesh::default() })
+    }
+
+    #[test]
+    fn a_line_has_its_width_in_pixels() {
+        for ortho in [false, true] {
+            // level, through the middle; the right end is much farther away
+            let mut scene = camera(ortho);
+            scene.draw(&segment([-1.0, 0.0, 2.0], [1.0, 0.0, -3.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0));
+            let px = picture(&scene);
+            for x in [14, 24, 36] {
+                assert_eq!(drawn_in_column(&px, x), [30, 31, 32, 33], "ortho {ortho}, column {x}");
+            }
+            // the ends are cut straight: nothing left of the near end
+            let first = drawn_in_row(&px, 32)[0];
+            assert!(drawn_in_row(&px, 31)[0] == first && first > 0, "ortho {ortho}");
+            // upright, 6 pixels wide
+            let mut scene = camera(ortho);
+            scene.draw(&segment([0.0, -1.0, 0.0], [0.0, 1.0, 0.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(6.0));
+            assert_eq!(drawn_in_row(&picture(&scene), 32), [29, 30, 31, 32, 33, 34], "ortho {ortho}");
+            // at 45 degrees the line is 4 pixels across: 4 * sqrt(2) along a row
+            let mut scene = camera(ortho);
+            scene.draw(&segment([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0));
+            let across = drawn_in_row(&picture(&scene), 28).len();
+            assert!((5..=6).contains(&across), "ortho {ortho}: {across}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_passes_behind_the_camera_draws_right() {
+        // A line on the ground under the camera, from far in front to far
+        // behind it: it runs from near the middle of the picture down to
+        // the lower edge.
+        let line = |end: f32| {
+            let mut scene = camera(false);
+            scene.draw(&segment([0.0, -1.0, -40.0], [0.0, -1.0, end]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0));
+            picture(&scene)
+        };
+        let px = line(30.0);
+        for y in [40, 50, 63] {
+            assert_eq!(drawn_in_row(&px, y), [30, 31, 32, 33], "row {y}");
+        }
+        assert!(drawn_in_row(&px, 20).is_empty(), "nothing above the horizon");
+        // the same picture as the line that ends just in front of the camera
+        assert!(px == line(4.8), "the part behind the camera changes nothing");
+        // the other way round too
+        let mut scene = camera(false);
+        scene.draw(&segment([0.0, -1.0, 30.0], [0.0, -1.0, -40.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0));
+        assert!(px == picture(&scene));
+        // all of it behind the camera: nothing
+        let mut scene = camera(false);
+        scene.draw(&segment([0.0, -1.0, 30.0], [1.0, -1.0, 6.0]), IDENTITY4, 0xFFFF_FFFF, DrawStyle::lines(4.0));
+        assert!(picture(&scene).iter().all(|&p| p == BLACK));
+    }
+
+    #[test]
+    fn a_point_is_a_square_of_its_size() {
+        for ortho in [false, true] {
+            let mut scene = camera(ortho);
+            // one in the middle, one far away to the upper left: the same size
+            let dots = Arc::new(Mesh { positions: vec![[0.0; 3], [-3.0, 3.0, -10.0]], colors: vec![0xFFFF_FFFF, 0xFF00_FF00], indices: vec![0, 1], ..Mesh::default() });
+            scene.draw(&dots, IDENTITY4, 0xFFFF_FFFF, DrawStyle::points(6.0));
+            let px = picture(&scene);
+            assert_eq!(drawn_in_row(&px, 32).iter().filter(|&&x| x >= 29).copied().collect::<Vec<_>>(), [29, 30, 31, 32, 33, 34], "ortho {ortho}");
+            assert_eq!(drawn_in_column(&px, 32), [29, 30, 31, 32, 33, 34], "ortho {ortho}");
+            assert_eq!(px.iter().filter(|&&p| p == 0xFFFF_FFFF).count(), 36, "ortho {ortho}");
+            // the second dot has the color of its vertex
+            if !ortho {
+                assert_eq!(px.iter().filter(|&&p| p == 0xFF00_FF00).count(), 36);
+            }
+        }
+    }
+
+    #[test]
+    fn depth_states_and_bias() {
+        let (red, blue) = (0xFFFF_0000, 0xFF00_00FF);
+        let middle = |scene: &Scene3d| at(&picture(scene), 32, 32);
+        // two squares in the same plane: the later one wins
+        let plane = square(1.0, 0.0);
+        let mut scene = camera(false);
+        scene.draw(&plane, IDENTITY4, red, DrawStyle::flat());
+        scene.draw(&plane, IDENTITY4, blue, DrawStyle::flat());
+        assert_eq!(middle(&scene), blue);
+        // a bias pulls the first one in front
+        scene.draws[0].style.depth_bias = 0.001;
+        assert_eq!(middle(&scene), red);
+        // and a negative one pushes the later one back
+        scene.draws[0].style.depth_bias = 0.0;
+        scene.draws[1].style.depth_bias = -0.001;
+        assert_eq!(middle(&scene), red);
+
+        // near (red) drawn first, then far (blue): hidden
+        let (near, far) = (square(0.5, 1.0), square(1.0, 0.0));
+        let mut scene = camera(false);
+        scene.draw(&near, IDENTITY4, red, DrawStyle::flat());
+        scene.draw(&far, IDENTITY4, blue, DrawStyle::flat());
+        assert_eq!(middle(&scene), red);
+        // the near one does not write depth: the far one covers it
+        scene.draws[0].style.depth_write = false;
+        assert_eq!(middle(&scene), blue);
+        // the far one is not depth tested: it shows through
+        scene.draws[0].style.depth_write = true;
+        scene.draws[1].style.depth_test = false;
+        assert_eq!(middle(&scene), blue);
+        // half transparent over what is there (x-ray)
+        scene.draws[1].color = 0x8000_00FF;
+        let mixed = middle(&scene);
+        assert!(((mixed >> 16) & 0xFF).abs_diff(0x7F) <= 1 && (mixed & 0xFF).abs_diff(0x80) <= 1, "{mixed:#x}");
+    }
+
+    #[test]
+    fn culling_the_front_shows_the_inside() {
+        // The light shines along the view: the face towards the camera is
+        // fully lit, the inside of the face behind it gets only ambient light.
+        let cube = Arc::new(Mesh::cube(1.0));
+        let middle = |cull: Cull| {
+            let mut scene = camera(false);
+            scene.light = [0.0, 0.0, -1.0];
+            scene.draw(&cube, IDENTITY4, 0xFFFF_FFFF, DrawStyle { cull, ..DrawStyle::default() });
+            at(&picture(&scene), 32, 32)
+        };
+        assert_eq!(middle(Cull::Back), 0xFFFF_FFFF);
+        assert_eq!(middle(Cull::None), 0xFFFF_FFFF, "the near face hides the far one");
+        assert_eq!(middle(Cull::Front), 0xFF40_4040);
+    }
+
+    #[test]
+    fn inflate_draws_an_outline_of_its_width() {
+        let ball = Arc::new(Mesh::sphere(1.0, 48));
+        let (red, white) = (0xFFFF_0000, 0xFFFF_FFFF);
+        let outlined = |ortho: bool, pixels: f32| {
+            let mut scene = camera(ortho);
+            scene.draw(&ball, IDENTITY4, red, DrawStyle { cull: Cull::Front, inflate: pixels, ..DrawStyle::flat() });
+            scene.draw(&ball, IDENTITY4, white, DrawStyle::flat());
+            picture(&scene)
+        };
+        // orthographic: the ball is 40 pixels wide, the ring 3 pixels
+        let px = outlined(true, 3.0);
+        let row: Vec<u32> = (0..SIZE).map(|x| at(&px, x, 32)).collect();
+        assert!(row[..9].iter().all(|&p| p == BLACK) && row[9..12].iter().all(|&p| p == red) && row[12..52].iter().all(|&p| p == white), "{row:x?}");
+        assert!(row[52..55].iter().all(|&p| p == red) && row[55..].iter().all(|&p| p == BLACK), "{row:x?}");
+        let column: Vec<u32> = (0..SIZE).map(|y| at(&px, 32, y)).collect();
+        assert_eq!(column.iter().filter(|&&p| p == red).count(), 6);
+        // the ring is as wide all around: count its pixels (pi * (23^2 - 20^2))
+        let ring = px.iter().filter(|&&p| p == red).count() as f32;
+        assert!((ring - 405.0).abs() < 16.0, "{ring}");
+        // perspective: the same width
+        for pixels in [2.0, 5.0] {
+            let px = outlined(false, pixels);
+            let reds = drawn_in_row(&px, 32).iter().filter(|&&x| at(&px, x, 32) == red).count() as f32;
+            assert!((reds - 2.0 * pixels).abs() <= 1.0, "{pixels}: {reds}");
+        }
+        // no outline without inflate
+        assert!(outlined(false, 0.0).iter().all(|&p| p != red));
+    }
+
+    #[test]
+    fn studio_and_matcap_are_their_own_looks() {
+        let ball = Arc::new(Mesh::sphere(1.0, 24));
+        let ambient = std::cell::Cell::new(0x0030_2010);
+        let shaded = |shade: Shade, specular: f32, light: [f32; 3], light_in_view: bool, eye: [f32; 3]| {
+            let mut scene = Scene3d::new(BLACK, look_at(eye, [0.0; 3], [0.0, 1.0, 0.0]), perspective(0.9, 1.0, 0.1, 50.0));
+            (scene.light, scene.light_in_view, scene.ambient) = (light, light_in_view, ambient.get());
+            scene.draw(&ball, IDENTITY4, 0xFFC0_A080, DrawStyle { shade, specular, ..DrawStyle::default() });
+            picture(&scene)
+        };
+        let (light, front, side) = ([-0.5, -0.7, -0.5], [0.0, 0.0, 5.0], [5.0, 0.0, 0.0]);
+        let lit = shaded(Shade::Lit, 0.0, light, false, front);
+        let studio = shaded(Shade::Studio, 0.0, light, false, front);
+        let shiny = shaded(Shade::Studio, 1.0, light, false, front);
+        let matcap = shaded(Shade::Matcap, 0.0, light, false, front);
+        let flat = shaded(Shade::Flat, 0.0, light, false, front);
+        // all different, and the same every time
+        let looks = [&lit, &studio, &shiny, &matcap, &flat];
+        for (i, a) in looks.iter().enumerate() {
+            for b in &looks[i + 1..] {
+                assert!(a != b);
+            }
+        }
+        assert!(studio == shaded(Shade::Studio, 0.0, light, false, front));
+        assert!(matcap == shaded(Shade::Matcap, 0.0, light, false, front));
+        // flat: one color
+        assert!(flat.iter().all(|&p| p == BLACK || p == 0xFFC0_A080));
+        // the highlight makes the brightest pixel brighter, and nothing darker
+        let brightest = |px: &[u32]| px.iter().map(|p| p & 0xFF).max().unwrap();
+        assert!(brightest(&shiny) > brightest(&studio) + 20, "{} vs {}", brightest(&shiny), brightest(&studio));
+        assert!(shiny.iter().zip(&studio).all(|(a, b)| (a & 0xFF) >= (b & 0xFF)));
+        // matcap does not use the light
+        assert!(matcap == shaded(Shade::Matcap, 0.0, [1.0, 0.0, 0.0], true, front));
+        // A light in the world: the ball looks different from another side.
+        // A light in the view turns with the camera: the same picture.
+        assert!(shaded(Shade::Studio, 0.5, light, false, front) != shaded(Shade::Studio, 0.5, light, false, side));
+        let (a, b) = (shaded(Shade::Studio, 0.5, light, true, front), shaded(Shade::Studio, 0.5, light, true, side));
+        let differ = a.iter().zip(&b).filter(|(p, q)| (0..3).any(|c| ((*p >> (c * 8)) & 0xFF).abs_diff((*q >> (c * 8)) & 0xFF) > 2)).count();
+        assert!(differ < 40, "{differ} pixels differ");
+        // a light given in the view is the same light as one in the world
+        // for a camera that is not turned
+        assert!(shaded(Shade::Lit, 0.0, light, true, front) == lit);
+        // The ambient color lights the shadow side (lower left) of the
+        // studio look, red more than blue; the lit look does not use it.
+        ambient.set(0);
+        let (with, without) = (at(&studio, 26, 38), at(&shaded(Shade::Studio, 0.0, light, false, front), 26, 38));
+        let gain = |shift: u32| ((with >> shift) & 0xFF) as i32 - ((without >> shift) & 0xFF) as i32;
+        assert!(without != BLACK && gain(16) > gain(0) + 10 && gain(0) > 0, "{with:#x} {without:#x}");
+        assert!(shaded(Shade::Lit, 0.0, light, false, front) == lit);
+    }
+
+    #[test]
+    fn vertex_colors_multiply_the_color_of_the_draw() {
+        let mut quad = (*square(1.0, 0.0)).clone();
+        quad.colors = vec![0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0xFFFF_FFFF];
+        let mut scene = camera(true);
+        scene.draw(&Arc::new(quad), IDENTITY4, 0xFFFF_FFFF, DrawStyle::flat());
+        let px = picture(&scene);
+        // the square is 40 pixels wide: its corners are near (12, 51) ... (51, 12)
+        let near = |p: u32, want: u32| (0..3).all(|c| ((p >> (c * 8)) & 0xFF).abs_diff((want >> (c * 8)) & 0xFF) < 16);
+        assert!(near(at(&px, 12, 51), 0xFFFF_0000) && near(at(&px, 51, 51), 0xFF00_FF00), "{:#x} {:#x}", at(&px, 12, 51), at(&px, 51, 51));
+        assert!(near(at(&px, 51, 12), 0xFF00_00FF) && near(at(&px, 12, 12), 0xFFFF_FFFF));
+        // the color of the draw takes the green away
+        scene.draws[0].color = 0xFFFF_00FF;
+        let px = picture(&scene);
+        assert!(near(at(&px, 51, 51), BLACK) && near(at(&px, 12, 12), 0xFFFF_00FF));
+        assert!(matches!(scene.draws[0].style.primitive, Primitive::Triangles));
     }
 }

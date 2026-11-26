@@ -112,10 +112,8 @@ pub use backend::{
     Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, mipmap_quads,
     plan_uploads, read_back,
 };
-pub use backend::{
-    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
-    premultiplied_rgba, straight_rgba,
-};
+pub use backend::{CachedMesh, FrameStats, MeshCache, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, premultiplied_rgba, straight_rgba};
+pub use crate::mesh3d::{MESH_VERTEX_SIZE, MeshPush, MeshState};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
@@ -285,7 +283,7 @@ pub struct Frame<'a> {
 
 /// View plain `repr(C)` data as bytes for an upload.
 pub fn as_bytes<T: Copy>(data: &[T]) -> &[u8] {
-    // SAFETY: only used with `Instance` and `Clip`, which have no padding.
+    // SAFETY: only used with plain data without padding (`Instance`, `Clip`, `MeshVertex`, indices).
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
 }
 

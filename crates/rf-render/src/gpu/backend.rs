@@ -12,8 +12,9 @@ use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Frame, Instance, NO_PAGE
 use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use std::time::Instant;
-use crate::scene3d::{Draw3d, Scene3d};
-use crate::soft3d::{Mat4, Mesh, mat_mul, normal_matrix, unit_light};
+use crate::mesh3d::{MeshVertex, PrimitiveKind, expand_indices, expand_vertices};
+use crate::scene3d::Scene3d;
+use crate::soft3d::Mesh;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -472,59 +473,25 @@ pub fn mipmap_quads(width: u32, height: u32) -> (Vec<Instance>, Clip) {
 }
 
 // ---- the built-in 3D pipeline ---------------------------------------------------
-
-/// Bytes of one vertex of the 3D pipeline: position and normal, three floats each.
-pub const MESH_VERTEX_SIZE: usize = 24;
-
-/// The vertices of `mesh` as the 3D shaders read them: position then normal.
-pub fn mesh_vertices(mesh: &Mesh) -> Vec<f32> {
-    let mut vertices = Vec::with_capacity(mesh.positions.len() * 6);
-    for (i, p) in mesh.positions.iter().enumerate() {
-        vertices.extend_from_slice(p);
-        vertices.extend_from_slice(mesh.normals.get(i).unwrap_or(&[0.0; 3]));
-    }
-    vertices
-}
-
-/// What changes per draw call of the 3D pipeline (the push constants of
-/// shaders/mesh3d.vert, the uniforms of the other shader languages).
-/// 128 bytes: the most push constants every Vulkan GPU has.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct MeshPush {
-    /// Model to clip space: y up, depth 0..1.
-    pub mvp: Mat4,
-    /// Straight alpha r g b a.
-    pub color: [f32; 4],
-    /// Three rows. xyz: a row of the normal matrix (`soft3d::normal_matrix`:
-    /// mesh normals to world space). w: one part of the light's unit
-    /// direction in world space (x in row 0, y in row 1, z in row 2); all
-    /// three are 0 for an unlit draw.
-    pub normal: [[f32; 4]; 3],
-}
-
-const _: () = assert!(size_of::<MeshPush>() == 128);
-
-impl MeshPush {
-    pub fn new(view_projection: &Mat4, draw: &Draw3d, light: [f32; 3]) -> MeshPush {
-        let rows = normal_matrix(&draw.model);
-        let light = if draw.lit { unit_light(light) } else { [0.0; 3] };
-        let row = |i: usize| [rows[i][0], rows[i][1], rows[i][2], light[i]];
-        MeshPush { mvp: mat_mul(view_projection, &draw.model), color: straight_rgba(draw.color), normal: [row(0), row(1), row(2)] }
-    }
-}
+//
+// The vertex format, the data of a draw call and the states are in
+// `crate::mesh3d`, shared with the CPU renderer. Here: the meshes on the GPU.
 
 /// A mesh on the GPU: `buffer` holds the vertices, then the indices.
 pub struct CachedMesh<B> {
     mesh: Arc<Mesh>,
+    kind: PrimitiveKind,
     pub buffer: B,
     /// Where the indices start in the buffer, in bytes.
     pub index_offset: usize,
+    /// How many indices to draw (lines and points are uploaded as quads).
+    pub index_count: u32,
     /// The frame (of the cache) that drew it last.
     last_used: u64,
 }
 
-/// The meshes a backend has uploaded. A mesh is uploaded once and found
+/// The meshes a backend has uploaded. A mesh is uploaded once for each
+/// kind of primitive it is drawn as (triangles, lines, points) and found
 /// again by its `Arc` pointer; it is freed some frames after the app
 /// dropped it.
 pub struct MeshCache<B> {
@@ -546,8 +513,16 @@ impl<B> MeshCache<B> {
     pub fn begin_frame(&mut self, in_flight: usize, mut free: impl FnMut(&mut B)) {
         self.frame += 1;
         let frame = self.frame;
+        let stale = |m: &CachedMesh<B>| frame - m.last_used > in_flight as u64 + 1;
+        if !self.meshes.iter().any(stale) {
+            return;
+        }
+        // Only the cache holds a mesh when all its owners are entries here:
+        // there is one per kind it was drawn as.
+        let own = |m: &CachedMesh<B>| self.meshes.iter().filter(|o| Arc::ptr_eq(&o.mesh, &m.mesh)).count();
+        let mut gone = self.meshes.iter().map(|m| stale(m) && Arc::strong_count(&m.mesh) <= own(m)).collect::<Vec<bool>>().into_iter();
         self.meshes.retain_mut(|m| {
-            let keep = Arc::strong_count(&m.mesh) > 1 || frame - m.last_used <= in_flight as u64 + 1;
+            let keep = !gone.next().unwrap_or(false);
             if !keep {
                 free(&mut m.buffer);
             }
@@ -555,17 +530,20 @@ impl<B> MeshCache<B> {
         });
     }
 
-    /// Index of the GPU copy of `mesh`. A new mesh is uploaded with
-    /// `upload(vertices, indices)`, which makes one buffer with both.
-    pub fn get<E>(&mut self, mesh: &Arc<Mesh>, upload: impl FnOnce(&[u8], &[u8]) -> Result<B, E>) -> Result<usize, E> {
-        if let Some(i) = self.meshes.iter().position(|m| Arc::ptr_eq(&m.mesh, mesh)) {
+    /// Index of the GPU copy of `mesh` drawn as `kind`. A new mesh is
+    /// uploaded with `upload(vertices, indices)`, which makes one buffer
+    /// with both.
+    pub fn get<E>(&mut self, mesh: &Arc<Mesh>, kind: PrimitiveKind, upload: impl FnOnce(&[u8], &[u8]) -> Result<B, E>) -> Result<usize, E> {
+        if let Some(i) = self.meshes.iter().position(|m| m.kind == kind && Arc::ptr_eq(&m.mesh, mesh)) {
             self.meshes[i].last_used = self.frame;
             return Ok(i);
         }
-        let vertices = mesh_vertices(mesh);
-        let (vertices, indices) = (super::as_bytes(&vertices), super::as_bytes(&mesh.indices));
-        let buffer = upload(vertices, indices)?;
-        self.meshes.push(CachedMesh { mesh: mesh.clone(), buffer, index_offset: vertices.len(), last_used: self.frame });
+        let mut vertices: Vec<MeshVertex> = Vec::new();
+        expand_vertices(mesh, kind, |v| vertices.push(v));
+        let indices = expand_indices(mesh, kind);
+        let (vertex_bytes, index_bytes) = (super::as_bytes(&vertices), super::as_bytes(&indices));
+        let buffer = upload(vertex_bytes, index_bytes)?;
+        self.meshes.push(CachedMesh { mesh: mesh.clone(), kind, buffer, index_offset: vertex_bytes.len(), index_count: indices.len() as u32, last_used: self.frame });
         Ok(self.meshes.len() - 1)
     }
 
@@ -1098,5 +1076,41 @@ mod tests {
         read_back(&mut surface, &bytes, 16);
         let rows: Vec<Vec<u32>> = surface.rows().map(|r| r[..2].to_vec()).collect();
         assert_eq!(rows, [[0x0403_0201, 0x0807_0605], [0x0C0B_0A09, 0x100F_0E0D]]);
+    }
+
+    #[test]
+    fn a_mesh_is_uploaded_once_per_kind_and_freed_after_the_app_drops_it() {
+        use crate::mesh3d::MESH_VERTEX_SIZE;
+        let mesh = Arc::new(Mesh { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], indices: vec![0, 1, 2], ..Mesh::default() });
+        let mut cache: MeshCache<u32> = MeshCache::default();
+        let mut uploads = Vec::new();
+        let mut get = |cache: &mut MeshCache<u32>, kind| {
+            let upload = |vertices: &[u8], indices: &[u8]| {
+                uploads.push((vertices.len() / MESH_VERTEX_SIZE, indices.len() / 4));
+                Ok::<u32, ()>(uploads.len() as u32)
+            };
+            cache.get(&mesh, kind, upload).unwrap()
+        };
+        cache.begin_frame(2, |_| {});
+        let triangles = get(&mut cache, PrimitiveKind::Triangles);
+        let points = get(&mut cache, PrimitiveKind::Points);
+        // the same mesh and kind again: no upload
+        assert_eq!((get(&mut cache, PrimitiveKind::Triangles), get(&mut cache, PrimitiveKind::Points)), (triangles, points));
+        let lines = get(&mut cache, PrimitiveKind::Lines);
+        // vertices and indices: as they are, a quad per index, a quad per pair of indices
+        assert_eq!(uploads, [(3, 3), (12, 18), (4, 6)]);
+        assert_eq!((cache.mesh(points).index_count, cache.mesh(points).index_offset, cache.mesh(lines).buffer), (18, 12 * MESH_VERTEX_SIZE, 3));
+        // the app holds the mesh: it stays, drawn or not
+        let mut freed = Vec::new();
+        for _ in 0..10 {
+            cache.begin_frame(2, |b| freed.push(*b));
+        }
+        assert!(freed.is_empty());
+        // The app drops it: all three copies go once no frame can use them.
+        // (The cache holds the mesh three times itself.)
+        drop(mesh);
+        cache.begin_frame(2, |b| freed.push(*b));
+        assert_eq!(freed, [1, 2, 3]);
+        assert_eq!(cache.drain().count(), 0);
     }
 }

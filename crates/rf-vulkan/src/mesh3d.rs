@@ -1,5 +1,6 @@
 //! The built-in 3D pipeline: draws a [`Scene3d`] into a render target with
-//! 4x MSAA, a depth buffer, one directional light and flat (unlit) colors.
+//! 4x MSAA and a depth buffer, in every draw style (`rf_render::scene3d::DrawStyle`):
+//! shaded triangles, lines, points, outlines.
 //!
 //! It gives the same picture as the CPU path (`rf_render::soft3d`), so an app
 //! writes its scene once. It works like a custom target renderer: all it
@@ -9,7 +10,10 @@
 //!   targets. They are as large as the largest target and are resolved into
 //!   the target's texture at the end of the pass.
 //! - A mesh is uploaded once and found again by its `Arc` pointer. It is
-//!   freed some frames after the app dropped it.
+//!   freed some frames after the app dropped it. Lines and points are
+//!   uploaded as quads (`rf_render::mesh3d`), so they are triangles too.
+//! - One pipeline draws everything. Culling, the depth test and depth
+//!   writes are dynamic states (core in Vulkan 1.3).
 //! - Per draw call only push constants change: no per-frame buffers.
 //!
 //! The shaders are `shaders/mesh3d.vert` and `shaders/mesh3d.frag`.
@@ -18,8 +22,7 @@ use crate::gpu::{Error, Gpu, HostBuffer, Image, check};
 use crate::targets::{TARGET_FORMAT, TargetPass};
 use crate::vk::*;
 use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MeshCache, MeshPush, premultiplied_rgba};
-use rf_render::scene3d::Scene3d;
-use rf_render::soft3d::mat_mul;
+use rf_render::scene3d::{Cull, Scene3d};
 use std::ffi::c_void;
 use std::ptr::null;
 
@@ -82,8 +85,14 @@ impl Mesh3d {
         let stage = |stage, module| VkPipelineShaderStageCreateInfo { stage, module, pName: c"main".as_ptr(), ..Default::default() };
         let stages = [stage(VK_SHADER_STAGE_VERTEX_BIT, self.shaders[0]), stage(VK_SHADER_STAGE_FRAGMENT_BIT, self.shaders[1])];
         let binding = VkVertexInputBindingDescription { binding: 0, stride: MESH_VERTEX_SIZE as u32, inputRate: VK_VERTEX_INPUT_RATE_VERTEX };
-        let attribute = |location, offset| VkVertexInputAttributeDescription { location, binding: 0, format: VK_FORMAT_R32G32B32_SFLOAT, offset };
-        let attributes = [attribute(0, 0), attribute(1, 12)]; // position, normal
+        let attribute = |location, format, offset| VkVertexInputAttributeDescription { location, binding: 0, format, offset };
+        // rf_render::mesh3d::MeshVertex: position, normal, uv, color
+        let attributes = [
+            attribute(0, VK_FORMAT_R32G32B32_SFLOAT, 0),
+            attribute(1, VK_FORMAT_R32G32B32_SFLOAT, 12),
+            attribute(2, VK_FORMAT_R32G32_SFLOAT, 24),
+            attribute(3, VK_FORMAT_R8G8B8A8_UNORM, 32),
+        ];
         let vertex_input = VkPipelineVertexInputStateCreateInfo {
             vertexBindingDescriptionCount: 1,
             pVertexBindingDescriptions: &binding,
@@ -102,6 +111,8 @@ impl Mesh3d {
             ..Default::default()
         };
         let multisample = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: SAMPLES, ..Default::default() };
+        // The depth test stays on: a draw without it compares with "always",
+        // so it can still write depth. Both are dynamic states.
         let depth_stencil = VkPipelineDepthStencilStateCreateInfo {
             depthTestEnable: 1,
             depthWriteEnable: 1,
@@ -120,8 +131,9 @@ impl Mesh3d {
             colorWriteMask: VK_COLOR_COMPONENT_RGBA,
         };
         let blend = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: &blend_attachment, ..Default::default() };
-        // lit meshes cull their back faces, unlit ones show both sides
-        let dynamic_states = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE];
+        // what a draw style changes (rf_render::mesh3d::MeshState)
+        let dynamic_states =
+            [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP];
         let dynamic = VkPipelineDynamicStateCreateInfo {
             dynamicStateCount: dynamic_states.len() as u32,
             pDynamicStates: dynamic_states.as_ptr(),
@@ -218,18 +230,17 @@ impl Mesh3d {
             ..Default::default()
         };
         let viewport = VkViewport { x: 0.0, y: 0.0, width: pass.width as f32, height: pass.height as f32, minDepth: 0.0, maxDepth: 1.0 };
-        let view_projection = mat_mul(&scene.projection, &scene.view);
         unsafe {
             (f.vkCmdBeginRendering)(cmd, &rendering);
             (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline);
             (f.vkCmdSetViewport)(cmd, 0, 1, &viewport);
             (f.vkCmdSetScissor)(cmd, 0, 1, &area);
         }
-        // what is bound now: the mesh and whether back faces are culled
-        let (mut bound, mut culled) = (usize::MAX, None);
-        for d in scene.draws.iter().filter(|d| !d.mesh.indices.is_empty()) {
+        // what is bound now: the mesh and the states
+        let (mut bound, mut state) = (usize::MAX, None);
+        for d in scene.draws.iter().filter(|d| d.index_count() > 0) {
             // the vertices, then the indices, in one buffer
-            let uploaded = self.meshes.get(&d.mesh, |vertices, indices| {
+            let uploaded = self.meshes.get(&d.mesh, d.style.primitive.kind(), |vertices, indices| {
                 let usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
                 let mut buffer = gpu.create_host_buffer((vertices.len() + indices.len()).max(4), usage, false)?;
                 buffer.write(0, vertices);
@@ -244,11 +255,19 @@ impl Mesh3d {
                 }
             };
             let m = self.meshes.mesh(index);
-            let push = MeshPush::new(&view_projection, d, scene.light);
+            let push = MeshPush::new(scene, d, (pass.width, pass.height));
+            let wanted = d.style.state();
             unsafe {
-                if culled != Some(d.lit) {
-                    (f.vkCmdSetCullMode)(cmd, if d.lit { VK_CULL_MODE_BACK_BIT } else { VK_CULL_MODE_NONE });
-                    culled = Some(d.lit);
+                if state != Some(wanted) {
+                    let cull = match wanted.cull {
+                        Cull::None => VK_CULL_MODE_NONE,
+                        Cull::Back => VK_CULL_MODE_BACK_BIT,
+                        Cull::Front => VK_CULL_MODE_FRONT_BIT,
+                    };
+                    (f.vkCmdSetCullMode)(cmd, cull);
+                    (f.vkCmdSetDepthCompareOp)(cmd, if wanted.depth_test { VK_COMPARE_OP_LESS_OR_EQUAL } else { VK_COMPARE_OP_ALWAYS });
+                    (f.vkCmdSetDepthWriteEnable)(cmd, wanted.depth_write as VkBool32);
+                    state = Some(wanted);
                 }
                 if bound != index {
                     (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &m.buffer.buffer, &0);
@@ -256,7 +275,7 @@ impl Mesh3d {
                     bound = index;
                 }
                 (f.vkCmdPushConstants)(cmd, self.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, size_of::<MeshPush>() as u32, &push as *const MeshPush as *const c_void);
-                (f.vkCmdDrawIndexed)(cmd, d.mesh.indices.len() as u32, 1, 0, 0, 0);
+                (f.vkCmdDrawIndexed)(cmd, m.index_count, 1, 0, 0, 0);
             }
         }
         unsafe { (f.vkCmdEndRendering)(cmd) };

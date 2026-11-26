@@ -1305,11 +1305,12 @@ so the UI does not care where the pixels come from.
      app takes them with `Ui::take_target_jobs` and calls
      `run_target_job` for each.
   2. *A 3D scene* with the built-in pipeline: `set_target_scene(name,
-     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera and a list of
-     draw calls (mesh, model matrix, color, lit or unlit). The CPU
-     (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x MSAA,
-     depth, one light) draw the same scene to the same picture, so an app
-     writes its view code once (`apps/modeler/src/views.rs`).
+     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera, the lights
+     and a list of draw calls (mesh, model matrix, color, draw style). The
+     CPU (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x
+     MSAA, depth) draw the same scene to the same picture, so an app
+     writes its view code once (`apps/modeler/src/views.rs`). See "3D draw
+     styles" below.
   3. *App code* (bring your own engine): `set_target_renderer(name,
      callback)`. The callback gets the backend's native handles. On Vulkan
      that is `rf_vulkan::TargetPass`: instance, physical device, device,
@@ -1336,6 +1337,58 @@ so the UI does not care where the pixels come from.
 - **3D lighting** uses the normal matrix (`soft3d::normal_matrix`), so a
   model stretched along one axis is lit right, on the CPU and in the
   three shader languages.
+- **3D draw styles.** A draw call has a `DrawStyle` (`rf_render::scene3d`).
+  It is the smallest set of switches a modeler's viewport modes need
+  (wireframe, solid, material preview, x-ray, grid, selection outline,
+  vertex dots), and it is general: nothing in it knows about a modeler.
+  - `shade`: `Flat` (the color as it is), `Lit` (ambient plus one light),
+    `Studio` (the scene's ambient color, the key light, a fixed fill
+    light and a highlight of strength `specular`) or `Matcap` (a fixed
+    clay look from the normal in the view; no light). Lighting is per
+    vertex and in view space. `Scene3d::light` is a direction in the
+    world, or in the view when `light_in_view` is set (a head light).
+  - `primitive`: `Triangles`, `Lines { width }` (two indices per
+    segment) or `Points { size }` (one dot per index). Width and size
+    are device pixels and do not change with the distance.
+  - `cull` (`None`, `Back`, `Front`), `depth_test`, `depth_write`.
+    Blending is always premultiplied source-over, so a color with alpha
+    and `depth_write: false` is an x-ray look.
+  - `depth_bias`: `z -= depth_bias * w` in clip space. Lines that lie in
+    faces get a small positive bias; faces that only hide lines
+    (hidden-line wireframe) a small negative one.
+  - `inflate`: moves each vertex of a triangle mesh this many pixels
+    along its normal as it shows on the screen. With `cull: Front` and
+    one color this is an outline of constant width around a mesh.
+  - A mesh can have a color per vertex (`Mesh::colors`); it is multiplied
+    with the color of the draw. (`Mesh::uvs` is there for textures later.)
+- **One vertex stage for all styles** (`rf_render::mesh3d`). The vertex
+  shader has a mode word: it shades, or it moves the corners of a line or
+  a dot, or it inflates. The fragment shader only premultiplies. The same
+  functions exist in GLSL, HLSL, MSL and in Rust (`vertex_stage`): the
+  CPU renderer runs the Rust ones and gives fatmap vertices that are
+  already in clip space, so all four paths do the same maths. A test
+  compares the names of the functions and the values of the constants in
+  the four files. Per draw call 128 bytes change (`MeshPush`: the
+  matrix, three rows whose meaning depends on the mode, color, ambient
+  color, mode, depth bias): Vulkan push constants, Direct3D root
+  constants, Metal vertex bytes.
+- **Lines and points are quads** that the vertex stage turns to the
+  screen. The shared code expands a mesh once, when it is uploaded: four
+  vertices per line segment (each knows the other end and its side) or
+  per dot (each knows its corner), six indices each. So 100 000 dots or
+  100 000 lines are one draw call of the same triangle pipeline, with no
+  work per dot on the CPU in a frame (about 0.6 ms for both on a laptop
+  GPU at 800 x 600, see the test `scene3d`). The mesh cache keys on the
+  mesh pointer and the kind of primitive. A line is cut at the near plane
+  in the vertex stage before its direction on the screen is found, so a
+  grid line that passes behind a perspective camera draws right. Edges
+  are smoothed by the 4x MSAA of the pass.
+- **States.** A vertex has 36 bytes: position, normal, texture
+  coordinates, color. The three states that are not shader work (culling,
+  depth test, depth write: `MeshState`) are dynamic state on Vulkan (core
+  in 1.3), up to 12 pipeline states made on first use on Direct3D 12, and
+  a cull mode plus four depth-stencil states on Metal. A draw without the
+  depth test compares with "always", so it can still write depth.
 - **The end of a target.** `Ui::destroy_target` queues a job like a
   drawing does; `run_target_job` frees the backend's texture. The app
   calls nothing else.
@@ -1830,6 +1883,12 @@ example of each step.
    A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
    `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
    The OS's shortcut modifier is `Modifiers::command()`.
+   The pointer lock (`WindowImpl::set_pointer_lock`): hide and hold the
+   cursor, send the mouse's raw motion as `PointerDelta` (say the unit in
+   the docs of the event), stop `PointerMoved` meanwhile, put the cursor
+   back at unlock, and end the lock with `PointerLockChanged` when the
+   window loses the focus. Packet decoding without OS calls goes in
+   `backend/pointer_lock.rs`, with tests.
 5. **Input methods.** Feed every IME update to `backend/ime.rs`
    (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
    the same order on every OS. Place the candidate window from

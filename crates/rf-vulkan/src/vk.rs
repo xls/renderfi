@@ -218,12 +218,16 @@ pub const VK_FILTER_LINEAR: i32 = 1;
 pub const VK_REMAINING_MIP_LEVELS: u32 = !0;
 pub const VK_LOD_CLAMP_NONE: f32 = 1000.0;
 pub const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: i32 = 3;
+pub const VK_CULL_MODE_FRONT_BIT: VkFlags = 0x1;
 pub const VK_CULL_MODE_BACK_BIT: VkFlags = 0x2;
 pub const VK_VERTEX_INPUT_RATE_VERTEX: i32 = 0;
 pub const VK_DYNAMIC_STATE_CULL_MODE: i32 = 1000267000;
+pub const VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE: i32 = 1000267007;
+pub const VK_DYNAMIC_STATE_DEPTH_COMPARE_OP: i32 = 1000267008;
 pub const VK_ATTACHMENT_STORE_OP_DONT_CARE: i32 = 1;
 pub const VK_RESOLVE_MODE_AVERAGE_BIT: i32 = 0x2;
 pub const VK_COMPARE_OP_LESS_OR_EQUAL: i32 = 3;
+pub const VK_COMPARE_OP_ALWAYS: i32 = 7;
 pub const VK_INDEX_TYPE_UINT32: i32 = 1;
 
 pub const VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT: VkFlags = 0x2;
@@ -1161,6 +1165,8 @@ vk_functions!(
         vkCmdBindIndexBuffer(commandBuffer: VkCommandBuffer, buffer: VkBuffer, offset: VkDeviceSize, indexType: i32);
         vkCmdDrawIndexed(commandBuffer: VkCommandBuffer, indexCount: u32, instanceCount: u32, firstIndex: u32, vertexOffset: i32, firstInstance: u32);
         vkCmdSetCullMode(commandBuffer: VkCommandBuffer, cullMode: VkFlags);
+        vkCmdSetDepthWriteEnable(commandBuffer: VkCommandBuffer, depthWriteEnable: VkBool32);
+        vkCmdSetDepthCompareOp(commandBuffer: VkCommandBuffer, depthCompareOp: i32);
         vkCmdPipelineBarrier(commandBuffer: VkCommandBuffer, srcStageMask: VkFlags, dstStageMask: VkFlags, dependencyFlags: VkFlags, memoryBarrierCount: u32, pMemoryBarriers: *const c_void, bufferMemoryBarrierCount: u32, pBufferMemoryBarriers: *const c_void, imageMemoryBarrierCount: u32, pImageMemoryBarriers: *const VkImageMemoryBarrier);
         vkCmdCopyBufferToImage(commandBuffer: VkCommandBuffer, srcBuffer: VkBuffer, dstImage: VkImage, dstImageLayout: VkImageLayout, regionCount: u32, pRegions: *const VkBufferImageCopy);
         vkCmdClearColorImage(commandBuffer: VkCommandBuffer, image: VkImage, imageLayout: VkImageLayout, pColor: *const VkClearValue, rangeCount: u32, pRanges: *const VkImageSubresourceRange);
