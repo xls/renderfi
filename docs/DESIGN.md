@@ -407,20 +407,50 @@ optional decoder provider. They are not in the core because they depend on about
 
 ## 9. Milestones
 
-1. **Foundation**: spec and generator, C ABI, reflection, threading, flexbox,
-   text, the fatmap backend, headless PNG, the modeler mock-up. (Done; see the
-   README for status and numbers.)
-2. **Markup and hot reload**: the HTML/CSS subset parser built on reflection, a
-   static modeler written in markup, golden screenshot tests.
-3. **Interaction**: input, the keyed builder, docking and splitters, collapsible
-   panels with animation, text fields with cursor and selection.
-4. **3D**: the `viewport-3d` node with a custom renderer on fatmap (fm3d), then
-   the Vulkan backend.
-5. **Data-heavy widgets**: virtualized tree and list, the reflection-generated
-   inspector, timeline and curve editor.
-6. **Platforms**: Metal (macOS, iOS), Android, D3D12, IME and accessibility.
-7. **Scripting**: the script host interface, a first runtime, and part of the
-   modeler rebuilt from scripts.
+**Done:**
+
+1. **Foundation**
+   - spec and generator, C ABI, reflection, threading
+   - flexbox, text, the fatmap backend, headless PNG
+2. **Markup, CSS and data**
+   - HTML-subset markup, the CSS cascade, themes and languages
+   - SVG, transitions and `@keyframes`, golden tests
+   - data bindings, keyed and virtual lists, the immediate-style builder
+3. **Interaction and native rendering**
+   - Wayland and X11 windows, clipboard and IME
+   - the Vulkan backend
+   - input: hover, focus, Tab, keys, drag, double-click, dismiss
+   - text fields, rich text, `box-shadow`
+   - block flow and Grid, pixel snapping
+   - accessibility tree, debug overlay
+   - docking, the widget pack (select, menus, checkbox, toggle, slider,
+     number field, colour picker, tooltip)
+   - C, Rust, Python and C++ bindings generated from the spec
+
+**Next:**
+
+4. **3D**: the `viewport-3d` node. An app renderer draws into a texture the
+   UI composites: Vulkan first, fatmap's fm3d for the CPU path.
+5. **Data-heavy widgets**: a virtualized tree (outliner), the
+   reflection-generated inspector, timeline and curve editor.
+6. **Platforms**:
+   - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
+     code; Android with Vulkan
+   - accessibility bridges (AT-SPI, UIA, NSAccessibility)
+   - more platform layers
+7. **Scripting**: the script host interface, a first runtime (WebAssembly is
+   the strongest candidate), and part of the modeler rebuilt from scripts.
+
+Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
+
+| Operation | Time |
+|---|---|
+| Full restyle + relayout | about 0.23 ms |
+| Hover move | about 0.01 ms |
+| Dock tab drag | about 0.1 ms per move |
+| GPU frame | about 0.1 ms (one draw call) |
+| Scrolling a 100k-row virtual list | about 0.14 ms per step |
+| Idle | zero work |
 
 ## 10. Build notes
 
@@ -428,5 +458,8 @@ optional decoder provider. They are not in the core because they depend on about
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
   directly).
-- `scripts/build_c_example.sh` builds and runs `examples/c/hello.c` against
-  `librenderfi_c.a`.
+- `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
+  the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
+  uses the generated Python binding.
+- `scripts/compile_shaders.sh` rebuilds the SPIR-V after a shader change (the
+  `.spv` files are checked in).
