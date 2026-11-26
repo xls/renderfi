@@ -151,6 +151,31 @@ mod tests {
     }
 
     #[test]
+    fn random_input_never_panics_and_keeps_the_limit() {
+        let mut seed = 0xDEAD_BEEFu32;
+        for _ in 0..500 {
+            let input: Vec<u8> = (0..(seed % 300) as usize)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed as u8
+                })
+                .collect();
+            let mut d = Decoder::new();
+            let mut out = Vec::new();
+            d.feed(&input, &mut out, 100);
+            d.finish(&mut out, 100);
+            assert!(out.len() <= 100);
+        }
+        // encode and decode agree
+        for n in 0..40 {
+            let data: Vec<u8> = (0..n).map(|i| (i * 37) as u8).collect();
+            assert_eq!(decode(encode(&data).as_bytes(), 1000).unwrap(), data);
+        }
+    }
+
+    #[test]
     fn limit_is_kept() {
         let mut d = Decoder::new();
         let mut out = Vec::new();

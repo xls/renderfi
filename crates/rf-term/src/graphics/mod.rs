@@ -346,7 +346,7 @@ pub enum RawFormat {
     Rgb = 24,
     /// 4 bytes per pixel, R G B A (straight alpha).
     Rgba = 32,
-    /// An image file (PNG, JPEG, ...): only used with compression.
+    /// An image file (PNG, JPEG, ...), maybe compressed.
     File = 100,
 }
 
@@ -388,7 +388,10 @@ impl DecoderProvider for RawDecoder {
         let height = u32::from_le_bytes(b[16..20].try_into().unwrap_or_default());
         let data = &b[RAW_HEADER..];
         if format == RawFormat::File as u8 {
-            let file = if zlib { inflate(data, 64 << 20, MAX_PAYLOAD)? } else { data.to_vec() };
+            if !zlib {
+                return rf_image::decode(data);
+            }
+            let file = inflate(data, 64 << 20, MAX_PAYLOAD)?;
             options.cancel.check()?;
             return rf_image::decode(&file);
         }
@@ -397,6 +400,7 @@ impl DecoderProvider for RawDecoder {
             32 => 4,
             _ => return Err(Error::Unsupported(format!("raw: format {format}"))),
         };
+        check_size(width, height).map_err(|_| Error::TooLarge { width, height })?;
         let n = ImageBuf::pixel_count(width, height)?;
         let want = n * bpp;
         let inflated;

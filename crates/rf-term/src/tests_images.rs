@@ -84,6 +84,18 @@ fn kitty_rgb_zlib_and_png() {
 }
 
 #[test]
+fn kitty_f100_takes_any_rf_image_format() {
+    // a 3x2 QOI image: rf-image sniffs the format
+    let mut qoi = b"qoif\0\0\0\x03\0\0\0\x02\x03\0".to_vec();
+    qoi.extend_from_slice(&[0xFE, 10, 20, 30, 0xC4, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let mut t = term(20, 5);
+    t.feed(&kitty("a=T,f=100,i=1", &qoi));
+    assert_eq!(t.screen.take_responses(), b"\x1b_Gi=1;OK\x1b\\");
+    let img = &new_images(&mut t)[0];
+    assert_eq!((img.width(), img.height(), img.pixels()[0]), (3, 2, 0xFF0A_141E));
+}
+
+#[test]
 fn kitty_errors_and_query() {
     let mut t = term(20, 5);
     // the support query: answered, nothing stored

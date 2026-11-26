@@ -398,11 +398,8 @@ impl Screen {
                 };
                 let (w, h) = graphics::probe(file, None).ok_or("EBADPNG:not an image rf-image can read")?;
                 graphics::check_size(w, h)?;
-                if zlib {
-                    data[..RAW_HEADER].copy_from_slice(&graphics::raw_header(RawFormat::File, true, w, h, 0));
-                } else {
-                    data.drain(..RAW_HEADER);
-                }
+                // in a container too, so the file is not moved to drop the spare header
+                data[..RAW_HEADER].copy_from_slice(&graphics::raw_header(RawFormat::File, zlib, w, h, 0));
                 (w, h, Payload::Encoded(data))
             }
             _ => return Err("EINVAL:unknown format"),
