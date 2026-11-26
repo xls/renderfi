@@ -109,7 +109,7 @@ pub fn screen_rect(ui: &Ui, node: NodeId) -> Option<Rect> {
 
 /// A new property for [`add_type`].
 pub fn prop(name: &str, kind: Kind, default: impl Into<Value>, doc: &str) -> PropDesc {
-    PropDesc { name: name.into(), kind, default: default.into(), flags: 0, doc: doc.into() }
+    PropDesc::new(name, kind, default).with_doc(doc)
 }
 
 /// Register a type that derives from `base`. `defaults` gives other default

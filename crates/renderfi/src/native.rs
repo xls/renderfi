@@ -223,7 +223,7 @@ impl Children<'_> {
 /// A new property for [`Ui::register_native`]. Use `flags::LAYOUT` (with
 /// [`PropDesc`] directly) for a property that changes the measured size.
 pub fn prop(name: &str, kind: rf_core::Kind, default: impl Into<Value>) -> PropDesc {
-    PropDesc { name: name.into(), kind, default: default.into(), flags: rf_core::flags::PAINT, doc: String::new() }
+    PropDesc { name: name.into(), kind, default: default.into(), flags: rf_core::flags::PAINT, category: String::new(), doc: String::new() }
 }
 
 // ---- text ------------------------------------------------------------------

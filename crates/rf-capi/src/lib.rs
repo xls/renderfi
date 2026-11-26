@@ -13,6 +13,7 @@
 
 pub mod generated;
 mod native;
+mod schema;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -476,7 +477,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
         }
         let mut props = Vec::new();
         for d in slice(ci.pProperties, ci.propertyCount) {
-            let (Some(pname), Some(pdoc), Some(words)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength)) else {
+            let (Some(pname), Some(pdoc), Some(words), Some(category)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength), text(d.category, d.categoryLength)) else {
                 return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: property strings must be UTF-8");
             };
             let kind = match d.valueType {
@@ -493,7 +494,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
             let Some(default) = value_from_c(&d.defaultValue) else {
                 return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default value");
             };
-            props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into() });
+            props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into(), category: category.into() });
         }
         let fields = if ci.defaultCount == 0 || ci.pDefaults.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pDefaults, ci.defaultCount as usize) } };
         let mut defaults = Vec::with_capacity(fields.len());
@@ -581,6 +582,7 @@ pub unsafe extern "C" fn rfGetPropertyInfo(context: RfContext, r#type: RfTypeId,
                 pEnumValues: if pc.enum_atoms.is_empty() { std::ptr::null() } else { pc.enum_atoms.as_ptr() },
                 enumValueCount: pc.enum_atoms.len() as u32,
                 doc: pc.doc.as_ptr(),
+                category: p.category.0,
             };
         }
         RF_SUCCESS
@@ -1417,6 +1419,7 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
 
 // The compiler rejects the build if any function differs from the spec.
 pub use native::*;
+pub use schema::*;
 crate::rf_check_signatures!();
 
 // Keep `c_void` referenced for the generated module on all configurations.

@@ -63,23 +63,16 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .outliner:drop-target { background-color: var(--selection) }
 /* the outliner's tree scrolls itself and shows only the rows on screen */
 .outliner-tree { flex-grow: 1; min-height: 0 }
-.properties { padding: 6; gap: 4; overflow: scroll }
-.section { height: 24; flex-shrink: 0; flex-direction: row; align-items: center; padding: 0 8; gap: 6;
-           background-color: var(--header); border-radius: 3; font-weight: bold; cursor: pointer }
-/* the arrow of a section (its first text) points down; it turns to the side while the section is closed */
-.section > text:first-child { transition: transform 220ms ease-in-out }
-.section.closed > text:first-child { transform: rotate(-90deg) }
+/* the Properties panel is a property-grid (rf-widgets): it scrolls itself */
+.properties { overflow: hidden }
+#props { flex-grow: 1; min-height: 0 }
+prop-category { padding: 0 8 0 6; gap: 4 }
 /* sections slide open and shut: height animates to and from auto */
-.section-body { flex-direction: column; flex-shrink: 0; padding: 6 8; gap: 4; overflow: hidden;
-                transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
-.section-body.closed { height: 0; padding: 0 8; opacity: 0 }
+prop-body { padding: 6 8; transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }
+prop-body.closed { padding: 0 8 }
+.prop-twirl { transition: transform 220ms ease-in-out }
+prop-label { width: 72 }
 tree-row { border-radius: 3 }
-.field-row { flex-direction: row; align-items: center; gap: 4; height: 22 }
-.field-row > .label { width: 72; flex-shrink: 0; color: var(--muted) }
-/* widgets (rf-widgets) in the properties: fields share the row */
-.field-row > number-field, .field-row > slider { flex-grow: 1; flex-basis: 0; min-width: 0 }
-.field-row > color-picker { flex-grow: 1 }
-.section-body > checkbox { flex-shrink: 0 }
 
 .search { height: 22; flex-shrink: 0; padding: 0 6; margin: 0 0 4 0; border-radius: 3; background-color: var(--field);
           border-width: 1; border-color: var(--line); justify-content: center; cursor: text; overflow: hidden }

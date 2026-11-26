@@ -38,6 +38,9 @@ mod guide_composite;
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_datagrid.rs"]
+mod guide_datagrid;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_dialogs.rs"]
 mod guide_dialogs;
 #[allow(dead_code, unused)]
@@ -55,6 +58,8 @@ mod guide_native;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_overlays.rs"]
 mod guide_overlays;
+#[path = "../examples/guide_propgrid.rs"]
+mod guide_propgrid;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
@@ -84,6 +89,10 @@ fn example_forms() {
     guide_forms::main();
 }
 #[test]
+fn example_datagrid() {
+    guide_datagrid::main();
+}
+#[test]
 fn example_dialogs() {
     guide_dialogs::main();
 }
@@ -110,6 +119,10 @@ fn example_native() {
 #[test]
 fn example_overlays() {
     guide_overlays::main();
+}
+#[test]
+fn example_propgrid() {
+    guide_propgrid::main();
 }
 #[test]
 fn example_tree() {

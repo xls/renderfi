@@ -110,37 +110,8 @@
 
           <dock-area>
             <dock-panel id="properties" class="properties" title="Properties" title-key="panel.properties">
-              <box class="section" on-click="toggle.transform"><text>▾</text><text text-key="panel.transform">Transform</text></box>
-              <box class="section-body" id="transform">
-                <box class="field-row"><text class="label" text-key="field.location">Location</text>
-                  <number-field id="loc-x" value="0" step="0.1" precision="2" unit=" m" on-change="transform.location"/>
-                  <number-field id="loc-y" value="1.25" step="0.1" precision="2" unit=" m" on-change="transform.location"/>
-                  <number-field id="loc-z" value="0" step="0.1" precision="2" unit=" m" on-change="transform.location"/></box>
-                <box class="field-row"><text class="label" text-key="field.rotation">Rotation</text>
-                  <number-field id="rot-x" value="0" step="5" precision="0" unit="°" speed="0.5" on-change="transform.rotation"/>
-                  <number-field id="rot-y" value="45" step="5" precision="0" unit="°" speed="0.5" on-change="transform.rotation"/>
-                  <number-field id="rot-z" value="0" step="5" precision="0" unit="°" speed="0.5" on-change="transform.rotation"/></box>
-                <box class="field-row"><text class="label" text-key="field.scale">Scale</text>
-                  <number-field id="scale-x" value="1" step="0.1" on-change="transform.scale"/>
-                  <number-field id="scale-y" value="1" step="0.1" on-change="transform.scale"/>
-                  <number-field id="scale-z" value="1" step="0.1" on-change="transform.scale"/></box>
-              </box>
-
-              <box class="section" on-click="toggle.material"><text>▾</text><text text-key="panel.material">Material</text></box>
-              <box class="section-body" id="material">
-                <box class="field-row"><text class="label" text-key="field.color">Base Color</text>
-                  <color-picker id="base-color" value="#b87333" on-change="material.color" tooltip="Base color" tooltip-key="tip.color"/></box>
-                <box class="field-row"><text class="label" text-key="field.metallic">Metallic</text>
-                  <slider id="metallic" value="1" step="0.05" on-change="material.metallic"/></box>
-                <box class="field-row"><text class="label" text-key="field.roughness">Roughness</text>
-                  <slider id="roughness" value="0.35" step="0.05" on-change="material.roughness"/></box>
-              </box>
-
-              <box class="section" on-click="toggle.modifiers"><text>▾</text><text text-key="panel.modifiers">Modifiers</text></box>
-              <box class="section-body" id="modifiers">
-                <checkbox id="mod-bevel" checked on-change="modifier.bevel" text-key="mod.bevel">Bevel</checkbox>
-                <checkbox id="mod-subdiv" on-change="modifier.subdivision" text-key="mod.subdivision">Subdivision</checkbox>
-              </box>
+              <!-- the rows come from a PropertySchema the app sets (rf-widgets property-grid) -->
+              <property-grid id="props" on-change="props" label-key="panel.properties"/>
             </dock-panel>
           </dock-area>
         </dock-split>

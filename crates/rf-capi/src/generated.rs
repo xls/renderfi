@@ -398,6 +398,9 @@ pub struct RfPropertyDesc {
     /// Shown in docs and tools.
     pub doc: *const c_char,
     pub docLength: usize,
+    /// Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none.
+    pub category: *const c_char,
+    pub categoryLength: usize,
 }
 
 /// A new node type for markup (a widget): new properties plus new defaults for the base type's properties.
@@ -599,6 +602,93 @@ pub struct RfRow {
     pub fieldCount: u32,
 }
 
+/// What a field of a property schema holds, and so which editor a property grid gives it.
+pub type RfPropertyFieldKind = i32;
+/// A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT.
+pub const RF_PROPERTY_FIELD_NUMBER: RfPropertyFieldKind = 0;
+/// A whole number.
+pub const RF_PROPERTY_FIELD_INT: RfPropertyFieldKind = 1;
+/// A checkbox.
+pub const RF_PROPERTY_FIELD_BOOL: RfPropertyFieldKind = 2;
+/// One of `options`: a drop-down list.
+pub const RF_PROPERTY_FIELD_ENUM: RfPropertyFieldKind = 3;
+/// A color picker.
+pub const RF_PROPERTY_FIELD_COLOR: RfPropertyFieldKind = 4;
+/// A text field.
+pub const RF_PROPERTY_FIELD_TEXT: RfPropertyFieldKind = 5;
+/// Two numbers in one row.
+pub const RF_PROPERTY_FIELD_VEC2: RfPropertyFieldKind = 6;
+/// Three numbers in one row.
+pub const RF_PROPERTY_FIELD_VEC3: RfPropertyFieldKind = 7;
+/// Four numbers in one row.
+pub const RF_PROPERTY_FIELD_VEC4: RfPropertyFieldKind = 8;
+/// A number in degrees.
+pub const RF_PROPERTY_FIELD_ANGLE: RfPropertyFieldKind = 9;
+/// A file path: a text field and a browse button.
+pub const RF_PROPERTY_FIELD_PATH: RfPropertyFieldKind = 10;
+/// A nested object or an array: a row with a twirl. Fields name it as their parent.
+pub const RF_PROPERTY_FIELD_GROUP: RfPropertyFieldKind = 11;
+
+/// Options of a field of a property schema.
+pub type RfPropertyFieldFlags = u32;
+/// Shown, but not editable.
+pub const RF_PROPERTY_FIELD_READ_ONLY_BIT: RfPropertyFieldFlags = 1;
+/// Not shown.
+pub const RF_PROPERTY_FIELD_HIDDEN_BIT: RfPropertyFieldFlags = 2;
+/// Show a number as a slider (give it a range).
+pub const RF_PROPERTY_FIELD_SLIDER_BIT: RfPropertyFieldFlags = 4;
+/// The editor takes the whole row and shows the label itself (a checkbox with its text).
+pub const RF_PROPERTY_FIELD_INLINE_BIT: RfPropertyFieldFlags = 8;
+/// On the first field of a category: the category starts closed.
+pub const RF_PROPERTY_FIELD_COLLAPSED_BIT: RfPropertyFieldFlags = 16;
+
+/// One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyField {
+    /// The name the app uses for the property. Unique in the schema.
+    pub id: *const c_char,
+    pub idLength: usize,
+    /// Shown in the label column.
+    pub label: *const c_char,
+    pub labelLength: usize,
+    /// Language key of the label, or NULL.
+    pub labelKey: *const c_char,
+    pub labelKeyLength: usize,
+    /// Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent.
+    pub category: *const c_char,
+    pub categoryLength: usize,
+    /// The id of the GROUP field this field is inside (given earlier in the array), or NULL.
+    pub parent: *const c_char,
+    pub parentLength: usize,
+    pub kind: RfPropertyFieldKind,
+    pub flags: RfPropertyFieldFlags,
+    /// Smallest number. No limits when minValue >= maxValue.
+    pub minValue: f64,
+    /// Largest number.
+    pub maxValue: f64,
+    /// Change per arrow or key press. 0: the default of the kind.
+    pub step: f64,
+    /// Digits after the point. Negative: the default of the kind.
+    pub precision: i32,
+    /// Text after a number, like ' m', or NULL.
+    pub unit: *const c_char,
+    pub unitLength: usize,
+    /// ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL.
+    pub options: *const c_char,
+    pub optionsLength: usize,
+    /// The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default.
+    pub defaultValue: RfValue,
+    /// The id of another field: this field shows only while that one has visibleValue. NULL: always.
+    pub visibleWhen: *const c_char,
+    pub visibleWhenLength: usize,
+    /// See visibleWhen.
+    pub visibleValue: RfValue,
+    /// Shown as a tooltip on the row, or NULL.
+    pub doc: *const c_char,
+    pub docLength: usize,
+}
+
 /// Parameters for rfCreateContext.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -647,6 +737,8 @@ pub struct RfPropertyInfo {
     pub enumValueCount: u32,
     /// NUL terminated UTF-8, valid for the context's lifetime.
     pub doc: *const c_char,
+    /// The group the property belongs to in tools ('Layout', 'Text'...), or 0.
+    pub category: RfAtom,
 }
 
 /// Headless rendering into a PNG file.
@@ -741,6 +833,7 @@ pub type PFN_rfLoadImage = unsafe extern "C" fn(RfContext, *const c_char, usize,
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
+pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
@@ -840,6 +933,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetDrawing = rfSetDrawing;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
         const _: $crate::generated::PFN_rfSetList = rfSetList;
+        const _: $crate::generated::PFN_rfSetPropertySchema = rfSetPropertySchema;
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
@@ -938,6 +1032,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetDrawing", "owner"),
     ("rfSetData", "owner"),
     ("rfSetList", "owner"),
+    ("rfSetPropertySchema", "owner"),
     ("rfBind", "owner"),
     ("rfInput", "owner"),
     ("rfGetImeArea", "owner"),

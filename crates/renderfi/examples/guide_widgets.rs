@@ -208,7 +208,7 @@ fn dock_demo() {
 /// and handler. Markup can use it by name, CSS can still change every default, and its events come
 /// back as actions like those of any node. (From C: `rfRegisterType`.)
 pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
-    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let value = PropDesc::new("value", Kind::Float, 0.5).with_flags(flags::PAINT).with_doc("0 to 1");
     let defaults: [(&str, Value); 6] = [
         ("width", "24px".into()),
         ("height", "24px".into()),

@@ -792,6 +792,234 @@ Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-
 
 Speed: with 100 000 items and four widgets per row a wheel step costs about 0.8 ms (0.15 ms with the built-in rows); nearly all of it is the style and layout pass over the row nodes (`cargo run --release -p rf-widgets --example tree_bench`).
 
+## property-grid
+
+An inspector: the properties of the selected objects as rows of labels and editors, in categories that slide open and shut. It edits app objects described by a schema, or UI nodes through reflection.
+
+```html
+<property-grid id="props" schema="lamp" search filter="" on-change="props" style="height: 300"/>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `schema` | empty | the name of a schema kept in the `Ui` (`ui.set_schema(name, schema)`, or `rfSetPropertySchema` from C). The grid follows when the name gets another schema |
+| `filter` | empty | show only rows whose label or id contains this text (any case). Closed categories show open while it is set |
+| `search` | false | show a search box at the top that sets `filter` |
+| `on-change` | | action name for every event of the grid. The action's `event` is `preview`, `change`, `browse`, `copy` or `paste` |
+
+**The schema.** A `PropertySchema` is categories with fields. It is plain data with builder functions (no macros). The grid never sees your objects: it knows fields by their id.
+
+| `Field` | editor | value |
+|---|---|---|
+| `Field::number(id, label)` | `number-field` (drag, type, arrows); `.slider()` makes it a `slider` | `PropValue::Number` |
+| `Field::int(id, label)` | `number-field` with whole numbers | `PropValue::Int` |
+| `Field::angle(id, label)` | `number-field` in degrees | `PropValue::Number` |
+| `Field::bool(id, label)` | `checkbox`; `.inline()` puts the label in the checkbox and uses the whole row | `PropValue::Bool` |
+| `Field::choice(id, label, &[(value, label)])` | `select` | `PropValue::Text` (the option's value) |
+| `Field::color(id, label)` | `color-picker` | `PropValue::Color` |
+| `Field::text(id, label)` | `input` | `PropValue::Text` |
+| `Field::path(id, label)` | `input` and a browse button (the app opens the file dialog) | `PropValue::Text` |
+| `Field::vec2`, `vec3`, `vec4` | a row of number fields; `.labels(&["X", "Y", "Z"])` | `PropValue::Vec2`, `Vec3`, `Vec4` |
+| `Field::group(id, label, fields)`, `Field::array(id, label, len, item)` | a row with a twirl; its fields are under it | none |
+
+| option | meaning |
+|---|---|
+| `.range(min, max)`, `.step(s)`, `.precision(digits)`, `.unit(" m")` | for numbers (each number of a vector) |
+| `.default(value)` | the value "Reset to default" goes back to |
+| `.read_only()`, `.hidden()` | shown but not editable; not shown |
+| `.visible_when(id, value)` | show the field only while the field `id` has this value |
+| `.label_key(key)`, `Category::title_key(key)` | labels from the language table |
+| `.doc(text)` | a tooltip on the row |
+| `Category::new(id, title)`, `.field(f)`, `.collapsed()` | a section; `collapsed` starts closed |
+
+```rust
+// from: crates/renderfi/examples/guide_propgrid.rs#schema
+/// What the app edits. The grid never sees this type: it knows fields by id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lamp {
+    pub name: String,
+    pub position: [f64; 3],
+    pub kind: String,
+    pub color: u32,
+    pub power: f64,
+    pub cone: f64,
+    pub shadows: bool,
+}
+
+/// The rows of the inspector: categories with fields. A field has an id
+/// (yours), a label, a kind and options.
+pub fn lamp_schema() -> PropertySchema {
+    PropertySchema::new()
+        .category(
+            Category::new("object", "Object")
+                .field(Field::text("name", "Name"))
+                .field(Field::vec3("position", "Position").unit(" m").step(0.1).precision(2).labels(&["X", "Y", "Z"]).default([0.0, 0.0, 0.0])),
+        )
+        .category(
+            Category::new("light", "Light")
+                .field(Field::choice("kind", "Type", &[("point", "Point"), ("spot", "Spot")]).default("point"))
+                .field(Field::color("color", "Color").default(0xFFFF_FFFFu32))
+                .field(Field::number("power", "Power").range(0.0, 2000.0).step(10.0).precision(0).unit(" W").slider().default(100.0))
+                // shown only while Type is Spot
+                .field(Field::angle("cone", "Cone").range(1.0, 180.0).default(45.0).visible_when("kind", "spot"))
+                .field(Field::bool("shadows", "Shadows").default(true)),
+        )
+}
+
+/// How the grid reads an object: one value per field id.
+impl PropertyObject for Lamp {
+    fn property(&self, id: &str) -> Option<PropValue> {
+        Some(match id {
+            "name" => self.name.as_str().into(),
+            "position" => self.position.into(),
+            "kind" => self.kind.as_str().into(),
+            "color" => self.color.into(),
+            "power" => self.power.into(),
+            "cone" => self.cone.into(),
+            "shadows" => self.shadows.into(),
+            _ => return None,
+        })
+    }
+}
+
+impl Lamp {
+    /// Apply a change from the grid. `component`: one number of a vector.
+    pub fn set(&mut self, id: &str, component: Option<usize>, value: &PropValue) {
+        match (id, component, value) {
+            ("name", _, PropValue::Text(s)) => self.name = s.clone(),
+            ("position", Some(i), PropValue::Number(x)) => self.position[i] = *x,
+            ("position", None, PropValue::Vec3(v)) => self.position = *v,
+            ("kind", _, PropValue::Text(s)) => self.kind = s.clone(),
+            ("color", _, PropValue::Color(c)) => self.color = *c,
+            ("power", _, PropValue::Number(x)) => self.power = *x,
+            ("cone", _, PropValue::Number(x)) => self.cone = *x,
+            ("shadows", _, PropValue::Bool(b)) => self.shadows = *b,
+            _ => {}
+        }
+    }
+}
+```
+
+**Values.** Give the schema with `widgets.set_property_schema(&mut ui, grid, schema)` (or by name). Then tell the grid the values through `widgets.property_grid_mut(grid)`:
+
+| `PropertyGrid` | what it does |
+|---|---|
+| `set_value(id, value)` | show a value. False when the value does not fit the field's kind |
+| `set_values(id, &[values])` | the values of several objects: the first one shows, and "—" where they differ (each number of a vector on its own) |
+| `show(&[&dyn PropertyObject])` | read every field from your objects (`PropertyObject::property(id)`) |
+| `value(id)`, `is_mixed(id)`, `field(id)`, `fields()`, `len()` | read back |
+| `set_collapsed(id, closed)`, `is_collapsed(id)` | a category or a group |
+| `set_schema(schema)` | another schema (the rows are made at the next `widgets.frame`) |
+| `editors(id)`, `row_node(id)`, `category_node(id)`, `built_rows()` | the nodes, for tests and tools |
+
+Setting a value that is already shown costs nothing, and a new value touches only its own row. So after any change in your objects, call `show` again.
+
+**Events.** The grid never changes your objects. It queues `PropertyEvent`s and sends the `on-change` action; read them with `widgets.property_events(grid)`. A change comes in two steps, so one drag is one undo step:
+
+| `PropertyEvent` | action event | meaning |
+|---|---|---|
+| `Change(c)` with `c.commit == false` | `preview` | the user is dragging or typing: show the value live |
+| `Change(c)` with `c.commit == true` | `change` | the change is done: record one undo step. `c.old` is the value before the drag |
+| `Browse { field }` | `browse` | the browse button of a file path: open a dialog, then set the value |
+| `Copy { field, text }` | `copy` | "Copy value": put `text` on the clipboard |
+| `Paste { field }` | `paste` | "Paste value": call `widgets.paste_property(&mut ui, grid, field, clipboard_text)` |
+
+`PropertyChange` has `field`, `component`, `value`, `old` and `commit`. With `component: None` the `value` is the whole value. With `Some(i)` the user edited number `i` of a vector and `value` is that number: with several objects selected, set only that number in each of them. A click, a key or a list choice sends only the commit. Escape while typing in a text field brings the old text back (a commit with the old value). The widgets must get their input through `widgets.input`.
+
+```rust
+// from: crates/renderfi/examples/guide_propgrid.rs#events
+const INSPECTOR: &str = r##"
+<box class="app">
+  <property-grid id="props" class="card grow" search on-change="props" style="padding: 6; min-height: 0"/>
+  <text class="muted" text={props.status}/>
+</box>"##;
+
+/// The selected lamps and the undo stack: the app owns both.
+pub struct Scene {
+    pub lamps: Vec<Lamp>,
+    pub selected: Vec<usize>,
+    /// One entry per finished change: the lamps as they were before it.
+    pub undo: Vec<Vec<Lamp>>,
+    /// The lamps before the change in progress (a drag, typing).
+    before: Option<Vec<Lamp>>,
+    /// What "Copy value" put on the clipboard (a real app calls the window's clipboard).
+    pub clipboard: String,
+}
+
+/// Show the selected lamps: values that differ between them show as "—".
+pub fn show_selection(widgets: &mut Widgets, grid: NodeId, scene: &Scene) {
+    let lamps: Vec<&dyn PropertyObject> = scene.selected.iter().map(|&i| &scene.lamps[i] as &dyn PropertyObject).collect();
+    widgets.property_grid_mut(grid).unwrap().show(&lamps);
+}
+
+/// Call it for every action named "props". The grid changed nothing in
+/// the scene: the app applies each change to every selected lamp.
+pub fn props_action(ui: &mut Ui, widgets: &mut Widgets, grid: NodeId, scene: &mut Scene) {
+    for event in widgets.property_events(grid) {
+        match event {
+            PropertyEvent::Change(c) => {
+                // the first step of a change remembers the scene for undo
+                let before = scene.before.take().unwrap_or_else(|| scene.lamps.clone());
+                for &i in &scene.selected {
+                    scene.lamps[i].set(&c.field, c.component, &c.value);
+                }
+                if c.commit {
+                    scene.undo.push(before); // one undo step per drag
+                } else {
+                    scene.before = Some(before); // a live preview: more will follow
+                }
+            }
+            PropertyEvent::Copy { text, .. } => scene.clipboard = text,
+            PropertyEvent::Paste { field } => {
+                // the grid sends a Change if the text fits the field
+                widgets.paste_property(ui, grid, &field, &scene.clipboard);
+            }
+            PropertyEvent::Browse { .. } => {} // open a file dialog, then set the value
+        }
+    }
+    ui.set_data("props.status", format!("{} undo steps", scene.undo.len()));
+}
+```
+
+**What the user can do.**
+
+- Click a category header or the row of a group to open and close it (Enter or Space when it has the focus).
+- Tab goes through the editors. Up and Down go to the row above and below, also while typing; Left and Right change a focused number.
+- Right-click a row: Copy value, Paste value, Reset to default. From code: `widgets.reset_property(&mut ui, grid, field)` and `paste_property`. Text forms: `1.25`, `1 2 3` for a vector, `true`, `#b87333`, an option's value or label (`PropValue::to_text`, `Field::parse`).
+- Type in the search box.
+
+**UI nodes.** `widgets.inspect(&mut ui, grid, &[nodes])` shows the reflected properties of nodes of one type, grouped by the category of each property (`Layout`, `Flex`, `Text`... for the built-in ones; a property without a category goes under the name of the type that declared it). The grid reads the values from the nodes and sets them itself when the user edits; the events still come. Give your own properties a category with `PropDesc::new(name, kind, default).with_category("Material")`.
+
+```rust
+// from: crates/renderfi/examples/guide_propgrid.rs#nodes
+const NODE_PAGE: &str = r##"
+<box class="app" style="flex-direction: row">
+  <box class="card" style="width: 150"><slider id="volume" max="10" value="4"/></box>
+  <property-grid id="inspect" class="card grow" filter="m" style="padding: 6; min-height: 0"/>
+</box>"##;
+
+/// Show the reflected properties of a UI node. The grid reads the values
+/// from the node and sets them when the user edits.
+pub fn inspect_node(ui: &mut Ui, widgets: &mut Widgets) {
+    let (grid, volume) = (ui.find("inspect").unwrap(), ui.find("volume").unwrap());
+    widgets.inspect(ui, grid, &[volume]).unwrap();
+}
+```
+
+**Fast with many fields.** A row is one empty node until it comes into view; only then its label and editors are made. A schema of 500 fields builds in about 0.2 ms and shows after a first layout of about 1.5 ms (`cargo run --release -p rf-widgets --example grids`).
+
+Style it with CSS: `property-grid`, `prop-search`, `prop-category` (class `closed`) with `.prop-twirl` and `prop-title`, `prop-body` (classes `closed`, `nested`), `prop-row` (classes `group`, `closed`, `inline`, `read-only`, `mixed`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. An editor that shows "—" has the class `mixed`. The menu texts have the language keys `property.copy`, `property.paste`, `property.reset`, and the search box `property.search`.
+
+## data-grid
+
+A table for a lot of data, in the class of a spreadsheet: virtual in both directions, with a sticky header, frozen columns, cell selection, editing in place, sorting, and copy and paste. It has its own page: [data-grid.md](data-grid.md).
+
+```html
+<box style="flex-direction: column; height: 200">
+  <data-grid id="table" frozen-columns="1" footer on-change="table.edit" style="flex-grow: 1"/>
+</box>
+```
+
 ## Your own widget types
 
 A widget is a node type: new properties, plus new defaults for the base type's properties (size, look, cursor, role, **handlers**). Register it with `ctx.add_type(name, base, doc, defaults, props)`. After that markup can use it by name, CSS can still change every default, and its events come back as actions like those of any node. The engine reads type defaults everywhere, so you set a handler once and not on every node. From C the same is `rfRegisterType`.
@@ -802,7 +1030,7 @@ A widget is a node type: new properties, plus new defaults for the base type's p
 /// and handler. Markup can use it by name, CSS can still change every default, and its events come
 /// back as actions like those of any node. (From C: `rfRegisterType`.)
 pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
-    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let value = PropDesc::new("value", Kind::Float, 0.5).with_flags(flags::PAINT).with_doc("0 to 1");
     let defaults: [(&str, Value); 6] = [
         ("width", "24px".into()),
         ("height", "24px".into()),
@@ -1056,6 +1284,7 @@ The widgets set only what they need to work. `STYLE` is the default look. Change
 | number-field | `number-field`, `number-field.editing`, `number-label`, `number-value`, `number-arrow`, `number-editor` |
 | color-picker | `color-picker`, `color-swatch`, `.color-popup`, `color-sv`, `color-hue`, `color-cursor`, `color-hex` |
 | tooltip | `tooltip` |
+| property-grid | `property-grid`, `prop-category`, `prop-title`, `prop-body`, `prop-row`, `prop-label`, `prop-cells`, `prop-search` |
 | dialog | `dialog` (`.open`, `.closing`, `.modal`), `dialog-backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button` (`[default]`), `.dialog-input` |
 | toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`, `.closing`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` |
 | combo-box | `combo-box`, `combo-box.open`, `combo-input`, `combo-arrow`, `.combo-popup` |

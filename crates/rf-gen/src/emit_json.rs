@@ -123,12 +123,13 @@ pub fn schema(spec: &Spec) -> String {
                         let ev: Vec<String> = p.enum_values.iter().map(|v| q(v)).collect();
                         let fl: Vec<String> = p.flags.iter().map(|v| q(v)).collect();
                         format!(
-                            "{{\"name\": {}, \"kind\": {}, \"values\": [{}], \"default\": {}, \"flags\": [{}], \"doc\": {}}}",
+                            "{{\"name\": {}, \"kind\": {}, \"values\": [{}], \"default\": {}, \"flags\": [{}], \"category\": {}, \"doc\": {}}}",
                             q(&p.name),
                             q(&p.kind),
                             ev.join(", "),
                             q(&p.default),
                             fl.join(", "),
+                            q(&p.category),
                             q(&p.doc)
                         )
                     })

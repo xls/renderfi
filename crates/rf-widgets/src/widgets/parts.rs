@@ -24,6 +24,8 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: WidgetKind) -> Re
         WidgetKind::Combo => combo::sync(ui, n, node),
         WidgetKind::Date => date_picker::sync(ui, n, node),
         WidgetKind::Time => time_picker::sync(ui, n, node),
+        // a property-grid's rows follow its schema (see property_grid)
+        WidgetKind::Grid => Ok(()),
     }
 }
 
