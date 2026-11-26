@@ -671,3 +671,52 @@ fn bench_virtual_scroll() {
     }
     println!("scroll step (7 px, update + display list): {:.1} us", t.elapsed().as_micros() as f64 / 500.0);
 }
+
+#[test]
+fn immediate_builder_reuses_nodes() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    let fixed = ui.add_text(root, "made by hand", "").unwrap();
+    ui.set_root(root).unwrap();
+    let draw = |ui: &mut Ui, items: &[(&str, &str)], title: &str| {
+        ui.build(root, |b| {
+            b.text(title).class("title");
+            for (id, name) in items {
+                b.node("box").key(id).class("row").on_click("select").children(|b| {
+                    b.text(name);
+                });
+            }
+        });
+    };
+    draw(&mut ui, &[("a", "Alpha"), ("b", "Beta")], "Objects");
+    ui.update(300.0, 300.0);
+    let rows = ui.find_by_class("row");
+    assert_eq!(rows.len(), 2);
+    assert!(ui.context().node(fixed).is_some(), "nodes the builder did not make are left alone");
+
+    // same description: nothing changes, so no relayout
+    draw(&mut ui, &[("a", "Alpha"), ("b", "Beta")], "Objects");
+    assert!(!ui.update(300.0, 300.0).relayout, "an identical build changes nothing");
+
+    // reorder + rename + remove + add: keyed rows keep their nodes
+    draw(&mut ui, &[("b", "Beta 2"), ("c", "Gamma")], "Objects (2)");
+    let rows2 = ui.find_by_class("row");
+    assert_eq!(rows2[0], rows[1], "b kept its node and moved first");
+    assert!(ui.context().node(rows[0]).is_none(), "a was removed");
+    let label = |ui: &Ui, row: NodeId| ui.get(ui.context().node(row).unwrap().children[0], "text").unwrap();
+    assert_eq!(label(&ui, rows2[0]), Value::from("Beta 2"));
+    assert_eq!(label(&ui, rows2[1]), Value::from("Gamma"));
+
+    // a property set last time but not now is reset
+    ui.build(root, |b| {
+        b.text("x").style("color: #ff0000");
+    });
+    let t = ui.find_by_class("title");
+    assert!(t.is_empty(), "class reset");
+    ui.build(root, |b| {
+        b.text("x");
+    });
+    let n = ui.context().node(root).unwrap().children.iter().copied().find(|&c| c != fixed).unwrap();
+    assert_eq!(ui.context().get_set(n, atoms::COLOR), None, "color was reset");
+    assert!(ui.take_warnings().is_empty());
+}

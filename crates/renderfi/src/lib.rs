@@ -16,6 +16,7 @@
 //! ```
 
 mod animate;
+mod builder;
 mod data;
 mod edit;
 mod frame;
@@ -23,6 +24,7 @@ mod input;
 mod markup;
 mod vectors;
 
+pub use builder::{Builder, NodeRef};
 pub use data::Row;
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
@@ -61,6 +63,7 @@ pub struct Ui {
     input: input::InputState,
     vectors: vectors::VectorStore,
     data: data::DataStore,
+    built: builder::Built,
     viewport: (f32, f32),
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
@@ -90,6 +93,7 @@ impl Ui {
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             data: data::DataStore::default(),
+            built: builder::Built::default(),
             viewport: (0.0, 0.0),
             fixed_time: None,
             started: std::time::Instant::now(),

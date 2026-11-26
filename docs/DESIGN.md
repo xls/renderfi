@@ -52,8 +52,10 @@ rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 - The core is a **retained tree**. Nodes keep style, layout cache, animation
   state and accessibility data. Animation, text selection, docking, idle
   frames and accessibility all need state that lives across frames.
-- An **immediate-style builder** (`begin`/`end` with keys) will rebuild a
-  subtree and diff it into the tree by key (milestone 3). This is how Blender
+- An **immediate-style builder** (`ui.build(parent, |b| ...)`) describes
+  children in code each time data changes. It is compared with the existing
+  children by key (or by position and type): reused nodes get only the
+  properties that changed, so an identical build costs no relayout. This is how Blender
   works: the areas persist, and each panel's `draw()` rebuilds its contents.
 - **Markup** (an HTML/CSS subset) compiles to the same tree. It is the
   recommended way to write app UI, because AI models know the vocabulary.
