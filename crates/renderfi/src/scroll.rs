@@ -727,7 +727,7 @@ impl Ui {
     fn release(&mut self, node: NodeId, speed: (f32, f32), fling: bool) {
         let now = self.now();
         let Some(l) = self.scroller(node) else { return };
-        let style: ScrollStyle = l.style.scroll;
+        let (style, view): (ScrollStyle, _) = (l.style.scroll, [l.rect.width, l.rect.height]);
         let config = self.input.physics.config;
         let (mx, my) = self.frame.max_scroll(node);
         let (cx, cy) = self.scroll_offset(node);
@@ -736,7 +736,9 @@ impl Ui {
         for i in 0..2 {
             let edge = pos[i].clamp(0.0, max[i]);
             axes[i] = if pos[i] != edge {
-                Curve::spring(edge, pos[i], if fling { 0.0 } else { speed[i] }, now)
+                // (the band stretches no further than it would by hand)
+                let fast = view[i] * RUBBER_LIMIT * SPRING * std::f32::consts::E;
+                Curve::spring(edge, pos[i], if fling { 0.0 } else { speed[i].clamp(-fast, fast) }, now)
             } else if fling && !config.reduced_motion && speed[i].abs() >= MIN_FLING && max[i] > 0.0 {
                 Curve::fling(pos[i], speed[i], now)
             } else {

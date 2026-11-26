@@ -408,6 +408,23 @@ fn system_momentum_replaces_our_fling() {
 }
 
 #[test]
+fn system_momentum_bounces_at_the_edge() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, true);
+    let (l, _) = list(&mut ui, 10, "", "");
+    let lift = swipe(&mut ui, 0.0, 30.0, 6);
+    ui.input(Input::ScrollPhase(ScrollPhase::MomentumBegan));
+    for i in 1..=20 {
+        ui.set_time(lift + i as f64 * 0.016);
+        ui.input(Input::Scroll { dx: 0.0, dy: 20.0, source: ScrollSource::Touchpad });
+    }
+    assert!(ui.scroll_offset(l).1 > 200.0, "past the edge");
+    ui.input(Input::ScrollPhase(ScrollPhase::MomentumEnded));
+    assert_eq!(at(&mut ui, lift + 3.0, l), (0.0, 200.0), "and back");
+    assert!(!ui.is_animating());
+}
+
+#[test]
 fn scroll_css_is_read() {
     use rf_core::style::{Overscroll, SnapAlign};
     let mut ui = Ui::with_threads(1);
