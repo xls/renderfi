@@ -212,7 +212,7 @@ impl FieldCache {
     ) -> (Arc<TextBlock>, bool) {
         let st = &piece.style;
         let key = (
-            crate::frame::font_for(set, st).0,
+            crate::frame::font_for(fonts, set, st).0,
             st.font_size.to_bits(),
             st.line_height.to_bits(),
             st.letter_spacing.to_bits(),

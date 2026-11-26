@@ -1,6 +1,8 @@
 //! Builds vendored fatmap (core + 2D) with the system C compiler.
 //! No `cc` crate: we drive the compiler directly to keep dependencies at zero.
-//! MSVC is not handled yet (see docs/DESIGN.md, "Build").
+//! Works with GCC and Clang on Linux and with Apple clang on macOS (arm64
+//! and x86_64; fatmap supports macOS 11 and later). MSVC is not handled yet
+//! (see docs/DESIGN.md, "Build").
 
 use std::env;
 use std::fs;
@@ -16,7 +18,9 @@ fn main() {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    if target_env == "msvc" {
+    // `RF_CHECK_ONLY=1` (see below) never runs the C compiler.
+    let check_only = env::var("RF_CHECK_ONLY").is_ok_and(|v| v == "1");
+    if target_env == "msvc" && !check_only {
         panic!("fatmap-sys: MSVC toolchains are not supported yet; use a GNU/Clang target");
     }
 
@@ -43,6 +47,14 @@ fn main() {
         .replace("@FM_FEATURE_SPIRV@", "0");
     write_if_changed(&cfg_dir.join("fm_config.h"), &cfg);
 
+    // `RF_CHECK_ONLY=1`: skip the C build. For `cargo check` of a target this
+    // machine has no C compiler or SDK for (Apple, Windows). Nothing links.
+    println!("cargo:rerun-if-env-changed=RF_CHECK_ONLY");
+    if check_only {
+        println!("cargo:warning=RF_CHECK_ONLY=1: fatmap is not built; this build can only be checked, not linked");
+        return;
+    }
+
     let cc = env::var("CC").unwrap_or_else(|_| "cc".into());
     let ar = env::var("AR").unwrap_or_else(|_| "ar".into());
     let debug = env::var("PROFILE").map(|p| p == "debug").unwrap_or(false) && env::var("OPT_LEVEL").map(|o| o == "0").unwrap_or(false);
@@ -66,6 +78,19 @@ fn main() {
         && cc.contains("clang")
     {
         common.push(format!("--target={target}"));
+    }
+
+    if os == "macos" {
+        // Apple clang (`cc` on a Mac) builds for the host CPU unless told
+        // otherwise: name the target's CPU, so a cross build (x86_64 on
+        // Apple silicon) works. The deployment target must match the one
+        // rustc links with, or the linker warns about newer objects.
+        let apple_arch = if arch == "aarch64" { "arm64" } else { arch.as_str() };
+        common.push("-arch".into());
+        common.push(apple_arch.into());
+        let min = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
+        common.push(format!("-mmacosx-version-min={min}"));
+        println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     }
 
     // (file, extra flags)

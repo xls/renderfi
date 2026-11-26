@@ -164,9 +164,24 @@ impl TimeAxis {
     }
 }
 
+/// A round number near `raw` and not below it: 1, 2 or 5 times a power of
+/// ten. Grid lines and axis ticks use it: `nice_step(0.37)` is `0.5`.
+pub fn nice_step(raw: f64) -> f64 {
+    let power = 10f64.powf(raw.max(1e-300).log10().floor());
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * power).find(|s| *s >= raw).unwrap_or(10.0 * power)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nice_steps_are_1_2_5_times_a_power_of_ten() {
+        assert_eq!(nice_step(0.37), 0.5);
+        assert_eq!(nice_step(3.0), 5.0);
+        assert_eq!(nice_step(20.0), 20.0);
+        assert_eq!(nice_step(7000.0), 10000.0);
+    }
 
     #[test]
     fn zoom_keeps_the_anchor_and_stays_in_range() {

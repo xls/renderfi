@@ -1,8 +1,10 @@
-//! rf-term: terminal emulation with no dependencies.
+//! rf-term: terminal emulation with no outside dependencies.
 //!
 //! - [`parser`]: the DEC/ANSI state machine (Paul Williams), UTF-8 text.
 //! - [`screen`]: the cell grid with attributes, cursor, scroll region,
-//!   alternate screen, scrollback, wide characters, tabs and modes.
+//!   alternate screen, scrollback, wide characters, grapheme clusters
+//!   (a cell holds a whole cluster: a letter with its marks, an emoji
+//!   sequence; an emoji takes two cells), tabs and modes.
 //! - [`keys`]: keys (legacy xterm or the kitty keyboard protocol), paste
 //!   and mouse events to bytes for the program.
 //! - [`selection`]: text selection that follows lines into the scrollback.
@@ -21,8 +23,7 @@
 //! assert_eq!(t.screen.line(0).text(0, 80, true), "red");
 //! ```
 //!
-//! Not handled yet: grapheme clusters (combining marks are dropped) and
-//! kitty animation.
+//! Not handled yet: kitty animation.
 
 pub mod cell;
 pub mod graphics;

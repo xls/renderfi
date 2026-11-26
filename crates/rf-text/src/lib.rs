@@ -22,25 +22,80 @@ use std::sync::Arc;
 pub use block::{BlockLine, Paragraph, TextBlock};
 pub use buffer::{Attrs, Change, RichText, TextBuffer};
 
+mod bitmap;
 mod block;
 mod buffer;
+mod bytes;
 mod cff;
+mod collection;
+mod color;
+mod colr;
 mod font;
 mod glyf;
+pub mod grapheme;
 mod gsub;
 mod hint;
 mod kern;
 mod layout;
 mod reader;
 mod seq;
+pub mod system;
 
+pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
+pub use bytes::FontBytes;
+pub use collection::FontCollection;
 pub use hint::{Fit, Zone, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct GlyphId(pub u16);
 
+/// A font of a [`FontCollection`], plus how to draw its glyphs.
+///
+/// The low bits number the font. The top bits are flags that travel with
+/// every glyph, so renderers need no extra data:
+/// - [`FontId::SYSTEM`]: a system font (loaded on first use);
+/// - [`FontId::BOLD`], [`FontId::OBLIQUE`]: make the face bolder or slanted
+///   when drawing (the font has no such face);
+/// - [`FontId::COLOR`]: this glyph is a colour glyph (drawn from the font's
+///   colour tables, not as an outline in the text colour).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct FontId(pub u32);
+
+impl FontId {
+    pub const SYSTEM: u32 = 1 << 31;
+    pub const BOLD: u32 = 1 << 30;
+    pub const OBLIQUE: u32 = 1 << 29;
+    pub const COLOR: u32 = 1 << 28;
+    pub(crate) const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR;
+
+    /// The font without the drawing flags.
+    #[inline]
+    pub fn face(self) -> FontId {
+        FontId(self.0 & !Self::STYLE)
+    }
+    #[inline]
+    pub fn with(self, flags: u32) -> FontId {
+        FontId(self.0 | flags)
+    }
+    #[inline]
+    pub fn is_color(self) -> bool {
+        self.0 & Self::COLOR != 0
+    }
+    #[inline]
+    pub fn synth_bold(self) -> bool {
+        self.0 & Self::BOLD != 0
+    }
+    #[inline]
+    pub fn synth_oblique(self) -> bool {
+        self.0 & Self::OBLIQUE != 0
+    }
+}
+
+/// How much bolder a synthetic bold face is, in em (the stroke grows by
+/// this much in total).
+pub const SYNTH_BOLD_EM: f32 = 1.0 / 28.0;
+/// How far a synthetic oblique face leans: x moves by this times y.
+pub const SYNTH_OBLIQUE_SKEW: f32 = 0.2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontError {
@@ -83,7 +138,7 @@ pub trait OutlineSink {
 /// (rather than x/y offsets) are drawn without their offset.
 #[derive(Clone)]
 pub struct Font {
-    data: Arc<Vec<u8>>,
+    data: Arc<FontBytes>,
     info: Arc<font::FontInfo>,
 }
 
@@ -104,8 +159,19 @@ impl Font {
     }
     /// Parse face `index` of a .ttc (index 0 for plain fonts).
     pub fn from_collection(data: Vec<u8>, index: u32) -> Result<Font, FontError> {
+        Self::from_font_bytes(data.into(), index)
+    }
+    /// Parse face `index` of bytes that may be a memory map
+    /// ([`FontBytes::open`]): only the pages that are read get loaded.
+    pub fn from_font_bytes(data: FontBytes, index: u32) -> Result<Font, FontError> {
         let info = font::parse(&data, index)?;
         Ok(Font { data: Arc::new(data), info: Arc::new(info) })
+    }
+    /// What kind of face this is: its weight, and whether it is italic or
+    /// monospace (from the font's own tables).
+    pub fn traits(&self) -> system::Want {
+        let s = &self.info.style;
+        system::Want { weight: s.weight, italic: s.italic, monospace: s.monospace, serif: false, emoji: false }
     }
     pub fn metrics(&self) -> FontMetrics {
         self.info.metrics
@@ -174,6 +240,17 @@ impl Font {
     pub fn outline_fitted(&self, glyph: GlyphId, fit: &Fit, sink: &mut dyn OutlineSink) -> bool {
         hint::outline_fitted(self, glyph, fit, sink)
     }
+    /// Like [`Font::outline_fitted`], with the faces a font lacks made from
+    /// this one: `bold` widens every stroke by [`SYNTH_BOLD_EM`], `oblique`
+    /// leans the glyph by [`SYNTH_OBLIQUE_SKEW`]. Advances do not change.
+    pub fn outline_styled(&self, glyph: GlyphId, fit: &Fit, bold: bool, oblique: bool, sink: &mut dyn OutlineSink) -> bool {
+        let bold = if bold { SYNTH_BOLD_EM } else { 0.0 };
+        if oblique {
+            hint::outline_styled(self, glyph, fit, bold, &mut Lean(sink))
+        } else {
+            hint::outline_styled(self, glyph, fit, bold, sink)
+        }
+    }
     /// The heights that hinting aligns to. Measured from the outlines on
     /// first use, then kept.
     pub fn zones(&self) -> &Zones {
@@ -204,52 +281,25 @@ impl Font {
     }
 }
 
-/// Fonts by id plus the fallback chain used for characters the primary font lacks.
-#[derive(Clone, Default)]
-pub struct FontCollection {
-    fonts: Vec<Font>,
-    fallbacks: Vec<FontId>,
-}
+/// Leans an outline to the right (a synthetic oblique face).
+struct Lean<'a>(&'a mut dyn OutlineSink);
 
-impl FontCollection {
-    pub fn new() -> Self {
-        Self::default()
+impl OutlineSink for Lean<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to(x + SYNTH_OBLIQUE_SKEW * y, y)
     }
-    pub fn add(&mut self, font: Font) -> FontId {
-        self.fonts.push(font);
-        FontId(self.fonts.len() as u32 - 1)
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to(x + SYNTH_OBLIQUE_SKEW * y, y)
     }
-    pub fn get(&self, id: FontId) -> Option<&Font> {
-        self.fonts.get(id.0 as usize)
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.0.quad_to(cx + SYNTH_OBLIQUE_SKEW * cy, cy, x + SYNTH_OBLIQUE_SKEW * y, y)
     }
-    pub fn len(&self) -> usize {
-        self.fonts.len()
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        let k = SYNTH_OBLIQUE_SKEW;
+        self.0.cubic_to(c1x + k * c1y, c1y, c2x + k * c2y, c2y, x + k * y, y)
     }
-    pub fn is_empty(&self) -> bool {
-        self.fonts.is_empty()
-    }
-    /// Fonts tried, in order, when a span's font has no glyph for a character.
-    pub fn set_fallbacks(&mut self, chain: Vec<FontId>) {
-        self.fallbacks = chain;
-    }
-    pub fn fallbacks(&self) -> &[FontId] {
-        &self.fallbacks
-    }
-    /// Glyph for `ch`: `preferred` first, then the fallback chain, else the
-    /// notdef glyph (0) of `preferred`.
-    pub fn glyph_for(&self, ch: char, preferred: FontId) -> (FontId, GlyphId) {
-        if let Some(g) = self.get(preferred).and_then(|f| f.glyph_id(ch)) {
-            return (preferred, g);
-        }
-        for &id in &self.fallbacks {
-            if id == preferred {
-                continue;
-            }
-            if let Some(g) = self.get(id).and_then(|f| f.glyph_id(ch)) {
-                return (id, g);
-            }
-        }
-        (preferred, GlyphId(0))
+    fn close(&mut self) {
+        self.0.close()
     }
 }
 

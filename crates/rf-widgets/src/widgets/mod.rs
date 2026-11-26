@@ -214,6 +214,9 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     let widget = |role: &'static str, cursor: &'static str| [("on-key", action::KEY), ("on-hover", action::TIP), ("role", role), ("cursor", cursor)];
     let row = [("flex-direction", "row"), ("align-items", "center")];
     let both = |a: &[(&'static str, &'static str)], b: &[(&'static str, &'static str)]| [a, b].concat();
+    // form validation rules (rf-app-kit checks them inside a `form`)
+    let validate = || s("validate", "Form validation: names of validators the app registered, separated by spaces.");
+    let rules = |required: &str| vec![prop("required", Kind::Bool, false, required), validate()];
 
     add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.",
         &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]],
@@ -222,7 +225,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     // select
     add_type(ctx, "select", "box", "A drop-down list: shows the chosen option; a click opens the list.",
         &both(&widget("combobox", "pointer"), &[("on-click", action::SELECT), row[0], row[1]]),
-        with(vec![s("value", "The value of the chosen option."), s("placeholder", "Shown when no option has the value."), change()], tip()))?;
+        with(with(vec![s("value", "The value of the chosen option."), s("placeholder", "Shown when no option has the value."), change()], tip()), rules("Form validation: an option must be chosen.")))?;
     add_type(ctx, "option", "text", "One choice of a select. Its text is shown; `value` is what the select stores.", &hidden, vec![s("value", "Stored in the select when chosen. Default: the text.")])?;
     add_type(ctx, "select-text", "text", "The chosen option's text inside a select. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
 
@@ -233,12 +236,12 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         vec![s("title", "Text of the menu title."), s("title-key", "Language key of the title.")])?;
     add_type(ctx, "menu-title", "text", "The title text of a menu. Made by the widget.", &[("pointer-events", "none")], vec![])?;
     add_type(ctx, "menu-item", "text", "An entry of a menu or context-menu. Its on-click action is sent when it is chosen.", &hidden,
-        vec![s("shortcut", "Shortcut text shown on the right, like 'Ctrl+S'.")])?;
+        vec![s("shortcut", "Shortcut text shown on the right, like 'Ctrl+S'. Several, separated by commas, all work; the first is shown.")])?;
     add_type(ctx, "menu-separator", "box", "A line between menu-items.", &hidden, vec![])?;
     add_type(ctx, "context-menu", "box", "Menu-items the app opens at a point with Widgets::open_context_menu.", &hidden, vec![])?;
 
     // checkbox and toggle
-    let check_props = || with(with(label(), vec![change()]), tip());
+    let check_props = || with(with(with(label(), vec![change()]), tip()), rules("Form validation: it must be checked (to accept terms)."));
     add_type(ctx, "checkbox", "box", "A box with a check mark. `checked` is its state.", &both(&widget("checkbox", "pointer"), &[("on-click", action::CHECK), row[0], row[1]]), check_props())?;
     add_type(ctx, "toggle", "box", "An on/off switch. `checked` is its state.", &both(&widget("switch", "pointer"), &[("on-click", action::CHECK), row[0], row[1]]), check_props())?;
     add_type(ctx, "check-box", "box", "The box of a checkbox. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;
@@ -292,6 +295,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             prop("precision", Kind::Int, 3, "Digits after the point."),
             s("unit", "Text after the number, like '°' or ' m'."),
             change(),
+            validate(),
         ], label()), tip()))?;
     // the field itself is the spin button; the arrows repeat what the keys do
     add_type(ctx, "number-arrow", "box", "An arrow at one end of a number-field, over the number (it takes no room). Made by the widget.",
@@ -531,6 +535,8 @@ pub struct Widgets {
     pub(crate) out: Vec<Action>,
     /// `paint_version` after the last sync: no change, no work.
     seen: u64,
+    /// The language at the last sync: numbers are written its way.
+    lang: Option<String>,
     /// The time rulers (their ticks follow their width).
     pub(crate) rulers: Vec<NodeId>,
     /// The tree-views: their models and pooled rows.
@@ -570,6 +576,7 @@ impl Widgets {
             suppress: None,
             out: Vec::new(),
             seen: u64::MAX,
+            lang: ui.language().map(str::to_string),
             rulers: Vec::new(),
             trees: Vec::new(),
             rename: None,
@@ -900,7 +907,12 @@ impl Widgets {
         rf_trace::zone!("widgets.frame");
         let before = ui.context().paint_version();
         let mut changed = false;
-        if before != self.seen {
+        // a new language writes numbers another way (1.5 or 1,5)
+        let lang_changed = ui.language() != self.lang.as_deref();
+        if lang_changed {
+            self.lang = ui.language().map(str::to_string);
+        }
+        if before != self.seen || lang_changed {
             self.sync_all(ui);
         }
         self.place_popup(ui);

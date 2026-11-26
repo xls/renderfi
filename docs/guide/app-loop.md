@@ -90,7 +90,7 @@ impl App {
                 }
                 ui.set_modifiers(m);
                 // The app owns the clipboard: copy and cut here, paste arrives later as Event::Clipboard.
-                if pressed && mods.ctrl && ui.editing().is_some() {
+                if pressed && mods.command() && ui.editing().is_some() {
                     match key {
                         pf::Key::Char('c') | pf::Key::Char('x') => {
                             if let Some(text) = ui.selected_text() {
@@ -105,7 +105,7 @@ impl App {
                     }
                 }
                 // App shortcuts only while no text is typed and no popup is open.
-                if pressed && mods.ctrl && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
+                if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
                 }
                 match map_key(&key) {
@@ -225,6 +225,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, or `Headless`) |
+| `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
 | `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
 
 Environment variables: `RF_PLATFORM` (backend), `RF_SCALE` (scale for X11, overrides `Xft.dpi`), `RF_PLATFORM_LOG=1` (log backend activity).
@@ -415,7 +416,7 @@ pub fn clipboard_formats() {
 |---|---|
 | `Event::DragEnter { mimes }`, `DragMove`, `DragLeave` | `rf_app::map_event` makes `Input::DropEnter`, `DropMove`, `DropLeave`. The UI sends `drop-enter` and `drop-leave` to the node under the pointer |
 | then `rf_app::answer_drag(&ui, &mut window, &event)` | `window.accept_drop(ui.drop_accept(), Copy)`: accept the format that node takes, or refuse. Without an answer the drop is refused |
-| `Event::Drop { data }` | `Input::Drop`: the node gets `drop`. Its payload is the file paths, one per line, or the text. `ui.drop_data()` has the MIME type and the bytes (images) |
+| `Event::Drop { data }` | `Input::Drop`: the node gets `drop`. Its payload is the file paths, one per line, or the text. An image (`image/png`, any `image/*`) is decoded on a worker thread into a new named image, and the payload is its name (`drop:1`, `drop:2`, ...): put it in `<image src={...}>` and it shows as soon as it is decoded; `ui.remove_image(name)` when you no longer need it. `ui.drop_data()` has the MIME type and the bytes |
 
 ```rust
 // from: crates/renderfi/examples/guide_app.rs#drops
@@ -470,6 +471,10 @@ pub fn drop_files() -> Vec<String> {
 
 **Out of the window.** A drag that leaves the window can become a drag to other apps (or to another window of yours): when the pointer of a UI drag (`ui.dragging()`) is outside the window (`rf_app::outside`), call `rf_app::start_drag_out(&mut ui, &mut window, data, &[DragAction::Copy], icon)`. It starts the system drag with the `MimeData` and an optional `DragIcon`, and tells the UI that the system has the pointer now (`Input::PointerCancel`, which ends the UI drag with `drag-cancel`). `Event::DragEnded { action }` says what the target did: after `Move`, delete the data; `None` means cancelled. `apps/multiwindow` drags color swatches this way, and the modeler drags outliner rows out as text.
 
+- **The icon** is in device pixels: draw it at `window.scale()` (a 24 px icon is 48 x 48 at scale 2), with the `hotspot` under the pointer. Wayland shows it at its logical size; on X11 it is a small window that follows the pointer.
+- **Copy or move**: with several `actions` the user picks with the keys: Shift moves, Ctrl copies, both link (on Wayland the compositor decides the same way). Without a key it is the first action in the list.
+- **Large data** (big images) is fine: X11 sends and receives it in steps (INCR), Wayland through a pipe.
+
 The headless backend records these calls for tests: `window.drag_state()` has the last `accept_drop` and `start_drag`, and `platform.inject_drop(window, x, y, &data)` drops data in the format the window accepted.
 
 ## Several windows and popups
@@ -520,7 +525,11 @@ pub fn two_windows(platform: &mut pf::Platform) -> Result<(), pf::Error> {
 }
 ```
 
-A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab }), .. }`: no frame, placed below the `anchor` rectangle of its parent, and moved by the window system to stay on the screen (Wayland `xdg_popup`, X11 an override-redirect window). With `grab` it takes the input, and a click elsewhere sends `CloseRequested`: drop the window then. Open it right after the click or key press that asked for it, and drop popups before their parent. `apps/multiwindow` (`cargo run --release -p multiwindow`) has a canvas, a tool palette and a right-click popup menu, and moves data between them.
+A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab }), .. }`: no frame, placed below the `anchor` rectangle of its parent, and flipped or moved by the window system to stay on the monitor under the anchor (Wayland `xdg_popup`, X11 an override-redirect window placed with the RandR monitor list). `apps/multiwindow` (`cargo run --release -p multiwindow`) has a canvas, a tool palette and a right-click popup menu, and moves data between them.
+
+- **Closing.** A press in another of your windows sends `CloseRequested` for the popup (before the press): drop the window then. A press in a sub-menu keeps the menus it came from open. With `grab` the popup takes the keyboard and pointer, and presses in other apps close it too; sub-menus of a grabbing menu grab as well.
+- **When to open.** Open a grabbing popup right after the click or key press that asked for it: Wayland refuses a grab later (the popup then works without one). You may open a popup before its parent has drawn: on Wayland it waits for the parent's first frame (`window.is_ready()` is false and `AppWindow::draw` skips it), then `Resized` comes and it draws.
+- **Order.** Drop popups before their parent, the newest first (Wayland requires it).
 
 ## Input methods (IME)
 
@@ -543,6 +552,114 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 - `Ui::activate(node)` is the click a screen reader asks for: the node gets the focus and its `on-click` action comes back.
 - The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`.
 - Limits: positions are relative to the window (Wayland does not say where a window is), the extents of a character are those of its whole node, and lines are split at line breaks only.
+
+## Desktop services
+
+`rf-services` gives apps the system's file dialogs, notifications, single instance, URL schemes and "open with the default app". It has one async API: a call starts the work and returns a `RequestId`, and the answer comes later as an `Event` from `services.take_events()`. Nothing blocks the UI thread, and nothing runs until a service is first used.
+
+- `rf_app::services(&platform, Options::new(app_id, name))` makes the services and connects their answers to the platform `Waker`, so a sleeping `wait_events` wakes up. Handle `services.take_events()` in each turn of the loop.
+- **File dialogs**: `services.open_files(&dialog)`, `save_file`, `choose_folder`. A `FileDialog` has a title, filters (`.filter("Images", &["*.png", "*.jpg"])`), a start folder, a suggested name (save), `multiple()` and a parent window (`rf_app::parent_window(&window)`: on Linux it is `window.export_handle()`, `x11:<id>` or on Wayland a `wayland:<handle>` exported through xdg-foreign, so the dialog sits on your window). The answer is `Event::Files { request, paths }`; `paths` is empty when the user cancelled.
+- **Notifications**: `services.notify(&Notification::new(title, body).icon(name).action(id, label))`. A click gives `Event::NotificationAction` with the action `"default"`, a button gives its id; `Event::NotificationClosed` when it goes. `services.close_notification(id)` takes it away.
+- **Open a URL or file** with the default app: `services.open_url(url)`, `services.open_path(path)`. Only the schemes in `Options::allowed_schemes` are opened (`http`, `https`, `mailto` and `file` by default); others fail at once.
+
+```rust
+// from: crates/rf-services/examples/services.rs#services
+/// The parts of a notes app that use desktop services.
+pub struct Notes {
+    pub services: Services,
+    open: Option<RequestId>,
+    saved: Option<(RequestId, PathBuf)>,
+    /// What the app opened, for the tests.
+    pub opened: Vec<String>,
+}
+
+impl Notes {
+    pub fn new(services: Services) -> Notes {
+        Notes { services, open: None, saved: None, opened: Vec::new() }
+    }
+
+    /// File > Open…: the answer comes later, as an event.
+    pub fn open_dialog(&mut self) {
+        let dialog = FileDialog::new("Open a note").filter("Notes", &["*.txt", "*.md"]).filter("All files", &["*"]).multiple();
+        self.open = Some(self.services.open_files(&dialog));
+    }
+
+    /// After File > Save: say so, with a button that shows the folder.
+    pub fn saved(&mut self, path: PathBuf) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = self.services.notify(&Notification::new("Note saved", &name).icon("document-save").action("show", "Show folder"));
+        self.saved = Some((id, path));
+    }
+
+    /// Each turn of the event loop. Returns true when something happened.
+    pub fn events(&mut self) -> bool {
+        let events = self.services.take_events();
+        for e in &events {
+            match e {
+                Event::Files { request, paths } if Some(*request) == self.open => {
+                    // empty when the dialog was cancelled
+                    self.opened.extend(paths.iter().map(|p| p.display().to_string()));
+                }
+                Event::NotificationAction { request, action } if action == "show" && self.saved.as_ref().is_some_and(|s| s.0 == *request) => {
+                    let folder = self.saved.as_ref().and_then(|s| s.1.parent()).map(PathBuf::from).unwrap_or_default();
+                    if let Err(e) = self.services.open_path(&folder) {
+                        eprintln!("cannot open {}: {e}", folder.display());
+                    }
+                }
+                // a second launch, a notes:// link or a file from the file manager
+                Event::Launch(launch) => self.opened.extend(launch.urls.iter().cloned()),
+                Event::Failed { error, .. } => eprintln!("{error}"),
+                _ => {}
+            }
+        }
+        !events.is_empty()
+    }
+}
+```
+
+**Single instance.** Call `services.single_instance()` first thing in `main`, before opening a window. The first instance gets `Claim::Primary(launch)` with its own arguments. A later launch gets `Claim::Forwarded`: its arguments and working folder went to the first instance, which receives them as `Event::Launch`, and it should exit. Make the services before the platform, and connect them later with `rf_app::wake_services(&mut services, &platform)`.
+
+```rust
+// from: crates/rf-services/examples/services.rs#single-instance
+    let mut options = Options::new("org.example.Notes", "Notes");
+    options.url_schemes = vec!["notes".into()];
+    let mut services = Services::new(options);
+    // first thing: is the app running already?
+    let launch = match services.single_instance() {
+        Ok(Claim::Primary(launch)) => launch,
+        Ok(Claim::Forwarded) => return, // the running instance got our arguments
+        Err(e) => {
+            eprintln!("single instance: {e}");
+            Launch::current(&services.options().url_schemes)
+        }
+    };
+    // with rf-platform: let waker = platform.waker(); services.set_waker(move || waker.wake());
+```
+
+**URL schemes and file types.** `rf_services::register(&registration)` makes the app the handler of `notes://` links and `.note` files for the current user; `unregister` takes it back. It writes only when the app calls it (from an installer or a settings switch). On Linux it writes a `.desktop` file and `mimeapps.list` entries, on Windows registry keys under `HKEY_CURRENT_USER`; on macOS the bundle's `Info.plist` declares them (see the `rf_services::register` docs). The URLs come back in `Launch::urls`, on the first launch and in `Event::Launch` for later ones.
+
+```rust
+// from: crates/rf-services/examples/services.rs#register
+    if std::env::args().any(|a| a == "--register" || a == "--unregister") {
+        let mut r = Registration::new("org.example.Notes", "Notes");
+        r.schemes = vec!["notes".into()];
+        r.file_types = vec![FileType { mime: "application/x-example-note".into(), extensions: vec!["note".into()], description: "Note".into() }];
+        let done = if std::env::args().any(|a| a == "--register") { rf_services::register(&r) } else { rf_services::unregister(&r) };
+        if let Err(e) = done {
+            eprintln!("{e}");
+        }
+        return;
+    }
+```
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| dialogs | xdg-desktop-portal | `IFileOpenDialog`, `IFileSaveDialog` | `NSOpenPanel`, `NSSavePanel` (a sheet) |
+| notifications | `org.freedesktop.Notifications` (the portal in Flatpak) | tray balloon, no buttons | `UNUserNotificationCenter` (needs an app bundle) |
+| single instance | unix socket in `$XDG_RUNTIME_DIR` | named mutex and pipe | the bundle; the unix socket outside one |
+| open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
+
+The modeler uses it: File > Open… and File > Save show the system's dialogs, and a notification after saving has a button that opens the folder.
 
 ## Threads
 

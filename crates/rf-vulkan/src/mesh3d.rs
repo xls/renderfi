@@ -17,40 +17,17 @@
 use crate::gpu::{Error, Gpu, HostBuffer, Image, check};
 use crate::targets::{TARGET_FORMAT, TargetPass};
 use crate::vk::*;
-use crate::FRAMES_IN_FLIGHT;
-use rf_render::gpu::as_bytes;
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MeshCache, MeshPush, premultiplied_rgba};
 use rf_render::scene3d::Scene3d;
-use rf_render::soft3d::{Mesh, local_light, mat_mul};
+use rf_render::soft3d::mat_mul;
 use std::ffi::c_void;
 use std::ptr::null;
-use std::sync::Arc;
 
 static VERTEX_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.vert.spv");
 static FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.frag.spv");
 
 /// Samples per pixel.
 const SAMPLES: VkFlags = VK_SAMPLE_COUNT_4_BIT;
-/// Bytes of one vertex: position and normal, three floats each.
-const VERTEX_SIZE: usize = 24;
-
-/// The push constants of shaders/mesh3d.vert.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Push {
-    mvp: [f32; 16],
-    color: [f32; 4],
-    light: [f32; 4],
-}
-
-/// A mesh on the GPU: the vertices, then the indices, in one buffer.
-struct MeshBuffer {
-    mesh: Arc<Mesh>,
-    buffer: HostBuffer,
-    index_offset: usize,
-    /// The value of `Mesh3d::frame` when it was last drawn.
-    last_used: u64,
-}
-
 pub struct Mesh3d {
     shaders: [VkShaderModule; 2],
     layout: VkPipelineLayout,
@@ -62,9 +39,7 @@ pub struct Mesh3d {
     size: (u32, u32),
     /// The images are new: they have no layout yet.
     fresh: bool,
-    meshes: Vec<MeshBuffer>,
-    /// Counts the frames that draw scenes.
-    frame: u64,
+    meshes: MeshCache<HostBuffer>,
 }
 
 impl Mesh3d {
@@ -81,8 +56,7 @@ impl Mesh3d {
             depth: None,
             size: (0, 0),
             fresh: false,
-            meshes: Vec::new(),
-            frame: 0,
+            meshes: MeshCache::default(),
         };
         match m.init(gpu) {
             Ok(()) => Ok(m),
@@ -100,14 +74,14 @@ impl Mesh3d {
                 let info = VkShaderModuleCreateInfo { codeSize: code.len(), pCode: code.as_ptr() as *const u32, ..Default::default() };
                 check("vkCreateShaderModule", (f.vkCreateShaderModule)(device, &info, null(), module))?;
             }
-            let push = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_VERTEX_BIT, offset: 0, size: size_of::<Push>() as u32 };
+            let push = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_VERTEX_BIT, offset: 0, size: size_of::<MeshPush>() as u32 };
             let info = VkPipelineLayoutCreateInfo { pushConstantRangeCount: 1, pPushConstantRanges: &push, ..Default::default() };
             check("vkCreatePipelineLayout", (f.vkCreatePipelineLayout)(device, &info, null(), &mut self.layout))?;
         }
 
         let stage = |stage, module| VkPipelineShaderStageCreateInfo { stage, module, pName: c"main".as_ptr(), ..Default::default() };
         let stages = [stage(VK_SHADER_STAGE_VERTEX_BIT, self.shaders[0]), stage(VK_SHADER_STAGE_FRAGMENT_BIT, self.shaders[1])];
-        let binding = VkVertexInputBindingDescription { binding: 0, stride: VERTEX_SIZE as u32, inputRate: VK_VERTEX_INPUT_RATE_VERTEX };
+        let binding = VkVertexInputBindingDescription { binding: 0, stride: MESH_VERTEX_SIZE as u32, inputRate: VK_VERTEX_INPUT_RATE_VERTEX };
         let attribute = |location, offset| VkVertexInputAttributeDescription { location, binding: 0, format: VK_FORMAT_R32G32B32_SFLOAT, offset };
         let attributes = [attribute(0, 0), attribute(1, 12)]; // position, normal
         let vertex_input = VkPipelineVertexInputStateCreateInfo {
@@ -184,17 +158,7 @@ impl Mesh3d {
     /// begun: makes the shared images at least `width x height` and frees
     /// meshes the app dropped.
     pub fn prepare(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<(), Error> {
-        self.frame += 1;
-        // A mesh only this cache holds, not drawn for longer than a frame can
-        // be in flight: the GPU is done with it.
-        let frame = self.frame;
-        self.meshes.retain_mut(|m| {
-            let keep = Arc::strong_count(&m.mesh) > 1 || frame - m.last_used <= FRAMES_IN_FLIGHT as u64 + 1;
-            if !keep {
-                gpu.destroy_host_buffer(&mut m.buffer);
-            }
-            keep
-        });
+        self.meshes.begin_frame(FRAMES_IN_FLIGHT, |buffer| gpu.destroy_host_buffer(buffer));
         if width <= self.size.0 && height <= self.size.1 {
             return Ok(());
         }
@@ -207,26 +171,6 @@ impl Mesh3d {
         self.depth = Some(gpu.create_attachment(size.0, size.1, self.depth_format, depth_usage, SAMPLES, VK_IMAGE_ASPECT_DEPTH_BIT)?);
         (self.size, self.fresh) = (size, true);
         Ok(())
-    }
-
-    /// Index of the GPU copy of `mesh` (uploaded now if it is new).
-    fn mesh(&mut self, gpu: &Gpu, mesh: &Arc<Mesh>) -> Result<usize, Error> {
-        if let Some(i) = self.meshes.iter().position(|m| Arc::ptr_eq(&m.mesh, mesh)) {
-            self.meshes[i].last_used = self.frame;
-            return Ok(i);
-        }
-        let mut vertices = Vec::with_capacity(mesh.positions.len() * 6);
-        for (i, p) in mesh.positions.iter().enumerate() {
-            vertices.extend_from_slice(p);
-            vertices.extend_from_slice(mesh.normals.get(i).unwrap_or(&[0.0; 3]));
-        }
-        let (vertices, indices) = (as_bytes(&vertices), as_bytes(&mesh.indices));
-        let usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-        let mut buffer = gpu.create_host_buffer((vertices.len() + indices.len()).max(4), usage, false)?;
-        buffer.write(0, vertices);
-        buffer.write(vertices.len(), indices);
-        self.meshes.push(MeshBuffer { mesh: mesh.clone(), buffer, index_offset: vertices.len(), last_used: self.frame });
-        Ok(self.meshes.len() - 1)
     }
 
     /// Record the pass that draws `scene` into the target of `pass`.
@@ -243,9 +187,6 @@ impl Mesh3d {
             self.fresh = false;
         }
 
-        let channel = |shift: u32, c: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
-        let rgba = |c: u32| [channel(16, c), channel(8, c), channel(0, c), channel(24, c)];
-        let [r, g, b, a] = rgba(scene.clear);
         let area = VkRect2D { offset: VkOffset2D::default(), extent: VkExtent2D { width: pass.width, height: pass.height } };
         // The samples are averaged into the target's texture at the end of
         // the pass; the multisampled images themselves are not kept.
@@ -257,7 +198,7 @@ impl Mesh3d {
             resolveImageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             loadOp: VK_ATTACHMENT_LOAD_OP_CLEAR,
             storeOp: VK_ATTACHMENT_STORE_OP_DONT_CARE,
-            clearValue: VkClearValue { color: [r * a, g * a, b * a, a] }, // premultiplied
+            clearValue: VkClearValue { color: premultiplied_rgba(scene.clear) },
             ..Default::default()
         };
         let depth_attachment = VkRenderingAttachmentInfo {
@@ -287,16 +228,23 @@ impl Mesh3d {
         // what is bound now: the mesh and whether back faces are culled
         let (mut bound, mut culled) = (usize::MAX, None);
         for d in scene.draws.iter().filter(|d| !d.mesh.indices.is_empty()) {
-            let index = match self.mesh(gpu, &d.mesh) {
+            // the vertices, then the indices, in one buffer
+            let uploaded = self.meshes.get(&d.mesh, |vertices, indices| {
+                let usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+                let mut buffer = gpu.create_host_buffer((vertices.len() + indices.len()).max(4), usage, false)?;
+                buffer.write(0, vertices);
+                buffer.write(vertices.len(), indices);
+                Ok(buffer)
+            });
+            let index = match uploaded {
                 Ok(i) => i,
                 Err(e) => {
                     unsafe { (f.vkCmdEndRendering)(cmd) };
                     return Err(e);
                 }
             };
-            let m = &self.meshes[index];
-            let [x, y, z] = local_light(&d.model, scene.light);
-            let push = Push { mvp: mat_mul(&view_projection, &d.model), color: rgba(d.color), light: [x, y, z, if d.lit { 1.0 } else { 0.0 }] };
+            let m = self.meshes.mesh(index);
+            let push = MeshPush::new(&view_projection, d, scene.light);
             unsafe {
                 if culled != Some(d.lit) {
                     (f.vkCmdSetCullMode)(cmd, if d.lit { VK_CULL_MODE_BACK_BIT } else { VK_CULL_MODE_NONE });
@@ -307,7 +255,7 @@ impl Mesh3d {
                     (f.vkCmdBindIndexBuffer)(cmd, m.buffer.buffer, m.index_offset as u64, VK_INDEX_TYPE_UINT32);
                     bound = index;
                 }
-                (f.vkCmdPushConstants)(cmd, self.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, size_of::<Push>() as u32, &push as *const Push as *const c_void);
+                (f.vkCmdPushConstants)(cmd, self.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, size_of::<MeshPush>() as u32, &push as *const MeshPush as *const c_void);
                 (f.vkCmdDrawIndexed)(cmd, d.mesh.indices.len() as u32, 1, 0, 0, 0);
             }
         }
@@ -325,10 +273,9 @@ impl Mesh3d {
     /// Free everything. The GPU must be idle.
     pub fn destroy(&mut self, gpu: &Gpu) {
         self.destroy_images(gpu);
-        for m in &mut self.meshes {
-            gpu.destroy_host_buffer(&mut m.buffer);
+        for mut buffer in self.meshes.drain() {
+            gpu.destroy_host_buffer(&mut buffer);
         }
-        self.meshes.clear();
         // destroying a null handle is allowed
         unsafe {
             (gpu.fns.vkDestroyPipeline)(gpu.device, self.pipeline, null());

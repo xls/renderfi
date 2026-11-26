@@ -13,7 +13,7 @@
     </menu>
     <menu title="Edit" title-key="menu.edit">
       <menu-item on-click="edit.undo" shortcut="Ctrl+Z" text-key="edit.undo">Undo</menu-item>
-      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z" text-key="edit.redo">Redo</menu-item>
+      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text-key="edit.redo">Redo</menu-item>
       <menu-separator/>
       <menu-item on-click="edit.prefs" text-key="edit.prefs">Preferences…</menu-item>
     </menu>

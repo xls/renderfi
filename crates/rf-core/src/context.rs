@@ -194,18 +194,15 @@ impl Context {
 
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
-        let ids: Vec<NodeId> = self.tree.iter().filter(|n| n.dirty != 0).map(|n| n.id).collect();
-        for id in ids {
-            self.tree.get_mut(id).unwrap().dirty = 0;
-        }
+        self.tree.clear_dirty();
     }
 
     /// The content of `node` changed outside its properties (a text
     /// field's text buffer): lay it out and paint it again, like a changed
     /// layout property would.
     pub fn mark_layout_dirty(&mut self, node: NodeId) {
-        if let Some(n) = self.tree.get_mut(node) {
-            n.dirty |= dirty::LAYOUT | dirty::PAINT;
+        if self.tree.get(node).is_some() {
+            self.tree.mark(node, dirty::LAYOUT | dirty::PAINT);
             self.layout_version += 1;
             self.paint_version += 1;
         }
@@ -310,20 +307,23 @@ impl Context {
             coerce(&value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
+        // can stylesheet selectors see the change?
+        let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
-        let subtree = pflags & flags::INHERITED != 0
-            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS | atoms::INERT)
-            || self.selector_props.contains(&prop);
-        let n = self.tree.get_mut(node).unwrap();
-        if n.store(prop, v) {
+        let subtree = selectors || pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
+        if self.tree.get_mut(node).unwrap().store(prop, v) {
+            let mut bits = dirty::PAINT;
             if pflags & flags::LAYOUT != 0 {
-                n.dirty |= dirty::LAYOUT;
+                bits |= dirty::LAYOUT;
                 self.layout_version += 1;
             }
             if subtree {
-                n.dirty |= dirty::SUBTREE;
+                bits |= dirty::SUBTREE;
             }
-            n.dirty |= dirty::PAINT;
+            if selectors {
+                bits |= dirty::SELECTORS;
+            }
+            self.tree.mark(node, bits);
             self.paint_version += 1;
         }
         Ok(())

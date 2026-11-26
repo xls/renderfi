@@ -213,6 +213,77 @@ pub fn validation_action(ui: &mut Ui, a: &Action) {
 - `disabled` is a property, so `:disabled` styles it and the node gets no input.
 - A class (`hidden`: `display: none`) shows and hides a part. A hidden node costs no layout.
 
+### Check a form with rules
+
+The same checks without app code: rules in the markup, `:user-invalid` for the red border, `field-error` for the message, and the submit action only when all is right. It needs `rf-app-kit` ([App kit](app-kit.md#form-validation)). Pictures: `form-errors`, `form-errors-de` (the messages from a German table), `form-ok`.
+
+```rust
+// from: crates/renderfi/examples/guide_appkit.rs#form
+const SIGN_UP: &str = r##"
+<box class="app">
+  <style>
+    .field:user-invalid { border-color: var(--danger) }
+    field-error { color: var(--danger); font-size: 12 }
+  </style>
+  <form id="signup" class="card" on-submit="signup">
+    <box class="row"><text class="label">Email</text>
+      <input id="email" class="field grow" required pattern="[^@ ]+@[^@ ]+\.[a-z]+"/></box>
+    <field-error for="email"/>
+    <box class="row"><text class="label">User name</text>
+      <input id="user" class="field grow" required min-length="3" max-length="16" pattern="[a-z0-9_]+" validate="free-name"/></box>
+    <field-error for="user"/>
+    <box class="row"><text class="label">Age</text>
+      <input id="age" class="field grow" min="13" max="130"/></box>
+    <field-error for="age"/>
+    <checkbox id="terms" required>I agree to the terms</checkbox>
+    <box class="row"><box class="grow"/>
+      <button class="btn primary" on-click="form:submit"><text>Sign up</text></button></box>
+  </form>
+</box>"##;
+
+/// Messages for the rules, in the language table (English is built in).
+const GERMAN: &str = "
+validation.required = Bitte ausfüllen.
+validation.min-length = Mindestens {min} Zeichen.
+validation.max-length = Höchstens {max} Zeichen.
+validation.pattern = Das Format stimmt nicht.
+validation.number = Bitte eine Zahl eingeben.
+validation.min = Mindestens {min:number}.
+validation.max = Höchstens {max:number}.
+validation.taken = Dieser Name ist schon vergeben.
+";
+
+pub fn make_forms() -> Forms {
+    let mut forms = Forms::new();
+    // validate="free-name": the app's own rule
+    forms.add_validator("free-name", |v| {
+        let taken = ["admin", "root"];
+        taken.contains(&v.as_str().unwrap_or("")).then(|| Message::new("validation.taken", "", "That name is taken."))
+    });
+    forms
+}
+
+/// One input event: the widgets, then the forms (a submit of a valid form
+/// becomes the form's on-submit action).
+pub fn form_input(h: &mut Harness, forms: &mut Forms, actions: Vec<Action>) -> Vec<Action> {
+    let out = forms.filter(&mut h.ui, actions);
+    form_frame(h, forms);
+    out
+}
+
+/// A frame: update, widgets, then the forms show their state.
+pub fn form_frame(h: &mut Harness, forms: &mut Forms) {
+    h.frame();
+    if forms.frame(&mut h.ui) {
+        h.frame();
+    }
+}
+```
+
+- Register the types once: `rf_app_kit::register(&mut ui)`.
+- Pass every input's actions through `forms.filter` and call `forms.frame` after each update.
+- A wrong submit focuses the first wrong field. Screen readers read the message as the field's description.
+
 ### A multi-line text editor
 
 A `textarea` for notes, and a second one as a code field (`white-space: pre`, `tab-inserts`). Ctrl+Enter submits, Ctrl+Z undoes. Picture: `notes-editor`.
@@ -763,7 +834,7 @@ const EDITOR: &str = r##"
     </menu>
     <menu title="Edit">
       <menu-item on-click="edit.undo" shortcut="Ctrl+Z">Undo</menu-item>
-      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z">Redo</menu-item>
+      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y">Redo</menu-item>
     </menu>
   </menu-bar>
   <box class="card grow"><text id="log" class="muted">Press Ctrl+S</text></box>
@@ -779,6 +850,82 @@ pub fn editor_action(ui: &mut Ui, a: &Action) {
 ```
 
 Shortcuts work when no text field is being edited and no popup is open. For keys that are not menu items, use `on-key` on a focusable node, or handle `Key` events in your loop.
+
+Several shortcuts on one item: `shortcut="Shift+Ctrl+Z, Ctrl+Y"`. Any of them chooses it; the menu shows the first.
+
+### Undo and redo
+
+Edit > Undo and Redo for every widget change, with Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y, and "Undo Width" in the menu. The tracker records what the user changed; the stack keeps the steps; the menu follows the stack. Picture: `undo-editor`.
+
+```rust
+// from: crates/renderfi/examples/guide_appkit.rs#editor
+const EDITOR: &str = r##"
+<box class="app">
+  <menu-bar>
+    <menu title="Edit" title-key="menu.edit">
+      <menu-item on-click="edit.undo" shortcut="Ctrl+Z" text-key="edit.undo">Undo</menu-item>
+      <menu-item on-click="edit.redo" shortcut="Ctrl+Shift+Z, Ctrl+Y" text-key="edit.redo">Redo</menu-item>
+    </menu>
+  </menu-bar>
+  <box class="card">
+    <box class="row"><text class="label">Width</text>
+      <number-field id="width" class="grow" value={box.width} step="1" precision="0" unit=" px" on-change="box.width"/></box>
+    <box class="row"><text class="label">Rounded</text>
+      <checkbox id="rounded" on-change="box.rounded">Round corners</checkbox></box>
+    <text id="saved" class="muted" text="Saved"/>
+  </box>
+</box>"##;
+
+/// An editor whose only document is the UI's data and widgets: undo comes for free.
+pub struct Editor {
+    pub h: Harness,
+    pub stack: UndoStack<Owned<Ui>>,
+    pub tracker: ValueTracker,
+    pub menu: UndoMenu,
+}
+
+impl Editor {
+    pub fn open() -> Editor {
+        let mut ui = base_ui();
+        ui.set_data("box.width", 120.0);
+        let h = Harness::new(ui, EDITOR, (420.0, 200.0));
+        let mut tracker = ValueTracker::new();
+        tracker.watch(&h.ui, h.ui.context().root().unwrap()); // every widget with an on-change
+        let menu = UndoMenu::new(&h.ui);
+        Editor { h, stack: UndoStack::new(), tracker, menu }
+    }
+
+    /// The actions of one input event.
+    pub fn handle(&mut self, actions: Vec<Action>) {
+        for a in actions {
+            // Edit > Undo, Edit > Redo and their shortcuts
+            if history::handle_action(&mut self.stack, &mut self.h.ui, &a) {
+                continue;
+            }
+            // a widget changed its value: keep the change (it already happened)
+            if let Some(cmd) = self.tracker.change(&mut self.h.ui, &a, None) {
+                self.stack.record(cmd);
+            }
+        }
+        self.frame();
+    }
+
+    /// After each update: the menu labels and the saved state follow the stack.
+    pub fn frame(&mut self) {
+        self.h.frame();
+        self.tracker.frame(&self.h.ui);
+        self.menu.update(&mut self.h.ui, &self.stack);
+        let saved = self.h.ui.find("saved").unwrap();
+        let text = if self.stack.is_dirty() { "Unsaved changes" } else { "Saved" };
+        self.h.ui.set(saved, atoms::TEXT, text).unwrap();
+        self.h.frame();
+    }
+}
+```
+
+- A number field bound to data (`value={box.width}`) records the data path: undo sets the data back, and every other place bound to it follows.
+- Changes of one widget within a second merge into one step (a drag, a run of arrow keys).
+- Your own document changes are commands too: see [App kit](app-kit.md#commands-and-the-stack).
 
 ### Dockable panels
 
@@ -1006,6 +1153,59 @@ pub fn look_action(ui: &mut Ui, look: &mut Look, a: &Action) {
     }
 }
 ```
+
+### Numbers and dates in the user's language
+
+`locale.*` lines in a language table say how it writes numbers and dates. Placeholders with a format write `text-args` values that way: `{total:currency}`, `{when:date}`, `{part:percent:1}`. Number fields follow too. Pictures: `locale-en`, `locale-de`.
+
+```rust
+// from: crates/renderfi/examples/guide_appkit.rs#locale
+const PRICES: &str = r##"
+<box class="app">
+  <box class="card">
+    <text text-key="order" text-args="n=3; total=1234.5; when=2026-11-26T14:05">Order of {n} items: {total:currency} on {when:date} at {when:time}</text>
+    <text text-key="share" text-args="part=0.256">Share: {part:percent:1}</text>
+    <text text-args="big=1234567.891">Plain: {big:number} or {big:number:~3}</text>
+    <number-field style="width: 120" value="1.25" precision="2" unit=" m"/>
+  </box>
+</box>"##;
+
+/// The `locale.*` keys say how a language writes numbers and dates.
+const GERMAN_LOCALE: &str = "
+locale.decimal = ,
+locale.group = .
+locale.currency = €
+locale.currency-format = # ¤
+locale.percent-format = # %
+locale.date = dd.MM.yyyy
+locale.time = HH:mm
+locale.months = Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember
+locale.days = Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag, Sonntag
+order = {n} Artikel für {total:currency} am {when:date} um {when:time}
+share = Anteil: {part:percent:1}
+";
+
+pub fn locale_in_code(ui: &mut Ui) {
+    ui.set_language_text("de", GERMAN_LOCALE);
+    let de = ui.locale();
+    assert_eq!(de.format_number(1234.5, Digits::Fixed(2)), "1.234,50");
+    assert_eq!(de.format_currency(9.5, Digits::Auto), "9,50 €");
+    assert_eq!(de.parse_number("1.234,5"), Some(1234.5));
+    let when = DateTime::parse("2026-11-26T14:05").unwrap();
+    assert_eq!(de.format_date(&when, "EEEE, d. MMMM yyyy"), "Donnerstag, 26. November 2026");
+    // English is the default
+    let en = Locale::ENGLISH;
+    assert_eq!(en.format_number(0.012345, Digits::Significant(2)), "0.012");
+    assert_eq!(en.format_date(&when, "MMM d, h:mm a"), "Nov 26, 2:05 PM");
+    // calendar math, shared with the date pickers
+    let d = Date::new(2024, 1, 31).unwrap();
+    assert_eq!(d.add_months(1), Date::new(2024, 2, 29).unwrap()); // the last day of a shorter month
+    assert_eq!(d.weekday(), Weekday::Wed);
+    assert_eq!(Date::new(2026, 11, 26).unwrap().iso_week(), (2026, 48));
+}
+```
+
+All formats and keys: [App kit](app-kit.md#numbers-and-dates).
 
 ### An app as files
 
@@ -1499,7 +1699,7 @@ pub fn counter_test() {
 }
 ```
 
-Also useful in tests: `ui.set_time(0.0)` (a fixed clock), `ui.render_to_png(...)`, and `assert!(ui.take_warnings().is_empty())`.
+Also useful in tests: `ui.set_time(0.0)` (a fixed clock), `ui.render_to_png(...)`, and `assert!(ui.take_warnings().is_empty())`. For whole apps, [rf-testkit](testing.md) finds elements by role, text or selector, clicks and types like a user, waits, and compares screenshots.
 
 ### A window app
 

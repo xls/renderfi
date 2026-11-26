@@ -2624,16 +2624,42 @@ fn a_drop_gives_file_paths_or_text() {
     let a = ui.input(Input::Drop { x: 150.0, y: 50.0, mime: "text/plain;charset=utf-8".into(), data: "héllo\0".as_bytes().to_vec() });
     assert_eq!(events(&a), [("drop", "notes.add")]);
     assert_eq!((a[0].node, a[0].payload.clone()), (notes, Value::from("héllo")));
-    // an image: no payload, the bytes are in drop_data
+    // an image: the payload names the image it is decoded into, the bytes are in drop_data
     ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["image/png"]) });
     assert_eq!(ui.drop_data(), None, "a new drag forgets the old drop");
     let a = ui.input(Input::Drop { x: 10.0, y: 10.0, mime: "image/png".into(), data: vec![0x89, b'P'] });
-    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::Null));
+    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::from("drop:1")));
     assert_eq!(ui.drop_data(), Some(("image/png", &[0x89, b'P'][..])));
     // dropped where nothing takes it: a leave for the old target, no drop
     ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
     let a = ui.input(Input::Drop { x: 250.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
     assert_eq!(events(&a), [("drop-leave", "open.files")]);
+}
+
+#[test]
+fn a_dropped_image_is_decoded_into_a_named_image() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="pic" drop-accept="image" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    // a 3 x 2 QOI image, all one gray
+    let mut qoi = b"qoif\0\0\0\x03\0\0\0\x02\x03\0".to_vec();
+    qoi.extend_from_slice(&[0xFE, 40, 40, 40, 0xC4, 0, 0, 0, 0, 0, 0, 0, 1]);
+    for (n, mime) in [(1, "image/png"), (2, "image/x-qoi")] {
+        ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: vec![mime.to_string()] });
+        assert_eq!(ui.drop_accept().as_deref(), Some(mime));
+        let a = ui.input(Input::Drop { x: 5.0, y: 5.0, mime: mime.into(), data: qoi.clone() });
+        let name = format!("drop:{n}");
+        assert_eq!((a[0].event, a[0].payload.clone()), ("drop", Value::from(name.as_str())), "each drop gets a new name");
+        let t = std::time::Instant::now();
+        while ui.images_loading() > 0 {
+            assert!(t.elapsed().as_secs() < 10, "decode did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.update(100.0, 100.0);
+        }
+        let img = &ui.images[name.as_str()];
+        assert_eq!((img.width, img.height, img.pixels[0]), (3, 2, 0xFF28_2828));
+    }
 }
 
 #[test]
@@ -2748,8 +2774,66 @@ fn mono_bold_and_italic_faces() {
     assert_eq!(font("r"), set.mono);
     assert_eq!(font("b"), set.sans);
     assert_eq!(font("i"), set.sans_bold);
-    // sans text has no italic face
-    assert_eq!(font("s"), set.sans);
-    // the default set uses the regular mono face for all of them
+    // sans text has no italic face: the regular one is slanted when drawn
+    assert_eq!(font("s"), FontId(set.sans.0 | FontId::OBLIQUE));
+    // The default set names no mono faces of its own (all are the regular
+    // one): bold and italic mono text is then made from the regular face.
     assert_eq!((set.mono_bold, set.mono_italic, set.mono_bold_italic), (set.mono, set.mono, set.mono));
+    ui.set_font_set(set);
+    ui.update(200.0, 100.0);
+    let font = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().text.as_ref().unwrap().glyphs[0].font;
+    assert_eq!(font("b"), FontId(set.mono.0 | FontId::BOLD));
+    assert_eq!(font("i"), FontId(set.mono.0 | FontId::OBLIQUE));
+}
+
+#[test]
+fn text_fields_step_over_grapheme_clusters() {
+    // a family, a flag and a letter with a mark: one caret stop each, with
+    // or without a font that can draw them
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let flag = "\u{1F1E9}\u{1F1EA}";
+    let text = format!("a{family}{flag}e\u{301}b");
+    for area in [false, true] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.add(None, "box", "padding: 10").unwrap();
+        let field = ui.add(Some(root), if area { "textarea" } else { "input" }, "width: 200; height: 60").unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 100.0);
+        ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: NONE });
+        ui.input(Input::PointerUp { x: 20.0, y: 20.0, button: PointerButton::Primary });
+        ui.input(Input::Text(text.as_str().into()));
+        ui.update(300.0, 100.0);
+        let stops = [0, 1, 1 + family.len(), 1 + family.len() + flag.len(), text.len() - 1, text.len()];
+        key(&mut ui, Key::Home, NONE);
+        for pair in stops.windows(2) {
+            assert_eq!(caret(&ui), pair[0]);
+            key(&mut ui, Key::Right, NONE);
+            assert_eq!(caret(&ui), pair[1], "right from {}", pair[0]);
+        }
+        for pair in stops.windows(2).rev() {
+            key(&mut ui, Key::Left, NONE);
+            assert_eq!(caret(&ui), pair[0], "left from {}", pair[1]);
+        }
+        // shift+right selects the whole family
+        key(&mut ui, Key::Right, NONE);
+        key(&mut ui, Key::Right, Modifiers { shift: true, ..NONE });
+        assert_eq!(ui.selected_text().as_deref(), Some(family));
+        // Delete takes the flag (after the family), Backspace the family
+        key(&mut ui, Key::Right, NONE);
+        key(&mut ui, Key::Delete, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from(format!("a{family}e\u{301}b")));
+        key(&mut ui, Key::Backspace, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from("ae\u{301}b"));
+        // and the letter with its mark goes as one
+        key(&mut ui, Key::Delete, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from("ab"));
+        // a click lands on a cluster edge
+        ui.input(Input::Text(family.into()));
+        ui.update(300.0, 100.0);
+        for x in 10..60 {
+            ui.input(Input::PointerDown { x: x as f32, y: 20.0, button: PointerButton::Primary, mods: NONE });
+            ui.input(Input::PointerUp { x: x as f32, y: 20.0, button: PointerButton::Primary });
+            assert!([0, 1, 1 + family.len(), 2 + family.len()].contains(&caret(&ui)), "click at {x}: caret {}", caret(&ui));
+        }
+    }
 }

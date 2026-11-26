@@ -1,0 +1,22 @@
+[package]
+name = "rf-d3d12"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi Direct3D 12 backend: draws rf-render::gpu frames on Windows (COM by hand, loaded at run time)"
+
+[features]
+# Use the shader bytecode made by scripts/compile_shaders_hlsl.ps1
+# (shaders/hlsl/*.cso) and never load the shader compiler at run time.
+precompiled-shaders = []
+
+[dependencies]
+rf-render = { path = "../rf-render" }
+rf-text = { path = "../rf-text" }
+rf-trace = { path = "../rf-trace" }
+rf-syslib = { path = "../rf-syslib" }
+
+[dev-dependencies]
+rf-widgets = { path = "../rf-widgets" }
+rf-timeline = { path = "../rf-timeline" }
+renderfi = { path = "../renderfi" }

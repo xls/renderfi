@@ -28,8 +28,10 @@ mod richtext;
 mod frame;
 mod input;
 mod images;
+pub mod locale;
 mod markup;
 pub mod native;
+mod query;
 pub mod schema;
 mod targets;
 mod vectors;
@@ -52,6 +54,9 @@ pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, Text
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
 pub use rf_image;
+/// Fonts and text: the index of installed fonts ([`rf_text::system`]),
+/// grapheme clusters ([`rf_text::grapheme`]), text layout.
+pub use rf_text;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
@@ -174,6 +179,19 @@ impl Ui {
     pub fn fonts_mut(&mut self) -> &mut FontCollection {
         self.frame.invalidate();
         &mut self.fonts
+    }
+
+    /// Use the fonts installed on this system, next to the app's own:
+    /// characters the app's fonts lack (other scripts, emoji in colour) come
+    /// from the best installed font, `font-family` can name any installed
+    /// family, and bold and italic text use real faces when the system has
+    /// them. Off by default, so that a UI looks the same on every machine.
+    ///
+    /// Cheap to turn on: the list of installed fonts is read (from a cache
+    /// file) the first time it is needed, and a font file is opened the
+    /// first time one of its glyphs is used.
+    pub fn enable_system_fonts(&mut self) {
+        self.fonts_mut().enable_system_fonts();
     }
 
     /// The fonts in use for families and weights (set by `load_default_fonts`).
@@ -468,6 +486,24 @@ impl Ui {
         self.language.as_ref().map(|(c, _)| c.as_str())
     }
 
+    /// The text of `key` in the active language. None when no language is
+    /// set or the table has no such key.
+    pub fn translate(&self, key: &str) -> Option<&str> {
+        self.language.as_ref()?.1.get(key).map(String::as_str)
+    }
+
+    /// How the active language writes numbers and dates (its `locale.*`
+    /// keys; English without a language). See [`locale`].
+    pub fn locale(&self) -> locale::Locale<'_> {
+        self.language.as_ref().map(|(_, t)| locale::Locale::from_table(t)).unwrap_or_default()
+    }
+
+    /// The text a node shows: its `text-key` translated (else its `text`),
+    /// with the `text-args` placeholders filled in.
+    pub fn shown_text(&self, node: NodeId) -> String {
+        frame::resolve_text(&self.ctx, node, self.language.as_ref().map(|(_, t)| t)).into_owned()
+    }
+
     // ---- frames -----------------------------------------------------------
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
@@ -700,5 +736,7 @@ impl Default for Ui {
     }
 }
 
+#[cfg(test)]
+mod incremental_tests;
 #[cfg(test)]
 mod tests;

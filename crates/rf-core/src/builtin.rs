@@ -85,10 +85,9 @@ pub const ATOMS: &[&str] = &[
     "normal",
     "bold",
     "font-family",
-    "sans",
-    "mono",
     "font-style",
     "italic",
+    "oblique",
     "line-height",
     "letter-spacing",
     "text-align",
@@ -185,6 +184,11 @@ pub const ATOMS: &[&str] = &[
     "on-drag",
     "on-drop",
     "drop-accept",
+    "validity",
+    "valid",
+    "invalid",
+    "user-invalid",
+    "described-by",
     "box",
     "text-key",
     "text-args",
@@ -198,6 +202,13 @@ pub const ATOMS: &[&str] = &[
     "on-change",
     "on-submit",
     "password",
+    "required",
+    "min-length",
+    "max-length",
+    "pattern",
+    "min",
+    "max",
+    "validate",
     "textarea",
     "tab-inserts",
     "resizes",
@@ -208,6 +219,7 @@ pub const ATOMS: &[&str] = &[
     "span",
     "b",
     "code",
+    "i",
     "repeat",
     "row-height",
     "fit",
@@ -299,137 +311,149 @@ pub mod atoms {
     pub const NORMAL: Atom = Atom(76);
     pub const BOLD: Atom = Atom(77);
     pub const FONT_FAMILY: Atom = Atom(78);
-    pub const SANS: Atom = Atom(79);
-    pub const MONO: Atom = Atom(80);
-    pub const FONT_STYLE: Atom = Atom(81);
-    pub const ITALIC: Atom = Atom(82);
-    pub const LINE_HEIGHT: Atom = Atom(83);
-    pub const LETTER_SPACING: Atom = Atom(84);
-    pub const TEXT_ALIGN: Atom = Atom(85);
-    pub const START: Atom = Atom(86);
-    pub const END: Atom = Atom(87);
-    pub const WHITE_SPACE: Atom = Atom(88);
-    pub const PRE: Atom = Atom(89);
-    pub const FONT_SMOOTH: Atom = Atom(90);
-    pub const SUBPIXEL: Atom = Atom(91);
-    pub const GRAYSCALE: Atom = Atom(92);
-    pub const TEXT_RENDERING: Atom = Atom(93);
-    pub const OPTIMIZELEGIBILITY: Atom = Atom(94);
-    pub const GEOMETRICPRECISION: Atom = Atom(95);
-    pub const OPTIMIZESPEED: Atom = Atom(96);
-    pub const VERTICAL_ALIGN: Atom = Atom(97);
-    pub const BASELINE: Atom = Atom(98);
-    pub const MIDDLE: Atom = Atom(99);
-    pub const ID: Atom = Atom(100);
-    pub const CLASS: Atom = Atom(101);
-    pub const CURSOR: Atom = Atom(102);
-    pub const DEFAULT: Atom = Atom(103);
-    pub const POINTER: Atom = Atom(104);
-    pub const TEXT: Atom = Atom(105);
-    pub const MOVE: Atom = Atom(106);
-    pub const EW_RESIZE: Atom = Atom(107);
-    pub const NS_RESIZE: Atom = Atom(108);
-    pub const GRAB: Atom = Atom(109);
-    pub const GRABBING: Atom = Atom(110);
-    pub const NOT_ALLOWED: Atom = Atom(111);
-    pub const CROSSHAIR: Atom = Atom(112);
-    pub const POINTER_EVENTS: Atom = Atom(113);
-    pub const DISABLED: Atom = Atom(114);
-    pub const CHECKED: Atom = Atom(115);
-    pub const ANIMATION: Atom = Atom(116);
-    pub const TRANSITION: Atom = Atom(117);
-    pub const ROLE: Atom = Atom(118);
-    pub const BUTTON: Atom = Atom(119);
-    pub const HEADING: Atom = Atom(120);
-    pub const TEXTBOX: Atom = Atom(121);
-    pub const CHECKBOX: Atom = Atom(122);
-    pub const SWITCH: Atom = Atom(123);
-    pub const SLIDER: Atom = Atom(124);
-    pub const SPINBUTTON: Atom = Atom(125);
-    pub const COMBOBOX: Atom = Atom(126);
-    pub const LISTBOX: Atom = Atom(127);
-    pub const OPTION: Atom = Atom(128);
-    pub const LIST: Atom = Atom(129);
-    pub const LISTITEM: Atom = Atom(130);
-    pub const TAB: Atom = Atom(131);
-    pub const TABLIST: Atom = Atom(132);
-    pub const TABPANEL: Atom = Atom(133);
-    pub const MENUBAR: Atom = Atom(134);
-    pub const MENU: Atom = Atom(135);
-    pub const MENUITEM: Atom = Atom(136);
-    pub const DIALOG: Atom = Atom(137);
-    pub const ALERTDIALOG: Atom = Atom(138);
-    pub const STATUS: Atom = Atom(139);
-    pub const ALERT: Atom = Atom(140);
-    pub const TOOLTIP: Atom = Atom(141);
-    pub const IMAGE: Atom = Atom(142);
-    pub const GROUP: Atom = Atom(143);
-    pub const TOOLBAR: Atom = Atom(144);
-    pub const STATUSBAR: Atom = Atom(145);
-    pub const SPLITTER: Atom = Atom(146);
-    pub const TREE: Atom = Atom(147);
-    pub const TREEITEM: Atom = Atom(148);
-    pub const RADIO: Atom = Atom(149);
-    pub const RADIOGROUP: Atom = Atom(150);
-    pub const PROGRESSBAR: Atom = Atom(151);
-    pub const SEPARATOR: Atom = Atom(152);
-    pub const LINK: Atom = Atom(153);
-    pub const NAVIGATION: Atom = Atom(154);
-    pub const REGION: Atom = Atom(155);
-    pub const SEARCHBOX: Atom = Atom(156);
-    pub const LABEL: Atom = Atom(157);
-    pub const LABEL_KEY: Atom = Atom(158);
-    pub const VALUE_TEXT: Atom = Atom(159);
-    pub const LEVEL: Atom = Atom(160);
-    pub const EXPANDED: Atom = Atom(161);
-    pub const TRUE: Atom = Atom(162);
-    pub const FALSE: Atom = Atom(163);
-    pub const SELECTED: Atom = Atom(164);
-    pub const INERT: Atom = Atom(165);
-    pub const MODAL: Atom = Atom(166);
-    pub const ACTIVE_DESCENDANT: Atom = Atom(167);
-    pub const FOCUSABLE: Atom = Atom(168);
-    pub const ON_CLICK: Atom = Atom(169);
-    pub const ON_PRESS: Atom = Atom(170);
-    pub const ON_RELEASE: Atom = Atom(171);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(172);
-    pub const ON_KEY: Atom = Atom(173);
-    pub const ON_HOVER: Atom = Atom(174);
-    pub const ON_DISMISS: Atom = Atom(175);
-    pub const ON_DRAG: Atom = Atom(176);
-    pub const ON_DROP: Atom = Atom(177);
-    pub const DROP_ACCEPT: Atom = Atom(178);
-    pub const BOX: Atom = Atom(179);
-    pub const TEXT_KEY: Atom = Atom(180);
-    pub const TEXT_ARGS: Atom = Atom(181);
-    pub const SVG: Atom = Atom(182);
-    pub const SRC: Atom = Atom(183);
-    pub const PLACEHOLDER: Atom = Atom(184);
-    pub const ON_LOAD: Atom = Atom(185);
-    pub const ON_ERROR: Atom = Atom(186);
-    pub const INPUT: Atom = Atom(187);
-    pub const PLACEHOLDER_KEY: Atom = Atom(188);
-    pub const ON_CHANGE: Atom = Atom(189);
-    pub const ON_SUBMIT: Atom = Atom(190);
-    pub const PASSWORD: Atom = Atom(191);
-    pub const TEXTAREA: Atom = Atom(192);
-    pub const TAB_INSERTS: Atom = Atom(193);
-    pub const RESIZES: Atom = Atom(194);
-    pub const AXIS: Atom = Atom(195);
-    pub const HORIZONTAL: Atom = Atom(196);
-    pub const VERTICAL: Atom = Atom(197);
-    pub const INVERT: Atom = Atom(198);
-    pub const SPAN: Atom = Atom(199);
-    pub const B: Atom = Atom(200);
-    pub const CODE: Atom = Atom(201);
-    pub const REPEAT: Atom = Atom(202);
-    pub const ROW_HEIGHT: Atom = Atom(203);
-    pub const FIT: Atom = Atom(204);
-    pub const CONTAIN: Atom = Atom(205);
-    pub const COVER: Atom = Atom(206);
-    pub const FILL: Atom = Atom(207);
-    pub const INCLUDE: Atom = Atom(208);
-    pub const CANVAS: Atom = Atom(209);
+    pub const FONT_STYLE: Atom = Atom(79);
+    pub const ITALIC: Atom = Atom(80);
+    pub const OBLIQUE: Atom = Atom(81);
+    pub const LINE_HEIGHT: Atom = Atom(82);
+    pub const LETTER_SPACING: Atom = Atom(83);
+    pub const TEXT_ALIGN: Atom = Atom(84);
+    pub const START: Atom = Atom(85);
+    pub const END: Atom = Atom(86);
+    pub const WHITE_SPACE: Atom = Atom(87);
+    pub const PRE: Atom = Atom(88);
+    pub const FONT_SMOOTH: Atom = Atom(89);
+    pub const SUBPIXEL: Atom = Atom(90);
+    pub const GRAYSCALE: Atom = Atom(91);
+    pub const TEXT_RENDERING: Atom = Atom(92);
+    pub const OPTIMIZELEGIBILITY: Atom = Atom(93);
+    pub const GEOMETRICPRECISION: Atom = Atom(94);
+    pub const OPTIMIZESPEED: Atom = Atom(95);
+    pub const VERTICAL_ALIGN: Atom = Atom(96);
+    pub const BASELINE: Atom = Atom(97);
+    pub const MIDDLE: Atom = Atom(98);
+    pub const ID: Atom = Atom(99);
+    pub const CLASS: Atom = Atom(100);
+    pub const CURSOR: Atom = Atom(101);
+    pub const DEFAULT: Atom = Atom(102);
+    pub const POINTER: Atom = Atom(103);
+    pub const TEXT: Atom = Atom(104);
+    pub const MOVE: Atom = Atom(105);
+    pub const EW_RESIZE: Atom = Atom(106);
+    pub const NS_RESIZE: Atom = Atom(107);
+    pub const GRAB: Atom = Atom(108);
+    pub const GRABBING: Atom = Atom(109);
+    pub const NOT_ALLOWED: Atom = Atom(110);
+    pub const CROSSHAIR: Atom = Atom(111);
+    pub const POINTER_EVENTS: Atom = Atom(112);
+    pub const DISABLED: Atom = Atom(113);
+    pub const CHECKED: Atom = Atom(114);
+    pub const ANIMATION: Atom = Atom(115);
+    pub const TRANSITION: Atom = Atom(116);
+    pub const ROLE: Atom = Atom(117);
+    pub const BUTTON: Atom = Atom(118);
+    pub const HEADING: Atom = Atom(119);
+    pub const TEXTBOX: Atom = Atom(120);
+    pub const CHECKBOX: Atom = Atom(121);
+    pub const SWITCH: Atom = Atom(122);
+    pub const SLIDER: Atom = Atom(123);
+    pub const SPINBUTTON: Atom = Atom(124);
+    pub const COMBOBOX: Atom = Atom(125);
+    pub const LISTBOX: Atom = Atom(126);
+    pub const OPTION: Atom = Atom(127);
+    pub const LIST: Atom = Atom(128);
+    pub const LISTITEM: Atom = Atom(129);
+    pub const TAB: Atom = Atom(130);
+    pub const TABLIST: Atom = Atom(131);
+    pub const TABPANEL: Atom = Atom(132);
+    pub const MENUBAR: Atom = Atom(133);
+    pub const MENU: Atom = Atom(134);
+    pub const MENUITEM: Atom = Atom(135);
+    pub const DIALOG: Atom = Atom(136);
+    pub const ALERTDIALOG: Atom = Atom(137);
+    pub const STATUS: Atom = Atom(138);
+    pub const ALERT: Atom = Atom(139);
+    pub const TOOLTIP: Atom = Atom(140);
+    pub const IMAGE: Atom = Atom(141);
+    pub const GROUP: Atom = Atom(142);
+    pub const TOOLBAR: Atom = Atom(143);
+    pub const STATUSBAR: Atom = Atom(144);
+    pub const SPLITTER: Atom = Atom(145);
+    pub const TREE: Atom = Atom(146);
+    pub const TREEITEM: Atom = Atom(147);
+    pub const RADIO: Atom = Atom(148);
+    pub const RADIOGROUP: Atom = Atom(149);
+    pub const PROGRESSBAR: Atom = Atom(150);
+    pub const SEPARATOR: Atom = Atom(151);
+    pub const LINK: Atom = Atom(152);
+    pub const NAVIGATION: Atom = Atom(153);
+    pub const REGION: Atom = Atom(154);
+    pub const SEARCHBOX: Atom = Atom(155);
+    pub const LABEL: Atom = Atom(156);
+    pub const LABEL_KEY: Atom = Atom(157);
+    pub const VALUE_TEXT: Atom = Atom(158);
+    pub const LEVEL: Atom = Atom(159);
+    pub const EXPANDED: Atom = Atom(160);
+    pub const TRUE: Atom = Atom(161);
+    pub const FALSE: Atom = Atom(162);
+    pub const SELECTED: Atom = Atom(163);
+    pub const INERT: Atom = Atom(164);
+    pub const MODAL: Atom = Atom(165);
+    pub const ACTIVE_DESCENDANT: Atom = Atom(166);
+    pub const FOCUSABLE: Atom = Atom(167);
+    pub const ON_CLICK: Atom = Atom(168);
+    pub const ON_PRESS: Atom = Atom(169);
+    pub const ON_RELEASE: Atom = Atom(170);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(171);
+    pub const ON_KEY: Atom = Atom(172);
+    pub const ON_HOVER: Atom = Atom(173);
+    pub const ON_DISMISS: Atom = Atom(174);
+    pub const ON_DRAG: Atom = Atom(175);
+    pub const ON_DROP: Atom = Atom(176);
+    pub const DROP_ACCEPT: Atom = Atom(177);
+    pub const VALIDITY: Atom = Atom(178);
+    pub const VALID: Atom = Atom(179);
+    pub const INVALID: Atom = Atom(180);
+    pub const USER_INVALID: Atom = Atom(181);
+    pub const DESCRIBED_BY: Atom = Atom(182);
+    pub const BOX: Atom = Atom(183);
+    pub const TEXT_KEY: Atom = Atom(184);
+    pub const TEXT_ARGS: Atom = Atom(185);
+    pub const SVG: Atom = Atom(186);
+    pub const SRC: Atom = Atom(187);
+    pub const PLACEHOLDER: Atom = Atom(188);
+    pub const ON_LOAD: Atom = Atom(189);
+    pub const ON_ERROR: Atom = Atom(190);
+    pub const INPUT: Atom = Atom(191);
+    pub const PLACEHOLDER_KEY: Atom = Atom(192);
+    pub const ON_CHANGE: Atom = Atom(193);
+    pub const ON_SUBMIT: Atom = Atom(194);
+    pub const PASSWORD: Atom = Atom(195);
+    pub const REQUIRED: Atom = Atom(196);
+    pub const MIN_LENGTH: Atom = Atom(197);
+    pub const MAX_LENGTH: Atom = Atom(198);
+    pub const PATTERN: Atom = Atom(199);
+    pub const MIN: Atom = Atom(200);
+    pub const MAX: Atom = Atom(201);
+    pub const VALIDATE: Atom = Atom(202);
+    pub const TEXTAREA: Atom = Atom(203);
+    pub const TAB_INSERTS: Atom = Atom(204);
+    pub const RESIZES: Atom = Atom(205);
+    pub const AXIS: Atom = Atom(206);
+    pub const HORIZONTAL: Atom = Atom(207);
+    pub const VERTICAL: Atom = Atom(208);
+    pub const INVERT: Atom = Atom(209);
+    pub const SPAN: Atom = Atom(210);
+    pub const B: Atom = Atom(211);
+    pub const CODE: Atom = Atom(212);
+    pub const I: Atom = Atom(213);
+    pub const REPEAT: Atom = Atom(214);
+    pub const ROW_HEIGHT: Atom = Atom(215);
+    pub const FIT: Atom = Atom(216);
+    pub const CONTAIN: Atom = Atom(217);
+    pub const COVER: Atom = Atom(218);
+    pub const FILL: Atom = Atom(219);
+    pub const INCLUDE: Atom = Atom(220);
+    pub const CANVAS: Atom = Atom(221);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -484,8 +508,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "color", kind: PropKind::Color, default: "#e6e6e6", flags: flags::PAINT | flags::INHERITED | flags::ANIMATABLE, category: "Text", doc: "Text color." },
             BuiltinProp { name: "font-size", kind: PropKind::Float, default: "13", flags: flags::LAYOUT | flags::INHERITED | flags::ANIMATABLE, category: "Text", doc: "Pixels." },
             BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "" },
-            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "sans", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "" },
-            BuiltinProp { name: "font-style", kind: PropKind::Enum(&["normal", "italic"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face." },
+            BuiltinProp { name: "font-family", kind: PropKind::String, default: "sans", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "A list of font families, the first that exists is used: 'sans' and 'mono' (the built-in fonts; also sans-serif, monospace, system-ui), the family of a font the app added, and with system fonts on (Ui::enable_system_fonts) any installed family or CSS generic family (serif, cursive, emoji, ...), e.g. '\"Noto Serif\", serif'. Characters the font lacks come from the fallback fonts either way." },
+            BuiltinProp { name: "font-style", kind: PropKind::Enum(&["normal", "italic", "oblique"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)." },
             BuiltinProp { name: "line-height", kind: PropKind::Float, default: "1.25", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "Multiple of font-size." },
             BuiltinProp { name: "letter-spacing", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0." },
             BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, category: "Text", doc: "" },
@@ -520,8 +544,10 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
             BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
-            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text." },
+            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done." },
             BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
+            BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
+            BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
         ],
     },
     BuiltinType {
@@ -562,6 +588,13 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent after each edit." },
             BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)." },
             BuiltinProp { name: "password", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too." },
+            BuiltinProp { name: "required", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Form validation: the text must not be empty." },
+            BuiltinProp { name: "min-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at least this many characters (when not empty)." },
+            BuiltinProp { name: "max-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at most this many characters. 0: no limit. Typing more is not blocked." },
+            BuiltinProp { name: "pattern", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the whole text must match this pattern (a small regex subset, see the guide)." },
+            BuiltinProp { name: "min", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at least this one. Empty: no limit." },
+            BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
+            BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: names of validators the app registered, separated by spaces." },
         ],
     },
     BuiltinType {
@@ -604,7 +637,15 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("span"),
         doc: "Monospace rich text.",
         props: &[
-            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "mono", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Mono by default." },
+            BuiltinProp { name: "font-family", kind: PropKind::String, default: "mono", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Mono by default." },
+        ],
+    },
+    BuiltinType {
+        name: "i",
+        base: Some("span"),
+        doc: "Italic rich text.",
+        props: &[
+            BuiltinProp { name: "font-style", kind: PropKind::Enum(&["normal", "italic", "oblique"]), default: "italic", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Italic by default." },
         ],
     },
     BuiltinType {

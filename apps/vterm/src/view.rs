@@ -43,7 +43,7 @@ use crate::images::ImageView;
 use crate::links::Hover;
 use renderfi::{Length, NodeId, Ui, Value, atoms};
 use rf_term::selection::Selection;
-use rf_term::{Cell, Color, CursorShape, Screen, UnderlineStyle, flags};
+use rf_term::{Cell, Color, CursorShape, Row, Screen, UnderlineStyle, flags};
 use std::collections::HashMap;
 
 /// What is drawn over the screen's cells: the selection, the link under
@@ -178,7 +178,9 @@ const ITALIC: u8 = 2;
 
 enum PlanPiece {
     Run(String, u32, u8),
-    Boxed(char, u32, u8, usize),
+    /// One character or grapheme cluster (an emoji sequence, a letter with
+    /// marks) in a box of whole cells: text, color, style, cells.
+    Boxed(String, u32, u8, usize),
 }
 
 struct RowView {
@@ -193,6 +195,8 @@ struct RowView {
     bgs: Vec<NodeId>,
     /// What the row shows now: the cells and the selected columns.
     cells: Vec<Cell>,
+    /// The cluster texts the cells point to.
+    clusters: Vec<Box<str>>,
     sel: Option<(usize, usize)>,
     valid: bool,
 }
@@ -239,7 +243,7 @@ pub struct TermView {
 }
 
 /// What the cursor shows: column, row, cells wide, shape, focused, character.
-type CursorKey = (usize, usize, usize, CursorShape, bool, char);
+type CursorKey = (usize, usize, usize, CursorShape, bool, String);
 
 /// Index of the first row among the grid's children (after the layers under them).
 const ROWS_AT: usize = 3;
@@ -344,9 +348,7 @@ impl TermView {
         let var = |ui: &Ui, env: &str, name: &str| std::env::var(env).ok().filter(|v| !v.trim().is_empty()).or_else(|| ui.css_var(self.root, name).map(|v| v.trim().trim_matches('"').to_string()));
         let family = var(ui, "RF_TERM_FONT", "--term-font-family").unwrap_or_else(|| "monospace".into());
         if self.family.as_ref() != Some(&family) {
-            if let Some(faces) = crate::fonts::find_family(&family) {
-                crate::fonts::use_faces(ui, &faces);
-            }
+            crate::fonts::use_family(ui, &family);
             self.family = Some(family);
         }
         let points = var(ui, "RF_TERM_FONT_SIZE", "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(9.0);
@@ -430,7 +432,13 @@ impl TermView {
             let sel = over.selection.and_then(|s| s.cols_on(number, cols));
             let cells = &line.cells[..line.cells.len().min(cols)];
             let rv = &self.rows[y];
-            if rv.valid && rv.sel == sel && rv.cells.len() == cols && rv.cells[..cells.len()] == *cells && rv.cells[cells.len()..].iter().all(|c| *c == Cell::default()) {
+            let same = rv.valid
+                && rv.sel == sel
+                && rv.cells.len() == cols
+                && rv.cells[..cells.len()] == *cells
+                && rv.cells[cells.len()..].iter().all(|c| *c == Cell::default())
+                && rv.clusters == line.clusters();
+            if same {
                 continue;
             }
             stats.rows_changed += 1;
@@ -445,13 +453,15 @@ impl TermView {
             if let Some(h) = over.hover {
                 self.plan.hovered.extend(cells.iter().enumerate().map(|(x, c)| h.covers(number, x, screen.extra(&c.attr).link)));
             }
-            plan_row(&mut self.plan, screen, cells, cols, sel, &pal, has_glyph);
+            plan_row(&mut self.plan, screen, line, cols, sel, &pal, has_glyph);
             let geometry = boxdraw::RowGeometry { origin: (origin.0, origin.1 + y as f32 * m.cell_h), cell_w: m.cell_w, cell_h: m.cell_h, scale: self.images.scale, light: self.line_px, baseline: m.baseline };
             apply_row(ui, &mut self.rows[y], &self.plan, m, &geometry);
             let rv = &mut self.rows[y];
             rv.cells.clear();
             rv.cells.extend_from_slice(cells);
             rv.cells.resize(cols, Cell::default());
+            rv.clusters.clear();
+            rv.clusters.extend_from_slice(line.clusters());
             rv.sel = sel;
             rv.valid = true;
         }
@@ -513,23 +523,27 @@ impl TermView {
             let _ = ui.set(canvas, atoms::CLASS, "layer");
             let drawing = format!("vterm-row-{}", next_drawing());
             let _ = ui.set(canvas, atoms::SRC, drawing.as_str());
-            self.rows.push(RowView { row, bg_layer, text, drawing, drawn: false, pieces: Vec::new(), bgs: Vec::new(), cells: Vec::new(), sel: None, valid: false });
+            self.rows.push(RowView { row, bg_layer, text, drawing, drawn: false, pieces: Vec::new(), bgs: Vec::new(), cells: Vec::new(), clusters: Vec::new(), sel: None, valid: false });
         }
     }
 
     fn sync_cursor(&mut self, ui: &mut Ui, screen: &Screen, focused: bool, m: Metrics) {
         let shown = screen.view_cursor().map(|(x, y)| {
-            let cell = screen.view_line(y).cells.get(x).copied().unwrap_or_default();
+            let line = screen.view_line(y);
+            let cell = line.cells.get(x).copied().unwrap_or_default();
             let wide = if cell.attr.has(flags::WIDE) { 2 } else { 1 };
-            let ch = if cell.attr.has(flags::HIDDEN) { ' ' } else { cell.ch };
-            (x, y, wide, screen.modes.cursor_shape, focused, ch)
+            let mut text = String::new();
+            if !cell.attr.has(flags::HIDDEN) && cell.ch != ' ' {
+                line.push_text(&cell, &mut text);
+            }
+            (x, y, wide, screen.modes.cursor_shape, focused, text)
         });
         let key = shown.filter(|_| self.blink_on || !focused);
-        if self.cursor_shown == Some(key) {
+        if self.cursor_shown.as_ref() == Some(&key) {
             return;
         }
-        self.cursor_shown = Some(key);
-        let Some((x, y, wide, shape, focused, ch)) = key else {
+        self.cursor_shown = Some(key.clone());
+        let Some((x, y, wide, shape, focused, text)) = key else {
             let _ = ui.set(self.cursor, atoms::OPACITY, 0.0f32);
             return;
         };
@@ -547,7 +561,7 @@ impl TermView {
         let _ = ui.set(self.cursor, atoms::HEIGHT, Length::px(ch_h));
         let _ = ui.set_class(self.cursor, "hollow", !focused);
         // a focused block shows the character under it in the cursor's text color
-        let text = if block && focused && ch != ' ' { ch.to_string() } else { String::new() };
+        let text = if block && focused { text } else { String::new() };
         let _ = ui.set(self.cursor_text, atoms::TEXT, text);
         let _ = ui.set(self.cursor, atoms::OPACITY, 1.0f32);
     }
@@ -573,7 +587,8 @@ fn push_line(lines: &mut Vec<LineRun>, l: LineRun) {
 }
 
 /// Turn a line's cells into runs of text, backgrounds, lines and shapes.
-fn plan_row(plan: &mut RowPlan, screen: &Screen, cells: &[Cell], cols: usize, sel: Option<(usize, usize)>, pal: &Palette, mut has_glyph: impl FnMut(char) -> bool) {
+fn plan_row(plan: &mut RowPlan, screen: &Screen, line: &Row, cols: usize, sel: Option<(usize, usize)>, pal: &Palette, mut has_glyph: impl FnMut(char) -> bool) {
+    let cells = &line.cells[..line.cells.len().min(cols)];
     plan.pieces.clear();
     plan.bgs.clear();
     plan.lines.clear();
@@ -624,7 +639,8 @@ fn plan_row(plan: &mut RowPlan, screen: &Screen, cells: &[Cell], cols: usize, se
         }
         let style = if a.has(flags::BOLD) { BOLD } else { 0 } | if a.has(flags::ITALIC) { ITALIC } else { 0 };
         // hidden text, and kitty image placeholders (the image is drawn instead)
-        let ch = if a.has(flags::HIDDEN) || cell.ch == rf_term::PLACEHOLDER { ' ' } else { cell.ch };
+        // (a cell with a grapheme cluster: its first character decides)
+        let ch = if a.has(flags::HIDDEN) || cell.ch == rf_term::PLACEHOLDER { ' ' } else if a.has(flags::CLUSTER) { line.first_char(cell) } else { cell.ch };
         if x < text_done_to {
             x += w;
             continue;
@@ -636,12 +652,15 @@ fn plan_row(plan: &mut RowPlan, screen: &Screen, cells: &[Cell], cols: usize, se
         } else if ch == ' ' {
             // spaces join any run: their color does not show
             run.push(' ');
-        } else if w == 2 || is_icon(ch) || (!ch.is_ascii() && !has_glyph(ch)) {
-            // a wide character, an icon, or one from a fallback font with
-            // another advance: an inline box keeps the grid
+        } else if w == 2 || a.has(flags::CLUSTER) || is_icon(ch) || (!ch.is_ascii() && !has_glyph(ch)) {
+            // a wide character, a grapheme cluster, an icon, or a character
+            // from a fallback font with another advance: an inline box
+            // keeps the grid
             let cells_wide = if is_icon(ch) && cells.get(x + 1).is_some_and(|n| n.ch == ' ' && n.attr.flags & (flags::WIDE | flags::SPACER) == 0) { 2 } else { w };
             flush(plan, &mut run, &mut run_color, run_style);
-            plan.pieces.push(PlanPiece::Boxed(ch, fg, style, cells_wide));
+            let mut text = String::new();
+            line.push_text(cell, &mut text);
+            plan.pieces.push(PlanPiece::Boxed(text, fg, style, cells_wide));
             text_done_to = x + cells_wide;
         } else {
             if run_color.is_some_and(|c| c != fg) || (run_color.is_some() && run_style != style) {
@@ -700,10 +719,9 @@ fn apply_row(ui: &mut Ui, rv: &mut RowView, plan: &RowPlan, m: Metrics, geometry
                 let _ = ui.set(n, atoms::COLOR, Value::Color(*color));
                 set_style(ui, n, *style);
             }
-            (PlanPiece::Boxed(ch, color, style, cells), Piece::Boxed(b, t)) => {
+            (PlanPiece::Boxed(text, color, style, cells), Piece::Boxed(b, t)) => {
                 let _ = ui.set(b, atoms::WIDTH, Length::px(*cells as f32 * m.cell_w));
-                let mut buf = [0u8; 4];
-                let _ = ui.set(t, atoms::TEXT, &*ch.encode_utf8(&mut buf));
+                let _ = ui.set(t, atoms::TEXT, text.as_str());
                 let _ = ui.set(t, atoms::COLOR, Value::Color(*color));
                 set_style(ui, t, *style);
             }

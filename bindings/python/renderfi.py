@@ -59,6 +59,11 @@ RF_INPUT_KEY_DOWN = 5
 RF_INPUT_KEY_UP = 6
 RF_INPUT_TEXT = 7
 RF_INPUT_IME_PREEDIT = 8
+RF_INPUT_DROP_ENTER = 9
+RF_INPUT_DROP_MOVE = 10
+RF_INPUT_DROP_LEAVE = 11
+RF_INPUT_DROP = 12
+RF_INPUT_POINTER_CANCEL = 13
 
 RfKey = ctypes.c_int32
 RF_KEY_UNKNOWN = 0
@@ -203,6 +208,8 @@ class RfInputEvent(ctypes.Structure):
         ("modifiers", RfModifierFlags),
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
+        ("data", ctypes.c_void_p),
+        ("dataLength", ctypes.c_size_t),
     ]
 
 
@@ -582,6 +589,7 @@ _SIGNATURES = {
     "rfSetPropertySchema": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfPropertyField), ctypes.c_uint32]),
     "rfBind": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfInput": (RfResult, [RfContext, ctypes.POINTER(RfInputEvent)]),
+    "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),

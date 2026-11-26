@@ -125,7 +125,7 @@ impl CWidget {
 }
 
 fn text_style_from_c(s: &RfTextStyle, base: TextStyle) -> TextStyle {
-    TextStyle { color: s.color, font_size: if s.fontSize > 0.0 { s.fontSize } else { base.font_size }, bold: s.bold != 0, family: if s.monospace != 0 { FontFamily::Mono } else { FontFamily::Sans }, ..base }
+    TextStyle { color: s.color, font_size: if s.fontSize > 0.0 { s.fontSize } else { base.font_size }, bold: s.bold != 0, family: if s.monospace != 0 { FontFamily::MONO } else { FontFamily::SANS }, ..base }
 }
 
 fn empty_event(ty: RfWidgetEventType) -> RfWidgetEvent {
@@ -321,7 +321,7 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
         color: text.color,
         fontSize: text.font_size,
         bold: text.bold as RfBool32,
-        monospace: (text.family == FontFamily::Mono) as RfBool32,
+        monospace: (text.family == FontFamily::MONO) as RfBool32,
     };
     RF_SUCCESS
 }

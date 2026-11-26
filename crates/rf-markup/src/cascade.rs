@@ -47,6 +47,9 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Checked => state::CHECKED,
         PseudoClass::Loading => state::LOADING,
         PseudoClass::DropTarget => state::DROP_TARGET,
+        PseudoClass::Valid => state::VALID,
+        PseudoClass::Invalid => state::INVALID,
+        PseudoClass::UserInvalid => state::USER_INVALID,
         PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root => 0,
     }
 }
@@ -100,6 +103,17 @@ impl Index {
             }
         }
         ix
+    }
+
+    /// Which `@media` rules hold for `viewport`, as one number. Two
+    /// viewports with the same number give every element the same cascade.
+    pub(crate) fn media_state(&self, viewport: (f32, f32)) -> u64 {
+        use std::hash::Hasher;
+        let mut h = rf_util::FastHasher::default();
+        for m in self.rules.iter().filter_map(|r| r.media) {
+            h.write_u8(m.matches(viewport) as u8);
+        }
+        h.finish()
     }
 
     fn collect<E: Element>(&self, el: E, viewport: (f32, f32), list: &[u32], out: &mut Vec<(u64, u32)>) {

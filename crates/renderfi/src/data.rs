@@ -161,6 +161,12 @@ impl Ui {
         Ok(())
     }
 
+    /// The data path that `prop` of `node` is bound to, if any (for undo:
+    /// a widget changes its own property, the store still has the old value).
+    pub fn binding_of(&self, node: NodeId, prop: Atom) -> Option<&str> {
+        self.data.bindings.iter().find(|(_, list)| list.contains(&(node, prop))).map(|(p, _)| p.as_str())
+    }
+
     /// Replace a list. Every `<repeat each={path}>` updates: rows are matched
     /// by key, so kept rows keep their nodes (and their state).
     pub fn set_list(&mut self, path: &str, rows: Vec<Row>) -> Vec<(NodeId, Error)> {

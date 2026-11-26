@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::Test;
+use common::{Test, WidgetTest};
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton};
 use rf_widgets::tree_view::{DropPosition, ItemId, Toggle, TreeEvent, TreeModel, TreeMove};
 
@@ -44,20 +44,20 @@ fn demo_model() -> (TreeModel, Demo) {
 }
 
 fn setup() -> (Test, NodeId, Demo) {
-    let mut t = Test::new(MARKUP);
-    let tree = t.node("tree");
+    let mut t = Test::open(MARKUP);
+    let tree = t.by_id("tree");
     let (m, d) = demo_model();
-    t.w.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
     t.update();
     (t, tree, d)
 }
 
 fn model(t: &Test, tree: NodeId) -> &TreeModel {
-    t.w.tree_model(tree).unwrap()
+    t.app.tree_model(tree).unwrap()
 }
 
 fn labels(t: &Test, tree: NodeId) -> Vec<String> {
-    t.w.tree_visible(tree).iter().map(|&i| model(t, tree).item(i).label.clone()).collect()
+    t.app.tree_visible(tree).iter().map(|&i| model(t, tree).item(i).label.clone()).collect()
 }
 
 fn selected(t: &Test, tree: NodeId) -> Vec<String> {
@@ -73,8 +73,8 @@ fn active(t: &Test, tree: NodeId) -> Option<String> {
 /// Screen position inside the row of `item`, `fy` of the way down (0.5:
 /// the middle), at `x` px from the row's left.
 fn at_row(t: &Test, tree: NodeId, item: ItemId, x: f32, fy: f32) -> (f32, f32) {
-    let row = t.w.tree_row(tree, item).expect("the row is on screen");
-    let r = t.rect(row);
+    let row = t.app.tree_row(tree, item).expect("the row is on screen");
+    let r = t.rect_of(row);
     let sy = t.ui.scroll_offset(tree).1;
     (r.x + x, r.y - sy + r.height * fy)
 }
@@ -86,9 +86,9 @@ fn on_label(t: &Test, tree: NodeId, item: ItemId) -> (f32, f32) {
 
 /// The middle of the row's twirl (its second part).
 fn on_twirl(t: &Test, tree: NodeId, item: ItemId) -> (f32, f32) {
-    let row = t.w.tree_row(tree, item).unwrap();
+    let row = t.app.tree_row(tree, item).unwrap();
     let twirl = t.ui.context().node(row).unwrap().children[1];
-    let (x, y) = t.center(twirl);
+    let (x, y) = t.center_of(twirl);
     (x, y - t.ui.scroll_offset(tree).1)
 }
 
@@ -96,9 +96,7 @@ fn click_with(t: &mut Test, at: (f32, f32), mods: Modifiers) -> Vec<Action> {
     // a later time each click, so two clicks are never a double-click
     let now = t.ui.now();
     t.ui.set_time(now + 1.0);
-    let mut a = t.press_with(at, PointerButton::Primary, mods);
-    a.extend(t.release(at));
-    a
+    t.click_with(at, PointerButton::Primary, mods).0
 }
 
 fn click_label(t: &mut Test, tree: NodeId, item: ItemId, mods: Modifiers) -> Vec<Action> {
@@ -120,14 +118,14 @@ fn shows_rows_with_indent_and_parts() {
     let (t, tree, d) = setup();
     assert_eq!(labels(&t, tree), ["Scene", "Camera", "Light", "Cube", "Bevel", "Suzanne"]);
     // indent grows with the level; the twirl of a leaf is hidden by style
-    let row = t.w.tree_row(tree, d.bevel).unwrap();
+    let row = t.app.tree_row(tree, d.bevel).unwrap();
     let kids = t.ui.context().node(row).unwrap().children.clone();
-    assert_eq!(t.rect(kids[0]).width, 32.0, "two levels of 16 px");
+    assert_eq!(t.rect_of(kids[0]).width, 32.0, "two levels of 16 px");
     assert!(t.ui.has_class(row, "leaf"));
-    assert!(t.ui.has_class(t.w.tree_row(tree, d.cube).unwrap(), "open"));
+    assert!(t.ui.has_class(t.app.tree_row(tree, d.cube).unwrap(), "open"));
     // rows sit at their index
-    let r0 = t.rect(t.w.tree_row(tree, d.scene).unwrap());
-    let r3 = t.rect(t.w.tree_row(tree, d.cube).unwrap());
+    let r0 = t.rect_of(t.app.tree_row(tree, d.scene).unwrap());
+    let r3 = t.rect_of(t.app.tree_row(tree, d.cube).unwrap());
     assert_eq!(r3.y - r0.y, 60.0);
 }
 
@@ -152,12 +150,12 @@ fn click_ctrl_click_and_shift_click_select() {
     // a plain click on a selected item selects only it (on release)
     click_label(&mut t, tree, d.bevel, Modifiers::default());
     assert_eq!(selected(&t, tree), ["Bevel"]);
-    assert!(t.ui.has_class(t.w.tree_row(tree, d.bevel).unwrap(), "selected"));
-    assert!(!t.ui.has_class(t.w.tree_row(tree, d.cube).unwrap(), "selected"));
+    assert!(t.ui.has_class(t.app.tree_row(tree, d.bevel).unwrap(), "selected"));
+    assert!(!t.ui.has_class(t.app.tree_row(tree, d.cube).unwrap(), "selected"));
     // the tree-view has the keyboard focus
     assert_eq!(t.ui.focused(), Some(tree));
     // a click on the empty space below the rows clears the selection
-    let r = t.rect(tree);
+    let r = t.rect_of(tree);
     click_with(&mut t, (r.x + 50.0, r.y + r.height - 10.0), Modifiers::default());
     assert!(selected(&t, tree).is_empty());
 }
@@ -178,7 +176,7 @@ fn twirl_expands_and_collapses() {
     click_twirl(&mut t, tree, d.scene, SHIFT);
     assert_eq!(labels(&t, tree), ["Scene", "Camera", "Light", "Cube", "Bevel", "Suzanne"]);
     // the app changes the model: the view follows at the next frame
-    t.w.tree_model_mut(tree).unwrap().set_expanded(d.scene, false);
+    t.app.tree_model_mut(tree).unwrap().set_expanded(d.scene, false);
     t.update();
     assert_eq!(labels(&t, tree), ["Scene"]);
 }
@@ -236,8 +234,8 @@ fn type_ahead_finds_items() {
     t.key(Key::Char('u'));
     assert_eq!(active(&t, tree).as_deref(), Some("Cube"));
     // menu shortcuts do not take plain letters from a focused tree
-    assert!(t.w.wants_key(&t.ui, &Key::Char('x'), Modifiers::default()));
-    assert!(!t.w.wants_key(&t.ui, &Key::Char('x'), CTRL));
+    assert!(t.app.wants_key(&t.ui, &Key::Char('x'), Modifiers::default()));
+    assert!(!t.app.wants_key(&t.ui, &Key::Char('x'), CTRL));
 }
 
 #[test]
@@ -257,7 +255,7 @@ fn filter_shows_matches_with_their_parents() {
     t.update();
     assert_eq!(labels(&t, tree).len(), 6);
     // items hidden in closed parents are found too
-    t.w.tree_model_mut(tree).unwrap().set_expanded(d.cube, false);
+    t.app.tree_model_mut(tree).unwrap().set_expanded(d.cube, false);
     t.ui.set(tree, "filter", "bevel").unwrap();
     t.update();
     assert_eq!(labels(&t, tree), ["Scene", "Cube", "Bevel"]);
@@ -274,13 +272,12 @@ fn rename_with_f2_and_double_click() {
     let a = t.key(Key::Enter);
     assert_eq!(names(&a), ["rename/rename"]);
     assert_eq!(model(&t, tree).item(d.light).label, "Sun");
-    assert_eq!(t.w.tree_event(tree), Some(&TreeEvent::Rename { item: d.light, old: "Light".into() }));
+    assert_eq!(t.app.tree_event(tree), Some(&TreeEvent::Rename { item: d.light, old: "Light".into() }));
     assert_eq!(t.ui.focused(), Some(tree), "the keyboard goes back to the tree");
     assert!(labels(&t, tree).contains(&"Sun".to_string()));
     // double-click, then Escape keeps the old name
     let at = on_label(&t, tree, d.camera);
-    t.click(at);
-    t.click(at);
+    t.double_click(at);
     assert!(t.ui.editing().is_some());
     t.input(Input::Text("Nope".into()));
     let a = t.key(Key::Escape);
@@ -292,20 +289,20 @@ fn rename_with_f2_and_double_click() {
 #[test]
 fn toggles_and_context_menu() {
     let (mut t, tree, d) = setup();
-    let row = t.w.tree_row(tree, d.cube).unwrap();
+    let row = t.app.tree_row(tree, d.cube).unwrap();
     let eye = t.ui.context().node(row).unwrap().children[4];
-    let at = t.center(eye);
+    let at = t.center_of(eye);
     let a = click_with(&mut t, at, Modifiers::default());
     assert_eq!(names(&a), ["toggle/toggle"]);
-    assert_eq!(t.w.tree_event(tree), Some(&TreeEvent::Toggle { item: d.cube, toggle: 0, on: false }));
+    assert_eq!(t.app.tree_event(tree), Some(&TreeEvent::Toggle { item: d.cube, toggle: 0, on: false }));
     assert!(!model(&t, tree).flag(d.cube, 0));
     assert!(t.ui.has_class(eye, "off"));
     assert!(selected(&t, tree).is_empty(), "a toggle does not select");
     // right-click selects the item and asks for a menu at the pointer
     let at = on_label(&t, tree, d.suzanne);
-    let a = t.press_with(at, PointerButton::Secondary, Modifiers::default());
+    let a = t.mouse_down_with(at, PointerButton::Secondary, Modifiers::default());
     assert_eq!(names(&a), ["sel/change", "menu/context-menu"]);
-    assert_eq!(t.w.tree_event(tree), Some(&TreeEvent::ContextMenu { item: Some(d.suzanne) }));
+    assert_eq!(t.app.tree_event(tree), Some(&TreeEvent::ContextMenu { item: Some(d.suzanne) }));
     let menu = a.iter().find(|a| a.event == "context-menu").unwrap();
     assert_eq!((menu.x, menu.y), at);
     assert_eq!(selected(&t, tree), ["Suzanne"]);
@@ -315,7 +312,7 @@ fn toggles_and_context_menu() {
 fn drag_to(t: &mut Test, tree: NodeId, from: ItemId, to: ItemId, fy: f32) -> Vec<Action> {
     let start = on_label(t, tree, from);
     let end = at_row(t, tree, to, 150.0, fy);
-    t.drag(start, end, Modifiers::default())
+    t.drag_mods(start, end, Modifiers::default())
 }
 
 #[test]
@@ -324,28 +321,28 @@ fn drag_moves_above_below_and_into() {
     // into Suzanne
     let a = drag_to(&mut t, tree, d.light, d.suzanne, 0.5);
     assert_eq!(names(&a), ["sel/change", "move/move"]);
-    let m = match t.w.tree_event(tree) {
+    let m = match t.app.tree_event(tree) {
         Some(TreeEvent::Move(m)) => m.clone(),
         e => panic!("{e:?}"),
     };
     assert_eq!(m, TreeMove { items: vec![d.light], target: d.suzanne, position: DropPosition::Into });
     // nothing changed until the app applies it
     assert_eq!(labels(&t, tree), ["Scene", "Camera", "Light", "Cube", "Bevel", "Suzanne"]);
-    assert!(t.w.tree_model_mut(tree).unwrap().apply_move(&m));
-    t.w.tree_model_mut(tree).unwrap().set_expanded(d.suzanne, true);
+    assert!(t.app.tree_model_mut(tree).unwrap().apply_move(&m));
+    t.app.tree_model_mut(tree).unwrap().set_expanded(d.suzanne, true);
     t.update();
     assert_eq!(labels(&t, tree), ["Scene", "Camera", "Cube", "Bevel", "Suzanne", "Light"]);
     // above Camera (the top quarter of its row)
     drag_to(&mut t, tree, d.bevel, d.camera, 0.1);
-    let Some(TreeEvent::Move(m)) = t.w.tree_event(tree).cloned() else { panic!() };
+    let Some(TreeEvent::Move(m)) = t.app.tree_event(tree).cloned() else { panic!() };
     assert_eq!((m.target, m.position), (d.camera, DropPosition::Before));
-    t.w.tree_model_mut(tree).unwrap().apply_move(&m);
+    t.app.tree_model_mut(tree).unwrap().apply_move(&m);
     t.update();
     assert_eq!(labels(&t, tree), ["Scene", "Bevel", "Camera", "Cube", "Suzanne", "Light"]);
     // below an open item: before its first child
     let (_, _) = (d.scene, d.cube);
     drag_to(&mut t, tree, d.cube, d.suzanne, 0.9);
-    let Some(TreeEvent::Move(m)) = t.w.tree_event(tree).cloned() else { panic!() };
+    let Some(TreeEvent::Move(m)) = t.app.tree_event(tree).cloned() else { panic!() };
     assert_eq!((m.target, m.position), (d.light, DropPosition::Before));
     // never into itself or its own child
     let a = drag_to(&mut t, tree, d.scene, d.camera, 0.5);
@@ -356,67 +353,67 @@ fn drag_moves_above_below_and_into() {
 fn drag_shows_the_line_and_highlight() {
     let (mut t, tree, d) = setup();
     let start = on_label(&t, tree, d.camera);
-    t.press_with(start, PointerButton::Primary, Modifiers::default());
+    t.mouse_down_with(start, PointerButton::Primary, Modifiers::default());
     // move into Cube: the row is highlighted
     let into = at_row(&t, tree, d.cube, 150.0, 0.5);
     t.input(Input::PointerMove { x: start.0, y: start.1 + 8.0 });
     t.input(Input::PointerMove { x: into.0, y: into.1 });
-    assert!(t.ui.has_class(t.w.tree_row(tree, d.cube).unwrap(), "drop-into"));
+    assert!(t.ui.has_class(t.app.tree_row(tree, d.cube).unwrap(), "drop-into"));
     // to the top edge of Suzanne: an insertion line at the row's top
     let above = at_row(&t, tree, d.suzanne, 150.0, 0.1);
     t.input(Input::PointerMove { x: above.0, y: above.1 });
-    assert!(!t.ui.has_class(t.w.tree_row(tree, d.cube).unwrap(), "drop-into"));
+    assert!(!t.ui.has_class(t.app.tree_row(tree, d.cube).unwrap(), "drop-into"));
     let body = t.ui.context().node(tree).unwrap().children[0];
     let line = *t.ui.context().node(body).unwrap().children.last().unwrap();
-    let suzanne = t.rect(t.w.tree_row(tree, d.suzanne).unwrap());
-    let l = t.rect(line);
+    let suzanne = t.rect_of(t.app.tree_row(tree, d.suzanne).unwrap());
+    let l = t.rect_of(line);
     assert_eq!((l.y + 1.0, l.height), (suzanne.y, 2.0));
     assert_eq!(l.x - suzanne.x, 16.0, "indented like the target");
     // Escape cancels: no move, no line
     let a = t.key(Key::Escape);
     assert!(!names(&a).contains(&"move/move".to_string()));
-    t.release(above);
-    assert_eq!(t.rect(line).height, 0.0, "hidden");
+    t.mouse_up(above);
+    assert_eq!(t.rect_of(line).height, 0.0, "hidden");
 }
 
 #[test]
 fn drag_opens_closed_items_and_scrolls_at_the_edges() {
-    let mut t = Test::new(MARKUP);
-    let tree = t.node("tree");
+    let mut t = Test::open(MARKUP);
+    let tree = t.by_id("tree");
     let mut m = TreeModel::new();
     let mut items = Vec::new();
     for i in 0..40 {
         items.push(m.add(None, format!("Item {i}")));
     }
     let child = m.add(Some(items[2]), "Child");
-    t.w.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
     t.update();
     // rest on the closed Item 2: it opens after a while
     let start = on_label(&t, tree, items[0]);
     let over = at_row(&t, tree, items[2], 150.0, 0.5);
-    t.press_with(start, PointerButton::Primary, Modifiers::default());
+    t.mouse_down_with(start, PointerButton::Primary, Modifiers::default());
     t.input(Input::PointerMove { x: over.0, y: over.1 });
-    assert!(t.w.wake_at().is_some(), "a frame is needed to open it");
-    assert!(!t.w.tree_visible(tree).contains(&child));
+    assert!(t.app.wake_at().is_some(), "a frame is needed to open it");
+    assert!(!t.app.tree_visible(tree).contains(&child));
     t.ui.set_time(t.ui.now() + 1.0);
     t.update();
-    assert!(t.w.tree_visible(tree).contains(&child), "opened");
+    assert!(t.app.tree_visible(tree).contains(&child), "opened");
     // near the bottom edge the view scrolls
-    let r = t.rect(tree);
+    let r = t.rect_of(tree);
     t.input(Input::PointerMove { x: over.0, y: r.y + r.height - 3.0 });
     for _ in 0..10 {
         t.ui.set_time(t.ui.now() + 0.03);
         t.update();
     }
     assert!(t.ui.scroll_offset(tree).1 > 50.0, "scrolled: {}", t.ui.scroll_offset(tree).1);
-    t.release((over.0, r.y + r.height - 3.0));
-    assert_eq!(t.w.wake_at(), None);
+    t.mouse_up((over.0, r.y + r.height - 3.0));
+    assert_eq!(t.app.wake_at(), None);
 }
 
 #[test]
 fn only_rows_on_screen_are_nodes() {
-    let mut t = Test::new(MARKUP);
-    let tree = t.node("tree");
+    let mut t = Test::open(MARKUP);
+    let tree = t.by_id("tree");
     // 100,000 items, ten levels deep, all open
     let mut m = TreeModel::new();
     let mut parents: Vec<Option<ItemId>> = vec![None];
@@ -429,27 +426,27 @@ fn only_rows_on_screen_are_nodes() {
         }
     }
     let nodes_before = t.ui.context().tree().len();
-    t.w.set_tree_model(&mut t.ui, tree, m).unwrap();
+    t.app.set_tree_model(&mut t.ui, tree, m).unwrap();
     t.update();
-    assert_eq!(t.w.tree_visible(tree).len(), 100_000);
-    let rows = t.w.tree_row_nodes(tree);
+    assert_eq!(t.app.tree_visible(tree).len(), 100_000);
+    let rows = t.app.tree_row_nodes(tree);
     assert!(rows <= 20, "{rows} row nodes for a 200 px view");
     let made = t.ui.context().tree().len() - nodes_before;
     assert!(made < 200, "{made} nodes");
     // scroll to the end: the same nodes show the last rows
     t.ui.set_scroll_offset(tree, 0.0, 2_000_000.0);
     t.update();
-    let last = *t.w.tree_visible(tree).last().unwrap();
-    assert!(t.w.tree_row(tree, last).is_some(), "the last row is on screen");
-    assert_eq!(t.w.tree_row_nodes(tree), rows);
+    let last = *t.app.tree_visible(tree).last().unwrap();
+    assert!(t.app.tree_row(tree, last).is_some(), "the last row is on screen");
+    assert_eq!(t.app.tree_row_nodes(tree), rows);
     assert_eq!(t.ui.context().tree().len() - nodes_before, made);
     // End key from the top selects and shows the last item
     t.ui.set_scroll_offset(tree, 0.0, 0.0);
     t.update();
     t.ui.focus(Some(tree));
     t.key(Key::End);
-    assert_eq!(t.w.tree_model(tree).unwrap().active(), Some(last));
-    assert!(t.w.tree_row(tree, last).is_some());
+    assert_eq!(t.app.tree_model(tree).unwrap().active(), Some(last));
+    assert!(t.app.tree_row(tree, last).is_some());
 }
 
 #[test]

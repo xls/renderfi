@@ -83,6 +83,8 @@ struct CContext {
     actions: UnsafeCell<(VecDeque<Action>, Option<Action>)>,
     /// Owner thread only: the text returned by the last dump call.
     dump: UnsafeCell<String>,
+    /// Owner thread only: the MIME type returned by the last rfAcceptDrop.
+    drop_accept: UnsafeCell<String>,
     /// Native widget callbacks running now. While it is not 0 the UI is in
     /// use: owner calls return RF_ERROR_BUSY and tree changes are queued.
     busy: Arc<std::sync::atomic::AtomicU32>,
@@ -364,6 +366,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             types: Default::default(),
             actions: UnsafeCell::new((VecDeque::new(), None)),
             dump: UnsafeCell::new(String::new()),
+            drop_accept: UnsafeCell::new(String::new()),
             busy: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
@@ -1238,6 +1241,22 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         RF_INPUT_KEY_UP => Input::Key { key: key()?, pressed: false, mods },
         RF_INPUT_TEXT => Input::Text(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
         RF_INPUT_IME_PREEDIT => Input::ImePreedit(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
+        RF_INPUT_DROP_ENTER => {
+            let mimes = unsafe { str_arg(e.text, e.textLength) }?;
+            Input::DropEnter { x: e.x, y: e.y, mimes: mimes.lines().map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect() }
+        }
+        RF_INPUT_DROP_MOVE => Input::DropMove { x: e.x, y: e.y },
+        RF_INPUT_DROP_LEAVE => Input::DropLeave,
+        RF_INPUT_DROP => {
+            let mime = unsafe { str_arg(e.text, e.textLength) }?.trim().to_string();
+            let data = match (e.data.is_null(), e.dataLength) {
+                (_, 0) => Vec::new(),
+                (true, _) => return None,
+                (false, n) => unsafe { std::slice::from_raw_parts(e.data as *const u8, n) }.to_vec(),
+            };
+            Input::Drop { x: e.x, y: e.y, mime, data }
+        }
+        RF_INPUT_POINTER_CANCEL => Input::PointerCancel,
         _ => return None,
     })
 }
@@ -1255,6 +1274,27 @@ pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent
         let Some(input) = input_from_c(unsafe { &*pEvent }) else { return RF_ERROR_INVALID_ARGUMENT };
         let actions = ui.input(input);
         unsafe { (*c.actions.get()).0.extend(actions) };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfAcceptDrop(context: RfContext, pMime: *mut *const c_char, pMimeLength: *mut usize) -> RfResult {
+    guard(|| {
+        let (c, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pMime.is_null() || pMimeLength.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let Some(mime) = ui.drop_accept() else { return RF_EMPTY };
+        let kept = unsafe { &mut *c.drop_accept.get() };
+        *kept = mime;
+        unsafe {
+            *pMime = kept.as_ptr() as *const c_char;
+            *pMimeLength = kept.len();
+        }
         RF_SUCCESS
     })
 }

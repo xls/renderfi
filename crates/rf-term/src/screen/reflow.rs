@@ -27,6 +27,9 @@ pub(super) fn reflow(rows: Vec<Row>, cols: usize, points: &mut [Point]) -> Vec<R
     order.sort_by_key(|&i| points[i]);
     let mut next_point = 0;
     let mut line: Vec<Cell> = Vec::new();
+    // The cluster texts of the line: a cluster cell of `line` holds its
+    // index here in `ch` (as a number) until it lands in a new row.
+    let mut texts: Vec<Box<str>> = Vec::new();
     // points of the current line: (index in `points`, offset in the line)
     let mut line_points: Vec<(usize, usize)> = Vec::new();
     let mut rows = rows.into_iter().enumerate().peekable();
@@ -42,7 +45,7 @@ pub(super) fn reflow(rows: Vec<Row>, cols: usize, points: &mut [Point]) -> Vec<R
             if cells.last().is_some_and(|c| c.attr.has(flags::WRAP_PAD)) {
                 cells.pop();
             }
-            line.extend_from_slice(&cells);
+            take_cells(&mut line, &mut texts, &cells, &row.clusters);
             continue;
         }
         // the text, and the blank cells up to a point (the cursor after a space stays there)
@@ -58,10 +61,11 @@ pub(super) fn reflow(rows: Vec<Row>, cols: usize, points: &mut [Point]) -> Vec<R
             }
             out.push(row);
         } else {
-            line.extend_from_slice(&row.cells[..end]);
-            wrap_line(&line, cols, &mut out, &line_points, points);
+            take_cells(&mut line, &mut texts, &row.cells[..end], &row.clusters);
+            wrap_line(&line, &texts, cols, &mut out, &line_points, points);
         }
         line.clear();
+        texts.clear();
         line_points.clear();
     }
     // points below the last row go to the last row
@@ -77,9 +81,29 @@ fn content_end(cells: &[Cell]) -> usize {
     cells.iter().rposition(|c| *c != blank).map_or(0, |i| i + 1)
 }
 
-/// Cut one logical line into rows of `cols` and move its points.
-fn wrap_line(line: &[Cell], cols: usize, out: &mut Vec<Row>, line_points: &[(usize, usize)], points: &mut [Point]) {
-    let mut row = Row { cells: Vec::with_capacity(cols), wrapped: false };
+/// Add the cells of a row to `line`. A cell that holds a grapheme cluster
+/// gets its text out of the row's table (`clusters`) into `texts`.
+fn take_cells(line: &mut Vec<Cell>, texts: &mut Vec<Box<str>>, cells: &[Cell], clusters: &[Box<str>]) {
+    if clusters.is_empty() {
+        line.extend_from_slice(cells);
+        return;
+    }
+    let row = Row { cells: Vec::new(), wrapped: false, clusters: clusters.to_vec() };
+    for cell in cells {
+        let mut cell = *cell;
+        if let Some(text) = row.cluster(&cell) {
+            texts.push(text.into());
+            cell.ch = char::from_u32(texts.len() as u32 - 1).unwrap_or(' ');
+        }
+        line.push(cell);
+    }
+}
+
+/// Cut one logical line into rows of `cols` and move its points. `texts`:
+/// the cluster texts of the line (see `take_cells`).
+fn wrap_line(line: &[Cell], texts: &[Box<str>], cols: usize, out: &mut Vec<Row>, line_points: &[(usize, usize)], points: &mut [Point]) {
+    let mut row = Row::default();
+    row.cells.reserve(cols);
     // where each cell of the line went, only when a point needs it
     let mut place: Vec<Point> = if line_points.is_empty() { Vec::new() } else { Vec::with_capacity(line.len()) };
     let track = !line_points.is_empty();
@@ -105,13 +129,24 @@ fn wrap_line(line: &[Cell], cols: usize, out: &mut Vec<Row>, line_points: &[(usi
                 row.cells.push(pad);
             }
             row.wrapped = true;
-            out.push(std::mem::replace(&mut row, Row { cells: Vec::with_capacity(cols), wrapped: false }));
+            out.push(std::mem::take(&mut row));
+            row.cells.reserve(cols);
         }
         for k in 0..w {
             if track {
                 place.push((out.len(), row.cells.len()));
             }
-            row.cells.push(line[i + k]);
+            let cell = line[i + k];
+            row.cells.push(cell);
+            if cell.attr.has(flags::CLUSTER) {
+                // back into a row: its text goes into that row's table
+                let x = row.cells.len() - 1;
+                let text = texts.get(cell.ch as usize).map_or("", |t| &**t);
+                row.cells[x].attr.flags &= !flags::CLUSTER;
+                if !row.set_cluster(x, text) {
+                    row.cells[x].ch = text.chars().next().unwrap_or(' ');
+                }
+            }
         }
         i += w;
     }

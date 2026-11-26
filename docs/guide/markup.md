@@ -42,7 +42,7 @@ The built-in types:
 |---|---|---|
 | `box` | A rectangle that lays out its children. Like a `div`. | none |
 | `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args` |
-| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password` |
+| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
@@ -69,10 +69,17 @@ Every type has the properties of `box` (below). Types are matched by their exact
 ### text and rich text
 
 `text` shows its `text` property. Content in the tag is the same thing.
-Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). `font-style: italic` uses the italic face of the font set (`FontSet::mono_italic` and `mono_bold_italic` for mono text; sans text has no italic face yet).
+Inside, `<span>`, `<b>`, `<i>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). Pieces do not nest: for bold italic use one `<span>` with both properties. A bold or italic face comes from the family when it has one (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)), else it is made from the regular face.
 
 ```html
-<text style="font-size: 14">Plain, <b>bold</b>, <code>mono</code> and <span style="color: #ffa040">orange</span>.</text>
+<text style="font-size: 14">Plain, <b>bold</b>, <i>italic</i>, <code>mono</code>, <span style="color: #ffa040">orange</span>
+  and <span style="font-weight: bold; font-style: italic">bold italic</span>.</text>
+```
+
+Emoji and text in any script can go straight into the markup. With only the built-in fonts they show as empty boxes: call `ui.enable_system_fonts()` (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)).
+
+```html
+<text>Done 🎉 Three files saved, one skipped ⚠️. 日本語, 한국어, Ελληνικά.</text>
 ```
 
 Any other child of a `text` flows in the text like a word (HTML `inline-block`). It can be a box, an `svg`, an `image` or a widget.
@@ -99,6 +106,11 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 - Clicking or tabbing to an input starts editing with all text selected.
 - To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
 - `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The `password-field` widget adds a show/hide button.
+- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), and `validate` (validators the app registered, by name).
+
+```html
+<input id="zip" required pattern="\d{5}" min-length="5" max-length="5" style="height: 24"/>
+```
 
 ### textarea
 
@@ -326,7 +338,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
-| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text. See [the app loop](app-loop.md) for the window side |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text; for an image it is the name of the image it is decoded into (`drop:1`, ...), ready for `<image src>`. See [the app loop](app-loop.md) for the window side |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -489,6 +501,10 @@ Rules to know:
 | `expanded` | `true` or `false` for an item that can open (tree items, menus). `none`: it cannot open. |
 | `selected` | The item is selected (tree items, list options). |
 | `active-descendant` | The `id` of the item the user is on in a list that keeps the focus elsewhere: a combo box's input sets it to the highlighted suggestion, which a screen reader then reads as focused. |
+| `described-by` | The `id` of a node whose text describes this one (an error message, a hint). Screen readers read it after the name; `dump_accessibility` shows it as `description="..."`. |
+| `validity` | Set by form validation: `valid`, `invalid`, `user-invalid` (default `none`). CSS reads it as `:valid`, `:invalid` and `:user-invalid`. See [App kit](app-kit.md#form-validation). |
+
+`ui.accessible_name(node)` gives the name of one node, as the tree computes it.
 
 `ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
 

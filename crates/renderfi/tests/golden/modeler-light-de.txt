@@ -11,7 +11,7 @@ box #root [0 0 1600x1000]
     menu [191 2 79x22] title="Edit" title-key="menu.edit"
       menu-title [199 5.5 63x15] text="Edit" text-key="menu.edit" shown="Bearbeiten"
       menu-item [191 2 0x0] on-click="edit.undo" shortcut="Ctrl+Z" text="Undo" text-key="edit.undo" shown="Rückgängig"
-      menu-item [191 2 0x0] on-click="edit.redo" shortcut="Shift+Ctrl+Z" text="Redo" text-key="edit.redo" shown="Wiederholen"
+      menu-item [191 2 0x0] on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text="Redo" text-key="edit.redo" shown="Wiederholen"
       menu-separator [191 2 0x0]
       menu-item [191 2 0x0] on-click="edit.prefs" text="Preferences…" text-key="edit.prefs" shown="Einstellungen…"
     menu [272 2 82x22] title="Add" title-key="menu.add"
@@ -193,27 +193,27 @@ box #root [0 0 1600x1000]
                   prop-row [1294 340 292x22]
                     prop-label [1294 343.5 72x15] text="Location" text-key="field.location" shown="Position"
                     prop-cells [1370 341 216x20]
-                      number-field [1370 341 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
+                      number-field [1370 341 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0,00 m"
                         number-arrow .dec [1371 342 14x18] left=0px
                           svg [1372 345 12x12] src="rf-left"
                         number-label [1370 341 0x0] display=none
-                        number-value [1371 344 67.333336x14] text="0.00 m"
+                        number-value [1371 344 67.333336x14] text="0,00 m"
                         number-arrow .inc [1424.3334 342 14x18] right=0px
                           svg [1425.3334 345 12x12] src="rf-right"
                         number-editor [1370 341 0x0]
-                      number-field [1443.3334 341 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
+                      number-field [1443.3334 341 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=1.25 value-text="1,25 m"
                         number-arrow .dec [1444.3334 342 14x18] left=0px
                           svg [1445.3334 345 12x12] src="rf-left"
                         number-label [1443.3334 341 0x0] display=none
-                        number-value [1444.3334 344 67.333336x14] text="1.25 m"
+                        number-value [1444.3334 344 67.333336x14] text="1,25 m"
                         number-arrow .inc [1497.6667 342 14x18] right=0px
                           svg [1498.6667 345 12x12] src="rf-right"
                         number-editor [1443.3334 341 0x0]
-                      number-field [1516.6666 341 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
+                      number-field [1516.6666 341 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0,00 m"
                         number-arrow .dec [1517.6666 342 14x18] left=0px
                           svg [1518.6666 345 12x12] src="rf-left"
                         number-label [1516.6666 341 0x0] display=none
-                        number-value [1517.6666 344 67.333336x14] text="0.00 m"
+                        number-value [1517.6666 344 67.333336x14] text="0,00 m"
                         number-arrow .inc [1571 342 14x18] right=0px
                           svg [1572 345 12x12] src="rf-right"
                         number-editor [1516.6666 341 0x0]
@@ -247,27 +247,27 @@ box #root [0 0 1600x1000]
                   prop-row [1294 392 292x22]
                     prop-label [1294 395.5 72x15] text="Scale" text-key="field.scale" shown="Skalierung"
                     prop-cells [1370 393 216x20]
-                      number-field [1370 393 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
+                      number-field [1370 393 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1,000"
                         number-arrow .dec [1371 394 14x18] left=0px
                           svg [1372 397 12x12] src="rf-left"
                         number-label [1370 393 0x0] display=none
-                        number-value [1371 396 67.333336x14] text="1.000"
+                        number-value [1371 396 67.333336x14] text="1,000"
                         number-arrow .inc [1424.3334 394 14x18] right=0px
                           svg [1425.3334 397 12x12] src="rf-right"
                         number-editor [1370 393 0x0]
-                      number-field [1443.3334 393 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
+                      number-field [1443.3334 393 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1,000"
                         number-arrow .dec [1444.3334 394 14x18] left=0px
                           svg [1445.3334 397 12x12] src="rf-left"
                         number-label [1443.3334 393 0x0] display=none
-                        number-value [1444.3334 396 67.333336x14] text="1.000"
+                        number-value [1444.3334 396 67.333336x14] text="1,000"
                         number-arrow .inc [1497.6667 394 14x18] right=0px
                           svg [1498.6667 397 12x12] src="rf-right"
                         number-editor [1443.3334 393 0x0]
-                      number-field [1516.6666 393 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1.000"
+                      number-field [1516.6666 393 69.333336x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=3 step=0.1 unit="" value=1 value-text="1,000"
                         number-arrow .dec [1517.6666 394 14x18] left=0px
                           svg [1518.6666 397 12x12] src="rf-left"
                         number-label [1516.6666 393 0x0] display=none
-                        number-value [1517.6666 396 67.333336x14] text="1.000"
+                        number-value [1517.6666 396 67.333336x14] text="1,000"
                         number-arrow .inc [1571 394 14x18] right=0px
                           svg [1572 397 12x12] src="rf-right"
                         number-editor [1516.6666 393 0x0]
@@ -348,11 +348,11 @@ box #root [0 0 1600x1000]
                   svg .tl-search-icon [119 667.5 11x11] src="tl-search"
                   input .tl-search [134 665 67x16] on-change="timeline:search" placeholder="Search" placeholder-key="timeline.search"
                 box .tl-tools [216 663 86x20]
-                  button .tl-tool [216 663 20x20] on-click="timeline:tool" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"
+                  button .tl-tool .tl-shy-btn [216 663 20x20] checked=false on-click="timeline:hide-shy" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"
                     svg [219 666 14x14] src="tl-shy"
-                  button .tl-tool [238 663 20x20] on-click="timeline:tool" tooltip="Frame blending" tooltip-key="timeline.tip.blend"
+                  button .tl-tool .tl-blend-btn [238 663 20x20] checked=false on-click="timeline:frame-blending" tooltip="Frame blending" tooltip-key="timeline.tip.blend"
                     svg [241 666 14x14] src="tl-blend"
-                  button .tl-tool [260 663 20x20] on-click="timeline:tool" tooltip="Motion blur" tooltip-key="timeline.tip.blur"
+                  button .tl-tool .tl-blur-btn [260 663 20x20] checked=false on-click="timeline:motion-blur" tooltip="Motion blur" tooltip-key="timeline.tip.blur"
                     svg [263 666 14x14] src="tl-blur"
                   button .tl-tool .tl-snap-btn [282 663 20x20] checked=true on-click="timeline:snap" tooltip="Snap keys to the playhead and markers" tooltip-key="timeline.tip.snap"
                     svg [285 666 14x14] src="tl-snap"
@@ -372,7 +372,8 @@ box #root [0 0 1600x1000]
                   svg .tl-col-icon [56 690 14x14] src="tl-lock"
                 box .tl-label .tl-col-label [78 691.5 11x11]
                 text .tl-num [95 690.5 16x13] text="#"
-                text .tl-col-name [151 690.5 121x13] text="Layer Name" text-key="timeline.col.name" shown="Ebenenname"
+                text .tl-col-name [151 690.5 99x13] text="Layer Name" text-key="timeline.col.name" shown="Ebenenname"
+                svg .tl-col-icon .tl-shy [256 690 14x14] src="tl-shy"
                 text .tl-mode .tl-col [276 690.5 84x13] text="Mode" text-key="timeline.col.mode" shown="Modus"
                 text .tl-t .tl-col [364 690.5 18x13] text="T"
                 text .tl-matte .tl-col [386 690.5 88x13] text="Track Matte" text-key="timeline.col.matte" shown="Bewegte Maske"
@@ -388,8 +389,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 711 16x14] text="1"
                   svg .tl-twirl [115 711 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl-open"
                   svg .tl-type [133 711 14x14] src="tl-type-text"
-                  box .tl-name [151 711 121x14]
+                  box .tl-name [151 711 99x14]
                     text [151 711 22x14] text="Title"
+                  svg .tl-switch .tl-shy [256 711 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [276 709 84x18] label="Mode" on-change="timeline:mode" value="Normal"
                     select-text [283 711.5 58x13] text="Normal"
                     svg .select-arrow [345 712 12x12] src="rf-down"
@@ -413,7 +415,7 @@ box #root [0 0 1600x1000]
                     option [386 709 0x0] text="2. Mask" value="1"
                     option [386 709 0x0] text="3. Camera Rig" value="2"
                     option [386 709 0x0] text="4. Background" value="3"
-                  svg .tl-whip [478 711 14x14] src="tl-whip"
+                  svg .tl-whip [478 711 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [496 709 96x18] label="Parent" on-change="timeline:parent" value=""
                     select-text [503 711.5 70x13] text=""
                     svg .select-arrow [577 712 12x12] src="rf-down"
@@ -431,19 +433,19 @@ box #root [0 0 1600x1000]
                   box .tl-name [154 735 96x14]
                     text [154 735 42x14] text="Position"
                   box .tl-values [254 734 338x16]
-                    number-field .tl-value [254 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=960 value-text="960.0"
+                    number-field .tl-value [254 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=960 value-text="960,0"
                       number-arrow .dec [254 734 0x0] left=0px
                         svg [254 734 0x0] src="rf-left"
                       number-label [254 734 0x0] display=none
-                      number-value [258 735 33x14] text="960.0"
+                      number-value [258 735 33x14] text="960,0"
                       number-arrow .inc [254 734 0x0] right=0px
                         svg [254 734 0x0] src="rf-right"
                       number-editor [254 734 0x0]
-                    number-field .tl-value [297 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=525.92 value-text="525.9"
+                    number-field .tl-value [297 734 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=525.92 value-text="525,9"
                       number-arrow .dec [297 734 0x0] left=0px
                         svg [297 734 0x0] src="rf-left"
                       number-label [297 734 0x0] display=none
-                      number-value [301 735 33x14] text="525.9"
+                      number-value [301 735 33x14] text="525,9"
                       number-arrow .inc [297 734 0x0] right=0px
                         svg [297 734 0x0] src="rf-right"
                       number-editor [297 734 0x0]
@@ -475,8 +477,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 782 16x14] text="2"
                   svg .tl-twirl [115 782 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl-open"
                   svg .tl-type [133 782 14x14] src="tl-type-shape"
-                  box .tl-name [151 782 121x14]
+                  box .tl-name [151 782 99x14]
                     text [151 782 28x14] text="Mask"
+                  svg .tl-switch .tl-shy [256 782 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [276 780 84x18] label="Mode" on-change="timeline:mode" value="Screen"
                     select-text [283 782.5 58x13] text="Screen"
                     svg .select-arrow [345 783 12x12] src="rf-down"
@@ -500,7 +503,7 @@ box #root [0 0 1600x1000]
                     option [386 780 0x0] text="1. Title" value="0"
                     option [386 780 0x0] text="3. Camera Rig" value="2"
                     option [386 780 0x0] text="4. Background" value="3"
-                  svg .tl-whip [478 782 14x14] src="tl-whip"
+                  svg .tl-whip [478 782 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [496 780 96x18] label="Parent" on-change="timeline:parent" value="2"
                     select-text [503 782.5 70x13] text="3. Camera Rig"
                     svg .select-arrow [577 783 12x12] src="rf-down"
@@ -518,11 +521,11 @@ box #root [0 0 1600x1000]
                   box .tl-name [154 806 96x14]
                     text [154 806 44x14] text="Rotation"
                   box .tl-values [254 805 338x16]
-                    number-field .tl-value [254 805 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="°" value=84.55515151515152 value-text="84.6°"
+                    number-field .tl-value [254 805 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="°" value=84.55515151515152 value-text="84,6°"
                       number-arrow .dec [254 805 0x0] left=0px
                         svg [254 805 0x0] src="rf-left"
                       number-label [254 805 0x0] display=none
-                      number-value [258 806 33x14] text="84.6°"
+                      number-value [258 806 33x14] text="84,6°"
                       number-arrow .inc [254 805 0x0] right=0px
                         svg [254 805 0x0] src="rf-right"
                       number-editor [254 805 0x0]
@@ -554,8 +557,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 853 16x14] text="3"
                   svg .tl-twirl [115 853 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 853 14x14] src="tl-type-null"
-                  box .tl-name [151 853 121x14]
+                  box .tl-name [151 853 99x14]
                     text [151 853 60x14] text="Camera Rig"
+                  svg .tl-switch .tl-shy [256 853 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [276 851 84x18] label="Mode" on-change="timeline:mode" value="Normal"
                     select-text [283 853.5 58x13] text="Normal"
                     svg .select-arrow [345 854 12x12] src="rf-down"
@@ -579,7 +583,7 @@ box #root [0 0 1600x1000]
                     option [386 851 0x0] text="1. Title" value="0"
                     option [386 851 0x0] text="2. Mask" value="1"
                     option [386 851 0x0] text="4. Background" value="3"
-                  svg .tl-whip [478 853 14x14] src="tl-whip"
+                  svg .tl-whip [478 853 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [496 851 96x18] label="Parent" on-change="timeline:parent" value=""
                     select-text [503 853.5 70x13] text=""
                     svg .select-arrow [577 854 12x12] src="rf-down"
@@ -597,8 +601,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 878 16x14] text="4"
                   svg .tl-twirl [115 878 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 878 14x14] src="tl-type-solid"
-                  box .tl-name [151 878 121x14]
+                  box .tl-name [151 878 99x14]
                     text [151 878 63x14] text="Background"
+                  svg .tl-switch .tl-shy [256 878 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [276 876 84x18] label="Mode" on-change="timeline:mode" value="Normal"
                     select-text [283 878.5 58x13] text="Normal"
                     svg .select-arrow [345 879 12x12] src="rf-down"
@@ -622,7 +627,7 @@ box #root [0 0 1600x1000]
                     option [386 876 0x0] text="1. Title" value="0"
                     option [386 876 0x0] text="2. Mask" value="1"
                     option [386 876 0x0] text="3. Camera Rig" value="2"
-                  svg .tl-whip [478 878 14x14] src="tl-whip"
+                  svg .tl-whip [478 878 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [496 876 96x18] label="Parent" on-change="timeline:parent" value=""
                     select-text [503 878.5 70x13] text=""
                     svg .select-arrow [577 879 12x12] src="rf-down"
@@ -640,8 +645,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 932 16x14] text="5"
                   svg .tl-twirl .tl-empty [115 932 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 932 14x14] src="tl-type-footage"
-                  box .tl-name [151 932 121x14]
+                  box .tl-name [151 932 99x14]
                     text [151 932 69x14] text="Interview-HD"
+                  box .tl-shy [256 932 14x14]
                   box .tl-mode .tl-meter [276 936.5 84x5]
                     box .tl-meter-fill [276 936.5 57.96x5] width=69%
                   box .tl-t [364 939 18x0]
@@ -658,8 +664,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 1005 16x14] text="6"
                   svg .tl-twirl .tl-empty [115 1005 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 1005 14x14] src="tl-type-audio"
-                  box .tl-name [151 1005 121x14]
+                  box .tl-name [151 1005 99x14]
                     text [151 1005 92x14] text="Special People-SD"
+                  box .tl-shy [256 1005 14x14]
                   box .tl-mode .tl-meter [276 1009.5 84x5]
                     box .tl-meter-fill [276 1009.5 29.4x5] width=35%
                   box .tl-t [364 1012 18x0]
@@ -676,8 +683,9 @@ box #root [0 0 1600x1000]
                   text .tl-num [95 1068 16x14] text="7"
                   svg .tl-twirl .tl-empty [115 1068 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 1068 14x14] src="tl-type-audio"
-                  box .tl-name [151 1068 121x14]
+                  box .tl-name [151 1068 99x14]
                     text [151 1068 52x14] text="Untitled-7"
+                  box .tl-shy [256 1068 14x14]
                   box .tl-mode .tl-meter [276 1072.5 84x5]
                     box .tl-meter-fill [276 1072.5 0x5] width=0%
                   box .tl-t [364 1075 18x0]
@@ -769,9 +777,9 @@ box #root [0 0 1600x1000]
                     box .tl-work-line [614.6836 696 778.90625x2]
                     box .tl-work-handle .tl-start [614.6836 696 6x8] on-drag="timeline:work-start"
                     box .tl-work-handle .tl-end [1387.5898 696 6x8] on-drag="timeline:work-end"
-                  button .tl-marker [803.91016 694 11x11] color=#e0a030ff left=20.703125% tooltip="Intro"
+                  button .tl-marker [803.91016 694 11x11] color=#e0a030ff left=20.703125% on-drag="timeline:marker" tooltip="Intro"
                     svg [803.91016 694 11x11] src="tl-marker"
-                  button .tl-marker [1193.3633 694 11x11] color=#d05050ff left=59.765625% tooltip="Drop"
+                  button .tl-marker [1193.3633 694 11x11] color=#d05050ff left=59.765625% on-drag="timeline:marker" tooltip="Drop"
                     svg [1193.3633 694 11x11] src="tl-marker"
               box .tl-view [603 706 997x250]
                 box .tl-lanes [603 706 997x250] on-click="timeline:lanes" on-drag="timeline:lanes"
@@ -846,6 +854,8 @@ box #root [0 0 1600x1000]
                   box .tl-graph-labels [603 706 0x0]
                   box .tl-scaled .tl-graph-world [603 706 0x0] left=-0% width=100%
                   box .tl-graph-tools [603 706 0x0]
+                    button .tl-tool .tl-graph-kind [603 706 0x0] on-click="timeline:graph-kind" tooltip="Speed graph (off: value graph)" tooltip-key="timeline.tip.speed"
+                      svg [603 706 0x0] src="tl-speed"
                     button .tl-tool [603 706 0x0] on-click="timeline:fit" tooltip="Fit all curves to the view" tooltip-key="timeline.tip.fit"
                       svg [603 706 0x0] src="tl-fit"
                 box .tl-marquee [603 706 0x0] display=none
@@ -898,4 +908,4 @@ box #root [0 0 1600x1000]
   box .statusbar [0 978 1600x22]
     text [10 981.5 176x15] text="Cube selected · 8 vertices" text-args="name=Cube; verts=8" text-key="status.selection" shown="Cube ausgewählt · 8 Eckpunkte"
     box .spacer [202 989 1220x0]
-    text [1438 981.5 152x15] font-family=mono text="backend: fatmap (CPU)"
+    text [1438 981.5 152x15] font-family="mono" text="backend: fatmap (CPU)"

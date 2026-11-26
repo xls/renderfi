@@ -29,6 +29,7 @@ EXT = [
     (WP + "unstable/primary-selection/primary-selection-unstable-v1.xml",
      ["zwp_primary_selection_device_manager_v1", "zwp_primary_selection_device_v1",
       "zwp_primary_selection_offer_v1", "zwp_primary_selection_source_v1"]),
+    (WP + "unstable/xdg-foreign/xdg-foreign-unstable-v2.xml", ["zxdg_exporter_v2", "zxdg_exported_v2"]),
 ]
 # Hand-written constants added to an interface's module (enum values we use).
 EXTRA = {

@@ -178,6 +178,10 @@ pub enum PseudoClass {
     Checked,
     /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
     DropTarget,
+    /// `:valid`, `:invalid`, `:user-invalid`: the `validity` property (form validation).
+    Valid,
+    Invalid,
+    UserInvalid,
     FirstChild,
     LastChild,
     /// `:root`: an element with no parent.
@@ -301,6 +305,10 @@ pub mod state {
     pub const DROP_TARGET: u32 = 32;
     /// `:loading`.
     pub const LOADING: u32 = 64;
+    pub const VALID: u32 = 128;
+    /// Set for both `invalid` and `user-invalid` validity.
+    pub const INVALID: u32 = 256;
+    pub const USER_INVALID: u32 = 512;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
@@ -367,6 +375,12 @@ impl StyleIndex {
     /// time), so the property is unset rather than taken from a lower rule.
     pub fn cascade<E: Element>(&self, element: E, viewport: (f32, f32), inline: &[Declaration], parent_vars: &Vars) -> Cascaded {
         self.inner.cascade(element, viewport, inline, parent_vars)
+    }
+
+    /// Which `@media` rules hold for `viewport`, as one number: while it
+    /// stays the same, a new viewport size changes no element's cascade.
+    pub fn media_state(&self, viewport: (f32, f32)) -> u64 {
+        self.inner.media_state(viewport)
     }
 
     /// The same cascade without copying (for engines styling many nodes per

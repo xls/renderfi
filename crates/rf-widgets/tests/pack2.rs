@@ -8,7 +8,7 @@ use rf_widgets::tree::children;
 use rf_widgets::{accordion, breadcrumbs, password, progress, radio, search, tabs, toolbar};
 
 mod common;
-use common::Test;
+use common::{Test, WidgetTest};
 
 fn focused(t: &Test) -> Option<NodeId> {
     t.ui.focused()
@@ -57,8 +57,8 @@ const TOOLBAR: &str = r##"
 
 #[test]
 fn toolbar_has_one_tab_stop_and_arrow_keys() {
-    let mut t = Test::new(TOOLBAR);
-    let (before, after, obj, edit, sculpt, sel, new) = (t.node("before"), t.node("after"), t.node("obj"), t.node("edit"), t.node("sculpt"), t.node("sel"), t.node("new"));
+    let mut t = Test::open(TOOLBAR);
+    let (before, after, obj, edit, sculpt, sel, new) = (t.by_id("before"), t.by_id("after"), t.by_id("obj"), t.by_id("edit"), t.by_id("sculpt"), t.by_id("sel"), t.by_id("new"));
     t.ui.focus(Some(before));
     t.update();
     // Tab goes to the checked button of the group, not to the first item
@@ -83,19 +83,19 @@ fn toolbar_has_one_tab_stop_and_arrow_keys() {
     t.key(Key::Up);
     assert_eq!(focused(&t), Some(new), "Up/Down do nothing in a row");
     t.key(Key::Right);
-    assert_eq!(focused(&t), Some(t.node("open")), "the separator is skipped");
+    assert_eq!(focused(&t), Some(t.by_id("open")), "the separator is skipped");
     // Tab leaves the toolbar; Shift+Tab comes back to the item used last
     t.key(Key::Tab);
     assert_eq!(focused(&t), Some(after));
     t.key_with(Key::Tab, shift());
-    assert_eq!(focused(&t), Some(t.node("open")));
+    assert_eq!(focused(&t), Some(t.by_id("open")));
     let _ = sculpt;
 }
 
 #[test]
 fn toolbar_groups_are_exclusive() {
-    let mut t = Test::new(TOOLBAR);
-    let (bar, obj, edit, sculpt) = (t.node("bar"), t.node("obj"), t.node("edit"), t.node("sculpt"));
+    let mut t = Test::open(TOOLBAR);
+    let (bar, obj, edit, sculpt) = (t.by_id("bar"), t.by_id("obj"), t.by_id("edit"), t.by_id("sculpt"));
     // a click checks one button of the group and sends the toolbar's change
     let acts = t.click(t.at("edit"));
     assert_eq!(Test::names(&acts), ["mode.edit/click", "mode/change"]);
@@ -121,40 +121,40 @@ fn toolbar_groups_are_exclusive() {
 
 #[test]
 fn toolbar_overflow_menu() {
-    let mut t = Test::new(TOOLBAR);
-    let bar = t.node("bar");
+    let mut t = Test::open(TOOLBAR);
+    let bar = t.by_id("bar");
     let more = *children(&t.ui, bar).last().unwrap();
     assert!(!shown(&t, more), "all items fit");
     t.ui.set(bar, "width", 200.0).unwrap();
     t.update();
     assert!(shown(&t, more), "the » button shows");
-    let hidden: Vec<&str> = ["new", "open", "sep", "obj", "edit", "sculpt", "sel"].into_iter().filter(|id| !shown(&t, t.node(id))).collect();
+    let hidden: Vec<&str> = ["new", "open", "sep", "obj", "edit", "sculpt", "sel"].into_iter().filter(|id| !shown(&t, t.by_id(id))).collect();
     assert_eq!(hidden, ["edit", "sculpt", "sel"], "items hide from the end");
-    let r = t.rect(more);
-    let b = t.rect(bar);
+    let r = t.rect_of(more);
+    let b = t.rect_of(bar);
     assert!(r.x + r.width <= b.x + b.width, "the » button is inside the bar");
     // the menu lists the hidden items in order, by their text; the group shows its check
-    t.click(t.center(more));
+    t.click(t.center_of(more));
     assert_eq!(t.row_texts(), ["Edit", "Sculpt"], "a select cannot work from a menu row: not listed");
     // choosing a row presses the button
     let rows = t.rows();
-    let acts = t.click(t.center(rows[0]));
+    let acts = t.click(t.center_of(rows[0]));
     assert_eq!(Test::names(&acts), ["mode.edit/click", "mode/change"]);
     assert!(t.popup().is_none());
-    assert!(flag(&t, t.node("edit"), "checked"));
+    assert!(flag(&t, t.by_id("edit"), "checked"));
     // a separator hides with the item after it: no separator before the » button
     t.ui.set(bar, "width", 150.0).unwrap();
     t.update();
-    assert!(!shown(&t, t.node("obj")) && !shown(&t, t.node("sep")));
+    assert!(!shown(&t, t.by_id("obj")) && !shown(&t, t.by_id("sep")));
     // wide again: everything shows, the » button goes
     t.ui.set(bar, "width", 600.0).unwrap();
     t.update();
-    assert!(["new", "open", "sep", "obj", "edit", "sculpt", "sel"].iter().all(|id| shown(&t, t.node(id))));
+    assert!(["new", "open", "sep", "obj", "edit", "sculpt", "sel"].iter().all(|id| shown(&t, t.by_id(id))));
     assert!(!shown(&t, more));
     // the keyboard reaches the » button
     t.ui.set(bar, "width", 200.0).unwrap();
     t.update();
-    t.ui.focus(Some(t.node("new")));
+    t.ui.focus(Some(t.by_id("new")));
     t.key(Key::End);
     assert_eq!(focused(&t), Some(more));
     t.key(Key::Enter);
@@ -163,28 +163,28 @@ fn toolbar_overflow_menu() {
 
 #[test]
 fn vertical_toolbar_moves_with_up_down_and_tooltips_go_to_the_side() {
-    let mut t = Test::new(TOOLBAR);
-    let (tools, t1, t2) = (t.node("tools"), t.node("t1"), t.node("t2"));
+    let mut t = Test::open(TOOLBAR);
+    let (tools, t1, t2) = (t.by_id("tools"), t.by_id("t1"), t.by_id("t2"));
     assert!(t.ui.has_class(tools, "vertical"));
-    assert!(t.rect(t2).y > t.rect(t1).y, "a column");
+    assert!(t.rect_of(t2).y > t.rect_of(t1).y, "a column");
     t.ui.focus(Some(t1));
     t.key(Key::Down);
     assert_eq!(focused(&t), Some(t2));
     t.key(Key::Right);
     assert_eq!(focused(&t), Some(t2), "Left/Right do nothing in a column");
     // the tooltip shows right of the button, centered on it
-    t.input(renderfi::Input::PointerMove { x: t.center(t2).0, y: t.center(t2).1 });
+    t.input(renderfi::Input::PointerMove { x: t.center_of(t2).0, y: t.center_of(t2).1 });
     t.ui.set_time(1.0);
     t.update();
-    let tip = t.w.tooltip_node().expect("a tooltip");
-    let (tr, br) = (t.rect(tip), t.rect(t2));
+    let tip = t.app.tooltip_node().expect("a tooltip");
+    let (tr, br) = (t.rect_of(tip), t.rect_of(t2));
     assert!(tr.x >= br.x + br.width, "{tr:?} right of {br:?}");
     assert!((tr.y + tr.height / 2.0 - (br.y + br.height / 2.0)).abs() < 1.0, "centered: {tr:?} {br:?}");
 }
 
 #[test]
 fn toolbar_accessibility() {
-    let t = Test::new(TOOLBAR);
+    let t = Test::open(TOOLBAR);
     let dump = t.ui.dump_accessibility();
     assert!(dump.contains("  toolbar \"Edit\" "), "{dump}");
     assert!(dump.contains("    button \"Object\" ") && dump.contains("checked (click)"), "{dump}");
@@ -207,7 +207,7 @@ const TABS: &str = r##"
 
 /// (list, buttons, indicator) of tabs.
 fn tab_parts(t: &Test, id: &str) -> (NodeId, Vec<NodeId>, NodeId) {
-    let strip = children(&t.ui, t.node(id))[0];
+    let strip = children(&t.ui, t.by_id(id))[0];
     let list = children(&t.ui, strip)[1];
     let kids = children(&t.ui, list).to_vec();
     let (ind, buttons) = kids.split_last().unwrap();
@@ -216,15 +216,15 @@ fn tab_parts(t: &Test, id: &str) -> (NodeId, Vec<NodeId>, NodeId) {
 
 #[test]
 fn tabs_switch_by_click_and_keys() {
-    let mut t = Test::new(TABS);
-    let tabs_node = t.node("tabs");
+    let mut t = Test::open(TABS);
+    let tabs_node = t.by_id("tabs");
     let (_, buttons, _) = tab_parts(&t, "tabs");
     assert_eq!(buttons.len(), 3);
-    assert!(shown(&t, t.node("p0")) && !shown(&t, t.node("p1")));
-    let acts = t.click(t.center(buttons[1]));
+    assert!(shown(&t, t.by_id("p0")) && !shown(&t, t.by_id("p1")));
+    let acts = t.click(t.center_of(buttons[1]));
     assert_eq!(Test::names(&acts), ["page/change"]);
     assert_eq!(tabs::active(&t.ui, tabs_node), 1);
-    assert!(!shown(&t, t.node("p0")) && shown(&t, t.node("p1")));
+    assert!(!shown(&t, t.by_id("p0")) && shown(&t, t.by_id("p1")));
     assert_eq!(focused(&t), Some(buttons[1]));
     // arrows show the next and previous tab, wrapping; Home/End
     t.key(Key::Right);
@@ -238,7 +238,7 @@ fn tabs_switch_by_click_and_keys() {
     // from code: no action
     tabs::set_active(&mut t.ui, tabs_node, 0).unwrap();
     t.update();
-    assert!(shown(&t, t.node("p0")));
+    assert!(shown(&t, t.by_id("p0")));
     let dump = t.ui.dump_accessibility();
     assert!(dump.contains("tablist ") && dump.contains("tab \"Scene\"") && dump.contains("tabpanel "), "{dump}");
     assert!(dump.contains("tab \"Scene\"") && dump.contains("selected"), "{dump}");
@@ -246,18 +246,18 @@ fn tabs_switch_by_click_and_keys() {
 
 #[test]
 fn closing_tabs() {
-    let mut t = Test::new(TABS);
+    let mut t = Test::open(TABS);
     let (_, buttons, _) = tab_parts(&t, "tabs");
     let close = children(&t.ui, buttons[1])[1];
-    let acts = t.click(t.center(close));
+    let acts = t.click(t.center_of(close));
     assert_eq!(Test::names(&acts), ["page.close/close"]);
-    assert_eq!(acts[0].target, t.node("p1"), "the page to close");
+    assert_eq!(acts[0].target, t.by_id("p1"), "the page to close");
     // the app removes it; the strip follows
-    t.ui.destroy(t.node("p1")).unwrap();
+    t.ui.destroy(t.by_id("p1")).unwrap();
     t.update();
     assert_eq!(tab_parts(&t, "tabs").1.len(), 2);
     // Delete closes the focused tab; tabs without closable have no close button
-    t.click(t.center(tab_parts(&t, "tabs").1[0]));
+    t.click(t.center_of(tab_parts(&t, "tabs").1[0]));
     assert_eq!(Test::names(&t.key(Key::Delete)), ["page.close/close"]);
     let (_, many, _) = tab_parts(&t, "many");
     assert!(!shown(&t, children(&t.ui, many[0])[1]));
@@ -265,33 +265,33 @@ fn closing_tabs() {
 
 #[test]
 fn tabs_scroll_and_the_indicator_follows() {
-    let mut t = Test::new(TABS);
-    let many = t.node("many");
+    let mut t = Test::open(TABS);
+    let many = t.by_id("many");
     let (list, buttons, ind) = tab_parts(&t, "many");
     let strip = children(&t.ui, many)[0];
     let (left, right) = (children(&t.ui, strip)[0], children(&t.ui, strip)[2]);
     assert!(shown(&t, left) && shown(&t, right), "the tabs do not fit: arrows");
     assert!(t.ui.has_class(left, "off"), "at the start");
     let (_, tabs_buttons, tabs_ind) = tab_parts(&t, "tabs");
-    let (wide_strip, _) = (children(&t.ui, t.node("tabs"))[0], ());
+    let (wide_strip, _) = (children(&t.ui, t.by_id("tabs"))[0], ());
     assert!(!shown(&t, children(&t.ui, wide_strip)[0]), "they fit: no arrows");
     // the indicator covers the active tab
     settle(&mut t);
-    let (ir, br, lr) = (t.rect(tabs_ind), t.rect(tabs_buttons[0]), t.rect(children(&t.ui, wide_strip)[1]));
+    let (ir, br, lr) = (t.rect_of(tabs_ind), t.rect_of(tabs_buttons[0]), t.rect_of(children(&t.ui, wide_strip)[1]));
     assert_eq!((ir.x, ir.width), (br.x, br.width));
     assert_eq!(ir.y + ir.height, lr.y + lr.height, "at the bottom");
-    t.click(t.center(tabs_buttons[2]));
+    t.click(t.center_of(tabs_buttons[2]));
     settle(&mut t);
-    let (ir, br) = (t.rect(tabs_ind), t.rect(tabs_buttons[2]));
+    let (ir, br) = (t.rect_of(tabs_ind), t.rect_of(tabs_buttons[2]));
     assert_eq!((ir.x, ir.width), (br.x, br.width), "it moved to the new tab");
     // a click on the right arrow scrolls
-    t.click(t.center(right));
+    t.click(t.center_of(right));
     assert!(t.ui.scroll_offset(list).0 > 0.0);
     assert!(!t.ui.has_class(left, "off"));
     // a newly active tab scrolls into view
     tabs::set_active(&mut t.ui, many, 5).unwrap();
     t.update();
-    let (lr, br) = (t.rect(list), t.rect(buttons[5]));
+    let (lr, br) = (t.rect_of(list), t.rect_of(buttons[5]));
     let sx = t.ui.scroll_offset(list).0;
     assert!(sx > 0.0 && br.x - sx + br.width <= lr.x + lr.width + 0.5, "the last tab is in view");
     assert!(t.ui.has_class(right, "off"), "at the end");
@@ -317,73 +317,73 @@ const ACCORDION: &str = r##"
 </box>"##;
 
 fn body(t: &Test, id: &str) -> NodeId {
-    children(&t.ui, t.node(id))[1]
+    children(&t.ui, t.by_id(id))[1]
 }
 
 fn header(t: &Test, id: &str) -> NodeId {
-    children(&t.ui, t.node(id))[0]
+    children(&t.ui, t.by_id(id))[0]
 }
 
 #[test]
 fn accordion_slides_open_and_shut() {
-    let mut t = Test::new(ACCORDION);
+    let mut t = Test::open(ACCORDION);
     settle(&mut t);
-    let open_h = t.rect(body(&t, "s1")).height;
+    let open_h = t.rect_of(body(&t, "s1")).height;
     assert!(open_h >= 40.0, "{open_h}");
-    assert_eq!(t.rect(body(&t, "s2")).height, 0.0, "shut");
+    assert_eq!(t.rect_of(body(&t, "s2")).height, 0.0, "shut");
     assert_eq!(children(&t.ui, body(&t, "s2")).len(), 2, "the content is in the body");
     // a click shuts it: halfway it is between, at the end 0
-    let acts = t.click(t.center(header(&t, "s1")));
+    let acts = t.click(t.center_of(header(&t, "s1")));
     assert_eq!(Test::names(&acts), ["section/change"]);
-    assert_eq!(acts[0].target, t.node("s1"));
-    assert!(!accordion::is_open(&t.ui, t.node("s1")));
+    assert_eq!(acts[0].target, t.by_id("s1"));
+    assert!(!accordion::is_open(&t.ui, t.by_id("s1")));
     let now = t.ui.now();
     t.ui.set_time(now + 0.1);
     t.update();
-    let mid = t.rect(body(&t, "s1")).height;
+    let mid = t.rect_of(body(&t, "s1")).height;
     assert!(mid > 0.0 && mid < open_h, "sliding: {mid}");
     settle(&mut t);
-    assert_eq!(t.rect(body(&t, "s1")).height, 0.0);
-    assert!(t.ui.has_class(t.node("s1"), "closed"));
+    assert_eq!(t.rect_of(body(&t, "s1")).height, 0.0);
+    assert!(t.ui.has_class(t.by_id("s1"), "closed"));
     // open again: back to its content's height
-    t.click(t.center(header(&t, "s1")));
+    t.click(t.center_of(header(&t, "s1")));
     settle(&mut t);
-    assert_eq!(t.rect(body(&t, "s1")).height, open_h);
+    assert_eq!(t.rect_of(body(&t, "s1")).height, open_h);
     let dump = t.ui.dump_accessibility();
     assert!(dump.contains("button \"Transform\"") && dump.contains("expanded") && dump.contains("button \"Material\"") && dump.contains("collapsed"), "{dump}");
 }
 
 #[test]
 fn accordion_one_or_many_open() {
-    let mut t = Test::new(ACCORDION);
+    let mut t = Test::open(ACCORDION);
     // one at a time: opening Material shuts Transform
-    t.click(t.center(header(&t, "s2")));
-    assert!(accordion::is_open(&t.ui, t.node("s2")) && !accordion::is_open(&t.ui, t.node("s1")));
+    t.click(t.center_of(header(&t, "s2")));
+    assert!(accordion::is_open(&t.ui, t.by_id("s2")) && !accordion::is_open(&t.ui, t.by_id("s1")));
     settle(&mut t);
-    assert!(t.rect(body(&t, "s2")).height >= 60.0);
-    assert_eq!(t.rect(body(&t, "s1")).height, 0.0);
+    assert!(t.rect_of(body(&t, "s2")).height >= 60.0);
+    assert_eq!(t.rect_of(body(&t, "s1")).height, 0.0);
     // multiple: both stay
-    t.click(t.center(header(&t, "m1")));
-    t.click(t.center(header(&t, "m1")));
-    assert!(accordion::is_open(&t.ui, t.node("m1")) && accordion::is_open(&t.ui, t.node("m2")));
+    t.click(t.center_of(header(&t, "m1")));
+    t.click(t.center_of(header(&t, "m1")));
+    assert!(accordion::is_open(&t.ui, t.by_id("m1")) && accordion::is_open(&t.ui, t.by_id("m2")));
     // from code
-    let m2 = t.node("m2");
+    let m2 = t.by_id("m2");
     accordion::set_open(&mut t.ui, m2, false).unwrap();
-    assert!(!accordion::is_open(&t.ui, t.node("m2")));
+    assert!(!accordion::is_open(&t.ui, t.by_id("m2")));
 }
 
 #[test]
 fn accordion_keys() {
-    let mut t = Test::new(ACCORDION);
+    let mut t = Test::open(ACCORDION);
     t.ui.focus(Some(header(&t, "s1")));
     t.key(Key::Down);
     assert_eq!(focused(&t), Some(header(&t, "s2")));
     t.key(Key::End);
     assert_eq!(focused(&t), Some(header(&t, "s3")));
     assert_eq!(Test::names(&t.key(Key::Enter)), ["section/change"]);
-    assert!(accordion::is_open(&t.ui, t.node("s3")));
+    assert!(accordion::is_open(&t.ui, t.by_id("s3")));
     t.key(Key::Char(' '));
-    assert!(!accordion::is_open(&t.ui, t.node("s3")));
+    assert!(!accordion::is_open(&t.ui, t.by_id("s3")));
     t.key(Key::Home);
     assert_eq!(focused(&t), Some(header(&t, "s1")));
 }
@@ -409,15 +409,15 @@ const CHOICE: &str = r##"
 
 #[test]
 fn radio_groups_choose_by_click_and_arrows() {
-    let mut t = Test::new(CHOICE);
-    let (group, ra, rb, rd) = (t.node("group"), t.node("ra"), t.node("rb"), t.node("rd"));
+    let mut t = Test::open(CHOICE);
+    let (group, ra, rb, rd) = (t.by_id("group"), t.by_id("ra"), t.by_id("rb"), t.by_id("rd"));
     assert!(flag(&t, rb, "checked") && !flag(&t, ra, "checked"));
     // Tab stops at the chosen radio only
-    t.ui.focus(Some(t.node("before")));
+    t.ui.focus(Some(t.by_id("before")));
     t.key(Key::Tab);
     assert_eq!(focused(&t), Some(rb));
     t.key(Key::Tab);
-    assert_eq!(focused(&t), Some(t.node("grid")), "on to the segmented control");
+    assert_eq!(focused(&t), Some(t.by_id("grid")), "on to the segmented control");
     // a click chooses and sends the group's change
     let acts = t.click(t.at("ra"));
     assert_eq!(Test::names(&acts), ["pick/change"]);
@@ -443,8 +443,8 @@ fn radio_groups_choose_by_click_and_arrows() {
 
 #[test]
 fn a_radio_alone_checks_itself() {
-    let mut t = Test::new(CHOICE);
-    let alone = t.node("alone");
+    let mut t = Test::open(CHOICE);
+    let alone = t.by_id("alone");
     assert_eq!(Test::names(&t.click(t.at("alone"))), ["alone/change"]);
     assert!(flag(&t, alone, "checked"));
     assert!(t.click(t.at("alone")).is_empty(), "a click does not uncheck it");
@@ -452,11 +452,11 @@ fn a_radio_alone_checks_itself() {
 
 #[test]
 fn segmented_control_and_its_thumb() {
-    let mut t = Test::new(CHOICE);
-    let seg = t.node("seg");
+    let mut t = Test::open(CHOICE);
+    let seg = t.by_id("seg");
     let thumb = children(&t.ui, seg)[0];
     settle(&mut t);
-    let (tr, gr) = (t.rect(thumb), t.rect(t.node("grid")));
+    let (tr, gr) = (t.rect_of(thumb), t.rect_of(t.by_id("grid")));
     assert_eq!((tr.x, tr.width), (gr.x, gr.width), "the thumb covers the chosen segment");
     let acts = t.click(t.at("cols"));
     assert_eq!(Test::names(&acts), ["view/change"]);
@@ -465,11 +465,11 @@ fn segmented_control_and_its_thumb() {
     let now = t.ui.now();
     t.ui.set_time(now + 0.09);
     t.update();
-    let mid = t.rect(thumb).x;
-    let cr = t.rect(t.node("cols"));
+    let mid = t.rect_of(thumb).x;
+    let cr = t.rect_of(t.by_id("cols"));
     assert!(mid > gr.x && mid < cr.x, "{mid}");
     settle(&mut t);
-    assert_eq!((t.rect(thumb).x, t.rect(thumb).width), (cr.x, cr.width));
+    assert_eq!((t.rect_of(thumb).x, t.rect_of(thumb).width), (cr.x, cr.width));
     t.key(Key::Left);
     assert_eq!(radio::value(&t.ui, seg), "grid");
     assert_eq!(radio::items(&t.ui, seg).len(), 3);
@@ -479,14 +479,14 @@ fn segmented_control_and_its_thumb() {
 
 #[test]
 fn progress_values() {
-    let mut t = Test::new(
+    let mut t = Test::open(
         r##"<box style="flex-direction: column; padding: 10; gap: 8; width: 200">
           <progress id="p" value="0.25"/><progress id="q" value="30" max="60"/><progress id="busy" indeterminate/><spinner id="spin"/>
         </box>"##,
     );
-    let (p, q, busy) = (t.node("p"), t.node("q"), t.node("busy"));
+    let (p, q, busy) = (t.by_id("p"), t.by_id("q"), t.by_id("busy"));
     settle(&mut t);
-    let fill = |t: &Test, n| t.rect(children(&t.ui, n)[0]);
+    let fill = |t: &Test, n| t.rect_of(children(&t.ui, n)[0]);
     assert_eq!(fill(&t, p).width, 45.0, "a quarter of 180");
     assert_eq!(fill(&t, q).width, 90.0, "30 of 60");
     assert_eq!(progress::fraction(&t.ui, q), 0.5);
@@ -504,7 +504,7 @@ fn progress_values() {
     assert!(t.ui.is_animating());
     let dump = t.ui.dump_accessibility();
     assert!(dump.contains("progressbar value=\"100%\"") && dump.contains("progressbar \"Busy\""), "{dump}");
-    assert_eq!(t.ui.get(t.node("spin"), "src"), Ok(Value::from("rf-spinner")));
+    assert_eq!(t.ui.get(t.by_id("spin"), "src"), Ok(Value::from("rf-spinner")));
 }
 
 // ---- breadcrumbs --------------------------------------------------------------
@@ -522,15 +522,15 @@ const CRUMBS: &str = r##"
 
 #[test]
 fn breadcrumbs_click_and_collapse() {
-    let mut t = Test::new(CRUMBS);
-    let path = t.node("path");
+    let mut t = Test::open(CRUMBS);
+    let path = t.by_id("path");
     let kids = children(&t.ui, path).to_vec();
     // c0, the more button with its separator, then separator and crumb pairs
     assert_eq!(kids.len(), 3 + 2 * 4);
-    assert_eq!((kids[0], kids[4], kids[10]), (t.node("c0"), t.node("c1"), t.node("c4")));
+    assert_eq!((kids[0], kids[4], kids[10]), (t.by_id("c0"), t.by_id("c1"), t.by_id("c4")));
     let more = kids[2];
     assert!(!shown(&t, more) && !shown(&t, kids[1]));
-    assert!(t.ui.has_class(t.node("c4"), "current"));
+    assert!(t.ui.has_class(t.by_id("c4"), "current"));
     assert_eq!(breadcrumbs::crumbs(&t.ui, path).len(), 5);
     let acts = t.click(t.at("c2"));
     assert_eq!(Test::names(&acts), ["go/click"]);
@@ -538,25 +538,25 @@ fn breadcrumbs_click_and_collapse() {
     t.ui.set(path, "width", 220.0).unwrap();
     t.update();
     assert!(shown(&t, more));
-    let hidden: Vec<&str> = ["c0", "c1", "c2", "c3", "c4"].into_iter().filter(|id| !shown(&t, t.node(id))).collect();
+    let hidden: Vec<&str> = ["c0", "c1", "c2", "c3", "c4"].into_iter().filter(|id| !shown(&t, t.by_id(id))).collect();
     assert_eq!(hidden[0], "c1", "the first one after Home goes first: {hidden:?}");
-    assert!(shown(&t, t.node("c0")) && shown(&t, t.node("c4")), "the ends stay");
-    let last = t.rect(t.node("c4"));
-    assert!(last.x + last.width <= t.rect(path).x + 220.0 + 0.5, "it fits");
-    t.click(t.center(more));
+    assert!(shown(&t, t.by_id("c0")) && shown(&t, t.by_id("c4")), "the ends stay");
+    let last = t.rect_of(t.by_id("c4"));
+    assert!(last.x + last.width <= t.rect_of(path).x + 220.0 + 0.5, "it fits");
+    t.click(t.center_of(more));
     let texts = t.row_texts();
     assert_eq!(texts[0], "Projects");
     let rows = t.rows();
-    let acts = t.click(t.center(rows[0]));
+    let acts = t.click(t.center_of(rows[0]));
     assert_eq!(Test::names(&acts), ["go/click"]);
-    assert_eq!(acts[0].node, t.node("c1"));
+    assert_eq!(acts[0].node, t.by_id("c1"));
     // keys: Enter clicks the focused crumb, Left/Right move along the path
     t.ui.set(path, "width", 600.0).unwrap();
     t.update();
     assert!(!shown(&t, more));
-    t.ui.focus(Some(t.node("c1")));
+    t.ui.focus(Some(t.by_id("c1")));
     t.key(Key::Right);
-    assert_eq!(focused(&t), Some(t.node("c2")));
+    assert_eq!(focused(&t), Some(t.by_id("c2")));
     assert_eq!(Test::names(&t.key(Key::Enter)), ["go/click"]);
     let dump = t.ui.dump_accessibility();
     assert!(dump.contains("navigation ") && dump.contains("link \"Home\""), "{dump}");
@@ -571,15 +571,15 @@ const FIELDS: &str = r##"
 </box>"##;
 
 fn input_of(t: &Test, id: &str) -> NodeId {
-    let field = t.node(id);
+    let field = t.by_id(id);
     // the input child: only inputs have `password`
     children(&t.ui, field).iter().copied().find(|&c| t.ui.get(c, "password").is_ok()).unwrap()
 }
 
 #[test]
 fn search_field_debounces() {
-    let mut t = Test::new(FIELDS);
-    let find = t.node("find");
+    let mut t = Test::open(FIELDS);
+    let find = t.by_id("find");
     let clear = children(&t.ui, find)[2];
     assert!(!shown(&t, clear));
     t.click(t.at("find"));
@@ -590,21 +590,21 @@ fn search_field_debounces() {
     assert!(t.input(renderfi::Input::Text("be".into())).is_empty());
     assert_eq!(search::value(&t.ui, find), "cube", "the value follows every edit");
     assert!(shown(&t, clear));
-    assert_eq!(t.w.wake_at(), Some(0.5));
+    assert_eq!(t.app.wake_at(), Some(0.5));
     t.ui.set_time(0.45);
     t.update();
-    assert!(t.w.take_actions().is_empty(), "0.25 s after the last key: still waiting");
+    assert!(t.app.take_actions().is_empty(), "0.25 s after the last key: still waiting");
     t.ui.set_time(0.5);
     t.update();
-    let acts = t.w.take_actions();
+    let acts = t.app.take_actions();
     assert_eq!(Test::names(&acts), ["find/change"]);
     assert_eq!(acts[0].node, find);
-    assert_eq!(t.w.wake_at(), None);
+    assert_eq!(t.app.wake_at(), None);
     // Enter sends a waiting change at once, then submit
     t.input(renderfi::Input::Text("s".into()));
     assert_eq!(Test::names(&t.key(Key::Enter)), ["find/change", "find.go/submit"]);
     // the clear button empties it and sends the change at once
-    let acts = t.click(t.center(clear));
+    let acts = t.click(t.center_of(clear));
     assert_eq!(Test::names(&acts), ["find/change"]);
     assert_eq!(search::value(&t.ui, find), "");
     assert!(!shown(&t, clear));
@@ -617,13 +617,13 @@ fn search_field_debounces() {
 
 #[test]
 fn password_field_masks() {
-    let mut t = Test::new(FIELDS);
-    let pw = t.node("pw");
+    let mut t = Test::open(FIELDS);
+    let pw = t.by_id("pw");
     let input = input_of(&t, "pw");
     let toggle = children(&t.ui, pw)[1];
     assert_eq!(t.ui.get(input, "text"), Ok(Value::from("secret")));
     assert!(flag(&t, input, "password"), "dots");
-    t.click(t.center(input));
+    t.click(t.center_of(input));
     t.key_with(Key::Char('a'), Modifiers { ctrl: true, ..Default::default() });
     assert_eq!(t.ui.selected_text(), None, "a password is not copied");
     assert!(t.ui.dump_accessibility().contains("value=\"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\""));
@@ -632,7 +632,7 @@ fn password_field_masks() {
     assert_eq!(password::value(&t.ui, pw), "hunter2");
     assert_eq!(Test::names(&t.key(Key::Enter)), ["login/submit"]);
     // the eye shows the text; typing goes on in the field
-    t.click(t.center(toggle));
+    t.click(t.center_of(toggle));
     assert!(!flag(&t, input, "password") && flag(&t, toggle, "checked"));
     assert_eq!(t.ui.editing(), Some(input));
     assert!(t.ui.dump_accessibility().contains("button \"Hide password\""));
