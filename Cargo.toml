@@ -13,6 +13,7 @@ members = [
     "crates/rf-widgets",
     "crates/rf-markup",
     "crates/rf-platform",
+    "crates/rf-app",
     "crates/rf-svg",
     "crates/rf-vulkan",
     "apps/modeler",

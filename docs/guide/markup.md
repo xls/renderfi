@@ -95,7 +95,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 
 - `on-change` sends an action after each edit. `on-submit` sends one on Enter.
 - Clicking or tabbing to an input starts editing with all text selected.
-- To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`, then `ui.start_edit(node)` if the user is typing in it.
+- To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
 
 ### svg, image and canvas
 

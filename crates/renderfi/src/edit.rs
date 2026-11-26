@@ -215,6 +215,33 @@ impl Ui {
         self.frame.layout(node).filter(|l| !l.placeholder)?.field.clone()
     }
 
+    /// The edit state, with the caret and the anchor put back inside the
+    /// text. The app may set the `text` of the field being edited (clear it,
+    /// shorten it); the old offsets then point past its end.
+    fn fitted_edit(&self) -> Option<EditState> {
+        let e = self.input.edit?;
+        let text = self.text_of(e.node);
+        let fit = |mut i: usize| {
+            i = i.min(text.len());
+            while !text.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let (caret, anchor) = (fit(e.caret), fit(e.anchor));
+        if (caret, anchor) == (e.caret, e.anchor) {
+            return Some(e);
+        }
+        Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, unit_range: (caret, caret), reveal: true, ..e })
+    }
+
+    /// Like [`Ui::fitted_edit`], and keeps the fixed state.
+    fn edit_state(&mut self) -> Option<EditState> {
+        let e = self.fitted_edit()?;
+        self.input.edit = Some(e);
+        Some(e)
+    }
+
     /// Byte length of the IME composition shown in `node` (0: none).
     fn preedit_in(&self, node: NodeId) -> usize {
         match self.input.edit {
@@ -412,7 +439,7 @@ impl Ui {
 
     /// Selected byte range of the edited field (empty range = just a caret).
     pub fn selection(&self) -> Option<(NodeId, usize, usize)> {
-        self.input.edit.map(|e| {
+        self.fitted_edit().map(|e| {
             let (a, b) = e.selection();
             (e.node, a, b)
         })
@@ -428,7 +455,7 @@ impl Ui {
     /// breaks and control characters; a textarea keeps line breaks (as
     /// `\n`) and tabs.
     pub fn insert_text(&mut self, s: &str) -> Vec<Action> {
-        let Some(e) = self.input.edit else { return Vec::new() };
+        let Some(e) = self.edit_state() else { return Vec::new() };
         let clean: String = if self.is_textarea(e.node) {
             s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect()
         } else {
@@ -528,7 +555,7 @@ impl Ui {
 
     /// Keys while a field is being edited. Returns actions (change, submit).
     pub(crate) fn edit_key(&mut self, key: &Key, mods: Modifiers) -> Vec<Action> {
-        let Some(e) = self.input.edit else { return Vec::new() };
+        let Some(e) = self.edit_state() else { return Vec::new() };
         let multi = self.is_textarea(e.node);
         let text = self.text_of(e.node);
         let (a, b) = e.selection();

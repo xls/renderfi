@@ -33,6 +33,7 @@ mod modeler;
 mod views;
 
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui, Value, atoms};
+use rf_app::{cursor_icon, map_button, map_key, map_mods};
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use rf_widgets::dock::Dock;
@@ -96,12 +97,7 @@ fn main() {
                 pf::Event::PointerMoved { x, y, .. } => widgets.input(&mut ui, Input::PointerMove { x, y }),
                 pf::Event::PointerLeft { .. } => widgets.input(&mut ui, Input::PointerLeave),
                 pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
-                    let button = match button {
-                        pf::MouseButton::Left => PointerButton::Primary,
-                        pf::MouseButton::Right => PointerButton::Secondary,
-                        pf::MouseButton::Middle => PointerButton::Middle,
-                        pf::MouseButton::Other(n) => PointerButton::Other(n),
-                    };
+                    let button = map_button(button);
                     widgets.input(&mut ui, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
                 pf::Event::Wheel { dx, dy, .. } => widgets.input(&mut ui, Input::Wheel { dx, dy }),
@@ -271,48 +267,6 @@ impl Renderer {
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
         }
-    }
-}
-
-fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
-}
-
-fn map_key(k: &pf::Key) -> Option<Key> {
-    Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
-        pf::Key::Space => Key::Char(' '),
-        pf::Key::Enter => Key::Enter,
-        pf::Key::Tab => Key::Tab,
-        pf::Key::Backspace => Key::Backspace,
-        pf::Key::F(n) => Key::F(*n),
-        pf::Key::Delete => Key::Delete,
-        pf::Key::Escape => Key::Escape,
-        pf::Key::Left => Key::Left,
-        pf::Key::Right => Key::Right,
-        pf::Key::Up => Key::Up,
-        pf::Key::Down => Key::Down,
-        pf::Key::Home => Key::Home,
-        pf::Key::End => Key::End,
-        pf::Key::PageUp => Key::PageUp,
-        pf::Key::PageDown => Key::PageDown,
-        _ => return None,
-    })
-}
-
-fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
-    let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
-    match &*name {
-        "pointer" => pf::CursorIcon::Pointer,
-        "text" => pf::CursorIcon::Text,
-        "move" => pf::CursorIcon::Move,
-        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
-        "ns-resize" => pf::CursorIcon::ResizeVertical,
-        "grab" => pf::CursorIcon::Grab,
-        "grabbing" => pf::CursorIcon::Grabbing,
-        "not-allowed" => pf::CursorIcon::NotAllowed,
-        "crosshair" => pf::CursorIcon::Crosshair,
-        _ => pf::CursorIcon::Default,
     }
 }
 

@@ -10,7 +10,8 @@
 mod common;
 
 use common::base_ui;
-use renderfi::{Action, Input, Key, Modifiers, PointerButton, Row, Surface, Ui, Value, atoms};
+use renderfi::{Action, Input, Row, Surface, Ui, Value, atoms};
+use rf_app::{cursor_icon, map_button, map_key, map_mods};
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use rf_widgets::Widgets;
@@ -97,51 +98,6 @@ impl Renderer {
 }
 // endregion
 
-// region: input-map
-pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
-}
-
-/// Keys the UI knows. Others (Shift alone, Insert...) are not sent.
-pub fn map_key(k: &pf::Key) -> Option<Key> {
-    Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
-        pf::Key::Space => Key::Char(' '),
-        pf::Key::Enter => Key::Enter,
-        pf::Key::Tab => Key::Tab,
-        pf::Key::Backspace => Key::Backspace,
-        pf::Key::Delete => Key::Delete,
-        pf::Key::Escape => Key::Escape,
-        pf::Key::Left => Key::Left,
-        pf::Key::Right => Key::Right,
-        pf::Key::Up => Key::Up,
-        pf::Key::Down => Key::Down,
-        pf::Key::Home => Key::Home,
-        pf::Key::End => Key::End,
-        pf::Key::PageUp => Key::PageUp,
-        pf::Key::PageDown => Key::PageDown,
-        pf::Key::F(n) => Key::F(*n),
-        _ => return None,
-    })
-}
-
-/// The `cursor` of the hovered node as a window cursor.
-pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
-    match ui.context().atom_name(ui.cursor()).as_deref().unwrap_or("default") {
-        "pointer" => pf::CursorIcon::Pointer,
-        "text" => pf::CursorIcon::Text,
-        "move" => pf::CursorIcon::Move,
-        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
-        "ns-resize" => pf::CursorIcon::ResizeVertical,
-        "grab" => pf::CursorIcon::Grab,
-        "grabbing" => pf::CursorIcon::Grabbing,
-        "not-allowed" => pf::CursorIcon::NotAllowed,
-        "crosshair" => pf::CursorIcon::Crosshair,
-        _ => pf::CursorIcon::Default,
-    }
-}
-// endregion
-
 // region: app
 pub struct App {
     pub ui: Ui,
@@ -180,9 +136,7 @@ impl App {
                 };
                 if !text.is_empty() {
                     self.notes.push(if self.shout { text.to_uppercase() } else { text });
-                    // Clear the field. start_edit puts the caret back to the start of the new text.
-                    self.ui.set(a.node, atoms::TEXT, "").unwrap();
-                    self.ui.start_edit(a.node);
+                    self.ui.set(a.node, atoms::TEXT, "").unwrap(); // clear the field; the caret follows
                     self.show_notes();
                 }
             }
@@ -205,12 +159,7 @@ impl App {
             pf::Event::PointerMoved { x, y, .. } => self.widgets.input(ui, Input::PointerMove { x, y }),
             pf::Event::PointerLeft { .. } => self.widgets.input(ui, Input::PointerLeave),
             pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
-                let button = match button {
-                    pf::MouseButton::Left => PointerButton::Primary,
-                    pf::MouseButton::Right => PointerButton::Secondary,
-                    pf::MouseButton::Middle => PointerButton::Middle,
-                    pf::MouseButton::Other(n) => PointerButton::Other(n),
-                };
+                let button = map_button(button);
                 let event = if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } };
                 self.widgets.input(ui, event)
             }

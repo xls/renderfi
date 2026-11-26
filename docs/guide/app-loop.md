@@ -236,51 +236,15 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `Resized`, `RedrawRequested` | no input: draw a frame even if nothing changed |
 | `CloseRequested` | quit |
 
-```rust
-// from: crates/renderfi/examples/guide_app.rs#input-map
-pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
-}
+The crate `rf-app` has this mapping, so apps do not copy it (the modeler and the example above use it):
 
-/// Keys the UI knows. Others (Shift alone, Insert...) are not sent.
-pub fn map_key(k: &pf::Key) -> Option<Key> {
-    Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
-        pf::Key::Space => Key::Char(' '),
-        pf::Key::Enter => Key::Enter,
-        pf::Key::Tab => Key::Tab,
-        pf::Key::Backspace => Key::Backspace,
-        pf::Key::Delete => Key::Delete,
-        pf::Key::Escape => Key::Escape,
-        pf::Key::Left => Key::Left,
-        pf::Key::Right => Key::Right,
-        pf::Key::Up => Key::Up,
-        pf::Key::Down => Key::Down,
-        pf::Key::Home => Key::Home,
-        pf::Key::End => Key::End,
-        pf::Key::PageUp => Key::PageUp,
-        pf::Key::PageDown => Key::PageDown,
-        pf::Key::F(n) => Key::F(*n),
-        _ => return None,
-    })
-}
+| `rf_app` function | what it does |
+|---|---|
+| `input_from_event(&Event) -> Option<Input>` | pointer, wheel, key, text and IME events. `None` for the others, and for keys the UI does not know |
+| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | the parts |
+| `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 
-/// The `cursor` of the hovered node as a window cursor.
-pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
-    match ui.context().atom_name(ui.cursor()).as_deref().unwrap_or("default") {
-        "pointer" => pf::CursorIcon::Pointer,
-        "text" => pf::CursorIcon::Text,
-        "move" => pf::CursorIcon::Move,
-        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
-        "ns-resize" => pf::CursorIcon::ResizeVertical,
-        "grab" => pf::CursorIcon::Grab,
-        "grabbing" => pf::CursorIcon::Grabbing,
-        "not-allowed" => pf::CursorIcon::NotAllowed,
-        "crosshair" => pf::CursorIcon::Crosshair,
-        _ => pf::CursorIcon::Default,
-    }
-}
-```
+Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
 
 Notes:
 

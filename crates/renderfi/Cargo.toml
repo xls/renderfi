@@ -24,4 +24,5 @@ rf-svg = { path = "../rf-svg" }
 rf-widgets = { path = "../rf-widgets" }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
+rf-app = { path = "../rf-app" }
 rf-vulkan = { path = "../rf-vulkan" }
