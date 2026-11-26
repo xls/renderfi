@@ -13,6 +13,10 @@
      RF_TERM_FONT_SIZE override them */
   --term-font-family: monospace;
   --term-font-size: 9;
+  /* text contrast, 0..1: 0 is plain glyph coverage like ghostty and kitty;
+     renderfi's UI default (0.5) strengthens light text and small stems.
+     RF_TERM_TEXT_CONTRAST overrides it */
+  --term-text-contrast: 0;
   /* the 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan, white, then bright */
   --ansi-0: #1d2026;
   --ansi-1: #e06c75;
@@ -36,6 +40,8 @@
   background-color: var(--term-bg);
   color: var(--term-fg);
   font-family: mono;
+  /* gray antialiasing like ghostty on Linux; "auto" or "subpixel" for LCD text */
+  font-smooth: grayscale;
   padding: 6 8;
   flex-direction: column;
   overflow: hidden;

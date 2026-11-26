@@ -9,6 +9,7 @@ pub mod boxdraw;
 pub mod demo;
 pub mod fonts;
 pub mod images;
+pub mod termtheme;
 pub mod view;
 
 use renderfi::Ui;

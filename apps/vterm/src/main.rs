@@ -59,6 +59,15 @@ fn main() {
     }
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
+    // the user's own terminal colors (ghostty's config), so vterm matches it
+    if let Some(css) = vterm::termtheme::import_css() {
+        if ui.set_stylesheet("vterm-user-theme", &css).is_ok() {
+            vt.view.read_theme(&mut ui);
+        }
+        if verbose {
+            println!("terminal colors from the user's ghostty config");
+        }
+    }
     vt.set_scale(&mut ui, window.scale());
     let _ = vt.resize(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();
