@@ -1,0 +1,24 @@
+<!-- A card: designed once here, used as <card title="Mars" image="mars">...</card>.
+     Props are attributes of <card>; {prop} shows one inside the template.
+     The children written inside <card> go to the slots: the default slot,
+     or <slot name="actions"> for children with slot="actions". -->
+<component name="card" props="title image subtitle='' moons:int=0" actions="visit" role="group">
+  <style scoped>
+    :host { flex-direction: column; gap: 6; padding: 12; border-radius: 10; width: 180;
+            background-color: var(--card, #2a2d34); border-width: 1; border-color: #3a3f48 }
+    :host(.chosen) { border-color: var(--accent, #3c74d6) }
+    .picture { width: 156; height: 72; border-radius: 6 }
+    .title { font-size: 16; font-weight: bold }
+    .sub { color: #8a909a; font-size: 12 }
+    .body { flex-direction: column; gap: 4 }
+    .actions { flex-direction: row; gap: 6 }
+  </style>
+  <svg class="picture" src="planets/{image}.svg"/>
+  <text class="title">{title}</text>
+  <text class="sub" part="subtitle">{subtitle} · {moons} moons</text>
+  <box class="body"><slot><text class="sub">No notes yet.</text></slot></box>
+  <box class="actions">
+    <slot name="actions"/>
+    <badge label="Visit" on-tap="@visit"/>
+  </box>
+</component>
