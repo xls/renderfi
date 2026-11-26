@@ -543,7 +543,7 @@ fn rich_text_spans() {
     assert!(red > 10, "red glyph pixels: {red}");
     // bold uses the bold font: wider than the same word in regular
     let b = ui.context().node(t).unwrap().children[1];
-    assert_eq!(ui.layout(b).unwrap().style.text.bold, true);
+    assert!(ui.layout(b).unwrap().style.text.bold);
     // spans are not hit targets: the text node is
     let hit = ui.hit_test(l.content.x + 5.0, l.content.y + 10.0);
     assert_eq!(hit, Some(t));

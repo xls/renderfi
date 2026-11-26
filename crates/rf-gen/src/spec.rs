@@ -427,11 +427,10 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                     }
                 }
                 for f in &s.fields {
-                    if let Some(l) = &f.len {
-                        if f.ty.ptr == 0 || !s.fields.iter().any(|g| &g.name == l) {
+                    if let Some(l) = &f.len
+                        && (f.ty.ptr == 0 || !s.fields.iter().any(|g| &g.name == l)) {
                             return Err(format!(" {}.{}: len= needs a pointer field and an existing count field", s.name, f.name));
                         }
-                    }
                 }
                 if let Some(st) = &s.stype {
                     if !enum_values.contains(st) {
