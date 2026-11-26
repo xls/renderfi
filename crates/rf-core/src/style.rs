@@ -115,7 +115,12 @@ pub fn compute_layered(
     let g = |p| set(p).unwrap_or_else(|| ctx.get(node, p).unwrap_or(Value::Null));
 
     let mut s = L::Style {
-        display: if atom(g(a::DISPLAY)) == a::NONE { L::Display::None } else { L::Display::Flex },
+        display: match atom(g(a::DISPLAY)) {
+            x if x == a::NONE => L::Display::None,
+            x if x == a::BLOCK => L::Display::Block,
+            x if x == a::GRID => L::Display::Grid,
+            _ => L::Display::Flex,
+        },
         position: if atom(g(a::POSITION)) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
         inset: L::Edges { top: len(g(a::TOP)), right: len(g(a::RIGHT)), bottom: len(g(a::BOTTOM)), left: len(g(a::LEFT)) },
         size: L::Size { width: len(g(a::WIDTH)), height: len(g(a::HEIGHT)) },
@@ -170,6 +175,41 @@ pub fn compute_layered(
         x if x == a::SPACE_BETWEEN => L::AlignContent::SpaceBetween,
         x if x == a::SPACE_AROUND => L::AlignContent::SpaceAround,
         _ => L::AlignContent::Stretch,
+    };
+    // grid: track lists and placements are CSS strings parsed by rf-layout
+    // (an invalid value falls back to the default, like an invalid CSS declaration)
+    let text = |v: Value| v.as_str().map(str::to_string).unwrap_or_default();
+    if s.display == L::Display::Grid {
+        s.grid_template_columns = L::parse_tracks(&text(g(a::GRID_TEMPLATE_COLUMNS))).unwrap_or_default();
+        s.grid_template_rows = L::parse_tracks(&text(g(a::GRID_TEMPLATE_ROWS))).unwrap_or_default();
+        s.grid_auto_columns = L::parse_track(&text(g(a::GRID_AUTO_COLUMNS))).unwrap_or_default();
+        s.grid_auto_rows = L::parse_track(&text(g(a::GRID_AUTO_ROWS))).unwrap_or_default();
+        s.grid_auto_flow = match atom(g(a::GRID_AUTO_FLOW)) {
+            x if x == a::COLUMN => L::GridAutoFlow::Column,
+            x if x == a::ROW_DENSE => L::GridAutoFlow::RowDense,
+            x if x == a::COLUMN_DENSE => L::GridAutoFlow::ColumnDense,
+            _ => L::GridAutoFlow::Row,
+        };
+        s.justify_items = match atom(g(a::JUSTIFY_ITEMS)) {
+            x if x == a::FLEX_START => L::AlignItems::FlexStart,
+            x if x == a::FLEX_END => L::AlignItems::FlexEnd,
+            x if x == a::CENTER => L::AlignItems::Center,
+            _ => L::AlignItems::Stretch,
+        };
+    }
+    // placement is read on every node: its parent may be a grid
+    if ctx.get_set(node, a::GRID_COLUMN).is_some() || sheet(a::GRID_COLUMN).is_some() {
+        s.grid_column = L::parse_placement(&text(g(a::GRID_COLUMN))).unwrap_or(L::GridPlacement::AUTO);
+    }
+    if ctx.get_set(node, a::GRID_ROW).is_some() || sheet(a::GRID_ROW).is_some() {
+        s.grid_row = L::parse_placement(&text(g(a::GRID_ROW))).unwrap_or(L::GridPlacement::AUTO);
+    }
+    s.justify_self = match atom(g(a::JUSTIFY_SELF)) {
+        x if x == a::FLEX_START => L::AlignSelf::FlexStart,
+        x if x == a::FLEX_END => L::AlignSelf::FlexEnd,
+        x if x == a::CENTER => L::AlignSelf::Center,
+        x if x == a::STRETCH => L::AlignSelf::Stretch,
+        _ => L::AlignSelf::Auto,
     };
     let overflow = atom(g(a::OVERFLOW));
     s.overflow = match overflow {

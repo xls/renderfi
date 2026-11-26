@@ -160,11 +160,14 @@ A scriptable editor is one use case, not the product. The core supports it with:
   Yoga and Taffy do the same.
 - The window root fills the viewport unless it is sized explicitly (like
   `html, body { height: 100% }`).
-- Planned: HTML normal flow. `display: block` stacks boxes and fills the
-  width, with margins between them working like HTML. `display: inline` and
-  `inline-block` flow and wrap text and small boxes together, using
-  rf-text's rich-text spans with boxes as inline objects. Also
-  `display: grid`, per-side borders and border styles.
+- `display: block` is HTML normal flow for block boxes: they stack, fill
+  the width, and their margins collapse. `display: grid` is CSS Grid: track
+  sizing with `fr`, `minmax`, `repeat` and `auto`, line and span placement,
+  and auto-placement (dense too). Not yet: named lines and areas,
+  `auto-fill`/`auto-fit`, subgrid.
+- Planned: `display: inline` and `inline-block`, which flow and wrap text
+  and small boxes together, using rf-text's rich-text spans with boxes as
+  inline objects. Also per-side borders and border styles.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
 
@@ -179,9 +182,9 @@ without old quirks such as floats or table layout.
   `:active`, `:focus`, `:disabled`, `:checked`, `:first-child`,
   `:last-child`, `:root`, descendant and `>` combinators); `!important`;
   the normal cascade order.
-- **Planned:** `transition` and `@keyframes`/`animation` (run by the core,
-  never by scripts; the spec marks animatable properties); normal flow
-  (block/inline); Grid; CSS Nesting; `calc()`; units `em`, `rem`, `%`,
+- **Also now:** `transition` (§2.4.2); `display: block` and `display: grid`.
+- **Planned:** `@keyframes`/`animation` (run by the core, never by
+  scripts); inline flow; CSS Nesting; `calc()`; units `em`, `rem`, `%`,
   `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
 - **Deviation:** border-box sizing everywhere (§2.5).
 

@@ -7,6 +7,9 @@ use crate::*;
 use AvailableSpace::{Definite, MaxContent};
 use Dimension::{Auto, Percent, Px};
 
+mod block;
+mod grid;
+
 #[derive(Clone, Copy)]
 enum Measure {
     None,

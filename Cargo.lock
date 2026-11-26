@@ -71,3 +71,13 @@ version = "0.1.0"
 [[package]]
 name = "rf-text"
 version = "0.1.0"
+
+[[package]]
+name = "rf-vulkan"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-platform",
+ "rf-render",
+ "rf-text",
+]

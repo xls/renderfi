@@ -1,4 +1,9 @@
-//! rf-layout: CSS flexbox layout (a subset of CSS Flexible Box Layout Level 1).
+//! rf-layout: CSS layout for renderfi. Three layout modes, picked by
+//! [`Style::display`]:
+//! - [`Display::Flex`] (the default): a subset of CSS Flexible Box Layout Level 1.
+//! - [`Display::Block`]: CSS 2.1 normal flow for block-level boxes, with
+//!   vertical margin collapsing.
+//! - [`Display::Grid`]: a subset of CSS Grid Layout Level 1.
 //!
 //! Zero dependencies. The tree is supplied by the caller through [`LayoutTree`];
 //! this crate never owns nodes. Results are written back with
@@ -54,6 +59,10 @@ pub enum Display {
     Flex,
     /// Node and its subtree take no space and get a zero rect.
     None,
+    /// Normal flow: children stack vertically and fill the width (CSS 2.1).
+    Block,
+    /// CSS grid container.
+    Grid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -131,6 +140,78 @@ pub enum Overflow {
     Scroll,
 }
 
+/// Size of one grid track (one value of `grid-template-columns` / `-rows`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum TrackSize {
+    Px(f32),
+    /// Percentage of the grid container's content box. Treated as `Auto` when
+    /// that size is not definite (CSS rule).
+    Percent(f32),
+    /// Share of the leftover space (`1fr`). Like CSS, its minimum is `auto`
+    /// (the items' min-content size).
+    Fr(f32),
+    #[default]
+    Auto,
+    MinContent,
+    MaxContent,
+    /// `minmax(min, max)`. A `Fr` minimum or a nested `MinMax` counts as `Auto`.
+    MinMax(Box<TrackSize>, Box<TrackSize>),
+}
+
+impl TrackSize {
+    /// `minmax(min, max)`.
+    pub fn minmax(min: TrackSize, max: TrackSize) -> TrackSize {
+        TrackSize::MinMax(Box::new(min), Box::new(max))
+    }
+}
+
+/// One side of a grid item placement (`grid-column-start` and friends).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GridLine {
+    #[default]
+    Auto,
+    /// Line number: 1 is the first line, -1 the last line of the explicit
+    /// grid. 0 is invalid and counts as `Auto`.
+    Line(i32),
+    /// `span n` (n >= 1).
+    Span(u32),
+}
+
+/// `grid-column` / `grid-row`: start and end line of a grid item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct GridPlacement {
+    pub start: GridLine,
+    pub end: GridLine,
+}
+
+impl GridPlacement {
+    pub const AUTO: GridPlacement = GridPlacement { start: GridLine::Auto, end: GridLine::Auto };
+
+    /// `start / end` as line numbers.
+    pub const fn lines(start: i32, end: i32) -> GridPlacement {
+        GridPlacement { start: GridLine::Line(start), end: GridLine::Line(end) }
+    }
+
+    /// `span n` with an automatic position.
+    pub const fn span(n: u32) -> GridPlacement {
+        GridPlacement { start: GridLine::Span(n), end: GridLine::Auto }
+    }
+}
+
+/// `grid-auto-flow`: which way auto-placed items fill the grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GridAutoFlow {
+    /// Fill each row, then add rows.
+    #[default]
+    Row,
+    /// Fill each column, then add columns.
+    Column,
+    /// Like `Row`, but each item takes the first free hole from the start.
+    RowDense,
+    /// Like `Column`, but each item takes the first free hole from the start.
+    ColumnDense,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub display: Display,
@@ -157,6 +238,25 @@ pub struct Style {
     pub overflow: Overflow,
     /// width / height
     pub aspect_ratio: Option<f32>,
+
+    // --- Grid (used when `display` is `Grid`) ---------------------------------
+    /// Explicit column tracks (`grid-template-columns`), see [`parse_tracks`].
+    pub grid_template_columns: Vec<TrackSize>,
+    /// Explicit row tracks (`grid-template-rows`), see [`parse_tracks`].
+    pub grid_template_rows: Vec<TrackSize>,
+    /// Size of implicit columns (`grid-auto-columns`).
+    pub grid_auto_columns: TrackSize,
+    /// Size of implicit rows (`grid-auto-rows`).
+    pub grid_auto_rows: TrackSize,
+    pub grid_auto_flow: GridAutoFlow,
+    /// Placement of this node when it is a grid item (`grid-column`).
+    pub grid_column: GridPlacement,
+    /// Placement of this node when it is a grid item (`grid-row`).
+    pub grid_row: GridPlacement,
+    /// Grid: default inline-axis alignment of the items in their areas.
+    pub justify_items: AlignItems,
+    /// Grid item: overrides the parent's `justify_items`.
+    pub justify_self: AlignSelf,
 }
 
 impl Default for Style {
@@ -183,6 +283,15 @@ impl Default for Style {
             gap: Size { width: 0.0, height: 0.0 },
             overflow: Overflow::Visible,
             aspect_ratio: None,
+            grid_template_columns: Vec::new(),
+            grid_template_rows: Vec::new(),
+            grid_auto_columns: TrackSize::Auto,
+            grid_auto_rows: TrackSize::Auto,
+            grid_auto_flow: GridAutoFlow::Row,
+            grid_column: GridPlacement::AUTO,
+            grid_row: GridPlacement::AUTO,
+            justify_items: AlignItems::Stretch,
+            justify_self: AlignSelf::Auto,
         }
     }
 }
@@ -228,7 +337,7 @@ pub trait LayoutTree {
 /// rect is placed at (0, 0).
 ///
 /// Behaviour notes:
-/// - Box sizing is **border-box**: `size`, `min_size`, `max_size` and
+/// - Box sizing is **border-box** in every mode: `size`, `min_size`, `max_size` and
 ///   `flex_basis` include padding and border (as in Yoga / Taffy / React Native).
 /// - Root: an `Auto` width fills a `Definite` available width (like a CSS
 ///   block); an `Auto` height is the content height. A specified size (Px, or
@@ -246,10 +355,33 @@ pub trait LayoutTree {
 ///   placed at the parent's content-box start.
 /// - Measurements are cached for the duration of one call, so each node is
 ///   measured a bounded number of times regardless of nesting depth.
+/// - The layout mode of a container comes from its `display`; any child can
+///   use any mode. A child with no children is a leaf and is sized through
+///   `measure`, except a grid, whose explicit tracks give it a size.
+/// - Block (`Display::Block`): every child is block-level (no inline
+///   formatting yet). Auto widths fill the parent; when nothing fills them
+///   (root of a flex item, grid item) they are fit-content. Vertical margins
+///   collapse between siblings, through a block's top/bottom edge (no
+///   border/padding there; for the bottom also auto height and no min-height)
+///   and through empty blocks. Flex, grid, scroll containers and the root
+///   do not let child margins through. No floats or clearance.
+/// - Grid (`Display::Grid`): see [`TrackSize`], [`GridPlacement`] and
+///   [`GridAutoFlow`]. `justify_content: FlexStart` (the default) acts as CSS
+///   `normal` and stretches `auto` columns, like `align_content: Stretch`
+///   does for rows. No named lines/areas, `auto-fill`/`auto-fit`,
+///   `fit-content()`, subgrid or baseline alignment. Absolute children are
+///   placed against the grid's padding box, ignoring grid placement.
 pub fn compute_layout<T: LayoutTree>(tree: &mut T, root: T::NodeId, available: Size<AvailableSpace>) {
     algo::compute_root(tree, root, available)
 }
 
+pub use parse::{parse_placement, parse_track, parse_tracks};
+
+/// Most grid tracks per axis that line numbers, spans and `repeat()` can
+/// reach, so bad input cannot allocate huge grids.
+const MAX_TRACKS: usize = 1000;
+
 mod algo;
+mod parse;
 #[cfg(test)]
 mod tests;

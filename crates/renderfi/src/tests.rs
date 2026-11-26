@@ -441,3 +441,41 @@ fn data_bindings_update_bound_properties() {
     let e = ui.load_markup(r#"<text text={1 + 2}/>"#).unwrap_err();
     assert!(e[0].message.contains("data path"), "{e:?}");
 }
+
+#[test]
+fn grid_and_block_from_css() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: column">
+                 <style>
+                   .grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-auto-rows: 40px; gap: 10 }
+                   .wide { grid-column: span 2 }
+                   .doc { display: block; width: 300 }
+                   .doc > box { height: 20; margin: 10 0 }
+                 </style>
+                 <box class="grid" id="g">
+                   <box id="a"/><box id="b"/><box id="c"/>
+                   <box id="d" class="wide"/><box id="e"/>
+                 </box>
+                 <box class="doc" id="doc"><box id="p1"/><box id="p2"/></box>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(430.0, 400.0);
+    let r = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect;
+    // 430 wide: 100 + 10 + 1fr + 10 + 2fr = 430 -> fr = 310 / 3
+    let fr = 310.0 / 3.0;
+    assert_eq!((r("a").x, r("a").width), (0.0, 100.0));
+    assert!((r("b").x - 110.0).abs() < 0.01 && (r("b").width - fr).abs() < 0.01);
+    assert!((r("c").width - 2.0 * fr).abs() < 0.01);
+    // second row: d spans two columns, e in the third
+    assert_eq!(r("d").y, 50.0);
+    assert!((r("d").width - (100.0 + 10.0 + fr)).abs() < 0.01);
+    assert!((r("e").x - r("c").x).abs() < 0.01);
+    // block flow: margins between p1 and p2 collapse (10, not 20)
+    assert_eq!(r("p2").y - (r("p1").y + 20.0), 10.0);
+    assert_eq!(r("p1").width, 300.0);
+    assert!(ui.take_warnings().is_empty());
+}

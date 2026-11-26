@@ -1,15 +1,24 @@
-//! Private flexbox implementation behind [`crate::compute_layout`].
+//! Private layout implementation behind [`crate::compute_layout`].
 //!
-//! Structure (modelled on the CSS Flexbox Level 1 algorithm, section 9):
+//! Structure:
 //! - [`Ctx::compute`] sizes (and in `Mode::Layout` also lays out) one node
 //!   under a set of constraints. Measure-mode results are cached per call of
 //!   `compute_layout`, keyed by node + quantised constraints, so every node is
 //!   measured a bounded number of times regardless of nesting depth.
 //! - Leaves (no children) are sized through [`LayoutTree::measure`].
-//! - Containers run the flex algorithm in [`Ctx::flex`].
+//! - Containers run one layout mode: flexbox ([`Ctx::flex`] in this file,
+//!   modelled on CSS Flexbox Level 1 section 9), block flow (`algo/block.rs`)
+//!   or grid (`algo/grid.rs`).
+//! - The parts all modes share live in this file: the box model ([`Frame`],
+//!   [`box_edges`], [`node_sizes`], [`margins`]), min/max clamping, the
+//!   measure cache, alignment helpers, absolute positioning and the
+//!   content-size bookkeeping ([`Extent`], [`Ctx::finish`]).
 //!
 //! Sizing model: `size`, `min_size`, `max_size` and `flex_basis` refer to the
 //! **border box** (`box-sizing: border-box`, as in Yoga/Taffy/React Native).
+
+mod block;
+mod grid;
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -76,7 +85,7 @@ impl Hasher for FxHasher {
 type FxBuild = BuildHasherDefault<FxHasher>;
 
 /// Quantised measurement constraints:
-/// [known w, known h, avail w, avail h, parent w, parent h, ignore_size].
+/// [known w, known h, avail w, avail h, parent w, parent h, flags].
 type Key = [i32; 7];
 
 /// Per-node measurement cache: a few constraint sets per node stored inline
@@ -87,23 +96,22 @@ const SLOTS: usize = 8;
 #[derive(Clone, Copy)]
 struct NodeCache {
     keys: [Key; SLOTS],
-    sizes: [Size<f32>; SLOTS],
+    outs: [Output; SLOTS],
     len: u8,
 }
 
 impl NodeCache {
-    const EMPTY: NodeCache =
-        NodeCache { keys: [[0; 7]; SLOTS], sizes: [Size { width: 0.0, height: 0.0 }; SLOTS], len: 0 };
-    fn get(&self, k: &Key) -> Option<Size<f32>> {
-        (0..self.len as usize).find(|&i| self.keys[i] == *k).map(|i| self.sizes[i])
+    const EMPTY: NodeCache = NodeCache { keys: [[0; 7]; SLOTS], outs: [Output::ZERO; SLOTS], len: 0 };
+    fn get(&self, k: &Key) -> Option<Output> {
+        (0..self.len as usize).find(|&i| self.keys[i] == *k).map(|i| self.outs[i])
     }
     fn full(&self) -> bool {
         self.len as usize == SLOTS
     }
-    fn insert(&mut self, k: Key, v: Size<f32>) {
+    fn insert(&mut self, k: Key, v: Output) {
         let i = self.len as usize;
         self.keys[i] = k;
-        self.sizes[i] = v;
+        self.outs[i] = v;
         self.len += 1;
     }
 }
@@ -153,13 +161,69 @@ struct Inputs {
     /// percentage base or for definite-cross-size stretching of children.
     /// Only set in `Mode::Layout`; measure inputs always use 0.
     indefinite: u8,
+    /// The parent is a block flow, so margins of this node's first and last
+    /// children may collapse through its top and bottom edges. Only kept for
+    /// block containers (see `Ctx::compute`).
+    collapse: bool,
     mode: Mode,
+}
+
+const NONE: Size<Option<f32>> = Size { width: None, height: None };
+
+impl Inputs {
+    /// Plain measure-mode inputs.
+    fn measure(known: Size<Option<f32>>, parent: Size<Option<f32>>, avail: Size<AvailableSpace>) -> Inputs {
+        Inputs { known, parent, avail, ignore_size: 0, indefinite: 0, collapse: false, mode: Mode::Measure }
+    }
+}
+
+/// A set of adjoining vertical margins that collapse into one (CSS 2.1
+/// section 8.3.1). The result is the largest positive margin plus the most
+/// negative one.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Collapse {
+    pos: f32,
+    neg: f32,
+}
+
+impl Collapse {
+    const ZERO: Collapse = Collapse { pos: 0.0, neg: 0.0 };
+    fn of(m: f32) -> Collapse {
+        Collapse { pos: m.max(0.0), neg: m.min(0.0) }
+    }
+    fn join(self, o: Collapse) -> Collapse {
+        Collapse { pos: self.pos.max(o.pos), neg: self.neg.min(o.neg) }
+    }
+    fn value(self) -> f32 {
+        self.pos + self.neg
+    }
 }
 
 #[derive(Clone, Copy, Default)]
 struct Output {
     size: Size<f32>,
     content: Size<f32>,
+    /// Block flow only: margins of the first / last children that collapse
+    /// through this box's top / bottom edge (the box's own margins are not
+    /// included). The parent block joins them with this box's margins.
+    top: Collapse,
+    bottom: Collapse,
+    /// Block flow only: the box is empty, so its top and bottom margins
+    /// collapse together (`top == bottom` then holds everything inside).
+    through: bool,
+}
+
+impl Output {
+    const ZERO: Output = Output {
+        size: Size { width: 0.0, height: 0.0 },
+        content: Size { width: 0.0, height: 0.0 },
+        top: Collapse::ZERO,
+        bottom: Collapse::ZERO,
+        through: false,
+    };
+    fn sized(size: Size<f32>) -> Output {
+        Output { size, ..Output::ZERO }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -243,24 +307,105 @@ fn vsum(e: &Edges<f32>) -> f32 {
     e.top + e.bottom
 }
 
+/// Padding and border of a box, and their sums per axis.
+struct Bx {
+    pad: Edges<f32>,
+    bor: Edges<f32>,
+    /// Padding + border per axis.
+    pb: Size<f32>,
+}
+
+impl Bx {
+    /// Offset of the content box from the border-box origin.
+    fn left(&self) -> f32 {
+        self.bor.left + self.pad.left
+    }
+    fn top(&self) -> f32 {
+        self.bor.top + self.pad.top
+    }
+}
+
 /// Padding (percent of containing block width, as in CSS) and border widths.
-fn box_edges(style: &Style, base_w: Option<f32>) -> (Edges<f32>, Edges<f32>) {
+fn box_edges(style: &Style, base_w: Option<f32>) -> Bx {
     let p = |d: Dimension| resolve(d, base_w).unwrap_or(0.0).max(0.0);
     let b = |v: f32| san(v).max(0.0);
-    (
-        Edges {
-            top: p(style.padding.top),
-            right: p(style.padding.right),
-            bottom: p(style.padding.bottom),
-            left: p(style.padding.left),
-        },
-        Edges {
-            top: b(style.border.top),
-            right: b(style.border.right),
-            bottom: b(style.border.bottom),
-            left: b(style.border.left),
-        },
-    )
+    let pad = Edges {
+        top: p(style.padding.top),
+        right: p(style.padding.right),
+        bottom: p(style.padding.bottom),
+        left: p(style.padding.left),
+    };
+    let bor = Edges {
+        top: b(style.border.top),
+        right: b(style.border.right),
+        bottom: b(style.border.bottom),
+        left: b(style.border.left),
+    };
+    let pb = Size { width: hsum(&pad) + hsum(&bor), height: vsum(&pad) + vsum(&bor) };
+    Bx { pad, bor, pb }
+}
+
+/// Margins resolved against the containing block width (CSS). Auto margins
+/// are 0 in `v` and flagged in `auto`.
+struct Margins {
+    v: Edges<f32>,
+    auto: Edges<bool>,
+}
+
+fn margins(style: &Style, base_w: Option<f32>) -> Margins {
+    let r = |d: Dimension| match d {
+        Dimension::Auto => (0.0, true),
+        d => (resolve(d, base_w).unwrap_or(0.0), false),
+    };
+    let (t, r_, b, l) = (r(style.margin.top), r(style.margin.right), r(style.margin.bottom), r(style.margin.left));
+    Margins {
+        v: Edges { top: t.0, right: r_.0, bottom: b.0, left: l.0 },
+        auto: Edges { top: t.1, right: r_.1, bottom: b.1, left: l.1 },
+    }
+}
+
+/// `align-self` / `justify-self` resolved against the parent's `*-items`.
+fn self_align(own: AlignSelf, parent: AlignItems) -> AlignItems {
+    match own {
+        AlignSelf::Auto => parent,
+        AlignSelf::FlexStart => AlignItems::FlexStart,
+        AlignSelf::FlexEnd => AlignItems::FlexEnd,
+        AlignSelf::Center => AlignItems::Center,
+        AlignSelf::Stretch => AlignItems::Stretch,
+    }
+}
+
+/// Place one box inside `free` extra space along one axis. Auto margins take
+/// the free space first (CSS), otherwise `align` decides. Returns (offset
+/// before the margin box, extra start margin, extra end margin).
+fn align_box(free: f32, align: AlignItems, auto_s: bool, auto_e: bool) -> (f32, f32, f32) {
+    if auto_s || auto_e {
+        if free <= 0.0 {
+            return (0.0, 0.0, 0.0);
+        }
+        return match (auto_s, auto_e) {
+            (true, true) => (0.0, free / 2.0, free / 2.0),
+            (true, false) => (0.0, free, 0.0),
+            _ => (0.0, 0.0, free),
+        };
+    }
+    match align {
+        AlignItems::FlexStart | AlignItems::Stretch => (0.0, 0.0, 0.0),
+        AlignItems::FlexEnd => (free, 0.0, 0.0),
+        AlignItems::Center => (free / 2.0, 0.0, 0.0),
+    }
+}
+
+/// `align-content` as a plain distribution of free space (`Stretch` must be
+/// handled by the caller first; afterwards it packs at the start).
+fn content_distribution(ac: AlignContent) -> JustifyContent {
+    match ac {
+        AlignContent::FlexStart | AlignContent::Stretch => JustifyContent::FlexStart,
+        AlignContent::FlexEnd => JustifyContent::FlexEnd,
+        AlignContent::Center => JustifyContent::Center,
+        AlignContent::SpaceBetween => JustifyContent::SpaceBetween,
+        AlignContent::SpaceAround => JustifyContent::SpaceAround,
+    }
 }
 
 /// Available cross space offered to an item while measuring it. In a row
@@ -317,6 +462,91 @@ fn node_sizes(style: &Style, known: Size<Option<f32>>, parent: Size<Option<f32>>
         }
     }
     Sizes { size: Size { width: w.map(|v| v.max(pb.width)), height: h.map(|v| v.max(pb.height)) }, min, max }
+}
+
+/// Box-model facts of a container that every layout mode needs.
+struct Frame {
+    bx: Bx,
+    /// Own border-box size (known or specified), min and max.
+    s: Sizes,
+    /// Content-box size, when known.
+    inner: Size<Option<f32>>,
+    min_inner: Size<Option<f32>>,
+    max_inner: Size<Option<f32>>,
+    /// Space available to the content box.
+    avail: Size<AvailableSpace>,
+    /// Definite content-box size: the percentage base for the children.
+    pct: Size<Option<f32>>,
+}
+
+impl Frame {
+    fn new(style: &Style, inp: &Inputs) -> Frame {
+        let bx = box_edges(style, inp.parent.width);
+        let pb = bx.pb;
+        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size);
+        let inner = |v: Option<f32>, p: f32| v.map(|v| (v - p).max(0.0));
+        let inner_known = Size { width: inner(s.size.width, pb.width), height: inner(s.size.height, pb.height) };
+        let min_inner = Size { width: inner(s.min.width, pb.width), height: inner(s.min.height, pb.height) };
+        let max_inner = Size { width: inner(s.max.width, pb.width), height: inner(s.max.height, pb.height) };
+        let avail_axis = |k: Option<f32>, a: AvailableSpace, mn: Option<f32>, mx: Option<f32>, p: f32| match k {
+            Some(v) => Definite(v),
+            None => match a {
+                Definite(a) => Definite((clamp(a, mn, mx) - p).max(0.0)),
+                o => o,
+            },
+        };
+        let avail = Size {
+            width: avail_axis(inner_known.width, inp.avail.width, s.min.width, s.max.width, pb.width),
+            height: avail_axis(inner_known.height, inp.avail.height, s.min.height, s.max.height, pb.height),
+        };
+        // A specified size stays definite even if the parent flagged the axis.
+        let styled_w = resolve(style.size.width, inp.parent.width).is_some();
+        let styled_h = resolve(style.size.height, inp.parent.height).is_some();
+        let definite = |v: Option<f32>, bit: u8, styled: bool| v.filter(|_| styled || inp.indefinite & bit == 0);
+        let pct =
+            Size { width: definite(inner_known.width, 1, styled_w), height: definite(inner_known.height, 2, styled_h) };
+        Frame { bx, s, inner: inner_known, min_inner, max_inner, avail, pct }
+    }
+
+    /// In measure mode a box whose size is already fixed needs no work.
+    fn early(&self, inp: &Inputs) -> Option<Output> {
+        match (inp.mode, self.s.size.width, self.s.size.height) {
+            (Mode::Measure, Some(width), Some(height)) => Some(Output::sized(Size { width, height })),
+            _ => None,
+        }
+    }
+
+    /// Final border-box size: the known size, else content size plus padding
+    /// and border.
+    fn outer(&self, inner: Size<f32>) -> Size<f32> {
+        Size {
+            width: self.s.size.width.unwrap_or(inner.width + self.bx.pb.width),
+            height: self.s.size.height.unwrap_or(inner.height + self.bx.pb.height),
+        }
+    }
+}
+
+/// Furthest extent of the children's margin boxes, for `Layout::content_size`.
+struct Extent {
+    right: f32,
+    bottom: f32,
+}
+
+impl Extent {
+    fn new(bx: &Bx) -> Extent {
+        Extent { right: bx.left(), bottom: bx.top() }
+    }
+    fn add(&mut self, x: f32, y: f32, size: Size<f32>, margin_right: f32, margin_bottom: f32) {
+        self.right = self.right.max(x + size.width + margin_right);
+        self.bottom = self.bottom.max(y + size.height + margin_bottom);
+    }
+    /// Content size measured from the padding-box origin, plus trailing padding.
+    fn content(&self, bx: &Bx) -> Size<f32> {
+        Size {
+            width: (self.right - bx.bor.left + bx.pad.right).max(0.0),
+            height: (self.bottom - bx.bor.top + bx.pad.bottom).max(0.0),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -394,27 +624,14 @@ struct Fc {
 fn make_item<N>(fc: &Fc, node: N, cs: &Style, align_items: AlignItems) -> Item<N> {
     let row = fc.row;
     let base_w = fc.pct.width;
-    let (pad, bor) = box_edges(cs, base_w);
-    let pb = Size { width: hsum(&pad) + hsum(&bor), height: vsum(&pad) + vsum(&bor) };
-    let s = node_sizes(cs, Size { width: None, height: None }, fc.pct, pb, 0);
-    let mres = |d: Dimension| -> (f32, bool) {
-        match d {
-            Dimension::Auto => (0.0, true),
-            d => (resolve(d, base_w).unwrap_or(0.0), false),
-        }
-    };
-    let (ml, al) = mres(cs.margin.left);
-    let (mr, ar) = mres(cs.margin.right);
-    let (mt, at) = mres(cs.margin.top);
-    let (mb, ab) = mres(cs.margin.bottom);
-    let (ms, auto_ms, me, auto_me, cst, auto_cs, ce, auto_ce) =
-        if row { (ml, al, mr, ar, mt, at, mb, ab) } else { (mt, at, mb, ab, ml, al, mr, ar) };
-    let align = match cs.align_self {
-        AlignSelf::Auto => align_items,
-        AlignSelf::FlexStart => AlignItems::FlexStart,
-        AlignSelf::FlexEnd => AlignItems::FlexEnd,
-        AlignSelf::Center => AlignItems::Center,
-        AlignSelf::Stretch => AlignItems::Stretch,
+    let pb = box_edges(cs, base_w).pb;
+    let s = node_sizes(cs, NONE, fc.pct, pb, 0);
+    let m = margins(cs, base_w);
+    let (v, a) = (&m.v, &m.auto);
+    let (ms, auto_ms, me, auto_me, cst, auto_cs, ce, auto_ce) = if row {
+        (v.left, a.left, v.right, a.right, v.top, a.top, v.bottom, a.bottom)
+    } else {
+        (v.top, a.top, v.bottom, a.bottom, v.left, a.left, v.right, a.right)
     };
     let g = |v: f32| san(v).max(0.0);
     Item {
@@ -437,7 +654,7 @@ fn make_item<N>(fc: &Fc, node: N, cs: &Style, align_items: AlignItems) -> Item<N
         auto_me,
         auto_cs,
         auto_ce,
-        align,
+        align: self_align(cs.align_self, align_items),
         grow: g(cs.flex_grow),
         shrink: g(cs.flex_shrink),
         overflow_visible: cs.overflow == Overflow::Visible,
@@ -499,7 +716,7 @@ struct Ctx<'t, T: LayoutTree> {
     tree: &'t T,
     ids: HashMap<T::NodeId, u32, FxBuild>,
     cache: Vec<NodeCache>,
-    overflow: HashMap<(u32, Key), Size<f32>, FxBuild>,
+    overflow: HashMap<(u32, Key), Output, FxBuild>,
     out: Vec<(T::NodeId, Layout)>,
 }
 
@@ -522,9 +739,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             return;
         }
         let parent = Size { width: definite(available.width), height: definite(available.height) };
-        let (pad, bor) = box_edges(style, parent.width);
-        let pb = Size { width: hsum(&pad) + hsum(&bor), height: vsum(&pad) + vsum(&bor) };
-        let s = node_sizes(style, Size { width: None, height: None }, parent, pb, 0);
+        let pb = box_edges(style, parent.width).pb;
+        let s = node_sizes(style, NONE, parent, pb, 0);
         // Root rule: an auto width fills a definite available width (like a CSS
         // block); an auto height is the content height.
         let width = s.size.width.or_else(|| parent.width.map(|a| clamp(a, s.min.width, s.max.width).max(pb.width)));
@@ -539,7 +755,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             Size { width: available.width, height: if height.is_some() { available.height } else { MaxContent } };
         let out = self.compute(
             root,
-            Inputs { known: Size { width, height }, parent, avail, ignore_size: 0, indefinite: 0, mode: Mode::Layout },
+            Inputs { known: Size { width, height }, avail, mode: Mode::Layout, ..Inputs::measure(NONE, parent, avail) },
         );
         self.set(root, 0.0, 0.0, out.size, out.content);
     }
@@ -554,6 +770,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         ));
     }
 
+    /// Write a laid-out child at (x, y) and grow the parent's content extent
+    /// by its margin box.
+    fn place(&mut self, node: T::NodeId, x: f32, y: f32, out: Output, margin_end: (f32, f32), ext: &mut Extent) {
+        self.set(node, x, y, out.size, out.content);
+        ext.add(x, y, out.size, margin_end.0, margin_end.1);
+    }
+
     /// display: none -> zero layout for the whole subtree.
     fn hide(&mut self, node: T::NodeId) {
         let mut stack = vec![node];
@@ -563,6 +786,46 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 stack.push(self.tree.child(n, i));
             }
         }
+    }
+
+    /// Visit the in-flow children of `node` in order. Returns the absolutely
+    /// positioned children and the `display: none` children, which every
+    /// layout mode handles the same way (see [`Ctx::finish`]).
+    fn split(&self, node: T::NodeId, mut f: impl FnMut(T::NodeId, &'t Style)) -> (Vec<T::NodeId>, Vec<T::NodeId>) {
+        let tree: &'t T = self.tree;
+        let mut abs = Vec::new();
+        let mut hidden = Vec::new();
+        for i in 0..tree.child_count(node) {
+            let c = tree.child(node, i);
+            let cs = tree.style(c);
+            if cs.display == Display::None {
+                hidden.push(c);
+            } else if cs.position == Position::Absolute {
+                abs.push(c);
+            } else {
+                f(c, cs);
+            }
+        }
+        (abs, hidden)
+    }
+
+    /// Last step of every container layout: lay out absolute children, hide
+    /// `display: none` children and return the content size.
+    fn finish(
+        &mut self,
+        mut ext: Extent,
+        abs: Vec<T::NodeId>,
+        hidden: Vec<T::NodeId>,
+        size: Size<f32>,
+        bx: &Bx,
+    ) -> Size<f32> {
+        for c in abs {
+            self.absolute(c, size, bx, &mut ext);
+        }
+        for c in hidden {
+            self.hide(c);
+        }
+        ext.content(bx)
     }
 
     fn compute(&mut self, node: T::NodeId, mut inp: Inputs) -> Output {
@@ -576,11 +839,17 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             Some(h) => Definite(h),
             None => san_avail(inp.avail.height),
         };
+        let style = self.tree.style(node);
         // A node only uses its containing block for its own percentages; drop
         // the axes it does not use so the cache hits across passes.
-        let (uses_w, uses_h) = percent_bases(self.tree.style(node));
+        let (uses_w, uses_h) = percent_bases(style);
         inp.parent.width = inp.parent.width.and_then(finite).filter(|_| uses_w);
         inp.parent.height = inp.parent.height.and_then(finite).filter(|_| uses_h);
+        // A grid with explicit tracks has a size even without children.
+        let leaf = self.tree.child_count(node) == 0 && style.display != Display::Grid;
+        // Margins can only collapse through a block container that does not
+        // start a new block formatting context.
+        inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible;
 
         let key = if inp.mode == Mode::Measure {
             let k: Key = [
@@ -590,7 +859,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 q_avail(inp.avail.height),
                 q_opt(inp.parent.width),
                 q_opt(inp.parent.height),
-                inp.ignore_size as i32 | (inp.indefinite as i32) << 4,
+                inp.ignore_size as i32 | (inp.indefinite as i32) << 4 | (inp.collapse as i32) << 8,
             ];
             let cache = &mut self.cache;
             let idx = *self.ids.entry(node).or_insert_with(|| {
@@ -602,30 +871,37 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 None if slot.full() => self.overflow.get(&(idx as u32, k)).copied(),
                 h => h,
             };
-            if let Some(size) = hit {
-                return Output { size, content: Size::default() };
+            if let Some(out) = hit {
+                return out;
             }
             Some((idx, k))
         } else {
             None
         };
 
-        let style = self.tree.style(node);
-        let out =
-            if self.tree.child_count(node) == 0 { self.leaf(node, style, inp) } else { self.flex(node, style, inp) };
+        let out = if leaf {
+            self.leaf(node, style, inp)
+        } else {
+            match style.display {
+                Display::Block => self.block(node, style, inp),
+                Display::Grid => self.grid(node, style, inp),
+                _ => self.flex(node, style, inp),
+            }
+        };
         if let Some((idx, k)) = key {
+            // Content size is only reported in layout mode.
+            let cached = Output { content: Size::default(), ..out };
             if self.cache[idx].full() {
-                self.overflow.insert((idx as u32, k), out.size);
+                self.overflow.insert((idx as u32, k), cached);
             } else {
-                self.cache[idx].insert(k, out.size);
+                self.cache[idx].insert(k, cached);
             }
         }
         out
     }
 
     fn leaf(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
-        let (pad, bor) = box_edges(style, inp.parent.width);
-        let pb = Size { width: hsum(&pad) + hsum(&bor), height: vsum(&pad) + vsum(&bor) };
+        let Bx { bor, pb, .. } = box_edges(style, inp.parent.width);
         let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size);
         let (w, h) = match (s.size.width, s.size.height) {
             (Some(w), Some(h)) => (w, h),
@@ -654,6 +930,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         Output {
             size: Size { width: w, height: h },
             content: Size { width: (w - hsum(&bor)).max(0.0), height: (h - vsum(&bor)).max(0.0) },
+            // An empty block box lets its own margins collapse together.
+            through: style.display == Display::Block && h <= 0.0 && style.overflow == Overflow::Visible,
+            ..Output::ZERO
         }
     }
 
@@ -676,12 +955,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let out = self.compute(
             it.node,
             Inputs {
-                known: from_mc(fc.row, None, it.known_c),
-                parent: fc.pct,
-                avail: from_mc(fc.row, main_avail, ac),
                 ignore_size: if content_only { if fc.row { 1 } else { 2 } } else { 0 },
-                indefinite: 0,
-                mode: Mode::Measure,
+                ..Inputs::measure(from_mc(fc.row, None, it.known_c), fc.pct, from_mc(fc.row, main_avail, ac))
             },
         );
         main(fc.row, out.size)
@@ -775,58 +1050,20 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
         let rev = matches!(style.flex_direction, FlexDirection::RowReverse | FlexDirection::ColumnReverse);
         let wrap = style.flex_wrap == FlexWrap::Wrap;
-        let (pad, bor) = box_edges(style, inp.parent.width);
-        let pb = Size { width: hsum(&pad) + hsum(&bor), height: vsum(&pad) + vsum(&bor) };
-        let s = node_sizes(style, inp.known, inp.parent, pb, inp.ignore_size);
-
-        if inp.mode == Mode::Measure
-            && let (Some(w), Some(h)) = (s.size.width, s.size.height)
-        {
-            return Output { size: Size { width: w, height: h }, content: Size::default() };
+        let f = Frame::new(style, &inp);
+        if let Some(out) = f.early(&inp) {
+            return out;
         }
-
-        let inner = |v: Option<f32>, p: f32| v.map(|v| (v - p).max(0.0));
-        let inner_known = Size { width: inner(s.size.width, pb.width), height: inner(s.size.height, pb.height) };
-        let min_inner = Size { width: inner(s.min.width, pb.width), height: inner(s.min.height, pb.height) };
-        let max_inner = Size { width: inner(s.max.width, pb.width), height: inner(s.max.height, pb.height) };
-        let avail_axis = |k: Option<f32>, a: AvailableSpace, mn: Option<f32>, mx: Option<f32>, p: f32| match k {
-            Some(v) => Definite(v),
-            None => match a {
-                Definite(a) => Definite((clamp(a, mn, mx) - p).max(0.0)),
-                o => o,
-            },
-        };
-        let avail_inner = Size {
-            width: avail_axis(inner_known.width, inp.avail.width, s.min.width, s.max.width, pb.width),
-            height: avail_axis(inner_known.height, inp.avail.height, s.min.height, s.max.height, pb.height),
-        };
-        // A specified size stays definite even if the parent flagged the axis.
-        let styled_w = resolve(style.size.width, inp.parent.width).is_some();
-        let styled_h = resolve(style.size.height, inp.parent.height).is_some();
-        let definite = |v: Option<f32>, bit: u8, styled: bool| v.filter(|_| styled || inp.indefinite & bit == 0);
-        let pct =
-            Size { width: definite(inner_known.width, 1, styled_w), height: definite(inner_known.height, 2, styled_h) };
+        let Frame { ref bx, ref s, inner: inner_known, min_inner, max_inner, avail: avail_inner, pct } = f;
+        let pb = bx.pb;
         let fc = Fc { row, pct, avail_inner };
         let gw = san(style.gap.width).max(0.0);
         let gh = san(style.gap.height).max(0.0);
         let (gap_m, gap_c) = if row { (gw, gh) } else { (gh, gw) };
 
         // --- Collect children -------------------------------------------------
-        let n = self.tree.child_count(node);
-        let mut items: Vec<Item<T::NodeId>> = Vec::with_capacity(n);
-        let mut abs = Vec::new();
-        let mut hidden = Vec::new();
-        for i in 0..n {
-            let c = self.tree.child(node, i);
-            let cs = self.tree.style(c);
-            if cs.display == Display::None {
-                hidden.push(c);
-            } else if cs.position == Position::Absolute {
-                abs.push(c);
-            } else {
-                items.push(make_item(&fc, c, cs, style.align_items));
-            }
-        }
+        let mut items: Vec<Item<T::NodeId>> = Vec::with_capacity(self.tree.child_count(node));
+        let (abs, hidden) = self.split(node, |c, cs| items.push(make_item(&fc, c, cs, style.align_items)));
 
         let inner_c_known = cross(row, inner_known);
         let cross_definite = cross(row, pct);
@@ -982,12 +1219,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                     let out = self.compute(
                         it.node,
                         Inputs {
-                            known: from_mc(row, Some(it.target), None),
-                            parent: pct,
-                            avail: from_mc(row, Definite(it.target), item_cross_avail(row, cross_avail, it.margin_c())),
-                            ignore_size: 0,
                             indefinite: main_indef,
-                            mode: Mode::Measure,
+                            ..Inputs::measure(
+                                from_mc(row, Some(it.target), None),
+                                pct,
+                                from_mc(row, Definite(it.target), item_cross_avail(row, cross_avail, it.margin_c())),
+                            )
                         },
                     );
                     clamp(cross(row, out.size), it.min_c, it.max_c).max(it.pb_c)
@@ -1017,34 +1254,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             // align-content (9.4 step 15 / 9.6)
             let total = line_cross.iter().sum::<f32>() + gap_c * (nl - 1) as f32;
             let free = inner_cross - total;
-            let nf = nl as f32;
-            let (mut off, between) = match style.align_content {
-                AlignContent::Stretch => {
-                    if free > 0.0 {
-                        for lc in line_cross.iter_mut() {
-                            *lc += free / nf;
-                        }
-                    }
-                    (0.0, 0.0)
+            if style.align_content == AlignContent::Stretch && free > 0.0 {
+                for lc in line_cross.iter_mut() {
+                    *lc += free / nl as f32;
                 }
-                AlignContent::FlexStart => (0.0, 0.0),
-                AlignContent::FlexEnd => (free, 0.0),
-                AlignContent::Center => (free / 2.0, 0.0),
-                AlignContent::SpaceBetween => {
-                    if free > 0.0 && nl > 1 {
-                        (0.0, free / (nf - 1.0))
-                    } else {
-                        (0.0, 0.0)
-                    }
-                }
-                AlignContent::SpaceAround => {
-                    if free > 0.0 {
-                        (free / nf / 2.0, free / nf)
-                    } else {
-                        (free / 2.0, 0.0)
-                    }
-                }
-            };
+            }
+            let (mut off, between) = distribute(content_distribution(style.align_content), free, nl);
             for i in 0..nl {
                 line_pos[i] = off;
                 off += line_cross[i] + gap_c + between;
@@ -1057,26 +1272,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             for it in items[a..b].iter_mut() {
                 let stretch = it.align == AlignItems::Stretch && it.size_c.is_none() && !it.auto_cs && !it.auto_ce;
                 it.cross = if stretch { clamp(lc - it.margin_c(), it.min_c, it.max_c).max(it.pb_c) } else { it.hypo_c };
-                let free = lc - it.cross - it.margin_c();
-                let off = if it.auto_cs || it.auto_ce {
-                    if free > 0.0 {
-                        match (it.auto_cs, it.auto_ce) {
-                            (true, true) => {
-                                it.cs += free / 2.0;
-                                it.ce += free / 2.0;
-                            }
-                            (true, false) => it.cs += free,
-                            _ => it.ce += free,
-                        }
-                    }
-                    0.0
-                } else {
-                    match it.align {
-                        AlignItems::FlexStart | AlignItems::Stretch => 0.0,
-                        AlignItems::FlexEnd => free,
-                        AlignItems::Center => free / 2.0,
-                    }
-                };
+                let (off, extra_s, extra_e) =
+                    align_box(lc - it.cross - it.margin_c(), it.align, it.auto_cs, it.auto_ce);
+                it.cs += extra_s;
+                it.ce += extra_e;
                 it.pos_c = line_pos[li] + off;
             }
         }
@@ -1085,16 +1284,17 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let size_cross = cross(row, s.size).unwrap_or(inner_cross + cross(row, pb));
         let size = from_mc(row, size_main, size_cross);
         if inp.mode == Mode::Measure {
-            return Output { size, content: Size::default() };
+            return Output::sized(size);
         }
 
         // --- Final layout of children -----------------------------------------
+        let (pad, bor) = (&bx.pad, &bx.bor);
         let (pms, pme, pcs) = if row {
             (pad.left + bor.left, pad.right + bor.right, pad.top + bor.top)
         } else {
             (pad.top + bor.top, pad.bottom + bor.bottom, pad.left + bor.left)
         };
-        let mut ext = Size { width: bor.left + pad.left, height: bor.top + pad.top };
+        let mut ext = Extent::new(bx);
         for it in &items {
             let mpos = if !rev { pms + it.pos_m + it.ms } else { size_main - pme - it.pos_m - it.me - it.target };
             let cpos = pcs + it.pos_c + it.cs;
@@ -1109,51 +1309,31 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                     // main size is; a cross size that was not definite while measuring
                     // (taken from content, then stretched) stays indefinite.
                     indefinite: main_indef | if it.known_c.is_none() && it.size_c.is_none() { cross_bit } else { 0 },
+                    collapse: false,
                     mode: Mode::Layout,
                 },
             );
             let (x, y) = if row { (mpos, cpos) } else { (cpos, mpos) };
-            self.set(it.node, x, y, out.size, out.content);
-            let (mr, mb) = if row { (it.me, it.ce) } else { (it.ce, it.me) };
-            ext.width = ext.width.max(x + out.size.width + mr);
-            ext.height = ext.height.max(y + out.size.height + mb);
+            let margin_end = if row { (it.me, it.ce) } else { (it.ce, it.me) };
+            self.place(it.node, x, y, out, margin_end, &mut ext);
         }
-        for c in abs {
-            let (x, y, w, h, mr, mb) = self.absolute(c, size, &pad, &bor);
-            ext.width = ext.width.max(x + w + mr);
-            ext.height = ext.height.max(y + h + mb);
-        }
-        for c in hidden {
-            self.hide(c);
-        }
-        let content = Size {
-            width: (ext.width - bor.left + pad.right).max(0.0),
-            height: (ext.height - bor.top + pad.bottom).max(0.0),
-        };
-        Output { size, content }
+        let content = self.finish(ext, abs, hidden, size, bx);
+        Output { size, content, ..Output::ZERO }
     }
 
     /// Lay out an absolutely positioned child against the parent's padding box.
-    /// Returns (x, y, w, h, margin-right, margin-bottom).
-    fn absolute(
-        &mut self,
-        c: T::NodeId,
-        psize: Size<f32>,
-        ppad: &Edges<f32>,
-        pbor: &Edges<f32>,
-    ) -> (f32, f32, f32, f32, f32, f32) {
+    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, ext: &mut Extent) {
         let cs = self.tree.style(c);
+        let pbor = &pbx.bor;
         let cb = Size { width: (psize.width - hsum(pbor)).max(0.0), height: (psize.height - vsum(pbor)).max(0.0) };
         let base = Size { width: Some(cb.width), height: Some(cb.height) };
         let l = resolve(cs.inset.left, base.width);
         let r = resolve(cs.inset.right, base.width);
         let t = resolve(cs.inset.top, base.height);
         let b = resolve(cs.inset.bottom, base.height);
-        let (pad, bor) = box_edges(cs, base.width);
-        let pb = Size { width: hsum(&pad) + hsum(&bor), height: vsum(&pad) + vsum(&bor) };
-        let m = |d: Dimension| resolve(d, base.width).unwrap_or(0.0);
-        let (ml, mr, mt, mb) = (m(cs.margin.left), m(cs.margin.right), m(cs.margin.top), m(cs.margin.bottom));
-        let s = node_sizes(cs, Size { width: None, height: None }, base, pb, 0);
+        let pb = box_edges(cs, base.width).pb;
+        let Edges { top: mt, right: mr, bottom: mb, left: ml } = margins(cs, base.width).v;
+        let s = node_sizes(cs, NONE, base, pb, 0);
         let mut w = s.size.width;
         let mut h = s.size.height;
         if w.is_none()
@@ -1178,14 +1358,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let ah = (cb.height - t.unwrap_or(0.0) - b.unwrap_or(0.0) - mt - mb).max(0.0);
             let out = self.compute(
                 c,
-                Inputs {
-                    known: Size { width: w, height: h },
-                    parent: base,
-                    avail: Size { width: Definite(aw), height: Definite(ah) },
-                    ignore_size: 0,
-                    indefinite: 0,
-                    mode: Mode::Measure,
-                },
+                Inputs::measure(Size { width: w, height: h }, base, Size { width: Definite(aw), height: Definite(ah) }),
             );
             w = Some(w.unwrap_or(out.size.width));
             h = Some(h.unwrap_or(out.size.height));
@@ -1195,25 +1368,16 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let x = match (l, r) {
             (Some(l), _) => pbor.left + l + ml,
             (None, Some(r)) => psize.width - pbor.right - r - mr - w,
-            (None, None) => pbor.left + ppad.left + ml,
+            (None, None) => pbx.left() + ml,
         };
         let y = match (t, b) {
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
-            (None, None) => pbor.top + ppad.top + mt,
+            (None, None) => pbx.top() + mt,
         };
-        let out = self.compute(
-            c,
-            Inputs {
-                known: Size { width: Some(w), height: Some(h) },
-                parent: base,
-                avail: Size { width: Definite(w), height: Definite(h) },
-                ignore_size: 0,
-                indefinite: 0,
-                mode: Mode::Layout,
-            },
-        );
-        self.set(c, x, y, out.size, out.content);
-        (x, y, out.size.width, out.size.height, mr, mb)
+        let known = Size { width: Some(w), height: Some(h) };
+        let avail = Size { width: Definite(w), height: Definite(h) };
+        let out = self.compute(c, Inputs { mode: Mode::Layout, ..Inputs::measure(known, base, avail) });
+        self.place(c, x, y, out, (mr, mb), ext);
     }
 }

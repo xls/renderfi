@@ -1,0 +1,146 @@
+//! Block layout: CSS 2.1 normal flow for block-level boxes (sections 9.4.1,
+//! 10.3.3 and 10.6.3). Every in-flow child is treated as block-level; inline
+//! formatting contexts are not supported yet (text leaves are measured
+//! through `LayoutTree::measure`, as in flex).
+//!
+//! - Children stack from top to bottom. An auto width fills the containing
+//!   block minus the margins; with a set width, auto margins center the box
+//!   (or push it right). Too-wide boxes overflow to the right (LTR).
+//! - An auto height is the height of the content.
+//! - Vertical margins collapse (CSS 2.1 section 8.3.1) between:
+//!   - adjacent siblings;
+//!   - a block and its first child, when the block has no top border or
+//!     padding;
+//!   - a block and its last child, when the block has no bottom border or
+//!     padding, an auto height and no min-height;
+//!   - the top and bottom margins of an empty block (zero height, no border
+//!     or padding), which then collapse with the margins around it.
+//!
+//!   Only `display: block` boxes with `overflow: visible` let margins pass
+//!   through their edges; flex, grid and scroll containers, the root and
+//!   blocks inside flex or grid start a new formatting context. Not handled:
+//!   clearance and floats (not supported at all).
+//! - The width of a block with an auto width that is not filled by its parent
+//!   (root of a flex item, grid item, ...) is the CSS fit-content width:
+//!   `min(max-content, max(min-content, available))`.
+
+use super::*;
+
+impl<'t, T: LayoutTree> Ctx<'t, T> {
+    pub(super) fn block(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
+        let f = Frame::new(style, &inp);
+        // Child margins that escape through our edges matter to the parent
+        // even when our size is fixed, so only skip the work when they cannot.
+        if !inp.collapse
+            && let Some(out) = f.early(&inp)
+        {
+            return out;
+        }
+        let bx = &f.bx;
+        let mut kids = Vec::with_capacity(self.tree.child_count(node));
+        let (abs, hidden) = self.split(node, |c, _| kids.push(c));
+
+        // --- Content width (CSS 2.1 10.3.3; fit-content when not filled) ------
+        let inner_w = match f.inner.width {
+            Some(w) => w,
+            None => {
+                let w = match f.avail.width {
+                    Definite(a) => {
+                        let max = self.block_intrinsic(&kids, MaxContent);
+                        if max <= a { max } else { self.block_intrinsic(&kids, MinContent).max(a) }
+                    }
+                    a => self.block_intrinsic(&kids, a),
+                };
+                clamp(w, f.min_inner.width, f.max_inner.width)
+            }
+        };
+
+        // --- Stack the children, collapsing vertical margins (8.3.1) ---------
+        let cb = Size { width: Some(inner_w), height: f.pct.height };
+        let top = bx.top();
+        let open_top = inp.collapse && top <= 0.0;
+        let open_bottom = inp.collapse
+            && bx.bor.bottom + bx.pad.bottom <= 0.0
+            && f.s.size.height.is_none()
+            && f.s.min.height.is_none_or(|m| m <= 0.0);
+        let mut y = top; // bottom edge of the last box with height
+        let mut pending = Collapse::ZERO; // margins not yet turned into space
+        let mut open = open_top; // still at our top edge: margins escape through it
+        let mut escaped_top = Collapse::ZERO;
+        let mut ext = Extent::new(bx);
+        for &c in &kids {
+            let cs = self.tree.style(c);
+            let m = margins(cs, cb.width);
+            let pb = box_edges(cs, cb.width).pb;
+            let s = node_sizes(cs, NONE, cb, pb, 0);
+            let room = inner_w - m.v.left - m.v.right;
+            let w = s.size.width.unwrap_or_else(|| clamp(room, s.min.width, s.max.width).max(pb.width));
+            let (_, extra_l, extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
+            let out = self.compute(
+                c,
+                Inputs {
+                    collapse: true,
+                    mode: inp.mode,
+                    ..Inputs::measure(
+                        Size { width: Some(w), height: None },
+                        cb,
+                        Size { width: Definite(w), height: MaxContent },
+                    )
+                },
+            );
+            pending = pending.join(Collapse::of(m.v.top)).join(out.top);
+            let cy = if open { y } else { y + pending.value() };
+            if out.through {
+                // Empty box: its bottom margin joins the same collapsed margin.
+                pending = pending.join(Collapse::of(m.v.bottom));
+            } else {
+                if open {
+                    escaped_top = pending;
+                    open = false;
+                }
+                y = cy + out.size.height;
+                pending = Collapse::of(m.v.bottom).join(out.bottom);
+            }
+            if inp.mode == Mode::Layout {
+                self.place(c, bx.left() + m.v.left + extra_l, cy, out, (m.v.right + extra_r, m.v.bottom), &mut ext);
+            }
+        }
+
+        // --- Our own height and the margins that escape (10.6.3) -------------
+        let mut out = Output::ZERO;
+        let content_h = if open {
+            // No child with height: every margin met at our top edge.
+            escaped_top = pending;
+            if open_bottom {
+                out.through = true;
+                out.bottom = pending;
+            }
+            0.0
+        } else if open_bottom {
+            out.bottom = pending;
+            y - top
+        } else {
+            (y + pending.value() - top).max(0.0)
+        };
+        out.top = escaped_top;
+        let auto_h = clamp(content_h + bx.pb.height, f.s.min.height, f.s.max.height).max(bx.pb.height);
+        out.size =
+            Size { width: f.s.size.width.unwrap_or(inner_w + bx.pb.width), height: f.s.size.height.unwrap_or(auto_h) };
+        if inp.mode == Mode::Layout {
+            out.content = self.finish(ext, abs, hidden, out.size, bx);
+        }
+        out
+    }
+
+    /// Min- or max-content width of a block's content: the widest child
+    /// margin box.
+    fn block_intrinsic(&mut self, kids: &[T::NodeId], mode: AvailableSpace) -> f32 {
+        let mut w: f32 = 0.0;
+        for &c in kids {
+            let m = margins(self.tree.style(c), None).v;
+            let out = self.compute(c, Inputs::measure(NONE, NONE, Size { width: mode, height: MaxContent }));
+            w = w.max(out.size.width + m.left + m.right);
+        }
+        w
+    }
+}
