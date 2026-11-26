@@ -5,7 +5,9 @@
 //! Keys: menu shortcuts (Ctrl+N/O/S/Q, Ctrl+Z, X in a view...) as shown in
 //! the menus; T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
-//! R = back to the first panel layout.
+//! R = back to the first panel layout, Ctrl+Shift+P = the profiler
+//! (frame times, a flame chart of every frame, counters; `RF_PROFILE=1`
+//! records from the start).
 //! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
 //! select, F2 or a double-click renames, drag rows to move them, type to
 //! jump to an item, right-click for its menu; it holds a "Big collection"
@@ -54,6 +56,8 @@ fn main() {
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+    // screen readers (Orca): off until one runs
+    let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
     let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None };
@@ -70,6 +74,9 @@ fn main() {
     {
         eprintln!("RF_LAYOUT: {e}");
     }
+
+    // the profiler: Ctrl+Shift+P opens it over the app
+    let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
 
     let mut dirty = true;
     let mut force = true;
@@ -91,6 +98,9 @@ fn main() {
         let events = platform.wait_events(timeout);
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
+            if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
+                continue;
+            }
             // the timeline takes the wheel over it and its own actions; the
             // rest goes through the widgets as before
             let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| timeline.input(ui, widgets, &mut scene, event);
@@ -155,6 +165,10 @@ fn main() {
                 pf::Event::Text { text, .. } if ui.editing().is_some() => input(&mut ui, &mut widgets, Input::Text(text)),
                 pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
                 pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
+                pf::Event::Focused { focused, .. } => {
+                    access.set_window(&desc.title, focused);
+                    Vec::new()
+                }
                 _ => Vec::new(),
             };
             for a in actions {
@@ -169,6 +183,13 @@ fn main() {
                 break 'run;
             }
         }
+        // what a screen reader asked for, as if the user did it
+        let asked = access.actions(&mut ui);
+        for a in widgets.handle_all(&mut ui, asked) {
+            if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
+                app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
+            }
+        }
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
             break;
         }
@@ -177,13 +198,15 @@ fn main() {
         let scale = window.scale();
         // 3D views that changed (size, frame, camera) are drawn again
         let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
+        let profiler_changed = profiler.frame(&mut ui);
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
         let timeline_changed = timeline.frame(&mut ui, &scene);
-        dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || force;
+        dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
+        access.update(&ui, dirty);
         if !dirty {
             continue;
         }

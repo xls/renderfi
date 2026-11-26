@@ -311,6 +311,8 @@ impl VulkanRenderer {
                 };
                 let old = if target.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
                 gpu.transition(cmd, image.image, old, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                let site = if matches!(target.fill, Fill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
+                self.timing.begin(&gpu, slot, cmd, site);
                 let drawn = match &mut target.fill {
                     Fill::Scene(scene) => targets.mesh3d.as_mut().expect("made by prepare_targets").draw(&gpu, &pass, scene),
                     Fill::Custom(renderer) => {
@@ -320,6 +322,7 @@ impl VulkanRenderer {
                     Fill::None => Ok(()),
                 };
                 gpu.transition(cmd, image.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                self.timing.end(&gpu, slot, cmd);
                 (target.ready, target.dirty) = (true, false);
                 drawn?;
                 filled += 1;

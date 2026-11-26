@@ -144,6 +144,12 @@ impl App {
         actions.iter().all(|a| self.action(a))
     }
 
+    /// Actions that come from elsewhere (a screen reader): the widgets take theirs first.
+    pub fn asked(&mut self, actions: Vec<Action>) -> bool {
+        let rest = self.widgets.handle_all(&mut self.ui, actions);
+        rest.iter().all(|a| self.action(a))
+    }
+
     /// How long the loop may sleep: until the next event, or until something needs a frame.
     pub fn timeout(&self) -> Option<Duration> {
         if self.ui.is_animating() {
@@ -154,14 +160,15 @@ impl App {
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
-    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) {
+    /// Returns true when it drew.
+    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
         if !(changed || widgets_changed || self.force) {
-            return;
+            return false;
         }
         self.force = false;
         if let Err(e) = renderer.draw(&mut self.ui, window, pw, ph, scale) {
@@ -180,6 +187,7 @@ impl App {
         for warning in self.ui.take_warnings() {
             eprintln!("warning: {warning}");
         }
+        true
     }
 }
 
@@ -198,14 +206,25 @@ pub fn run() -> Result<(), pf::Error> {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
     // Threads call `waker.wake()` after they send data, so the loop wakes up.
     let _waker = platform.waker();
+    // Screen readers (Orca on Linux): off, and free, until one runs.
+    let mut access = rf_app::accessibility(&platform, "Notes");
     let mut app = App::new();
     loop {
         for event in platform.wait_events(app.timeout()) {
+            if let pf::Event::Focused { focused, .. } = event {
+                access.set_window("Notes", focused);
+            }
             if !app.event(&mut window, event) {
                 return Ok(());
             }
         }
-        app.draw(&mut window, &mut renderer);
+        // What a screen reader asked for (press a button, set a field's text), handled like input.
+        let asked = access.actions(&mut app.ui);
+        if !app.asked(asked) {
+            return Ok(());
+        }
+        let drew = app.draw(&mut window, &mut renderer);
+        access.update(&app.ui, drew);
     }
 }
 // endregion

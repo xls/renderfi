@@ -30,6 +30,7 @@
 mod gpu;
 mod loader;
 mod swapchain;
+mod timing;
 #[rustfmt::skip] // mechanical bindings, laid out like the Vulkan headers
 mod vk;
 
@@ -175,6 +176,8 @@ pub struct VulkanRenderer {
     dummies: Vec<PageTexture>,
     offscreen: Option<Offscreen>,
     targets: targets::Targets,
+    /// GPU timestamps for the profiler (off unless tracing is on).
+    timing: timing::Timing,
     stats: FrameStats,
 }
 
@@ -205,6 +208,7 @@ impl VulkanRenderer {
             dummies: Vec::new(),
             offscreen: None,
             targets: targets::Targets::default(),
+            timing: timing::Timing::NONE,
             stats: FrameStats::default(),
         };
         r.init()?;
@@ -300,6 +304,7 @@ impl VulkanRenderer {
                 self.slots.push(slot);
             }
         }
+        self.timing = timing::Timing::new(&gpu, FRAMES_IN_FLIGHT);
         for format in [PageFormat::A8, PageFormat::Bgra8] {
             let dummy = self.create_page_texture(format, 1, None)?;
             self.dummies.push(dummy);
@@ -325,6 +330,20 @@ impl VulkanRenderer {
 
     pub fn stats(&self) -> FrameStats {
         self.stats
+    }
+
+    /// How GPU work is timed for the profiler (rf-trace) while tracing is
+    /// on: `None` when the GPU has no timestamps, `Some(true)` when GPU
+    /// times are mapped to the CPU clock with `VK_EXT_calibrated_timestamps`,
+    /// `Some(false)` when each frame is placed at its submit time.
+    pub fn gpu_timing(&self) -> Option<bool> {
+        self.timing.calibrated()
+    }
+
+    /// Read the GPU timestamps of finished frames now (it never waits).
+    /// Each new frame does this itself; call it when no frame follows.
+    pub fn collect_gpu_timing(&mut self) {
+        self.timing.collect(&self.gpu);
     }
 
     /// Drop sprites made from fonts (call after fonts were unloaded).
@@ -416,6 +435,7 @@ impl VulkanRenderer {
 
     /// Wait until the GPU finished the frame that used `slot`.
     fn wait(&self, slot: usize) -> Result<(), Error> {
+        rf_trace::zone!("vk.wait_gpu");
         let fence = self.slots[slot].fence;
         check("vkWaitForFences", unsafe { (self.gpu.fns.vkWaitForFences)(self.gpu.device, 1, &fence, 1, u64::MAX) }).map(drop)
     }
@@ -424,6 +444,7 @@ impl VulkanRenderer {
     fn begin_frame(&mut self) -> Result<usize, Error> {
         let slot = self.next_slot;
         self.wait(slot)?;
+        self.timing.collect(&self.gpu);
         self.next_slot = (slot + 1) % self.slots.len();
         Ok(slot)
     }
@@ -440,6 +461,7 @@ impl VulkanRenderer {
         scale: f32,
         clear: u32,
     ) -> Result<VkCommandBuffer, Error> {
+        rf_trace::zone!("vk.record");
         let gpu = self.gpu.clone();
         let f = &gpu.fns;
         let cmd = self.slots[slot].cmd;
@@ -463,7 +485,10 @@ impl VulkanRenderer {
         }
         let begin = VkCommandBufferBeginInfo { flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, ..Default::default() };
         check("vkBeginCommandBuffer", unsafe { (f.vkBeginCommandBuffer)(cmd, &begin) })?;
+        self.timing.begin_frame(&gpu, slot, cmd, rf_trace::site!("gpu.frame"));
+        self.timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.upload"));
         let atlas_bytes = self.upload_atlas(slot)?;
+        self.timing.end(&gpu, slot, cmd);
         let target_fills = if shows_targets { self.fill_targets(slot, cmd, target.image)? } else { 0 };
 
         // The frame borrows the builder; it was built above, so this is only a view.
@@ -505,6 +530,7 @@ impl VulkanRenderer {
             p if p & TARGET_PAGE != 0 => self.targets.frame_sets[(p & !TARGET_PAGE) as usize],
             p => self.pages[p as usize].set,
         };
+        self.timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.ui_pass"));
         unsafe {
             gpu.transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             (f.vkCmdBeginRendering)(cmd, &rendering);
@@ -527,6 +553,11 @@ impl VulkanRenderer {
             (f.vkCmdEndRendering)(cmd);
             gpu.transition(cmd, target.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, target.final_layout);
         }
+        self.timing.end(&gpu, slot, cmd);
+        rf_trace::counter!("draw calls", frame.batches.iter().filter(|b| b.count > 0).count());
+        rf_trace::counter!("upload bytes", instances.len() + clips.len());
+        rf_trace::counter!("atlas bytes", atlas_bytes);
+        rf_trace::counter!("target fills", target_fills);
         self.stats = FrameStats {
             build,
             draws: frame.batches.iter().filter(|b| b.count > 0).count(),
@@ -542,8 +573,10 @@ impl VulkanRenderer {
     /// End the slot's command buffer and give it to the GPU.
     fn submit(&mut self, slot: usize, wait: &[VkSemaphore], signal: &[VkSemaphore]) -> Result<(), Error> {
         let t0 = Instant::now();
-        let f = &self.gpu.fns;
+        rf_trace::zone!("vk.submit");
         let (cmd, fence) = (self.slots[slot].cmd, self.slots[slot].fence);
+        self.timing.end_frame(&self.gpu, slot, cmd);
+        let f = &self.gpu.fns;
         let stages = [VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; 1];
         assert!(wait.len() <= stages.len());
         let info = VkSubmitInfo {
@@ -568,6 +601,7 @@ impl VulkanRenderer {
             }
             submitted?;
         }
+        self.timing.submitted(slot);
         self.stats.submit_micros = t0.elapsed().as_micros();
         Ok(())
     }
@@ -806,6 +840,7 @@ impl Drop for VulkanRenderer {
                 gpu.destroy_host_buffer(&mut o.readback);
             }
             self.targets.destroy(&gpu);
+            self.timing.destroy(&gpu);
             for s in &mut self.slots {
                 (f.vkDestroyFence)(device, s.fence, null());
                 for buffer in [&mut s.instances, &mut s.clips, &mut s.staging] {

@@ -63,8 +63,11 @@ pub struct TextStyle {
     pub color: u32,
     pub font_size: f32,
     pub bold: bool,
+    pub italic: bool,
     pub family: FontFamily,
     pub line_height: f32,
+    /// Pixels added after each character.
+    pub letter_spacing: f32,
     pub align: TextAlign,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
@@ -469,8 +472,10 @@ impl TextStyle {
         color: 0xFFE6_E6E6,
         font_size: 13.0,
         bold: false,
+        italic: false,
         family: FontFamily::Sans,
         line_height: 1.25,
+        letter_spacing: 0.0,
         align: TextAlign::Start,
         nowrap: false,
         smooth: FontSmooth::Auto,
@@ -628,10 +633,12 @@ pub fn compute_layered(
         color: set(a::COLOR).map(color).unwrap_or(parent_text.color),
         font_size: set(a::FONT_SIZE).and_then(|v| v.as_f32()).map(|v| v.max(1.0)).unwrap_or(parent_text.font_size),
         bold: set(a::FONT_WEIGHT).map(|v| atom(v) == a::BOLD).unwrap_or(parent_text.bold),
+        italic: set(a::FONT_STYLE).map(|v| atom(v) == a::ITALIC).unwrap_or(parent_text.italic),
         family: set(a::FONT_FAMILY)
             .map(|v| if atom(v) == a::MONO { FontFamily::Mono } else { FontFamily::Sans })
             .unwrap_or(parent_text.family),
         line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
+        letter_spacing: set(a::LETTER_SPACING).and_then(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(parent_text.letter_spacing),
         align: set(a::TEXT_ALIGN)
             .map(|v| match atom(v) {
                 x if x == a::CENTER => TextAlign::Center,

@@ -6,6 +6,9 @@
 //! - [`keys`]: keys, paste and mouse events to bytes for the program.
 //! - [`selection`]: text selection that follows lines into the scrollback.
 //! - [`pty`]: run the shell on a pseudo terminal (Linux).
+//! - [`graphics`]: images: the kitty graphics protocol, iTerm2 inline
+//!   images and sixel. The screen keeps placements; the app decodes and
+//!   draws the images.
 //!
 //! The crate knows nothing about drawing: an app shows [`Screen`] however
 //! it likes (apps/vterm does it with renderfi).
@@ -17,9 +20,11 @@
 //! ```
 //!
 //! Not handled yet: grapheme clusters (combining marks are dropped),
-//! reflow on resize, DCS content (sixel), OSC 52 clipboard, hyperlinks.
+//! reflow on resize, OSC 52 clipboard, hyperlinks, kitty animation and
+//! unicode placeholders.
 
 pub mod cell;
+pub mod graphics;
 pub mod keys;
 pub mod parser;
 pub mod pty;
@@ -45,9 +50,14 @@ impl Terminal {
 
     /// Parse output of the program and apply it to the screen.
     pub fn feed(&mut self, bytes: &[u8]) {
+        rf_trace::zone!("term.parse");
+        rf_trace::counter!("term bytes", bytes.len());
         self.parser.advance(&mut self.screen, bytes);
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_images;

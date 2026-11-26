@@ -68,7 +68,7 @@ Every type has the properties of `box` (below). Types are matched by their exact
 ### text and rich text
 
 `text` shows its `text` property. Content in the tag is the same thing.
-Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight` and `font-family`.
+Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). `font-style: italic` uses the italic face of the font set (`FontSet::mono_italic` and `mono_bold_italic` for mono text; sans text has no italic face yet).
 
 ```html
 <text style="font-size: 14">Plain, <b>bold</b>, <code>mono</code> and <span style="color: #ffa040">orange</span>.</text>
@@ -455,7 +455,7 @@ Rules to know:
 | `expanded` | `true` or `false` for an item that can open (tree items, menus). `none`: it cannot open. |
 | `selected` | The item is selected (tree items, list options). |
 
-`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels.
+`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
 
 ## Hot reload
 
