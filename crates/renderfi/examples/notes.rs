@@ -1,6 +1,7 @@
 //! A multi-line text field (`textarea`) with text, a selection and the
-//! caret, then timings of a 10,000-line textarea:
-//!   cargo run --release -p renderfi --example notes [-- out.png]
+//! caret, then timings of a 10,000-line textarea (`--lines N` for another
+//! size, `--all` for 10,000, 100,000 and 1,000,000 lines):
+//!   cargo run --release -p renderfi --example notes [-- out.png] [--all]
 use renderfi::{Input, Key, Modifiers, PointerButton, Ui};
 use std::time::Instant;
 
@@ -54,7 +55,8 @@ fn main() {
         press(&mut ui, Key::Down, shift);
     }
     press(&mut ui, Key::End, shift);
-    let out = std::env::args().nth(1).unwrap_or_else(|| {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let out = args.iter().find(|a| a.ends_with(".png")).cloned().unwrap_or_else(|| {
         std::fs::create_dir_all("out").ok();
         "out/notes.png".into()
     });
@@ -63,13 +65,18 @@ fn main() {
         println!("warning: {warning}");
     }
     println!("wrote {out}");
-    bench();
+    let lines = args.iter().position(|a| a == "--lines").and_then(|i| args.get(i + 1)?.parse().ok());
+    let sizes = if args.iter().any(|a| a == "--all") { vec![10_000, 100_000, 1_000_000] } else { vec![lines.unwrap_or(10_000)] };
+    for n in sizes {
+        bench(n);
+    }
 }
 
-/// Timings of a 10,000-line textarea (update + display list, no pixels).
-fn bench() {
+/// Timings of a textarea of `lines` lines (update + display list, no pixels).
+fn bench(lines: usize) {
+    println!("--- {lines} lines");
     let mut text = String::new();
-    for i in 0..10_000 {
+    for i in 0..lines {
         if i % 10 == 0 {
             text.push_str("A longer line that wraps: the quick brown fox jumps over the lazy dog, again and again, until the line is much wider than the field.");
         } else {
@@ -85,7 +92,7 @@ fn bench() {
     let (w, h) = (800.0, 600.0);
     let t = Instant::now();
     ui.prepare_frame(w, h);
-    println!("10,000 lines ({} KB): first layout {:.2} ms", text.len() / 1024, ms(t));
+    println!("{lines} lines ({} KB): first layout {:.2} ms", text.len() / 1024, ms(t));
 
     ui.focus(Some(area));
     let none = Modifiers::default();
@@ -149,7 +156,18 @@ fn bench() {
     let t = Instant::now();
     press(&mut ui, Key::Char('z'), ctrl);
     ui.prepare_frame(w, h);
-    println!("undo (back to 10,000 lines): {:.3} ms", ms(t));
+    println!("undo (back to {lines} lines): {:.3} ms", ms(t));
+    let t = Instant::now();
+    press(&mut ui, Key::Char('z'), Modifiers { shift: true, ..ctrl });
+    press(&mut ui, Key::Char('z'), ctrl);
+    ui.prepare_frame(w, h);
+    let t2 = Instant::now();
+    for _ in 0..n {
+        ui.input(Input::Text("u".into()));
+        press(&mut ui, Key::Char('z'), ctrl);
+        ui.prepare_frame(w, h);
+    }
+    println!("redo + undo of all: {:.3} ms; type a key and undo it: {:.3} ms", ms(t) - ms(t2), ms(t2) / n as f64);
 
     let t = Instant::now();
     let mut s = renderfi::Surface::new(800, 600);
