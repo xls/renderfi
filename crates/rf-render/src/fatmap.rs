@@ -71,6 +71,17 @@ impl Surface {
             Err(std::io::Error::other("fm_surface_write_png failed"))
         }
     }
+
+    /// The surface as the bytes of a PNG file. fatmap writes PNG files, so
+    /// this goes through a file in the temp directory.
+    pub fn png_bytes(&self) -> std::io::Result<Vec<u8>> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!("rf-png-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let result = self.write_png(&path).and_then(|_| std::fs::read(&path));
+        let _ = std::fs::remove_file(&path);
+        result
+    }
     /// All pixels, writable (premultiplied 0xAARRGGBB), and the row stride in
     /// pixels. GPU backends copy their read-back image into this.
     pub fn pixels_mut(&mut self) -> (&mut [u32], u32) {

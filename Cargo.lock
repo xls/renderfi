@@ -168,6 +168,24 @@ name = "rf-image"
 version = "0.1.0"
 
 [[package]]
+name = "rf-inspect"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-markup",
+ "rf-testkit",
+ "rf-util",
+ "rf-widgets",
+]
+
+[[package]]
+name = "rf-inspect-cli"
+version = "0.1.0"
+dependencies = [
+ "rf-inspect",
+]
+
+[[package]]
 name = "rf-layout"
 version = "0.1.0"
 dependencies = [

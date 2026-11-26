@@ -49,7 +49,7 @@ pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
-    Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
+    Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;

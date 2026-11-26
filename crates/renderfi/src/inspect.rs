@@ -569,6 +569,20 @@ impl Ui {
         Ok(self.rule_target(TOOL_SHEET, index).expect("the rule was just added"))
     }
 
+    /// The declarations of one target with the live edits laid over them
+    /// (no declaration is marked overridden: that depends on a node, see
+    /// [`Ui::matched_styles`]). `None`: no such rule or node.
+    pub fn style_of(&self, target: &StyleTarget) -> Option<StyleRule> {
+        let all = |_: &str| true;
+        match target {
+            StyleTarget::Rule { sheet, selectors, media, nth } => {
+                let s = self.sheets.iter().position(|(n, _)| n == sheet)?;
+                self.style_rule(s, find_rule(&self.sheets[s].1, selectors, media, *nth)?, &all)
+            }
+            StyleTarget::Node(node) => self.own_style(*node, &all),
+        }
+    }
+
     /// The live style edits as a diff in CSS form, for people and for
     /// tools that write the changes into files: per changed rule a comment
     /// with its file and line, then the rule with `-` lines for what was
@@ -581,18 +595,8 @@ impl Ui {
                 targets.push(&e.target);
             }
         }
-        let all = |_: &str| true;
         for target in targets {
-            let rule = match target {
-                StyleTarget::Rule { sheet, selectors, media, nth } => self
-                    .sheets
-                    .iter()
-                    .position(|(n, _)| n == sheet)
-                    .and_then(|s| Some((s, find_rule(&self.sheets[s].1, selectors, media, *nth)?)))
-                    .and_then(|(s, r)| self.style_rule(s, r, &all)),
-                StyleTarget::Node(node) => self.own_style(*node, &all),
-            };
-            let Some(rule) = rule else { continue };
+            let Some(rule) = self.style_of(target) else { continue };
             let place = match (&rule.file, rule.line) {
                 (Some(f), line) => format!("{f}:{line}"),
                 (None, 0) => rule.sheet.clone(),
@@ -658,6 +662,13 @@ impl Ui {
             self.frame.highlight = highlight.map(|h| DebugOverlay { node: Some(h.node), font_set: self.font_set, fonts: Some(self.fonts.clone()), look: Some(h) });
             self.frame.invalidate_paint();
         }
+    }
+
+    /// Draw the next frame even if nothing changed. For tools that drew
+    /// the UI somewhere else (a screenshot through the CPU renderer): the
+    /// window's picture may be older than the UI thinks.
+    pub fn request_redraw(&mut self) {
+        self.rendered = None;
     }
 
     /// The highlight set with [`Ui::set_highlight`].

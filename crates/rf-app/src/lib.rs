@@ -621,11 +621,9 @@ pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, 
 }
 
 /// A PNG file of premultiplied 0xAARRGGBB pixels (`width * height`, rows
-/// top to bottom), for `MimeData::with_png`. It is written by fatmap's PNG
-/// writer through a file in the temp directory. Decode PNGs with
-/// `renderfi::rf_image::decode`.
+/// top to bottom), for `MimeData::with_png` (`Surface::png_bytes` makes
+/// it). Decode PNGs with `renderfi::rf_image::decode`.
 pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Vec<u8>> {
-    use std::sync::atomic::{AtomicU32, Ordering};
     if width == 0 || height == 0 || pixels.len() < width as usize * height as usize {
         return Err(std::io::Error::other("encode_png: the pixels do not fill the size"));
     }
@@ -634,11 +632,7 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
     for (row, src) in pixels.chunks_exact(width as usize).take(height as usize).enumerate() {
         dst[row * stride as usize..][..width as usize].copy_from_slice(src);
     }
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let path = std::env::temp_dir().join(format!("rf-png-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let result = s.write_png(&path).and_then(|_| std::fs::read(&path));
-    let _ = std::fs::remove_file(&path);
-    result
+    s.png_bytes()
 }
 
 /// Give a window event to the profiler before the app uses it: one line at
