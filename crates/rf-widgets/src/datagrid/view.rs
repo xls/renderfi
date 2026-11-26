@@ -1353,6 +1353,13 @@ impl NativeWidget for DataGrid {
             }
             p.pop_clip();
         }
+        // the frozen columns end with a stronger line (under the group rows)
+        if f > 0 && self.max_scroll_x() > 0.0 {
+            p.rect(Rect::new(split - 1.0, top, 1.0, body_h), c.line);
+            if self.scroll_x > 0.0 {
+                p.rect(Rect::new(split, top, 1.0, body_h), alpha(c.fg, 0x30));
+            }
+        }
         p.push_clip(Rect::new(self.hdr_w, top, w - self.hdr_w, body_h), 0.0);
         for r in r0..r1 {
             let y = self.row_y(r);
@@ -1477,14 +1484,6 @@ impl NativeWidget for DataGrid {
             let edge = if is_header { y + band_h - 1.0 } else { y };
             p.rect(Rect::new(0.0, edge, w, 1.0), c.line);
         }
-        // the frozen columns end with a stronger line
-        if f > 0 && self.max_scroll_x() > 0.0 {
-            p.rect(Rect::new(split - 1.0, 0.0, 1.0, h), c.line);
-            if self.scroll_x > 0.0 {
-                p.gradient_rect(Rect::new(split, top, 1.0, body_h), 0.0, alpha(c.fg, 0x30), alpha(c.fg, 0x30));
-            }
-        }
-
         // ---- scroll bars
         for (bar, held) in [(self.vbar(), matches!(self.drag, Drag::VBar { .. })), (self.hbar(), matches!(self.drag, Drag::HBar { .. }))] {
             if let Some((_, thumb)) = bar {

@@ -106,3 +106,11 @@ tree-toggle:hover { color: var(--fg, #d8dbe0); opacity: 1 }
 tree-drop-line { border-radius: 1; background-color: var(--accent, #4a8cff) }
 tree-rename { height: 18; padding: 0 4; justify-content: center; overflow: hidden; border-radius: 3; border-width: 1;
               border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
+
+/* data-grid: the editor over the cell being edited */
+.grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
+input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }
+input.grid-editor.end { text-align: end }
+select.grid-editor { padding: 0 2 0 6 }
+select.grid-editor:hover, select.grid-editor.open { background-color: var(--field, #1b1d21) }
+color-picker.grid-editor { padding: 3 }

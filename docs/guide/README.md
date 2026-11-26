@@ -180,6 +180,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
+| [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [cookbook.md](cookbook.md) | 29 complete recipes: forms, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |

@@ -35,6 +35,9 @@ mod guide_app;
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_datagrid.rs"]
+mod guide_datagrid;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_dialogs.rs"]
 mod guide_dialogs;
 #[allow(dead_code, unused)]
@@ -76,6 +79,10 @@ fn example_app() {
 #[test]
 fn example_forms() {
     guide_forms::main();
+}
+#[test]
+fn example_datagrid() {
+    guide_datagrid::main();
 }
 #[test]
 fn example_dialogs() {
