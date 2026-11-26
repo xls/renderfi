@@ -244,7 +244,7 @@ impl Ui {
             .translated(node, atoms::LABEL_KEY, atoms::LABEL)
             .or_else(|| match value {
                 Some(_) => self.labelling_sibling(node).or_else(|| if is_input { self.translated(node, atoms::PLACEHOLDER_KEY, atoms::PLACEHOLDER) } else { None }),
-                None if named_by_content(&role) => Some(self.text_inside(node)),
+                None if named_by_content(&role) => Some(self.text_content(node)),
                 None => None,
             })
             .unwrap_or_default();
@@ -267,7 +267,7 @@ impl Ui {
             .own_string(node, atoms::DESCRIBED_BY)
             .and_then(|id| self.find(&id))
             .filter(|&d| self.layout(d).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))
-            .map(|d| self.text_inside(d))
+            .map(|d| self.text_content(d))
             .unwrap_or_default();
         Some(AccessNode {
             node,
@@ -301,12 +301,14 @@ impl Ui {
         let at = kids.iter().position(|&c| c == node)?;
         let prev = kids[..at].iter().rev().copied().find(|&c| self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))?;
         let is_text = self.is_type(prev, atoms::TEXT) && !self.is_type(prev, atoms::INPUT) && !self.has_handler(prev, atoms::ON_CLICK);
-        let t = if is_text { self.text_inside(prev) } else { String::new() };
+        let t = if is_text { self.text_content(prev) } else { String::new() };
         (!t.is_empty()).then_some(t)
     }
 
-    /// The text shown inside a node (its own and its descendants', in order).
-    fn text_inside(&self, node: NodeId) -> String {
+    /// The text shown inside a node: its own and its descendants', in tree
+    /// order, translated, joined by spaces. Hidden (`display: none`) parts
+    /// are left out. Tests and screen readers read text with this.
+    pub fn text_content(&self, node: NodeId) -> String {
         let mut parts: Vec<String> = Vec::new();
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {

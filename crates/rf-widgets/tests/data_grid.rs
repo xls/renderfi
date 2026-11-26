@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::Test;
+use common::{Test, WidgetTest};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton};
 use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, GridEvent, GridSource, SortOrder, VecSource};
 
@@ -40,8 +40,8 @@ fn table(rows: usize) -> VecSource {
 }
 
 fn grid(rows: usize) -> (Test, NodeId) {
-    let mut t = Test::new(MARKUP);
-    let g = t.node("grid");
+    let mut t = Test::open(MARKUP);
+    let g = t.by_id("grid");
     assert!(datagrid::set_source(&mut t.ui, g, Box::new(table(rows))));
     t.update();
     (t, g)
@@ -92,8 +92,8 @@ impl GridSource for Huge {
 
 #[test]
 fn a_million_rows_cost_what_a_screen_costs() {
-    let mut t = Test::new(MARKUP);
-    let g = t.node("grid");
+    let mut t = Test::open(MARKUP);
+    let g = t.by_id("grid");
     let before = node_count(&t);
     datagrid::set_source(&mut t.ui, g, Box::new(Huge));
     t.update();
@@ -109,7 +109,7 @@ fn a_million_rows_cost_what_a_screen_costs() {
     let far = t.ui.native_stats(g).unwrap();
     assert!(far.commands < 3000, "{} commands", far.commands);
     let r = datagrid::cell_rect(&mut t.ui, g, 999_999, 199).unwrap();
-    let view = t.rect(g);
+    let view = t.rect_of(g);
     assert!(r.x >= view.x && r.x + r.width <= view.x + view.width + 0.5 && r.y >= view.y && r.y + r.height <= view.y + view.height + 0.5, "{r:?} in {view:?}");
     // the frozen first column stays at the left
     let frozen = datagrid::cell_rect(&mut t.ui, g, 999_999, 0).unwrap();
@@ -117,7 +117,7 @@ fn a_million_rows_cost_what_a_screen_costs() {
 
     // the wheel scrolls; a paint per scroll step, none when idle
     let paints = t.ui.native_stats(g).unwrap().paints;
-    let at = t.center(g);
+    let at = t.center_of(g);
     t.input(Input::PointerMove { x: at.0, y: at.1 });
     t.input(Input::Wheel { dx: 0.0, dy: -480.0 });
     t.ui.display_list();
@@ -148,8 +148,8 @@ fn click_shift_ctrl_and_rows_select() {
 
     // shift+click: a block from the anchor
     let at = cell(&mut t, g, 5, 3);
-    t.press_with(at, PointerButton::Primary, SHIFT);
-    t.release(at);
+    t.mouse_down_with(at, PointerButton::Primary, SHIFT);
+    t.mouse_up(at);
     let s = datagrid::selection(&mut t.ui, g);
     let r = s.ranges[0];
     assert_eq!((r.row0, r.row1, r.col0, r.col1), (2, 5, 1, 3));
@@ -157,29 +157,29 @@ fn click_shift_ctrl_and_rows_select() {
 
     // ctrl+click: a second block
     let at = cell(&mut t, g, 8, 0);
-    t.press_with(at, PointerButton::Primary, CTRL);
-    t.release(at);
+    t.mouse_down_with(at, PointerButton::Primary, CTRL);
+    t.mouse_up(at);
     let s = datagrid::selection(&mut t.ui, g);
     assert_eq!(s.ranges.len(), 2);
     assert_eq!((s.ranges[1].row0, s.ranges[1].col0), (8, 0));
 
     // dragging selects a block
     let (from, to) = (cell(&mut t, g, 1, 1), cell(&mut t, g, 3, 2));
-    t.drag(from, to, Modifiers::default());
+    t.drag_mods(from, to, Modifiers::default());
     let s = datagrid::selection(&mut t.ui, g);
     let r = s.ranges[0];
     assert_eq!((s.ranges.len(), r.row0, r.row1, r.col0, r.col1), (1, 1, 3, 1, 2));
 
     // a row header selects the whole row; shift extends
     let first = cell(&mut t, g, 4, 0);
-    let view = t.rect(g);
+    let view = t.rect_of(g);
     t.click((view.x + 10.0, first.1));
     let s = datagrid::selection(&mut t.ui, g);
     assert!(s.rows);
     assert_eq!((s.ranges[0].row0, s.ranges[0].col0, s.ranges[0].col1), (4, 0, 5));
     let sixth = cell(&mut t, g, 6, 0);
-    t.press_with((view.x + 10.0, sixth.1), PointerButton::Primary, SHIFT);
-    t.release((view.x + 10.0, sixth.1));
+    t.mouse_down_with((view.x + 10.0, sixth.1), PointerButton::Primary, SHIFT);
+    t.mouse_up((view.x + 10.0, sixth.1));
     let r = datagrid::selection(&mut t.ui, g).ranges[0];
     assert_eq!((r.row0, r.row1), (4, 6));
 }
@@ -206,7 +206,7 @@ fn keys_move_like_a_spreadsheet() {
     t.key_with(Key::Down, CTRL);
     assert_eq!(active(&mut t, g), (199, 0));
     let r = datagrid::cell_rect(&mut t.ui, g, 199, 0).unwrap();
-    let view = t.rect(g);
+    let view = t.rect_of(g);
     assert!(r.y + r.height <= view.y + view.height, "the active cell scrolled into view");
     t.key_with(Key::Home, CTRL);
     assert_eq!(active(&mut t, g), (0, 0));
@@ -244,12 +244,12 @@ fn typing_edits_and_enter_keeps() {
     t.click(at);
     datagrid::take_events(&mut t.ui, g);
     type_text(&mut t, "bolt M8");
-    let (editor, rect) = t.w.grid_editor(&t.ui).expect("an editor is open");
+    let (editor, rect) = t.app.grid_editor(&t.ui).expect("an editor is open");
     assert_eq!(node_count(&t), before + 1);
     assert_eq!(t.ui.editing(), Some(editor));
     let cell_rect = datagrid::cell_rect(&mut t.ui, g, 1, 0).unwrap();
     assert_eq!((rect.x, rect.y), (cell_rect.x, cell_rect.y));
-    let laid = t.rect(editor);
+    let laid = t.rect_of(editor);
     assert!((laid.x - cell_rect.x).abs() < 0.5 && (laid.y - cell_rect.y).abs() < 0.5, "{laid:?} over {cell_rect:?}");
     assert_eq!(value(&mut t, g, 1, 0), "item 1".into(), "not changed while typing");
 
@@ -265,18 +265,17 @@ fn typing_edits_and_enter_keeps() {
 
     // F2 edits what is there; Escape throws the typing away
     t.key(Key::F(2));
-    assert!(t.w.grid_editor(&t.ui).is_some());
+    assert!(t.app.grid_editor(&t.ui).is_some());
     type_text(&mut t, "zzz");
     t.key(Key::Escape);
-    assert!(t.w.grid_editor(&t.ui).is_none());
+    assert!(t.app.grid_editor(&t.ui).is_none());
     assert_eq!(value(&mut t, g, 2, 0), "item 2".into());
     assert_eq!(t.ui.focused(), Some(g));
 
     // a double click edits (all text selected); Tab keeps and goes right
     let at = cell(&mut t, g, 3, 1);
-    t.click(at);
-    t.click(at);
-    assert!(t.w.grid_editor(&t.ui).is_some(), "a double click opens the editor");
+    t.double_click(at);
+    assert!(t.app.grid_editor(&t.ui).is_some(), "a double click opens the editor");
     type_text(&mut t, "42");
     t.key(Key::Tab);
     assert_eq!(value(&mut t, g, 3, 1), CellValue::Number(42.0));
@@ -293,9 +292,9 @@ fn typing_edits_and_enter_keeps() {
     type_text(&mut t, "kept");
     let other = t.at("other");
     t.click(other);
-    assert!(t.w.grid_editor(&t.ui).is_none());
+    assert!(t.app.grid_editor(&t.ui).is_none());
     assert_eq!(value(&mut t, g, 5, 0), "kept".into());
-    assert_eq!(t.ui.focused(), Some(t.node("other")));
+    assert_eq!(t.ui.focused(), Some(t.by_id("other")));
 
     // a click on another cell keeps too, and selects that cell
     let at = cell(&mut t, g, 6, 0);
@@ -316,7 +315,7 @@ fn check_boxes_choices_and_colors() {
     assert_eq!(value(&mut t, g, 0, 3), false.into());
     t.key(Key::Char(' '));
     assert_eq!(value(&mut t, g, 0, 3), true.into());
-    assert!(t.w.grid_editor(&t.ui).is_none());
+    assert!(t.app.grid_editor(&t.ui).is_none());
 
     // a choice column: F2 opens a select with its list
     let at = cell(&mut t, g, 1, 4);
@@ -324,17 +323,17 @@ fn check_boxes_choices_and_colors() {
     t.key(Key::F(2));
     assert_eq!(t.row_texts(), ["bolt", "nut", "gear"]);
     let row = t.rows()[2];
-    let at = t.center(row);
+    let at = t.center_of(row);
     let actions = t.click(at);
     assert!(actions.iter().all(|a| !a.name.starts_with("widget:")), "{:?}", Test::names(&actions));
     assert_eq!(value(&mut t, g, 1, 4), "gear".into());
-    assert!(t.w.grid_editor(&t.ui).is_none() && t.popup().is_none());
+    assert!(t.app.grid_editor(&t.ui).is_none() && t.popup().is_none());
     assert_eq!(t.ui.focused(), Some(g));
     // Escape in the list changes nothing
     t.key(Key::F(2));
     assert!(t.popup().is_some());
     t.key(Key::Escape);
-    assert!(t.w.grid_editor(&t.ui).is_none() && t.popup().is_none());
+    assert!(t.app.grid_editor(&t.ui).is_none() && t.popup().is_none());
     assert_eq!(value(&mut t, g, 1, 4), "gear".into());
     assert_eq!(t.ui.focused(), Some(g));
 
@@ -350,7 +349,7 @@ fn check_boxes_choices_and_colors() {
     assert_eq!(value(&mut t, g, 2, 5), CellValue::Color(0xFFFF_8000));
     let outside = t.outside();
     t.click(outside);
-    assert!(t.w.grid_editor(&t.ui).is_none() && t.popup().is_none());
+    assert!(t.app.grid_editor(&t.ui).is_none() && t.popup().is_none());
 }
 
 #[test]
@@ -380,7 +379,7 @@ fn columns_resize_and_move() {
     let edge = (h.x + h.width - 1.0, h.y + h.height / 2.0);
     t.input(Input::PointerMove { x: edge.0, y: edge.1 });
     assert_eq!(t.ui.context().atom_name(t.ui.cursor()).as_deref(), Some("ew-resize"));
-    let actions = t.drag(edge, (edge.0 + 40.0, edge.1), Modifiers::default());
+    let actions = t.drag_mods(edge, (edge.0 + 40.0, edge.1), Modifiers::default());
     assert_eq!(datagrid::column_width(&mut t.ui, g, 1), Some(120.0));
     assert!(Test::names(&actions).contains(&"column/emit".to_string()));
     assert_eq!(datagrid::take_events(&mut t.ui, g), [GridEvent::ColumnResize { column: 1, width: 120.0 }]);
@@ -389,7 +388,7 @@ fn columns_resize_and_move() {
     // drag the Qty header past Price
     let from = datagrid::header_rect(&mut t.ui, g, 1).unwrap();
     let to = datagrid::header_rect(&mut t.ui, g, 2).unwrap();
-    t.drag((from.x + 20.0, from.y + 10.0), (to.x + to.width - 10.0, to.y + 10.0), Modifiers::default());
+    t.drag_mods((from.x + 20.0, from.y + 10.0), (to.x + to.width - 10.0, to.y + 10.0), Modifiers::default());
     assert_eq!(datagrid::column_order(&mut t.ui, g), [0, 2, 1, 3, 4, 5]);
     assert_eq!(datagrid::take_events(&mut t.ui, g), [GridEvent::ColumnMove { column: 1, to: 2 }]);
     // cells follow their column
