@@ -115,6 +115,10 @@ pub trait WindowImpl {
     /// (a GPU swapchain). Only backends that wait for a window's first
     /// frame (Wayland popups) need it.
     fn presented(&mut self) {}
+    /// See `Window::export_handle`. `None` by default (no handle).
+    fn export_handle(&self) -> Option<String> {
+        None
+    }
     /// Only the headless backend keeps frames.
     fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
         None

@@ -503,6 +503,16 @@ impl Window {
     pub fn frame_presented(&mut self) {
         self.imp.presented();
     }
+    /// The window's name for other processes, in the form the
+    /// xdg-desktop-portal takes as a parent window: `wayland:<handle>`
+    /// (the toplevel is exported with xdg-foreign, `zxdg_exporter_v2`, at
+    /// the first call, which waits for the compositor once; then it is
+    /// cached; a popup gives its toplevel's) or `x11:<hex window id>`.
+    /// `None` when there is none (other backends, or a compositor without
+    /// xdg-foreign). `rf_app::parent_window` uses it for file dialogs.
+    pub fn export_handle(&self) -> Option<String> {
+        self.imp.export_handle()
+    }
     /// Headless only: the last presented frame as tightly packed rows
     /// (`pixels`, `width`, `height`). `None` before the first present and on
     /// real backends.

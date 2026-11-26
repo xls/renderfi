@@ -466,22 +466,27 @@ pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platfo
     services.set_waker(move || waker.wake());
 }
 
-/// The window as a dialog parent. X11 windows give the portal
-/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
-/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
-/// not do yet, so the dialog opens without a parent.
+/// The window as a dialog parent. On Linux the portal gets
+/// `Window::export_handle`: `x11:<id>`, or on Wayland `wayland:<handle>`
+/// exported with xdg-foreign (without it the dialog has no parent).
 pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
     match window.raw_handle() {
-        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
         // macOS: the dialog opens as a sheet on the window
         pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
-        _ => rf_services::ParentWindow::None,
+        _ => window.export_handle().map_or(rf_services::ParentWindow::None, rf_services::ParentWindow::Portal),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headless_windows_are_no_dialog_parents() {
+        let mut platform = pf::Platform::headless();
+        let window = platform.create_window(&pf::WindowDesc::default()).unwrap();
+        assert_eq!(parent_window(&window), rf_services::ParentWindow::None);
+    }
 
     #[test]
     fn png_round_trip() {

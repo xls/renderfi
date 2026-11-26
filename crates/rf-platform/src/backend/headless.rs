@@ -362,6 +362,8 @@ mod tests {
         assert_eq!(w.size(), (320, 200, 1.0));
         assert_eq!(w.physical_size(), (320, 200));
         assert!(matches!(w.raw_handle(), RawHandle::Headless));
+        // no handle for other processes (file dialogs get no parent)
+        assert_eq!(w.export_handle(), None);
         assert_eq!(
             p.wait_events(None),
             vec![

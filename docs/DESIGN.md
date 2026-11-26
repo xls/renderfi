@@ -370,8 +370,9 @@ and opening URLs and files with the default app.
   all answers). `xdg-open` (no shell) when the portal is missing or
   refuses. Notifications through `org.freedesktop.Notifications`, or
   the portal's `Notification` in a Flatpak. The dialog parent is
-  `x11:<id>`; Wayland needs an `xdg_foreign` handle that rf-platform does
-  not export yet.
+  `Window::export_handle`: `x11:<id>`, or on Wayland `wayland:<handle>`
+  from xdg-foreign (`zxdg_exporter_v2`; exported at the first call, then
+  cached; a popup gives its toplevel's).
 - **Windows.** `IFileOpenDialog`/`IFileSaveDialog` by hand-declared COM
   tables, `ShellExecuteW`, tray balloons (`Shell_NotifyIconW`). Real
   toasts are a TODO: they need an AppUserModelID with a Start menu

@@ -1141,6 +1141,11 @@ impl WindowImpl for X11Window {
         self.conn.borrow_mut().set_ime_cursor_area(self.id, x, y, height);
     }
 
+    fn export_handle(&self) -> Option<String> {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map(|i| format!("x11:{:x}", conn.windows[i].window))
+    }
+
     fn raw_handle(&self) -> RawHandle {
         let conn = self.conn.borrow();
         let window = conn.win_index(self.id).map_or(0, |i| conn.windows[i].window);

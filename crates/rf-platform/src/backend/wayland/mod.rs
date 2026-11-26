@@ -142,8 +142,9 @@ enum Kind {
     PrimaryOffer,
     PrimarySource,
     Popup,
+    Exported,
 }
-const KINDS: [Kind; 20] = [
+const KINDS: [Kind; 21] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -164,6 +165,7 @@ const KINDS: [Kind; 20] = [
     Kind::PrimaryOffer,
     Kind::PrimarySource,
     Kind::Popup,
+    Kind::Exported,
 ];
 
 impl Kind {
@@ -382,6 +384,11 @@ fn popup_grab(wanted: bool, parent_grab: Option<bool>, can: bool) -> bool {
     grab && can
 }
 
+/// The xdg-desktop-portal's name for an exported surface handle.
+fn portal_handle(handle: &str) -> String {
+    format!("wayland:{handle}")
+}
+
 fn round_scale120(logical: u32, scale120: u32) -> u32 {
     ((logical as u64 * scale120 as u64 + 60) / 120).max(1) as u32
 }
@@ -489,6 +496,10 @@ struct Win {
     mapped: bool,
     /// `CloseRequested` was sent (a popup is closed only once).
     close_sent: bool,
+    /// `zxdg_exported_v2` of a toplevel, once `export_handle` asked.
+    exported: *mut wl_proxy,
+    /// Its handle for other processes, as `wayland:<handle>`.
+    export_handle: Option<String>,
     /// Null when the compositor has no viewporter.
     viewport: *mut wl_proxy,
     fractional: *mut wl_proxy,
@@ -554,6 +565,8 @@ struct Conn {
     fractional_manager: *mut wl_proxy,
     decoration_manager: *mut wl_proxy,
     cursor_manager: *mut wl_proxy,
+    /// `zxdg_exporter_v2` (xdg-foreign), or null.
+    exporter: *mut wl_proxy,
     pointer: *mut wl_proxy,
     keyboard: *mut wl_proxy,
     cursor_device: *mut wl_proxy,
@@ -1022,6 +1035,13 @@ impl Conn {
             Kind::PrimarySource => self.on_source(Proto::Primary, raw),
             Kind::TextInput => self.on_text_input(raw),
             Kind::Popup => self.on_popup(raw),
+            Kind::Exported => {
+                if let (p::zxdg_exported_v2::EV_HANDLE, [Arg::Str(handle)]) = (raw.opcode, raw.args.as_slice())
+                    && let Some(i) = self.win_by(|w| w.exported, raw.proxy)
+                {
+                    self.windows[i].export_handle = Some(portal_handle(handle));
+                }
+            }
         }
     }
 
@@ -1072,6 +1092,9 @@ impl Conn {
                             self.listen(proxy, Kind::Output);
                             self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown });
                         }
+                    }
+                    "zxdg_exporter_v2" if self.exporter.is_null() => {
+                        self.exporter = bind(&p::zxdg_exporter_v2::INTERFACE.0, 1);
                     }
                     "wp_viewporter" if self.viewporter.is_null() => {
                         self.viewporter = bind(&p::wp_viewporter::INTERFACE.0, 1);
@@ -1613,6 +1636,8 @@ impl Conn {
             queued: desc.popup.map(|pp| (pp, self.input_serial)),
             mapped: false,
             close_sent: false,
+            exported: ptr::null_mut(),
+            export_handle: None,
             viewport: ptr::null_mut(),
             fractional: ptr::null_mut(),
             decoration: ptr::null_mut(),
@@ -1715,6 +1740,39 @@ impl Conn {
         }
     }
 
+    /// The handle of window `id` for other processes (the portal's file
+    /// dialogs), `wayland:<handle>`: its toplevel is exported with
+    /// xdg-foreign once, then the handle is cached. A popup gives its
+    /// toplevel's handle. `None` without `zxdg_exporter_v2`.
+    fn export_handle(&mut self, id: WindowId) -> Option<String> {
+        let mut i = self.win_index(id)?;
+        // up to the toplevel (the parent chain is short)
+        for _ in 0..self.windows.len() {
+            let Some((parent, _)) = self.windows[i].popup_of else { break };
+            i = self.win_index(parent)?;
+        }
+        if self.exporter.is_null() || self.windows[i].toplevel.is_null() || self.dead {
+            return None;
+        }
+        if self.windows[i].exported.is_null() {
+            // zxdg_exporter_v2.export_toplevel(id: new_id, surface: object)
+            let args = &mut [new_id(), obj(self.windows[i].surface)];
+            let exported = self.send_new(self.exporter, p::zxdg_exporter_v2::REQ_EXPORT_TOPLEVEL, &p::zxdg_exported_v2::INTERFACE.0, None, args);
+            self.listen(exported, Kind::Exported);
+            self.windows[i].exported = exported;
+        }
+        let window = self.windows[i].id;
+        // the handle comes as the first event of the new object
+        for _ in 0..4 {
+            let w = self.win_index(window)?;
+            if self.windows[w].export_handle.is_some() || self.windows[w].exported.is_null() {
+                break;
+            }
+            self.roundtrip().ok()?;
+        }
+        self.win_index(window).and_then(|w| self.windows[w].export_handle.clone())
+    }
+
     /// Opens the `xdg_popup` of queued popup `i` (its parent is mapped)
     /// and commits, which asks for the first configure.
     fn open_popup(&mut self, i: usize) {
@@ -1802,6 +1860,7 @@ impl Conn {
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
+        self.send_destroy(w.exported, p::zxdg_exported_v2::REQ_DESTROY);
         self.send_destroy(w.decoration, p::zxdg_toplevel_decoration_v1::REQ_DESTROY);
         self.send_destroy(w.fractional, p::wp_fractional_scale_v1::REQ_DESTROY);
         self.send_destroy(w.viewport, p::wp_viewport::REQ_DESTROY);
@@ -1813,6 +1872,7 @@ impl Conn {
             self.destroy_buffer(b);
         }
         w.frame_callback = ptr::null_mut();
+        w.exported = ptr::null_mut();
         w.decoration = ptr::null_mut();
         w.fractional = ptr::null_mut();
         w.viewport = ptr::null_mut();
@@ -1950,6 +2010,7 @@ impl Drop for Conn {
             self.keyboard,
             self.seat,
             self.cursor_manager,
+            self.exporter,
             self.decoration_manager,
             self.fractional_manager,
             self.viewporter,
@@ -2025,6 +2086,7 @@ impl WaylandBackend {
             fractional_manager: ptr::null_mut(),
             decoration_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
+            exporter: ptr::null_mut(),
             pointer: ptr::null_mut(),
             keyboard: ptr::null_mut(),
             cursor_device: ptr::null_mut(),
@@ -2233,6 +2295,10 @@ impl WindowImpl for WaylandWindow {
         RawHandle::Wayland { display: conn.display.cast(), surface: surface.cast() }
     }
 
+    fn export_handle(&self) -> Option<String> {
+        self.conn.borrow_mut().export_handle(self.id)
+    }
+
     fn ready(&self) -> bool {
         let conn = self.conn.borrow();
         conn.win_index(self.id).is_some_and(|i| conn.windows[i].configured)
@@ -2272,6 +2338,22 @@ mod tests {
         assert_eq!(cursor_shape(CursorIcon::ResizeVertical), 27);
         assert_eq!(cursor_shape(CursorIcon::ResizeNesw), 28);
         assert_eq!(cursor_shape(CursorIcon::ResizeNwse), 29);
+    }
+
+    #[test]
+    fn exported_handles_are_named_for_the_portal() {
+        assert_eq!(portal_handle("a1b2-c3"), "wayland:a1b2-c3");
+        let e = &p::zxdg_exported_v2::INTERFACE.0;
+        assert_eq!((e.method_count, e.event_count), (1, 1));
+        let x = &p::zxdg_exporter_v2::INTERFACE.0;
+        // SAFETY: the tables are static and hold `*_count` entries.
+        unsafe {
+            assert_eq!(CStr::from_ptr(x.name), c"zxdg_exporter_v2");
+            let m = &*x.methods.add(p::zxdg_exporter_v2::REQ_EXPORT_TOPLEVEL as usize);
+            assert_eq!((CStr::from_ptr(m.name), CStr::from_ptr(m.signature)), (c"export_toplevel", c"no"));
+            let ev = &*e.events.add(p::zxdg_exported_v2::EV_HANDLE as usize);
+            assert_eq!((CStr::from_ptr(ev.name), CStr::from_ptr(ev.signature)), (c"handle", c"s"));
+        }
     }
 
     #[test]
