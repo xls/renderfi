@@ -12,9 +12,12 @@
 //!   (Blender style), [`color`] picker, tooltips and `button`, and the
 //!   [`tree_view`] outliner (100,000 items stay fast).
 //!   See the [`widgets`] module for how to use them.
+//! - [`datagrid`]: a table for a lot of data, in the class of a spreadsheet
+//!   (a native widget; a million rows stay fast).
 //! - [`nodegraph`]: a node editor written as a native widget (it draws and
 //!   handles input itself; see `renderfi::native`).
 
+pub mod datagrid;
 pub mod dock;
 pub mod nodegraph;
 pub mod tree;

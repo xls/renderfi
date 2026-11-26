@@ -253,7 +253,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
-    tree_view::register(ctx)
+    tree_view::register(ctx)?;
+    crate::datagrid::register(ui).map(|_| ()) // data-grid
 }
 
 /// The widget types that take part in input and syncing.
@@ -433,6 +434,8 @@ pub struct Widgets {
     pub(crate) trees: Vec<tree_view::TreeView>,
     /// The tree-view whose row is being renamed.
     pub(crate) rename: Option<NodeId>,
+    /// The open cell editor of a data-grid.
+    pub(crate) grid_edit: Option<crate::datagrid::GridEditor>, // data-grid
 }
 
 impl Widgets {
@@ -451,6 +454,7 @@ impl Widgets {
             rulers: Vec::new(),
             trees: Vec::new(),
             rename: None,
+            grid_edit: None, // data-grid
         };
         w.sync_all(ui);
         Ok(w)
@@ -463,6 +467,10 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        // data-grid: Escape and Tab in a cell editor
+        if let Some(out) = self.grid_pre_input(ui, &event) {
+            return out;
+        }
         match &event {
             Input::PointerDown { .. } => {
                 self.suppress = None;
@@ -487,6 +495,7 @@ impl Widgets {
         // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
         self.rename_ended(ui);
+        self.grid_after_input(ui, &mut rest); // data-grid
         rest.append(&mut self.out);
         rest
     }
@@ -496,7 +505,9 @@ impl Widgets {
     /// letters while a tree-view has the focus (type-ahead).
     pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
-        ui.editing().is_some() || (letter && self.tree_focused(ui))
+        // data-grid: letters start an edit, Ctrl+C/X/V/A are the grid's
+        let grid = (letter || (mods.ctrl && matches!(key, Key::Char('c' | 'x' | 'v' | 'a')))) && self.grid_focused(ui);
+        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid
     }
 
     /// The actions the widgets made since the last call (only needed when
@@ -546,6 +557,7 @@ impl Widgets {
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
+            (crate::datagrid::INTERNAL_ACTION | crate::datagrid::EDITOR_SUBMIT, _) => self.grid_action(ui, a), // data-grid
             _ => Ok(()),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
@@ -619,6 +631,7 @@ impl Widgets {
         changed |= self.trees_frame(ui);
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
+        changed |= self.grid_frame(ui); // data-grid
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before

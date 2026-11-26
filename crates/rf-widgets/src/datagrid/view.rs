@@ -1,0 +1,1673 @@
+//! The `data-grid` native widget: geometry, selection, input, painting and
+//! the accessibility subtree. Only what is in view is touched: columns are
+//! found with prefix sums, rows have one height, group rows are a short
+//! sorted list.
+
+use super::source::{Aggregate, Align, CellValue, Column, ColumnKind, GridSource, SortOrder, format_number, parse_value};
+use super::tsv;
+use super::{CellRange, GridEvent, INTERNAL_ACTION, Selection};
+use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
+use renderfi::{Atom, Key, Modifiers, PathVerb, PointerButton};
+
+/// Room left and right of a cell's text.
+const PAD: f32 = 8.0;
+/// Thickness of the scroll bars.
+const BAR: f32 = 10.0;
+/// How near a column's edge a press starts a resize.
+const EDGE: f32 = 4.0;
+const MIN_COL: f32 = 24.0;
+const DOUBLE_CLICK: f64 = 0.4;
+/// At most this many events wait for the app.
+const MAX_EVENTS: usize = 1024;
+
+/// What a shown row is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowRef {
+    /// A row of the source.
+    Data(usize),
+    /// The header row of a group.
+    Group(usize),
+}
+
+struct GroupRow {
+    title: String,
+    start: usize,
+    len: usize,
+    collapsed: bool,
+    /// The shown row of the group's header.
+    at: usize,
+}
+
+impl GroupRow {
+    fn shown(&self) -> usize {
+        if self.collapsed { 0 } else { self.len }
+    }
+}
+
+/// Shown rows to source rows and back. Without groups both are the same.
+#[derive(Default)]
+struct RowMap {
+    rows: usize,
+    groups: Vec<GroupRow>,
+    total: usize,
+}
+
+impl RowMap {
+    fn set(&mut self, rows: usize, groups: Vec<super::Group>, collapsed: impl Fn(&str) -> bool) {
+        self.rows = rows;
+        self.groups = groups
+            .into_iter()
+            .filter(|g| g.rows.start <= g.rows.end && g.rows.end <= rows)
+            .map(|g| GroupRow { collapsed: collapsed(&g.title), title: g.title, start: g.rows.start, len: g.rows.len(), at: 0 })
+            .collect();
+        self.place();
+    }
+
+    /// Find the shown row of every group header again.
+    fn place(&mut self) {
+        let (mut at, mut seen) = (0, 0);
+        for g in &mut self.groups {
+            at += g.start.saturating_sub(seen); // rows in no group, before this one
+            g.at = at;
+            at += 1 + g.shown();
+            seen = g.start + g.len;
+        }
+        self.total = at + self.rows.saturating_sub(seen);
+    }
+
+    fn at(&self, shown: usize) -> RowRef {
+        let i = self.groups.partition_point(|g| g.at <= shown);
+        let Some(g) = i.checked_sub(1).map(|i| &self.groups[i]) else { return RowRef::Data(shown) };
+        if shown == g.at {
+            return RowRef::Group(i - 1);
+        }
+        let k = shown - g.at - 1;
+        RowRef::Data(if k < g.shown() { g.start + k } else { g.start + g.len + (k - g.shown()) })
+    }
+
+    /// The shown row of a source row. None: inside a closed group.
+    fn shown_of(&self, row: usize) -> Option<usize> {
+        let i = self.groups.partition_point(|g| g.start <= row);
+        let Some(g) = i.checked_sub(1).map(|i| &self.groups[i]) else { return Some(row) };
+        if row < g.start + g.len {
+            return (!g.collapsed).then(|| g.at + 1 + (row - g.start));
+        }
+        Some(g.at + 1 + g.shown() + (row - g.start - g.len))
+    }
+}
+
+/// A block of cells in shown rows and column positions, both ends included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Block {
+    r0: usize,
+    r1: usize,
+    c0: usize,
+    c1: usize,
+}
+
+impl Block {
+    fn has(&self, r: usize, c: usize) -> bool {
+        r >= self.r0 && r <= self.r1 && c >= self.c0 && c <= self.c1
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    None,
+    /// Dragging over cells (or row headers) to select.
+    Select,
+    Resize { col: usize, start_x: f32, start_w: f32 },
+    /// A press on a column header: a click sorts, a drag moves the column
+    /// to before position `to`.
+    Header { col: usize, start_x: f32, to: Option<usize> },
+    /// The thumb of the vertical bar, held `grab` pixels below its top.
+    VBar { grab: f32 },
+    HBar { grab: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hit {
+    None,
+    Corner,
+    Header(usize),
+    /// The right edge of a column's header.
+    Edge(usize),
+    RowHeader(usize),
+    Cell(usize, usize),
+    VBar,
+    HBar,
+}
+
+/// What the editor controller needs to open an editor for a cell.
+pub(crate) struct EditStart {
+    /// The cell in local coordinates.
+    pub rect: Rect,
+    pub column: Column,
+    pub value: CellValue,
+    /// The text for the editor: what the user typed to start, else the cell's.
+    pub text: String,
+    /// The user started by typing: the caret goes after the text.
+    pub typed: bool,
+}
+
+struct Colors {
+    bg: u32,
+    header: u32,
+    line: u32,
+    fg: u32,
+    muted: u32,
+    accent: u32,
+    accent_fg: u32,
+    stripe: u32,
+}
+
+/// `c` with its alpha replaced.
+fn alpha(c: u32, a: u8) -> u32 {
+    (c & 0x00FF_FFFF) | ((a as u32) << 24)
+}
+
+/// The native widget behind `<data-grid>`. Apps use the functions of
+/// [`crate::datagrid`]; this type is public so `Ui::with_native` can name it.
+pub struct DataGrid {
+    source: Option<Box<dyn GridSource>>,
+    /// By source column.
+    cols: Vec<Column>,
+    widths: Vec<f32>,
+    totals: Vec<String>,
+    totals_stale: bool,
+    /// Column position -> source column.
+    order: Vec<usize>,
+    /// Left edge of every position, and the full width at the end.
+    xs: Vec<f32>,
+    rows: RowMap,
+    /// Titles of closed groups: they stay closed over a refresh.
+    closed: Vec<String>,
+    sort: Option<(usize, SortOrder)>,
+
+    row_h: f32,
+    header_h: f32,
+    row_headers: bool,
+    frozen: usize,
+    footer: bool,
+    hdr_w: f32,
+
+    size: Size,
+    scroll_x: f32,
+    scroll_y: f64,
+
+    anchor: (usize, usize),
+    active: (usize, usize),
+    /// The current block covers whole rows (picked in the row headers).
+    whole_rows: bool,
+    /// Blocks kept with Ctrl.
+    extra: Vec<Block>,
+
+    drag: Drag,
+    last_click: Option<(f64, usize, usize)>,
+    /// The user asked to edit the active cell: `Some(typed text)`.
+    edit_request: Option<Option<String>>,
+    /// The cell that has an editor node over it.
+    editing: Option<(usize, usize)>,
+    events: Vec<GridEvent>,
+    buf: String,
+    prop_atoms: [Atom; 5],
+}
+
+impl DataGrid {
+    pub(crate) fn new(cx: &WidgetCx) -> DataGrid {
+        let mut g = DataGrid {
+            source: None,
+            cols: Vec::new(),
+            widths: Vec::new(),
+            totals: Vec::new(),
+            totals_stale: false,
+            order: Vec::new(),
+            xs: vec![0.0],
+            rows: RowMap::default(),
+            closed: Vec::new(),
+            sort: None,
+            row_h: 24.0,
+            header_h: 28.0,
+            row_headers: true,
+            frozen: 0,
+            footer: false,
+            hdr_w: 0.0,
+            size: Size::default(),
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            anchor: (0, 0),
+            active: (0, 0),
+            whole_rows: false,
+            extra: Vec::new(),
+            drag: Drag::None,
+            last_click: None,
+            edit_request: None,
+            editing: None,
+            events: Vec::new(),
+            buf: String::new(),
+            prop_atoms: ["row-height", "header-height", "row-headers", "frozen-columns", "footer"].map(|n| cx.atom(n)),
+        };
+        g.read_props(cx);
+        g
+    }
+
+    fn read_props(&mut self, cx: &WidgetCx) {
+        self.row_h = cx.prop_f32("row-height").max(8.0);
+        self.header_h = cx.prop_f32("header-height").max(0.0);
+        self.row_headers = cx.prop_bool("row-headers");
+        self.frozen = cx.prop_f32("frozen-columns").max(0.0) as usize;
+        self.footer = cx.prop_bool("footer");
+        self.layout_columns();
+    }
+
+    // ---- the source ---------------------------------------------------------
+
+    pub(crate) fn set_source(&mut self, source: Box<dyn GridSource>, cx: &mut WidgetCx) {
+        self.source = Some(source);
+        self.cols.clear();
+        self.order.clear();
+        self.sort = None;
+        self.closed.clear();
+        self.extra.clear();
+        (self.anchor, self.active, self.whole_rows) = ((0, 0), (0, 0), false);
+        (self.scroll_x, self.scroll_y) = (0.0, 0.0);
+        self.editing = None;
+        self.refresh(cx);
+    }
+
+    pub(crate) fn source(&self) -> Option<&dyn GridSource> {
+        self.source.as_deref()
+    }
+
+    pub(crate) fn source_mut(&mut self) -> Option<&mut (dyn GridSource + 'static)> {
+        self.source.as_deref_mut()
+    }
+
+    /// The source changed (rows, cells, columns, groups): read its shape
+    /// again. Column widths and places stay while the column count does.
+    pub(crate) fn refresh(&mut self, cx: &mut WidgetCx) {
+        let Some(src) = &self.source else { return };
+        let n = src.column_count();
+        let fresh = self.cols.len() != n;
+        self.cols = (0..n).map(|c| src.column(c)).collect();
+        if fresh {
+            self.widths = self.cols.iter().map(|c| c.width.max(MIN_COL)).collect();
+            self.order = (0..n).collect();
+        }
+        let closed = &self.closed;
+        self.rows.set(src.row_count(), src.groups(), |title| closed.iter().any(|t| t == title));
+        let digits = src.row_count().max(1).ilog10() + 1;
+        self.hdr_w = if self.row_headers { (digits as f32 * 7.5 + 18.0).max(36.0) } else { 0.0 };
+        self.totals_stale = true;
+        self.layout_columns();
+        self.clamp_selection();
+        self.clamp_scroll();
+        cx.request_repaint();
+    }
+
+    fn layout_columns(&mut self) {
+        self.hdr_w = if self.row_headers { self.hdr_w.max(36.0) } else { 0.0 };
+        self.xs.clear();
+        let mut x = 0.0;
+        self.xs.push(x);
+        for &c in &self.order {
+            x += self.widths[c];
+            self.xs.push(x);
+        }
+    }
+
+    fn update_totals(&mut self) {
+        if !self.totals_stale {
+            return;
+        }
+        self.totals_stale = false;
+        self.totals.clear();
+        let Some(src) = &self.source else { return };
+        for (i, col) in self.cols.iter().enumerate() {
+            let mut text = String::new();
+            if let Some(v) = (col.aggregate != Aggregate::None).then(|| src.aggregate(i, col.aggregate)).flatten() {
+                if col.aggregate == Aggregate::Count {
+                    text = format!("{v:.0}");
+                } else {
+                    format_number(v, &col.format, &mut text);
+                }
+            }
+            self.totals.push(text);
+        }
+    }
+
+    // ---- geometry -------------------------------------------------------------
+
+    fn ncols(&self) -> usize {
+        self.order.len()
+    }
+
+    fn nrows(&self) -> usize {
+        self.rows.total
+    }
+
+    fn frozen(&self) -> usize {
+        self.frozen.min(self.ncols())
+    }
+
+    fn footer_h(&self) -> f32 {
+        if self.footer { self.row_h + 2.0 } else { 0.0 }
+    }
+
+    fn body_h(&self) -> f32 {
+        (self.size.height - self.header_h - self.footer_h()).max(0.0)
+    }
+
+    /// Where the columns that scroll begin.
+    fn scroll_left(&self) -> f32 {
+        self.hdr_w + self.xs[self.frozen()]
+    }
+
+    fn max_scroll_x(&self) -> f32 {
+        let room = (self.size.width - self.scroll_left()).max(0.0);
+        (self.xs[self.ncols()] - self.xs[self.frozen()] - room).max(0.0)
+    }
+
+    fn max_scroll_y(&self) -> f64 {
+        (self.nrows() as f64 * self.row_h as f64 - self.body_h() as f64).max(0.0)
+    }
+
+    fn clamp_scroll(&mut self) {
+        if self.size.width > 0.0 {
+            self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x());
+            self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
+        }
+    }
+
+    /// Left edge of a column position, in local pixels.
+    fn col_x(&self, c: usize) -> f32 {
+        self.hdr_w + self.xs[c] - if c < self.frozen() { 0.0 } else { self.scroll_x }
+    }
+
+    fn col_w(&self, c: usize) -> f32 {
+        self.xs[c + 1] - self.xs[c]
+    }
+
+    fn row_y(&self, r: usize) -> f32 {
+        (self.header_h as f64 + r as f64 * self.row_h as f64 - self.scroll_y) as f32
+    }
+
+    /// A cell in local pixels (maybe out of view).
+    fn cell_rect(&self, r: usize, c: usize) -> Rect {
+        Rect::new(self.col_x(c), self.row_y(r), self.col_w(c), self.row_h)
+    }
+
+    fn col_at(&self, x: f32) -> Option<usize> {
+        if x < self.hdr_w {
+            return None;
+        }
+        let inner = if x < self.scroll_left() { x - self.hdr_w } else { x - self.hdr_w + self.scroll_x };
+        let c = self.xs.partition_point(|&e| e <= inner);
+        (c >= 1 && c <= self.ncols()).then(|| c - 1)
+    }
+
+    fn row_at(&self, y: f32) -> Option<usize> {
+        if y < self.header_h || y >= self.header_h + self.body_h() {
+            return None;
+        }
+        let r = (((y - self.header_h) as f64 + self.scroll_y) / self.row_h as f64) as usize;
+        (r < self.nrows()).then_some(r)
+    }
+
+    /// The first and one past the last shown row in view.
+    fn rows_in_view(&self) -> (usize, usize) {
+        let h = self.row_h as f64;
+        let first = (self.scroll_y / h) as usize;
+        let last = ((self.scroll_y + self.body_h() as f64) / h).ceil() as usize;
+        (first.min(self.nrows()), last.min(self.nrows()))
+    }
+
+    /// The first and one past the last scrolling column position in view.
+    fn cols_in_view(&self) -> (usize, usize) {
+        let f = self.frozen();
+        let left = self.xs[f] + self.scroll_x;
+        let right = left + (self.size.width - self.scroll_left()).max(0.0);
+        let first = self.xs.partition_point(|&e| e <= left).saturating_sub(1).max(f);
+        let last = self.xs.partition_point(|&e| e < right).saturating_sub(1).max(f);
+        (first.min(self.ncols()), last.min(self.ncols()))
+    }
+
+    /// The vertical scroll bar: its track and its thumb.
+    fn vbar(&self) -> Option<(Rect, Rect)> {
+        let max = self.max_scroll_y();
+        if max <= 0.0 {
+            return None;
+        }
+        let track = Rect::new(self.size.width - BAR, self.header_h, BAR, self.body_h());
+        let content = self.nrows() as f64 * self.row_h as f64;
+        let len = ((track.height as f64 * track.height as f64 / content) as f32).max(24.0).min(track.height);
+        let y = track.y + (track.height - len) * (self.scroll_y / max) as f32;
+        Some((track, Rect::new(track.x, y, BAR, len)))
+    }
+
+    fn hbar(&self) -> Option<(Rect, Rect)> {
+        let max = self.max_scroll_x();
+        if max <= 0.0 {
+            return None;
+        }
+        let x0 = self.scroll_left();
+        let width = (self.size.width - x0 - if self.max_scroll_y() > 0.0 { BAR } else { 0.0 }).max(0.0);
+        let track = Rect::new(x0, self.header_h + self.body_h() - BAR, width, BAR);
+        let len = (width * width / (width + max)).max(24.0).min(width);
+        let x = track.x + (width - len) * (self.scroll_x / max);
+        Some((track, Rect::new(x, track.y, len, BAR)))
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Hit {
+        let inside = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        if self.vbar().is_some_and(|b| inside(b.0)) {
+            return Hit::VBar;
+        }
+        if self.hbar().is_some_and(|b| inside(b.0)) {
+            return Hit::HBar;
+        }
+        if y < self.header_h {
+            if x < self.hdr_w {
+                return Hit::Corner;
+            }
+            // the edge of the column left of the pointer wins near a border
+            for probe in [x - EDGE, x + EDGE] {
+                if let Some(c) = self.col_at(probe) {
+                    let right = self.col_x(c) + self.col_w(c);
+                    // a scrolled column's edge under the frozen ones cannot be grabbed
+                    if (right - x).abs() <= EDGE && (c < self.frozen() || right >= self.scroll_left()) {
+                        return Hit::Edge(c);
+                    }
+                }
+            }
+            return self.col_at(x).map_or(Hit::None, Hit::Header);
+        }
+        match (self.row_at(y), self.col_at(x)) {
+            (Some(r), _) if x < self.hdr_w => Hit::RowHeader(r),
+            (Some(r), Some(c)) => Hit::Cell(r, c),
+            // right of the last column: a group row is as wide as the grid
+            (Some(r), None) if matches!(self.rows.at(r), RowRef::Group(_)) && self.ncols() > 0 => Hit::Cell(r, self.ncols() - 1),
+            _ => Hit::None,
+        }
+    }
+
+    /// Scroll so the cell is in view.
+    fn reveal(&mut self, r: usize, c: usize) {
+        if self.size.width <= 0.0 || self.ncols() == 0 {
+            return;
+        }
+        let (h, top) = (self.row_h as f64, r as f64 * self.row_h as f64);
+        let view = self.body_h() as f64 - if self.max_scroll_x() > 0.0 { BAR as f64 } else { 0.0 };
+        if top < self.scroll_y {
+            self.scroll_y = top;
+        } else if top + h > self.scroll_y + view {
+            self.scroll_y = top + h - view;
+        }
+        let f = self.frozen();
+        if c >= f {
+            let (left, right) = (self.xs[c] - self.xs[f], self.xs[c + 1] - self.xs[f]);
+            let view = (self.size.width - self.scroll_left() - if self.max_scroll_y() > 0.0 { BAR } else { 0.0 }).max(0.0);
+            if left < self.scroll_x {
+                self.scroll_x = left;
+            } else if right > self.scroll_x + view {
+                self.scroll_x = (right - view).min(left);
+            }
+        }
+        self.clamp_scroll();
+    }
+
+    // ---- selection -------------------------------------------------------------
+
+    fn current(&self) -> Block {
+        let (a, b) = (self.anchor, self.active);
+        let (c0, c1) = if self.whole_rows { (0, self.ncols().saturating_sub(1)) } else { (a.1.min(b.1), a.1.max(b.1)) };
+        Block { r0: a.0.min(b.0), r1: a.0.max(b.0), c0, c1 }
+    }
+
+    fn selected(&self, r: usize, c: usize) -> bool {
+        self.current().has(r, c) || self.extra.iter().any(|b| b.has(r, c))
+    }
+
+    fn clamp_selection(&mut self) {
+        let (rows, cols) = (self.nrows().saturating_sub(1), self.ncols().saturating_sub(1));
+        let fit = |p: (usize, usize)| (p.0.min(rows), p.1.min(cols));
+        (self.anchor, self.active) = (fit(self.anchor), fit(self.active));
+        self.extra.retain(|b| b.r0 <= rows && b.c0 <= cols);
+        for b in &mut self.extra {
+            (b.r1, b.c1) = (b.r1.min(rows), b.c1.min(cols));
+        }
+    }
+
+    fn empty(&self) -> bool {
+        self.nrows() == 0 || self.ncols() == 0
+    }
+
+    /// Move the active cell. `extend` keeps the anchor (Shift).
+    fn go(&mut self, cx: &mut WidgetCx, to: (usize, usize), extend: bool) {
+        if self.empty() {
+            return;
+        }
+        let to = (to.0.min(self.nrows() - 1), to.1.min(self.ncols() - 1));
+        self.active = to;
+        if !extend {
+            self.anchor = to;
+            self.extra.clear();
+            self.whole_rows = false;
+        }
+        self.reveal(to.0, to.1);
+        self.notify(cx, "on-select", "select", GridEvent::Select);
+        cx.request_repaint();
+    }
+
+    fn block_out(&self, b: Block) -> CellRange {
+        // the source rows at the ends (a group row stands for its first row)
+        let row = |r: usize| match self.rows.at(r) {
+            RowRef::Data(row) => row,
+            RowRef::Group(g) => self.rows.groups[g].start,
+        };
+        CellRange { row0: row(b.r0), row1: row(b.r1), col0: b.c0, col1: b.c1 }
+    }
+
+    pub(crate) fn selection(&self) -> Selection {
+        if self.empty() {
+            return Selection::default();
+        }
+        let active = match self.rows.at(self.active.0) {
+            RowRef::Data(row) => Some((row, self.order[self.active.1])),
+            RowRef::Group(_) => None,
+        };
+        let mut ranges: Vec<CellRange> = self.extra.iter().map(|&b| self.block_out(b)).collect();
+        ranges.push(self.block_out(self.current()));
+        Selection { active, ranges, rows: self.whole_rows }
+    }
+
+    /// The position of a source column.
+    fn position(&self, col: usize) -> Option<usize> {
+        self.order.iter().position(|&c| c == col)
+    }
+
+    /// Select from one cell to another (source rows and columns). The
+    /// second one becomes the active cell.
+    pub(crate) fn select(&mut self, cx: &mut WidgetCx, from: (usize, usize), to: (usize, usize)) -> bool {
+        let find = |g: &DataGrid, (row, col): (usize, usize)| Some((g.rows.shown_of(row)?, g.position(col)?));
+        let (Some(a), Some(b)) = (find(self, from), find(self, to)) else { return false };
+        if a.0 >= self.nrows() || b.0 >= self.nrows() {
+            return false;
+        }
+        (self.anchor, self.active, self.whole_rows) = (a, b, false);
+        self.extra.clear();
+        self.reveal(b.0, b.1);
+        cx.request_repaint();
+        true
+    }
+
+    // ---- events for the app -----------------------------------------------------
+
+    /// Keep an event for `take_events` and send the action named by the
+    /// property `prop` (when set), with `kind` as its payload.
+    fn notify(&mut self, cx: &mut WidgetCx, prop: &str, kind: &str, event: GridEvent) {
+        if self.events.len() >= MAX_EVENTS {
+            self.events.remove(0);
+        }
+        self.events.push(event);
+        let name = cx.prop_string(prop);
+        if !name.is_empty() {
+            cx.emit(&name, kind);
+        }
+    }
+
+    pub(crate) fn take_events(&mut self) -> Vec<GridEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    // ---- changing cells ----------------------------------------------------------
+
+    fn column_at(&self, c: usize) -> &Column {
+        &self.cols[self.order[c]]
+    }
+
+    fn cell_text(&self, row: usize, c: usize, out: &mut String) {
+        if let Some(src) = &self.source {
+            let col = self.order[c];
+            src.text(row, col, &self.cols[col], out);
+        }
+    }
+
+    /// Set a cell from the user (shown row, column position). False: a
+    /// group row, a read-only column, the same value, or the source refused.
+    fn set_value(&mut self, cx: &mut WidgetCx, r: usize, c: usize, value: CellValue) -> bool {
+        let RowRef::Data(row) = self.rows.at(r) else { return false };
+        let col = self.order[c];
+        if self.cols[col].read_only {
+            return false;
+        }
+        let Some(src) = &mut self.source else { return false };
+        let old = src.cell(row, col);
+        if old == value || !src.set_cell(row, col, value.clone()) {
+            return false;
+        }
+        self.totals_stale = true;
+        self.notify(cx, "on-change", "change", GridEvent::Change { row, col, old, new: value });
+        cx.request_repaint();
+        true
+    }
+
+    fn toggle_bool(&mut self, cx: &mut WidgetCx, r: usize, c: usize) -> bool {
+        let RowRef::Data(row) = self.rows.at(r) else { return false };
+        if self.column_at(c).kind != ColumnKind::Bool {
+            return false;
+        }
+        let on = self.source.as_ref().is_some_and(|s| s.cell(row, self.order[c]) == CellValue::Bool(true));
+        self.set_value(cx, r, c, CellValue::Bool(!on));
+        true
+    }
+
+    /// Every selected block, the current one last.
+    fn blocks(&self) -> Vec<Block> {
+        let mut all = self.extra.clone();
+        all.push(self.current());
+        all
+    }
+
+    fn clear_selected(&mut self, cx: &mut WidgetCx) {
+        for b in self.blocks() {
+            for r in b.r0..=b.r1.min(self.nrows().saturating_sub(1)) {
+                for c in b.c0..=b.c1 {
+                    self.set_value(cx, r, c, CellValue::Empty);
+                }
+            }
+        }
+    }
+
+    /// The current block as TSV.
+    pub(crate) fn copy(&self) -> Option<String> {
+        if self.empty() {
+            return None;
+        }
+        let b = self.current();
+        let mut out = String::new();
+        let mut cell = String::new();
+        for r in b.r0..=b.r1 {
+            let RowRef::Data(row) = self.rows.at(r) else { continue };
+            for c in b.c0..=b.c1 {
+                if c > b.c0 {
+                    out.push('\t');
+                }
+                cell.clear();
+                self.cell_text(row, c, &mut cell);
+                tsv::push_cell(&mut out, &cell);
+            }
+            out.push('\n');
+        }
+        Some(out)
+    }
+
+    /// Put TSV into the cells, from the top left of the current block. One
+    /// value fills the whole block. Returns how many cells changed.
+    pub(crate) fn paste(&mut self, cx: &mut WidgetCx, text: &str) -> usize {
+        let data = tsv::parse_tsv(text);
+        if data.is_empty() || self.empty() {
+            return 0;
+        }
+        let b = self.current();
+        let one = data.len() == 1 && data[0].len() == 1;
+        let (height, width) = if one { (b.r1 - b.r0 + 1, b.c1 - b.c0 + 1) } else { (data.len(), data.iter().map(Vec::len).max().unwrap_or(0)) };
+        let mut changed = 0;
+        let mut r = b.r0;
+        let mut last = b.r0;
+        for i in 0..height {
+            // group rows take no pasted line
+            while r < self.nrows() && matches!(self.rows.at(r), RowRef::Group(_)) {
+                r += 1;
+            }
+            if r >= self.nrows() {
+                break;
+            }
+            for j in 0..width {
+                let c = b.c0 + j;
+                let Some(text) = (if one { Some(&data[0][0]) } else { data[i].get(j) }) else { continue };
+                if c >= self.ncols() {
+                    break;
+                }
+                if let Some(v) = parse_value(text, self.column_at(c)) {
+                    changed += usize::from(self.set_value(cx, r, c, v));
+                }
+            }
+            last = r;
+            r += 1;
+        }
+        // show what was pasted as the selection
+        self.anchor = (b.r0, b.c0);
+        self.active = (last, (b.c0 + width.max(1) - 1).min(self.ncols() - 1));
+        self.whole_rows = false;
+        self.extra.clear();
+        cx.request_repaint();
+        changed
+    }
+
+    // ---- columns -------------------------------------------------------------
+
+    pub(crate) fn column_order(&self) -> &[usize] {
+        &self.order
+    }
+
+    pub(crate) fn column_width(&self, col: usize) -> Option<f32> {
+        self.widths.get(col).copied()
+    }
+
+    pub(crate) fn set_column_width(&mut self, cx: &mut WidgetCx, col: usize, width: f32) {
+        if let Some(w) = self.widths.get_mut(col) {
+            *w = width.max(MIN_COL);
+            self.layout_columns();
+            self.clamp_scroll();
+            cx.request_repaint();
+        }
+    }
+
+    /// Move the column at position `from` so it sits before what is now at
+    /// position `to` (`to` = the column count: to the end).
+    pub(crate) fn move_column(&mut self, cx: &mut WidgetCx, from: usize, to: usize) -> bool {
+        if from >= self.ncols() || to > self.ncols() || to == from || to == from + 1 {
+            return false;
+        }
+        let col = self.order.remove(from);
+        let at = if to > from { to - 1 } else { to };
+        self.order.insert(at, col);
+        self.layout_columns();
+        // the selection is in positions: keep only the active cell, on its column
+        let active_col = if self.active.1 == from { at } else { self.active.1 };
+        self.active.1 = active_col;
+        self.anchor = self.active;
+        self.extra.clear();
+        cx.request_repaint();
+        true
+    }
+
+    pub(crate) fn sort(&self) -> Option<(usize, SortOrder)> {
+        self.sort
+    }
+
+    /// Sort by a source column: shows the arrow, asks the source to sort,
+    /// and tells the app.
+    pub(crate) fn set_sort(&mut self, cx: &mut WidgetCx, sort: Option<(usize, SortOrder)>, tell: bool) {
+        self.sort = sort;
+        if self.source.as_mut().is_some_and(|s| s.sort(sort)) {
+            self.refresh(cx);
+        }
+        if tell {
+            self.notify(cx, "on-sort", "sort", GridEvent::Sort { column: sort.map(|s| s.0), order: sort.map(|s| s.1) });
+        }
+        cx.request_repaint();
+    }
+
+    fn toggle_group(&mut self, cx: &mut WidgetCx, g: usize) {
+        let group = &mut self.rows.groups[g];
+        group.collapsed = !group.collapsed;
+        let (title, collapsed) = (group.title.clone(), group.collapsed);
+        self.closed.retain(|t| *t != title);
+        if collapsed {
+            self.closed.push(title);
+        }
+        let at = self.rows.groups[g].at;
+        self.rows.place();
+        // keep the active cell on the group row it was toggled from
+        self.active.0 = at;
+        self.anchor = self.active;
+        self.extra.clear();
+        self.clamp_selection();
+        self.clamp_scroll();
+        self.notify(cx, "on-toggle", "toggle", GridEvent::GroupToggle { group: g, collapsed });
+        cx.request_repaint();
+    }
+
+    pub(crate) fn set_group_collapsed(&mut self, cx: &mut WidgetCx, g: usize, collapsed: bool) {
+        if self.rows.groups.get(g).is_some_and(|x| x.collapsed != collapsed) {
+            self.toggle_group(cx, g);
+        }
+    }
+
+    // ---- the view, for the app and tests ----------------------------------------
+
+    pub(crate) fn scroll(&self) -> (f64, f64) {
+        (self.scroll_x as f64, self.scroll_y)
+    }
+
+    pub(crate) fn set_scroll(&mut self, cx: &mut WidgetCx, x: f64, y: f64) {
+        self.size = cx.size();
+        (self.scroll_x, self.scroll_y) = (x as f32, y);
+        self.clamp_scroll();
+        cx.request_repaint();
+    }
+
+    pub(crate) fn scroll_to(&mut self, cx: &mut WidgetCx, row: usize, col: usize) {
+        self.size = cx.size();
+        if let (Some(r), Some(c)) = (self.rows.shown_of(row), self.position(col)) {
+            self.reveal(r, c);
+            cx.request_repaint();
+        }
+    }
+
+    /// Where a cell is, in local pixels. None: not shown (a closed group).
+    pub(crate) fn rect_of(&self, row: usize, col: usize) -> Option<Rect> {
+        Some(self.cell_rect(self.rows.shown_of(row)?, self.position(col)?))
+    }
+
+    /// The header of a source column, in local pixels.
+    pub(crate) fn header_rect(&self, col: usize) -> Option<Rect> {
+        let c = self.position(col)?;
+        Some(Rect::new(self.col_x(c), 0.0, self.col_w(c), self.header_h))
+    }
+
+    /// The header row of a group, in local pixels.
+    pub(crate) fn group_rect(&self, g: usize) -> Option<Rect> {
+        let at = self.rows.groups.get(g)?.at;
+        Some(Rect::new(self.hdr_w, self.row_y(at), (self.size.width - self.hdr_w).max(0.0), self.row_h))
+    }
+
+    /// How many rows are shown (group rows too, rows of closed groups not).
+    pub(crate) fn shown_rows(&self) -> usize {
+        self.nrows()
+    }
+
+    // ---- editing (the editor node belongs to the controller in edit.rs) ------------
+
+    /// Ask the controller for an editor on the active cell.
+    pub(crate) fn request_edit(&mut self, cx: &mut WidgetCx, typed: Option<String>) -> bool {
+        if self.empty() || self.editing.is_some() {
+            return false;
+        }
+        let (r, c) = self.active;
+        let RowRef::Data(_) = self.rows.at(r) else { return false };
+        if self.column_at(c).read_only {
+            return false;
+        }
+        if self.column_at(c).kind == ColumnKind::Bool {
+            return self.toggle_bool(cx, r, c);
+        }
+        self.reveal(r, c);
+        self.edit_request = Some(typed);
+        cx.emit(INTERNAL_ACTION, "edit");
+        cx.request_repaint();
+        true
+    }
+
+    /// The controller takes the request and puts an editor over the cell.
+    pub(crate) fn take_edit(&mut self, cx: &mut WidgetCx) -> Option<EditStart> {
+        let typed = self.edit_request.take()?;
+        let (r, c) = self.active;
+        let RowRef::Data(row) = self.rows.at(r) else { return None };
+        let col = self.order[c];
+        let value = self.source.as_ref()?.cell(row, col);
+        let mut text = String::new();
+        let is_typed = typed.is_some();
+        match typed {
+            Some(t) => text = t,
+            None => match &value {
+                // a number is edited without its prefix, suffix and grouping
+                CellValue::Number(v) => text = v.to_string(),
+                _ => self.cell_text(row, c, &mut text),
+            },
+        }
+        self.editing = Some((r, c));
+        cx.request_repaint();
+        Some(EditStart { rect: self.cell_rect(r, c), column: self.cols[col].clone(), value, text, typed: is_typed })
+    }
+
+    /// Where the editor belongs now (the grid may have scrolled).
+    pub(crate) fn editor_rect(&self) -> Option<Rect> {
+        self.editing.map(|(r, c)| self.cell_rect(r, c))
+    }
+
+    /// Put a value from the editor into the cell being edited.
+    pub(crate) fn commit(&mut self, cx: &mut WidgetCx, value: CellValue) -> bool {
+        match self.editing {
+            Some((r, c)) => self.set_value(cx, r, c, value),
+            None => false,
+        }
+    }
+
+    /// The editor is gone. `step` moves the active cell from the edited
+    /// one (Enter: one down, Tab: one right); `focus` takes the keyboard back.
+    pub(crate) fn end_edit(&mut self, cx: &mut WidgetCx, step: (i32, i32), focus: bool) {
+        let Some((r, c)) = self.editing.take() else { return };
+        if step != (0, 0) {
+            let to = ((r as i64 + step.0 as i64).max(0) as usize, (c as i64 + step.1 as i64).max(0) as usize);
+            self.go(cx, to, false);
+        }
+        if focus {
+            cx.focus();
+        }
+        cx.request_repaint();
+    }
+
+    // ---- input -----------------------------------------------------------------
+
+    fn pointer_down(&mut self, cx: &mut WidgetCx, x: f32, y: f32, mods: Modifiers) {
+        match self.hit(x, y) {
+            Hit::VBar => {
+                let Some((_, thumb)) = self.vbar() else { return };
+                if y < thumb.y || y >= thumb.y + thumb.height {
+                    // a press on the track: one page
+                    let page = self.body_h() as f64 * if y < thumb.y { -1.0 } else { 1.0 };
+                    self.scroll_y += page;
+                    self.clamp_scroll();
+                } else {
+                    self.drag = Drag::VBar { grab: y - thumb.y };
+                }
+            }
+            Hit::HBar => {
+                let Some((_, thumb)) = self.hbar() else { return };
+                if x < thumb.x || x >= thumb.x + thumb.width {
+                    self.scroll_x += (self.size.width - self.scroll_left()) * if x < thumb.x { -1.0 } else { 1.0 };
+                    self.clamp_scroll();
+                } else {
+                    self.drag = Drag::HBar { grab: x - thumb.x };
+                }
+            }
+            Hit::Edge(c) => self.drag = Drag::Resize { col: c, start_x: x, start_w: self.col_w(c) },
+            Hit::Header(c) => self.drag = Drag::Header { col: c, start_x: x, to: None },
+            Hit::Corner => self.select_all(cx),
+            Hit::RowHeader(r) => {
+                let col = self.active.1;
+                if mods.ctrl && !self.empty() {
+                    let kept = self.current();
+                    self.extra.push(kept);
+                    (self.anchor, self.active) = ((r, col), (r, col));
+                } else if mods.shift {
+                    self.active.0 = r;
+                } else {
+                    self.extra.clear();
+                    (self.anchor, self.active) = ((r, col), (r, col));
+                }
+                self.whole_rows = true;
+                self.drag = Drag::Select;
+                self.notify(cx, "on-select", "select", GridEvent::Select);
+            }
+            Hit::Cell(r, c) => {
+                if let RowRef::Group(g) = self.rows.at(r) {
+                    self.toggle_group(cx, g);
+                    return;
+                }
+                let plain = !mods.ctrl && !mods.shift;
+                let now = cx.time();
+                let double = plain && self.last_click.is_some_and(|(t, lr, lc)| (lr, lc) == (r, c) && now - t <= DOUBLE_CLICK);
+                self.last_click = Some((now, r, c));
+                if mods.ctrl {
+                    let kept = self.current();
+                    self.extra.push(kept);
+                    (self.anchor, self.active) = ((r, c), (r, c));
+                    self.whole_rows = false;
+                } else if mods.shift {
+                    self.active = (r, c);
+                } else {
+                    self.extra.clear();
+                    (self.anchor, self.active, self.whole_rows) = ((r, c), (r, c), false);
+                }
+                self.reveal(r, c);
+                self.notify(cx, "on-select", "select", GridEvent::Select);
+                if plain && self.column_at(c).kind == ColumnKind::Bool {
+                    // a click on the box flips it
+                    let mid = self.col_x(c) + self.col_w(c) / 2.0;
+                    if (x - mid).abs() <= 10.0 {
+                        self.toggle_bool(cx, r, c);
+                    }
+                } else if double {
+                    self.last_click = None;
+                    self.request_edit(cx, None);
+                } else {
+                    self.drag = Drag::Select;
+                }
+            }
+            Hit::None => {}
+        }
+        cx.request_repaint();
+    }
+
+    fn pointer_move(&mut self, cx: &mut WidgetCx, x: f32, y: f32) {
+        match self.drag {
+            Drag::None => return,
+            Drag::Select => {
+                if self.empty() {
+                    return;
+                }
+                // the cell under the pointer, or the nearest one when it is outside
+                let yy = y.clamp(self.header_h, self.header_h + (self.body_h() - 1.0).max(0.0));
+                let r = self.row_at(yy).unwrap_or(self.nrows() - 1);
+                let r = if y < self.header_h { r.saturating_sub(1) } else if y > self.header_h + self.body_h() { (r + 1).min(self.nrows() - 1) } else { r };
+                let c = if self.whole_rows {
+                    self.active.1
+                } else {
+                    let xx = x.clamp(self.hdr_w, (self.size.width - 1.0).max(self.hdr_w));
+                    self.col_at(xx).unwrap_or(self.ncols() - 1)
+                };
+                if (r, c) != self.active {
+                    self.active = (r, c);
+                    self.reveal(r, c);
+                    self.notify(cx, "on-select", "select", GridEvent::Select);
+                }
+            }
+            Drag::Resize { col, start_x, start_w } => {
+                let source_col = self.order[col];
+                self.widths[source_col] = (start_w + x - start_x).max(MIN_COL);
+                self.layout_columns();
+                self.clamp_scroll();
+            }
+            Drag::Header { col, start_x, to } => {
+                if to.is_none() && (x - start_x).abs() < 4.0 {
+                    return;
+                }
+                // before the column whose middle is right of the pointer
+                let target = (0..self.ncols()).find(|&c| x < self.col_x(c) + self.col_w(c) / 2.0).unwrap_or(self.ncols());
+                self.drag = Drag::Header { col, start_x, to: Some(target) };
+            }
+            Drag::VBar { grab } => {
+                if let Some((track, thumb)) = self.vbar() {
+                    let room = (track.height - thumb.height).max(1.0);
+                    self.scroll_y = ((y - grab - track.y) / room).clamp(0.0, 1.0) as f64 * self.max_scroll_y();
+                }
+            }
+            Drag::HBar { grab } => {
+                if let Some((track, thumb)) = self.hbar() {
+                    let room = (track.width - thumb.width).max(1.0);
+                    self.scroll_x = ((x - grab - track.x) / room).clamp(0.0, 1.0) * self.max_scroll_x();
+                }
+            }
+        }
+        cx.request_repaint();
+    }
+
+    fn pointer_up(&mut self, cx: &mut WidgetCx) {
+        match std::mem::replace(&mut self.drag, Drag::None) {
+            Drag::Resize { col, .. } => {
+                let column = self.order[col];
+                self.notify(cx, "on-column", "resize", GridEvent::ColumnResize { column, width: self.widths[column] });
+            }
+            Drag::Header { col, to: Some(to), .. } => {
+                let column = self.order[col];
+                if self.move_column(cx, col, to) {
+                    let to = self.position(column).unwrap_or(0);
+                    self.notify(cx, "on-column", "move", GridEvent::ColumnMove { column, to });
+                }
+            }
+            Drag::Header { col, to: None, .. } => {
+                let column = self.order[col];
+                if self.cols[column].sortable {
+                    let next = match self.sort {
+                        Some((c, SortOrder::Ascending)) if c == column => Some((column, SortOrder::Descending)),
+                        Some((c, SortOrder::Descending)) if c == column => None,
+                        _ => Some((column, SortOrder::Ascending)),
+                    };
+                    self.set_sort(cx, next, true);
+                }
+            }
+            _ => {}
+        }
+        cx.request_repaint();
+    }
+
+    fn select_all(&mut self, cx: &mut WidgetCx) {
+        if self.empty() {
+            return;
+        }
+        self.extra.clear();
+        self.anchor = (0, 0);
+        self.active = (self.nrows() - 1, self.ncols() - 1);
+        self.whole_rows = false;
+        self.notify(cx, "on-select", "select", GridEvent::Select);
+        cx.request_repaint();
+    }
+
+    fn key(&mut self, cx: &mut WidgetCx, key: &Key, mods: Modifiers) -> Handled {
+        if self.empty() {
+            return Handled::No;
+        }
+        let (r, c) = self.active;
+        let (last_r, last_c) = (self.nrows() - 1, self.ncols() - 1);
+        let page = ((self.body_h() / self.row_h) as usize).max(2) - 1;
+        let group = match self.rows.at(r) {
+            RowRef::Group(g) => Some(g),
+            RowRef::Data(_) => None,
+        };
+        match key {
+            Key::Char(ch) if mods.ctrl || mods.logo => match ch.to_ascii_lowercase() {
+                'c' => {
+                    if let Some(text) = self.copy() {
+                        self.notify(cx, "on-clipboard", "copy", GridEvent::Copy(text));
+                    }
+                }
+                'x' => {
+                    if let Some(text) = self.copy() {
+                        self.clear_selected(cx);
+                        self.notify(cx, "on-clipboard", "cut", GridEvent::Cut(text));
+                    }
+                }
+                'v' => self.notify(cx, "on-clipboard", "paste", GridEvent::Paste),
+                'a' => self.select_all(cx),
+                _ => return Handled::No,
+            },
+            Key::Up => self.go(cx, (if mods.ctrl { 0 } else { r.saturating_sub(1) }, c), mods.shift),
+            Key::Down => self.go(cx, (if mods.ctrl { last_r } else { r + 1 }, c), mods.shift),
+            Key::Left if group.is_some() && !self.rows.groups[group.unwrap()].collapsed => self.toggle_group(cx, group.unwrap()),
+            Key::Right if group.is_some() && self.rows.groups[group.unwrap()].collapsed => self.toggle_group(cx, group.unwrap()),
+            Key::Left => self.go(cx, (r, if mods.ctrl { 0 } else { c.saturating_sub(1) }), mods.shift),
+            Key::Right => self.go(cx, (r, if mods.ctrl { last_c } else { c + 1 }), mods.shift),
+            Key::Home => self.go(cx, (if mods.ctrl { 0 } else { r }, 0), mods.shift),
+            Key::End => self.go(cx, (if mods.ctrl { last_r } else { r }, last_c), mods.shift),
+            Key::PageUp => self.go(cx, (r.saturating_sub(page), c), mods.shift),
+            Key::PageDown => self.go(cx, (r + page, c), mods.shift),
+            Key::Tab => {
+                // through the cells in reading order; out of the grid at the ends
+                let to = match (mods.shift, c, r) {
+                    (false, c, _) if c < last_c => (r, c + 1),
+                    (false, _, r) if r < last_r => (r + 1, 0),
+                    (true, c, _) if c > 0 => (r, c - 1),
+                    (true, _, r) if r > 0 => (r - 1, last_c),
+                    _ => return Handled::No,
+                };
+                self.go(cx, to, false);
+            }
+            Key::Enter | Key::Char(' ') if group.is_some() => self.toggle_group(cx, group.unwrap()),
+            Key::Enter => self.go(cx, (if mods.shift { r.saturating_sub(1) } else { r + 1 }, c), false),
+            Key::Char(' ') if self.column_at(c).kind == ColumnKind::Bool => {
+                self.toggle_bool(cx, r, c);
+            }
+            Key::F(2) => {
+                self.request_edit(cx, None);
+            }
+            Key::Delete | Key::Backspace => self.clear_selected(cx),
+            Key::Escape if self.anchor != self.active || !self.extra.is_empty() || self.whole_rows => {
+                self.extra.clear();
+                self.anchor = self.active;
+                self.whole_rows = false;
+                self.notify(cx, "on-select", "select", GridEvent::Select);
+                cx.request_repaint();
+            }
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    // ---- painting ------------------------------------------------------------------
+
+    fn colors(cx: &WidgetCx) -> Colors {
+        let bg = cx.color_var("--field", 0xFF1B_1D21);
+        // light themes get dark stripes, dark themes light ones
+        let light = (bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF) > 384;
+        Colors {
+            bg,
+            header: cx.color_var("--header", 0xFF2F_3238),
+            line: cx.color_var("--line", 0xFF3A_3D44),
+            fg: cx.text_style().color,
+            muted: cx.color_var("--muted", 0xFF9A_A0AA),
+            accent: cx.color_var("--accent", 0xFF4A_8CFF),
+            accent_fg: cx.color_var("--accent-fg", 0xFFFF_FFFF),
+            stripe: if light { 0x0600_0000 } else { 0x06FF_FFFF },
+        }
+    }
+}
+
+/// Text in a box: aligned, in the middle of its height, cut at the edges.
+#[allow(clippy::too_many_arguments)]
+fn draw_text(p: &mut Painter, text: &str, style: &renderfi::style::TextStyle, r: Rect, align: Align, line_h: f32, color: u32, pad: f32) {
+    if text.is_empty() || r.width <= 2.0 * pad {
+        return;
+    }
+    let layout = p.text_layout(text, style, None);
+    let (w, room) = (layout.width(), r.width - 2.0 * pad);
+    let y = r.y + ((r.height - line_h) / 2.0).round();
+    if w > room {
+        p.push_clip(Rect::new(r.x + pad, r.y, room, r.height), 0.0);
+        p.draw_text(&layout, r.x + pad, y, color);
+        p.pop_clip();
+        return;
+    }
+    let x = match align {
+        Align::Start => r.x + pad,
+        Align::Center => r.x + (r.width - w) / 2.0,
+        Align::End => r.x + r.width - pad - w,
+    };
+    p.draw_text(&layout, x.round(), y, color);
+}
+
+fn triangle(p: &mut Painter, cx: f32, cy: f32, size: f32, dir: u8, color: u32) {
+    // dir: 0 up, 1 down, 2 right
+    let s = size;
+    let pts = match dir {
+        0 => [(cx - s, cy + s * 0.6), (cx + s, cy + s * 0.6), (cx, cy - s * 0.6)],
+        1 => [(cx - s, cy - s * 0.6), (cx + s, cy - s * 0.6), (cx, cy + s * 0.6)],
+        _ => [(cx - s * 0.6, cy - s), (cx - s * 0.6, cy + s), (cx + s * 0.6, cy)],
+    };
+    p.fill(vec![PathVerb::MoveTo(pts[0].0, pts[0].1), PathVerb::LineTo(pts[1].0, pts[1].1), PathVerb::LineTo(pts[2].0, pts[2].1), PathVerb::Close], color);
+}
+
+impl NativeWidget for DataGrid {
+    fn measure(&mut self, _cx: &mut WidgetCx, available: Size) -> Option<Size> {
+        // as large as offered; a fixed size when the room has no end
+        let pick = |room: f32, fallback: f32| if room.is_finite() && room > 0.0 { room } else { fallback };
+        Some(Size::new(pick(available.width, 480.0), pick(available.height, 320.0)))
+    }
+
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        self.size = cx.size();
+        self.clamp_scroll();
+        if self.footer {
+            self.update_totals();
+        }
+        let c = Self::colors(cx);
+        let Size { width: w, height: h } = self.size;
+        let mut style = cx.text_style();
+        style.nowrap = true;
+        let line_h = p.text_layout("0", &style, None).height();
+        let mut small = style;
+        small.font_size = (style.font_size - 1.0).max(8.0);
+        let small_h = p.text_layout("0", &small, None).height();
+        let mut bold = style;
+        bold.bold = true;
+
+        p.rect(Rect::new(0.0, 0.0, w, h), c.bg);
+        let (top, body_h, row_h) = (self.header_h, self.body_h(), self.row_h);
+        let (r0, r1) = self.rows_in_view();
+        let (c0, c1) = self.cols_in_view();
+        let f = self.frozen();
+        let split = self.scroll_left();
+        // the frozen columns and the ones that scroll: (positions, left, right)
+        let parts = [(0..f, self.hdr_w, split), (c0..(c1 + 1).min(self.ncols()), split, w)];
+        let grid_right = (self.hdr_w + self.xs[self.ncols()] - if f < self.ncols() { self.scroll_x } else { 0.0 }).min(w);
+        let focused = cx.is_focused() || self.editing.is_some();
+        let blocks = self.blocks();
+        let mut text = std::mem::take(&mut self.buf);
+
+        // ---- cells
+        for r in r0..r1 {
+            if r % 2 == 1 {
+                p.rect(Rect::new(self.hdr_w, self.row_y(r), grid_right - self.hdr_w, row_h), c.stripe);
+            }
+        }
+        for (cols, left, right) in parts.clone() {
+            if cols.is_empty() || right <= left {
+                continue;
+            }
+            p.push_clip(Rect::new(left, top, right - left, body_h), 0.0);
+            // the selection behind the text
+            if r1 > r0 {
+                for b in &blocks {
+                    let (br0, br1) = (b.r0.max(r0), b.r1.min(r1 - 1));
+                    let (bc0, bc1) = (b.c0.max(cols.start), b.c1.min(cols.end - 1));
+                    if br0 <= br1 && bc0 <= bc1 && cols.end > 0 {
+                        let (x0, x1) = (self.col_x(bc0), self.col_x(bc1) + self.col_w(bc1));
+                        p.rect(Rect::new(x0, self.row_y(br0), x1 - x0, (br1 - br0 + 1) as f32 * row_h), alpha(c.accent, if focused { 0x38 } else { 0x22 }));
+                    }
+                }
+            }
+            for r in r0..r1 {
+                let RowRef::Data(row) = self.rows.at(r) else { continue };
+                let y = self.row_y(r);
+                for pos in cols.clone() {
+                    if self.editing == Some((r, pos)) {
+                        continue;
+                    }
+                    let col = &self.cols[self.order[pos]];
+                    let cell = Rect::new(self.col_x(pos), y, self.col_w(pos), row_h);
+                    let Some(src) = &self.source else { continue };
+                    match col.kind {
+                        ColumnKind::Bool => {
+                            let on = match src.cell(row, self.order[pos]) {
+                                CellValue::Bool(b) => b,
+                                CellValue::Empty => continue,
+                                _ => false,
+                            };
+                            let bx = Rect::new((cell.x + (cell.width - 14.0) / 2.0).round(), (y + (row_h - 14.0) / 2.0).round(), 14.0, 14.0);
+                            if on {
+                                p.rounded_rect(bx, 3.0, c.accent);
+                                p.line(bx.x + 3.5, bx.y + 7.5, bx.x + 6.0, bx.y + 10.0, c.accent_fg, 1.6);
+                                p.line(bx.x + 6.0, bx.y + 10.0, bx.x + 10.5, bx.y + 4.5, c.accent_fg, 1.6);
+                            } else {
+                                p.border(bx, 3.0, 1.0, c.muted);
+                            }
+                        }
+                        ColumnKind::Color => {
+                            if let CellValue::Color(color) = src.cell(row, self.order[pos]) {
+                                let sw = Rect::new(cell.x + PAD, (y + (row_h - 12.0) / 2.0).round(), 20.0, 12.0);
+                                p.rounded_rect(sw, 2.0, color | 0xFF00_0000);
+                                p.border(sw, 2.0, 1.0, alpha(c.fg, 0x40));
+                                text.clear();
+                                src.text(row, self.order[pos], col, &mut text);
+                                let rest = Rect::new(sw.x + sw.width - 2.0, y, cell.width - sw.width - PAD + 2.0, row_h);
+                                draw_text(p, &text, &style, rest, Align::Start, line_h, c.fg, PAD);
+                            }
+                        }
+                        _ => {
+                            text.clear();
+                            src.text(row, self.order[pos], col, &mut text);
+                            draw_text(p, &text, &style, cell, col.alignment(), line_h, c.fg, PAD);
+                        }
+                    }
+                }
+            }
+            // lines between the columns
+            let rows_bottom = (self.row_y(r1.max(1) - 1) + row_h).min(top + body_h);
+            if r1 > r0 {
+                for pos in cols.clone() {
+                    p.rect(Rect::new(self.col_x(pos) + self.col_w(pos) - 1.0, top, 1.0, rows_bottom - top), alpha(c.line, 0x90));
+                }
+            }
+            p.pop_clip();
+        }
+        p.push_clip(Rect::new(self.hdr_w, top, w - self.hdr_w, body_h), 0.0);
+        for r in r0..r1 {
+            let y = self.row_y(r);
+            match self.rows.at(r) {
+                RowRef::Data(_) => p.rect(Rect::new(self.hdr_w, y + row_h - 1.0, grid_right - self.hdr_w, 1.0), alpha(c.line, 0x90)),
+                RowRef::Group(g) => {
+                    // a band as wide as the grid, over the cells
+                    let group = &self.rows.groups[g];
+                    let band = Rect::new(self.hdr_w, y, w - self.hdr_w, row_h);
+                    p.rect(band, c.header);
+                    p.rect(Rect::new(band.x, y + row_h - 1.0, band.width, 1.0), c.line);
+                    if self.active.0 == r {
+                        p.rect(band, alpha(c.accent, if focused { 0x38 } else { 0x22 }));
+                    }
+                    triangle(p, band.x + 12.0, y + row_h / 2.0, 4.0, if group.collapsed { 2 } else { 1 }, c.muted);
+                    let title_w = p.text_layout(&group.title, &bold, None).width();
+                    draw_text(p, &group.title, &bold, Rect::new(band.x + 14.0, y, band.width - 14.0, row_h), Align::Start, line_h, c.fg, PAD);
+                    text.clear();
+                    use std::fmt::Write;
+                    let _ = write!(text, "{} rows", group.len);
+                    let after = band.x + 14.0 + PAD + title_w;
+                    draw_text(p, &text, &small, Rect::new(after, y, (band.x + band.width - after).max(0.0), row_h), Align::Start, small_h, c.muted, PAD);
+                }
+            }
+        }
+        p.pop_clip();
+
+        // ---- the active cell and the outline of the current block
+        if !self.empty() && r1 > r0 {
+            let b = self.current();
+            for (cols, left, right) in parts.clone() {
+                if cols.is_empty() || right <= left {
+                    continue;
+                }
+                p.push_clip(Rect::new(left, top, right - left, body_h), 0.0);
+                let (ar, ac) = self.active;
+                if (b.r0 != b.r1 || b.c0 != b.c1) && b.r1 >= r0 && b.r0 < r1 && b.c1 >= cols.start && b.c0 < cols.end {
+                    let (br0, br1) = (b.r0.max(r0), b.r1.min(r1 - 1));
+                    let (bc0, bc1) = (b.c0.max(cols.start), b.c1.min(cols.end - 1));
+                    // edges cut by the view or the frozen split lie outside the clip
+                    let x0 = if bc0 == b.c0 { self.col_x(bc0) } else { left - 4.0 };
+                    let x1 = if bc1 == b.c1 { self.col_x(bc1) + self.col_w(bc1) } else { right + 4.0 };
+                    let y0 = if br0 == b.r0 { self.row_y(br0) } else { top - 4.0 };
+                    let y1 = if br1 == b.r1 { self.row_y(br1) + row_h } else { top + body_h + 4.0 };
+                    p.border(Rect::new(x0 - 1.0, y0 - 1.0, x1 - x0 + 1.0, y1 - y0 + 1.0), 0.0, 1.0, alpha(c.accent, if focused { 0xFF } else { 0x80 }));
+                }
+                if cols.contains(&ac) && ar >= r0 && ar < r1 && matches!(self.rows.at(ar), RowRef::Data(_)) && self.editing.is_none() {
+                    let cell = self.cell_rect(ar, ac);
+                    p.border(Rect::new(cell.x - 1.0, cell.y - 1.0, cell.width + 1.0, cell.height + 1.0), 0.0, 2.0, if focused { c.accent } else { c.muted });
+                }
+                p.pop_clip();
+            }
+        }
+
+        // ---- row headers
+        if self.hdr_w > 0.0 {
+            p.push_clip(Rect::new(0.0, top, self.hdr_w, body_h), 0.0);
+            p.rect(Rect::new(0.0, top, self.hdr_w, body_h), c.header);
+            for r in r0..r1 {
+                let y = self.row_y(r);
+                let cell = Rect::new(0.0, y, self.hdr_w, row_h);
+                let picked = blocks.iter().any(|b| r >= b.r0 && r <= b.r1);
+                if picked {
+                    p.rect(cell, alpha(c.accent, if self.whole_rows { 0x50 } else { 0x28 }));
+                }
+                p.rect(Rect::new(0.0, y + row_h - 1.0, self.hdr_w, 1.0), c.line);
+                if let RowRef::Data(row) = self.rows.at(r) {
+                    text.clear();
+                    use std::fmt::Write;
+                    let _ = write!(text, "{}", row + 1);
+                    draw_text(p, &text, &small, cell, Align::End, small_h, if picked { c.fg } else { c.muted }, 6.0);
+                }
+            }
+            p.pop_clip();
+            p.rect(Rect::new(self.hdr_w - 1.0, 0.0, 1.0, h), c.line);
+        }
+
+        // ---- the header row and the footer: the same columns, other text
+        let bands = [(0.0, self.header_h, true), (top + body_h, self.footer_h(), false)];
+        for (y, band_h, is_header) in bands {
+            if band_h <= 0.0 {
+                continue;
+            }
+            p.rect(Rect::new(0.0, y, w, band_h), c.header);
+            for (cols, left, right) in parts.clone() {
+                if cols.is_empty() || right <= left {
+                    continue;
+                }
+                p.push_clip(Rect::new(left, y, right - left, band_h), 0.0);
+                for pos in cols {
+                    let source_col = self.order[pos];
+                    let col = &self.cols[source_col];
+                    let cell = Rect::new(self.col_x(pos), y, self.col_w(pos), band_h);
+                    if is_header {
+                        if blocks.iter().any(|b| pos >= b.c0 && pos <= b.c1) && !self.empty() {
+                            p.rect(Rect::new(cell.x, y + band_h - 2.0, cell.width, 2.0), alpha(c.accent, 0xB0));
+                        }
+                        let sorted = self.sort.filter(|s| s.0 == source_col);
+                        // the arrow sits at the side the text does not use
+                        let arrow_w = if sorted.is_some() { 14.0 } else { 0.0 };
+                        let at_end = col.alignment() == Align::End;
+                        let text_rect = Rect::new(cell.x + if at_end { arrow_w } else { 0.0 }, y, cell.width - arrow_w, band_h);
+                        draw_text(p, &col.title, &bold, text_rect, col.alignment(), line_h, c.fg, PAD);
+                        if let Some((_, order)) = sorted {
+                            let ax = if at_end { cell.x + 10.0 } else { cell.x + cell.width - 10.0 };
+                            triangle(p, ax, y + band_h / 2.0, 3.5, if order == SortOrder::Ascending { 0 } else { 1 }, c.accent);
+                        }
+                    } else if let Some(total) = self.totals.get(source_col).filter(|t| !t.is_empty()) {
+                        text.clear();
+                        text.push_str(col.aggregate.label());
+                        let label_w = p.text_layout(&text, &small, None).width() + PAD;
+                        draw_text(p, total, &bold, cell, Align::End, line_h, c.fg, PAD);
+                        let total_w = p.text_layout(total, &bold, None).width();
+                        if label_w + total_w + 2.0 * PAD <= cell.width {
+                            draw_text(p, &text, &small, cell, Align::Start, small_h, c.muted, PAD);
+                        }
+                    }
+                    p.rect(Rect::new(cell.x + cell.width - 1.0, y + 4.0, 1.0, band_h - 8.0), c.line);
+                }
+                p.pop_clip();
+            }
+            let edge = if is_header { y + band_h - 1.0 } else { y };
+            p.rect(Rect::new(0.0, edge, w, 1.0), c.line);
+        }
+        // the frozen columns end with a stronger line
+        if f > 0 && self.max_scroll_x() > 0.0 {
+            p.rect(Rect::new(split - 1.0, 0.0, 1.0, h), c.line);
+            if self.scroll_x > 0.0 {
+                p.gradient_rect(Rect::new(split, top, 1.0, body_h), 0.0, alpha(c.fg, 0x30), alpha(c.fg, 0x30));
+            }
+        }
+
+        // ---- scroll bars
+        for (bar, held) in [(self.vbar(), matches!(self.drag, Drag::VBar { .. })), (self.hbar(), matches!(self.drag, Drag::HBar { .. }))] {
+            if let Some((_, thumb)) = bar {
+                let inner = Rect::new(thumb.x + 2.0, thumb.y + 2.0, thumb.width - 4.0, thumb.height - 4.0);
+                p.rounded_rect(inner, 3.0, alpha(c.muted, if held { 0xD0 } else { 0x80 }));
+            }
+        }
+
+        // ---- what a drag will do
+        match self.drag {
+            Drag::Header { col, to: Some(to), .. } => {
+                let x = if to >= self.ncols() { self.col_x(self.ncols() - 1) + self.col_w(self.ncols() - 1) } else { self.col_x(to) };
+                p.rect(Rect::new(self.col_x(col), 0.0, self.col_w(col), self.header_h), alpha(c.accent, 0x40));
+                p.rect(Rect::new(x - 1.0, 0.0, 2.0, h - self.footer_h()), c.accent);
+            }
+            Drag::Resize { col, .. } => {
+                let x = self.col_x(col) + self.col_w(col);
+                p.rect(Rect::new(x - 1.0, 0.0, 1.0, h), c.accent);
+            }
+            _ => {}
+        }
+        self.buf = text;
+    }
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        self.size = cx.size();
+        match event {
+            Event::PointerDown { x, y, button: PointerButton::Primary, mods } => {
+                self.pointer_down(cx, *x, *y, *mods);
+                Handled::Yes
+            }
+            Event::PointerMove { x, y, .. } if self.drag != Drag::None => {
+                self.pointer_move(cx, *x, *y);
+                Handled::Yes
+            }
+            Event::PointerUp { button: PointerButton::Primary, .. } => {
+                self.pointer_up(cx);
+                Handled::Yes
+            }
+            Event::Wheel { dx, dy, mods, .. } => {
+                let before = (self.scroll_x, self.scroll_y);
+                // Shift turns the wheel sideways
+                let (dx, dy) = if mods.shift && *dx == 0.0 { (*dy, 0.0) } else { (*dx, *dy) };
+                self.scroll_x += dx;
+                self.scroll_y += dy as f64;
+                self.clamp_scroll();
+                if before == (self.scroll_x, self.scroll_y) {
+                    return Handled::No; // at the end: the page may scroll
+                }
+                cx.request_repaint();
+                Handled::Yes
+            }
+            Event::Key { key, pressed: true, mods } => self.key(cx, key, *mods),
+            Event::Text(typed) => {
+                let printable = !typed.is_empty() && !typed.chars().any(char::is_control);
+                if !printable || self.empty() {
+                    return Handled::No;
+                }
+                match self.column_at(self.active.1).kind {
+                    // Space flips a check box (as a key); other text means nothing there
+                    ColumnKind::Bool => Handled::Yes,
+                    _ if typed == " " && matches!(self.rows.at(self.active.0), RowRef::Group(_)) => Handled::Yes,
+                    _ => {
+                        self.request_edit(cx, Some(typed.clone()));
+                        Handled::Yes
+                    }
+                }
+            }
+            Event::FocusIn | Event::FocusOut => {
+                cx.request_repaint();
+                Handled::No
+            }
+            Event::AccessAction { id, action } => {
+                let per_row = self.ncols() as u64 + 1;
+                let Some(n) = id.checked_sub(ACCESS_CELLS) else { return Handled::No };
+                let (r, c) = ((n / per_row) as usize, (n % per_row) as usize);
+                if c == 0 || r >= self.nrows() {
+                    return Handled::No;
+                }
+                self.go(cx, (r, c - 1), false);
+                if action == "edit" {
+                    self.request_edit(cx, None);
+                }
+                Handled::Yes
+            }
+            _ => Handled::No,
+        }
+    }
+
+    fn cursor(&self, x: f32, y: f32) -> Option<&str> {
+        match (self.drag, self.hit(x, y)) {
+            (Drag::Resize { .. }, _) | (Drag::None, Hit::Edge(_)) => Some("ew-resize"),
+            (Drag::Header { to: Some(_), .. }, _) => Some("grabbing"),
+            (_, Hit::Header(c)) if self.column_at(c).sortable => Some("pointer"),
+            _ => None,
+        }
+    }
+
+    fn props_changed(&mut self, cx: &mut WidgetCx, changed: &[Atom]) {
+        if changed.iter().any(|a| self.prop_atoms.contains(a)) {
+            self.read_props(cx);
+            self.size = cx.size();
+            self.clamp_scroll();
+        }
+    }
+
+    /// A grid with the header row and the rows in view; every row holds its
+    /// cells in view.
+    fn access(&self, cx: &WidgetCx, b: &mut AccessBuilder) {
+        let size = cx.size();
+        b.begin(1, "grid", &cx.prop_string("label"), Rect::new(0.0, 0.0, size.width, size.height));
+        let (c0, c1) = self.cols_in_view();
+        let cols: Vec<usize> = (0..self.frozen()).chain(c0..(c1 + 1).min(self.ncols())).collect();
+        let per_row = self.ncols() as u64 + 1;
+        if self.header_h > 0.0 {
+            b.begin(2, "row", "", Rect::new(0.0, 0.0, size.width, self.header_h));
+            for &pos in &cols {
+                let col = self.column_at(pos);
+                b.begin(ACCESS_HEADERS + pos as u64, "columnheader", &col.title, Rect::new(self.col_x(pos), 0.0, self.col_w(pos), self.header_h));
+                if let Some((_, order)) = self.sort.filter(|s| s.0 == self.order[pos]) {
+                    b.value(if order == SortOrder::Ascending { "ascending" } else { "descending" });
+                }
+                b.end();
+            }
+            b.end();
+        }
+        let (r0, r1) = self.rows_in_view();
+        let mut text = String::new();
+        for r in r0..r1 {
+            let y = self.row_y(r);
+            let row_id = ACCESS_CELLS + r as u64 * per_row;
+            match self.rows.at(r) {
+                RowRef::Group(g) => {
+                    let group = &self.rows.groups[g];
+                    b.begin(row_id, "row", &group.title, Rect::new(0.0, y, size.width, self.row_h));
+                    b.value(if group.collapsed { "collapsed" } else { "expanded" });
+                    b.end();
+                }
+                RowRef::Data(row) => {
+                    b.begin(row_id, "row", &format!("{}", row + 1), Rect::new(0.0, y, size.width, self.row_h));
+                    for &pos in &cols {
+                        let col = self.column_at(pos);
+                        b.begin(row_id + 1 + pos as u64, "gridcell", &col.title, self.cell_rect(r, pos));
+                        text.clear();
+                        self.cell_text(row, pos, &mut text);
+                        b.value(&text);
+                        b.selected(self.selected(r, pos));
+                        b.focused(self.active == (r, pos) && cx.is_focused());
+                        b.action("select");
+                        if !col.read_only {
+                            b.action("edit");
+                        }
+                        b.end();
+                    }
+                    b.end();
+                }
+            }
+        }
+        b.end();
+    }
+}
+
+/// Accessibility ids: column headers, then rows and cells
+/// (`ACCESS_CELLS + shown row * (columns + 1) + position + 1`).
+const ACCESS_HEADERS: u64 = 16;
+const ACCESS_CELLS: u64 = 1 << 20;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_map() {
+        let mut m = RowMap::default();
+        m.set(10, Vec::new(), |_| false);
+        assert_eq!((m.total, m.at(7), m.shown_of(7)), (10, RowRef::Data(7), Some(7)));
+        // rows 0..2 in no group, 2..5 "a" (closed), 5..9 "b", row 9 in no group
+        let groups = vec![super::super::Group { title: "a".into(), rows: 2..5 }, super::super::Group { title: "b".into(), rows: 5..9 }];
+        m.set(10, groups, |t| t == "a");
+        assert_eq!(m.total, 2 + 1 + 1 + 4 + 1);
+        let shown: Vec<RowRef> = (0..m.total).map(|i| m.at(i)).collect();
+        use RowRef::*;
+        assert_eq!(shown, [Data(0), Data(1), Group(0), Group(1), Data(5), Data(6), Data(7), Data(8), Data(9)]);
+        assert_eq!((m.shown_of(3), m.shown_of(5), m.shown_of(9), m.shown_of(1)), (None, Some(4), Some(8), Some(1)));
+    }
+}
