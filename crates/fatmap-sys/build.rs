@@ -383,7 +383,7 @@ fn visual_studio_env() -> Option<Vec<(String, String)>> {
         "ARM64" => "x64_arm64",
         _ => "x64",
     };
-    let out = Command::new("cmd").arg("/s").arg("/c").arg(format!("\"\"{}\" {arch} >nul && set\"", vcvars.display())).output().ok()?;
+    let out = run_vcvars(&vcvars, arch)?;
     if !out.status.success() {
         return None;
     }
@@ -395,6 +395,21 @@ fn visual_studio_env() -> Option<Vec<(String, String)>> {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     (!vars.is_empty()).then_some(vars)
+}
+
+/// Run `vcvarsall.bat <arch>` and print the environment it sets.
+/// cmd does not read the \" escaping that `arg` writes, so the line goes
+/// as it is. stderr is ignored: vcvarsall prints harmless warnings there.
+#[cfg(windows)]
+fn run_vcvars(vcvars: &Path, arch: &str) -> Option<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    Command::new("cmd").raw_arg(format!("/s /c \"\"{}\" {arch} >nul && set\"", vcvars.display())).output().ok()
+}
+
+/// The build script runs on the host, and only Windows has Visual Studio.
+#[cfg(not(windows))]
+fn run_vcvars(_vcvars: &Path, _arch: &str) -> Option<std::process::Output> {
+    None
 }
 
 /// The target CPU as `cl` names it in its banner ("for x64").
