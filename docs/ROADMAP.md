@@ -37,7 +37,9 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping | planned |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
-| CSS filters (`blur`, `backdrop-filter`), masks, blend modes | planned |
+| Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass), masks, blend modes | planned (after the current shader work) |
+| CSS 3D transforms: `perspective`, `rotateX/Y`, `translateZ`, `matrix3d`; plus `matrix` and skew | planned (with effect layers) |
+| Transparent windows and OS materials (Mica/Acrylic, macOS vibrancy, Wayland/KDE blur) | planned (with effect layers) |
 | `clip-path`, borders per side, `outline`, dashed borders | planned |
 | Incremental layout and style reuse | in progress |
 | Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | planned |
@@ -58,6 +60,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Undo/redo, form validation, locale number/date formatting | in progress |
 | Assets: bundles, includes, hot reload, async network loading | in progress |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
+| Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap) | planned |
 | Markdown viewer | planned |
 | Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
