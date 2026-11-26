@@ -241,6 +241,10 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
                     out.r#type = RF_CODE_EVENT_DEFINITION;
                     out.offset = *offset as u64;
                 }
+                CodeEvent::CompletionAccepted { index } => {
+                    out.r#type = RF_CODE_EVENT_COMPLETION_ACCEPTED;
+                    out.offset = *index as u64;
+                }
                 CodeEvent::GutterClick { line } => {
                     out.r#type = RF_CODE_EVENT_GUTTER_CLICK;
                     out.line = *line as u32;

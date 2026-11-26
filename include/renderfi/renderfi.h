@@ -633,6 +633,7 @@ typedef enum RfCodeEventType {
     RF_CODE_EVENT_SIGNATURE = 11, /* Signature help is wanted at offset (trigger: an opening bracket or a comma). */
     RF_CODE_EVENT_DEFINITION = 12, /* Go to the definition of what is at offset (Alt+click, F12). */
     RF_CODE_EVENT_GUTTER_CLICK = 13, /* The marker column was clicked on line (toggle a breakpoint). */
+    RF_CODE_EVENT_COMPLETION_ACCEPTED = 14, /* An item of the completion list went in: offset is its index in the list. */
     RF_CODE_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfCodeEventType;
 

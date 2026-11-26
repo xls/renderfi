@@ -878,6 +878,8 @@ pub const RF_CODE_EVENT_SIGNATURE: RfCodeEventType = 11;
 pub const RF_CODE_EVENT_DEFINITION: RfCodeEventType = 12;
 /// The marker column was clicked on line (toggle a breakpoint).
 pub const RF_CODE_EVENT_GUTTER_CLICK: RfCodeEventType = 13;
+/// An item of the completion list went in: offset is its index in the list.
+pub const RF_CODE_EVENT_COMPLETION_ACCEPTED: RfCodeEventType = 14;
 
 /// A place in a code editor's text: line (from 0) and byte column.
 #[repr(C)]

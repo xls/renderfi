@@ -100,6 +100,10 @@ pub enum CodeEvent {
     Hover { offset: usize },
     /// `(` or `,` was typed: answer with [`set_signature`]. Payload "signature".
     Signature { offset: usize, trigger: Option<char> },
+    /// An item of the completion list went in: `index` is its place in
+    /// the items given to [`set_completions`] (a language server may then
+    /// add imports for it). Payload "accepted".
+    CompletionAccepted { index: usize },
     /// Go to the definition of what is at `offset` (Alt+click, or
     /// Ctrl+click when `multi-cursor-modifier` is "alt"; F12). Payload "definition".
     Definition { offset: usize },
@@ -123,6 +127,7 @@ impl CodeEvent {
             CodeEvent::Completion { .. } => ("on-request", "completion"),
             CodeEvent::Hover { .. } => ("on-request", "hover"),
             CodeEvent::Signature { .. } => ("on-request", "signature"),
+            CodeEvent::CompletionAccepted { .. } => ("on-request", "accepted"),
             CodeEvent::Definition { .. } => ("on-request", "definition"),
             CodeEvent::GutterClick { .. } => ("on-gutter", "gutter"),
         }
@@ -362,6 +367,29 @@ pub fn apply_edits(ui: &mut Ui, node: NodeId, edits: Vec<TextEdit>) -> bool {
 /// Enter or Tab puts the chosen item in.
 pub fn set_completions(ui: &mut Ui, node: NodeId, list: Option<Completions>) {
     with(ui, node, |e, cx| e.set_completions(cx, list));
+}
+
+/// True while the completion list is open.
+pub fn completion_open(ui: &mut Ui, node: NodeId) -> bool {
+    ui.with_native::<CodeEditor, _>(node, |e, _| e.completion.is_some()).unwrap_or(false)
+}
+
+/// What the editor shows over the text now: the labels of the completion
+/// list (best first), the signature help and the hover text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Popups {
+    pub completions: Vec<String>,
+    pub signature: Option<SignatureHelp>,
+    pub hover: Option<String>,
+}
+
+pub fn popups(ui: &mut Ui, node: NodeId) -> Popups {
+    ui.with_native::<CodeEditor, _>(node, |e, _| Popups {
+        completions: e.completion.as_ref().map(|c| c.shown.iter().map(|&i| c.list.items[i].label.clone()).collect()).unwrap_or_default(),
+        signature: e.signature.clone(),
+        hover: e.hover_text().map(str::to_string),
+    })
+    .unwrap_or_default()
 }
 
 /// What to show for the place the pointer rests on (the answer to
