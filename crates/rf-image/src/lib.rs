@@ -18,6 +18,7 @@
 //! | `psd` | Photoshop PSD/PSB composite image |
 //! | `hdr` | Radiance HDR (tone mapped to 8 bits) |
 //! | `dds` | DirectDraw Surface, uncompressed layouts |
+//! | `webp` | lossless (VP8L) and lossy (VP8) with alpha, animation, ICC profile, EXIF orientation |
 //!
 //! Every decoder gives premultiplied 0xAARRGGBB pixels, rows top to bottom,
 //! upright (the `rf_render::Image` layout). Malformed files give an
@@ -48,6 +49,7 @@ mod qoi;
 mod texture;
 mod tga;
 mod util;
+mod webp;
 
 pub use anim::{AnimFrame, AnimatedImage, AnimationDecoder};
 pub use color::{ColorMode, Profile};
@@ -75,6 +77,7 @@ pub mod decoders {
     pub use crate::psd::PsdDecoder;
     pub use crate::qoi::QoiDecoder;
     pub use crate::tga::TgaDecoder;
+    pub use crate::webp::WebpDecoder;
 }
 
 /// Decode a file in memory with the built-in decoders.
