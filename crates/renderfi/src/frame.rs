@@ -208,6 +208,8 @@ pub(crate) struct FrameState {
     pub(crate) fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
+    /// The inspector's highlight (`Ui::set_highlight`): drawn the same way.
+    pub(crate) highlight: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
     pub(crate) pixel_scale: f32,
     /// The screen's color stripes (`None`: unknown or none) and the text
@@ -370,6 +372,55 @@ pub(crate) struct DebugOverlay {
     pub node: Option<NodeId>,
     pub font_set: Option<FontSet>,
     pub fonts: Option<FontCollection>,
+    /// How to draw it (`None`: an outline and a label).
+    pub look: Option<Highlight>,
+}
+
+/// What [`crate::Ui::set_highlight`] draws over a node, like the highlight
+/// of a browser's inspector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Highlight {
+    pub node: NodeId,
+    /// Fill the margin, border, padding and content areas in four colors.
+    /// False: one outline around the border box.
+    pub box_model: bool,
+    /// A label with the type, id, classes and size.
+    pub label: bool,
+    /// For a flex or grid container: outline its items and tint the room
+    /// between them (gaps and free space).
+    pub layout: bool,
+}
+
+impl Highlight {
+    /// The full highlight: box model, label and layout overlay.
+    pub fn new(node: NodeId) -> Highlight {
+        Highlight { node, box_model: true, label: true, layout: true }
+    }
+}
+
+/// The boxes of a node on screen (after scrolling and transforms), in
+/// logical pixels: see [`crate::Ui::box_model`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxModel {
+    pub margin: Rect,
+    pub border: Rect,
+    pub padding: Rect,
+    pub content: Rect,
+    /// The widths as top, right, bottom, left. An `auto` margin counts as 0.
+    pub margin_widths: [f32; 4],
+    pub border_widths: [f32; 4],
+    pub padding_widths: [f32; 4],
+}
+
+/// The area of `outer` that is not in `inner`, as up to four rectangles.
+fn ring(outer: Rect, inner: Rect) -> [Rect; 4] {
+    let (ox1, oy1, ix1, iy1) = (outer.x + outer.width, outer.y + outer.height, inner.x + inner.width, inner.y + inner.height);
+    [
+        Rect::new(outer.x, outer.y, outer.width, (inner.y - outer.y).max(0.0)),
+        Rect::new(outer.x, iy1, outer.width, (oy1 - iy1).max(0.0)),
+        Rect::new(outer.x, inner.y, (inner.x - outer.x).max(0.0), inner.height),
+        Rect::new(ix1, inner.y, (ox1 - ix1).max(0.0), inner.height),
+    ]
 }
 
 /// The font of a text style. Plain sans and mono text (nearly all text)
@@ -2027,25 +2078,87 @@ impl FrameState {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &l.style)
     }
 
-    /// The debug overlay: an outline around `node` (where it is on screen)
-    /// and a label with its type, id, classes and size.
-    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
-        let Some(l) = self.layout(node) else { return };
-        // scroll offsets of scroll containers above the node
-        let (mut ox, mut oy) = (0.0, 0.0);
-        let mut cur = ctx.node(node).and_then(|n| n.parent);
-        while let Some(p) = cur {
-            if let (Some(pl), Some(s)) = (self.layout(p), scroll.get(&p))
-                && pl.style.paint.clip
-            {
-                ox += s.0;
-                oy += s.1;
-            }
-            cur = ctx.node(p).and_then(|n| n.parent);
+    /// The margin, border, padding and content boxes of `node` on screen.
+    pub(crate) fn box_model(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId) -> Option<BoxModel> {
+        let l = self.layout(node)?;
+        let s = &l.style.layout;
+        // a percentage is of the parent's content width, as in CSS
+        let parent_width = ctx.node(node).and_then(|n| n.parent).and_then(|p| self.layout(p)).map_or(0.0, |p| p.content.width);
+        let px = |d: L::Dimension| d.linear().map_or(0.0, |(percent, px)| percent / 100.0 * parent_width + px);
+        let margin_widths = [px(s.margin.top), px(s.margin.right), px(s.margin.bottom), px(s.margin.left)];
+        let border_widths = [s.border.top, s.border.right, s.border.bottom, s.border.left];
+        let (b, c) = (l.rect, l.content);
+        let padding = Rect::new(b.x + border_widths[3], b.y + border_widths[0], b.width - border_widths[1] - border_widths[3], b.height - border_widths[0] - border_widths[2]);
+        let padding_widths = [c.y - padding.y, padding.x + padding.width - c.x - c.width, padding.y + padding.height - c.y - c.height, c.x - padding.x];
+        let margin = Rect::new(b.x - margin_widths[3], b.y - margin_widths[0], b.width + margin_widths[1] + margin_widths[3], b.height + margin_widths[0] + margin_widths[2]);
+        // `rect_out` takes rectangles from the content box's corner
+        let out = |r: Rect| self.rect_out(ctx, scroll, node, Rect::new(r.x - c.x, r.y - c.y, r.width, r.height));
+        Some(BoxModel { margin: out(margin), border: out(b), padding: out(padding), content: out(c), margin_widths, border_widths, padding_widths })
+    }
+
+    /// The overlay of a flex or grid container: an outline around each item
+    /// and a tint over the room of the content box that no item covers.
+    fn layout_overlay(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, content: Rect, scroll: &HashMap<NodeId, (f32, f32)>) {
+        const LINE: u32 = 0xD0A1_5CE0;
+        const ROOM: u32 = 0x38A1_5CE0;
+        let Some(n) = ctx.node(node) else { return };
+        let items: Vec<Rect> = n
+            .children
+            .iter()
+            .filter(|&&c| self.layout(c).is_some_and(|l| l.style.layout.display != L::Display::None && l.style.layout.position != L::Position::Absolute && !l.is_span))
+            .filter_map(|&c| self.box_model(ctx, scroll, c).map(|b| b.border))
+            .collect();
+        // the free room: cut the content box into the rows and columns the
+        // items' edges make, and tint the cells that no item covers
+        let mut xs: Vec<f32> = items.iter().flat_map(|r| [r.x, r.x + r.width]).chain([content.x, content.x + content.width]).collect();
+        let mut ys: Vec<f32> = items.iter().flat_map(|r| [r.y, r.y + r.height]).chain([content.y, content.y + content.height]).collect();
+        for v in [&mut xs, &mut ys] {
+            v.sort_by(f32::total_cmp);
+            v.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         }
-        let r = Rect::new(l.rect.x - ox, l.rect.y - oy, l.rect.width, l.rect.height);
-        dl.rect(r, 0.0, Fill::Solid(0x224A_8CFF));
-        dl.border(r, 0.0, 1.0, 0xFF4A_8CFF);
+        // (many items: only the outlines, the cells would be too many)
+        if xs.len() * ys.len() <= 4096 {
+            for y in ys.windows(2) {
+                for x in xs.windows(2) {
+                    let (cx, cy) = ((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0);
+                    let inside = |r: &Rect| cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height;
+                    if inside(&content) && !items.iter().any(inside) {
+                        dl.rect(Rect::new(x[0], y[0], x[1] - x[0], y[1] - y[0]), 0.0, Fill::Solid(ROOM));
+                    }
+                }
+            }
+        }
+        for r in &items {
+            dl.border(*r, 0.0, 1.0, LINE);
+        }
+    }
+
+    /// The debug overlay and the inspector's highlight: `node` marked
+    /// where it is on screen, and a label with its type, id, classes and size.
+    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+        let (Some(l), Some(bm)) = (self.layout(node), self.box_model(ctx, scroll, node)) else { return };
+        let r = bm.border;
+        match look {
+            Some(h) if h.box_model => {
+                // the colors of browser inspectors: margin, border, padding, content
+                for (outer, inner, color) in [(bm.margin, bm.border, 0xA8F6_B26B), (bm.border, bm.padding, 0xA8FF_E599), (bm.padding, bm.content, 0x8C93_C47D)] {
+                    for part in ring(outer, inner) {
+                        dl.rect(part, 0.0, Fill::Solid(color));
+                    }
+                }
+                dl.rect(bm.content, 0.0, Fill::Solid(0xA86F_A8DC));
+            }
+            _ => {
+                dl.rect(r, 0.0, Fill::Solid(0x224A_8CFF));
+                dl.border(r, 0.0, 1.0, 0xFF4A_8CFF);
+            }
+        }
+        if look.is_some_and(|h| h.layout) && matches!(l.style.layout.display, L::Display::Flex | L::Display::Grid) {
+            self.layout_overlay(dl, ctx, node, bm.content, scroll);
+        }
+        if look.is_some_and(|h| !h.label) {
+            return;
+        }
         let Some(n) = ctx.node(node) else { return };
         let mut label = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).map(|s| s.to_string()).unwrap_or_default();
         if let Some(Value::String(id)) = n.get_set(atoms::ID) {
@@ -2060,10 +2173,11 @@ impl FrameState {
         let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::MONO, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
-        // above the node, or below it when there is no room
+        // above the node (and its margin), or below it when there is no room
         let (w, h) = (t.width + 8.0, t.height + 4.0);
+        let r = if look.is_some() { bm.margin } else { r };
         let y = if r.y >= h { r.y - h } else { r.y + r.height };
-        let bg = Rect::new(r.x, y, w, h);
+        let bg = Rect::new(r.x.max(0.0), y, w, h);
         dl.rect(bg, 3.0, Fill::Solid(0xE01B_2A44));
         let glyphs = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: bg.x + 4.0 + g.x, y: bg.y + 2.0 + g.y, size: g.size }).collect();
         dl.glyphs(0xFFFF_FFFF, glyphs);
@@ -2261,8 +2375,10 @@ impl FrameState {
                 }
             }
         }
-        if let Some((node, font_set, fonts)) = self.debug.as_ref().and_then(|d| Some((d.node?, d.font_set?, d.fonts.clone()?))) {
-            self.debug_outline(&mut dl, ctx, node, font_set, &fonts, scroll);
+        for overlay in [&self.debug, &self.highlight] {
+            if let Some((node, look, font_set, fonts)) = overlay.as_ref().and_then(|d| Some((d.node?, d.look, d.font_set?, d.fonts.clone()?))) {
+                self.debug_outline(&mut dl, ctx, node, look, font_set, &fonts, scroll);
+            }
         }
         self.stats.commands = dl.len();
         self.stats.display_list_micros = t0.elapsed().as_micros();
@@ -2293,7 +2409,14 @@ impl FrameState {
     /// The topmost node under (x, y) that takes pointer input.
     pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
-        self.hit(ctx, scroll, root, x, y, (0.0, 0.0))
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false)
+    }
+
+    /// The topmost node under (x, y), also one that takes no pointer input
+    /// (`pointer-events: none`, disabled, inert): what an inspector picks.
+    pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
+        let root = ctx.root()?;
+        self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true)
     }
 
     /// Hook for native widgets (native.rs): the window point (x, y) seen
@@ -2379,7 +2502,9 @@ impl FrameState {
         Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
     }
 
-    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {
+    /// `all`: nodes that ignore the pointer count too.
+    #[allow(clippy::too_many_arguments)]
+    fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool) -> Option<NodeId> {
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None || l.is_span {
             return None;
@@ -2404,11 +2529,11 @@ impl FrameState {
             }
         // children paint after their parent, so the last child is on top
         for &c in ctx.node(id)?.children.iter().rev() {
-            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off) {
+            if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all) {
                 return Some(h);
             }
         }
-        (inside && !l.ignores_pointer).then_some(id)
+        (inside && (all || !l.ignores_pointer)).then_some(id)
     }
 
     pub fn dump(&self, ctx: &Context, language: Option<&HashMap<String, String>>) -> String {

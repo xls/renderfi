@@ -946,4 +946,4 @@ pub(crate) fn unique(paths: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

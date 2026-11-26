@@ -517,6 +517,29 @@ Rules to know:
 
 `ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
 
+## Modes: debug-only and editor-only
+
+An app runs in one of three modes: `release` (for users), `debug` (for the developer) or `editor` (inside a layout editor). `ui.mode()` returns it; `ui.is_debug()` is true in debug and editor mode, `ui.is_editor()` only in the editor. The mode comes from `ui.set_mode(Mode::Editor)`, else from the environment variable `RF_MODE` (`release`, `debug` or `editor`), else from the build: debug with `cargo build`, release with `cargo build --release`.
+
+| attribute | meaning |
+|---|---|
+| `debug-only` | The element is made only in debug and editor mode. |
+| `editor-only` | The element is made only in editor mode. |
+
+```html
+<box style="flex-direction: column; gap: 6; padding: 8">
+  <text>Shown in every mode</text>
+  <box debug-only style="background-color: #442222; padding: 4"><text>frame time, node count</text></box>
+  <box editor-only><text>drop a widget here</text></box>
+</box>
+```
+
+- In another mode the element and everything inside it are **not made at all**: no nodes, no styles, no layout. So debug panels and editor handles cost nothing in a release build.
+- Set the mode before loading markup. A later `set_mode` changes the styles, but it does not make or remove elements.
+- `debug-only="false"` is the same as leaving the attribute out.
+- Styles ask with [`@media (renderfi-mode: debug)`](css.md#media). A native widget asks with `cx.mode()`. From C: `rfGetMode`, `rfSetMode` and `RfWidgetState.mode`.
+- In debug and editor mode the inspector is on: see [inspecting a running app](inspecting.md).
+
 ## Hot reload
 
 `ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. Markup loaded with `ui.load_markup_file(path)` from a folder does this by itself when the file changes: see [files and hot reload](assets.md#hot-reload) and [the cookbook](cookbook.md#hot-reload).

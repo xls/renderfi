@@ -5,7 +5,7 @@
 //! `style`). There is no markup-only behaviour to keep in sync.
 
 use crate::data::Template;
-use crate::{Diagnostic, Error, NodeId, Ui, atoms};
+use crate::{Diagnostic, Error, Mode, NodeId, Ui, atoms};
 use rf_markup::{AttrValue, Document, NodeKind, Pos};
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ impl Ui {
             }
             d
         };
-        let doc = rf_markup::parse_document(src).map_err(in_file)?;
+        let doc = rf_markup::parse_document_with(src, self.parse_options()).map_err(in_file)?;
         self.assets.new_includes.clear();
         let (doc, files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
@@ -57,6 +57,10 @@ impl Ui {
         let mut errors = Vec::new();
         let mut created = Vec::new();
         let root = self.build_element(&doc, roots[0], &mut errors, &mut created);
+        if root.is_none() && errors.is_empty() {
+            let mode = self.mode().name();
+            errors.push(diag(doc.nodes[roots[0]].pos, format!("the root element is debug-only or editor-only and the mode is {mode}: nothing to build; put the attribute on an element inside the root")));
+        }
         match root {
             Some(root) if errors.is_empty() => {
                 self.markup_sheets(sheet_name(root), doc.stylesheets.clone(), file, root);
@@ -150,6 +154,18 @@ impl Ui {
     pub(crate) fn build_element(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let mnode = &doc.nodes[i];
         let NodeKind::Element { tag, attrs } = &mnode.kind else { return None };
+        // `debug-only` and `editor-only`: in another mode the element and
+        // everything inside it are not made at all
+        let mode = self.ctx.mode();
+        let only = |a: &rf_markup::Attr| match (a.name.as_str(), &a.value) {
+            (_, AttrValue::String(v)) if v == "false" => None,
+            ("debug-only", _) => Some(Mode::Debug),
+            ("editor-only", _) => Some(Mode::Editor),
+            _ => None,
+        };
+        if attrs.iter().filter_map(only).any(|wanted| !mode.fits(wanted)) {
+            return None;
+        }
         let node = match self.ctx.create(tag.as_str()) {
             Ok(n) => n,
             Err(_) => {
@@ -160,6 +176,7 @@ impl Ui {
             }
         };
         created.push(node);
+        self.note_source(node, doc, i);
         if self.is_type(node, atoms::INCLUDE) {
             self.assets.new_includes.push(node); // loaded later (assets/refs.rs)
         }
@@ -194,7 +211,7 @@ impl Ui {
             }
         }
 
-        if let Some(f) = doc.file_of(i) {
+        if let Some(f) = doc.file_of(i).filter(|_| doc.files.len() > 1) {
             // problems in an included file name the file
             errors[first_error..].iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
         }
@@ -227,7 +244,7 @@ impl Ui {
             let boxes = !self.is_type(node, atoms::INPUT);
             for &c in &mnode.children {
                 let child = match &doc.nodes[c].kind {
-                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc.nodes[c].pos, errors, created),
+                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc, c, errors, created),
                     NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
                 };
                 let Some(child) = child else { continue };
@@ -260,7 +277,7 @@ impl Ui {
                 let child = match &doc.nodes[c].kind {
                     // space between elements only matters inside text
                     NodeKind::Text(t) if t.trim().is_empty() => continue,
-                    NodeKind::Text(t) => self.text_child(atoms::TEXT, t, doc.nodes[c].pos, errors, created),
+                    NodeKind::Text(t) => self.text_child(atoms::TEXT, t, doc, c, errors, created),
                     NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
                 };
                 if let Some(child) = child {
@@ -271,11 +288,14 @@ impl Ui {
         Some(node)
     }
 
-    /// A new node of type `ty` (text or span) holding `text`.
-    fn text_child(&mut self, ty: rf_core::Atom, text: &str, pos: Pos, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+    /// A new node of type `ty` (text or span) holding `text`, the text of
+    /// node `i` of `doc`.
+    fn text_child(&mut self, ty: rf_core::Atom, text: &str, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        let pos = doc.nodes[i].pos;
         match self.ctx.create(ty) {
             Ok(n) => {
                 created.push(n);
+                self.note_source(n, doc, i);
                 let _ = self.ctx.set(n, atoms::TEXT, text);
                 Some(n)
             }

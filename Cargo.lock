@@ -131,6 +131,7 @@ name = "rf-core"
 version = "0.1.0"
 dependencies = [
  "rf-layout",
+ "rf-util",
 ]
 
 [[package]]

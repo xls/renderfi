@@ -228,6 +228,14 @@ typedef enum RfSubpixelOrder {
     RF_SUBPIXEL_ORDER_MAX_ENUM = 0x7FFFFFFF
 } RfSubpixelOrder;
 
+/* How the app runs. Styles ask with '@media (renderfi-mode: debug)', markup with the debug-only and editor-only attributes, native widgets with RfWidgetState.mode. Debug includes the editor: RF_MODE_EDITOR also counts as debug. */
+typedef enum RfMode {
+    RF_MODE_RELEASE = 0, /* For users: no debug tools, no editor parts. */
+    RF_MODE_DEBUG = 1, /* For the developer: the inspector and the inspection protocol are on, source positions are kept. */
+    RF_MODE_EDITOR = 2, /* Inside an editor that shows and changes the app. Everything of debug mode holds too. */
+    RF_MODE_MAX_ENUM = 0x7FFFFFFF
+} RfMode;
+
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
     RF_PROPERTY_LAYOUT_BIT = 0x00000001, /* Changing it invalidates layout. */
@@ -415,6 +423,7 @@ typedef struct RfWidgetState {
     float fontSize; /* Computed font-size. */
     RfBool32 bold; /* Computed font-weight is bold. */
     RfBool32 monospace; /* Computed font-family is monospace. */
+    RfMode mode; /* How the app runs (rfGetMode): draw editor handles or debug read-outs with it. */
 } RfWidgetState;
 
 /* How to draw or measure text in a native widget. Start from the RfWidgetState values. */
@@ -689,6 +698,8 @@ typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
+typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
+typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
 typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
@@ -1145,6 +1156,14 @@ RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pTex
 
 /* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
 RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);
+
+/* How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build. [thread: owner]
+ * pMode (out)
+ */
+RF_API RfResult RF_CALL rfGetMode(RfContext context, RfMode* pMode);
+
+/* Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once. [thread: owner] */
+RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
 RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);

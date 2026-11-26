@@ -360,6 +360,13 @@ impl WidgetCx<'_> {
         self.ctx
     }
 
+    /// How the app runs: release, debug or editor (`Ui::mode`). A widget
+    /// can show editor handles or debug read-outs with it; the UI paints
+    /// every widget again when the mode changes.
+    pub fn mode(&self) -> crate::Mode {
+        self.ctx.mode()
+    }
+
     /// An atom for a name (keep it to compare with `props_changed`).
     pub fn atom(&self, name: &str) -> Atom {
         self.ctx.intern(name)

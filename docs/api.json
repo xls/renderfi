@@ -144,6 +144,11 @@
       {"name": "RF_SUBPIXEL_ORDER_VERTICAL_RGB", "value": 4, "doc": "Red, green, blue from top to bottom (a rotated screen)."},
       {"name": "RF_SUBPIXEL_ORDER_VERTICAL_BGR", "value": 5, "doc": "Blue, green, red from top to bottom."}
     ]},
+    {"kind": "enum", "name": "RfMode", "type": "int32_t", "doc": "How the app runs. Styles ask with '@media (renderfi-mode: debug)', markup with the debug-only and editor-only attributes, native widgets with RfWidgetState.mode. Debug includes the editor: RF_MODE_EDITOR also counts as debug.", "values": [
+      {"name": "RF_MODE_RELEASE", "value": 0, "doc": "For users: no debug tools, no editor parts."},
+      {"name": "RF_MODE_DEBUG", "value": 1, "doc": "For the developer: the inspector and the inspection protocol are on, source positions are kept."},
+      {"name": "RF_MODE_EDITOR", "value": 2, "doc": "Inside an editor that shows and changes the app. Everything of debug mode holds too."}
+    ]},
     {"kind": "flags", "name": "RfPropertyFlags", "type": "uint32_t", "doc": "What a property affects and how it behaves.", "values": [
       {"name": "RF_PROPERTY_LAYOUT_BIT", "value": 1, "doc": "Changing it invalidates layout."},
       {"name": "RF_PROPERTY_PAINT_BIT", "value": 2, "doc": "Changing it invalidates painting only."},
@@ -297,7 +302,8 @@
       {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "Computed CSS color (straight alpha 0xAARRGGBB)."},
       {"name": "fontSize", "type": "float", "array": null, "len": null, "doc": "Computed font-size."},
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "doc": "Computed font-weight is bold."},
-      {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "doc": "Computed font-family is monospace."}
+      {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "doc": "Computed font-family is monospace."},
+      {"name": "mode", "type": "RfMode", "array": null, "len": null, "doc": "How the app runs (rfGetMode): draw editor handles or debug read-outs with it."}
     ]},
     {"kind": "struct", "name": "RfTextStyle", "sType": null, "doc": "How to draw or measure text in a native widget. Start from the RfWidgetState values.", "fields": [
       {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "Straight alpha 0xAARRGGBB."},
@@ -964,6 +970,14 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "enabled", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfGetMode", "returns": "RfResult", "thread": "owner", "doc": "How the app runs: release, debug or editor. At the start it is the environment variable RF_MODE (release, debug or editor), else debug in a debug build of the library and release in a release build.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pMode", "type": "RfMode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetMode", "returns": "RfResult", "thread": "owner", "doc": "Set the mode. Call it before loading markup: debug-only and editor-only elements are left out while loading. Styles in '@media (renderfi-mode: ...)' blocks follow at once.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "mode", "type": "RfMode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfSetSubpixelOrder", "returns": "RfResult", "thread": "owner", "doc": "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "order", "type": "RfSubpixelOrder", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -1066,6 +1080,8 @@
       {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "category": "Behavior", "doc": "none: the node and its children ignore the pointer."},
       {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "Disabled nodes get no input and match :disabled."},
       {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
+      {"name": "debug-only", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "In markup: the element is made only in debug and editor mode (rfGetMode). In release mode it and everything inside it are left out while loading, so they cost nothing. Setting it later changes nothing."},
+      {"name": "editor-only", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "In markup: the element is made only in editor mode (rfGetMode). In the other modes it and everything inside it are left out while loading. Setting it later changes nothing."},
       {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
       {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox", "terminal", "table", "grid", "treegrid", "row", "cell", "gridcell", "columnheader", "rowheader"], "default": "auto", "flags": [], "category": "Accessibility", "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},

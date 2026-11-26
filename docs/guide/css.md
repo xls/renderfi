@@ -263,6 +263,18 @@ Bounds include their value (`min-width: 600px` matches 600).
 }
 ```
 
+`(renderfi-mode: release)`, `(renderfi-mode: debug)` and `(renderfi-mode: editor)` ask how the app runs (see [modes](markup.md#modes-debug-only-and-editor-only)). `debug` also holds in the editor. Rules for another mode are dropped when the stylesheet is indexed, so they cost nothing afterwards.
+
+```css
+.fps { display: none }
+@media (renderfi-mode: debug) {
+  .fps { display: flex }
+}
+@media (renderfi-mode: editor) and (min-width: 900px) {
+  .handle { width: 8 }
+}
+```
+
 Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, nested `@media`, `@supports`, `@import`, `@font-face`, `@container`.
 
 ### Grid

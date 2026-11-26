@@ -3,7 +3,7 @@
 
 
 use crate::selector::matches;
-use crate::{Cascaded, Compound, Declaration, Element, MediaQuery, PseudoClass, Selector, Stylesheet, Vars, state};
+use crate::{Cascaded, Compound, Declaration, Element, MatchedRule, MediaQuery, Mode, PseudoClass, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -12,6 +12,8 @@ pub(crate) struct IndexedRule {
     declarations: Vec<Declaration>,
     media: Option<MediaQuery>,
     has_important: bool,
+    /// Where the rule is: (sheet index, rule index in that sheet).
+    origin: (u32, u32),
 }
 
 #[derive(Clone, Debug)]
@@ -69,14 +71,20 @@ fn pack(spec: (u16, u16, u16), order: u32) -> u64 {
 }
 
 impl Index {
-    pub(crate) fn new(sheets: &[Stylesheet]) -> Index {
+    pub(crate) fn new(sheets: &[Stylesheet], mode: Mode) -> Index {
         let mut ix = Index::default();
-        for rule in sheets.iter().flat_map(|s| &s.rules) {
+        let rules = sheets.iter().enumerate().flat_map(|(s, sheet)| sheet.rules.iter().enumerate().map(move |(i, r)| ((s as u32, i as u32), r)));
+        for (origin, rule) in rules {
+            // rules for another mode are not indexed at all
+            if rule.media.and_then(|m| m.mode).is_some_and(|wanted| !mode.fits(wanted)) {
+                continue;
+            }
             let r = ix.rules.len() as u32;
             ix.rules.push(IndexedRule {
                 declarations: rule.declarations.clone(),
                 media: rule.media,
                 has_important: rule.declarations.iter().any(|d| d.important),
+                origin,
             });
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
@@ -155,7 +163,45 @@ impl Index {
         out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     ) -> Option<Vars> {
         out.clear();
-        // 1. Matching rules, in cascade order.
+        let matched = self.matching(el, viewport);
+
+        // 2. Apply in increasing priority; later writes win.
+        let mut props = PropMap::default();
+        for &(_, r) in &matched {
+            props.apply(&self.rules[r as usize].declarations, false);
+        }
+        props.apply(inline, false);
+        for &(_, r) in &matched {
+            let rule = &self.rules[r as usize];
+            if rule.has_important {
+                props.apply(&rule.declarations, true);
+            }
+        }
+        props.apply(inline, true);
+
+        // 3. Custom properties, then var() in everything else.
+        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
+        let vars = own_vars.as_ref().unwrap_or(parent_vars);
+        for &(name, value) in &props.normal {
+            if !has_var(value) {
+                out.push((name, std::borrow::Cow::Borrowed(value)));
+            } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
+                out.push((name, std::borrow::Cow::Owned(v)));
+            }
+            // else: invalid at computed-value time; the property is dropped.
+        }
+        own_vars
+    }
+
+    /// The rules that match `el`, in cascade order, as [`MatchedRule`]s.
+    pub(crate) fn matched_rules<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<MatchedRule> {
+        let origin = |&(_, r): &(u64, u32)| self.rules[r as usize].origin;
+        self.matching(el, viewport).iter().map(origin).map(|(sheet, rule)| MatchedRule { sheet, rule }).collect()
+    }
+
+    /// Step 1 of the cascade: the matching rules, in cascade order, as
+    /// (sort key, rule index).
+    fn matching<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<(u64, u32)> {
         let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
         if let Some(id) = el.id()
             && let Some(list) = self.by_id.get(id)
@@ -186,33 +232,7 @@ impl Index {
         self.collect(el, viewport, &self.universal, &mut matched);
         matched.sort_unstable();
         matched.dedup(); // a class listed twice finds its rules twice
-
-        // 2. Apply in increasing priority; later writes win.
-        let mut props = PropMap::default();
-        for &(_, r) in &matched {
-            props.apply(&self.rules[r as usize].declarations, false);
-        }
-        props.apply(inline, false);
-        for &(_, r) in &matched {
-            let rule = &self.rules[r as usize];
-            if rule.has_important {
-                props.apply(&rule.declarations, true);
-            }
-        }
-        props.apply(inline, true);
-
-        // 3. Custom properties, then var() in everything else.
-        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
-        let vars = own_vars.as_ref().unwrap_or(parent_vars);
-        for &(name, value) in &props.normal {
-            if !has_var(value) {
-                out.push((name, std::borrow::Cow::Borrowed(value)));
-            } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
-                out.push((name, std::borrow::Cow::Owned(v)));
-            }
-            // else: invalid at computed-value time; the property is dropped.
-        }
-        own_vars
+        matched
     }
 }
 

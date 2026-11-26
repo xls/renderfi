@@ -1368,6 +1368,35 @@ pub unsafe extern "C" fn rfSetDebugOverlay(context: RfContext, enabled: RfBool32
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetMode(context: RfContext, pMode: *mut RfMode) -> RfResult {
+    guard(|| match (unsafe { owner_ui(context) }, unsafe { pMode.as_mut() }) {
+        (Ok((_, ui)), Some(out)) => {
+            *out = ui.mode() as RfMode;
+            RF_SUCCESS
+        }
+        (Ok(_), None) => RF_ERROR_INVALID_ARGUMENT,
+        (Err(r), _) => r,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetMode(context: RfContext, mode: RfMode) -> RfResult {
+    guard(|| match (unsafe { owner_ui(context) }, mode_from_c(mode)) {
+        (Ok((_, ui)), Some(mode)) => {
+            ui.set_mode(mode);
+            RF_SUCCESS
+        }
+        (Ok(_), None) => RF_ERROR_INVALID_ARGUMENT,
+        (Err(r), _) => r,
+    })
+}
+
+/// The mode of an `RfMode` value. `None`: not one of the three.
+fn mode_from_c(mode: RfMode) -> Option<renderfi::Mode> {
+    [renderfi::Mode::Release, renderfi::Mode::Debug, renderfi::Mode::Editor].into_iter().find(|m| *m as RfMode == mode)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetSubpixelOrder(context: RfContext, order: RfSubpixelOrder) -> RfResult {
     use renderfi::SubpixelOrder;
     let order = match order {

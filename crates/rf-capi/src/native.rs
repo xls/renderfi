@@ -322,6 +322,7 @@ pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidg
         fontSize: text.font_size,
         bold: text.bold as RfBool32,
         monospace: (text.family == FontFamily::MONO) as RfBool32,
+        mode: cx.mode() as RfMode,
     };
     RF_SUCCESS
 }

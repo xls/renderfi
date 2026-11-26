@@ -27,6 +27,7 @@ mod textfield;
 mod richtext;
 mod frame;
 mod input;
+mod inspect;
 mod images;
 pub mod locale;
 mod markup;
@@ -41,7 +42,10 @@ pub use access::{AccessNode, Relation, TableInfo};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
-pub use frame::{FrameStats, NodeLayout};
+pub use frame::{BoxModel, FrameStats, Highlight, NodeLayout};
+pub use inspect::{TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
+pub use rf_core::Mode;
+pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
@@ -122,6 +126,8 @@ pub struct Ui {
     schemas: schema::Schemas,
     /// Asset files: sources, requests, hot reload (assets/).
     assets: assets::Assets,
+    /// What tools keep: source positions, live style edits (inspect.rs).
+    tools: inspect::ToolState,
 }
 
 impl Ui {
@@ -158,6 +164,7 @@ impl Ui {
             native: Default::default(),
             schemas: Default::default(),
             assets: Default::default(),
+            tools: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -360,7 +367,10 @@ impl Ui {
     /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
-        let sheet = rf_markup::parse_stylesheet(css)?;
+        let (sheet, diags) = rf_markup::parse_stylesheet_with(css, self.parse_options());
+        if !diags.is_empty() {
+            return Err(diags);
+        }
         self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
@@ -387,7 +397,16 @@ impl Ui {
     }
 
     fn rebuild_style_index(&mut self) {
-        let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.index_styles();
+        self.frame.invalidate_style();
+    }
+
+    /// Make the style index from the sheets (with the live style edits of
+    /// tools applied, inspect.rs). The caller says which nodes to restyle.
+    fn index_styles(&mut self) {
+        let mut sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.apply_style_edits(&mut sheets);
+        self.tools.style_version += 1;
         self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         // properties the selectors read: a change of one restyles the subtree
         let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
@@ -397,8 +416,7 @@ impl Ui {
         props.sort_unstable();
         props.dedup();
         self.ctx.set_selector_props(props);
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
-        self.frame.invalidate_style();
+        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::for_mode(&sheets, self.ctx.mode()));
     }
 
     // ---- vector images ----------------------------------------------------
@@ -521,6 +539,7 @@ impl Ui {
         self.apply_sent_data();
         self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
+        self.prune_sources(); // of destroyed nodes (inspect.rs)
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
@@ -734,7 +753,7 @@ impl Ui {
     /// Show an outline and a label (type, id, classes, size) on the hovered
     /// node. For finding out which node is where while building a UI.
     pub fn set_debug_overlay(&mut self, on: bool) {
-        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()) });
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()), look: None });
         self.frame.invalidate_paint();
     }
 
@@ -765,6 +784,8 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod inspect_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
