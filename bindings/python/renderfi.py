@@ -17,6 +17,8 @@ RfAtom = ctypes.c_uint32
 RfTypeId = ctypes.c_uint32
 RfContext = ctypes.c_void_p
 RfNode = ctypes.c_uint64
+RfTextLayout = ctypes.c_void_p
+RfChildren = ctypes.c_void_p
 RfWidget = ctypes.c_void_p
 RfPainter = ctypes.c_void_p
 RfAccessBuilder = ctypes.c_void_p
@@ -173,6 +175,14 @@ class RfRect(ctypes.Structure):
     ]
 
 
+class RfSize(ctypes.Structure):
+    """A width and a height in logical pixels."""
+    _fields_ = [
+        ("width", ctypes.c_float),
+        ("height", ctypes.c_float),
+    ]
+
+
 class RfInputEvent(ctypes.Structure):
     """One input event in logical pixels. Fields not used by the type are ignored."""
     _fields_ = [
@@ -314,6 +324,28 @@ class RfTextStyle(ctypes.Structure):
         ("monospace", RfBool32),
     ]
 
+
+class RfTextMetrics(ctypes.Structure):
+    """The size of a text layout."""
+    _fields_ = [
+        ("width", ctypes.c_float),
+        ("height", ctypes.c_float),
+        ("lineCount", ctypes.c_uint32),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+
+class RfTextLine(ctypes.Structure):
+    """One line of a text layout. Positions are relative to the top left of the text."""
+    _fields_ = [
+        ("start", ctypes.c_size_t),
+        ("end", ctypes.c_size_t),
+        ("top", ctypes.c_float),
+        ("height", ctypes.c_float),
+        ("baseline", ctypes.c_float),
+        ("width", ctypes.c_float),
+    ]
+
 RfWidgetCreateFn = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, RfWidget)
 RfWidgetDestroyFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
 RfWidgetMeasureFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float))
@@ -322,6 +354,7 @@ RfWidgetEventFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget, ctypes.P
 RfWidgetCursorFn = ctypes.CFUNCTYPE(RfAtom, ctypes.c_void_p, ctypes.c_float, ctypes.c_float)
 RfWidgetPropsChangedFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctypes.POINTER(RfAtom), ctypes.c_uint32)
 RfWidgetAccessFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfAccessBuilder)
+RfWidgetLayoutFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctypes.c_float, ctypes.c_float, RfChildren)
 
 class RfNativeWidgetInfo(ctypes.Structure):
     """Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL."""
@@ -337,6 +370,7 @@ class RfNativeWidgetInfo(ctypes.Structure):
         ("cursor", RfWidgetCursorFn),
         ("propsChanged", RfWidgetPropsChangedFn),
         ("access", RfWidgetAccessFn),
+        ("layout", RfWidgetLayoutFn),
     ]
 
 
@@ -420,6 +454,20 @@ _SIGNATURES = {
     "rfWidgetFocus": (RfResult, [RfWidget]),
     "rfWidgetEmit": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfWidgetSetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
+    "rfWidgetSetImeArea": (RfResult, [RfWidget, ctypes.POINTER(RfRect)]),
+    "rfWidgetGetChildren": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfNode)]),
+    "rfWidgetMeasureChild": (RfResult, [RfWidget, RfNode, ctypes.c_float, ctypes.c_float, ctypes.POINTER(RfSize)]),
+    "rfChildrenGetCount": (RfResult, [RfChildren, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfChildrenGetNode": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfNode)]),
+    "rfChildrenMeasure": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.c_float, ctypes.c_float, ctypes.POINTER(RfSize)]),
+    "rfChildrenPlace": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfRect)]),
+    "rfWidgetLayoutText": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfTextStyle), ctypes.c_float, ctypes.POINTER(RfTextLayout)]),
+    "rfTextLayoutGetMetrics": (RfResult, [RfTextLayout, ctypes.POINTER(RfTextMetrics)]),
+    "rfTextLayoutGetLine": (RfResult, [RfTextLayout, ctypes.c_uint32, ctypes.POINTER(RfTextLine)]),
+    "rfTextLayoutGetCaret": (RfResult, [RfTextLayout, ctypes.c_size_t, ctypes.POINTER(RfRect)]),
+    "rfTextLayoutHitTest": (RfResult, [RfTextLayout, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_size_t)]),
+    "rfTextLayoutGetSelectionRects": (RfResult, [RfTextLayout, ctypes.c_size_t, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfRect)]),
+    "rfPaintTextLayout": (RfResult, [RfPainter, RfTextLayout, ctypes.c_float, ctypes.c_float, ctypes.c_uint32]),
     "rfPaintRect": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_uint32]),
     "rfPaintGradient": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_uint32, ctypes.c_uint32]),
     "rfPaintBorder": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_float, ctypes.c_uint32]),

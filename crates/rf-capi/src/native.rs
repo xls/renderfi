@@ -1,15 +1,18 @@
 //! Native widgets from C: a table of callbacks (`RfNativeWidgetInfo`,
 //! chained to `RfTypeCreateInfo.pNext`) becomes a `renderfi::NativeWidget`,
-//! and the `rfWidget*`, `rfPaint*` and `rfAccess*` functions are the C side
-//! of `WidgetCx`, `Painter` and `AccessBuilder`.
+//! and the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfChildren*` and
+//! `rfTextLayout*` functions are the C side of `WidgetCx`, `Painter`,
+//! `AccessBuilder`, `Children` and `TextLayout`.
 //!
 //! The handles given to a callback point at values on the stack of the
 //! call. They are valid only until the callback returns; a magic number
-//! catches handles of the wrong kind.
+//! catches handles of the wrong kind. Text layouts (`RfTextLayout`) are
+//! owned by the `RfWidget` handle that made them and end with it: nothing
+//! to release, nothing to leak, and no handle outlives the fonts.
 
 use crate::generated::*;
 use crate::{drawing_from_c, fail, key_to_c, mods_to_c, str_arg, value_from_c, value_to_c};
-use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
+use renderfi::native::{AccessBuilder, Children, Event, Handled, NativeWidget, Painter, Rect, Size, TextLayout, WidgetCx};
 use renderfi::style::{FontFamily, TextStyle};
 use renderfi::{Atom, PointerButton, TypeId, Ui, Value};
 use std::ffi::{c_char, c_void};
@@ -19,6 +22,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const WIDGET_MAGIC: u64 = 0x7266_7769_6467_3031; // "rfwidg01"
 const PAINTER_MAGIC: u64 = 0x7266_7061_696e_3031; // "rfpain01"
 const ACCESS_MAGIC: u64 = 0x7266_6163_6373_3031; // "rfaccs01"
+const CHILDREN_MAGIC: u64 = 0x7266_6b69_6473_3031; // "rfkids01"
+const TEXT_MAGIC: u64 = 0x7266_7465_7874_3031; // "rftext01"
 
 /// What an `RfWidget` handle points at.
 struct WidgetHandle {
@@ -31,6 +36,27 @@ struct WidgetHandle {
     /// Values handed out by rfWidgetGetProperty: their strings live as long
     /// as the callback.
     kept: Vec<Value>,
+    /// Text layouts made by rfWidgetLayoutText: they live as long as the
+    /// callback. Boxed, so the handles stay valid when the list grows.
+    layouts: Vec<Box<TextHandle>>,
+}
+
+/// What an `RfTextLayout` handle points at.
+struct TextHandle {
+    magic: u64,
+    layout: TextLayout,
+}
+
+impl Drop for TextHandle {
+    fn drop(&mut self) {
+        self.magic = 0; // a handle used after its callback is refused, if the memory is still there
+    }
+}
+
+/// What an `RfChildren` handle points at.
+struct ChildrenHandle {
+    magic: u64,
+    children: *mut Children<'static>,
 }
 
 /// What an `RfPainter` handle points at.
@@ -92,7 +118,7 @@ impl CWidget {
     /// Run `f` with an `RfWidget` handle for `cx`.
     fn with_handle<R>(&self, cx: &WidgetCx, writable: bool, f: impl FnOnce(RfWidget) -> R) -> R {
         let _busy = Busy::enter(&self.busy);
-        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new() };
+        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new() };
         f(&mut h as *mut WidgetHandle as RfWidget)
     }
 }
@@ -183,10 +209,26 @@ impl NativeWidget for CWidget {
         self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, atoms.as_ptr(), atoms.len() as u32) });
     }
 
+    fn places_children(&self) -> bool {
+        self.table.0.layout.is_some()
+    }
+
+    fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        self.layout_children(cx, size, children);
+    }
+
     fn access(&self, cx: &WidgetCx, builder: &mut AccessBuilder) {
         let Some(f) = self.table.0.access else { return };
         let mut b = AccessHandle { magic: ACCESS_MAGIC, builder };
         self.with_handle(cx, false, |handle| unsafe { f(self.instance, handle, &mut b as *mut AccessHandle as RfAccessBuilder) });
+    }
+}
+
+impl CWidget {
+    fn layout_children(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        let Some(f) = self.table.0.layout else { return };
+        let mut c = ChildrenHandle { magic: CHILDREN_MAGIC, children: std::ptr::from_mut(children).cast::<Children<'static>>() };
+        self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, size.width, size.height, &mut c as *mut ChildrenHandle as RfChildren) });
     }
 }
 
@@ -385,6 +427,208 @@ pub unsafe extern "C" fn rfWidgetSetProperty(widget_: RfWidget, property: RfAtom
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetSetImeArea(widget_: RfWidget, pCaret: *const RfRect) -> RfResult {
+    let caret = unsafe { pCaret.as_ref() }.map(rect_from_c);
+    unsafe {
+        request(widget_, |cx| match caret {
+            Some(r) => cx.set_ime_area(r),
+            None => cx.clear_ime_area(),
+        })
+    }
+}
+
+fn rect_from_c(r: &RfRect) -> Rect {
+    Rect::new(r.x, r.y, r.width, r.height)
+}
+
+fn rect_to_c(r: Rect) -> RfRect {
+    RfRect { x: r.x, y: r.y, width: r.width, height: r.height }
+}
+
+/// The two-call idiom: write the count, or as many items as fit.
+unsafe fn write_array<T>(items: impl ExactSizeIterator<Item = T>, pCount: *mut u32, pItems: *mut T) -> RfResult {
+    let Some(count) = (unsafe { pCount.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let total = items.len() as u32;
+    if pItems.is_null() {
+        *count = total;
+        return RF_SUCCESS;
+    }
+    let n = (*count).min(total);
+    for (i, item) in items.take(n as usize).enumerate() {
+        unsafe { pItems.add(i).write(item) };
+    }
+    *count = n;
+    if n < total { RF_INCOMPLETE } else { RF_SUCCESS }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetGetChildren(widget_: RfWidget, pCount: *mut u32, pChildren: *mut RfNode) -> RfResult {
+    match unsafe { widget(widget_, false) } {
+        Ok((_, cx)) => unsafe { write_array(cx.children().iter().map(|n| n.0), pCount, pChildren) },
+        Err(r) => r,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetMeasureChild(widget_: RfWidget, child: RfNode, availableWidth: f32, availableHeight: f32, pSize: *mut RfSize) -> RfResult {
+    let (_, cx) = match unsafe { widget(widget_, false) } {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let Some(out) = (unsafe { pSize.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let s = cx.measure_child(renderfi::NodeId(child), Size::new(availableWidth, availableHeight));
+    *out = RfSize { width: s.width, height: s.height };
+    RF_SUCCESS
+}
+
+// ---- rfChildren* -----------------------------------------------------------
+
+unsafe fn children<'a>(c: RfChildren) -> Result<&'a mut Children<'static>, RfResult> {
+    match unsafe { (c as *mut ChildrenHandle).as_mut() }.filter(|h| h.magic == CHILDREN_MAGIC) {
+        Some(h) => Ok(unsafe { &mut *h.children }),
+        None => Err(RF_ERROR_INVALID_HANDLE),
+    }
+}
+
+/// Run `f` on child `index` of the list behind an `RfChildren`.
+unsafe fn child(c: RfChildren, index: u32, f: impl FnOnce(&mut Children, usize) -> RfResult) -> RfResult {
+    match unsafe { children(c) } {
+        Ok(list) if (index as usize) < list.len() => f(list, index as usize),
+        Ok(_) => fail(RF_ERROR_INVALID_ARGUMENT, "rfChildren: no child with that index"),
+        Err(r) => r,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfChildrenGetCount(children_: RfChildren, pCount: *mut u32) -> RfResult {
+    match (unsafe { children(children_) }, unsafe { pCount.as_mut() }) {
+        (Ok(list), Some(out)) => {
+            *out = list.len() as u32;
+            RF_SUCCESS
+        }
+        (Err(r), _) => r,
+        _ => RF_ERROR_INVALID_ARGUMENT,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfChildrenGetNode(children_: RfChildren, index: u32, pNode: *mut RfNode) -> RfResult {
+    let Some(out) = (unsafe { pNode.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe {
+        child(children_, index, |list, i| {
+            *out = list.node(i).0;
+            RF_SUCCESS
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfChildrenMeasure(children_: RfChildren, index: u32, availableWidth: f32, availableHeight: f32, pSize: *mut RfSize) -> RfResult {
+    let Some(out) = (unsafe { pSize.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe {
+        child(children_, index, |list, i| {
+            let s = list.measure(i, Size::new(availableWidth, availableHeight));
+            *out = RfSize { width: s.width, height: s.height };
+            RF_SUCCESS
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfChildrenPlace(children_: RfChildren, index: u32, pRect: *const RfRect) -> RfResult {
+    let Some(r) = (unsafe { pRect.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    unsafe {
+        child(children_, index, |list, i| {
+            list.place(i, rect_from_c(r));
+            RF_SUCCESS
+        })
+    }
+}
+
+// ---- rfTextLayout* ---------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWidgetLayoutText(widget_: RfWidget, text: *const c_char, textLength: usize, pStyle: *const RfTextStyle, maxWidth: f32, pLayout: *mut RfTextLayout) -> RfResult {
+    let (h, cx) = match unsafe { widget(widget_, false) } {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let (Some(text), Some(out)) = (unsafe { str_arg(text, textLength) }, unsafe { pLayout.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    let style = unsafe { pStyle.as_ref() }.map_or(cx.text_style(), |s| text_style_from_c(s, cx.text_style()));
+    let layout = cx.text_layout(text, &style, (maxWidth > 0.0).then_some(maxWidth));
+    h.layouts.push(Box::new(TextHandle { magic: TEXT_MAGIC, layout }));
+    *out = &mut **h.layouts.last_mut().unwrap() as *mut TextHandle as RfTextLayout;
+    RF_SUCCESS
+}
+
+/// The layout behind an `RfTextLayout`.
+unsafe fn text_layout<'a>(l: RfTextLayout) -> Result<&'a TextLayout, RfResult> {
+    match unsafe { (l as *const TextHandle).as_ref() }.filter(|h| h.magic == TEXT_MAGIC) {
+        Some(h) => Ok(&h.layout),
+        None => Err(RF_ERROR_INVALID_HANDLE),
+    }
+}
+
+/// Answer a question about a layout into `*out`.
+unsafe fn text_query<T>(l: RfTextLayout, out: *mut T, f: impl FnOnce(&TextLayout) -> Option<T>) -> RfResult {
+    let Some(out) = (unsafe { out.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+    match unsafe { text_layout(l) }.map(f) {
+        Ok(Some(v)) => {
+            *out = v;
+            RF_SUCCESS
+        }
+        Ok(None) => RF_ERROR_INVALID_ARGUMENT,
+        Err(r) => r,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTextLayoutGetMetrics(layout: RfTextLayout, pMetrics: *mut RfTextMetrics) -> RfResult {
+    unsafe { text_query(layout, pMetrics, |t| Some(RfTextMetrics { width: t.width(), height: t.height(), lineCount: t.line_count() as u32, textLength: t.text_len() })) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTextLayoutGetLine(layout: RfTextLayout, index: u32, pLine: *mut RfTextLine) -> RfResult {
+    unsafe { text_query(layout, pLine, |t| t.line(index as usize).map(|l| RfTextLine { start: l.start, end: l.end, top: l.top, height: l.height, baseline: l.baseline, width: l.width })) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTextLayoutGetCaret(layout: RfTextLayout, offset: usize, pCaret: *mut RfRect) -> RfResult {
+    unsafe {
+        text_query(layout, pCaret, |t| {
+            let (x, top, height) = t.caret(offset);
+            Some(RfRect { x, y: top, width: 0.0, height })
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTextLayoutHitTest(layout: RfTextLayout, x: f32, y: f32, pOffset: *mut usize) -> RfResult {
+    unsafe { text_query(layout, pOffset, |t| Some(t.hit_test(x, y))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTextLayoutGetSelectionRects(layout: RfTextLayout, start: usize, end: usize, pCount: *mut u32, pRects: *mut RfRect) -> RfResult {
+    match unsafe { text_layout(layout) } {
+        Ok(t) => unsafe { write_array(t.selection_rects(start, end).into_iter().map(rect_to_c), pCount, pRects) },
+        Err(r) => r,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPaintTextLayout(painter: RfPainter, layout: RfTextLayout, x: f32, y: f32, color: u32) -> RfResult {
+    match unsafe { text_layout(layout) } {
+        Ok(t) => unsafe {
+            paint(painter, |p, _| {
+                p.draw_text(t, x, y, color);
+                RF_SUCCESS
+            })
+        },
+        Err(r) => r,
+    }
+}
+
 // ---- rfPaint* --------------------------------------------------------------
 
 /// Run `f` on the painter behind an `RfPainter`.
@@ -400,7 +644,7 @@ unsafe fn paint_rect(p: RfPainter, rect: *const RfRect, f: impl FnOnce(&mut Pain
     let Some(r) = (unsafe { rect.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
     unsafe {
         paint(p, |painter, _| {
-            f(painter, Rect::new(r.x, r.y, r.width, r.height));
+            f(painter, rect_from_c(r));
             RF_SUCCESS
         })
     }
@@ -506,7 +750,7 @@ unsafe fn access(b: RfAccessBuilder, f: impl FnOnce(&mut AccessBuilder)) -> RfRe
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfAccessBegin(builder: RfAccessBuilder, id: u64, role: *const c_char, roleLength: usize, name: *const c_char, nameLength: usize, pBounds: *const RfRect) -> RfResult {
     let (Some(role), Some(name), Some(r)) = (unsafe { str_arg(role, roleLength) }, unsafe { str_arg(name, nameLength) }, unsafe { pBounds.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
-    unsafe { access(builder, |b| b.begin(id, role, name, Rect::new(r.x, r.y, r.width, r.height))) }
+    unsafe { access(builder, |b| b.begin(id, role, name, rect_from_c(r))) }
 }
 
 #[unsafe(no_mangle)]

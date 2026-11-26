@@ -7,6 +7,8 @@
     {"kind": "typedef", "name": "RfTypeId", "type": "uint32_t", "doc": "Reflected node type. 0 means none."},
     {"kind": "handle", "name": "RfContext", "dispatchable": true, "doc": "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."},
     {"kind": "handle", "name": "RfNode", "dispatchable": false, "doc": "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."},
+    {"kind": "handle", "name": "RfTextLayout", "dispatchable": true, "doc": "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap)."},
+    {"kind": "handle", "name": "RfChildren", "dispatchable": true, "doc": "The child nodes of a native widget during the layout callback. Valid only until the callback returns."},
     {"kind": "handle", "name": "RfWidget", "dispatchable": true, "doc": "A native widget's view of its node during one callback. Valid only until the callback returns."},
     {"kind": "handle", "name": "RfPainter", "dispatchable": true, "doc": "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."},
     {"kind": "handle", "name": "RfAccessBuilder", "dispatchable": true, "doc": "Builds the accessibility nodes inside a native widget. Valid only during the access callback."},
@@ -150,6 +152,10 @@
       {"name": "width", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "height", "type": "float", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfSize", "sType": null, "doc": "A width and a height in logical pixels.", "fields": [
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfInputEvent", "sType": null, "doc": "One input event in logical pixels. Fields not used by the type are ignored.", "fields": [
       {"name": "type", "type": "RfInputType", "array": null, "len": null, "doc": ""},
       {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
@@ -260,6 +266,20 @@
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfTextMetrics", "sType": null, "doc": "The size of a text layout.", "fields": [
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": "Width of the widest line."},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": "Sum of the line heights."},
+      {"name": "lineCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": "Byte length of the text."}
+    ]},
+    {"kind": "struct", "name": "RfTextLine", "sType": null, "doc": "One line of a text layout. Positions are relative to the top left of the text.", "fields": [
+      {"name": "start", "type": "size_t", "array": null, "len": null, "doc": "Byte offset of the first character."},
+      {"name": "end", "type": "size_t", "array": null, "len": null, "doc": "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."},
+      {"name": "top", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "baseline", "type": "float", "array": null, "len": null, "doc": "From the top of the line."},
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": "Without trailing spaces."}
+    ]},
     {"kind": "callback", "name": "RfWidgetCreateFn", "returns": "void*", "doc": "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).", "params": [
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": "RfNativeWidgetInfo.userData"},
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": "Read the node's properties here."}
@@ -302,6 +322,13 @@
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "callback", "name": "RfWidgetLayoutFn", "returns": "void", "doc": "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild).", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Size of the widget's content box."},
+      {"name": "height", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfNativeWidgetInfo", "sType": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO", "doc": "Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
@@ -313,7 +340,8 @@
       {"name": "event", "type": "RfWidgetEventFn", "array": null, "len": null, "doc": ""},
       {"name": "cursor", "type": "RfWidgetCursorFn", "array": null, "len": null, "doc": ""},
       {"name": "propsChanged", "type": "RfWidgetPropsChangedFn", "array": null, "len": null, "doc": ""},
-      {"name": "access", "type": "RfWidgetAccessFn", "array": null, "len": null, "doc": ""}
+      {"name": "access", "type": "RfWidgetAccessFn", "array": null, "len": null, "doc": ""},
+      {"name": "layout", "type": "RfWidgetLayoutFn", "array": null, "len": null, "doc": "NULL: child nodes are laid out by the node's display (flex, grid, block)."}
     ]},
     {"kind": "struct", "name": "RfRow", "sType": null, "doc": "One row of a data list: a key unique in the list, and its fields.", "fields": [
       {"name": "key", "type": "const char*", "array": null, "len": null, "doc": ""},
@@ -438,6 +466,85 @@
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfWidgetSetImeArea", "returns": "RfResult", "thread": "owner", "doc": "Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCaret", "type": "const RfRect*", "dir": "in", "len": null, "optional": true, "doc": "NULL: no caret area any more."}
+    ]},
+    {"kind": "function", "name": "rfWidgetGetChildren", "returns": "RfResult", "thread": "owner", "doc": "The child nodes of the widget's node, in tree order. Two-call idiom.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pChildren", "type": "RfNode*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetMeasureChild", "returns": "RfResult", "thread": "owner", "doc": "The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableHeight", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSize", "type": "RfSize*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenGetCount", "returns": "RfResult", "thread": "owner", "doc": "How many child nodes the widget has.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenGetNode", "returns": "RfResult", "thread": "owner", "doc": "The child at an index, in tree order.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenMeasure", "returns": "RfResult", "thread": "owner", "doc": "Like rfWidgetMeasureChild, by index.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableHeight", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSize", "type": "RfSize*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenPlace", "returns": "RfResult", "thread": "owner", "doc": "Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetLayoutText", "returns": "RfResult", "thread": "owner", "doc": "Shape text with the engine's fonts. The layout is valid until the callback returns.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pStyle", "type": "const RfTextStyle*", "dir": "in", "len": null, "optional": true, "doc": "NULL: the node's computed style."},
+      {"name": "maxWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Wrap lines at this width; 0: no wrapping."},
+      {"name": "pLayout", "type": "RfTextLayout*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetMetrics", "returns": "RfResult", "thread": "owner", "doc": "Width, height, line count and byte length.", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pMetrics", "type": "RfTextMetrics*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetLine", "returns": "RfResult", "thread": "owner", "doc": "Line `index` (0..lineCount).", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pLine", "type": "RfTextLine*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetCaret", "returns": "RfResult", "thread": "owner", "doc": "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start.", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "offset", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCaret", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutHitTest", "returns": "RfResult", "thread": "owner", "doc": "The byte offset of the character boundary nearest to a point (relative to the top left of the text).", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pOffset", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetSelectionRects", "returns": "RfResult", "thread": "owner", "doc": "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom.", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "start", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "end", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pRects", "type": "RfRect*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfPaintTextLayout", "returns": "RfResult", "thread": "owner", "doc": "Draw a text layout with its top left corner at (x, y).", "params": [
+      {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "color", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Straight alpha 0xAARRGGBB."}
+    ]},
     {"kind": "function", "name": "rfPaintRect", "returns": "RfResult", "thread": "owner", "doc": "A filled rectangle with optional round corners.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -536,7 +643,7 @@
     {"kind": "function", "name": "rfCommitTransaction", "returns": "RfResult", "thread": "any", "doc": "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "doc": "Create a detached node of a registered type. The handle is valid immediately, even when queued.", "params": [
+    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "doc": "Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "typeName", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
@@ -692,7 +799,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pEvent", "type": "const RfInputEvent*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "doc": "The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited.", "params": [
+    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "doc": "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},

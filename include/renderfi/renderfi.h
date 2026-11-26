@@ -47,6 +47,12 @@ typedef struct RfContext_T* RfContext;
 /* Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. */
 typedef uint64_t RfNode;
 
+/* Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). */
+typedef struct RfTextLayout_T* RfTextLayout;
+
+/* The child nodes of a native widget during the layout callback. Valid only until the callback returns. */
+typedef struct RfChildren_T* RfChildren;
+
 /* A native widget's view of its node during one callback. Valid only until the callback returns. */
 typedef struct RfWidget_T* RfWidget;
 
@@ -237,6 +243,12 @@ typedef struct RfRect {
     float height;
 } RfRect;
 
+/* A width and a height in logical pixels. */
+typedef struct RfSize {
+    float width;
+    float height;
+} RfSize;
+
 /* One input event in logical pixels. Fields not used by the type are ignored. */
 typedef struct RfInputEvent {
     RfInputType type;
@@ -366,6 +378,24 @@ typedef struct RfTextStyle {
     RfBool32 monospace;
 } RfTextStyle;
 
+/* The size of a text layout. */
+typedef struct RfTextMetrics {
+    float width; /* Width of the widest line. */
+    float height; /* Sum of the line heights. */
+    uint32_t lineCount;
+    size_t textLength; /* Byte length of the text. */
+} RfTextMetrics;
+
+/* One line of a text layout. Positions are relative to the top left of the text. */
+typedef struct RfTextLine {
+    size_t start; /* Byte offset of the first character. */
+    size_t end; /* For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text). */
+    float top;
+    float height;
+    float baseline; /* From the top of the line. */
+    float width; /* Without trailing spaces. */
+} RfTextLine;
+
 /* A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks). */
 typedef void* (RF_CALL *RfWidgetCreateFn)(void* userData, RfWidget widget);
 
@@ -390,6 +420,9 @@ typedef void (RF_CALL *RfWidgetPropsChangedFn)(void* instance, RfWidget widget, 
 /* Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. */
 typedef void (RF_CALL *RfWidgetAccessFn)(void* instance, RfWidget widget, RfAccessBuilder builder);
 
+/* Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). */
+typedef void (RF_CALL *RfWidgetLayoutFn)(void* instance, RfWidget widget, float width, float height, RfChildren children);
+
 /* Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL. */
 typedef struct RfNativeWidgetInfo {
     RfStructureType sType;
@@ -403,6 +436,7 @@ typedef struct RfNativeWidgetInfo {
     RfWidgetCursorFn cursor;
     RfWidgetPropsChangedFn propsChanged;
     RfWidgetAccessFn access;
+    RfWidgetLayoutFn layout; /* NULL: child nodes are laid out by the node's display (flex, grid, block). */
 } RfNativeWidgetInfo;
 
 /* One row of a data list: a key unique in the list, and its fields. */
@@ -476,6 +510,20 @@ typedef RfResult (RF_CALL *PFN_rfWidgetRequestFrame)(RfWidget widget);
 typedef RfResult (RF_CALL *PFN_rfWidgetFocus)(RfWidget widget);
 typedef RfResult (RF_CALL *PFN_rfWidgetEmit)(RfWidget widget, const char* name, size_t nameLength, const RfValue* pPayload);
 typedef RfResult (RF_CALL *PFN_rfWidgetSetProperty)(RfWidget widget, RfAtom property, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfWidgetSetImeArea)(RfWidget widget, const RfRect* pCaret);
+typedef RfResult (RF_CALL *PFN_rfWidgetGetChildren)(RfWidget widget, uint32_t* pCount, RfNode* pChildren);
+typedef RfResult (RF_CALL *PFN_rfWidgetMeasureChild)(RfWidget widget, RfNode child, float availableWidth, float availableHeight, RfSize* pSize);
+typedef RfResult (RF_CALL *PFN_rfChildrenGetCount)(RfChildren children, uint32_t* pCount);
+typedef RfResult (RF_CALL *PFN_rfChildrenGetNode)(RfChildren children, uint32_t index, RfNode* pNode);
+typedef RfResult (RF_CALL *PFN_rfChildrenMeasure)(RfChildren children, uint32_t index, float availableWidth, float availableHeight, RfSize* pSize);
+typedef RfResult (RF_CALL *PFN_rfChildrenPlace)(RfChildren children, uint32_t index, const RfRect* pRect);
+typedef RfResult (RF_CALL *PFN_rfWidgetLayoutText)(RfWidget widget, const char* text, size_t textLength, const RfTextStyle* pStyle, float maxWidth, RfTextLayout* pLayout);
+typedef RfResult (RF_CALL *PFN_rfTextLayoutGetMetrics)(RfTextLayout layout, RfTextMetrics* pMetrics);
+typedef RfResult (RF_CALL *PFN_rfTextLayoutGetLine)(RfTextLayout layout, uint32_t index, RfTextLine* pLine);
+typedef RfResult (RF_CALL *PFN_rfTextLayoutGetCaret)(RfTextLayout layout, size_t offset, RfRect* pCaret);
+typedef RfResult (RF_CALL *PFN_rfTextLayoutHitTest)(RfTextLayout layout, float x, float y, size_t* pOffset);
+typedef RfResult (RF_CALL *PFN_rfTextLayoutGetSelectionRects)(RfTextLayout layout, size_t start, size_t end, uint32_t* pCount, RfRect* pRects);
+typedef RfResult (RF_CALL *PFN_rfPaintTextLayout)(RfPainter painter, RfTextLayout layout, float x, float y, uint32_t color);
 typedef RfResult (RF_CALL *PFN_rfPaintRect)(RfPainter painter, const RfRect* pRect, float radius, uint32_t color);
 typedef RfResult (RF_CALL *PFN_rfPaintGradient)(RfPainter painter, const RfRect* pRect, float radius, uint32_t topColor, uint32_t bottomColor);
 typedef RfResult (RF_CALL *PFN_rfPaintBorder)(RfPainter painter, const RfRect* pRect, float radius, float width, uint32_t color);
@@ -617,6 +665,79 @@ RF_API RfResult RF_CALL rfWidgetEmit(RfWidget widget, const char* name, size_t n
 /* Set a property of the widget's node (applied when the callback returns). [thread: owner] */
 RF_API RfResult RF_CALL rfWidgetSetProperty(RfWidget widget, RfAtom property, const RfValue* pValue);
 
+/* Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves. [thread: owner]
+ * pCaret (in, optional): NULL: no caret area any more.
+ */
+RF_API RfResult RF_CALL rfWidgetSetImeArea(RfWidget widget, const RfRect* pCaret);
+
+/* The child nodes of the widget's node, in tree order. Two-call idiom. [thread: owner]
+ * pCount (inout)
+ * pChildren (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfWidgetGetChildren(RfWidget widget, uint32_t* pCount, RfNode* pChildren);
+
+/* The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere. [thread: owner]
+ * pSize (out)
+ */
+RF_API RfResult RF_CALL rfWidgetMeasureChild(RfWidget widget, RfNode child, float availableWidth, float availableHeight, RfSize* pSize);
+
+/* How many child nodes the widget has. [thread: owner]
+ * pCount (out)
+ */
+RF_API RfResult RF_CALL rfChildrenGetCount(RfChildren children, uint32_t* pCount);
+
+/* The child at an index, in tree order. [thread: owner]
+ * pNode (out)
+ */
+RF_API RfResult RF_CALL rfChildrenGetNode(RfChildren children, uint32_t index, RfNode* pNode);
+
+/* Like rfWidgetMeasureChild, by index. [thread: owner]
+ * pSize (out)
+ */
+RF_API RfResult RF_CALL rfChildrenMeasure(RfChildren children, uint32_t index, float availableWidth, float availableHeight, RfSize* pSize);
+
+/* Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden. [thread: owner] */
+RF_API RfResult RF_CALL rfChildrenPlace(RfChildren children, uint32_t index, const RfRect* pRect);
+
+/* Shape text with the engine's fonts. The layout is valid until the callback returns. [thread: owner]
+ * text (in, len=textLength)
+ * pStyle (in, optional): NULL: the node's computed style.
+ * maxWidth (in): Wrap lines at this width; 0: no wrapping.
+ * pLayout (out)
+ */
+RF_API RfResult RF_CALL rfWidgetLayoutText(RfWidget widget, const char* text, size_t textLength, const RfTextStyle* pStyle, float maxWidth, RfTextLayout* pLayout);
+
+/* Width, height, line count and byte length. [thread: owner]
+ * pMetrics (out)
+ */
+RF_API RfResult RF_CALL rfTextLayoutGetMetrics(RfTextLayout layout, RfTextMetrics* pMetrics);
+
+/* Line `index` (0..lineCount). [thread: owner]
+ * pLine (out)
+ */
+RF_API RfResult RF_CALL rfTextLayoutGetLine(RfTextLayout layout, uint32_t index, RfTextLine* pLine);
+
+/* Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start. [thread: owner]
+ * pCaret (out)
+ */
+RF_API RfResult RF_CALL rfTextLayoutGetCaret(RfTextLayout layout, size_t offset, RfRect* pCaret);
+
+/* The byte offset of the character boundary nearest to a point (relative to the top left of the text). [thread: owner]
+ * pOffset (out)
+ */
+RF_API RfResult RF_CALL rfTextLayoutHitTest(RfTextLayout layout, float x, float y, size_t* pOffset);
+
+/* The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom. [thread: owner]
+ * pCount (inout)
+ * pRects (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfTextLayoutGetSelectionRects(RfTextLayout layout, size_t start, size_t end, uint32_t* pCount, RfRect* pRects);
+
+/* Draw a text layout with its top left corner at (x, y). [thread: owner]
+ * color (in): Straight alpha 0xAARRGGBB.
+ */
+RF_API RfResult RF_CALL rfPaintTextLayout(RfPainter painter, RfTextLayout layout, float x, float y, uint32_t color);
+
 /* A filled rectangle with optional round corners. [thread: owner]
  * color (in): Straight alpha 0xAARRGGBB.
  */
@@ -700,7 +821,7 @@ RF_API RfResult RF_CALL rfBeginTransaction(RfContext context);
 /* Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. [thread: any] */
 RF_API RfResult RF_CALL rfCommitTransaction(RfContext context);
 
-/* Create a detached node of a registered type. The handle is valid immediately, even when queued. [thread: any]
+/* Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued. [thread: any]
  * pNode (out)
  */
 RF_API RfResult RF_CALL rfCreateNode(RfContext context, RfAtom typeName, RfNode* pNode);
@@ -828,7 +949,7 @@ RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, 
 /* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
 RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
 
-/* The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited. [thread: owner]
+/* The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. [thread: owner]
  * pRect (out)
  */
 RF_API RfResult RF_CALL rfGetImeArea(RfContext context, RfRect* pRect);
