@@ -138,9 +138,16 @@ pub const ATOMS: &[&str] = &[
     "toolbar",
     "statusbar",
     "splitter",
+    "tree",
+    "treeitem",
     "label",
     "label-key",
     "value-text",
+    "level",
+    "expanded",
+    "true",
+    "false",
+    "selected",
     "focusable",
     "on-click",
     "on-press",
@@ -313,45 +320,52 @@ pub mod atoms {
     pub const TOOLBAR: Atom = Atom(129);
     pub const STATUSBAR: Atom = Atom(130);
     pub const SPLITTER: Atom = Atom(131);
-    pub const LABEL: Atom = Atom(132);
-    pub const LABEL_KEY: Atom = Atom(133);
-    pub const VALUE_TEXT: Atom = Atom(134);
-    pub const FOCUSABLE: Atom = Atom(135);
-    pub const ON_CLICK: Atom = Atom(136);
-    pub const ON_PRESS: Atom = Atom(137);
-    pub const ON_RELEASE: Atom = Atom(138);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(139);
-    pub const ON_KEY: Atom = Atom(140);
-    pub const ON_HOVER: Atom = Atom(141);
-    pub const ON_DISMISS: Atom = Atom(142);
-    pub const ON_DRAG: Atom = Atom(143);
-    pub const BOX: Atom = Atom(144);
-    pub const TEXT_KEY: Atom = Atom(145);
-    pub const TEXT_ARGS: Atom = Atom(146);
-    pub const SVG: Atom = Atom(147);
-    pub const SRC: Atom = Atom(148);
-    pub const INPUT: Atom = Atom(149);
-    pub const PLACEHOLDER: Atom = Atom(150);
-    pub const PLACEHOLDER_KEY: Atom = Atom(151);
-    pub const ON_CHANGE: Atom = Atom(152);
-    pub const ON_SUBMIT: Atom = Atom(153);
-    pub const TEXTAREA: Atom = Atom(154);
-    pub const TAB_INSERTS: Atom = Atom(155);
-    pub const RESIZES: Atom = Atom(156);
-    pub const AXIS: Atom = Atom(157);
-    pub const HORIZONTAL: Atom = Atom(158);
-    pub const VERTICAL: Atom = Atom(159);
-    pub const INVERT: Atom = Atom(160);
-    pub const SPAN: Atom = Atom(161);
-    pub const B: Atom = Atom(162);
-    pub const CODE: Atom = Atom(163);
-    pub const REPEAT: Atom = Atom(164);
-    pub const ROW_HEIGHT: Atom = Atom(165);
-    pub const FIT: Atom = Atom(166);
-    pub const CONTAIN: Atom = Atom(167);
-    pub const COVER: Atom = Atom(168);
-    pub const FILL: Atom = Atom(169);
-    pub const CANVAS: Atom = Atom(170);
+    pub const TREE: Atom = Atom(132);
+    pub const TREEITEM: Atom = Atom(133);
+    pub const LABEL: Atom = Atom(134);
+    pub const LABEL_KEY: Atom = Atom(135);
+    pub const VALUE_TEXT: Atom = Atom(136);
+    pub const LEVEL: Atom = Atom(137);
+    pub const EXPANDED: Atom = Atom(138);
+    pub const TRUE: Atom = Atom(139);
+    pub const FALSE: Atom = Atom(140);
+    pub const SELECTED: Atom = Atom(141);
+    pub const FOCUSABLE: Atom = Atom(142);
+    pub const ON_CLICK: Atom = Atom(143);
+    pub const ON_PRESS: Atom = Atom(144);
+    pub const ON_RELEASE: Atom = Atom(145);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(146);
+    pub const ON_KEY: Atom = Atom(147);
+    pub const ON_HOVER: Atom = Atom(148);
+    pub const ON_DISMISS: Atom = Atom(149);
+    pub const ON_DRAG: Atom = Atom(150);
+    pub const BOX: Atom = Atom(151);
+    pub const TEXT_KEY: Atom = Atom(152);
+    pub const TEXT_ARGS: Atom = Atom(153);
+    pub const SVG: Atom = Atom(154);
+    pub const SRC: Atom = Atom(155);
+    pub const INPUT: Atom = Atom(156);
+    pub const PLACEHOLDER: Atom = Atom(157);
+    pub const PLACEHOLDER_KEY: Atom = Atom(158);
+    pub const ON_CHANGE: Atom = Atom(159);
+    pub const ON_SUBMIT: Atom = Atom(160);
+    pub const TEXTAREA: Atom = Atom(161);
+    pub const TAB_INSERTS: Atom = Atom(162);
+    pub const RESIZES: Atom = Atom(163);
+    pub const AXIS: Atom = Atom(164);
+    pub const HORIZONTAL: Atom = Atom(165);
+    pub const VERTICAL: Atom = Atom(166);
+    pub const INVERT: Atom = Atom(167);
+    pub const SPAN: Atom = Atom(168);
+    pub const B: Atom = Atom(169);
+    pub const CODE: Atom = Atom(170);
+    pub const REPEAT: Atom = Atom(171);
+    pub const ROW_HEIGHT: Atom = Atom(172);
+    pub const FIT: Atom = Atom(173);
+    pub const CONTAIN: Atom = Atom(174);
+    pub const COVER: Atom = Atom(175);
+    pub const FILL: Atom = Atom(176);
+    pub const CANVAS: Atom = Atom(177);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -417,10 +431,13 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
             BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
             BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
-            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
+            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
             BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, doc: "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)." },
             BuiltinProp { name: "label-key", kind: PropKind::String, default: "", flags: 0, doc: "Like label, from the active language table." },
             BuiltinProp { name: "value-text", kind: PropKind::String, default: "", flags: 0, doc: "Accessible value of sliders, spin buttons and similar (e.g. '0.35')." },
+            BuiltinProp { name: "level", kind: PropKind::Int, default: "0", flags: 0, doc: "Accessible level of a tree item: 1 for a top-level item. 0: not set." },
+            BuiltinProp { name: "expanded", kind: PropKind::Enum(&["none", "true", "false"]), default: "none", flags: 0, doc: "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open." },
+            BuiltinProp { name: "selected", kind: PropKind::Bool, default: "false", flags: 0, doc: "Accessible state: the item is selected (tree items, list options)." },
             BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },

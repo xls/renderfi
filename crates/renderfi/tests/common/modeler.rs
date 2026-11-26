@@ -58,8 +58,50 @@ fn load_widgets(ui: &mut Ui, theme: &str, lang: &str) -> (NodeId, widgets::Widge
     // takes input makes its own with `Dock::attach` (see apps/modeler).
     widgets::dock::Dock::attach(ui, dock_node(ui)).unwrap_or_else(|e| panic!("dock: {e}"));
     // build the widgets' parts (arrows, thumbs, ...)
-    let w = widgets::Widgets::new(ui).unwrap_or_else(|e| panic!("widgets: {e}"));
+    let mut w = widgets::Widgets::new(ui).unwrap_or_else(|e| panic!("widgets: {e}"));
+    fill_outliner(ui, &mut w);
     (root, w)
+}
+
+/// The outliner's tree-view.
+pub fn outliner_node(ui: &Ui) -> NodeId {
+    ui.find("outliner-tree").expect("modeler.rfml has a #outliner-tree")
+}
+
+/// Give the outliner its demo scene. Each `Widgets` keeps its own models,
+/// so an app that makes its own `Widgets` calls this again.
+pub fn fill_outliner(ui: &mut Ui, w: &mut widgets::Widgets) {
+    let tree = outliner_node(ui);
+    w.set_tree_model(ui, tree, outliner_model()).unwrap_or_else(|e| panic!("outliner: {e}"));
+}
+
+/// Scene Collection > Camera, Light, Cube > Bevel modifier, Suzanne, and a
+/// "Big collection" of 10,000 items (100 groups of 99 objects) to show
+/// that a large scene stays fast. Cube is selected.
+pub fn outliner_model() -> widgets::tree_view::TreeModel {
+    use widgets::tree_view::{Toggle, TreeModel};
+    let mut m = TreeModel::with_toggles(vec![Toggle::visible(), Toggle::lock()]);
+    let scene = m.add_with_icon(None, "Scene Collection", "ol-collection");
+    m.add_with_icon(Some(scene), "Camera", "ol-camera");
+    m.add_with_icon(Some(scene), "Light", "ol-light");
+    let cube = m.add_with_icon(Some(scene), "Cube", "ol-mesh");
+    m.add_with_icon(Some(cube), "Bevel modifier", "ol-modifier");
+    m.add_with_icon(Some(scene), "Suzanne", "ol-mesh");
+    let big = m.add_with_icon(Some(scene), "Big collection", "ol-collection");
+    for g in 0..100 {
+        let group = m.add_with_icon(Some(big), format!("Group {g:02}"), "ol-collection");
+        for o in 0..99 {
+            m.add_with_icon(Some(group), format!("Object {:04}", g * 99 + o), "ol-mesh");
+        }
+    }
+    m.set_expanded(scene, true);
+    m.set_expanded(cube, true);
+    // everything is visible; nothing is locked
+    for id in m.preorder() {
+        m.set_flag(id, 0, true);
+    }
+    m.select_only(cube);
+    m
 }
 
 /// The `<dock>` of the work area.
