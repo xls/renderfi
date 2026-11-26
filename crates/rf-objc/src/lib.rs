@@ -443,7 +443,7 @@ pub mod encoding {
 /// ```ignore
 /// extern "C" fn key_down(this: Id, _cmd: Sel, event: Id) { ... }
 ///
-/// let mut b = ClassBuilder::new("RfView", class!("NSView")).unwrap();
+/// let mut b = unsafe { ClassBuilder::new(c"RfView", class!("NSView")) }.unwrap();
 /// b.add_pointer_ivar(c"rf_state");
 /// b.add_protocol(c"NSTextInputClient");
 /// unsafe { b.add_method(sel!("keyDown:"), imp!(key_down: extern "C" fn(Id, Sel, Id)), &[VOID, ID]) };
@@ -454,7 +454,10 @@ pub struct ClassBuilder(Class);
 impl ClassBuilder {
     /// Starts a subclass of `superclass`. `None` when a class with this
     /// name already exists.
-    pub fn new(name: &CStr, superclass: Class) -> Option<ClassBuilder> {
+    ///
+    /// # Safety
+    /// `superclass` is a class (from [`class!`], not null).
+    pub unsafe fn new(name: &CStr, superclass: Class) -> Option<ClassBuilder> {
         // SAFETY: a valid superclass and a NUL-terminated name.
         let cls = unsafe { objc_allocateClassPair(superclass, name.as_ptr(), 0) };
         (!cls.is_null()).then_some(ClassBuilder(cls))

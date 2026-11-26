@@ -169,6 +169,11 @@ extern "C" fn mouse_button(this: Id, _cmd: Sel, event: Id) {
         let (x, y) = event_point(&st, event);
         let mods = event_mods(&st, event);
         st.shared.push(Event::PointerButton { window: st.id, x, y, button, pressed, mods });
+        // A drag that ended outside the window: the pointer left earlier
+        // (see `mouse_exited`), say so now.
+        if !pressed && !st.pointer_inside.get() && msg![NSUInteger; class!("NSEvent"), "pressedMouseButtons"] == 0 {
+            st.shared.push(Event::PointerLeft { window: st.id });
+        }
     }
 }
 
@@ -753,7 +758,8 @@ pub fn class() -> Class {
 }
 
 fn build_class() -> Class {
-    let mut b = ClassBuilder::new(c"RfView", class!("NSView")).expect("the class RfView exists once");
+    // SAFETY: NSView is a class.
+    let mut b = unsafe { ClassBuilder::new(c"RfView", class!("NSView")) }.expect("the class RfView exists once");
     b.add_pointer_ivar(STATE);
     // AppKit only makes an input context for views that say they follow
     // NSTextInputClient.
@@ -862,12 +868,12 @@ fn build_class() -> Class {
     b.register()
 }
 
-/// Finishes a new view: the tracking area (pointer enter, leave, move and
-/// cursor updates over the whole visible view) and the drop formats.
+/// Finishes a new view: the tracking area (pointer enter, leave and move
+/// over the whole visible view) and the drop formats.
 pub unsafe fn configure(view: Id) {
     // SAFETY: a live RfView; main thread. The view retains the area.
     unsafe {
-        let options = TRACK_ENTER_EXIT | TRACK_MOVED | TRACK_CURSOR_UPDATE | TRACK_ACTIVE_IN_ACTIVE_APP | TRACK_IN_VISIBLE_RECT;
+        let options = TRACK_ENTER_EXIT | TRACK_MOVED | TRACK_ACTIVE_IN_ACTIVE_APP | TRACK_IN_VISIBLE_RECT;
         let area = msg![Id; msg![Id; class!("NSTrackingArea"), "alloc"], "initWithRect:options:owner:userInfo:", NSRect::default(), options, view, NIL];
         msg![(); view, "addTrackingArea:", area];
         rf_objc::release(area);

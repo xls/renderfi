@@ -201,18 +201,19 @@ unsafe fn build_menu(app: Id) {
 fn delegate_class() -> Class {
     static CLASS: OnceLock<usize> = OnceLock::new();
     *CLASS.get_or_init(|| {
-        let mut b = ClassBuilder::new(c"RfAppDelegate", class!("NSObject")).expect("the class RfAppDelegate exists once");
-        b.add_protocol(c"NSApplicationDelegate");
-        // SAFETY: each function has the C signature of its selector.
+        // SAFETY: NSObject is a class; each function has the C signature
+        // of its selector.
         unsafe {
+            let mut b = ClassBuilder::new(c"RfAppDelegate", class!("NSObject")).expect("the class RfAppDelegate exists once");
+            b.add_protocol(c"NSApplicationDelegate");
             b.add_method(sel!("applicationDidFinishLaunching:"), imp!(did_finish_launching: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
             b.add_method(sel!("applicationShouldTerminate:"), imp!(should_terminate: extern "C" fn(Id, Sel, Id) -> NSUInteger), &[NSUINTEGER, ID]);
             b.add_method(sel!("applicationShouldTerminateAfterLastWindowClosed:"), imp!(answer_no: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
             b.add_method(sel!("applicationSupportsSecureRestorableState:"), imp!(answer_yes: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
             b.add_method(sel!("applicationDidResignActive:"), imp!(did_resign_active: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
             b.add_method(sel!("rfAppearanceChanged:"), imp!(appearance_notification: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
+            b.register() as usize
         }
-        b.register() as usize
     }) as Class
 }
 

@@ -13,8 +13,10 @@ cd "$(dirname "$0")/.."
 cmd="${1:-check}"
 if [ -n "$RF_TOOLCHAIN_BIN" ]; then
     export RUSTC="$RF_TOOLCHAIN_BIN/rustc"
+    export PATH="$RF_TOOLCHAIN_BIN:$PATH"
     cargo="$RF_TOOLCHAIN_BIN/cargo"
-    [ "$cmd" = clippy ] && export PATH="$RF_TOOLCHAIN_BIN:$PATH"
+    # run the toolchain's own cargo-clippy, not a rustup link on PATH
+    [ "$cmd" = clippy ] && cargo="$RF_TOOLCHAIN_BIN/cargo-clippy"
 else
     cargo=cargo
 fi

@@ -118,7 +118,6 @@ pub const WINDOW_ABOVE: isize = 1;
 // NSTrackingAreaOptions
 pub const TRACK_ENTER_EXIT: NSUInteger = 0x01;
 pub const TRACK_MOVED: NSUInteger = 0x02;
-pub const TRACK_CURSOR_UPDATE: NSUInteger = 0x04;
 pub const TRACK_ACTIVE_IN_ACTIVE_APP: NSUInteger = 0x40;
 pub const TRACK_IN_VISIBLE_RECT: NSUInteger = 0x200;
 
