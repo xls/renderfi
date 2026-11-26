@@ -2,9 +2,10 @@
 //!
 //! Structure:
 //! - [`Ctx::compute`] sizes (and in `Mode::Layout` also lays out) one node
-//!   under a set of constraints. Measure-mode results are cached per call of
-//!   `compute_layout`, keyed by node + quantised constraints, so every node is
-//!   measured a bounded number of times regardless of nesting depth.
+//!   under a set of constraints. Results are cached per node and exact
+//!   constraints in a [`LayoutCache`] (`algo/cache.rs`): every node is
+//!   measured a bounded number of times regardless of nesting depth, and a
+//!   cache kept between calls makes the next layout visit only what changed.
 //! - Leaves (no children) are sized through [`LayoutTree::measure`].
 //! - Containers run one layout mode: flexbox ([`Ctx::flex`] in this file,
 //!   modelled on CSS Flexbox Level 1 section 9), block flow (`algo/block.rs`)
@@ -18,10 +19,10 @@
 //! **border box** (`box-sizing: border-box`, as in Yoga/Taffy/React Native).
 
 mod block;
+mod cache;
 mod grid;
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+pub use cache::LayoutCache;
 
 use crate::{
     AlignContent, AlignItems, AlignSelf, AvailableSpace, Dimension, Display, Edges, FlexDirection, FlexWrap,
@@ -30,113 +31,11 @@ use crate::{
 use AvailableSpace::{Definite, MaxContent, MinContent};
 
 // ---------------------------------------------------------------------------
-// Small fast hasher (FxHash-style) so the cache stays cheap. Zero deps.
-// ---------------------------------------------------------------------------
-
-#[derive(Default, Clone, Copy)]
-struct FxHasher {
-    hash: u64,
-}
-
-const FX_K: u64 = 0xf135_7aea_2e62_a9c5;
-
-impl FxHasher {
-    #[inline]
-    fn add(&mut self, w: u64) {
-        self.hash = self.hash.wrapping_add(w).wrapping_mul(FX_K);
-    }
-}
-
-impl Hasher for FxHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let (chunks, rem) = bytes.as_chunks::<8>();
-        for c in chunks {
-            self.add(u64::from_le_bytes(*c));
-        }
-        if !rem.is_empty() {
-            let mut buf = [0u8; 8];
-            buf[..rem.len()].copy_from_slice(rem);
-            self.add(u64::from_le_bytes(buf));
-        }
-    }
-    fn write_u8(&mut self, i: u8) {
-        self.add(i as u64)
-    }
-    fn write_u16(&mut self, i: u16) {
-        self.add(i as u64)
-    }
-    fn write_u32(&mut self, i: u32) {
-        self.add(i as u64)
-    }
-    fn write_i32(&mut self, i: i32) {
-        self.add(i as u32 as u64)
-    }
-    fn write_u64(&mut self, i: u64) {
-        self.add(i)
-    }
-    fn write_usize(&mut self, i: usize) {
-        self.add(i as u64)
-    }
-    fn finish(&self) -> u64 {
-        self.hash.rotate_left(26)
-    }
-}
-
-type FxBuild = BuildHasherDefault<FxHasher>;
-
-/// Quantised measurement constraints:
-/// [known w, known h, avail w, avail h, parent w, parent h, flags].
-type Key = [i32; 7];
-
-/// Per-node measurement cache: a few constraint sets per node stored inline
-/// (good locality; one small hash lookup per node). Nodes that see more
-/// constraint sets spill into `Ctx::overflow`, so nothing is ever evicted.
-const SLOTS: usize = 8;
-
-#[derive(Clone, Copy)]
-struct NodeCache {
-    keys: [Key; SLOTS],
-    outs: [Output; SLOTS],
-    len: u8,
-}
-
-impl NodeCache {
-    const EMPTY: NodeCache = NodeCache { keys: [[0; 7]; SLOTS], outs: [Output::ZERO; SLOTS], len: 0 };
-    fn get(&self, k: &Key) -> Option<Output> {
-        (0..self.len as usize).find(|&i| self.keys[i] == *k).map(|i| self.outs[i])
-    }
-    fn full(&self) -> bool {
-        self.len as usize == SLOTS
-    }
-    fn insert(&mut self, k: Key, v: Output) {
-        let i = self.len as usize;
-        self.keys[i] = k;
-        self.outs[i] = v;
-        self.len += 1;
-    }
-}
-
-/// Quantise a non-negative length to 1/64 px. Negative values are tags.
-fn q(v: f32) -> i32 {
-    (v.max(0.0) * 64.0).round().min(2.0e9) as i32
-}
-fn q_opt(v: Option<f32>) -> i32 {
-    v.map_or(-1, q)
-}
-fn q_avail(a: AvailableSpace) -> i32 {
-    match a {
-        Definite(v) => q(v),
-        MinContent => -1,
-        MaxContent => -2,
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Inputs / outputs
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     /// Only compute the border-box size (cached).
     Measure,
     /// Compute size and write layouts of all descendants (not cached; runs once per node).
@@ -144,7 +43,7 @@ enum Mode {
 }
 
 #[derive(Clone, Copy)]
-struct Inputs {
+pub(super) struct Inputs {
     /// Border-box sizes already fixed by the parent.
     known: Size<Option<f32>>,
     /// Size of the containing block's content box (percentage base).
@@ -200,8 +99,8 @@ impl Collapse {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Output {
-    size: Size<f32>,
+pub(super) struct Output {
+    pub(super) size: Size<f32>,
     content: Size<f32>,
     /// Block flow only: margins of the first / last children that collapse
     /// through this box's top / bottom edge (the box's own margins are not
@@ -211,15 +110,19 @@ struct Output {
     /// Block flow only: the box is empty, so its top and bottom margins
     /// collapse together (`top == bottom` then holds everything inside).
     through: bool,
+    /// The size came from the constraints and the node's own style alone:
+    /// no child and no measured content had a say in it.
+    fixed: bool,
 }
 
 impl Output {
-    const ZERO: Output = Output {
+    pub(super) const ZERO: Output = Output {
         size: Size { width: 0.0, height: 0.0 },
         content: Size { width: 0.0, height: 0.0 },
         top: Collapse::ZERO,
         bottom: Collapse::ZERO,
         through: false,
+        fixed: false,
     };
     fn sized(size: Size<f32>) -> Output {
         Output { size, ..Output::ZERO }
@@ -512,7 +415,9 @@ impl Frame {
     /// In measure mode a box whose size is already fixed needs no work.
     fn early(&self, inp: &Inputs) -> Option<Output> {
         match (inp.mode, self.s.size.width, self.s.size.height) {
-            (Mode::Measure, Some(width), Some(height)) => Some(Output::sized(Size { width, height })),
+            (Mode::Measure, Some(width), Some(height)) => {
+                Some(Output { fixed: true, ..Output::sized(Size { width, height }) })
+            }
             _ => None,
         }
     }
@@ -548,6 +453,10 @@ impl Extent {
             height: (self.bottom - bx.bor.top + bx.pad.bottom).max(0.0),
         }
     }
+}
+
+fn content_size(content: Size<f32>) -> Size<f32> {
+    Size { width: san(content.width).max(0.0), height: san(content.height).max(0.0) }
 }
 
 // ---------------------------------------------------------------------------
@@ -715,17 +624,24 @@ struct Ctx<'t, T: LayoutTree> {
     /// Read-only during the computation, so styles can be borrowed without
     /// cloning; layouts are buffered in `out` and written back at the end.
     tree: &'t T,
-    ids: HashMap<T::NodeId, u32, FxBuild>,
-    cache: Vec<NodeCache>,
-    overflow: HashMap<(u32, Key), Output, FxBuild>,
+    cache: &'t mut LayoutCache<T::NodeId>,
     out: Vec<(T::NodeId, Layout)>,
 }
 
-pub(crate) fn compute_root<T: LayoutTree>(tree: &mut T, root: T::NodeId, available: Size<AvailableSpace>) {
+pub(crate) fn compute_root<T: LayoutTree>(
+    tree: &mut T,
+    root: T::NodeId,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) {
     let available = Size { width: san_avail(available.width), height: san_avail(available.height) };
-    let mut ctx =
-        Ctx { tree: &*tree, ids: HashMap::default(), cache: Vec::new(), overflow: HashMap::default(), out: Vec::new() };
+    cache.trim();
+    let roots = std::mem::take(&mut cache.roots);
+    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new() };
     ctx.root(root, available);
+    for r in roots {
+        ctx.boundary(r);
+    }
     let out = std::mem::take(&mut ctx.out);
     for (node, layout) in out {
         tree.set_layout(node, layout);
@@ -761,12 +677,24 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         self.set(root, 0.0, 0.0, out.size, out.content);
     }
 
+    /// Lay out a relayout boundary again (see `algo/cache.rs`): something
+    /// below it changed, its own constraints and size did not.
+    fn boundary(&mut self, node: T::NodeId) {
+        // not stale any more: the layout from the root already came by
+        let Some((inp, old)) = self.cache.stale(self.tree.index(node)) else { return };
+        let out = self.compute(node, inp);
+        debug_assert!(out.size == old.size, "a relayout boundary changed its size");
+        if let Some(l) = self.tree.layout(node) {
+            self.out.push((node, Layout { content_size: content_size(out.content), ..l }));
+        }
+    }
+
     fn set(&mut self, node: T::NodeId, x: f32, y: f32, size: Size<f32>, content: Size<f32>) {
         self.out.push((
             node,
             Layout {
                 rect: Rect { x: san(x), y: san(y), width: san(size.width).max(0.0), height: san(size.height).max(0.0) },
-                content_size: Size { width: san(content.width).max(0.0), height: san(content.height).max(0.0) },
+                content_size: content_size(content),
             },
         ));
     }
@@ -782,6 +710,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     fn hide(&mut self, node: T::NodeId) {
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {
+            // hidden before and nothing changed below: still all zero
+            if !self.cache.hide(self.tree.index(n)) {
+                continue;
+            }
             self.out.push((n, Layout::default()));
             for i in 0..self.tree.child_count(n) {
                 stack.push(self.tree.child(n, i));
@@ -852,33 +784,16 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         // start a new block formatting context.
         inp.collapse &= !leaf && style.display == Display::Block && style.overflow == Overflow::Visible;
 
-        let key = if inp.mode == Mode::Measure {
-            let k: Key = [
-                q_opt(inp.known.width),
-                q_opt(inp.known.height),
-                q_avail(inp.avail.width),
-                q_avail(inp.avail.height),
-                q_opt(inp.parent.width),
-                q_opt(inp.parent.height),
-                inp.ignore_size as i32 | (inp.indefinite as i32) << 4 | (inp.collapse as i32) << 8,
-            ];
-            let cache = &mut self.cache;
-            let idx = *self.ids.entry(node).or_insert_with(|| {
-                cache.push(NodeCache::EMPTY);
-                (cache.len() - 1) as u32
-            }) as usize;
-            let slot = &self.cache[idx];
-            let hit = match slot.get(&k) {
-                None if slot.full() => self.overflow.get(&(idx as u32, k)).copied(),
-                h => h,
-            };
-            if let Some(out) = hit {
-                return out;
-            }
-            Some((idx, k))
-        } else {
-            None
+        let idx = self.tree.index(node);
+        let key = cache::key(&inp);
+        let hit = match inp.mode {
+            Mode::Measure => self.cache.measured(idx, &key),
+            // same constraints and nothing changed below: the subtree keeps its layout
+            Mode::Layout => self.cache.laid_out(idx, &key),
         };
+        if let Some(out) = hit {
+            return out;
+        }
 
         let out = if leaf {
             self.leaf(node, style, inp)
@@ -889,13 +804,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 _ => self.flex(node, style, inp),
             }
         };
-        if let Some((idx, k)) = key {
+        match inp.mode {
             // Content size is only reported in layout mode.
-            let cached = Output { content: Size::default(), ..out };
-            if self.cache[idx].full() {
-                self.overflow.insert((idx as u32, k), cached);
-            } else {
-                self.cache[idx].insert(k, cached);
+            Mode::Measure => self.cache.set_measured(idx, key, Output { content: Size::default(), ..out }),
+            Mode::Layout => {
+                // with both sizes given (and no margins to pass on) the content has no say
+                let fixed = inp.known.width.is_some() && inp.known.height.is_some() && !inp.collapse;
+                self.cache.set_laid_out(idx, key, inp, out, fixed);
             }
         }
         out
@@ -929,6 +844,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         };
         Output {
+            fixed: s.size.width.is_some() && s.size.height.is_some(),
             size: Size { width: w, height: h },
             content: Size { width: (w - hsum(&bor)).max(0.0), height: (h - vsum(&bor)).max(0.0) },
             // An empty block box lets its own margins collapse together.
@@ -1379,6 +1295,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let known = Size { width: Some(w), height: Some(h) };
         let avail = Size { width: Definite(w), height: Definite(h) };
         let out = self.compute(c, Inputs { mode: Mode::Layout, ..Inputs::measure(known, base, avail) });
+        self.cache.set_absolute(self.tree.index(c));
         self.place(c, x, y, out, (mr, mb), ext);
     }
 }

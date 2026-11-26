@@ -9,6 +9,7 @@ use Dimension::{Auto, Percent, Px};
 
 mod block;
 mod grid;
+mod incremental;
 
 #[derive(Clone, Copy)]
 enum Measure {
@@ -75,6 +76,15 @@ impl LayoutTree for Tree {
     }
     fn child(&self, node: usize, index: usize) -> usize {
         self.nodes[node].children[index]
+    }
+    fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes.iter().position(|n| n.children.contains(&node))
+    }
+    fn index(&self, node: usize) -> usize {
+        node
+    }
+    fn layout(&self, node: usize) -> Option<Layout> {
+        self.nodes[node].layout
     }
     fn style(&self, node: usize) -> &Style {
         &self.nodes[node].style
