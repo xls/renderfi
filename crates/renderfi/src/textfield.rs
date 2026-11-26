@@ -376,28 +376,38 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     }
 }
 
-/// The rectangles of the byte range `a..z`, one per line (only lines in
-/// the band `top..bottom`), relative to the top left of the text. With
-/// `full`, a selected line break reaches to x = `full`, like the selection
-/// in code editors.
+/// The rectangles of the byte range `a..z` (only lines in the band
+/// `top..bottom`), relative to the top left of the text: one per line, or
+/// one per piece of a line where text of both directions is selected
+/// (`TextLayout::line_range`). With `full`, a selected line break reaches
+/// to x = `full`, like the selection in code editors (in a right-to-left
+/// paragraph: to the left edge).
 pub(crate) fn range_rects(b: &TextBlock, (a, z): (usize, usize), (top, bottom): (f32, f32), full: Option<f32>, mut emit: impl FnMut(Rect)) {
     for (p, ln) in b.lines_in(top, bottom) {
-        let (lo, hi) = (a.max(ln.start), z.min(ln.end));
         // a wrapped line ends before its `end` (that offset is on the next line)
         let past_end = z > ln.end && !ln.soft;
-        if lo > hi || (lo == hi && !past_end) || (ln.soft && lo >= ln.end) {
+        if a > ln.end || z < ln.start || (a >= ln.end && !past_end) {
             continue;
         }
-        let x_at = |i: usize| p.layout.caret(i - p.start).0;
-        let x0 = x_at(lo);
-        let x1 = match full {
-            Some(f) if past_end => f.max(x0 + 4.0),
-            // a wrapped line selected to its end: up to its last letter
-            _ if ln.soft && hi >= ln.end => ln.width.max(x0),
-            _ => x_at(hi),
-        };
-        if x1 > x0 {
+        // the line break: from the end of the text to the edge
+        let mut tail = None;
+        if let Some(f) = full.filter(|_| past_end) {
+            let end = p.layout.caret(ln.end - p.start).0;
+            tail = Some(if ln.rtl { (end.min(0.0) - 4.0, end) } else { (end, f.max(end + 4.0)) });
+        }
+        p.layout.line_range(ln.index, a.saturating_sub(p.start), z.saturating_sub(p.start), &mut |x0, x1| {
+            // the piece that ends the line goes on over the line break
+            let (x0, x1) = match tail {
+                Some((t0, t1)) if x1 == t0 || x0 == t1 => {
+                    tail = None;
+                    (x0.min(t0), x1.max(t1))
+                }
+                _ => (x0, x1),
+            };
             emit(Rect::new(x0, ln.top, x1 - x0, ln.height));
+        });
+        if let Some((t0, t1)) = tail {
+            emit(Rect::new(t0, ln.top, t1 - t0, ln.height));
         }
     }
 }

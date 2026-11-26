@@ -226,6 +226,7 @@ Every CSS property is also an attribute, and the other way round. These are the 
 - `style="..."` is CSS declarations. It is the strongest source (like an inline style). It cannot use `var()`: put that in a stylesheet.
 - An unknown name inside `style` is reported as `unknown attribute 'style'`. Look at the names inside it.
 - `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
+- `dir="rtl"` makes the node and everything below it right to left (`dir="ltr"` turns a part back). On the root it mirrors the whole UI: see [right-to-left languages](themes-and-languages.md#right-to-left-languages).
 
 The list of properties is in [CSS](css.md#properties). `docs/api.json` has the same list as data (also from C: `rfGetSchemaJson`).
 

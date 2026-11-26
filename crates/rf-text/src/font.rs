@@ -56,6 +56,8 @@ pub(crate) struct FontInfo {
     pub gpos: Option<Tab>,
     /// For each kerning lookup: PairPos subtable offsets relative to the GPOS table.
     pub gpos_lookups: Vec<Vec<u32>>,
+    /// The GPOS mark positioning lookups.
+    pub marks: crate::mark::Marks,
     /// GSUB table and its resolved ligature / single substitution lookups.
     pub gsub: Option<(Tab, crate::gsub::Gsub)>,
     pub gdef: Option<Tab>,
@@ -189,6 +191,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
     let kern_pairs = find(b"kern").and_then(|t| parse_kern(t.get(data)).map(|(o, n)| (t.off + o, n)));
     let gpos = find(b"GPOS");
     let gpos_lookups = gpos.map(|t| crate::kern::resolve_gpos(t.get(data))).unwrap_or_default();
+    let marks = gpos.map(|t| crate::mark::resolve(t.get(data))).unwrap_or_default();
     let gdef = find(b"GDEF");
     let gdef_data = gdef.map_or(&[][..], |t| t.get(data));
     let gsub = find(b"GSUB").and_then(|t| crate::gsub::parse(t.get(data), gdef_data, num_glyphs).map(|g| (t, g)));
@@ -218,6 +221,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         kern_pairs,
         gpos,
         gpos_lookups,
+        marks,
         gsub,
         gdef,
         math: find(b"MATH"),

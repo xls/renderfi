@@ -1110,19 +1110,23 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     let (_, view) = root_rect(ui)?;
     let size = ui.layout(node)?.rect;
     let (w, h) = (size.width, size.height);
+    // right to left: a popup lines up with the right edge of its anchor
+    // and opens towards the left
+    let rtl = crate::tree::is_rtl(ui, node);
     let (x, y) = match anchor {
         Anchor::Below(r) => {
             let below = r.y + r.height;
             let y = if below + h > view.y + view.height && r.y - h >= view.y { r.y - h } else { below };
-            (r.x, y)
+            (if rtl { r.x + r.width - w } else { r.x }, y)
         }
         Anchor::Side(r) => {
-            let right = r.x + r.width + SIDE_GAP;
-            let x = if right + w > view.x + view.width && r.x - SIDE_GAP - w >= view.x { r.x - SIDE_GAP - w } else { right };
+            let (right, left) = (r.x + r.width + SIDE_GAP, r.x - SIDE_GAP - w);
+            let fits_right = right + w <= view.x + view.width;
+            let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
             (x, r.y + (r.height - h) / 2.0)
         }
         Anchor::Point(x, y) => {
-            let x = if x + w > view.x + view.width { x - w } else { x };
+            let x = if rtl { if x - w >= view.x { x - w } else { x } } else if x + w > view.x + view.width { x - w } else { x };
             let y = if y + h > view.y + view.height { y - h } else { y };
             (x, y)
         }

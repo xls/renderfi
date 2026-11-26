@@ -1,9 +1,13 @@
 //! GSUB glyph substitution: single (type 1, formats 1 and 2) and ligature
-//! (type 4) lookups, also when wrapped in extension lookups (type 7).
+//! (type 4) lookups, also when wrapped in extension lookups (type 7). A
+//! multiple substitution (type 2) is used where it gives one glyph.
 //!
-//! Lookups come from the `liga`, `clig` and `rlig` features of the DFLT and
-//! latn default language systems (the same choice the GPOS kerning code makes).
-//! They run in lookup-list order.
+//! Lookups come from the `liga`, `clig`, `rlig` and `ccmp` features and the
+//! Arabic joining forms (`isol`, `init`, `medi`, `fina`) of the default
+//! language systems of the DFLT, latn, arab and hebr scripts. The ligature
+//! features run in lookup-list order. A joining form is applied to one
+//! glyph at a time ([`Gsub::form`]): the layout knows which form a letter
+//! takes from its neighbours.
 //!
 //! Lookup flags: IgnoreBaseGlyphs, IgnoreLigatures and IgnoreMarks use the
 //! GDEF glyph classes. An ignored glyph is never substituted, and a ligature
@@ -19,6 +23,14 @@ pub(crate) const FEAT_RLIG: u8 = 4;
 /// Glyph composition (`ccmp`): how emoji fonts join a sequence (a family,
 /// a flag, a skin tone) into one glyph.
 pub(crate) const FEAT_CCMP: u8 = 8;
+/// The Arabic joining forms: alone, first, middle and last letter of a
+/// joined group.
+pub(crate) const FEAT_ISOL: u8 = 16;
+pub(crate) const FEAT_INIT: u8 = 32;
+pub(crate) const FEAT_MEDI: u8 = 64;
+pub(crate) const FEAT_FINA: u8 = 128;
+/// All joining forms.
+pub(crate) const FEAT_FORMS: u8 = FEAT_ISOL | FEAT_INIT | FEAT_MEDI | FEAT_FINA;
 
 /// Flag in the count of a buffer entry: the character may be skipped when a
 /// ligature is matched (a variation selector, a joiner). A ligature that
@@ -32,6 +44,8 @@ const MAX_COVER_WORK: usize = 1 << 21;
 const MAX_COMPONENTS: usize = 32;
 
 const KIND_SINGLE: u8 = 1;
+/// A multiple substitution: used like a single one when it gives one glyph.
+const KIND_MULTIPLE: u8 = 2;
 const KIND_LIGATURE: u8 = 4;
 
 #[derive(Debug)]
@@ -77,18 +91,22 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             Some(t) if &t == b"clig" => FEAT_CLIG,
             Some(t) if &t == b"rlig" => FEAT_RLIG,
             Some(t) if &t == b"ccmp" => FEAT_CCMP,
+            Some(t) if &t == b"isol" => FEAT_ISOL,
+            Some(t) if &t == b"init" => FEAT_INIT,
+            Some(t) if &t == b"medi" => FEAT_MEDI,
+            Some(t) if &t == b"fina" => FEAT_FINA,
             _ => 0,
         }
     };
 
-    // Features of the DFLT / latn default language systems.
+    // Features of the default language systems of the scripts we shape.
     let mut features: Vec<usize> = Vec::new();
     let mut found_script = false;
     let script_count = u16_at(g, script_list).unwrap_or(0) as usize;
     for i in 0..script_count {
         let rec = script_list + 2 + 6 * i;
         let Some(tag) = tag_at(g, rec) else { break };
-        if &tag != b"DFLT" && &tag != b"latn" {
+        if !matches!(&tag, b"DFLT" | b"latn" | b"arab" | b"hebr") {
             continue;
         }
         found_script = true;
@@ -168,7 +186,7 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             let fmt = u16_at(g, st);
             let ok = match t {
                 1 => matches!(fmt, Some(1) | Some(2)),
-                4 => fmt == Some(1),
+                2 | 4 => fmt == Some(1),
                 _ => false,
             };
             if ok && let Ok(v) = u32::try_from(st) {
@@ -295,16 +313,15 @@ impl Gsub {
                 }
                 for &(kind, st) in &lk.subs {
                     let st = st as usize;
-                    if kind == KIND_SINGLE {
-                        if let Some(ng) = single(g, st, gl) {
+                    if kind != KIND_LIGATURE {
+                        if let Some(ng) = one(g, kind, st, gl) {
                             if self.ignored(gdef, lk.flag, gl) {
                                 break;
                             }
                             buf[i].0 = ng;
                             break;
                         }
-                    } else if kind == KIND_LIGATURE
-                        && let Some((lig, n)) = self.ligature(g, gdef, lk.flag, st, buf, i, skip)
+                    } else if let Some((lig, n)) = self.ligature(g, gdef, lk.flag, st, buf, i, skip)
                     {
                         let count = buf[i..i + n].iter().fold(0u16, |s, e| s.saturating_add(e.1 & !IGNORABLE));
                         buf[i] = (lig, count.min(IGNORABLE - 1));
@@ -315,6 +332,22 @@ impl Gsub {
                 i += 1;
             }
         }
+    }
+
+    /// The glyph of `glyph` in a joining form (`feature`: one of
+    /// `FEAT_ISOL`, `FEAT_INIT`, `FEAT_MEDI`, `FEAT_FINA`): the lookups of
+    /// that feature, in order, each applied to the result of the one before.
+    pub(crate) fn form(&self, g: &[u8], gdef: &[u8], feature: u8, glyph: u16) -> u16 {
+        let mut glyph = glyph;
+        for lk in self.lookups.iter().filter(|lk| lk.mask & feature != 0) {
+            if !Self::bit(&self.cover, glyph) || self.ignored(gdef, lk.flag, glyph) {
+                continue;
+            }
+            if let Some(ng) = lk.subs.iter().find_map(|&(kind, st)| one(g, kind, st as usize, glyph)) {
+                glyph = ng;
+            }
+        }
+        glyph
     }
 
     /// Match a ligature starting at `buf[i]`: (ligature glyph, number of
@@ -363,6 +396,26 @@ impl Gsub {
         }
         None
     }
+}
+
+/// The one glyph a single or multiple substitution subtable gives for
+/// `glyph` (a multiple substitution that gives more or fewer: `None`).
+#[inline]
+fn one(g: &[u8], kind: u8, st: usize, glyph: u16) -> Option<u16> {
+    match kind {
+        KIND_SINGLE => single(g, st, glyph),
+        KIND_MULTIPLE => multiple(g, st, glyph),
+        _ => None,
+    }
+}
+
+fn multiple(g: &[u8], st: usize, glyph: u16) -> Option<u16> {
+    let ci = coverage(g, st + u16_at(g, st + 2)? as usize, glyph)?;
+    if ci >= u16_at(g, st + 4)? as usize {
+        return None;
+    }
+    let seq = st + u16_at(g, st + 6 + 2 * ci)? as usize;
+    if u16_at(g, seq)? == 1 { u16_at(g, seq + 2) } else { None }
 }
 
 fn single(g: &[u8], st: usize, glyph: u16) -> Option<u16> {

@@ -29,6 +29,11 @@
 //!   a line breaks next to a box only where the text there can break (a
 //!   space, a hyphen) or when nothing else fits. Carets and hit testing do
 //!   not see them.
+//! - Marks (Arabic vowel signs, Hebrew points, combining accents) are put
+//!   on their base by the font's GPOS anchors when it has them (`attach_marks`).
+//! - Right-to-left and mixed text: see the `bidi` part at the end of this
+//!   file. Text that is all left to right skips it: one scan of the text
+//!   ([`bidi::has_rtl`]) decides.
 //! - `LineInfo::end` excludes the line break characters; for soft-wrapped lines
 //!   `end` equals the next line's `start`, and that offset belongs to the next line.
 
@@ -86,6 +91,8 @@ struct FontData<'a> {
     kerning: bool,
     /// The font has GSUB lookups for the enabled features.
     gsub: bool,
+    /// The font places marks (GPOS).
+    marks: bool,
 }
 
 impl FontData<'_> {
@@ -100,10 +107,11 @@ impl FontData<'_> {
                     asc: m.ascender * inv,
                     desc: -m.descender * inv,
                     kerning: f.has_kerning(),
-                    gsub: f.gsub_features() & (gsub_mask | gsub::FEAT_CCMP) != 0,
+                    gsub: f.gsub_features() & (gsub_mask | gsub::FEAT_CCMP | gsub::FEAT_FORMS) != 0,
+                    marks: f.has_marks(),
                 }
             }
-            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, kerning: false, gsub: false },
+            None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, kerning: false, gsub: false, marks: false },
         }
     }
 }
@@ -256,6 +264,10 @@ pub(crate) fn layout(
     };
     let text_len: usize = spans.iter().map(|s| s.text.len()).sum();
     let mut items: Vec<Item> = Vec::with_capacity(text_len + 1);
+    // Right-to-left or mixed text.
+    let bidi_on = options.direction == Direction::Rtl || spans.iter().any(|s| bidi::has_rtl(s.text));
+    // Some item is a combining mark (see `clusters` for the other marks).
+    let mut marks = false;
     // Item index one past each paragraph's terminator.
     let mut para_ends: Vec<usize> = Vec::new();
 
@@ -349,6 +361,7 @@ pub(crate) fn layout(
             let (font, glyph, mut advance, flags);
             base_ch = ch;
             if mark {
+                marks = true;
                 let prev = items[items.len() - 1];
                 let pf = FontId(prev.font);
                 let (f, g) = match fonts.get(pf).and_then(|f| f.glyph_id(ch)) {
@@ -415,44 +428,60 @@ pub(crate) fn layout(
     push_term(&mut items, text_len, end_style, &ctx);
     para_ends.push(items.len());
 
+    let bidi_text = if bidi_on { Some(bidi_prepare(&ctx, &mut items, &para_ends, options)) } else { None };
+    let forms = bidi_text.as_ref().map_or(&[][..], |b| &b.forms[..]);
     if clusters || ctx.fdata.iter().any(|fd| fd.gsub) || ctx.system[0].get().is_some() {
-        substitute(&ctx, &mut items, gsub_mask);
+        substitute(&ctx, &mut items, gsub_mask, forms);
     }
+    let attached = if marks || clusters { attach_marks(&ctx, &mut items) } else { Vec::new() };
     apply_kerning(&ctx, &mut items, &mut kern_cache);
+    // Lines that are not plain left-to-right text are placed by `emit_visual`.
+    let mut visual = (bidi_text.is_some() || !attached.is_empty()).then(|| Visual::new(bidi_text.as_ref(), &attached));
 
     let mut out = TextLayout {
         glyphs: Vec::with_capacity(items.len()),
         lines: Vec::new(),
         inlines: Vec::with_capacity(inlines.len()),
+        runs: Vec::new(),
         width: 0.0,
         height: 0.0,
         text_len,
     };
     let max_w = options.max_width;
     let mut ps = 0usize;
-    for &pe in &para_ends {
-        break_paragraph(&ctx, &items, ps, pe, max_w, &mut out);
+    for (pi, &pe) in para_ends.iter().enumerate() {
+        if let Some(v) = &mut visual {
+            v.para = bidi_text.as_ref().map_or(0, |b| b.para[pi]);
+        }
+        break_paragraph(&ctx, &items, ps, pe, max_w, &mut out, &mut visual);
         ps = pe;
     }
 
     // Alignment.
     let width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
     out.width = width;
-    if options.align != TextAlign::Start {
+    // (a right-to-left paragraph starts at the right)
+    if options.align != TextAlign::Start || bidi_on {
         let avail = max_w.or(options.align_width).unwrap_or(width);
         let mut next_box = 0;
-        for (li, line) in out.lines.iter().enumerate() {
+        let mut next_run = 0;
+        for (li, line) in out.lines.iter_mut().enumerate() {
             let free = avail - line.width;
-            let off = match options.align {
-                TextAlign::Start => 0.0,
-                TextAlign::Center => free * 0.5,
-                TextAlign::End => free,
+            let off = match (options.align, line.rtl) {
+                (TextAlign::Start, false) | (TextAlign::End, true) | (TextAlign::Left, _) => 0.0,
+                (TextAlign::Center, _) => free * 0.5,
+                (TextAlign::End, false) | (TextAlign::Start, true) | (TextAlign::Right, _) => free,
             };
             let off = if off.is_finite() { off.max(0.0) } else { 0.0 };
             if off != 0.0 {
+                line.x += off;
                 for g in &mut out.glyphs[line.glyph_start..line.glyph_end] {
                     g.x += off;
                 }
+            }
+            while let Some(r) = out.runs.get_mut(next_run).filter(|r| r.line == li) {
+                r.x += off;
+                next_run += 1;
             }
             while let Some(b) = out.inlines.get_mut(next_box).filter(|b| b.line == li) {
                 b.x += off;
@@ -528,7 +557,9 @@ fn restyle_base(ctx: &Ctx, base: &mut Item, base_ch: char, next: char) {
 }
 
 /// Apply GSUB substitutions to runs of items (see the module docs).
-fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
+/// `forms`: the Arabic joining form of every item (see `bidi_prepare`), or
+/// empty when the text has none.
+fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8, forms: &[u8]) {
     let mut buf: Vec<(u16, u16)> = Vec::new();
     let n = items.len();
     let mut s = 0;
@@ -560,6 +591,9 @@ fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
             cluster |= c.flags & F_CONT != 0;
             e += 1;
         }
+        if !forms.is_empty() {
+            join_run(ctx, font, &mut items[s..e], &forms[s..e]);
+        }
         if cluster {
             substitute_run(ctx, font, &mut items[s..e], mask | gsub::FEAT_CCMP, true, &mut buf);
             items[s..e].iter_mut().for_each(|it| hide_ignorable(ctx, it));
@@ -578,6 +612,22 @@ fn hide_ignorable(ctx: &Ctx, it: &mut Item) {
         it.font = f.0;
         it.glyph = g.0;
         it.advance = 0.0;
+    }
+}
+
+/// Give the Arabic letters of a run their joining form (`forms`: one per
+/// item). This comes before the ligatures: lam-alef is made from the forms.
+#[cold]
+fn join_run(ctx: &Ctx, font: &Font, run: &mut [Item], forms: &[u8]) {
+    let st = ctx.style(run[0].style);
+    for (it, &form) in run.iter_mut().zip(forms) {
+        if form != 0 {
+            let g = font.gsub_form(form, it.glyph);
+            if g != it.glyph {
+                it.glyph = g;
+                it.advance = ctx.advance_px(it.font, g, st.size) + st.letter_spacing;
+            }
+        }
     }
 }
 
@@ -668,7 +718,7 @@ fn apply_kerning(ctx: &Ctx, items: &mut [Item], cache: &mut KernCache) {
     }
 }
 
-fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, out: &mut TextLayout) {
+fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Option<f32>, out: &mut TextLayout, visual: &mut Option<Visual>) {
     let mut ls = ps;
     let mut last_brk = 0usize;
     let mut x = 0.0f32;
@@ -693,7 +743,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
                     b
                 };
                 if brk > ls {
-                    emit_line(ctx, items, ls, brk, pe, out);
+                    emit_line(ctx, items, ls, brk, pe, out, visual);
                     ls = brk;
                     last_brk = 0;
                     x = 0.0;
@@ -709,20 +759,113 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
         x = nx;
         i += 1;
     }
-    emit_line(ctx, items, ls, pe, pe, out);
+    emit_line(ctx, items, ls, pe, pe, out, visual);
 }
 
-fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout) {
-    let glyph_start = out.glyphs.len();
+/// The height of a line while its items are placed: how far it reaches
+/// above and below the baseline.
+struct LineBox {
+    max_top: f32,
+    max_bottom: f32,
+    /// Tallest boxes that hang from the line top / stand on the line bottom.
+    top_h: f32,
+    bottom_h: f32,
+    /// The style of the item measured last.
+    last_metrics: u32,
+    /// The line is only a paragraph terminator.
+    only_term: bool,
+    glyph_start: usize,
+    inline_start: usize,
+}
+
+impl LineBox {
+    fn new(out: &TextLayout, only_term: bool) -> LineBox {
+        LineBox {
+            max_top: f32::NEG_INFINITY,
+            max_bottom: f32::NEG_INFINITY,
+            top_h: 0.0,
+            bottom_h: 0.0,
+            last_metrics: u32::MAX,
+            only_term,
+            glyph_start: out.glyphs.len(),
+            inline_start: out.inlines.len(),
+        }
+    }
+
+    /// Make room for an inline box.
+    fn inline(&mut self, b: &InlineBox) {
+        let h = b.height.max(0.0);
+        match b.align {
+            InlineAlign::Baseline(up) => {
+                self.max_top = self.max_top.max(up);
+                self.max_bottom = self.max_bottom.max(h - up);
+            }
+            InlineAlign::Top => self.top_h = self.top_h.max(h),
+            InlineAlign::Bottom => self.bottom_h = self.bottom_h.max(h),
+        }
+    }
+
+    /// Make room for the text of an item.
+    #[inline(always)]
+    fn text(&mut self, ctx: &Ctx, it: &Item, st: &TextStyle) {
+        // The line box comes from the fonts the text asked for. A fallback
+        // font (emoji, another script) never changes a line's height.
+        if (it.flags & (F_TERM | F_LIG) == 0 || self.only_term) && self.last_metrics != it.style {
+            self.last_metrics = it.style;
+            let fd = ctx.fd(st.font.0);
+            let a = fd.asc * st.size;
+            let d = fd.desc * st.size;
+            let hl = (st.size * st.line_height - (a + d)) * 0.5;
+            self.max_top = self.max_top.max(hl + a);
+            self.max_bottom = self.max_bottom.max(hl + d);
+        }
+    }
+
+    /// The line is placed: give its glyphs and boxes their y and add it to
+    /// `out`. A glyph's y is its offset from the baseline until now.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn finish(mut self, ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout, width: f32, rtl: bool) {
+        if !self.max_top.is_finite() || !self.max_bottom.is_finite() {
+            self.max_top = 0.0;
+            self.max_bottom = 0.0;
+        }
+        // a box taller than the line makes the line grow away from its edge
+        self.max_bottom += (self.top_h - (self.max_top + self.max_bottom)).max(0.0);
+        self.max_top += (self.bottom_h - (self.max_top + self.max_bottom)).max(0.0);
+        let top = out.height;
+        let baseline = top + self.max_top;
+        let height = (self.max_top + self.max_bottom).max(0.0);
+        for g in &mut out.glyphs[self.glyph_start..] {
+            g.y += baseline;
+        }
+        for (pos, b) in out.inlines[self.inline_start..].iter_mut().zip(&ctx.inlines[self.inline_start..]) {
+            pos.y = match b.align {
+                InlineAlign::Baseline(up) => baseline - up,
+                InlineAlign::Top => top,
+                InlineAlign::Bottom => top + height - b.height.max(0.0),
+            };
+        }
+        let start = items[ls].cluster;
+        let end = if le < pe { items[le].cluster } else { items[pe - 1].cluster };
+        let glyph_start = self.glyph_start;
+        out.lines.push(LineInfo { top, baseline, height, width, start, end, glyph_start, glyph_end: out.glyphs.len(), x: 0.0, rtl });
+        out.height += height;
+    }
+}
+
+#[inline]
+fn glyph_of(it: &Item, st: &TextStyle, x: f32) -> PositionedGlyph {
+    PositionedGlyph { font: FontId(it.font), glyph: GlyphId(it.glyph), x, y: 0.0, size: st.size, color: st.color, cluster: it.cluster }
+}
+
+fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout, visual: &mut Option<Visual>) {
+    let mut lb = LineBox::new(out, le - ls == 1);
+    if let Some(v) = visual.as_mut() {
+        return emit_visual(ctx, items, ls, le, pe, out, v, lb);
+    }
     let mut x = 0.0f32;
     let mut width = 0.0f32;
-    let mut max_top = f32::NEG_INFINITY;
-    let mut max_bottom = f32::NEG_INFINITY;
-    let only_term = le - ls == 1;
-    let mut last_metrics = u32::MAX;
-    let inline_start = out.inlines.len();
-    // Tallest boxes that hang from the line top / stand on the line bottom.
-    let (mut top_h, mut bottom_h) = (0.0f32, 0.0f32);
     for j in ls..le {
         let it = &items[j];
         if j > ls {
@@ -733,68 +876,18 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
             out.inlines.push(InlinePos { x, y: 0.0, line: out.lines.len() });
             x += it.advance;
             width = x;
-            let h = b.height.max(0.0);
-            match b.align {
-                InlineAlign::Baseline(up) => {
-                    max_top = max_top.max(up);
-                    max_bottom = max_bottom.max(h - up);
-                }
-                InlineAlign::Top => top_h = top_h.max(h),
-                InlineAlign::Bottom => bottom_h = bottom_h.max(h),
-            }
+            lb.inline(b);
             continue;
         }
         let st = ctx.style(it.style);
-        out.glyphs.push(PositionedGlyph {
-            font: FontId(it.font),
-            glyph: GlyphId(it.glyph),
-            x,
-            y: 0.0,
-            size: st.size,
-            color: st.color,
-            cluster: it.cluster,
-        });
+        out.glyphs.push(glyph_of(it, st, x));
         x += it.advance;
         if it.flags & F_SPACE == 0 {
             width = x;
         }
-        // The line box comes from the fonts the text asked for. A fallback
-        // font (emoji, another script) never changes a line's height.
-        if (it.flags & (F_TERM | F_LIG) == 0 || only_term)
-            && last_metrics != it.style {
-                last_metrics = it.style;
-                let fd = ctx.fd(st.font.0);
-                let a = fd.asc * st.size;
-                let d = fd.desc * st.size;
-                let hl = (st.size * st.line_height - (a + d)) * 0.5;
-                max_top = max_top.max(hl + a);
-                max_bottom = max_bottom.max(hl + d);
-            }
+        lb.text(ctx, it, st);
     }
-    if !max_top.is_finite() || !max_bottom.is_finite() {
-        max_top = 0.0;
-        max_bottom = 0.0;
-    }
-    // a box taller than the line makes the line grow away from its edge
-    max_bottom += (top_h - (max_top + max_bottom)).max(0.0);
-    max_top += (bottom_h - (max_top + max_bottom)).max(0.0);
-    let top = out.height;
-    let baseline = top + max_top;
-    let height = (max_top + max_bottom).max(0.0);
-    for g in &mut out.glyphs[glyph_start..] {
-        g.y = baseline;
-    }
-    for (pos, b) in out.inlines[inline_start..].iter_mut().zip(&ctx.inlines[inline_start..]) {
-        pos.y = match b.align {
-            InlineAlign::Baseline(up) => baseline - up,
-            InlineAlign::Top => top,
-            InlineAlign::Bottom => top + height - b.height.max(0.0),
-        };
-    }
-    let start = items[ls].cluster;
-    let end = if le < pe { items[le].cluster } else { items[pe - 1].cluster };
-    out.lines.push(LineInfo { top, baseline, height, width, start, end, glyph_start, glyph_end: out.glyphs.len() });
-    out.height += height;
+    lb.finish(ctx, items, ls, le, pe, out, width, false);
 }
 
 /// First glyph x of the caret unit at or before `offset` within the line.
@@ -805,19 +898,25 @@ pub(crate) fn caret(l: &TextLayout, offset: usize) -> (f32, f32, f32) {
     let offset = offset.min(l.text_len);
     let li = l.lines.partition_point(|ln| ln.start <= offset).saturating_sub(1);
     let line = &l.lines[li];
+    (caret_on(l, li, offset), line.top, line.height)
+}
+
+/// The x of the caret unit at or before `offset` on line `li` (text that
+/// is all left to right).
+pub(crate) fn caret_on(l: &TextLayout, li: usize, offset: usize) -> f32 {
+    let line = &l.lines[li];
     let gl = l.glyphs.get(line.glyph_start..line.glyph_end).unwrap_or(&[]);
     if gl.is_empty() {
-        return (0.0, line.top, line.height);
+        return 0.0;
     }
     let k = gl.partition_point(|g| g.cluster <= offset);
-    let x = if k == 0 {
+    if k == 0 {
         gl[0].x
     } else {
         let c = gl[k - 1].cluster;
         let first = gl.partition_point(|g| g.cluster < c);
         gl[first.min(k - 1)].x
-    };
-    (x, line.top, line.height)
+    }
 }
 
 pub(crate) fn hit_test(l: &TextLayout, x: f32, y: f32) -> usize {
@@ -842,4 +941,389 @@ pub(crate) fn hit_test(l: &TextLayout, x: f32, y: f32) -> usize {
         }
     }
     best
+}
+
+// ---------------------------------------------------------------------------
+// Right-to-left and mixed text, and marks placed by the font.
+//
+// Items stay in text order through shaping and line breaking. Only when a
+// line is placed are its items put in visual order (UAX #9 rules L1 and L2).
+// ---------------------------------------------------------------------------
+
+/// What the bidi algorithm found for the items of a layout.
+struct BidiText {
+    /// The bidi class of every item, before the rules changed any.
+    classes: Vec<u8>,
+    /// The embedding level of every item.
+    levels: Vec<u8>,
+    /// The level of every paragraph (0 or 1).
+    para: Vec<u8>,
+    /// The Arabic joining form of every item: 0, or one of `gsub::FEAT_ISOL`,
+    /// `FEAT_INIT`, `FEAT_MEDI`, `FEAT_FINA`. Empty when no letter joins.
+    forms: Vec<u8>,
+}
+
+/// The character of every item. The items are in text order, one per
+/// character, but: an inline box has none (it counts as U+FFFC), a line
+/// break of two characters (CR LF) is one item, and the last item is the
+/// end of the text. Text that is all left to right never needs this, so
+/// the characters are not kept while the items are made.
+fn item_chars(ctx: &Ctx, items: &[Item]) -> Vec<char> {
+    let mut text = ctx.spans.iter().flat_map(|s| s.text.chars());
+    let mut skip_lf = false;
+    items
+        .iter()
+        .map(|it| {
+            if it.flags & F_INLINE != 0 {
+                return bidi::OBJECT;
+            }
+            loop {
+                match text.next() {
+                    Some('\n') if skip_lf => skip_lf = false,
+                    Some(ch) => {
+                        skip_lf = ch == '\r';
+                        return ch;
+                    }
+                    None => return '\u{2029}',
+                }
+            }
+        })
+        .collect()
+}
+
+/// Find the levels and the joining forms of all items, and give the
+/// characters that run right to left their mirrored glyph (rule L4).
+#[cold]
+#[inline(never)]
+fn bidi_prepare(ctx: &Ctx, items: &mut [Item], para_ends: &[usize], options: &LayoutOptions) -> BidiText {
+    let n = items.len();
+    let chars = item_chars(ctx, items);
+    let chars = &chars[..];
+    let mut classes: Vec<u8> = Vec::with_capacity(n);
+    let mut brackets: Vec<u32> = Vec::with_capacity(n);
+    for (it, &ch) in items.iter().zip(chars) {
+        let (class, bracket) = if it.flags & F_TERM != 0 {
+            (bidi::B, 0)
+        } else if it.flags & F_INLINE != 0 {
+            (bidi::ON, 0)
+        } else {
+            (bidi::class(ch), bidi::bracket(ch))
+        };
+        classes.push(class);
+        brackets.push(bracket);
+    }
+    let mut out = BidiText { classes, levels: Vec::with_capacity(n), para: Vec::with_capacity(para_ends.len()), forms: Vec::new() };
+    let mut resolver = bidi::Bidi::new();
+    let mut forced: Vec<u8> = Vec::new();
+    let mut ps = 0;
+    for &pe in para_ends {
+        let classes = &out.classes[ps..pe];
+        let para = match options.direction {
+            Direction::Ltr => 0,
+            Direction::Rtl => 1,
+            Direction::Auto => bidi::first_strong(classes).unwrap_or(0),
+        };
+        if options.bidi_override {
+            // as if the paragraph were wrapped in an override control
+            let dir = if para == 1 { bidi::R } else { bidi::L };
+            forced.clear();
+            forced.extend(classes.iter().map(|&c| if matches!(c, bidi::B | bidi::BN) { c } else { dir }));
+            resolver.resolve_at(&forced, &[], para);
+        } else {
+            resolver.resolve_at(classes, &brackets[ps..pe], para);
+        }
+        out.para.push(para);
+        out.levels.extend_from_slice(&resolver.levels);
+        ps = pe;
+    }
+    // a caret unit never splits: marks, ligature parts and the later
+    // characters of a cluster go with the first one
+    for (i, it) in items.iter().enumerate().skip(1) {
+        if it.flags & INNER_MASK != 0 {
+            out.levels[i] = out.levels[i - 1];
+        }
+    }
+    // L4: a bracket that runs right to left shows its mirror image
+    for i in 0..n {
+        if out.levels[i] & 1 == 1
+            && items[i].flags & (F_TERM | F_INLINE | INNER_MASK) == 0
+            && let Some(m) = bidi::mirror(chars[i])
+        {
+            let st = ctx.style(items[i].style);
+            let (f, g) = ctx.fonts.glyph_for(m, st.font);
+            items[i].font = f.0;
+            items[i].glyph = g.0;
+            items[i].advance = ctx.advance_px(f.0, g.0, st.size) + st.letter_spacing;
+        }
+    }
+    out.forms = joining_forms(items, chars);
+    out
+}
+
+/// The joining form of every item: how an Arabic letter joins the letters
+/// next to it (the joining rules of the Unicode standard, section 9.2).
+/// Empty when no character of the text joins.
+fn joining_forms(items: &[Item], chars: &[char]) -> Vec<u8> {
+    use bidi::Joining as J;
+    let mut forms: Vec<u8> = Vec::new();
+    // the item before that can join the next letter
+    let mut prev: Option<usize> = None;
+    for (i, (it, &ch)) in items.iter().zip(chars).enumerate() {
+        if it.flags & (F_TERM | F_INLINE) != 0 || (ch as u32) < 0x600 {
+            prev = None;
+            continue;
+        }
+        let jt = bidi::joining(ch);
+        match jt {
+            J::Transparent => continue,
+            J::None => {
+                prev = None;
+                continue;
+            }
+            _ => {}
+        }
+        if forms.is_empty() {
+            forms.resize(items.len(), 0);
+        }
+        let has_forms = matches!(jt, J::Dual | J::Right | J::Left);
+        match prev {
+            Some(p) if matches!(jt, J::Dual | J::Right | J::Causing) => {
+                forms[p] = match forms[p] {
+                    gsub::FEAT_ISOL => gsub::FEAT_INIT,
+                    gsub::FEAT_FINA => gsub::FEAT_MEDI,
+                    f => f,
+                };
+                forms[i] = if matches!(jt, J::Dual | J::Right) { gsub::FEAT_FINA } else { 0 };
+            }
+            _ => forms[i] = if has_forms { gsub::FEAT_ISOL } else { 0 },
+        }
+        prev = matches!(jt, J::Dual | J::Left | J::Causing).then_some(i);
+    }
+    forms
+}
+
+/// A mark that the font puts on another glyph.
+#[derive(Clone, Copy)]
+struct Attach {
+    /// The item of the mark.
+    item: u32,
+    /// The item of the glyph the mark is placed from (never a mark).
+    base: u32,
+    /// From the base's origin to the mark's origin (pixels, y up).
+    dx: f32,
+    dy: f32,
+}
+
+/// Find where the font wants its marks (GPOS mark-to-base, mark-to-ligature
+/// and mark-to-mark). An attached mark takes no room. The result is sorted
+/// by item.
+#[cold]
+#[inline(never)]
+fn attach_marks(ctx: &Ctx, items: &mut [Item]) -> Vec<Attach> {
+    use crate::mark::On;
+    let mut out: Vec<Attach> = Vec::new();
+    for i in 1..items.len() {
+        let it = items[i];
+        if it.flags & (F_MARK | F_CONT) == 0 || it.flags & (F_LIG | F_IGNORABLE | F_TERM) != 0 {
+            continue;
+        }
+        let fd = ctx.fd(it.font);
+        let Some(font) = fd.font.filter(|_| fd.marks) else { continue };
+        let face = FontId(it.font).face();
+        let scale = fd.inv_upem * ctx.style(it.style).size;
+        let mark = GlyphId(it.glyph);
+        // the glyph before it (joiners and selectors are not drawn)
+        let mut p = i - 1;
+        while p > 0 && items[p].flags & (F_IGNORABLE | F_LIG) == F_IGNORABLE {
+            p -= 1;
+        }
+        let mut found = None;
+        // on the mark before it, when that one is placed
+        if let Some(last) = out.last().filter(|a| a.item as usize == p && FontId(items[p].font).face() == face)
+            && let Some((dx, dy)) = font.mark_attach(GlyphId(items[p].glyph), mark, On::Mark)
+        {
+            found = Some(Attach { item: i as u32, base: last.base, dx: last.dx + dx as f32 * scale, dy: last.dy + dy as f32 * scale });
+        }
+        if found.is_none() {
+            // back over the marks to the base
+            let mut b = p;
+            while b > 0 && items[b].flags & (F_MARK | F_CONT) != 0 && items[b].flags & F_LIG == 0 {
+                b -= 1;
+            }
+            // a ligature: the mark sits on the part it comes after
+            let mut head = b;
+            let mut part = 0;
+            while head > 0 && items[head].flags & F_LIG != 0 {
+                if items[head].cluster != items[head - 1].cluster {
+                    part += 1;
+                }
+                head -= 1;
+            }
+            let under = items[head];
+            if FontId(under.font).face() == face && under.flags & (F_TERM | F_INLINE) == 0 {
+                let on = if head == b { On::Base } else { On::Ligature(part) };
+                if let Some((dx, dy)) = font.mark_attach(GlyphId(under.glyph), mark, on) {
+                    found = Some(Attach { item: i as u32, base: head as u32, dx: dx as f32 * scale, dy: dy as f32 * scale });
+                }
+            }
+        }
+        if let Some(a) = found {
+            items[i].advance = 0.0;
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// What `emit_visual` needs: the bidi result, the placed marks, and
+/// buffers that are reused from line to line.
+struct Visual<'a> {
+    bidi: Option<&'a BidiText>,
+    attached: &'a [Attach],
+    /// The level of the paragraph of the line.
+    para: u8,
+    levels: Vec<u8>,
+    runs: Vec<(usize, usize, u8)>,
+    /// The pen x of every item of the line.
+    pos: Vec<f32>,
+    /// Marks of a right-to-left unit that wait for their base.
+    waiting: Vec<(PositionedGlyph, Attach)>,
+}
+
+impl<'a> Visual<'a> {
+    fn new(bidi: Option<&'a BidiText>, attached: &'a [Attach]) -> Visual<'a> {
+        Visual { bidi, attached, para: 0, levels: Vec::new(), runs: Vec::new(), pos: Vec::new(), waiting: Vec::new() }
+    }
+
+    /// Where the mark of item `i` goes, when the font places it.
+    #[inline]
+    fn attach(&self, i: usize) -> Option<Attach> {
+        if self.attached.is_empty() {
+            return None;
+        }
+        self.attached.binary_search_by_key(&(i as u32), |a| a.item).ok().map(|k| self.attached[k])
+    }
+}
+
+/// Place the items `ls..le` of a line in visual order: by direction runs
+/// from left to right, a right-to-left run from its last item to its first.
+///
+/// The glyphs of a caret unit (one cluster) stay together, and the first
+/// glyph of a unit is at the unit's left edge (`visual.rs` relies on it).
+/// A ligature in a right-to-left run is therefore drawn from its last
+/// character, which is its leftmost.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn emit_visual(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout, v: &mut Visual, mut lb: LineBox) {
+    let n = le - ls;
+    let rtl = v.para == 1;
+    v.runs.clear();
+    match v.bidi {
+        Some(b) => {
+            v.levels.clear();
+            v.levels.extend_from_slice(&b.levels[ls..le]);
+            bidi::line_levels(&b.classes[ls..le], &mut v.levels, v.para);
+            let mut runs = std::mem::take(&mut v.runs);
+            bidi::visual_runs(&v.levels, &mut runs);
+            v.runs = runs;
+        }
+        None => v.runs.push((0, n, 0)),
+    }
+    // White space at the end of the line hangs out of it: in a
+    // right-to-left paragraph to the left of x = 0.
+    let hang: f32 = items[ls..le].iter().rev().take_while(|it| it.flags & F_SPACE != 0).map(|it| it.advance).sum();
+    let mut x = if rtl { -hang } else { 0.0 };
+    let line = out.lines.len();
+    // the boxes of the line, in text order
+    let boxes = if ctx.inlines.is_empty() { 0 } else { items[ls..le].iter().filter(|it| it.flags & F_INLINE != 0).count() };
+    out.inlines.resize(lb.inline_start + boxes, InlinePos { x: 0.0, y: 0.0, line });
+    v.pos.clear();
+    v.pos.resize(n, 0.0);
+
+    for ri in 0..v.runs.len() {
+        let (s, e, level) = v.runs[ri];
+        let run_rtl = level & 1 == 1;
+        let (glyph_start, run_x) = (out.glyphs.len(), x);
+        // the ligature drawn last in this run: (its first item, its x)
+        let mut ligature = (usize::MAX, 0.0f32);
+        // the glyph the first item of a ligature gives up (see below)
+        let mut swapped: Option<(u32, u16)> = None;
+        for step in 0..e - s {
+            let j = if run_rtl { e - 1 - step } else { s + step };
+            let it = &items[ls + j];
+            v.pos[j] = x;
+            if it.flags & F_INLINE != 0 {
+                let bi = lb.inline_start + items[ls..ls + j].iter().filter(|it| it.flags & F_INLINE != 0).count();
+                out.inlines[bi].x = x;
+                lb.inline(&ctx.inlines[bi]);
+            } else {
+                let st = ctx.style(it.style);
+                let mut g = glyph_of(it, st, x);
+                if run_rtl {
+                    // A ligature's glyph is on its first item. Here that is
+                    // the rightmost one, so the glyph moves to the last item.
+                    let lig = it.flags & F_LIG != 0;
+                    if lig && (j + 1 == e || items[ls + j + 1].flags & F_LIG == 0) {
+                        let mut h = j;
+                        while h > s && items[ls + h].flags & F_LIG != 0 {
+                            h -= 1;
+                        }
+                        if items[ls + h].flags & F_LIG == 0 {
+                            swapped = Some((it.font, it.glyph));
+                            (g.font, g.glyph) = (FontId(items[ls + h].font), GlyphId(items[ls + h].glyph));
+                            ligature = (h, x);
+                        }
+                    } else if !lig && let Some((font, glyph)) = swapped.take() {
+                        (g.font, g.glyph) = (FontId(font), GlyphId(glyph));
+                    }
+                }
+                match v.attach(ls + j) {
+                    // the base of a right-to-left unit comes after its marks
+                    Some(a) if run_rtl => v.waiting.push((g, a)),
+                    Some(a) => {
+                        place_mark(&mut g, &a, v.pos[(a.base as usize).saturating_sub(ls).min(n - 1)]);
+                        out.glyphs.push(g);
+                    }
+                    None => out.glyphs.push(g),
+                }
+                lb.text(ctx, it, st);
+            }
+            x += it.advance;
+            if run_rtl {
+                if j > s {
+                    x += items[ls + j - 1].kern;
+                }
+                // the unit is complete: its marks follow
+                if !v.waiting.is_empty() && (j == s || items[ls + j - 1].cluster != it.cluster) {
+                    for (mut g, a) in v.waiting.drain(..) {
+                        let base = (a.base as usize).saturating_sub(ls).min(n - 1);
+                        place_mark(&mut g, &a, if base == ligature.0 { ligature.1 } else { v.pos[base] });
+                        out.glyphs.push(g);
+                    }
+                }
+            } else if j + 1 < e {
+                x += it.kern;
+            }
+        }
+        if v.bidi.is_some() {
+            let start = items[ls + s].cluster;
+            let end = match ls + e {
+                k if k < le => items[k].cluster,
+                _ if le < pe => items[le].cluster,
+                _ => usize::MAX,
+            };
+            out.runs.push(BidiRun { line, glyph_start, glyph_end: out.glyphs.len(), start, end, level, x: run_x, width: x - run_x });
+        }
+    }
+    let width = x - if rtl { 0.0 } else { hang };
+    lb.finish(ctx, items, ls, le, pe, out, width, rtl);
+}
+
+/// Move a mark's glyph to its place: `origin` is the x of the glyph it is
+/// placed from. Its y stays an offset from the baseline.
+#[inline]
+fn place_mark(g: &mut PositionedGlyph, a: &Attach, origin: f32) {
+    g.x = origin + a.dx;
+    g.y = -a.dy;
 }

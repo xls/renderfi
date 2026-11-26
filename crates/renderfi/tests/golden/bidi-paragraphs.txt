@@ -1,0 +1,9 @@
+box [0 0 640x640] background-color=#1d1f23ff color=#d8dbe0ff flex-direction=column font-size=18 gap=12 line-height=1.6 padding=18 18 18 18
+  text [18 18 604x70] text="English with العربية (Arabic) and עברית (Hebrew) in one line, 123 and ١٢٣."
+  text .rtl [18 100 604x70] text="الس\u{64e}\u{651}لام\u{64f} ع\u{64e}ل\u{64e}ي\u{652}ك\u{64f}م: هذا نص عربي فيه كلمة English وأرقام 2026 (بين قوسين) ثم لا إله إلا الله."
+  text .rtl [18 182 604x70] text="ש\u{5b8}\u{5c1}לו\u{5b9}ם עו\u{5b9}ל\u{5b8}ם! זהו טקסט בעברית עם המילה renderfi, המספר 42 וסוגריים [כאלה]."
+  text .auto [18 264 604x41] text="abc: the first strong letter is Latin, so this starts at the left אבג."
+  text .auto [18 317 604x41] text="אבג: האות הראשונה עברית, so this starts at the right."
+  text .rtl [18 370 604x41] text="text-align: left في فقرة عربية" text-align=left
+  text [18 423 604x41] direction=rtl text="override: abc אבג" unicode-bidi=bidi-override
+  textarea #field .rtl [18 476 604x96] height=96px text="مرحبا world، هذا حقل نص.\nsecond line שלום ولا بأس."

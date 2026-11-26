@@ -69,6 +69,9 @@ mod guide_overlays;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_rtl.rs"]
+mod guide_rtl;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
 #[allow(dead_code, unused)]
@@ -102,6 +105,10 @@ fn example_appkit() {
 #[test]
 fn example_forms() {
     guide_forms::main();
+}
+#[test]
+fn example_rtl() {
+    guide_rtl::main();
 }
 #[test]
 fn example_datagrid() {
