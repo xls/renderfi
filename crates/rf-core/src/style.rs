@@ -332,8 +332,40 @@ pub struct PaintStyle {
     pub clip: bool,
     pub shadow: Option<Shadow>,
     /// CSS `transform`: changes painting and hit testing, never layout.
-    pub transform: TransformList,
-    pub transform_origin: TransformOrigin,
+    /// `None` for nearly every node, and boxed so that their styles stay small.
+    pub transform: Option<Box<NodeTransform>>,
+}
+
+/// The transform of one node: a list with at least one function, and the
+/// point it turns and scales around.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeTransform {
+    pub list: TransformList,
+    pub origin: TransformOrigin,
+}
+
+impl NodeTransform {
+    /// The matrix for a node with the border box `x, y, width, height` (see [`TransformList::matrix`]).
+    pub fn matrix(&self, rect: [f32; 4]) -> [f32; 6] {
+        self.list.matrix(&self.origin, rect)
+    }
+}
+
+impl PaintStyle {
+    /// The functions of the `transform` (an empty list if there is none).
+    pub fn transform_list(&self) -> TransformList {
+        self.transform.as_ref().map_or_else(TransformList::default, |t| t.list)
+    }
+
+    /// Set the functions of the `transform` and keep its origin. An empty
+    /// list removes the transform; a first one starts around the center.
+    pub fn set_transform_list(&mut self, list: TransformList) {
+        match &mut self.transform {
+            _ if list.is_none() => self.transform = None,
+            Some(t) => t.list = list,
+            None => self.transform = Some(Box::new(NodeTransform { list, origin: TransformOrigin::CENTER })),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -548,8 +580,8 @@ pub fn compute_layered(
 
     // `set`, not `g`: nearly no node has a transform, so look as little as
     // possible. The origin only matters with a transform.
-    let transform: TransformList = parsed(set(a::TRANSFORM), TransformList::parse, warnings);
-    let transform_origin = if transform.is_none() { TransformOrigin::CENTER } else { transform_origin(set(a::TRANSFORM_ORIGIN), warnings) };
+    let list: TransformList = parsed(set(a::TRANSFORM), TransformList::parse, warnings);
+    let transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(set(a::TRANSFORM_ORIGIN), warnings) }));
 
     let paint = PaintStyle {
         background: color(g(a::BACKGROUND_COLOR)),
@@ -561,7 +593,6 @@ pub fn compute_layered(
         clip: s.overflow != L::Overflow::Visible,
         shadow: g(a::BOX_SHADOW).as_str().and_then(Shadow::parse),
         transform,
-        transform_origin,
     };
 
     let text = TextStyle {

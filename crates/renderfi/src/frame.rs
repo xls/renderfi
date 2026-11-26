@@ -80,12 +80,9 @@ enum Placement {
 impl NodeLayout {
     /// The node's transform, given the offset `off` of its box (scrolling
     /// and moves above it). `None`: no transform.
+    #[inline]
     fn placement(&self, off: (f32, f32)) -> Option<Placement> {
-        let paint = &self.style.paint;
-        if paint.transform.is_none() {
-            return None;
-        }
-        let m = paint.transform.matrix(&paint.transform_origin, [self.rect.x - off.0, self.rect.y - off.1, self.rect.width, self.rect.height]);
+        let m = self.style.paint.transform.as_ref()?.matrix([self.rect.x - off.0, self.rect.y - off.1, self.rect.width, self.rect.height]);
         Some(if m[..4] == [1.0, 0.0, 0.0, 1.0] { Placement::Offset((off.0 - m[4], off.1 - m[5])) } else { Placement::Matrix(m) })
     }
 }
@@ -965,9 +962,9 @@ impl FrameState {
                 }
                 _ => self.animator.stop_animations(id),
             }
-            if no_transform && !cs.paint.transform.is_none() {
+            if no_transform && let Some(t) = &mut cs.paint.transform {
                 // an animation brought a transform: now its origin matters
-                cs.paint.transform_origin = style::transform_origin(explicit(atoms::TRANSFORM_ORIGIN), &mut new_warnings);
+                t.origin = style::transform_origin(explicit(atoms::TRANSFORM_ORIGIN), &mut new_warnings);
             }
             let cursor = match explicit(atoms::CURSOR) {
                 Some(Value::Atom(c)) => c,

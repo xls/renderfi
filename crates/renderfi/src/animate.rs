@@ -242,9 +242,7 @@ macro_rules! field {
     ($name:literal, D, $($path:tt)+) => {
         Field { name: $name, get: |s| Val::D(s.$($path)+), set: |s, v| if let Val::D(x) = v { s.$($path)+ = x } }
     };
-    ($name:literal, T, $($path:tt)+) => {
-        Field { name: $name, get: |s| Val::T(s.$($path)+), set: |s, v| if let Val::T(x) = v { s.$($path)+ = x } }
-    };
+
 }
 
 /// Every animatable property and where it lives in the computed style.
@@ -255,7 +253,7 @@ static FIELDS: &[Field] = &[
     field!("color", C, text.color),
     field!("opacity", F, paint.opacity),
     field!("border-radius", F, paint.border_radius),
-    field!("transform", T, paint.transform),
+    Field { name: "transform", get: |s| Val::T(s.paint.transform_list()), set: |s, v| if let Val::T(x) = v { s.paint.set_transform_list(x) } },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
     field!("flex-shrink", F, layout.flex_shrink),

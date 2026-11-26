@@ -273,8 +273,8 @@ fn transform_is_part_of_the_computed_style() {
     ctx.set(a, "transform", "rotate(45deg)").unwrap();
     ctx.set(a, "transform-origin", "top left").unwrap();
     let paint = style::compute(&ctx, a, &style::TextStyle::ROOT).paint;
-    assert_eq!(paint.transform.0[0], style::TransformFn::Rotate(45.0));
-    assert_eq!(paint.transform_origin.x_percent, 0.0);
+    assert_eq!(paint.transform_list().0[0], style::TransformFn::Rotate(45.0));
+    assert_eq!(paint.transform.unwrap().origin.x_percent, 0.0);
     // a value that cannot be used is skipped with a warning
     ctx.set(a, "transform", "skew(10deg)").unwrap();
     let mut warnings = Vec::new();

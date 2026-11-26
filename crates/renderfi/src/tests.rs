@@ -1634,7 +1634,7 @@ fn transform_transitions_and_keyframes() {
     };
     let (arrow, button, spinner, popup, jump) = (make("arrow"), make("button"), make("spinner"), make("popup"), make("jump"));
     ui.set_root(root).unwrap();
-    let first = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.paint.transform.0[0];
+    let first = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.paint.transform_list().0[0];
     let at = |ui: &mut Ui, t: f64| {
         ui.set_time(t);
         ui.update(400.0, 300.0);

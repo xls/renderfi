@@ -391,6 +391,10 @@ older or equal minor version.
     that exact transform (sharp, cached). The display list marks a transform
     that is animating; its glyphs and paths reuse the untransformed sprites
     with bilinear filtering, so an animation draws no new sprites.
+  - The fragment shader is compiled twice from one source. Batches with a
+    transform use the variant with the transform code; all others use the
+    plain one. (The code alone made every pixel about 10% slower, used or
+    not.) A frame with a transform needs no extra draw call.
   - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
     nested transforms).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
