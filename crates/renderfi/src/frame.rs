@@ -202,9 +202,12 @@ pub(crate) struct DebugOverlay {
 }
 
 pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.bold) {
-        (FontFamily::Mono, _) => set.mono,
-        (_, true) => set.sans_bold,
+    match (t.family, t.bold, t.italic) {
+        (FontFamily::Mono, false, false) => set.mono,
+        (FontFamily::Mono, true, false) => set.mono_bold,
+        (FontFamily::Mono, false, true) => set.mono_italic,
+        (FontFamily::Mono, true, true) => set.mono_bold_italic,
+        (_, true, _) => set.sans_bold,
         _ => set.sans,
     }
 }
@@ -297,7 +300,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 font: font_for(set, &p.style),
                 size: p.style.font_size,
                 line_height: p.style.line_height,
-                letter_spacing: 0.0,
+                letter_spacing: p.style.letter_spacing,
                 color: p.style.color,
             },
         })
@@ -345,6 +348,7 @@ impl TextCache {
             sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
+            sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
             sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
             sig.extend_from_slice(p.text.as_bytes());
         }
