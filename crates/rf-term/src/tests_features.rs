@@ -245,6 +245,10 @@ fn queries() {
     // sixel graphics attributes
     t.feed(b"\x1b[?1;1;0S");
     assert_eq!(t.screen.take_responses(), b"\x1b[?1;0;256S");
+    // DECRQSS: neovim checks curly underlines this way
+    t.feed(b"\x1b[0m\x1b[1;4:3;31;48:2::1:2:3;58:5:200m\x1bP$qm\x1b\\\x1bP$qr\x1b\\\x1bP$qx\x1b\\");
+    assert_eq!(t.screen.take_responses(), b"\x1bP1$r0;1;4:3;31;48:2::1:2:3;58:5:200m\x1b\\\x1bP1$r1;2r\x1b\\\x1bP0$r\x1b\\");
+    t.feed(b"\x1b[0m");
     // primary device attributes report sixel (4) after the first value
     t.feed(b"\x1b[c\x1b[5n");
     assert_eq!(t.screen.take_responses(), b"\x1b[?62;4;22c\x1b[0n");

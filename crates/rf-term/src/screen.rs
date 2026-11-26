@@ -180,6 +180,8 @@ pub struct Screen {
     other_keyboard: u8,
     /// Text, background and cursor color (0xRRGGBB) for OSC 10/11/12 queries.
     theme_colors: [u32; 3],
+    /// A DECRQSS query being read (`DCS $ q name ST`).
+    decrqss: Option<Vec<u8>>,
 }
 
 impl Screen {
@@ -227,6 +229,7 @@ impl Screen {
             keyboard: [Vec::new(), Vec::new()],
             other_keyboard: 0,
             theme_colors: [0xD0D0D0, 0x000000, 0xD0D0D0],
+            decrqss: None,
         }
     }
 
@@ -1281,17 +1284,28 @@ impl Perform for Screen {
     }
 
     fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: u8) {
+        self.decrqss = (!ignore && inter == b"$" && action == b'q').then(Vec::new);
         if !ignore {
             self.sixel_hook(params, inter, action);
         }
     }
     fn put(&mut self, byte: u8) {
-        self.sixel_put(&[byte]);
+        self.put_slice(&[byte]);
     }
     fn put_slice(&mut self, bytes: &[u8]) {
+        if let Some(q) = &mut self.decrqss {
+            if q.len() + bytes.len() <= 8 {
+                q.extend_from_slice(bytes);
+            }
+            return;
+        }
         self.sixel_put(bytes);
     }
     fn unhook(&mut self) {
+        if let Some(q) = self.decrqss.take() {
+            self.setting_report(&q);
+            return;
+        }
         self.sixel_unhook();
     }
     fn apc_start(&mut self) {

@@ -215,6 +215,64 @@ impl Screen {
         self.report(&s);
     }
 
+    /// DECRQSS (`DCS $ q name ST`): the current SGR (`m`), cursor style
+    /// (` q`) or scroll margins (`r`), as `DCS 1 $ r value name ST`; `DCS 0
+    /// $ r ST` for others. Neovim asks for `m` after `CSI 4:3 m` to see if
+    /// curly underlines work.
+    pub(super) fn setting_report(&mut self, name: &[u8]) {
+        let value = match name {
+            b"m" => Some(self.sgr_string()),
+            b" q" => {
+                let shape = match self.modes.cursor_shape {
+                    super::CursorShape::Block => 1,
+                    super::CursorShape::Underline => 3,
+                    super::CursorShape::Bar => 5,
+                };
+                Some(format!("{}", shape + !self.modes.cursor_blink as u8))
+            }
+            b"r" => Some(format!("{};{}", self.top + 1, self.bottom + 1)),
+            _ => None,
+        };
+        let s = match value {
+            Some(v) => format!("\x1bP1$r{v}{}\x1b\\", String::from_utf8_lossy(name)),
+            None => "\x1bP0$r\x1b\\".to_string(),
+        };
+        self.report(&s);
+    }
+
+    /// The current attributes as SGR parameters (`0;1;4:3;38:2::1:2:3`).
+    fn sgr_string(&self) -> String {
+        use crate::cell::{Color, UnderlineStyle, flags};
+        let a = self.cursor.attr;
+        let mut parts = vec!["0".to_string()];
+        for (f, n) in [(flags::BOLD, "1"), (flags::FAINT, "2"), (flags::ITALIC, "3"), (flags::BLINK, "5"), (flags::INVERSE, "7"), (flags::HIDDEN, "8"), (flags::STRIKE, "9")] {
+            if a.has(f) {
+                parts.push(n.into());
+            }
+        }
+        if let Some(s) = a.underline() {
+            let n = match s {
+                UnderlineStyle::Single => 1,
+                UnderlineStyle::Double => 2,
+                UnderlineStyle::Curly => 3,
+                UnderlineStyle::Dotted => 4,
+                UnderlineStyle::Dashed => 5,
+            };
+            parts.push(if n == 1 { "4".into() } else { format!("4:{n}") });
+        }
+        let color = |c: Color, base: u8, bright: u8, ext: u8| match c {
+            Color::Default => None,
+            Color::Indexed(i @ 0..=7) if base > 0 => Some(format!("{}", base + i)),
+            Color::Indexed(i @ 8..=15) if bright > 0 => Some(format!("{}", bright + i - 8)),
+            Color::Indexed(i) => Some(format!("{ext}:5:{i}")),
+            Color::Rgb(r, g, b) => Some(format!("{ext}:2::{r}:{g}:{b}")),
+        };
+        parts.extend(color(a.fg, 30, 90, 38));
+        parts.extend(color(a.bg, 40, 100, 48));
+        parts.extend(color(self.extra(&a).underline, 0, 0, 58));
+        parts.join(";")
+    }
+
     /// XTSMGRAPHICS (`CSI ? item ; action ; value S`): sixel color
     /// registers (item 1) and the largest sixel image (item 2).
     pub(super) fn graphics_attributes(&mut self, p: &Params) {

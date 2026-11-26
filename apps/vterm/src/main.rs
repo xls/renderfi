@@ -32,7 +32,7 @@ use rf_app::Renderer;
 use rf_platform as pf;
 use rf_term::keys::{Key, KeyAction, Mods, MouseButton};
 use rf_term::pty::{Command, Pty};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use vterm::{KeyResult, Request, Vterm};
@@ -132,20 +132,10 @@ fn main() {
             waker.wake();
         }
     });
-    // the writer thread: input for the program, in order
-    let (wtx, wrx) = mpsc::channel::<Vec<u8>>();
-    let mut writer = pty.writer().expect("pty writer");
-    std::thread::spawn(move || {
-        for bytes in wrx {
-            if writer.write_all(&bytes).is_err() {
-                return;
-            }
-        }
-    });
+    // input for the program goes through a writer thread, in order
+    let writer = pty.writer().expect("pty writer");
     let send = |bytes: &[u8]| {
-        if !bytes.is_empty() {
-            let _ = wtx.send(bytes.to_vec());
-        }
+        writer.send(bytes);
     };
     // the profiler: Ctrl+Shift+P opens it over the terminal
     let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
