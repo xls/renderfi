@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// True when two MIME types are the same, ignoring case and spaces.
+pub use rf_util::uri::same_mime;
+
 /// MIME types the backends know.
 pub mod mime {
     /// UTF-8 text. Asking for it also finds the other text formats
@@ -145,19 +148,6 @@ impl MimeData {
     }
 }
 
-/// True when two MIME types are the same, ignoring case and spaces
-/// (`text/plain; charset=UTF-8` is `text/plain;charset=utf-8`).
-pub fn same_mime(a: &str, b: &str) -> bool {
-    let mut x = a.bytes().filter(|c| !c.is_ascii_whitespace());
-    let mut y = b.bytes().filter(|c| !c.is_ascii_whitespace());
-    loop {
-        match (x.next(), y.next()) {
-            (None, None) => return true,
-            (Some(p), Some(q)) if p.eq_ignore_ascii_case(&q) => {}
-            _ => return false,
-        }
-    }
-}
 
 /// An image shown under the pointer while dragging out of a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,10 +185,4 @@ mod tests {
         assert_eq!(format!("{png:?}"), "DataItem(\"image/png\", 2 bytes)");
     }
 
-    #[test]
-    fn mime_names_compare_loosely() {
-        assert!(same_mime("text/plain;charset=utf-8", "Text/Plain; charset=UTF-8"));
-        assert!(!same_mime("text/plain", "text/plain;charset=utf-8"));
-        assert!(!same_mime("image/png", "image/pn"));
-    }
 }
