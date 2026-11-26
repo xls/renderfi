@@ -189,26 +189,27 @@ pub(crate) struct DebugOverlay {
 #[inline]
 pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
     match (t.family, t.bold, t.italic) {
-        (FontFamily::Sans, false, false) => set.sans,
-        (FontFamily::Sans, true, false) => set.sans_bold,
-        (FontFamily::Mono, false, false) => set.mono,
+        (FontFamily::SANS, false, false) => set.sans,
+        (FontFamily::SANS, true, false) => set.sans_bold,
+        (FontFamily::MONO, false, false) => set.mono,
         _ => styled_font(fonts, set, t),
     }
 }
 
 fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
     match t.family {
-        FontFamily::Mono => fonts.styled(set.mono, t.bold, t.italic),
+        FontFamily::MONO => fonts.styled(set.mono, t.bold, t.italic),
+        FontFamily::SANS => fonts.styled(if t.bold { set.sans_bold } else { set.sans }, false, t.italic),
         // found when the node's style was computed (`remember_family`)
-        FontFamily::Named(list) => fonts.family(list.0, t.bold, t.italic, || None).unwrap_or(set.sans),
-        FontFamily::Sans => fonts.styled(if t.bold { set.sans_bold } else { set.sans }, false, t.italic),
+        FontFamily(list) => fonts.family(list.0, t.bold, t.italic, || None).unwrap_or(set.sans),
     }
 }
 
 /// Find the font of a `font-family` that is not one of the built-in two,
 /// so that `font_for` knows it.
 fn remember_family(ctx: &Context, fonts: &FontCollection, set: &FontSet, t: &TextStyle) {
-    if let FontFamily::Named(list) = t.family {
+    let FontFamily(list) = t.family;
+    if t.family != FontFamily::SANS && t.family != FontFamily::MONO {
         fonts.family(list.0, t.bold, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
     }
 }
@@ -1255,7 +1256,7 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::Mono, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::MONO, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node, or below it when there is no room

@@ -15,15 +15,22 @@ pub enum TextAlign {
     End,
 }
 
-/// `font-family`. The two built-in families, or any other value of the
-/// property (a family name, a list): the UI layer finds its font.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum FontFamily {
-    #[default]
-    Sans,
-    Mono,
-    /// The property's text, interned.
-    Named(crate::atom::Atom),
+/// `font-family`: the property's text, interned. [`FontFamily::SANS`] and
+/// [`FontFamily::MONO`] are the two built-in families; for any other value
+/// (a family name, a list) the UI layer finds the font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontFamily(pub crate::atom::Atom);
+
+impl FontFamily {
+    // (two values no interned string has)
+    pub const SANS: FontFamily = FontFamily(crate::atom::Atom::NONE);
+    pub const MONO: FontFamily = FontFamily(crate::atom::Atom(u32::MAX));
+}
+
+impl Default for FontFamily {
+    fn default() -> Self {
+        FontFamily::SANS
+    }
 }
 
 /// `vertical-align`: where a box inside a text node sits on its line.
@@ -476,7 +483,7 @@ impl TextStyle {
         font_size: 13.0,
         bold: false,
         italic: false,
-        family: FontFamily::Sans,
+        family: FontFamily::SANS,
         line_height: 1.25,
         align: TextAlign::Start,
         nowrap: false,
@@ -638,9 +645,9 @@ pub fn compute_layered(
         italic: set(a::FONT_STYLE).map(|v| atom(v) != a::NORMAL).unwrap_or(parent_text.italic),
         family: set(a::FONT_FAMILY)
             .map(|v| match v.as_str().map(str::trim) {
-                Some("mono") => FontFamily::Mono,
-                Some("sans") | Some("") | None => FontFamily::Sans,
-                Some(list) => FontFamily::Named(ctx.intern(list)),
+                Some("mono") => FontFamily::MONO,
+                Some("sans") | Some("") | None => FontFamily::SANS,
+                Some(list) => FontFamily(ctx.intern(list)),
             })
             .unwrap_or(parent_text.family),
         line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
