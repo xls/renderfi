@@ -45,22 +45,6 @@ pub(crate) fn alloc<T: Clone + Default>(len: usize, width: u32, height: u32) -> 
     Ok(v)
 }
 
-/// A zeroed buffer like [`alloc`] with its pages made present on several
-/// threads. For big buffers a single thread then fills in random order:
-/// the page faults are taken in parallel instead of inside the decoder.
-pub(crate) fn alloc_touched<T: Clone + Default + Send>(len: usize, width: u32, height: u32) -> Result<Vec<T>> {
-    let mut v = alloc::<T>(len, width, height)?;
-    let page = (4096 / std::mem::size_of::<T>().max(1)).max(1);
-    if len >= 4 << 20 {
-        parallel_rows(&mut v, page, |_, band| {
-            for p in band.chunks_mut(page) {
-                p[0] = T::default();
-            }
-        });
-    }
-    Ok(v)
-}
-
 /// A zeroed RGBA8 byte buffer for a `width x height` image.
 pub(crate) fn alloc_rgba8(width: u32, height: u32) -> Result<Vec<u8>> {
     let n = check_size(width, height)?;

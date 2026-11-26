@@ -53,6 +53,9 @@ struct Ahead {
     error: Option<Error>,
 }
 
+/// Slack when comparing frame times (seconds).
+const EPSILON: f64 = 1e-6;
+
 /// Frames kept decoded ahead of the one on screen.
 const AHEAD: usize = 3;
 /// Animations up to this many bytes of pixels keep all frames after the
@@ -381,7 +384,7 @@ impl Ui {
         let now = self.now();
         let waits = self.loader.players.values().filter(|p| p.paused.is_none() && !p.finished).map(|p| {
             // a late frame that is still decoding: look again soon
-            if now >= p.due && p.stalled() { 0.01 } else { (p.due - now).max(0.0) }
+            if now + EPSILON >= p.due && p.stalled() { 0.01 } else { (p.due - now).max(0.0) }
         });
         waits.reduce(f64::min)
     }
@@ -451,7 +454,8 @@ impl Ui {
             if let Some(left) = p.paused.take() {
                 p.due = now + left;
             }
-            if !p.finished && now >= p.due {
+            // (a microsecond of slack: 0.1 + 0.2 must reach 0.3)
+            if !p.finished && now + EPSILON >= p.due {
                 let next = (p.shown + 1) % p.frames;
                 if next == 0 && p.loops > 0 && p.plays + 1 >= p.loops {
                     p.finished = true; // the last frame stays
@@ -562,15 +566,17 @@ mod tests {
 
     const GIF: &[u8] = include_bytes!("../../rf-image/tests/data/anim.gif");
 
-    /// Update at `t` seconds until the animation shows frame `want` (the
-    /// frames decode on worker threads) or a second passed.
+    /// Update at `t` seconds; wait for frame `want` while frames still
+    /// decode on the worker threads (at most a second).
     fn frame_at(ui: &mut Ui, t: f64, want: usize) -> usize {
         ui.set_time(t);
         let start = std::time::Instant::now();
         loop {
             ui.update(100.0, 100.0);
             let shown = ui.animation_frame("gif").map_or(usize::MAX, |f| f.0);
-            if shown == want || start.elapsed().as_secs_f64() > 1.0 {
+            // wait only while the next frame is still decoding
+            let decoding = ui.loader.players.get("gif").is_some_and(|p| p.stalled());
+            if shown == want || !decoding || start.elapsed().as_secs_f64() > 1.0 {
                 return shown;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -613,7 +619,7 @@ mod tests {
     #[test]
     fn animations_wait_off_screen_and_when_paused() {
         let mut ui = Ui::with_threads(1);
-        ui.set_stylesheet("t", ".away { margin-left: 500 }").unwrap();
+        ui.set_stylesheet("t", ".away { margin: 0 0 0 500 }").unwrap();
         let root = ui.load_markup(r#"<box style="align-items: flex-start"><image id="a" class="away" src="gif"/></box>"#).unwrap();
         ui.set_root(root).unwrap();
         ui.set_time(0.0);
@@ -624,17 +630,22 @@ mod tests {
         }
         assert_eq!(frame_at(&mut ui, 5.0, 1), 0, "off screen: no progress");
         assert_eq!(ui.next_frame_in(), None);
-        // on screen it goes on from where it stopped (100 ms left)
+        // on screen (from 5.0) it goes on from where it stopped: 100 ms left
         let a = ui.find("a").unwrap();
         ui.remove_class(a, "away").unwrap();
+        assert_eq!(frame_at(&mut ui, 5.0, 1), 0);
         assert_eq!(frame_at(&mut ui, 5.05, 1), 0);
         assert_eq!(frame_at(&mut ui, 5.1, 1), 1);
-        // playing="false" pauses; true resumes
+        // playing="false" pauses with 100 of the 200 ms left; true resumes
         ui.set(a, "playing", false).unwrap();
+        assert_eq!(frame_at(&mut ui, 5.2, 2), 1);
         assert_eq!(frame_at(&mut ui, 9.0, 2), 1);
+        assert_eq!(ui.next_frame_in(), None);
         ui.set(a, "playing", true).unwrap();
-        assert_eq!(frame_at(&mut ui, 9.1, 2), 1);
-        assert_eq!(frame_at(&mut ui, 9.3, 2), 2);
+        assert_eq!(frame_at(&mut ui, 9.0, 2), 1);
+        assert!((ui.next_frame_in().unwrap() - 0.1).abs() < 1e-9);
+        assert_eq!(frame_at(&mut ui, 9.05, 2), 1);
+        assert_eq!(frame_at(&mut ui, 9.1, 2), 2);
     }
 
     #[test]

@@ -129,7 +129,6 @@ const B_RD_PRED: u8 = 5;
 const B_VR_PRED: u8 = 6;
 const B_VL_PRED: u8 = 7;
 const B_HD_PRED: u8 = 8;
-const B_HU_PRED: u8 = 9;
 
 /// The 4x4 mode tree: positive entries are node indexes, others are
 /// negated leaf modes.
@@ -791,7 +790,7 @@ fn predict4(buf: &mut [u8], o: usize, mode: u8) {
             ];
         }
         _ => {
-            // B_HU_PRED
+            // B_HU_PRED (mode 9)
             out = [
                 [avg2(i, j), avg3(i, j, k), avg2(j, k), avg3(j, k, l)],
                 [avg2(j, k), avg3(j, k, l), avg2(k, l), avg3(k, l, l)],

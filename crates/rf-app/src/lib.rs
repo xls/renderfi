@@ -122,9 +122,13 @@ impl AppWindow {
     }
 
     /// How long the loop may sleep for this window: a short time while an
-    /// animation runs, else `None` (until an event).
+    /// animation runs, until the next frame of an animated image, else
+    /// `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
-        self.ui.is_animating().then(|| std::time::Duration::from_millis(8))
+        if self.ui.is_animating() {
+            return Some(std::time::Duration::from_millis(8));
+        }
+        self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
     }
 }
 
