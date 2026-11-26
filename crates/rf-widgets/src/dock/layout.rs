@@ -1,0 +1,192 @@
+//! Saving and restoring the dock layout as a short text.
+//!
+//! ```text
+//! col(row(46:[tools] [viewport] 320:col(190:[outliner] [properties,history]@1)) 190:[timeline])
+//! ```
+//!
+//! - `row(...)` and `col(...)` are splits; `[a,b]` is an area with the
+//!   panels `a` and `b` (see [`Dock::panel_key`]); `@1` shows the second tab.
+//! - `320:` in front is a fixed size in pixels, `*2:` a share of the free
+//!   space (the default is `*1`).
+
+use super::{Dock, FLEXIBLE, Flex, set_flex};
+use crate::tree::{children, is};
+use renderfi::{Error, NodeId, Ui};
+use std::fmt::Write;
+
+/// A parsed layout.
+enum Spec {
+    Split { column: bool, items: Vec<(Flex, Spec)> },
+    Area { panels: Vec<String>, active: usize },
+}
+
+impl Dock {
+    /// The layout as text, for [`Dock::restore`]. Panels are named by
+    /// [`Dock::panel_key`], so give every panel an `id`.
+    pub fn save(&self, ui: &Ui) -> String {
+        let mut out = String::new();
+        if let Some(&item) = children(ui, self.root).first() {
+            self.write(ui, item, &mut out);
+        }
+        out
+    }
+
+    fn write(&self, ui: &Ui, item: NodeId, out: &mut String) {
+        // writing to a String cannot fail
+        let (grow, basis) = self.final_flex(ui, item);
+        if grow == 0.0 {
+            let _ = write!(out, "{}:", basis.round());
+        } else if grow != 1.0 {
+            let _ = write!(out, "*{grow}:");
+        }
+        if is(ui, item, self.n.split) {
+            out.push_str(if self.is_column(ui, item) { "col(" } else { "row(" });
+            for (i, child) in self.items(ui, item).enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                self.write(ui, child, out);
+            }
+            out.push(')');
+        } else {
+            let keys: Vec<String> = self.panels(ui, item).iter().map(|&p| self.panel_key(ui, p)).collect();
+            let _ = write!(out, "[{}]", keys.join(","));
+            match self.active_index(ui, item) {
+                0 => {}
+                active => {
+                    let _ = write!(out, "@{active}");
+                }
+            }
+        }
+    }
+
+    /// Rebuild the splits and areas from text made by [`Dock::save`]. The
+    /// panel nodes are moved, not rebuilt. Panels the text does not name go
+    /// to the first area; names without a panel are skipped. On a syntax
+    /// error nothing changes.
+    pub fn restore(&mut self, ui: &mut Ui, layout: &str) -> Result<(), String> {
+        let mut rest = layout;
+        let (_, spec) = parse_item(&mut rest)?;
+        if !rest.trim().is_empty() {
+            return Err(format!("dock layout: unexpected '{}'", rest.trim()));
+        }
+        self.rebuild(ui, &spec).map_err(|e| e.to_string())
+    }
+
+    fn rebuild(&mut self, ui: &mut Ui, spec: &Spec) -> Result<(), Error> {
+        self.cancel_drag(ui)?;
+        self.resize = None;
+        self.entering.clear();
+        self.maximized = None;
+        // take every panel out, then drop the old splits and areas
+        let mut panels: Vec<(String, NodeId)> = Vec::new();
+        for area in self.areas(ui) {
+            for &panel in self.panels(ui, area) {
+                panels.push((self.panel_key(ui, panel), panel));
+            }
+        }
+        for &(_, panel) in &panels {
+            ui.context_mut().detach(panel)?;
+        }
+        for old in children(ui, self.root).to_vec() {
+            ui.destroy(old)?;
+        }
+        let item = match self.build(ui, spec, &mut panels)? {
+            Some(item) => item,
+            None => self.new_area(ui)?,
+        };
+        ui.append_child(self.root, item)?;
+        if let Some(&first) = self.areas(ui).first().filter(|_| !panels.is_empty()) {
+            for (_, panel) in panels {
+                ui.append_child(first, panel)?;
+            }
+            self.sync_tabs(ui, first)?;
+        }
+        Ok(())
+    }
+
+    /// Build `spec` from the panels in `left` (found ones are taken out).
+    /// None: no panel of `spec` exists, so there is nothing to show.
+    fn build(&mut self, ui: &mut Ui, spec: &Spec, left: &mut Vec<(String, NodeId)>) -> Result<Option<NodeId>, Error> {
+        match spec {
+            Spec::Area { panels, active } => {
+                let found: Vec<NodeId> = panels.iter().filter_map(|key| Some(left.remove(left.iter().position(|(k, _)| k == key)?).1)).collect();
+                if found.is_empty() {
+                    return Ok(None);
+                }
+                let area = self.new_area(ui)?;
+                for panel in found {
+                    ui.append_child(area, panel)?;
+                }
+                ui.set(area, self.n.active, *active as i64)?;
+                self.sync_tabs(ui, area)?;
+                Ok(Some(area))
+            }
+            Spec::Split { column, items } => {
+                let mut kids = Vec::new();
+                for (size, child) in items {
+                    if let Some(node) = self.build(ui, child, left)? {
+                        set_flex(ui, node, *size)?;
+                        kids.push(node);
+                    }
+                }
+                match kids[..] {
+                    [] => Ok(None),
+                    // a split with one child is not needed
+                    [only] => Ok(Some(only)),
+                    _ => {
+                        let split = self.new_split(ui, *column)?;
+                        self.link_split(ui, split, &kids)?;
+                        self.keep_filled(ui, split)?;
+                        Ok(Some(split))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Parse one split or area with its optional size from the front of `s`.
+fn parse_item(s: &mut &str) -> Result<(Flex, Spec), String> {
+    let bad = |what: &str, at: &str| format!("dock layout: expected {what} at '{}'", at.chars().take(16).collect::<String>());
+    *s = s.trim_start();
+    // size: "320:" or "*2:"
+    let mut size = FLEXIBLE;
+    let digits = s.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '*')).unwrap_or(s.len());
+    if digits > 0 {
+        let (text, rest) = s.split_at(digits);
+        let number = |t: &str| t.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| bad("a size", s));
+        size = match text.strip_prefix('*') {
+            Some(weight) => (number(weight)?, 0.0),
+            None => (0.0, number(text)?),
+        };
+        *s = rest.strip_prefix(':').ok_or_else(|| bad("':' after the size", rest))?;
+    }
+    let split = [("row(", false), ("col(", true)].into_iter().find_map(|(word, column)| Some((s.strip_prefix(word)?, column)));
+    if let Some((rest, column)) = split {
+        *s = rest;
+        let mut items = Vec::new();
+        loop {
+            *s = s.trim_start();
+            if let Some(rest) = s.strip_prefix(')') {
+                *s = rest;
+                return Ok((size, Spec::Split { column, items }));
+            }
+            if s.is_empty() {
+                return Err(bad("')'", s));
+            }
+            items.push(parse_item(s)?);
+        }
+    }
+    let inner = s.strip_prefix('[').ok_or_else(|| bad("row(, col( or [", s))?;
+    let (names, rest) = inner.split_once(']').ok_or_else(|| bad("']'", inner))?;
+    let panels = names.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect();
+    *s = rest;
+    let mut active = 0;
+    if let Some(rest) = s.strip_prefix('@') {
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        active = rest[..end].parse().map_err(|_| bad("a tab number after '@'", rest))?;
+        *s = &rest[end..];
+    }
+    Ok((size, Spec::Area { panels, active }))
+}

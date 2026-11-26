@@ -10,6 +10,7 @@ rf-render = { path = "../rf-render" }
 rf-text = { path = "../rf-text" }
 
 [dev-dependencies]
+rf-widgets = { path = "../rf-widgets" }
 renderfi = { path = "../renderfi" }
 # only for examples/window.rs: the library takes raw window handles
 rf-platform = { path = "../rf-platform" }

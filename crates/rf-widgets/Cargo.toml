@@ -1,0 +1,9 @@
+[package]
+name = "rf-widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi widgets built only on the public renderfi API: docking"
+
+[dependencies]
+renderfi = { path = "../renderfi" }

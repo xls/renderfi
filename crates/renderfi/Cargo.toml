@@ -19,3 +19,6 @@ rf-render = { path = "../rf-render" }
 rf-markup = { path = "../rf-markup" }
 rf-svg = { path = "../rf-svg" }
 
+[dev-dependencies]
+# The modeler (tests, examples) uses the dock widget.
+rf-widgets = { path = "../rf-widgets" }

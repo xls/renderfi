@@ -2,9 +2,15 @@
 //!
 //!   cargo run --release -p modeler
 //!
-//! Keys: T = switch theme, L = switch language, Esc = quit.
+//! Keys: T = switch theme, L = switch language, Esc = quit,
+//! Ctrl+Space = maximize the panel under the pointer (again: back),
+//! R = back to the first panel layout.
 //! Click tools, buttons, views, outliner rows and keyframes; click section
-//! headers to open and close them; scroll the inspector with the wheel.
+//! headers to open and close them; scroll the properties with the wheel.
+//! Drag a tab to move its panel: onto an edge of an area to split it, onto
+//! the middle to add a tab. Drag the bars between areas to resize them.
+//! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
+//! printed at exit when `RF_VERBOSE` is set.
 //!
 //! Rendering: Vulkan when available, else the CPU reference renderer
 //! (fatmap). `RF_RENDERER=cpu` forces the CPU path.
@@ -18,6 +24,7 @@ mod modeler;
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui, Value, atoms};
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+use rf_widgets::dock::Dock;
 use std::time::Instant;
 
 fn main() {
@@ -37,6 +44,15 @@ fn main() {
     let mut ui = Ui::new();
     let mut app = App { theme: "dark", lang: "en" };
     modeler::load(&mut ui, app.theme, app.lang);
+    // the dock moves and resizes the panels; it gets every action first
+    let dock_node = modeler::dock_node(&ui);
+    let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
+    let first_layout = dock.save(&ui);
+    if let Ok(layout) = std::env::var("RF_LAYOUT")
+        && let Err(e) = dock.restore(&mut ui, &layout)
+    {
+        eprintln!("RF_LAYOUT: {e}");
+    }
 
     let mut dirty = true;
     let mut force = true;
@@ -78,6 +94,8 @@ fn main() {
                             pf::Key::Escape => break 'run,
                             pf::Key::Char('t') => app.switch_theme(&mut ui),
                             pf::Key::Char('l') => app.switch_language(&mut ui),
+                            pf::Key::Char('r') => dock.restore(&mut ui, &first_layout).expect("a saved layout loads"),
+                            pf::Key::Space if mods.ctrl => dock.toggle_maximize_hovered(&mut ui).expect("dock"),
                             _ => {}
                         }
                     }
@@ -90,7 +108,9 @@ fn main() {
                 _ => Vec::new(),
             };
             for a in actions {
-                app.handle(&mut ui, &a);
+                if !dock.handle(&mut ui, &a) {
+                    app.handle(&mut ui, &a);
+                }
             }
         }
         if let Some(ms) = auto_close
@@ -100,7 +120,9 @@ fn main() {
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
-        dirty = force || ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        // after the update: new dock areas start to grow in
+        dirty = dock.frame(&mut ui) || changed || force;
         if !dirty {
             continue;
         }
@@ -121,6 +143,9 @@ fn main() {
         for w in ui.take_warnings() {
             eprintln!("warning: {w}");
         }
+    }
+    if std::env::var("RF_VERBOSE").is_ok() {
+        println!("panel layout: {}", dock.save(&ui));
     }
 }
 

@@ -27,6 +27,7 @@ dependencies = [
  "rf-svg",
  "rf-text",
  "rf-util",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -91,6 +92,7 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-text",
+ "rf-widgets",
 ]
 
 [[package]]

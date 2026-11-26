@@ -5,6 +5,9 @@
 use renderfi::{NodeId, Ui};
 use std::path::{Path, PathBuf};
 
+// The dock widget (crates/rf-widgets).
+use rf_widgets as widgets;
+
 pub fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modeler")
 }
@@ -26,9 +29,19 @@ pub fn load(ui: &mut Ui, theme: &str, lang: &str) -> NodeId {
     ui.set_stylesheet("modeler", &read("modeler.css")).unwrap_or_else(|e| panic!("modeler.css: {e:?}"));
     ui.set_language_text(lang, &read(&format!("lang/{lang}.lang")));
     ui.set_data("status.args", "name=Cube; verts=8");
+    // the markup uses the dock node types
+    widgets::dock::register(ui).expect("dock types");
     let root = ui.load_markup(&read("modeler.rfml")).unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
+    // add the tab strips and the handles. This `Dock` is dropped: an app that
+    // takes input makes its own with `Dock::attach` (see apps/modeler).
+    widgets::dock::Dock::attach(ui, dock_node(ui)).unwrap_or_else(|e| panic!("dock: {e}"));
     root
+}
+
+/// The `<dock>` of the work area.
+pub fn dock_node(ui: &Ui) -> NodeId {
+    ui.find("dock").expect("modeler.rfml has a #dock")
 }
 
 /// Swap the theme. The theme slot keeps its place in the cascade.

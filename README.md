@@ -21,11 +21,15 @@ cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, l
 cargo run --release -p rf-platform --example window     # raw window + input test
 ```
 
-In the modeler: hover and click buttons, tools, views, outliner rows and
-keyframes; click section headers to open/close them; type in the outliner
-search box (filters rows); drag the bars left of the inspector and above the
-animator; scroll the inspector with the wheel; **T** switches the theme,
-**L** the language, **Esc** quits.
+In the modeler:
+- Hover and click buttons, tools, outliner rows and keyframes.
+- Drag a panel's tab (Viewport, Outliner, Properties, Timeline) onto another
+  area to dock it left, right, above, below, or as a tab.
+- Drag the bars between areas to resize them.
+- **Ctrl+Space** maximizes the hovered area; **R** resets the layout.
+- Type in the outliner search box to filter its rows.
+- Scroll the panels with the wheel.
+- **T** switches the theme, **L** the language, **Esc** quits.
 
 The modeler's UI is `examples/modeler/` (markup, CSS, themes, language
 tables, icons); the app logic is `apps/modeler/src/main.rs`.
@@ -80,6 +84,7 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
 | `crates/rf-platform` | windows and input: Wayland, X11, headless |
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
+| `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore) |
 | `apps/modeler` | the modeler demo app |
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
