@@ -828,6 +828,19 @@ impl Element for El<'_> {
             None => (0, 1),
         }
     }
+    fn host(&self) -> Option<Self> {
+        let h = self.node().host;
+        (!h.is_null() && self.ctx.node(h).is_some()).then_some(El { id: h, ..*self })
+    }
+    /// A component type's id: the scope of its instances' insides.
+    fn type_scope(&self) -> u32 {
+        let ty = self.node().ty;
+        if self.ctx.registry().get(ty).is_some_and(|t| t.component) { ty.0 } else { 0 }
+    }
+    fn scope(&self) -> u32 {
+        let h = self.node().host;
+        if h.is_null() { 0 } else { self.ctx.node(h).map_or(0, |n| n.ty.0) }
+    }
     fn state(&self) -> u32 {
         let mut s = self.states.get(&self.id).copied().unwrap_or(0);
         if self.node().get_set(atoms::DISABLED) == Some(&Value::Bool(true)) {

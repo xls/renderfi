@@ -146,19 +146,32 @@ impl Context {
     }
 
     pub fn register_type(&mut self, desc: TypeDesc) -> Result<TypeId, Error> {
-        let mut interner = self.shared.interner.write().unwrap();
-        // Other threads see the registry through `Remote::registry`. Their
-        // copy is let go while the type is added (so the registry is changed
-        // in place, not copied) and set again before the lock opens.
-        let mut shared = self.shared.registry.write().unwrap();
-        *shared = Arc::default();
-        let id = Arc::make_mut(&mut self.registry).register(desc, &mut interner);
-        *shared = self.registry.clone();
-        drop(shared);
+        let shared = self.shared.clone();
+        let mut interner = shared.interner.write().unwrap();
+        let id = self.edit_registry(|r| r.register(desc, &mut interner));
         drop(interner);
         let id = id?;
         self.layout_version += 1;
         Ok(id)
+    }
+
+    /// Change the registry. Other threads see it through
+    /// `Remote::registry`: their copy is let go while it changes (so the
+    /// registry is changed in place, not copied) and set again before the
+    /// lock opens.
+    fn edit_registry<R>(&mut self, f: impl FnOnce(&mut Registry) -> R) -> R {
+        let mut shared = self.shared.registry.write().unwrap();
+        *shared = Arc::default();
+        let r = f(Arc::make_mut(&mut self.registry));
+        *shared = self.registry.clone();
+        r
+    }
+
+    /// Mark `ty` as a markup component type (see `TypeInfo::component`).
+    pub fn set_component_type(&mut self, ty: TypeId, on: bool) {
+        if self.registry.get(ty).is_some_and(|t| t.component != on) {
+            self.edit_registry(|r| r.set_component(ty, on));
+        }
     }
 
     pub fn type_info(&self, node: NodeId) -> Option<&Arc<TypeInfo>> {
@@ -228,6 +241,29 @@ impl Context {
         let id = self.shared.alloc.lock().unwrap().reserve();
         self.tree.insert(id, tid)?;
         Ok(id)
+    }
+
+    /// Create a node from a prepared copy: `props` are already converted
+    /// to their kinds and sorted by atom (the `props` of another node of
+    /// the same type), so nothing is parsed or checked. `host` is the
+    /// component node whose template it belongs to (null: none). This is
+    /// how component templates are copied fast.
+    pub fn create_prepared(&mut self, ty: TypeId, props: Vec<(Atom, Value)>, host: NodeId) -> Result<NodeId, Error> {
+        self.registry.get(ty).ok_or(Error::UnknownType)?;
+        let id = self.shared.alloc.lock().unwrap().reserve();
+        self.tree.insert_with(id, ty, props, host)?;
+        Ok(id)
+    }
+
+    /// Say which component's inside `node` belongs to (see `Node::host`).
+    pub fn set_host(&mut self, node: NodeId, host: NodeId) -> Result<(), Error> {
+        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle)?;
+        if n.host != host {
+            n.host = host;
+            self.tree.mark(node, dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS);
+            self.paint_version += 1;
+        }
+        Ok(())
     }
 
     pub fn destroy(&mut self, id: NodeId) -> Result<(), Error> {
