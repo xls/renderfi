@@ -18,6 +18,12 @@ use std::time::Duration;
 
 pub fn main() {
     headless_demo();
+    drop_files();
+    clipboard_formats();
+    // two windows on the headless backend: the first event closes the main one
+    let mut platform = pf::Platform::headless();
+    platform.inject(pf::Event::CloseRequested { window: pf::WindowId(1) });
+    two_windows(&mut platform).unwrap();
     if std::env::args().any(|a| a == "window") {
         run().expect("window");
     }
@@ -206,6 +212,126 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         app.draw(&mut window, &mut renderer);
+    }
+}
+// endregion
+
+// region: drops
+const DROP_ZONE: &str = r##"
+<box class="app">
+  <style>
+    .zone { height: 80; border-radius: 6; background-color: var(--panel); align-items: center; justify-content: center }
+    .zone:drop-target { background-color: var(--accent) }
+  </style>
+  <box id="zone" class="zone" on-drop="open.files" drop-accept="files"><text>Drop files here</text></box>
+</box>"##;
+
+/// Files dragged from a file manager onto the zone. The window reports the
+/// drag; the UI finds the node that takes it (`on-drop`, `drop-accept`);
+/// `answer_drag` tells the window to accept the file list there, or refuse.
+pub fn drop_files() -> Vec<String> {
+    let mut platform = pf::Platform::headless();
+    let mut window = platform.create_window(&pf::WindowDesc { width: 300, height: 120, ..Default::default() }).unwrap();
+    let mut ui = base_ui();
+    let root = ui.load_markup(DROP_ZONE).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 120.0);
+    let mut opened = Vec::new();
+    let mut handle = |ui: &mut Ui, window: &mut pf::Window, event: pf::Event| {
+        // DragEnter, DragMove, DragLeave and Drop become UI input like the pointer
+        let actions = rf_app::map_event(&event).map(|i| ui.input(i)).unwrap_or_default();
+        rf_app::answer_drag(ui, window, &event); // accept the format the node under the pointer takes
+        for a in actions {
+            if &*a.name == "open.files" && a.event == "drop" {
+                // the payload: the paths, one per line (text drops give the text)
+                opened.extend(a.payload.as_str().unwrap_or_default().lines().map(String::from));
+            }
+        }
+    };
+    // what a file manager sends: a drag with a file list enters, moves, and drops
+    let id = window.id();
+    platform.inject(pf::Event::DragEnter { window: id, x: 150.0, y: 40.0, mimes: vec!["text/uri-list".into(), "text/plain".into()] });
+    platform.inject(pf::Event::DragMove { window: id, x: 160.0, y: 45.0 });
+    for e in platform.wait_events(Some(Duration::ZERO)) {
+        handle(&mut ui, &mut window, e);
+    }
+    let zone = ui.find("zone").unwrap();
+    assert_eq!(ui.drop_target(), Some(zone)); // it matches :drop-target now
+    platform.inject_drop(id, 160.0, 45.0, &pf::MimeData::new().with_paths(&["/home/me/notes.txt", "/home/me/my photo.png"]));
+    for e in platform.wait_events(Some(Duration::ZERO)) {
+        handle(&mut ui, &mut window, e);
+    }
+    assert_eq!(opened, ["/home/me/notes.txt", "/home/me/my photo.png"]);
+    opened
+}
+// endregion
+
+// region: clipboard-data
+/// Copy in several formats, paste the best one, and the primary selection
+/// (Linux: the selected text, pasted with the middle button).
+pub fn clipboard_formats() {
+    let mut platform = pf::Platform::headless(); // its clipboard is not the desktop's
+    let mut window = platform.create_window(&pf::WindowDesc::default()).unwrap();
+    let png = rf_app::encode_png(&[0xff4a_8cff; 4], 2, 2).unwrap(); // a 2x2 blue image
+    let data = pf::MimeData::from_text("blue").with_html("<b>blue</b>").with_png(png);
+    window.set_clipboard_data(pf::Selection::Clipboard, data);
+    window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text("selected words"));
+    // the first format in the list that the clipboard offers
+    window.request_clipboard_data(pf::Selection::Clipboard, &[pf::mime::PNG, pf::mime::TEXT]);
+    window.request_clipboard_data(pf::Selection::Primary, &[pf::mime::TEXT]);
+    let mut got = Vec::new();
+    for event in platform.wait_events(Some(Duration::ZERO)) {
+        let pf::Event::ClipboardData { selection, data: Some(item), .. } = event else { continue };
+        if item.mime == pf::mime::PNG {
+            let image = renderfi::rf_image::decode(&item.bytes).unwrap();
+            got.push(format!("{selection:?}: a {}x{} image", image.width(), image.height()));
+        } else {
+            got.push(format!("{selection:?}: {}", item.text().unwrap_or_default()));
+        }
+    }
+    assert_eq!(got, ["Clipboard: a 2x2 image", "Primary: selected words"]);
+}
+// endregion
+
+// region: windows
+/// Two windows, each with its own `Ui`. `rf_app::AppWindow` holds a window,
+/// its UI and its renderer; the second renderer shares the first one's GPU
+/// device. Every event names its window: give it to each, the others
+/// ignore it.
+pub fn two_windows(platform: &mut pf::Platform) -> Result<(), pf::Error> {
+    let ui = |markup: &str| {
+        let mut ui = base_ui();
+        let root = ui.load_markup(markup).unwrap();
+        ui.set_root(root).unwrap();
+        ui
+    };
+    let desc = pf::WindowDesc { title: "Main".into(), width: 600, height: 400, ..Default::default() };
+    let mut main = rf_app::AppWindow::open(platform, &desc, ui(r#"<box class="app"><text>Main</text></box>"#), None)?;
+    let desc = pf::WindowDesc { title: "Tools".into(), width: 200, height: 300, ..Default::default() };
+    let tools_ui = ui(r#"<box class="app"><button on-click="tool.pick">Brush</button></box>"#);
+    let mut tools = Some(rf_app::AppWindow::open(platform, &desc, tools_ui, Some(&main.renderer))?);
+    loop {
+        let timeout = [Some(&main), tools.as_ref()].into_iter().flatten().filter_map(|w| w.timeout()).min();
+        for event in platform.wait_events(timeout) {
+            if let pf::Event::CloseRequested { window } = event {
+                if window == main.id() {
+                    return Ok(()); // the tools window closes with the app
+                }
+                tools = None; // closing the tools window keeps the app
+                continue;
+            }
+            let mut actions = main.event(&event);
+            if let Some(t) = &mut tools {
+                actions.extend(t.event(&event));
+            }
+            for a in actions {
+                println!("{} from window {:?}", a.name, event.window()); // the app moves data between the UIs here
+            }
+        }
+        main.draw(); // only windows whose picture changed draw
+        if let Some(t) = &mut tools {
+            t.draw();
+        }
     }
 }
 // endregion

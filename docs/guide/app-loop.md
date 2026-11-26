@@ -206,6 +206,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, or `Headless`) |
+| `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
 
 Environment variables: `RF_PLATFORM` (backend), `RF_SCALE` (scale for X11, overrides `Xft.dpi`), `RF_PLATFORM_LOG=1` (log backend activity).
 Windows, macOS, iOS and Android come later behind the same API. On a platform you embed in, skip `rf-platform`: give the core input events, and take pixels or a display list out.
@@ -225,6 +226,7 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `Key { key, pressed, mods }` | `Key { key, pressed, mods }` for the keys the UI knows |
 | `Text { text }` | `Text(text)`, only while a field is edited (`ui.editing().is_some()`) |
 | `ImePreedit { text }` | `ImePreedit(text)` |
+| `DragEnter`, `DragMove`, `DragLeave`, `Drop` | `DropEnter`, `DropMove`, `DropLeave`, `Drop` (then `rf_app::answer_drag`: see [Drag and drop](#drag-and-drop)) |
 | `Clipboard { text: Some(t) }` | `ui.insert_text(&t)` |
 | `Resized`, `RedrawRequested` | no input: draw a frame even if nothing changed |
 | `CloseRequested` | quit |
@@ -239,6 +241,8 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know |
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
+| `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |
+| `answer_drag`, `start_drag_out`, `outside`, `encode_png` | [drag and drop](#drag-and-drop) and [clipboard formats](#other-formats-and-the-primary-selection) |
 
 Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
 
@@ -341,6 +345,163 @@ The app owns the clipboard. The UI gives you the selected text and takes inserte
 - On Wayland, `set_clipboard` works only right after user input (a key press or a click in your window).
 
 The `guide_app` `app` listing above has all three.
+
+### Other formats and the primary selection
+
+`MimeData` holds the same data in several formats (MIME types). Other apps pick the one they like best. Text is also offered under the old X11 text names, so every app can paste it.
+
+| call | what it does |
+|---|---|
+| `window.set_clipboard_data(selection, data)` | put `MimeData` on the clipboard: `MimeData::from_text(t).with_html(h).with_png(png).with_paths(&paths)` |
+| `window.request_clipboard_data(selection, &[mimes])` | ask for the first of these formats that is offered. The answer comes as `Event::ClipboardData { selection, data }`; `data` is a `DataItem { mime, bytes }`, or `None` |
+| `pf::mime::TEXT`, `HTML`, `PNG`, `URI_LIST` | the common types. Asking for `TEXT` finds any text and gives UTF-8 |
+| `item.text()`, `item.paths()`, `item.uris()` | the text, or the files of a `text/uri-list` |
+| `rf_app::encode_png(pixels, w, h)`, `renderfi::rf_image::decode(&bytes)` | images to and from PNG files in memory |
+
+`Selection::Primary` is the primary selection of Linux: set it whenever the user selects text, and paste it on a middle click. Wayland (`zwp_primary_selection`) and X11 (`PRIMARY`) have it.
+
+```rust
+// from: crates/renderfi/examples/guide_app.rs#clipboard-data
+/// Copy in several formats, paste the best one, and the primary selection
+/// (Linux: the selected text, pasted with the middle button).
+pub fn clipboard_formats() {
+    let mut platform = pf::Platform::headless(); // its clipboard is not the desktop's
+    let mut window = platform.create_window(&pf::WindowDesc::default()).unwrap();
+    let png = rf_app::encode_png(&[0xff4a_8cff; 4], 2, 2).unwrap(); // a 2x2 blue image
+    let data = pf::MimeData::from_text("blue").with_html("<b>blue</b>").with_png(png);
+    window.set_clipboard_data(pf::Selection::Clipboard, data);
+    window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text("selected words"));
+    // the first format in the list that the clipboard offers
+    window.request_clipboard_data(pf::Selection::Clipboard, &[pf::mime::PNG, pf::mime::TEXT]);
+    window.request_clipboard_data(pf::Selection::Primary, &[pf::mime::TEXT]);
+    let mut got = Vec::new();
+    for event in platform.wait_events(Some(Duration::ZERO)) {
+        let pf::Event::ClipboardData { selection, data: Some(item), .. } = event else { continue };
+        if item.mime == pf::mime::PNG {
+            let image = renderfi::rf_image::decode(&item.bytes).unwrap();
+            got.push(format!("{selection:?}: a {}x{} image", image.width(), image.height()));
+        } else {
+            got.push(format!("{selection:?}: {}", item.text().unwrap_or_default()));
+        }
+    }
+    assert_eq!(got, ["Clipboard: a 2x2 image", "Primary: selected words"]);
+}
+```
+
+## Drag and drop
+
+**Into the window.** Files from a file manager, text or links from a browser, images. In the markup, `on-drop` names the action and `drop-accept` says what the node takes: `files`, `text`, `uri`, `html`, `image` or MIME types (empty: files and text). While a drag is over such a node it matches `:drop-target`, so CSS can show that it takes the drop.
+
+| step | what happens |
+|---|---|
+| `Event::DragEnter { mimes }`, `DragMove`, `DragLeave` | `rf_app::map_event` makes `Input::DropEnter`, `DropMove`, `DropLeave`. The UI sends `drop-enter` and `drop-leave` to the node under the pointer |
+| then `rf_app::answer_drag(&ui, &mut window, &event)` | `window.accept_drop(ui.drop_accept(), Copy)`: accept the format that node takes, or refuse. Without an answer the drop is refused |
+| `Event::Drop { data }` | `Input::Drop`: the node gets `drop`. Its payload is the file paths, one per line, or the text. `ui.drop_data()` has the MIME type and the bytes (images) |
+
+```rust
+// from: crates/renderfi/examples/guide_app.rs#drops
+const DROP_ZONE: &str = r##"
+<box class="app">
+  <style>
+    .zone { height: 80; border-radius: 6; background-color: var(--panel); align-items: center; justify-content: center }
+    .zone:drop-target { background-color: var(--accent) }
+  </style>
+  <box id="zone" class="zone" on-drop="open.files" drop-accept="files"><text>Drop files here</text></box>
+</box>"##;
+
+/// Files dragged from a file manager onto the zone. The window reports the
+/// drag; the UI finds the node that takes it (`on-drop`, `drop-accept`);
+/// `answer_drag` tells the window to accept the file list there, or refuse.
+pub fn drop_files() -> Vec<String> {
+    let mut platform = pf::Platform::headless();
+    let mut window = platform.create_window(&pf::WindowDesc { width: 300, height: 120, ..Default::default() }).unwrap();
+    let mut ui = base_ui();
+    let root = ui.load_markup(DROP_ZONE).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 120.0);
+    let mut opened = Vec::new();
+    let mut handle = |ui: &mut Ui, window: &mut pf::Window, event: pf::Event| {
+        // DragEnter, DragMove, DragLeave and Drop become UI input like the pointer
+        let actions = rf_app::map_event(&event).map(|i| ui.input(i)).unwrap_or_default();
+        rf_app::answer_drag(ui, window, &event); // accept the format the node under the pointer takes
+        for a in actions {
+            if &*a.name == "open.files" && a.event == "drop" {
+                // the payload: the paths, one per line (text drops give the text)
+                opened.extend(a.payload.as_str().unwrap_or_default().lines().map(String::from));
+            }
+        }
+    };
+    // what a file manager sends: a drag with a file list enters, moves, and drops
+    let id = window.id();
+    platform.inject(pf::Event::DragEnter { window: id, x: 150.0, y: 40.0, mimes: vec!["text/uri-list".into(), "text/plain".into()] });
+    platform.inject(pf::Event::DragMove { window: id, x: 160.0, y: 45.0 });
+    for e in platform.wait_events(Some(Duration::ZERO)) {
+        handle(&mut ui, &mut window, e);
+    }
+    let zone = ui.find("zone").unwrap();
+    assert_eq!(ui.drop_target(), Some(zone)); // it matches :drop-target now
+    platform.inject_drop(id, 160.0, 45.0, &pf::MimeData::new().with_paths(&["/home/me/notes.txt", "/home/me/my photo.png"]));
+    for e in platform.wait_events(Some(Duration::ZERO)) {
+        handle(&mut ui, &mut window, e);
+    }
+    assert_eq!(opened, ["/home/me/notes.txt", "/home/me/my photo.png"]);
+    opened
+}
+```
+
+**Out of the window.** A drag that leaves the window can become a drag to other apps (or to another window of yours): when the pointer of a UI drag (`ui.dragging()`) is outside the window (`rf_app::outside`), call `rf_app::start_drag_out(&mut ui, &mut window, data, &[DragAction::Copy], icon)`. It starts the system drag with the `MimeData` and an optional `DragIcon`, and tells the UI that the system has the pointer now (`Input::PointerCancel`, which ends the UI drag with `drag-cancel`). `Event::DragEnded { action }` says what the target did: after `Move`, delete the data; `None` means cancelled. `apps/multiwindow` drags color swatches this way, and the modeler drags outliner rows out as text.
+
+The headless backend records these calls for tests: `window.drag_state()` has the last `accept_drop` and `start_drag`, and `platform.inject_drop(window, x, y, &data)` drops data in the format the window accepted.
+
+## Several windows and popups
+
+One `Platform` serves any number of windows. Every event names its window (`event.window()`); close, focus and resize come per window. Give each window its own `Ui`: `rf_app::AppWindow` holds a window, its `Ui` and its renderer, and the renderers of later windows share the first one's GPU device (`Renderer::for_window`, a Vulkan swapchain per window). The loop gives each event to the windows and then draws the ones whose picture changed; idle windows cost nothing.
+
+```rust
+// from: crates/renderfi/examples/guide_app.rs#windows
+/// Two windows, each with its own `Ui`. `rf_app::AppWindow` holds a window,
+/// its UI and its renderer; the second renderer shares the first one's GPU
+/// device. Every event names its window: give it to each, the others
+/// ignore it.
+pub fn two_windows(platform: &mut pf::Platform) -> Result<(), pf::Error> {
+    let ui = |markup: &str| {
+        let mut ui = base_ui();
+        let root = ui.load_markup(markup).unwrap();
+        ui.set_root(root).unwrap();
+        ui
+    };
+    let desc = pf::WindowDesc { title: "Main".into(), width: 600, height: 400, ..Default::default() };
+    let mut main = rf_app::AppWindow::open(platform, &desc, ui(r#"<box class="app"><text>Main</text></box>"#), None)?;
+    let desc = pf::WindowDesc { title: "Tools".into(), width: 200, height: 300, ..Default::default() };
+    let tools_ui = ui(r#"<box class="app"><button on-click="tool.pick">Brush</button></box>"#);
+    let mut tools = Some(rf_app::AppWindow::open(platform, &desc, tools_ui, Some(&main.renderer))?);
+    loop {
+        let timeout = [Some(&main), tools.as_ref()].into_iter().flatten().filter_map(|w| w.timeout()).min();
+        for event in platform.wait_events(timeout) {
+            if let pf::Event::CloseRequested { window } = event {
+                if window == main.id() {
+                    return Ok(()); // the tools window closes with the app
+                }
+                tools = None; // closing the tools window keeps the app
+                continue;
+            }
+            let mut actions = main.event(&event);
+            if let Some(t) = &mut tools {
+                actions.extend(t.event(&event));
+            }
+            for a in actions {
+                println!("{} from window {:?}", a.name, event.window()); // the app moves data between the UIs here
+            }
+        }
+        main.draw(); // only windows whose picture changed draw
+        if let Some(t) = &mut tools {
+            t.draw();
+        }
+    }
+}
+```
+
+A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab }), .. }`: no frame, placed below the `anchor` rectangle of its parent, and moved by the window system to stay on the screen (Wayland `xdg_popup`, X11 an override-redirect window). With `grab` it takes the input, and a click elsewhere sends `CloseRequested`: drop the window then. Open it right after the click or key press that asked for it, and drop popups before their parent. `apps/multiwindow` (`cargo run --release -p multiwindow`) has a canvas, a tool palette and a right-click popup menu, and moves data between them.
 
 ## Input methods (IME)
 
