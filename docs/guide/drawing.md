@@ -82,6 +82,7 @@ It is drawn from the top left of the canvas's content box and clipped to it. It 
 | `close()` | close the subpath |
 | `rect(x, y, w, h)`, `polyline(&[(x, y)])` | shortcuts for common paths |
 | `fill(color)` | fill the path made since the last fill or stroke (non-zero rule) |
+| `fill_rect(x, y, w, h, color)`, `fill_round_rect(x, y, w, h, radius, color)` | fill a box now, apart from the path. Cheap (no path to rasterize): use it for many boxes, like bars and cells |
 | `stroke(color, width)` | stroke it (round joins and caps) |
 
 - Colors are `0xAARRGGBB` with straight alpha. Coordinates are logical pixels.

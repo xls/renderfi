@@ -821,6 +821,96 @@ later, for example by porting more of pandite.
 - Cold start under 150 ms.
 - Deterministic full-editor screenshot on fatmap in CI on every platform.
 
+### 8.1 Profiling (rf-trace, rf-profiler)
+
+The engine measures itself, and the viewer is made with renderfi.
+
+**rf-trace** (no dependencies) records; it is one switch for the process.
+
+- `zone!("name")` times the rest of its scope. The call site has a static
+  id; the record (start, end, id, depth) goes into a ring buffer that
+  belongs to the thread (65 536 records, the oldest are overwritten).
+  `zone!(z = "a")` and `zone!(z => "b")` time the phases of one long
+  function without new scopes.
+- `counter!("nodes", n)`, `event!("message", n)`, `frame_mark()`,
+  `set_thread_name`. Counters and events do not compute their value while
+  tracing is off.
+- **Cost** (Ryzen, release, `cargo run --release -p rf-trace --example
+  overhead`): off, a zone is one relaxed atomic load and a branch, about
+  0.3 ns; on, about 15 ns (a counter 7 ns). The feature `disable` compiles
+  all of it out. A test keeps the off cost under a (generous) bound.
+- **Clock**: the CPU's tick counter when it is invariant (measured once
+  against `Instant`, 5 ms when tracing is first turned on), else `Instant`.
+- A `Collector` reads the buffers of all threads without stopping them and
+  keeps the last N seconds as a `Capture`: zones per lane and depth,
+  frames (from one frame mark to the next), counter tracks, events.
+  Collectors only read, so there can be several.
+- A `Lane` is a lane that is not a thread: GPU work, or a tool's own work.
+- A `Capture` is plain data: `to_chrome_json` (Chrome trace events, for
+  Perfetto and `chrome://tracing`), and `save` / `load` (a compact binary
+  file; a broken file is an error, never a panic).
+- **C API**: `rfTraceSetEnabled`, `rfTraceName` (once per name),
+  `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark`,
+  `rfTraceSave` (`.json`: Chrome trace events, else the binary capture).
+
+**What the engine records** (one line each, so they are easy to keep):
+
+| where | zones | counters |
+|---|---|---|
+| `Ui::update` | `ui.update`, `ui.apply`, `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `ui.accessibility` | `nodes`, `restyled nodes`, `relayout` |
+| input, widgets | `ui.input`, `native.event`, `widgets.input`, `widgets.frame`, `dock.frame` | |
+| native widgets | `native.measure`, `native.paint` | `native commands` |
+| text fields, images | `textarea.layout`, `image.decode` (worker threads) | `images decoded` |
+| GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
+| Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
+| CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
+| rf-app | `app.draw`, and the frame mark after each present | |
+| rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
+
+**GPU time** (`rf-vulkan/src/timing.rs`). While tracing is on, a frame's
+command buffer writes timestamps around its parts: `gpu.frame`, and inside
+it `gpu.upload`, `gpu.mesh3d` / `gpu.target` per filled render target, and
+`gpu.ui_pass`. Each frame in flight has its own queries. The results are
+read without waiting when a later frame begins (a slot's results are ready
+before the slot is used again). GPU ticks are mapped to the CPU clock with
+`VK_EXT_calibrated_timestamps`, once per traced frame (a few microseconds;
+the GPU's tick rate is only known to about 0.01 %). Without the extension
+a frame's first timestamp is put at its submit. The zones go to a lane
+called "GPU". While tracing is off no query is written or read. The
+validation layer with synchronization checks stays quiet.
+
+**rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
+`profiler.event(&mut ui, &input)` before the app uses an input event and
+`profiler.frame(&mut ui)` once per loop turn (`rf_app::profiler_event`
+takes a window event). Ctrl+Shift+P opens it over the app;
+`Profiler::mount(ui, node)` makes it a panel instead. The modeler and
+vterm have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open`
+also opens the viewer.
+
+- Four native widgets (§2.4.4) paint from one model: **frame bars** (CPU
+  time colored by the 120 and 60 fps budgets, GPU time, click and drag to
+  select), the **flame chart** (lanes per thread, the GPU and the viewer;
+  Ctrl+wheel zooms at the pointer, a drag pans; hover shows name,
+  duration, self time and thread), the **zone table** (count, total,
+  average, max, self; sort by a click on a title; a filter box; a click
+  marks the zones of a name in the flame chart) and **counter graphs**.
+- Pause, Capture, Save, Load and Export JSON.
+- `rf_profiler::flame` draws and hit-tests a flame chart over any
+  `FlameSource` and an `rf_timeline::TimeAxis` (the one time-axis type);
+  the ruler above it is the rf-widgets `time-ruler` in its `time` format
+  (`250 µs`, `1.5 ms`), and the grid lines follow the ruler's steps.
+- **The viewer does not count as the app.** Its work (gathering records,
+  its input, the paint of its widgets) runs on a lane of kind
+  `LaneKind::Tool` called "profiler". The frame bars take that time out of
+  the app's CPU time. Closed, it costs one branch per call. Open and live
+  it gathers every frame (about 5 us) and refreshes ten times a second
+  (about 0.35 ms for 10 000 zones, plus 20 to 130 us of paint per widget);
+  an idle app stays idle. What is left in the app's numbers is the layout
+  and the GPU cost of the viewer's nodes.
+- `cargo run --release -p rf-profiler --example demo` runs a made-up
+  workload and writes pictures of the viewer, a Chrome JSON and a capture
+  to `out/profiler/`.
+
 ## 9. Milestones
 
 **Done:**

@@ -66,7 +66,15 @@ impl Renderer {
     }
 
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
+    /// For the profiler (rf-trace) this is the end of a frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        let drawn = self.draw_frame(ui, window, pw, ph, scale);
+        rf_trace::frame_mark();
+        drawn
+    }
+
+    fn draw_frame(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        rf_trace::zone!("app.draw");
         // the screen's color stripes, for LCD text (they can change with the screen)
         ui.set_subpixel_order(subpixel_order(window.subpixel()));
         match self {
@@ -150,6 +158,25 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
         _ => return None,
     })
+}
+
+/// Give a window event to the profiler before the app uses it: one line at
+/// the top of the event loop,
+/// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
+/// True when the profiler used the event: its shortcut (Ctrl+Shift+P), or
+/// any input while it lies over the app.
+pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
+    // the wheel has no modifiers of its own in the UI: Ctrl+wheel zooms the flame chart
+    if let pf::Event::Wheel { mods, .. } = event {
+        ui.set_modifiers(map_mods(*mods));
+    }
+    match map_event(event) {
+        // typed text is only for a text field (the viewer's filter box)
+        Some(Input::Text(_)) if ui.editing().is_none() => profiler.is_modal(),
+        Some(input) => profiler.event(ui, &input),
+        // while the viewer lies over the app, the app gets no keys at all
+        None => profiler.is_modal() && matches!(event, pf::Event::Key { .. } | pf::Event::Clipboard { .. }),
+    }
 }
 
 /// The `cursor` CSS value under the pointer as a platform cursor.

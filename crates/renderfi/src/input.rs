@@ -158,6 +158,7 @@ impl Ui {
     /// Feed one input event. Returns the actions it triggered.
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
+        rf_trace::zone!("ui.input");
         // native widgets (native.rs) get captured moves, the wheel and keys first
         let native_after = match self.native_before(&event) {
             Ok(after) => after,

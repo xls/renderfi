@@ -7,6 +7,7 @@ description = "renderfi widgets built only on the public renderfi API: docking, 
 
 [dependencies]
 renderfi = { path = "../renderfi" }
+rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]
 # The examples load the modeler, which has a timeline panel.

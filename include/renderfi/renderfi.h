@@ -219,13 +219,14 @@ typedef enum RfDrawVerb {
     RF_DRAW_VERB_CLOSE = 4, /* Close the subpath. */
     RF_DRAW_VERB_FILL = 5, /* Fill the path made since the last fill/stroke with color. */
     RF_DRAW_VERB_STROKE = 6, /* Stroke that path with color, v[0] pixels wide (round joins). */
+    RF_DRAW_VERB_FILL_RECT = 7, /* Fill the rectangle at (v[0], v[1]), v[2] wide and v[3] high, corners rounded by v[4], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts). */
     RF_DRAW_VERB_MAX_ENUM = 0x7FFFFFFF
 } RfDrawVerb;
 
 /* One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box. */
 typedef struct RfDrawCommand {
     RfDrawVerb verb;
-    uint32_t color; /* FILL and STROKE: straight alpha 0xAARRGGBB. */
+    uint32_t color; /* FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB. */
     float v[6]; /* Coordinates (see RfDrawVerb). */
 } RfDrawCommand;
 
@@ -530,6 +531,13 @@ typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contr
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
+typedef void (RF_CALL *PFN_rfTraceSetEnabled)(uint32_t enabled);
+typedef uint32_t (RF_CALL *PFN_rfTraceName)(const char* name, size_t nameLength);
+typedef void (RF_CALL *PFN_rfTraceBegin)(uint32_t name);
+typedef void (RF_CALL *PFN_rfTraceEnd)(void);
+typedef void (RF_CALL *PFN_rfTraceCounter)(uint32_t name, double value);
+typedef void (RF_CALL *PFN_rfTraceFrameMark)(void);
+typedef RfResult (RF_CALL *PFN_rfTraceSave)(const char* path, size_t pathLength);
 
 /* Version of the implementation, as RF_MAKE_API_VERSION. [thread: free] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -864,6 +872,35 @@ RF_API RfResult RF_CALL rfNextAction(RfContext context, RfAction* pAction);
 
 /* Update and render the root headlessly (CPU backend) into a PNG. [thread: owner] */
 RF_API RfResult RF_CALL rfRenderToPng(RfContext context, const RfRenderToPngInfo* pInfo);
+
+/* Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing. [thread: free] */
+RF_API void RF_CALL rfTraceSetEnabled(uint32_t enabled);
+
+/* The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments. [thread: free]
+ * name (in, len=nameLength)
+ */
+RF_API uint32_t RF_CALL rfTraceName(const char* name, size_t nameLength);
+
+/* Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest. [thread: free]
+ * name (in): From rfTraceName.
+ */
+RF_API void RF_CALL rfTraceBegin(uint32_t name);
+
+/* End the zone of the last rfTraceBegin on the calling thread. [thread: free] */
+RF_API void RF_CALL rfTraceEnd(void);
+
+/* Record a number that changes over time (nodes, draw calls). It is shown as a graph. [thread: free]
+ * name (in): From rfTraceName.
+ */
+RF_API void RF_CALL rfTraceCounter(uint32_t name, double value);
+
+/* Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded. [thread: free] */
+RF_API void RF_CALL rfTraceFrameMark(void);
+
+/* Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads. [thread: free]
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfTraceSave(const char* path, size_t pathLength);
 
 #ifdef __cplusplus
 }

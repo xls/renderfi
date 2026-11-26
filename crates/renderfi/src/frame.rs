@@ -867,6 +867,7 @@ impl FrameState {
             return self.stats;
         }
         let t0 = Instant::now();
+        rf_trace::zone!(_phase = "ui.style");
         // same tree and size: try to keep the layout and only update styles
         let restyle_only = same_tree;
         // A targeted restyle reuses the styles of nodes outside dirty subtrees.
@@ -1072,10 +1073,12 @@ impl FrameState {
         self.layouts.clear();
 
         // 2. flexbox
+        rf_trace::zone!(_phase => "ui.layout");
         let t_style = t0.elapsed().as_micros();
         let types = TextTypes::of(ctx);
         let svg_type = ctx.registry().find(atoms::SVG);
         let (local, inline) = self.flex_layout(ctx, &styles, fonts, font_set, inputs, root, width, height);
+        rf_trace::zone!(_phase => "ui.text");
         let t_flex = t0.elapsed().as_micros();
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
@@ -1381,6 +1384,7 @@ impl FrameState {
             return &self.display_list;
         }
         let t0 = Instant::now();
+        rf_trace::zone!("ui.display_list");
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();

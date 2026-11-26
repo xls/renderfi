@@ -1,0 +1,13 @@
+[package]
+name = "rf-trace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Scoped timers, counters and frame marks with near zero cost when off; Chrome trace export (no dependencies)"
+
+[features]
+# Compile every zone, counter and event out. Any crate in the build can turn
+# this on; the macros then expand to nothing.
+disable = []
+
+[dependencies]

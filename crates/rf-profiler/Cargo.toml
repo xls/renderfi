@@ -1,0 +1,16 @@
+[package]
+name = "rf-profiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A profiler viewer for rf-trace made with renderfi: frame bars, a flame chart, a zone table and counter graphs, as an overlay or a panel in any app"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-widgets = { path = "../rf-widgets" }
+rf-timeline = { path = "../rf-timeline" }
+rf-trace = { path = "../rf-trace" }
+
+[dev-dependencies]
+# the demo also draws frames on the GPU when there is one, for the GPU lane
+rf-vulkan = { path = "../rf-vulkan" }
