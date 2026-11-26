@@ -3,9 +3,10 @@
 //! The parts, each in its own file:
 //! - `rows`: the layer list on the left and the lanes with bars and keys.
 //! - `keys`: selecting, dragging and changing keyframes.
-//! - `nav`: zoom, pan, the navigator, the playhead and the work area.
+//! - `nav`: zoom, pan, the navigator, the playhead, the work area,
+//!   markers, moving bars and scrolling while something is dragged.
 //! - `clips`: waveforms and film strips.
-//! - `graph`: the graph editor.
+//! - `graph`: the graph editor (value and speed graphs).
 
 mod clips;
 mod graph;
@@ -14,6 +15,7 @@ mod nav;
 mod rows;
 
 use crate::axis::TimeAxis;
+use crate::edit::{Edit, Target};
 use crate::model::Timeline;
 use renderfi::{Action, Atom, Error, Input, Length, NodeId, Rect, Ui, atoms};
 use rf_widgets::Widgets;
@@ -25,8 +27,29 @@ use std::collections::HashMap;
 pub enum Mode {
     /// Layer bars, clips and keyframes (a dope sheet).
     Layers,
-    /// The value curves of the selected properties.
+    /// The curves of the selected properties.
     Graph,
+}
+
+/// What the graph editor draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphKind {
+    /// The value of each part of a property over time, with bezier handles.
+    Value,
+    /// The speed of each property over time (After Effects' speed graph):
+    /// the handles set the speed and the influence of a key.
+    Speed,
+}
+
+/// A switch of the whole timeline (the tool buttons above the list).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// [`Timeline::hide_shy`].
+    HideShy,
+    /// [`Timeline::frame_blending`].
+    FrameBlending,
+    /// [`Timeline::motion_blur`].
+    MotionBlur,
 }
 
 /// What the user did. The view has already changed the model.
@@ -43,9 +66,18 @@ pub enum Event {
     /// A switch, the mode, the parent, the open state or the time of a track changed.
     TrackChanged(usize),
     WorkAreaChanged,
+    /// A marker of the timeline moved.
+    MarkersChanged,
+    /// A switch of the timeline changed: [`Timeline::hide_shy`], ...
+    SwitchChanged(Switch),
     /// Zoom or pan: see [`TimelineView::view_range`].
     ViewChanged,
     ModeChanged(Mode),
+    GraphKindChanged(GraphKind),
+    /// A finished change, for undo: keep it, and call [`Edit::revert`]
+    /// and [`Edit::apply`] (then [`TimelineView::sync`]) for undo and redo.
+    /// A drag is one edit, sent when it ends. See [`crate::edit`].
+    Edit(Edit),
 }
 
 /// The fewest frames the view can show (the deepest zoom).
@@ -88,6 +120,10 @@ struct Nodes {
     menu: NodeId,
     mode_buttons: [NodeId; 2],
     snap: NodeId,
+    /// The tool buttons for hide shy layers, frame blending and motion blur.
+    switches: [NodeId; 3],
+    /// The button that switches between the value and the speed graph.
+    graph_kind: NodeId,
     /// Boxes as wide as the whole timeline at the current zoom.
     scaled: Vec<NodeId>,
     /// The flags of the timeline's markers.
@@ -105,6 +141,10 @@ enum Drag {
     Work((f64, f64)),
     /// A layer bar or clip: the track and its start when the drag began.
     Bar(usize, f64),
+    /// A marker of the timeline: its index and time when the drag began.
+    Marker(usize, f64),
+    /// The pick whip of a track, and the row it points at.
+    Whip(usize, Option<usize>),
 }
 
 /// The UI of one timeline. See the crate docs for how to use it.
@@ -121,6 +161,15 @@ pub struct TimelineView {
     axis: TimeAxis,
     graph: graph::Graph,
     drag: Option<Drag>,
+    /// The frame under the pointer when a drag in time began.
+    drag_origin: f64,
+    /// The last event of a drag in time, sent again while the view
+    /// scrolls under a pointer past its edge.
+    drag_action: Option<Action>,
+    /// When the view last scrolled by itself (seconds, `Ui::now`).
+    scroll_clock: Option<f64>,
+    /// The change being made, for undo (sent as [`Event::Edit`] when done).
+    edit: Option<Edit>,
     events: Vec<Event>,
     /// Text of the search field, lower case.
     filter: String,
@@ -192,6 +241,8 @@ impl TimelineView {
             menu: find(ui, "tl-key-menu")?,
             mode_buttons: [find(ui, "tl-mode-layers")?, find(ui, "tl-mode-graph")?],
             snap: find(ui, "tl-snap-btn")?,
+            switches: [find(ui, "tl-shy-btn")?, find(ui, "tl-blend-btn")?, find(ui, "tl-blur-btn")?],
+            graph_kind: find(ui, "tl-graph-kind")?,
             scaled,
             markers: Vec::new(),
         };
@@ -207,6 +258,10 @@ impl TimelineView {
             axis: Self::axis_of(model),
             graph,
             drag: None,
+            drag_origin: 0.0,
+            drag_action: None,
+            scroll_clock: None,
+            edit: None,
             events: Vec::new(),
             filter: String::new(),
             snap: true,
@@ -233,6 +288,7 @@ impl TimelineView {
         self.apply_view(ui, widgets)?;
         self.apply_work_area(ui, model)?;
         self.apply_playhead(ui, widgets, model)?;
+        self.sync_switches(ui, model)?;
         self.graph_sync(ui, model)
     }
 
@@ -257,6 +313,23 @@ impl TimelineView {
         self.graph.fit = true;
         self.graph_sync(ui, model)?;
         self.events.push(Event::ModeChanged(mode));
+        Ok(())
+    }
+
+    pub fn graph_kind(&self) -> GraphKind {
+        self.graph.kind
+    }
+
+    /// Show the value or the speed graph in the graph editor.
+    pub fn set_graph_kind(&mut self, ui: &mut Ui, model: &Timeline, kind: GraphKind) -> Result<(), Error> {
+        if kind == self.graph.kind {
+            return Ok(());
+        }
+        self.graph.kind = kind;
+        ui.set(self.n.graph_kind, atoms::CHECKED, kind == GraphKind::Speed)?;
+        self.graph.fit = true;
+        self.graph_sync(ui, model)?;
+        self.events.push(Event::GraphKindChanged(kind));
         Ok(())
     }
 
@@ -320,6 +393,20 @@ impl TimelineView {
 
     fn dispatch(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         let drag = matches!(a.event, "drag-start" | "drag" | "drag-end" | "drag-cancel");
+        // drags in time follow the pointer's frame, so the view may scroll under them
+        let in_time = drag && matches!(name, "key" | "graph-key" | "graph-handle" | "bar" | "work" | "work-start" | "work-end" | "marker");
+        if in_time && a.event == "drag-start" {
+            self.drag_origin = self.frame_at(ui, a.x - a.dx);
+        }
+        let r = self.dispatch_action(ui, widgets, model, name, a, drag);
+        if in_time {
+            let running = self.drag.is_some() && matches!(a.event, "drag-start" | "drag");
+            self.drag_action = running.then(|| a.clone());
+        }
+        r
+    }
+
+    fn dispatch_action(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, name: &str, a: &Action, drag: bool) -> Result<(), Error> {
         match (name, a.event) {
             ("keyboard", "key") => self.keyboard(ui, widgets, model, a),
             // the bars
@@ -337,6 +424,13 @@ impl TimelineView {
             ("mode-graph", "click") => self.set_mode(ui, model, Mode::Graph),
             ("toggle-modes", "click") => ui.toggle_class(self.n.left, "tl-hide-modes").map(|_| ()),
             ("tool", "click") => ui.set(a.node, atoms::CHECKED, !tree::flag(ui, a.node, atoms::CHECKED)),
+            ("hide-shy", "click") => self.toggle_switch(ui, widgets, model, Switch::HideShy),
+            ("frame-blending", "click") => self.toggle_switch(ui, widgets, model, Switch::FrameBlending),
+            ("motion-blur", "click") => self.toggle_switch(ui, widgets, model, Switch::MotionBlur),
+            ("graph-kind", "click") => {
+                let kind = if self.graph.kind == GraphKind::Value { GraphKind::Speed } else { GraphKind::Value };
+                self.set_graph_kind(ui, model, kind)
+            }
             ("snap", "click") => {
                 self.snap = !self.snap;
                 ui.set(self.n.snap, atoms::CHECKED, self.snap)
@@ -348,10 +442,12 @@ impl TimelineView {
             ("nav" | "nav-start" | "nav-end", _) if drag => self.nav_drag(ui, widgets, name, a),
             ("nav-jump", "press") if a.button == 0 && a.target == a.node => self.nav_jump(ui, widgets, a),
             ("work" | "work-start" | "work-end", _) if drag => self.work_drag(ui, model, name, a),
+            ("marker", _) if drag => self.marker_drag(ui, model, a),
             // rows
             ("row", "click") => self.row_click(ui, model, a),
             ("twirl", "click" | "double-click") => self.twirl(ui, widgets, model, a),
-            ("visible" | "audible" | "solo" | "locked", "click") => self.switch(ui, model, name, a),
+            ("visible" | "audible" | "solo" | "locked" | "shy", "click") => self.switch(ui, widgets, model, name, a),
+            ("whip", _) if drag => self.whip_drag(ui, widgets, model, a),
             ("mode" | "matte" | "parent" | "transparency", "change") => self.track_choice(ui, model, name, a),
             ("value", "change") => self.value_changed(ui, widgets, model, a),
             ("stopwatch" | "add-key" | "prev-key" | "next-key" | "graph-prop", "click") => self.prop_button(ui, widgets, model, name, a),
@@ -373,13 +469,17 @@ impl TimelineView {
 
     /// Call once per frame after `Ui::update` and `Widgets::frame`: the
     /// waveforms, film strips and curves follow the zoom, the size and the
-    /// theme. Returns true if something changed: draw another frame.
-    pub fn frame(&mut self, ui: &mut Ui, model: &Timeline) -> bool {
+    /// theme, and while keys, a clip, the work area or the playhead are
+    /// dragged past the edge of the view, the view scrolls (the model
+    /// changes with it). Returns true if something changed: draw another
+    /// frame.
+    pub fn frame(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline) -> bool {
         let before = ui.context().paint_version();
+        let scrolled = self.auto_scroll(ui, widgets, model);
         self.sync_scroll(ui);
         let mut drawn = self.clips_frame(ui, model);
         drawn |= self.graph_frame(ui, model);
-        drawn || ui.context().paint_version() != before
+        scrolled || drawn || ui.context().paint_version() != before
     }
 
     // ---- time and pixels --------------------------------------------------
@@ -402,6 +502,18 @@ impl TimelineView {
 
     fn pixels_per_frame(&self, ui: &Ui) -> f64 {
         self.axis.pixels_per_unit(self.view_rect(ui).width as f64)
+    }
+
+    /// The frame at window x (also outside the view).
+    fn frame_at(&self, ui: &Ui, x: f32) -> f64 {
+        let view = self.view_rect(ui);
+        self.axis.position_at((x - view.x) as f64, view.width as f64)
+    }
+
+    /// Frames from where a drag in time began to the pointer now. It
+    /// follows the view when it zooms or scrolls during the drag.
+    fn drag_frames(&self, ui: &Ui, a: &Action) -> f64 {
+        self.frame_at(ui, a.x) - self.drag_origin
     }
 
     /// The window x of a frame.
@@ -432,14 +544,20 @@ impl TimelineView {
         while self.n.markers.len() < model.markers.len() {
             let flag = tree::add(ui, self.n.strip_time, usize::MAX, "button", "tl-marker")?;
             tree::icon(ui, flag, 0, "tl-marker", "")?;
+            ui.set(flag, atoms::ON_DRAG, "timeline:marker")?;
             self.n.markers.push(flag);
         }
-        for (&flag, m) in self.n.markers.iter().zip(&model.markers) {
-            ui.set(flag, atoms::LEFT, Length::percent(self.percent(m.time)))?;
-            ui.set(flag, atoms::COLOR, renderfi::Color(m.color))?;
-            ui.set(flag, self.a.tooltip, m.name.as_str())?;
+        for (i, m) in model.markers.iter().enumerate() {
+            self.place_marker(ui, model, i)?;
+            ui.set(self.n.markers[i], atoms::COLOR, renderfi::Color(m.color))?;
+            ui.set(self.n.markers[i], self.a.tooltip, m.name.as_str())?;
         }
         Ok(())
+    }
+
+    /// Put the flag of marker `i` at its time.
+    fn place_marker(&mut self, ui: &mut Ui, model: &Timeline, i: usize) -> Result<(), Error> {
+        ui.set(self.n.markers[i], atoms::LEFT, Length::percent(self.percent(model.markers[i].time)))
     }
 
     fn event(&mut self, e: Event) {
@@ -447,5 +565,62 @@ impl TimelineView {
         if self.events.last() != Some(&e) {
             self.events.push(e);
         }
+    }
+
+    // ---- undo -------------------------------------------------------------
+
+    /// A change of these parts begins (a click, or the start of a drag).
+    fn begin_edit(&mut self, model: &Timeline, label: &'static str, targets: &[Target]) {
+        self.edit = Some(Edit::begin(label, model, targets));
+    }
+
+    /// The change is done: send it for undo, unless it changed nothing.
+    fn end_edit(&mut self, model: &Timeline) {
+        if let Some(mut edit) = self.edit.take() {
+            edit.finish(model);
+            if !edit.is_noop() {
+                self.events.push(Event::Edit(edit));
+            }
+        }
+    }
+
+    /// Escape during a drag: put back what the drag changed.
+    fn cancel_edit(&mut self, model: &mut Timeline) {
+        if let Some(edit) = self.edit.take() {
+            edit.revert(model);
+        }
+    }
+
+    // ---- the switches of the whole timeline -------------------------------
+
+    fn sync_switches(&mut self, ui: &mut Ui, model: &Timeline) -> Result<(), Error> {
+        for (&node, on) in self.n.switches.iter().zip([model.hide_shy, model.frame_blending, model.motion_blur]) {
+            ui.set(node, atoms::CHECKED, on)?;
+        }
+        Ok(())
+    }
+
+    /// A tool button: hide shy layers, frame blending, motion blur.
+    fn toggle_switch(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, switch: Switch) -> Result<(), Error> {
+        let label = match switch {
+            Switch::HideShy => "Hide Shy Layers",
+            Switch::FrameBlending => "Frame Blending",
+            Switch::MotionBlur => "Motion Blur",
+        };
+        self.begin_edit(model, label, &[Target::Timeline]);
+        let flag = match switch {
+            Switch::HideShy => &mut model.hide_shy,
+            Switch::FrameBlending => &mut model.frame_blending,
+            Switch::MotionBlur => &mut model.motion_blur,
+        };
+        *flag = !*flag;
+        self.end_edit(model);
+        self.events.push(Event::SwitchChanged(switch));
+        self.sync_switches(ui, model)?;
+        if switch == Switch::HideShy {
+            self.rebuild_rows(ui, widgets, model)?;
+            self.graph_sync(ui, model)?;
+        }
+        Ok(())
     }
 }

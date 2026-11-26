@@ -46,7 +46,7 @@
 //! // once per frame, after `ui.update` and `widgets.frame`:
 //! ui.update(1200.0, 600.0);
 //! widgets.frame(&mut ui);
-//! timeline.frame(&mut ui, &model); // waveforms, film strips and curves follow the zoom
+//! timeline.frame(&mut ui, &widgets, &mut model); // waveforms, film strips, curves; scrolls while dragging
 //! ```
 //!
 //! The view changes the model itself (keys move, values change) and tells
@@ -73,13 +73,15 @@
 
 pub mod axis;
 pub mod demo;
+pub mod edit;
 mod icons;
 pub mod model;
 mod view;
 
 pub use axis::TimeAxis;
+pub use edit::{Edit, Part, Target};
 pub use model::*;
-pub use view::{Event, Mode, TimelineView};
+pub use view::{Event, GraphKind, Mode, Switch, TimelineView};
 
 use renderfi::{Error, Ui};
 use rf_widgets::tree::add_type;

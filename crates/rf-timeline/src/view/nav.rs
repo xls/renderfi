@@ -1,10 +1,12 @@
 //! Time navigation: zoom and pan (the wheel, the navigator bar, the zoom
-//! slider, the scrollbar), the playhead, the work area, and moving bars.
+//! slider, the scrollbar), the playhead, the work area, markers, moving
+//! bars, and scrolling the view while something is dragged past its edge.
 //!
 //! Zoom and pan set `left` and `width` of the few `tl-scaled` boxes and
 //! the range of the ruler. Nothing inside those boxes is touched.
 
 use super::{Drag, Event, Mode, TimelineView};
+use crate::edit::Target;
 use crate::model::Timeline;
 use renderfi::{Action, Error, Length, Ui, atoms};
 use rf_widgets::Widgets;
@@ -186,7 +188,7 @@ impl TimelineView {
         self.apply_playhead(ui, widgets, model)
     }
 
-    // ---- the work area ----------------------------------------------------
+    // ---- the work area and markers ----------------------------------------
 
     pub(super) fn apply_work_area(&mut self, ui: &mut Ui, model: &Timeline) -> Result<(), Error> {
         let (left, right) = (self.percent(model.work_area.0), self.percent(model.work_area.1));
@@ -198,12 +200,10 @@ impl TimelineView {
     pub(super) fn work_drag(&mut self, ui: &mut Ui, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         if a.event == "drag-start" {
             self.drag = Some(Drag::Work(model.work_area));
+            self.begin_edit(model, "Change Work Area", &[Target::Timeline]);
         }
         let Some(Drag::Work((from, to))) = self.drag else { return Ok(()) };
-        if matches!(a.event, "drag-end" | "drag-cancel") {
-            self.drag = None;
-        }
-        let frames = if a.event == "drag-cancel" { 0.0 } else { (a.dx as f64 / self.pixels_per_frame(ui)).round() };
+        let frames = if a.event == "drag-cancel" { 0.0 } else { self.drag_frames(ui, a).round() };
         model.work_area = match name {
             "work-start" => ((from + frames).clamp(model.start, to - 1.0), to),
             "work-end" => (from, (to + frames).clamp(from + 1.0, model.end)),
@@ -212,8 +212,33 @@ impl TimelineView {
                 (from + frames, to + frames)
             }
         };
+        self.drag_done(model, a);
         self.event(Event::WorkAreaChanged);
         self.apply_work_area(ui, model)
+    }
+
+    /// At the end of a drag: no drag any more, and the change is done
+    /// (after Escape the drag has already put everything back).
+    pub(super) fn drag_done(&mut self, model: &Timeline, a: &Action) {
+        if matches!(a.event, "drag-end" | "drag-cancel") {
+            self.drag = None;
+            self.end_edit(model);
+        }
+    }
+
+    /// Dragging a marker flag moves the marker to another frame.
+    pub(super) fn marker_drag(&mut self, ui: &mut Ui, model: &mut Timeline, a: &Action) -> Result<(), Error> {
+        if a.event == "drag-start" {
+            let Some(i) = self.n.markers.iter().position(|&m| m == a.node).filter(|&i| i < model.markers.len()) else { return Ok(()) };
+            self.drag = Some(Drag::Marker(i, model.markers[i].time));
+            self.begin_edit(model, "Move Marker", &[Target::Timeline]);
+        }
+        let Some(Drag::Marker(i, from)) = self.drag else { return Ok(()) };
+        let frames = if a.event == "drag-cancel" { 0.0 } else { self.drag_frames(ui, a) };
+        model.markers[i].time = model.clamp(from + frames);
+        self.drag_done(model, a);
+        self.event(Event::MarkersChanged);
+        self.place_marker(ui, model, i)
     }
 
     // ---- bars and clips ---------------------------------------------------
@@ -226,26 +251,29 @@ impl TimelineView {
             let ti = self.rows[r].track;
             if !model.tracks[ti].locked {
                 self.drag = Some(Drag::Bar(ti, model.tracks[ti].start));
+                let props = (0..model.tracks[ti].properties.len()).map(|p| Target::Property(ti, p));
+                let targets: Vec<Target> = std::iter::once(Target::Track(ti)).chain(props).collect();
+                self.begin_edit(model, "Move Layer", &targets);
             }
         }
         let Some(Drag::Bar(ti, from)) = self.drag else { return Ok(()) };
-        if matches!(a.event, "drag-end" | "drag-cancel") {
-            self.drag = None;
-        }
         let track = &model.tracks[ti];
         let length = track.end - track.start;
         let mut to = from;
         if a.event != "drag-cancel" {
             // the start snaps; the track stays inside the timeline when it fits
-            let wanted = self.snap_frame(ui, model, from + a.dx as f64 / self.pixels_per_frame(ui));
+            let wanted = self.snap_frame(ui, model, from + self.drag_frames(ui, a));
             to = wanted.clamp(model.start, (model.end - length).max(model.start));
         }
         let by = to - track.start;
+        if by != 0.0 {
+            model.tracks[ti].shift(by);
+            self.event(Event::TrackChanged(ti));
+        }
+        self.drag_done(model, a);
         if by == 0.0 {
             return Ok(());
         }
-        model.tracks[ti].shift(by);
-        self.event(Event::TrackChanged(ti));
         let mut props = Vec::new();
         for r in 0..self.rows.len() {
             if self.rows[r].track == ti {
@@ -257,4 +285,60 @@ impl TimelineView {
         }
         self.keys_changed(ui, widgets, model, &props)
     }
+
+    /// A drag in time: keys, a handle, a clip, the work area or a marker.
+    pub(super) fn time_drag(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
+        match name {
+            "key" | "graph-key" => self.key_drag(ui, widgets, model, a),
+            "graph-handle" => self.handle_drag(ui, widgets, model, a),
+            "bar" => self.bar_drag(ui, widgets, model, a),
+            "work" | "work-start" | "work-end" => self.work_drag(ui, model, name, a),
+            "marker" => self.marker_drag(ui, model, a),
+            _ => Ok(()),
+        }
+    }
+
+    // ---- scrolling while dragging -----------------------------------------
+
+    /// While keys, a clip, the work area, a marker or the playhead are
+    /// dragged and the pointer is past the left or right edge of the view,
+    /// the view scrolls, faster the further out the pointer is, and the
+    /// drag follows the frame under the pointer. True if it scrolled.
+    pub(super) fn auto_scroll(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline) -> bool {
+        let scrub = ui.dragging() == Some(self.n.ruler);
+        let pointer = ui.pointer().filter(|_| scrub || self.drag_action.is_some());
+        let view = self.view_rect(ui);
+        let over = pointer.map_or(0.0, |(x, _)| if x < view.x { x - view.x } else { (x - view.x - view.width).max(0.0) });
+        let Some((x, _)) = pointer.filter(|_| over != 0.0) else {
+            self.scroll_clock = None;
+            return false;
+        };
+        let now = ui.now();
+        let dt = self.scroll_clock.map_or(0.0, |t| (now - t).clamp(0.0, 0.1));
+        self.scroll_clock = Some(now);
+        let pixels = over.signum() as f64 * (over.abs() as f64 * AUTO_SCROLL_PER_PIXEL + AUTO_SCROLL_BASE) * dt;
+        if !self.axis.pan_pixels(pixels, view.width as f64) {
+            return false;
+        }
+        let r = self.view_changed(ui, widgets, true).and_then(|_| {
+            if scrub {
+                // the playhead goes to the frame at the edge
+                let frame = self.frame_at(ui, x.clamp(view.x, view.x + view.width));
+                return self.move_playhead(ui, widgets, model, frame);
+            }
+            let Some(mut a) = self.drag_action.take() else { return Ok(()) };
+            (a.event, a.x) = ("drag", x);
+            let name = a.name.strip_prefix(crate::ACTION_PREFIX).unwrap_or_default().to_string();
+            let r = self.time_drag(ui, widgets, model, &name, &a);
+            self.drag_action = self.drag.is_some().then_some(a);
+            r
+        });
+        debug_assert!(r.is_ok(), "timeline auto scroll: {r:?}");
+        true
+    }
 }
+
+/// Scrolling while dragging past the edge of the view: pixels per second
+/// at the edge, and more per pixel the pointer is further out.
+const AUTO_SCROLL_BASE: f64 = 60.0;
+const AUTO_SCROLL_PER_PIXEL: f64 = 10.0;

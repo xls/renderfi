@@ -5,12 +5,13 @@ mod common;
 
 use common::{DARK, Harness, LIGHT};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Value};
-use rf_timeline::{BlendMode, Event, Interp, Mode, Timeline, demo};
+use rf_timeline::{BlendMode, Event, GraphKind, Interp, Mode, Switch, Timeline, demo};
 
 const W: f32 = 1600.0;
 const H: f32 = 560.0;
 const SHIFT: Modifiers = Modifiers { shift: true, ctrl: false, alt: false, logo: false };
 const CTRL: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, logo: false };
+const ALT: Modifiers = Modifiers { shift: false, ctrl: false, alt: true, logo: false };
 
 fn demo_view() -> Harness {
     Harness::new(demo::timeline(), DARK, W, H)
@@ -423,17 +424,19 @@ fn the_graph_editor_shows_curves_and_edits_keys_and_handles() {
     let key = h.model.tracks[1].properties[0].keys()[1].clone();
     assert_eq!(key.time, 80.0);
     assert!(key.value[0] > 100.0, "{}", key.value[0]);
-    // the selected key shows its handles; dragging one makes that side a bezier
+    // the selected key shows its handles; dragging one makes that side a
+    // bezier, and on this auto bezier key the other handle turns with it
     let handles = h.nodes_of_type("tl-graph-handle");
     assert_eq!(handles.len(), 2);
     let from = h.center(handles[1]);
     h.drag(from, (from.0 + 30.0, from.1 - 50.0));
     let key = h.model.tracks[1].properties[0].keys()[1].clone();
-    assert_eq!((key.interp_in, key.interp_out), (Interp::AutoBezier, Interp::Bezier));
-    assert!(key.handle_out.dt > 0.0 && key.handle_out.dv[0] > 0.0, "{:?}", key.handle_out);
+    assert_eq!((key.interp_in, key.interp_out, key.continuous), (Interp::Bezier, Interp::Bezier, true));
+    assert!(key.handle_out.dt[0] > 0.0 && key.handle_out.dv[0] > 0.0, "{:?}", key.handle_out);
+    assert!((key.handle_in.slope(0) - key.handle_out.slope(0)).abs() < 1e-9, "one line through the key");
     // the handle node is where the handle is
     let handles = h.nodes_of_type("tl-graph-handle");
-    assert!((h.center(handles[1]).0 - h.x_of(key.time + key.handle_out.dt)).abs() < 1.5);
+    assert!((h.center(handles[1]).0 - h.x_of(key.time + key.handle_out.dt[0])).abs() < 1.5);
     // the curve was drawn again (a repaint, no layout)
     assert!(!h.frame().1);
     // back to the layers
@@ -479,4 +482,332 @@ fn the_app_can_change_the_model_and_sync() {
     h.settle();
     assert!(h.ui.dump_tree().contains("text=\"30%\""));
     assert!(h.view.take_events().is_empty(), "changes by the app send no events");
+}
+
+/// Open the graph editor with only the Rotation of the Mask layer.
+fn rotation_graph(h: &mut Harness) {
+    h.click(h.center(h.node("tl-mode-graph")));
+    h.click(h.center(text_node(h, "Rotation")));
+    assert_eq!(h.nodes_of_type("tl-graph-key").len(), 4);
+}
+
+#[test]
+fn the_speed_graph_shows_and_edits_speed_and_influence() {
+    let mut h = demo_view();
+    rotation_graph(&mut h);
+    h.click(h.center(h.node("tl-graph-kind")));
+    assert_eq!(h.view.graph_kind(), GraphKind::Speed);
+    assert!(h.events.contains(&Event::GraphKindChanged(GraphKind::Speed)));
+    assert_eq!(h.ui.get(h.node("tl-graph-kind"), "checked"), Ok(Value::Bool(true)));
+    // one curve: the keys sit at their speed. The first key leaves at 1.5
+    // degrees per frame, the last (easy ease) arrives at 0
+    let keys = h.nodes_of_type("tl-graph-key");
+    assert_eq!(keys.len(), 4);
+    let prop = |h: &Harness| h.model.tracks[1].properties[0].clone();
+    assert!((prop(&h).ease(0, true).unwrap().speed - 1.5).abs() < 1e-9);
+    assert!(h.center(keys[3]).1 > h.center(keys[0]).1, "zero speed is lower than 1.5");
+    assert!((h.center(keys[1]).0 - h.x_of(70.0)).abs() < 1.0, "keys stay at their time");
+    // the selected auto bezier key shows the influence of both sides
+    h.click(h.center(keys[1]));
+    let handles = h.nodes_of_type("tl-graph-handle");
+    assert_eq!(handles.len(), 2);
+    let before = prop(&h).ease(1, true).unwrap();
+    let x = h.center(handles[1]).0;
+    assert!((x - h.x_of(70.0 + before.influence * 50.0)).abs() < 1.0, "the handle reaches as far as the influence");
+    // up: faster out of the key; the in side keeps the same speed (smooth key)
+    let from = h.center(handles[1]);
+    h.drag(from, (from.0, from.1 - 40.0));
+    let (out, inn) = (prop(&h).ease(1, true).unwrap(), prop(&h).ease(1, false).unwrap());
+    assert!(out.speed > before.speed + 0.2, "{out:?} {before:?}");
+    assert!((out.influence - before.influence).abs() < 0.01);
+    assert!((inn.speed - out.speed).abs() < 1e-9, "linked: {inn:?} {out:?}");
+    assert!(prop(&h).keys()[1].continuous);
+    // sideways: more influence
+    let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
+    h.drag(from, (from.0 + 40.0, from.1));
+    let wider = prop(&h).ease(1, true).unwrap();
+    assert!(wider.influence > out.influence + 0.05 && (wider.speed - out.speed).abs() < 1e-6, "{wider:?}");
+    // Alt: only the in side changes, the tangent is broken
+    let from = h.center(h.nodes_of_type("tl-graph-handle")[0]);
+    h.drag_with(from, (from.0, from.1 + 60.0), ALT);
+    let (out2, inn2) = (prop(&h).ease(1, true).unwrap(), prop(&h).ease(1, false).unwrap());
+    assert!((out2.speed - wider.speed).abs() < 1e-9 && inn2.speed < wider.speed - 0.2, "{inn2:?}");
+    assert!(!prop(&h).keys()[1].continuous);
+    // the speed curve is drawn and the value curve agrees with it
+    assert!(!h.frame().1);
+    let p = prop(&h);
+    let numeric = (p.evaluate(70.5)[0] - p.evaluate(70.4)[0]) / 0.1;
+    assert!((p.speed(70.45) - numeric).abs() < 0.01, "{} {numeric}", p.speed(70.45));
+    // and back to the value graph
+    h.click(h.center(h.node("tl-graph-kind")));
+    assert_eq!(h.view.graph_kind(), GraphKind::Value);
+}
+
+#[test]
+fn alt_breaks_a_linked_tangent_in_the_value_graph() {
+    let mut h = demo_view();
+    rotation_graph(&mut h);
+    let keys = h.nodes_of_type("tl-graph-key");
+    h.click(h.center(keys[1]));
+    // with Alt only the out handle moves; the in side stays auto bezier
+    let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
+    h.drag_with(from, (from.0 + 20.0, from.1 - 40.0), ALT);
+    let key = h.model.tracks[1].properties[0].keys()[1].clone();
+    assert_eq!((key.interp_in, key.interp_out, key.continuous), (Interp::AutoBezier, Interp::Bezier, false));
+    // now broken: a plain drag of the in handle moves it alone too
+    let out = key.handle_out;
+    let from = h.center(h.nodes_of_type("tl-graph-handle")[0]);
+    h.drag(from, (from.0 - 20.0, from.1 + 30.0));
+    let key = h.model.tracks[1].properties[0].keys()[1].clone();
+    assert_eq!(key.handle_out, out);
+    assert_eq!(key.interp_in, Interp::Bezier);
+}
+
+/// Press at `from`, move past the edge to `to`, and let `seconds` pass
+/// with the button down. Returns the view range before and after.
+fn drag_and_wait(h: &mut Harness, from: (f32, f32), to: (f32, f32), seconds: f64) -> ((f64, f64), (f64, f64)) {
+    h.drag_to(from, to);
+    let before = h.view.view_range();
+    h.wait((seconds / 0.05) as usize, 0.05);
+    (before, h.view.view_range())
+}
+
+#[test]
+fn dragging_past_the_edge_scrolls_the_view() {
+    let mut h = demo_view();
+    let view = h.rect(h.node("tl-view"));
+    let left = view.x - 40.0;
+    // keys: show frames 90..150, drag the Position key at 110 past the left edge
+    h.view.set_view_range(&mut h.ui, &h.widgets, 90.0, 150.0).unwrap();
+    h.settle();
+    let key = keys_of(&h, 0, 0)[2];
+    h.click(h.center(key));
+    let from = h.center(key);
+    h.events.clear();
+    let (before, after) = drag_and_wait(&mut h, from, (left, from.1), 0.5);
+    assert!(after.0 < before.0 - 5.0, "{before:?} -> {after:?}");
+    assert!(h.events.contains(&Event::ViewChanged));
+    // the key follows the frame under the pointer
+    let time = h.model.tracks[0].properties[0].keys().iter().find(|k| k.selected).unwrap().time;
+    assert!(time < before.0 - 5.0, "{time}");
+    h.release((left, from.1));
+    h.settle();
+    // further out scrolls faster
+    let speed = |h: &mut Harness, out: f32| {
+        h.view.set_view_range(&mut h.ui, &h.widgets, 150.0, 210.0).unwrap();
+        h.settle();
+        let ruler = h.rect(h.node("tl-ruler"));
+        let (b, a) = drag_and_wait(h, (h.x_of(180.0), ruler.y + 8.0), (view.x - out, ruler.y + 8.0), 0.3);
+        h.release((view.x - out, ruler.y + 8.0));
+        h.settle();
+        b.0 - a.0
+    };
+    let (near, far) = (speed(&mut h, 10.0), speed(&mut h, 120.0));
+    assert!(near > 0.5 && far > near * 3.0, "{near} {far}");
+    // the playhead (scrubbing the ruler) went with the view
+    assert!(h.model.playhead < 150.0, "{}", h.model.playhead);
+}
+
+#[test]
+fn clips_the_work_area_and_markers_scroll_the_view_too() {
+    let mut h = demo_view();
+    let view = h.rect(h.node("tl-view"));
+    let right = view.x + view.width + 30.0;
+    // the voice clip (frames 24..169)
+    h.view.set_view_range(&mut h.ui, &h.widgets, 60.0, 120.0).unwrap();
+    h.settle();
+    let clip = h.ui.find_by_class("tl-clip")[1];
+    let from = (h.x_of(90.0), h.center(clip).1);
+    let (before, after) = drag_and_wait(&mut h, from, (right, from.1), 1.0);
+    assert!(after.0 > before.0 + 5.0);
+    assert!(h.model.tracks[5].start > 24.0 + (before.1 - 90.0) + 5.0, "{}", h.model.tracks[5].start);
+    h.release((right, from.1));
+    h.settle();
+    // the end of the work area (frame 200)
+    h.view.set_view_range(&mut h.ui, &h.widgets, 150.0, 210.0).unwrap();
+    h.settle();
+    let handle = h.ui.find_by_class("tl-work-handle")[1];
+    let from = h.center(handle);
+    drag_and_wait(&mut h, from, (right, from.1), 0.5);
+    assert!(h.model.work_area.1 > 215.0, "{:?}", h.model.work_area);
+    h.release((right, from.1));
+    h.settle();
+    // the marker at frame 150
+    h.view.set_view_range(&mut h.ui, &h.widgets, 120.0, 180.0).unwrap();
+    h.settle();
+    let flag = h.ui.find_by_class("tl-marker")[1];
+    let from = h.center(flag);
+    h.events.clear();
+    drag_and_wait(&mut h, from, (right, from.1), 0.5);
+    assert!(h.model.markers[1].time > 185.0, "{}", h.model.markers[1].time);
+    assert!(h.events.contains(&Event::MarkersChanged));
+    h.release((right, from.1));
+    h.settle();
+    // inside the view nothing scrolls by itself
+    let range = h.view.view_range();
+    h.wait(4, 0.05);
+    assert_eq!(h.view.view_range(), range);
+}
+
+#[test]
+fn every_edit_is_sent_once_for_undo() {
+    let mut h = demo_view();
+    let original = h.model.clone();
+    // a key drag of four steps is one edit
+    let position = keys_of(&h, 0, 0);
+    h.click(h.center(position[1]));
+    h.events.clear();
+    let from = h.center(position[1]);
+    h.drag(from, (h.x_of(41.0), from.1));
+    let edits = h.edits();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].label, "Move Keyframes");
+    h.undo(&edits[0]);
+    assert_eq!(h.model.tracks[0].properties[0].keys()[1].time, 30.0);
+    assert!((h.center(keys_of(&h, 0, 0)[1]).0 - h.x_of(30.0)).abs() < 1.0, "the view shows it");
+    h.redo(&edits[0]);
+    assert_eq!(h.model.tracks[0].properties[0].keys()[1].time, 41.0);
+    h.undo(&edits[0]);
+    // the interpolation (F9; a click gives the timeline the focus again)
+    h.click(h.center(keys_of(&h, 0, 0)[0]));
+    h.events.clear();
+    h.key(Key::F(9), Modifiers::default());
+    assert_eq!(h.edits().iter().map(|e| e.label).collect::<Vec<_>>(), ["Easy Ease"]);
+    h.undo(&h.edits()[0]);
+    // a clip move with its keys
+    h.events.clear();
+    let bar = h.ui.find_by_class("tl-bar")[1];
+    let from = h.center(bar);
+    h.drag(from, (from.0 + h.x_of(20.0) - h.x_of(0.0), from.1));
+    assert_eq!(h.edits().len(), 1);
+    h.undo(&h.edits()[0]);
+    // the work area
+    h.events.clear();
+    let handle = h.ui.find_by_class("tl-work-handle")[1];
+    let from = h.center(handle);
+    h.drag(from, (from.0 - 40.0, from.1));
+    assert_eq!(h.edits().len(), 1);
+    h.undo(&h.edits()[0]);
+    // a marker
+    h.events.clear();
+    let flag = h.ui.find_by_class("tl-marker")[0];
+    let from = h.center(flag);
+    h.drag(from, (from.0 + 30.0, from.1));
+    assert_eq!(h.edits().iter().map(|e| e.label).collect::<Vec<_>>(), ["Move Marker"]);
+    h.undo(&h.edits()[0]);
+    // a value field drag: many edits that merge into one step
+    h.events.clear();
+    let field = h.ui.find_by_class("tl-value")[2];
+    let from = h.center(field);
+    h.drag(from, (from.0 - 40.0, from.1));
+    let mut values = h.edits();
+    assert!(!values.is_empty());
+    let mut step = values.remove(0);
+    for e in &values {
+        assert!(step.merge(e));
+    }
+    h.undo(&step);
+    // a switch
+    h.events.clear();
+    h.click(h.center(h.ui.find_by_class("tl-visible")[1]));
+    h.undo(&h.edits()[0]);
+    // everything is back as it was (apart from which keys are selected)
+    h.model.select_all_keys(false);
+    let mut want = original.clone();
+    want.select_all_keys(false);
+    for (a, b) in h.model.tracks.iter().zip(&want.tracks) {
+        assert_eq!((a.start, a.visible, &a.markers), (b.start, b.visible, &b.markers));
+        for (p, q) in a.properties.iter().zip(&b.properties) {
+            assert_eq!(p.keys(), q.keys(), "{}", p.name);
+        }
+    }
+    assert_eq!((h.model.work_area, &h.model.markers), (want.work_area, &want.markers));
+}
+
+#[test]
+fn a_handle_drag_is_one_edit_and_escape_sends_none() {
+    let mut h = demo_view();
+    rotation_graph(&mut h);
+    let before = h.model.tracks[1].properties[0].clone();
+    h.click(h.center(h.nodes_of_type("tl-graph-key")[1]));
+    h.events.clear();
+    let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
+    h.drag(from, (from.0 + 30.0, from.1 - 50.0));
+    let edits = h.edits();
+    assert_eq!(edits.iter().map(|e| e.label).collect::<Vec<_>>(), ["Change Handle"]);
+    h.undo(&edits[0]);
+    let key = &h.model.tracks[1].properties[0].keys()[1];
+    assert_eq!((key.interp_in, key.interp_out, key.continuous), (Interp::AutoBezier, Interp::AutoBezier, false));
+    // a drag given up with Escape (pointer cancel) puts it back and sends no edit
+    h.events.clear();
+    let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
+    h.drag_to(from, (from.0 + 30.0, from.1 - 50.0));
+    h.input(Input::PointerCancel);
+    h.settle();
+    assert!(h.edits().is_empty());
+    assert_eq!(h.model.tracks[1].properties[0].keys(), {
+        let mut p = before.clone();
+        p.keys_mut()[1].selected = true;
+        p
+    }
+    .keys());
+}
+
+#[test]
+fn shy_frame_blending_and_motion_blur_switches() {
+    let mut h = demo_view();
+    let rows = h.ui.find_by_class("tl-row").len();
+    // the shy switch of the second layer, then hide shy layers
+    let shy = h.ui.find_by_class("tl-shy").into_iter().filter(|&n| h.ui.get(n, "on-click").is_ok_and(|v| v.as_str() == Some("timeline:shy"))).collect::<Vec<_>>();
+    h.click(h.center(shy[1]));
+    assert!(h.model.tracks[1].shy);
+    assert_eq!(h.ui.find_by_class("tl-row").len(), rows, "still shown");
+    h.events.clear();
+    h.click(h.center(h.node("tl-shy-btn")));
+    assert!(h.model.hide_shy);
+    assert!(h.events.contains(&Event::SwitchChanged(Switch::HideShy)));
+    // the layer and its two property rows are gone
+    assert_eq!(h.ui.find_by_class("tl-row").len(), rows - 3);
+    assert!(h.nodes_of_type("text").iter().all(|&n| h.ui.get(n, "text").unwrap().as_str() != Some("Mask")));
+    assert_eq!(h.ui.get(h.node("tl-shy-btn"), "checked"), Ok(Value::Bool(true)));
+    h.click(h.center(h.node("tl-shy-btn")));
+    assert_eq!(h.ui.find_by_class("tl-row").len(), rows);
+    // frame blending and motion blur are flags of the model
+    h.events.clear();
+    h.click(h.center(h.node("tl-blend-btn")));
+    h.click(h.center(h.node("tl-blur-btn")));
+    assert!(h.model.frame_blending && h.model.motion_blur);
+    assert!(h.events.contains(&Event::SwitchChanged(Switch::FrameBlending)) && h.events.contains(&Event::SwitchChanged(Switch::MotionBlur)));
+    assert_eq!(h.ui.get(h.node("tl-blur-btn"), "checked"), Ok(Value::Bool(true)));
+    // undo turns it off again
+    let edits = h.edits();
+    assert_eq!(edits.len(), 2);
+    h.undo(&edits[1]);
+    assert!(!h.model.motion_blur);
+    assert_eq!(h.ui.get(h.node("tl-blur-btn"), "checked"), Ok(Value::Bool(false)));
+}
+
+#[test]
+fn the_pick_whip_sets_the_parent() {
+    let mut h = demo_view();
+    let whips: Vec<NodeId> = h.ui.find_by_class("tl-whip").into_iter().filter(|&n| h.ui.get(n, "on-drag").is_ok_and(|v| v.as_str() == Some("timeline:whip"))).collect();
+    // from the Title layer's whip to the Camera Rig row
+    let rig = h.center(text_node(&h, "Camera Rig"));
+    h.events.clear();
+    h.drag_to(h.center(whips[0]), rig);
+    let row = h.ui.find_by_class("tl-row").into_iter().find(|&r| rf_widgets::tree::inside(&h.ui, text_node(&h, "Camera Rig"), r)).unwrap();
+    assert!(h.ui.has_class(row, "tl-whip-target"), "the target row lights up");
+    h.release(rig);
+    h.settle();
+    assert_eq!(h.model.tracks[0].parent, Some(2));
+    assert!(!h.ui.has_class(row, "tl-whip-target"));
+    assert!(h.events.contains(&Event::TrackChanged(0)));
+    assert_eq!(h.edits().iter().map(|e| e.label).collect::<Vec<_>>(), ["Parent"]);
+    // the Parent list shows it
+    let list = rf_widgets::tree::find_class(&h.ui, h.ui.find_by_class("tl-row")[0], "tl-parent").unwrap();
+    assert_eq!(h.ui.get(list, "value").unwrap().as_str(), Some("2"));
+    // no loops: Camera Rig (2) cannot get Mask (1), whose parent is Camera Rig
+    let mask = h.center(text_node(&h, "Mask"));
+    h.drag(h.center(whips[2]), mask);
+    assert_eq!(h.model.tracks[2].parent, None);
 }

@@ -51,7 +51,8 @@ impl Harness {
     /// something changed after it.
     pub fn frame(&mut self) -> (FrameStats, bool) {
         let stats = self.ui.update(self.size.0, self.size.1);
-        let changed = self.widgets.frame(&mut self.ui) | self.view.frame(&mut self.ui, &self.model);
+        let changed = self.widgets.frame(&mut self.ui) | self.view.frame(&mut self.ui, &self.widgets, &mut self.model);
+        self.events.extend(self.view.take_events());
         (stats, changed)
     }
 
@@ -103,12 +104,54 @@ impl Harness {
 
     /// Like `drag`, but the button stays down.
     pub fn drag_to(&mut self, from: (f32, f32), to: (f32, f32)) {
-        self.press(from, PointerButton::Primary, Modifiers::default());
+        self.drag_to_with(from, to, Modifiers::default());
+    }
+
+    /// `drag` with modifier keys held (Alt breaks a tangent).
+    pub fn drag_with(&mut self, from: (f32, f32), to: (f32, f32), mods: Modifiers) {
+        self.drag_to_with(from, to, mods);
+        self.release(to);
+        self.ui.set_modifiers(Modifiers::default());
+        self.settle();
+    }
+
+    /// `drag_to` with modifier keys held.
+    pub fn drag_to_with(&mut self, from: (f32, f32), to: (f32, f32), mods: Modifiers) {
+        self.ui.set_modifiers(mods);
+        self.press(from, PointerButton::Primary, mods);
         for i in 1..=4 {
             let t = i as f32 / 4.0;
             self.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
             self.settle();
         }
+    }
+
+    /// Let time pass while nothing else happens: `frames` frames of `step` seconds.
+    pub fn wait(&mut self, frames: usize, step: f64) {
+        for _ in 0..frames {
+            let now = self.ui.now();
+            self.ui.set_time(now + step);
+            self.frame();
+        }
+    }
+
+    /// The edits for undo the view sent since the events were last cleared.
+    pub fn edits(&self) -> Vec<rf_timeline::Edit> {
+        self.events.iter().filter_map(|e| if let Event::Edit(e) = e { Some(e.clone()) } else { None }).collect()
+    }
+
+    /// Undo an edit, as an app does: revert the model and show it again.
+    pub fn undo(&mut self, edit: &rf_timeline::Edit) {
+        edit.revert(&mut self.model);
+        self.view.sync(&mut self.ui, &self.widgets, &self.model).unwrap();
+        self.settle();
+    }
+
+    /// Redo an edit.
+    pub fn redo(&mut self, edit: &rf_timeline::Edit) {
+        edit.apply(&mut self.model);
+        self.view.sync(&mut self.ui, &self.widgets, &self.model).unwrap();
+        self.settle();
     }
 
     pub fn key(&mut self, key: Key, mods: Modifiers) {

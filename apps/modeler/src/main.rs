@@ -229,7 +229,7 @@ fn main() {
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
-        let timeline_changed = timeline.frame(&mut ui, &scene);
+        let timeline_changed = timeline.frame(&mut ui, &widgets, &mut scene);
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
         access.update(&ui, dirty);
         if !dirty {

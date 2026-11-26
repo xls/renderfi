@@ -25,7 +25,7 @@ impl Modeler {
     /// for the sizes on screen). Returns true if something changed.
     pub fn frame(&mut self, ui: &mut Ui, width: f32, height: f32) -> bool {
         ui.update(width, height);
-        self.widgets.frame(ui) | self.timeline.frame(ui, &self.scene)
+        self.widgets.frame(ui) | self.timeline.frame(ui, &self.widgets, &mut self.scene)
     }
 }
 

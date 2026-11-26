@@ -335,7 +335,7 @@ let mut timeline = TimelineView::new(&mut ui, &widgets, node, &model)?;
 for action in timeline.input(&mut ui, &mut widgets, &mut model, event) { /* the app's own actions */ }
 for e in timeline.take_events() { /* Event::Playhead(frame), KeysChanged, SelectionChanged, ... */ }
 // once per frame, after ui.update and widgets.frame
-timeline.frame(&mut ui, &model);                              // waveforms, film strips, curves
+timeline.frame(&mut ui, &widgets, &mut model);              // waveforms, film strips, curves; scrolls while dragging
 ```
 
 - The view changes the model itself and tells the app with events. After the app changed the model, call `timeline.sync`; for a new playhead frame only (playback) the much cheaper `timeline.set_playhead`.

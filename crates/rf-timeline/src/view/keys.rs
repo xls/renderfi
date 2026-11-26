@@ -2,7 +2,8 @@
 //! time with snapping, the interpolation menu, deleting, and the keys of
 //! the keyboard. The same code serves the lanes and the graph editor.
 
-use super::{Drag, Event, Mode, TimelineView};
+use super::{Drag, Event, GraphKind, Mode, TimelineView};
+use crate::edit::Target;
 use crate::model::{Interp, Timeline, Vector};
 use renderfi::{Action, Error, Key, NodeId, Ui, atoms};
 use rf_widgets::Widgets;
@@ -39,7 +40,8 @@ impl TimelineView {
         if let Some(k) = self.graph.keys.iter().find(|k| k.node == node) {
             let c = self.graph.curves.get(k.curve)?;
             let i = model.tracks.get(c.track)?.properties.get(c.prop)?.key_by_id(k.id)?;
-            return Some((c.track, c.prop, i, Some(c.dim)));
+            // in the speed graph keys move in time only
+            return Some((c.track, c.prop, i, (self.graph.kind == GraphKind::Value).then_some(c.dim)));
         }
         let row = &self.rows[self.row_at(ui, node)?];
         Some((row.track, row.prop?, row.keys.iter().position(|&k| k == node)?, None))
@@ -110,15 +112,18 @@ impl TimelineView {
     pub(super) fn key_drag(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, a: &Action) -> Result<(), Error> {
         if a.event == "drag-start" {
             let Some((t, p, i, dim)) = self.key_target(ui, model, a.node) else { return Ok(()) };
-            let keys = model.properties().flat_map(|(t, p, prop)| prop.keys().iter().filter(|k| k.selected).map(move |k| (t, p, k.id(), k.time, k.value))).collect();
+            let keys: Vec<_> = model.properties().flat_map(|(t, p, prop)| prop.keys().iter().filter(|k| k.selected).map(move |k| (t, p, k.id(), k.time, k.value))).collect();
             let grab_time = model.tracks[t].properties[p].keys()[i].time;
+            let mut targets: Vec<Target> = keys.iter().map(|k| Target::Property(k.0, k.1)).collect();
+            targets.dedup();
+            self.begin_edit(model, "Move Keyframes", &targets);
             self.drag = Some(Drag::Keys(KeyDrag { keys, grab_time, curve: dim.map(|d| (t, p, d)) }));
         }
         let Some(Drag::Keys(drag)) = self.drag.take() else { return Ok(()) };
         // how far, in frames and in value; Escape puts everything back
         let (mut frames, mut value) = (0.0, 0.0);
         if a.event != "drag-cancel" {
-            let to = drag.grab_time + a.dx as f64 / self.pixels_per_frame(ui);
+            let to = drag.grab_time + self.drag_frames(ui, a);
             frames = self.snap_frame(ui, model, to) - drag.grab_time;
             // every key stays inside the timeline
             let (first, last) = drag.keys.iter().fold((f64::MAX, f64::MIN), |r, k| (r.0.min(k.3), r.1.max(k.3)));
@@ -147,7 +152,9 @@ impl TimelineView {
             // at the end a moved key replaces a key it landed on
             if done { prop.sort_and_merge_keys() } else { prop.sort_keys() }
         }
-        if !done {
+        if done {
+            self.end_edit(model);
+        } else {
             self.drag = Some(Drag::Keys(drag));
         }
         self.event(Event::KeysChanged);
@@ -172,9 +179,10 @@ impl TimelineView {
         if self.mode == Mode::Graph {
             let (low, high) = self.graph.values;
             for c in &self.graph.curves {
-                for k in model.tracks[c.track].properties[c.prop].keys() {
+                let prop = &model.tracks[c.track].properties[c.prop];
+                for (i, k) in prop.keys().iter().enumerate() {
                     let x = self.x_of(view, k.time);
-                    let y = view.y + ((high - k.value[c.dim]) / (high - low)) as f32 * view.height;
+                    let y = view.y + ((high - self.graph.key_y(prop, i, c.dim)) / (high - low)) as f32 * view.height;
                     if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
                         inside.push((c.track, c.prop, k.id()));
                     }
@@ -215,20 +223,19 @@ impl TimelineView {
         self.key_selection_changed(ui, model)
     }
 
-    /// Run `change` on every property with selected keys, then show the result.
-    fn change_selected(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, change: impl Fn(&mut crate::model::Property)) -> Result<(), Error> {
-        let mut props = Vec::new();
-        for (t, track) in model.tracks.iter_mut().enumerate() {
-            for (p, prop) in track.properties.iter_mut().enumerate() {
-                if prop.keys().iter().any(|k| k.selected) {
-                    change(prop);
-                    props.push((t, p));
-                }
-            }
-        }
+    /// Run `change` on every property with selected keys, then show the
+    /// result. `label` names the change for undo.
+    fn change_selected(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, label: &'static str, change: impl Fn(&mut crate::model::Property)) -> Result<(), Error> {
+        let props: Vec<(usize, usize)> = model.properties().filter(|(_, _, p)| p.keys().iter().any(|k| k.selected)).map(|(t, p, _)| (t, p)).collect();
         if props.is_empty() {
             return Ok(());
         }
+        let targets: Vec<Target> = props.iter().map(|&(t, p)| Target::Property(t, p)).collect();
+        self.begin_edit(model, label, &targets);
+        for &(t, p) in &props {
+            change(&mut model.tracks[t].properties[p]);
+        }
+        self.end_edit(model);
         self.event(Event::KeysChanged);
         self.keys_changed(ui, widgets, model, &props)
     }
@@ -237,22 +244,22 @@ impl TimelineView {
     /// `interp-ease`, `interp-ease-in`, `interp-ease-out`, `interp-hold`,
     /// `interp-auto`.
     pub(super) fn interp_command(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, name: &str) -> Result<(), Error> {
-        let (interp_in, interp_out) = match name {
-            "interp-linear" => (Some(Interp::Linear), Some(Interp::Linear)),
-            "interp-ease" => (Some(Interp::EasyEase), Some(Interp::EasyEase)),
-            "interp-ease-in" => (Some(Interp::EasyEase), None),
-            "interp-ease-out" => (None, Some(Interp::EasyEase)),
-            "interp-hold" => (None, Some(Interp::Hold)),
-            "interp-auto" => (Some(Interp::AutoBezier), Some(Interp::AutoBezier)),
+        let (interp_in, interp_out, label) = match name {
+            "interp-linear" => (Some(Interp::Linear), Some(Interp::Linear), "Linear"),
+            "interp-ease" => (Some(Interp::EasyEase), Some(Interp::EasyEase), "Easy Ease"),
+            "interp-ease-in" => (Some(Interp::EasyEase), None, "Easy Ease In"),
+            "interp-ease-out" => (None, Some(Interp::EasyEase), "Easy Ease Out"),
+            "interp-hold" => (None, Some(Interp::Hold), "Hold"),
+            "interp-auto" => (Some(Interp::AutoBezier), Some(Interp::AutoBezier), "Auto Bezier"),
             _ => return Ok(()),
         };
-        self.change_selected(ui, widgets, model, |prop| {
+        self.change_selected(ui, widgets, model, label, |prop| {
             prop.set_interp_selected(interp_in, interp_out);
         })
     }
 
     pub(super) fn delete_keys(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline) -> Result<(), Error> {
-        self.change_selected(ui, widgets, model, |prop| {
+        self.change_selected(ui, widgets, model, "Delete Keyframes", |prop| {
             prop.remove_selected();
         })
     }
