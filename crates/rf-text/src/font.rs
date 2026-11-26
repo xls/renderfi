@@ -61,6 +61,10 @@ pub(crate) struct FontInfo {
     pub gdef: Option<Tab>,
     /// Hinting zones, measured on first use.
     pub zones: std::sync::OnceLock<crate::Zones>,
+    /// Colour glyph tables (COLR, CBDT, sbix, SVG).
+    pub color: crate::color::ColorTables,
+    /// `color` has a usable table.
+    pub has_color: bool,
 }
 
 const TAG_TTCF: [u8; 4] = *b"ttcf";
@@ -153,6 +157,16 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
     let gdef_data = gdef.map_or(&[][..], |t| t.get(data));
     let gsub = find(b"GSUB").and_then(|t| crate::gsub::parse(t.get(data), gdef_data, num_glyphs).map(|g| (t, g)));
 
+    let color = crate::color::ColorTables {
+        colr: find(b"COLR").and_then(|t| crate::colr::parse(t.get(data)).map(|c| (t, c))),
+        cpal: find(b"CPAL"),
+        cblc: find(b"CBLC"),
+        cbdt: find(b"CBDT"),
+        sbix: find(b"sbix"),
+        svg: find(b"SVG "),
+    };
+    let has_color = color.any();
+
     Ok(FontInfo {
         metrics,
         num_glyphs,
@@ -171,6 +185,8 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         gsub,
         gdef,
         zones: Default::default(),
+        color,
+        has_color,
     })
 }
 
