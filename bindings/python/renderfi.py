@@ -64,6 +64,23 @@ RF_INPUT_DROP_MOVE = 10
 RF_INPUT_DROP_LEAVE = 11
 RF_INPUT_DROP = 12
 RF_INPUT_POINTER_CANCEL = 13
+RF_INPUT_SCROLL_WHEEL = 14
+RF_INPUT_SCROLL_TOUCH = 15
+RF_INPUT_SCROLL_BEGIN = 16
+RF_INPUT_SCROLL_END = 17
+RF_INPUT_MOMENTUM_BEGIN = 18
+RF_INPUT_MOMENTUM_END = 19
+
+RfScrollBehavior = ctypes.c_int32
+RF_SCROLL_BEHAVIOR_AUTO = 0
+RF_SCROLL_BEHAVIOR_SMOOTH = 1
+RF_SCROLL_BEHAVIOR_INSTANT = 2
+
+RfScrollAlign = ctypes.c_int32
+RF_SCROLL_ALIGN_NEAREST = 0
+RF_SCROLL_ALIGN_START = 1
+RF_SCROLL_ALIGN_CENTER = 2
+RF_SCROLL_ALIGN_END = 3
 
 RfKey = ctypes.c_int32
 RF_KEY_UNKNOWN = 0
@@ -210,6 +227,17 @@ class RfInputEvent(ctypes.Structure):
         ("textLength", ctypes.c_size_t),
         ("data", ctypes.c_void_p),
         ("dataLength", ctypes.c_size_t),
+    ]
+
+
+class RfScrollToInfo(ctypes.Structure):
+    """Where rfScrollTo scrolls a scroll container."""
+    _fields_ = [
+        ("x", ctypes.c_float),
+        ("y", ctypes.c_float),
+        ("setX", RfBool32),
+        ("setY", RfBool32),
+        ("behavior", RfScrollBehavior),
     ]
 
 
@@ -589,6 +617,8 @@ _SIGNATURES = {
     "rfSetPropertySchema": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfPropertyField), ctypes.c_uint32]),
     "rfBind": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfInput": (RfResult, [RfContext, ctypes.POINTER(RfInputEvent)]),
+    "rfScrollTo": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfScrollToInfo)]),
+    "rfScrollIntoView": (RfResult, [RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior]),
     "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),

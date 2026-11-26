@@ -32,6 +32,7 @@ pub mod locale;
 mod markup;
 pub mod native;
 mod query;
+pub mod scroll;
 pub mod schema;
 mod targets;
 mod vectors;
@@ -42,6 +43,7 @@ pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
@@ -521,6 +523,7 @@ impl Ui {
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
+        self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -580,9 +583,10 @@ impl Ui {
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
-    /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
+    /// True while a transition runs, a scroll container moves by itself
+    /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating()
+        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
@@ -746,5 +750,7 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;

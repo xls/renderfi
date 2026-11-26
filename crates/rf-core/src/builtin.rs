@@ -189,6 +189,13 @@ pub const ATOMS: &[&str] = &[
     "invalid",
     "user-invalid",
     "described-by",
+    "scroll-behavior",
+    "smooth",
+    "overscroll-behavior",
+    "contain",
+    "scroll-snap-type",
+    "scroll-snap-align",
+    "scroll-padding",
     "box",
     "text-key",
     "text-args",
@@ -223,7 +230,6 @@ pub const ATOMS: &[&str] = &[
     "repeat",
     "row-height",
     "fit",
-    "contain",
     "cover",
     "fill",
     "playing",
@@ -416,46 +422,52 @@ pub mod atoms {
     pub const INVALID: Atom = Atom(180);
     pub const USER_INVALID: Atom = Atom(181);
     pub const DESCRIBED_BY: Atom = Atom(182);
-    pub const BOX: Atom = Atom(183);
-    pub const TEXT_KEY: Atom = Atom(184);
-    pub const TEXT_ARGS: Atom = Atom(185);
-    pub const SVG: Atom = Atom(186);
-    pub const SRC: Atom = Atom(187);
-    pub const PLACEHOLDER: Atom = Atom(188);
-    pub const ON_LOAD: Atom = Atom(189);
-    pub const ON_ERROR: Atom = Atom(190);
-    pub const INPUT: Atom = Atom(191);
-    pub const PLACEHOLDER_KEY: Atom = Atom(192);
-    pub const ON_CHANGE: Atom = Atom(193);
-    pub const ON_SUBMIT: Atom = Atom(194);
-    pub const PASSWORD: Atom = Atom(195);
-    pub const REQUIRED: Atom = Atom(196);
-    pub const MIN_LENGTH: Atom = Atom(197);
-    pub const MAX_LENGTH: Atom = Atom(198);
-    pub const PATTERN: Atom = Atom(199);
-    pub const MIN: Atom = Atom(200);
-    pub const MAX: Atom = Atom(201);
-    pub const VALIDATE: Atom = Atom(202);
-    pub const TEXTAREA: Atom = Atom(203);
-    pub const TAB_INSERTS: Atom = Atom(204);
-    pub const RESIZES: Atom = Atom(205);
-    pub const AXIS: Atom = Atom(206);
-    pub const HORIZONTAL: Atom = Atom(207);
-    pub const VERTICAL: Atom = Atom(208);
-    pub const INVERT: Atom = Atom(209);
-    pub const SPAN: Atom = Atom(210);
-    pub const B: Atom = Atom(211);
-    pub const CODE: Atom = Atom(212);
-    pub const I: Atom = Atom(213);
-    pub const REPEAT: Atom = Atom(214);
-    pub const ROW_HEIGHT: Atom = Atom(215);
-    pub const FIT: Atom = Atom(216);
-    pub const CONTAIN: Atom = Atom(217);
-    pub const COVER: Atom = Atom(218);
-    pub const FILL: Atom = Atom(219);
-    pub const PLAYING: Atom = Atom(220);
-    pub const INCLUDE: Atom = Atom(221);
-    pub const CANVAS: Atom = Atom(222);
+    pub const SCROLL_BEHAVIOR: Atom = Atom(183);
+    pub const SMOOTH: Atom = Atom(184);
+    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(185);
+    pub const CONTAIN: Atom = Atom(186);
+    pub const SCROLL_SNAP_TYPE: Atom = Atom(187);
+    pub const SCROLL_SNAP_ALIGN: Atom = Atom(188);
+    pub const SCROLL_PADDING: Atom = Atom(189);
+    pub const BOX: Atom = Atom(190);
+    pub const TEXT_KEY: Atom = Atom(191);
+    pub const TEXT_ARGS: Atom = Atom(192);
+    pub const SVG: Atom = Atom(193);
+    pub const SRC: Atom = Atom(194);
+    pub const PLACEHOLDER: Atom = Atom(195);
+    pub const ON_LOAD: Atom = Atom(196);
+    pub const ON_ERROR: Atom = Atom(197);
+    pub const INPUT: Atom = Atom(198);
+    pub const PLACEHOLDER_KEY: Atom = Atom(199);
+    pub const ON_CHANGE: Atom = Atom(200);
+    pub const ON_SUBMIT: Atom = Atom(201);
+    pub const PASSWORD: Atom = Atom(202);
+    pub const REQUIRED: Atom = Atom(203);
+    pub const MIN_LENGTH: Atom = Atom(204);
+    pub const MAX_LENGTH: Atom = Atom(205);
+    pub const PATTERN: Atom = Atom(206);
+    pub const MIN: Atom = Atom(207);
+    pub const MAX: Atom = Atom(208);
+    pub const VALIDATE: Atom = Atom(209);
+    pub const TEXTAREA: Atom = Atom(210);
+    pub const TAB_INSERTS: Atom = Atom(211);
+    pub const RESIZES: Atom = Atom(212);
+    pub const AXIS: Atom = Atom(213);
+    pub const HORIZONTAL: Atom = Atom(214);
+    pub const VERTICAL: Atom = Atom(215);
+    pub const INVERT: Atom = Atom(216);
+    pub const SPAN: Atom = Atom(217);
+    pub const B: Atom = Atom(218);
+    pub const CODE: Atom = Atom(219);
+    pub const I: Atom = Atom(220);
+    pub const REPEAT: Atom = Atom(221);
+    pub const ROW_HEIGHT: Atom = Atom(222);
+    pub const FIT: Atom = Atom(223);
+    pub const COVER: Atom = Atom(224);
+    pub const FILL: Atom = Atom(225);
+    pub const PLAYING: Atom = Atom(226);
+    pub const INCLUDE: Atom = Atom(227);
+    pub const CANVAS: Atom = Atom(228);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -550,6 +562,11 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
             BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
             BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
+            BuiltinProp { name: "scroll-behavior", kind: PropKind::Enum(&["auto", "smooth"]), default: "auto", flags: 0, category: "Scrolling", doc: "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion." },
+            BuiltinProp { name: "overscroll-behavior", kind: PropKind::Enum(&["auto", "contain", "none"]), default: "auto", flags: 0, category: "Scrolling", doc: "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows." },
+            BuiltinProp { name: "scroll-snap-type", kind: PropKind::String, default: "", flags: 0, category: "Scrolling", doc: "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near." },
+            BuiltinProp { name: "scroll-snap-align", kind: PropKind::String, default: "", flags: 0, category: "Scrolling", doc: "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'." },
+            BuiltinProp { name: "scroll-padding", kind: PropKind::Edges, default: "0", flags: 0, category: "Scrolling", doc: "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left." },
         ],
     },
     BuiltinType {

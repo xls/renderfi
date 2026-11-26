@@ -1629,7 +1629,9 @@ impl Ui {
             Input::PointerDown { .. } | Input::PointerUp { .. } | Input::PointerLeave | Input::PointerCancel => return Ok(Some(event.clone())),
             // drops from outside go to `on-drop` handlers only
             Input::DropEnter { .. } | Input::DropMove { .. } | Input::DropLeave | Input::Drop { .. } => false,
-            Input::Wheel { dx, dy } => {
+            // a widget gets each scroll as it comes (no gliding or flinging)
+            Input::ScrollPhase(_) => false,
+            Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } => {
                 let (dx, dy) = (*dx, *dy);
                 let target = self.input.pointer.and_then(|(x, y)| Some((self.hit_test(x, y).filter(|&h| self.native.borrow().has(h))?, x, y)));
                 target.is_some_and(|(node, x, y)| self.native_pointer(node, x, y, |x, y, _, mods| Event::Wheel { x, y, dx, dy, mods }) == Some(Handled::Yes))

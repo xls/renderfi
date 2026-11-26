@@ -356,18 +356,18 @@ impl Ui {
         self.loader.players.get(name).map(|p| (p.shown, p.frames))
     }
 
-    /// Seconds until an animated image shows its next frame; `None` when no
-    /// animation plays. An event loop that sleeps until the next event
-    /// wakes up after this long and calls `update` (rf-app's
-    /// `AppWindow::timeout` does). Paused, finished and off-screen
-    /// animations do not count.
+    /// Seconds until an animated image shows its next frame, or a scroll
+    /// snaps at the end of a wheel burst; `None` when nothing waits. An
+    /// event loop that sleeps until the next event wakes up after this long
+    /// and calls `update` (rf-app's `AppWindow::timeout` does). Paused,
+    /// finished and off-screen animations do not count.
     pub fn next_frame_in(&self) -> Option<f64> {
         let now = self.now();
         let waits = self.loader.players.values().filter(|p| p.paused.is_none() && !p.finished).map(|p| {
             // a late frame that is still decoding: look again soon
             if now + EPSILON >= p.due && p.stalled() { 0.01 } else { (p.due - now).max(0.0) }
         });
-        waits.reduce(f64::min)
+        waits.chain(self.scroll_wait()).reduce(f64::min)
     }
 
     fn finish_load(&mut self, name: &str, r: Result<Decoded, Error>) -> Result<(), Error> {

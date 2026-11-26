@@ -158,6 +158,18 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `transition` | see below | none |
 | `animation` | see below | none |
 
+### Scrolling
+
+| property | values | default |
+|---|---|---|
+| `scroll-behavior` | `auto`, `smooth` (programmatic scrolls glide) | `auto` |
+| `overscroll-behavior` | `auto`, `contain`, `none` (chaining to the parent and the rubber band) | `auto` |
+| `scroll-snap-type` | `none`, or `x`, `y`, `both`, then `mandatory` or `proximity` | `none` |
+| `scroll-snap-align` | `none`, `start`, `center`, `end` (one or two values) | `none` |
+| `scroll-padding` | edges: 1 to 4 numbers | `0` |
+
+They are explained in [Scrolling](scrolling.md).
+
 The handler properties (`on-click` ...) and the accessibility properties (`role`, `label` ...) are in [markup](markup.md#events-and-actions).
 
 ## Value forms

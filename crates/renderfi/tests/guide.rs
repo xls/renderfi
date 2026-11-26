@@ -66,6 +66,9 @@ mod guide_overlays;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_scroll.rs"]
+mod guide_scroll;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
 #[allow(dead_code, unused)]
@@ -132,6 +135,10 @@ fn example_native() {
 #[test]
 fn example_overlays() {
     guide_overlays::main();
+}
+#[test]
+fn example_scroll() {
+    guide_scroll::main();
 }
 #[test]
 fn example_propgrid() {

@@ -28,7 +28,7 @@ use super::{WindowState, app, cg_image, pasteboard};
 use crate::keycode::{char_key, is_apple_function_char, mac_named_key};
 use crate::backend::clipboard::Answer;
 use crate::backend::trace;
-use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton};
+use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton, WheelSource};
 
 /// The ivar that holds the `Rc<WindowState>` pointer.
 const STATE: &CStr = c"rfState";
@@ -224,14 +224,16 @@ extern "C" fn scroll_wheel(this: Id, _cmd: Sel, event: Id) {
         }
         let (mut dx, mut dy) = (msg![CGFloat; event, "scrollingDeltaX"] as f32, msg![CGFloat; event, "scrollingDeltaY"] as f32);
         // Trackpads and Magic Mice report points; wheels report lines.
-        if !msg![Bool; event, "hasPreciseScrollingDeltas"].get() {
+        let precise = msg![Bool; event, "hasPreciseScrollingDeltas"].get();
+        if !precise {
             dx *= WHEEL_LINE_PX;
             dy *= WHEEL_LINE_PX;
         }
+        let source = if precise { WheelSource::Touchpad } else { WheelSource::Wheel };
         // AppKit: positive moves the content down and right. Ours:
         // positive scrolls down. ("Natural scrolling" is already applied.)
         if dx != 0.0 || dy != 0.0 {
-            st.shared.push(Event::Wheel { window: st.id, dx: -dx, dy: -dy, mods });
+            st.shared.push(Event::Wheel { window: st.id, dx: -dx, dy: -dy, mods, source });
         }
     }
 }

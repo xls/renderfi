@@ -53,7 +53,7 @@ use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
-    WindowDesc, WindowId,
+    WheelSource, WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
@@ -431,7 +431,8 @@ impl Conn {
                         let (x, y) = (b.x as f32 / s, b.y as f32 / s);
                         self.events.push(Event::PointerButton { window, x, y, button, pressed, mods });
                     } else if let (true, Some((dx, dy))) = (pressed, x_wheel(b.detail)) {
-                        self.events.push(Event::Wheel { window, dx, dy, mods });
+                        // core wheel buttons are notches (no XInput2 smooth scrolling yet)
+                        self.events.push(Event::Wheel { window, dx, dy, mods, source: WheelSource::Wheel });
                     }
                 }
                 MOTION_NOTIFY => {

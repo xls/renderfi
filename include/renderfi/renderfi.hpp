@@ -135,6 +135,10 @@ public:
     RfResult bind(RfNode node, RfAtom property, std::string_view path) { return check(ctx_, rfBind(ctx_, node, property, path.data(), path.size()), "rfBind"); }
     /// Feed an input event. Actions it triggers are read with rfNextAction.
     RfResult input(const RfInputEvent* pEvent) { return check(ctx_, rfInput(ctx_, pEvent), "rfInput"); }
+    /// Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.
+    RfResult scrollTo(RfNode node, const RfScrollToInfo* pInfo) { return check(ctx_, rfScrollTo(ctx_, node, pInfo), "rfScrollTo"); }
+    /// Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.
+    RfResult scrollIntoView(RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior) { return check(ctx_, rfScrollIntoView(ctx_, node, block, inlineAlign, behavior), "rfScrollIntoView"); }
     /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.
     std::string_view acceptDrop() { const char* pMime = nullptr; size_t pMimeLength = 0; check(ctx_, rfAcceptDrop(ctx_, &pMime, &pMimeLength), "rfAcceptDrop"); return std::string_view(pMime, pMimeLength); }
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.

@@ -27,7 +27,7 @@
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
-use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
+use renderfi::{Action, Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
@@ -79,6 +79,8 @@ impl AppWindow {
     /// window, to use the same GPU device (`None` for the first window).
     pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
         let window = platform.create_window(desc)?;
+        let mut ui = ui;
+        ui.set_reduced_motion(platform.appearance().reduced_motion);
         let renderer = match share {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
@@ -162,8 +164,8 @@ impl AppWindow {
     }
 
     /// How long the loop may sleep for this window: a short time while an
-    /// animation runs, until the next frame of an animated image, else
-    /// `None` (until an event).
+    /// animation or a scroll motion runs, until the next frame of an
+    /// animated image or a waiting scroll snap, else `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
         if self.ui.is_animating() {
             return Some(std::time::Duration::from_millis(8));
@@ -395,6 +397,27 @@ pub fn map_button(b: pf::MouseButton) -> PointerButton {
     }
 }
 
+/// What made a wheel event, for the scroll physics.
+pub fn map_wheel_source(s: pf::WheelSource) -> ScrollSource {
+    match s {
+        pf::WheelSource::Unknown => ScrollSource::Unknown,
+        pf::WheelSource::Wheel => ScrollSource::Wheel,
+        pf::WheelSource::Touchpad => ScrollSource::Touchpad,
+    }
+}
+
+/// A touchpad scroll's phase (`Event::ScrollPhase`). None for `Changed`.
+pub fn map_scroll_phase(phase: pf::GesturePhase, momentum: bool) -> Option<ScrollPhase> {
+    Some(match (phase, momentum) {
+        (pf::GesturePhase::Began, false) => ScrollPhase::Began,
+        (pf::GesturePhase::Ended, false) => ScrollPhase::Ended,
+        (pf::GesturePhase::Cancelled, false) => ScrollPhase::Cancelled,
+        (pf::GesturePhase::Began, true) => ScrollPhase::MomentumBegan,
+        (pf::GesturePhase::Ended | pf::GesturePhase::Cancelled, true) => ScrollPhase::MomentumEnded,
+        (pf::GesturePhase::Changed, _) => return None,
+    })
+}
+
 pub fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
         pf::Key::Char(c) => Key::Char(*c),
@@ -426,7 +449,8 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::PointerLeft { .. } => Input::PointerLeave,
         pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
         pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
-        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
+        pf::Event::Wheel { dx, dy, source, .. } => Input::Scroll { dx: *dx, dy: *dy, source: map_wheel_source(*source) },
+        pf::Event::ScrollPhase { phase, momentum, .. } => Input::ScrollPhase(map_scroll_phase(*phase, *momentum)?),
         pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
         pf::Event::Text { text, .. } => Input::Text(text.clone()),
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),

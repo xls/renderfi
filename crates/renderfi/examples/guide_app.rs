@@ -106,7 +106,8 @@ impl App {
                 let event = if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } };
                 self.widgets.input(ui, event)
             }
-            pf::Event::Wheel { dx, dy, .. } => self.widgets.input(ui, Input::Wheel { dx, dy }),
+            // wheel notches glide, touchpads follow and fling
+            e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| self.widgets.input(ui, i)).unwrap_or_default(),
             pf::Event::Key { key, pressed, mods, .. } => {
                 // A lone Shift or Ctrl has no Key: tell the UI the modifiers anyway (drags read them).
                 let mut m = map_mods(mods);

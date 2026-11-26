@@ -1,0 +1,410 @@
+//! Scroll physics (scroll.rs). Every test sets the clock: events and frames
+//! get exact times, nothing sleeps.
+
+use crate::*;
+
+/// A 100 x 100 scroll container with `rows` rows of 30 px. `list_css` and
+/// `row_css` are added to their styles.
+fn list(ui: &mut Ui, rows: usize, list_css: &str, row_css: &str) -> (NodeId, Vec<NodeId>) {
+    let root = ui.add(None, "box", "").unwrap();
+    let list = ui.add(Some(root), "box", &format!("flex-direction: column; width: 100; height: 100; overflow: scroll; {list_css}")).unwrap();
+    let rows = (0..rows).map(|_| ui.add(Some(list), "box", &format!("height: 30; flex-shrink: 0; {row_css}")).unwrap()).collect();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(200.0, 200.0);
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    (list, rows)
+}
+
+/// Update at time `t` and return the scroll offset of `node`.
+fn at(ui: &mut Ui, t: f64, node: NodeId) -> (f32, f32) {
+    ui.set_time(t);
+    ui.update(200.0, 200.0);
+    ui.scroll_offset(node)
+}
+
+/// A touchpad gesture: fingers down, `moves` moves of `dy` every 10 ms from
+/// `t0`, fingers up 10 ms after the last. Returns the time of the lift.
+fn swipe(ui: &mut Ui, t0: f64, dy: f32, moves: usize) -> f64 {
+    ui.set_time(t0);
+    ui.input(Input::ScrollPhase(ScrollPhase::Began));
+    let mut t = t0;
+    for _ in 0..moves {
+        t += 0.01;
+        ui.set_time(t);
+        ui.input(Input::Scroll { dx: 0.0, dy, source: ScrollSource::Touchpad });
+    }
+    t += 0.01;
+    ui.set_time(t);
+    ui.input(Input::ScrollPhase(ScrollPhase::Ended));
+    t
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn rubber(ui: &mut Ui, on: bool) {
+    ui.set_scroll_config(ScrollConfig { rubber_band: on, ..ScrollConfig::default() });
+}
+
+#[test]
+fn a_wheel_notch_glides_to_its_target() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 10, "", "");
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    assert_eq!(at(&mut ui, 0.0, l), (0.0, 0.0), "it starts where it was");
+    assert!(ui.is_animating());
+    let mid = at(&mut ui, 0.06, l).1;
+    assert!(mid > 24.0 && mid < 48.0, "ease out: past half way at half time, {mid}");
+    assert_eq!(at(&mut ui, scroll::WHEEL_TIME, l), (0.0, 48.0));
+    assert!(!ui.is_animating(), "it stops: the event loop may sleep");
+    assert_eq!(ui.next_frame_in(), None);
+}
+
+#[test]
+fn quick_notches_add_up_and_speed_up() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 20, "", "");
+    for (i, t) in [0.0, 0.05, 0.1].into_iter().enumerate() {
+        ui.set_time(t);
+        ui.update(200.0, 200.0);
+        ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+        // each quick notch goes a quarter further than the one before
+        let want = [48.0, 108.0, 180.0][i];
+        assert_eq!(ui.scroll_target(l), (0.0, want), "notch {i}");
+    }
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 180.0));
+    // a slow notch is one notch again
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    assert_eq!(ui.scroll_target(l), (0.0, 228.0));
+}
+
+#[test]
+fn unknown_sources_guess_by_step_size() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 20, "", "");
+    // a small step follows at once (a touchpad)
+    ui.input(Input::Scroll { dx: 0.0, dy: 5.0, source: ScrollSource::Unknown });
+    assert_eq!(ui.scroll_offset(l), (0.0, 5.0));
+    // a big one glides (a notch)
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Unknown });
+    assert_eq!(ui.scroll_offset(l), (0.0, 5.0));
+    assert_eq!(ui.scroll_target(l), (0.0, 53.0));
+}
+
+#[test]
+fn a_fling_decays_and_a_touch_stops_it() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 200, "", "");
+    let lift = swipe(&mut ui, 0.0, 10.0, 10); // 1000 px/s
+    assert_eq!(ui.scroll_offset(l), (0.0, 100.0), "the fingers moved it exactly");
+    // speed * tau further, slowing down exponentially
+    let rest = 100.0 + 1000.0 * scroll::FLING_TAU as f32;
+    assert!((ui.scroll_target(l).1 - rest).abs() < 0.01);
+    let mut last = 100.0;
+    let mut step = f32::MAX;
+    for i in 1..=10 {
+        let y = at(&mut ui, lift + i as f64 * 0.05, l).1;
+        assert!(y > last && y - last < step, "moving on, slower each frame: {last} -> {y}");
+        step = y - last;
+        last = y;
+    }
+    assert!(ui.is_animating());
+    assert!(near(at(&mut ui, lift + 5.0, l).1, rest));
+    assert!(!ui.is_animating());
+
+    // a second fling, stopped by a new touch
+    let lift = swipe(&mut ui, 10.0, 10.0, 10);
+    let y = at(&mut ui, lift + 0.1, l).1;
+    ui.input(Input::ScrollPhase(ScrollPhase::Began));
+    assert!(!ui.is_animating(), "the touch holds it");
+    assert_eq!(at(&mut ui, lift + 1.0, l).1, y);
+    // fingers that rest before they lift: no fling
+    ui.set_time(lift + 1.2);
+    ui.input(Input::ScrollPhase(ScrollPhase::Ended));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_fling_stops_at_the_edge_without_a_rubber_band() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, false);
+    let (l, _) = list(&mut ui, 10, "", ""); // 200 px to scroll
+    let lift = swipe(&mut ui, 0.0, 20.0, 5);
+    assert_eq!(at(&mut ui, lift + 0.5, l), (0.0, 200.0));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn a_rubber_band_stretches_and_settles() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, true);
+    let (l, _) = list(&mut ui, 10, "", "");
+    // pull down at the top: the band gives less and less
+    ui.set_time(0.0);
+    ui.input(Input::ScrollPhase(ScrollPhase::Began));
+    let mut last = 0.0f32;
+    for i in 1..=8 {
+        ui.set_time(i as f64 * 0.01);
+        ui.input(Input::Scroll { dx: 0.0, dy: -20.0, source: ScrollSource::Touchpad });
+        let y = ui.scroll_offset(l).1;
+        assert!(y < last && last - y < 20.0, "resisted: {last} -> {y}");
+        last = y;
+    }
+    assert!(last > -40.0, "never more than 40% of the view: {last}");
+    // the fingers leave: it springs back to the edge and stays there
+    ui.set_time(0.09);
+    ui.input(Input::ScrollPhase(ScrollPhase::Ended));
+    let y = at(&mut ui, 0.15, l).1;
+    assert!(y > last && y < 0.0, "on its way back: {y}");
+    assert_eq!(at(&mut ui, 2.0, l), (0.0, 0.0));
+    assert!(!ui.is_animating());
+    // the scroll bar never leaves its track
+    let _ = ui.display_list();
+
+    // a fling into the bottom edge bounces back to it
+    let lift = swipe(&mut ui, 3.0, 40.0, 5);
+    let mut beyond = false;
+    for i in 1..40 {
+        beyond |= at(&mut ui, lift + i as f64 * 0.02, l).1 > 200.0;
+    }
+    assert!(beyond, "it went past the edge");
+    assert_eq!(at(&mut ui, lift + 3.0, l), (0.0, 200.0));
+}
+
+#[test]
+fn without_a_rubber_band_the_edge_holds() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, false);
+    let (l, _) = list(&mut ui, 10, "", "");
+    swipe(&mut ui, 0.0, -20.0, 5);
+    assert_eq!(ui.scroll_offset(l), (0.0, 0.0));
+    // overscroll-behavior: none turns the band off for one container
+    rubber(&mut ui, true);
+    ui.set(l, "overscroll-behavior", "none").unwrap();
+    ui.update(200.0, 200.0);
+    swipe(&mut ui, 1.0, -20.0, 5);
+    assert_eq!(ui.scroll_offset(l), (0.0, 0.0));
+}
+
+#[test]
+fn a_wheel_burst_snaps_to_the_next_item() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 20, "scroll-snap-type: y mandatory", "scroll-snap-align: start");
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    assert_eq!(at(&mut ui, 0.12, l), (0.0, 48.0), "the glide ends first");
+    // the burst may go on: wait without frames, then snap
+    assert!(!ui.is_animating());
+    assert!((ui.next_frame_in().unwrap() - 0.03).abs() < 1e-6);
+    at(&mut ui, 0.15, l);
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 60.0), "row 2 lines up (12 px away; row 1 is 18)");
+    assert!(!ui.is_animating());
+    // a small step snaps on in its direction, not back
+    ui.input(Input::Scroll { dx: 0.0, dy: 6.0, source: ScrollSource::Touchpad });
+    at(&mut ui, 1.2, l);
+    assert_eq!(at(&mut ui, 2.0, l), (0.0, 90.0));
+}
+
+#[test]
+fn a_fling_ends_on_a_snap_position() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 200, "scroll-snap-type: y mandatory", "scroll-snap-align: start");
+    let lift = swipe(&mut ui, 0.0, 13.0, 10);
+    let natural = 130.0 + 1300.0 * scroll::FLING_TAU as f32;
+    let rest = ui.scroll_target(l).1;
+    assert_eq!(rest % 30.0, 0.0, "a row lines up");
+    assert!((rest - natural).abs() <= 15.0, "the nearest one: {rest} for {natural}");
+    assert_eq!(at(&mut ui, lift + 5.0, l), (0.0, rest));
+}
+
+#[test]
+fn snapping_centers_and_keeps_the_padding() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 20, "scroll-snap-type: y mandatory; scroll-padding: 10 0 0 0", "scroll-snap-align: center");
+    ui.input(Input::Scroll { dx: 0.0, dy: 40.0, source: ScrollSource::Touchpad });
+    at(&mut ui, 0.2, l);
+    // the snapport is 90 px from y 10: a row centers at offset 30 k - 40
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 50.0));
+    // proximity: a far snap position does not count
+    let (l, _) = list(&mut ui, 20, "scroll-snap-type: y", "height: 300; scroll-snap-align: start");
+    ui.input(Input::Scroll { dx: 0.0, dy: 140.0, source: ScrollSource::Touchpad });
+    at(&mut ui, 0.2, l);
+    assert_eq!(at(&mut ui, 1.0, l), (0.0, 140.0));
+}
+
+/// An outer scroll container of 100 px with an inner one of 50 px at its top.
+fn nested(ui: &mut Ui, inner_css: &str) -> (NodeId, NodeId) {
+    let root = ui.add(None, "box", "").unwrap();
+    let outer = ui.add(Some(root), "box", "flex-direction: column; width: 100; height: 100; overflow: scroll").unwrap();
+    let inner = ui.add(Some(outer), "box", &format!("flex-direction: column; height: 50; flex-shrink: 0; overflow: scroll; {inner_css}")).unwrap();
+    ui.add(Some(inner), "box", "height: 80; flex-shrink: 0").unwrap();
+    ui.add(Some(outer), "box", "height: 300; flex-shrink: 0").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(200.0, 200.0);
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    (outer, inner)
+}
+
+#[test]
+fn scrolling_chains_to_the_parent_at_the_end() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, false);
+    let (outer, inner) = nested(&mut ui, "");
+    ui.input(Input::Scroll { dx: 0.0, dy: 50.0, source: ScrollSource::Touchpad });
+    assert_eq!((ui.scroll_offset(inner).1, ui.scroll_offset(outer).1), (30.0, 0.0), "the inner one first");
+    ui.input(Input::Scroll { dx: 0.0, dy: 20.0, source: ScrollSource::Touchpad });
+    assert_eq!((ui.scroll_offset(inner).1, ui.scroll_offset(outer).1), (30.0, 20.0), "then the outer one");
+    // wheel notches chain the same way, by where glides will end
+    ui.input(Input::Scroll { dx: 0.0, dy: -48.0, source: ScrollSource::Wheel });
+    assert_eq!(ui.scroll_target(inner).1, 0.0);
+
+    // a finger gesture stays on the container it started on
+    let (outer, inner) = nested(&mut ui, "");
+    swipe(&mut ui, 0.0, 10.0, 6);
+    assert_eq!((ui.scroll_offset(inner).1, ui.scroll_offset(outer).1), (30.0, 0.0));
+}
+
+#[test]
+fn overscroll_contain_stops_chaining() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, false);
+    let (outer, inner) = nested(&mut ui, "overscroll-behavior: contain");
+    ui.input(Input::Scroll { dx: 0.0, dy: 100.0, source: ScrollSource::Touchpad });
+    ui.input(Input::Scroll { dx: 0.0, dy: 20.0, source: ScrollSource::Touchpad });
+    assert_eq!((ui.scroll_offset(inner).1, ui.scroll_offset(outer).1), (30.0, 0.0));
+    ui.input(Input::Wheel { dx: 0.0, dy: 20.0 });
+    assert_eq!(ui.scroll_offset(outer).1, 0.0);
+}
+
+#[test]
+fn reduced_motion_jumps() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 200, "scroll-behavior: smooth", "");
+    ui.set_reduced_motion(true);
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    assert_eq!(ui.scroll_offset(l), (0.0, 48.0), "a notch jumps");
+    swipe(&mut ui, 1.0, 10.0, 10);
+    assert_eq!(ui.scroll_offset(l), (0.0, 148.0), "no fling");
+    assert!(ui.scroll_to(l, ScrollOptions { y: Some(500.0), behavior: ScrollBehavior::Smooth, ..Default::default() }));
+    assert_eq!(ui.scroll_offset(l), (0.0, 500.0));
+    ui.scroll_into_view(rows[0], ScrollIntoView::default());
+    assert_eq!(ui.scroll_offset(l), (0.0, 0.0));
+    assert!(!ui.is_animating());
+    // turned on during a glide: the glide ends at once
+    ui.set_reduced_motion(false);
+    ui.scroll_to(l, ScrollOptions { y: Some(300.0), ..Default::default() });
+    assert!(ui.is_animating());
+    ui.set_reduced_motion(true);
+    assert_eq!(ui.scroll_offset(l), (0.0, 300.0));
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn scroll_to_and_into_view() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 20, "scroll-padding: 20 0 0 0", "");
+    // instant unless asked or the container is smooth
+    assert!(ui.scroll_to(l, ScrollOptions { y: Some(90.0), ..Default::default() }));
+    assert_eq!(ui.scroll_offset(l), (0.0, 90.0));
+    assert!(!ui.scroll_to(rows[0], ScrollOptions::default()), "not a scroll container");
+    ui.scroll_to(l, ScrollOptions { y: Some(9999.0), behavior: ScrollBehavior::Smooth, ..Default::default() });
+    assert_eq!(ui.scroll_target(l), (0.0, 500.0), "clamped");
+    assert_eq!(at(&mut ui, 0.0, l).1, 90.0);
+    assert_eq!(at(&mut ui, 1.0, l).1, 500.0);
+    // row 5 (y 150..180): start leaves the 20 px padding free
+    ui.scroll_into_view(rows[5], ScrollIntoView { block: ScrollAlign::Start, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l).1, 130.0);
+    ui.scroll_into_view(rows[5], ScrollIntoView { block: ScrollAlign::End, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l).1, 80.0);
+    ui.scroll_into_view(rows[5], ScrollIntoView { block: ScrollAlign::Center, ..Default::default() });
+    assert_eq!(ui.scroll_offset(l).1, 105.0);
+    // nearest: it shows, so nothing moves; then from below it comes to the top
+    ui.scroll_into_view(rows[5], ScrollIntoView::default());
+    assert_eq!(ui.scroll_offset(l).1, 105.0);
+    ui.set_scroll_offset(l, 0.0, 300.0);
+    ui.scroll_into_view(rows[5], ScrollIntoView::default());
+    assert_eq!(ui.scroll_offset(l).1, 130.0);
+}
+
+#[test]
+fn keys_glide_the_scroll_view() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 20, "", "");
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    ui.input(Input::PointerUp { x: 10.0, y: 10.0, button: PointerButton::Primary });
+    assert_eq!(ui.focused(), Some(rows[0]));
+    let key = |ui: &mut Ui, key: Key| ui.input(Input::Key { key, pressed: true, mods: Modifiers::default() });
+    key(&mut ui, Key::PageDown);
+    assert_eq!(ui.scroll_offset(l).1, 0.0);
+    assert_eq!(ui.scroll_target(l).1, 87.5, "a page keeps an eighth in sight");
+    assert_eq!(at(&mut ui, 1.0, l).1, 87.5);
+    key(&mut ui, Key::Down);
+    assert_eq!(ui.scroll_target(l).1, 127.5);
+    key(&mut ui, Key::End);
+    assert_eq!(at(&mut ui, 2.0, l).1, 500.0);
+    key(&mut ui, Key::Home);
+    assert_eq!(at(&mut ui, 3.0, l).1, 0.0);
+}
+
+#[test]
+fn scroll_frames_do_no_style_or_layout_work() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 200, "", "background-color: #333");
+    ui.update(200.0, 200.0);
+    let lift = swipe(&mut ui, 0.0, 10.0, 10);
+    for i in 1..20 {
+        ui.set_time(lift + i as f64 * 0.016);
+        let s = ui.update(200.0, 200.0);
+        assert!(!s.relayout && s.styled == 0, "frame {i}: {s:?}");
+        let _ = ui.display_list();
+    }
+    assert!(ui.scroll_offset(l).1 > 100.0);
+}
+
+#[test]
+fn a_finger_on_a_touch_screen_drags_and_flings() {
+    let mut ui = Ui::with_threads(1);
+    let (l, _) = list(&mut ui, 200, "", "");
+    ui.input(Input::ScrollPhase(ScrollPhase::Began));
+    for i in 1..=10 {
+        ui.set_time(i as f64 * 0.01);
+        ui.input(Input::Scroll { dx: 0.0, dy: 10.0, source: ScrollSource::Touch });
+    }
+    ui.set_time(0.11);
+    ui.input(Input::ScrollPhase(ScrollPhase::Ended));
+    assert_eq!(ui.scroll_offset(l).1, 100.0);
+    assert!(ui.is_animating());
+    assert!(at(&mut ui, 5.0, l).1 > 400.0);
+}
+
+#[test]
+fn system_momentum_replaces_our_fling() {
+    let mut ui = Ui::with_threads(1);
+    rubber(&mut ui, false);
+    let (l, _) = list(&mut ui, 200, "", "");
+    let lift = swipe(&mut ui, 0.0, 10.0, 10);
+    ui.input(Input::ScrollPhase(ScrollPhase::MomentumBegan));
+    assert!(!ui.is_animating(), "the system scrolls on, not us");
+    for i in 1..=5 {
+        ui.set_time(lift + i as f64 * 0.016);
+        ui.input(Input::Scroll { dx: 0.0, dy: 8.0, source: ScrollSource::Touchpad });
+    }
+    ui.input(Input::ScrollPhase(ScrollPhase::MomentumEnded));
+    assert_eq!(ui.scroll_offset(l).1, 140.0);
+}
+
+#[test]
+fn scroll_css_is_read() {
+    use rf_core::style::{Overscroll, SnapAlign};
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 2, "scroll-snap-type: both mandatory; overscroll-behavior: contain; scroll-behavior: smooth; scroll-padding: 1 2 3 4", "scroll-snap-align: center end");
+    let s = ui.layout(l).unwrap().style.scroll;
+    assert!(s.snap_x && s.snap_y && s.snap_mandatory && s.smooth);
+    assert_eq!((s.overscroll, s.padding), (Overscroll::Contain, [1.0, 2.0, 3.0, 4.0]));
+    assert_eq!(ui.layout(rows[0]).unwrap().style.scroll.snap_align, (SnapAlign::Center, SnapAlign::End));
+    assert_eq!(rf_core::style::ScrollStyle::parse_snap_type("y proximity"), Some((false, true, false)));
+    assert_eq!(rf_core::style::ScrollStyle::parse_snap_type("sideways"), None);
+}
+
