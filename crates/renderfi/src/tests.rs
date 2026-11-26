@@ -979,3 +979,70 @@ fn checked_state_and_right_click_button() {
     let a = ui.input(Input::PointerDown { x: 5.0, y: 5.0, button: PointerButton::Secondary, mods: Modifiers::default() });
     assert_eq!((a[0].event, a[0].button), ("press", 1), "right-click press carries the button");
 }
+
+/// Random trees with random property values (from each property's kind, plus
+/// garbage): styling, layout, display lists and rendering must never panic.
+#[test]
+fn random_trees_never_panic() {
+    let mut seed: u64 = 0x5eed_1234_abcd_0001;
+    let mut rnd = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n.max(1)
+    };
+    let types = ["box", "text", "input", "svg", "span", "b", "repeat", "splitter"];
+    let mut stats = (0usize, 0usize);
+    for round in 0..200 {
+        let mut ui = Ui::with_threads(1);
+        if round % 3 == 0 {
+            let _ = ui.set_stylesheet("t", ":root { --x: 10px } box { padding: var(--x) } .a:hover { width: 50% } text { font-size: var(--nope, 13) }");
+        }
+        let root = ui.add(None, "box", "").unwrap();
+        ui.set_root(root).unwrap();
+        let mut nodes = vec![root];
+        for _ in 0..(20 + rnd(60)) {
+            let ty = types[rnd(types.len() as u64) as usize];
+            let Ok(n) = ui.add(None, ty, "") else { continue };
+            let parent = nodes[rnd(nodes.len() as u64) as usize];
+            let _ = ui.append_child(parent, n);
+            nodes.push(n);
+        }
+        // every node gets a few random properties of its type
+        for &n in &nodes {
+            let props: Vec<(Atom, Kind)> = ui.context().type_info(n).map(|t| t.props.iter().map(|p| (p.name, p.kind.clone())).collect()).unwrap_or_default();
+            for _ in 0..rnd(8) {
+                let (name, kind) = &props[rnd(props.len() as u64) as usize];
+                let v: Value = match (rnd(6), kind) {
+                    (0, _) => Value::from(["", "auto", "-5", "1e9", "NaN", "#zz", "50%", "calc(", "🙂"][rnd(9) as usize]),
+                    (_, Kind::Enum(vals)) => Value::Atom(vals[rnd(vals.len() as u64) as usize]),
+                    (_, Kind::Float | Kind::Int) => Value::Float(rnd(400) as f64 - 50.0),
+                    (_, Kind::Length) => Value::from(format!("{}{}", rnd(300), ["", "%", "px"][rnd(3) as usize])),
+                    (_, Kind::Edges) => Value::from(format!("{} {}", rnd(20), rnd(20))),
+                    (_, Kind::Color) => Value::Color(rnd(u32::MAX as u64) as u32),
+                    (_, Kind::Bool) => Value::Bool(rnd(2) == 0),
+                    (_, Kind::String) => Value::from(["hello world", "a b c d e f g h", "", "1 / 3", "span 2", "fade 1s infinite"][rnd(6) as usize]),
+                };
+                let _ = ui.set(n, *name, v);
+            }
+        }
+        let (w, h) = (50 + rnd(500) as u32, 50 + rnd(400) as u32);
+        let _ = ui.render(w, h, 1.0);
+        stats.0 += ui.stats().nodes;
+        stats.1 += ui.stats().commands;
+        // change things and render again: destroy some nodes, move others, input
+        for _ in 0..5 {
+            let n = nodes[rnd(nodes.len() as u64) as usize];
+            if n != root {
+                let _ = ui.destroy(n);
+            }
+        }
+        ui.input(Input::PointerMove { x: rnd(w as u64) as f32, y: rnd(h as u64) as f32 });
+        ui.input(Input::Wheel { dx: 0.0, dy: 30.0 });
+        let _ = ui.render(w, h, if round % 2 == 0 { 1.0 } else { 2.0 });
+        let _ = ui.dump_tree();
+        let _ = ui.dump_accessibility();
+    }
+    // the test must really build and draw things
+    assert!(stats.0 > 2000 && stats.1 > 500, "nodes laid out {}, draw commands {}", stats.0, stats.1);
+}
