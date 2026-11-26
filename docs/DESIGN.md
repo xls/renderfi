@@ -640,7 +640,12 @@ later, for example by porting more of pandite.
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
 8. **Developer tools** (like a browser's devtools, built with renderfi and
-   opened from any app):
+   opened from any app). Real time: the panels follow the running app
+   live — tree changes, property and style changes, animations and
+   :hover/:active states show as they happen, and edits apply at once.
+   They subscribe to the engine's change tracking (node dirty bits,
+   layout and paint versions), so only what changed is refreshed and
+   inspecting a big tree stays cheap.
    - **Elements:** the live node tree (tree-view), with hover-to-highlight
      and pick-an-element, and edits to properties in place (reflection).
    - **Styles:** the matched CSS rules per node in cascade order, with
