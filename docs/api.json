@@ -382,6 +382,33 @@
       {"name": "pPixels", "type": "const uint32_t*", "dir": "in", "len": "pixelCount", "optional": false, "doc": ""},
       {"name": "pixelCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": "Must be width * height."}
     ]},
+    {"kind": "function", "name": "rfCreateTarget", "returns": "RfResult", "thread": "owner", "doc": "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Device pixels, at least 1."},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Device pixels, at least 1."}
+    ]},
+    {"kind": "function", "name": "rfResizeTarget", "returns": "RfResult", "thread": "owner", "doc": "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyTarget", "returns": "RfResult", "thread": "owner", "doc": "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRenderNodeToTarget", "returns": "RfResult", "thread": "owner", "doc": "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "scale", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Device pixels per logical pixel."},
+      {"name": "clearColor", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Background of the target, straight alpha 0xAARRGGBB."}
+    ]},
     {"kind": "function", "name": "rfSetDrawing", "returns": "RfResult", "thread": "owner", "doc": "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
@@ -554,8 +581,8 @@
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
     ]},
-    {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image."},
+    {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image or Ui::create_target."},
       {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
     ]},
     {"kind": "nodeType", "name": "canvas", "base": "node", "doc": "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.", "properties": [

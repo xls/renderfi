@@ -825,6 +825,83 @@ pub unsafe extern "C" fn rfSetImage(
     })
 }
 
+/// The UI and the name of a render target function, or the result to return.
+unsafe fn target_args<'a>(context: RfContext, name: *const c_char, name_length: usize) -> Result<(&'a mut Ui, &'a str), RfResult> {
+    let (_, ui) = unsafe { owner_ui(context) }?;
+    let name = unsafe { str_arg(name, name_length) }.ok_or(RF_ERROR_INVALID_ARGUMENT)?;
+    Ok((ui, name))
+}
+
+/// Shared by rfCreateTarget and rfResizeTarget (`must_exist`).
+unsafe fn size_target(context: RfContext, name: *const c_char, name_length: usize, width: u32, height: u32, must_exist: bool) -> RfResult {
+    guard(|| {
+        let (ui, name) = match unsafe { target_args(context, name, name_length) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if width == 0 || height == 0 {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "a render target is at least 1 x 1 pixels");
+        }
+        if must_exist && ui.target_size(name).is_none() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, format!("no render target named '{name}'"));
+        }
+        ui.create_target(name, width, height);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfCreateTarget(context: RfContext, name: *const c_char, nameLength: usize, width: u32, height: u32) -> RfResult {
+    unsafe { size_target(context, name, nameLength, width, height, false) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfResizeTarget(context: RfContext, name: *const c_char, nameLength: usize, width: u32, height: u32) -> RfResult {
+    unsafe { size_target(context, name, nameLength, width, height, true) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDestroyTarget(context: RfContext, name: *const c_char, nameLength: usize) -> RfResult {
+    guard(|| {
+        let (ui, name) = match unsafe { target_args(context, name, nameLength) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.target_size(name).is_none() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, format!("no render target named '{name}'"));
+        }
+        ui.destroy_target(name);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRenderNodeToTarget(
+    context: RfContext,
+    name: *const c_char,
+    nameLength: usize,
+    node: RfNode,
+    scale: f32,
+    clearColor: u32,
+) -> RfResult {
+    guard(|| {
+        let (ui, name) = match unsafe { target_args(context, name, nameLength) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if scale.is_nan() || scale <= 0.0 {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRenderNodeToTarget: scale must be above 0");
+        }
+        if ui.layout(NodeId(node)).is_none() {
+            return fail(RF_ERROR_INVALID_HANDLE, "rfRenderNodeToTarget: the node has no layout (call rfUpdate first)");
+        }
+        match ui.render_node_to_target(name, NodeId(node), scale, clearColor) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_INVALID_ARGUMENT, e.to_string()),
+        }
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetDrawing(context: RfContext, name: *const c_char, nameLength: usize, pCommands: *const RfDrawCommand, commandCount: usize) -> RfResult {
     use renderfi::canvas::{DrawCommand as D, Drawing};

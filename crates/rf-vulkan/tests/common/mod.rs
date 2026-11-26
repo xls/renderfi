@@ -63,12 +63,20 @@ pub fn compare(
     scale: f32,
     limits: Limits,
 ) -> Difference {
-    const CLEAR: u32 = 0xFF20_2428;
     let mut want = Surface::new(width, height);
     FatmapRenderer::new(0).render(list, fonts, &mut want, scale, CLEAR);
     let got = gpu.render_to_surface(list, fonts, width, height, scale, CLEAR).expect("vulkan render");
+    compare_surfaces(name, &want, &got, limits)
+}
 
-    let diff = differences(&want, &got);
+/// The background of the pictures `compare` makes.
+pub const CLEAR: u32 = 0xFF20_2428;
+
+/// Check that `got` (the GPU's picture) agrees with `want` (the CPU's)
+/// within `limits`. Images are written as described at `compare`.
+pub fn compare_surfaces(name: &str, want: &Surface, got: &Surface, limits: Limits) -> Difference {
+    let (width, height) = (want.width(), want.height());
+    let diff = differences(want, got);
     let d = Difference {
         worst: diff.iter().copied().max().unwrap_or(0),
         edge_pixels: diff.iter().filter(|&&v| v > limits.exact).count(),

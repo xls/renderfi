@@ -114,10 +114,19 @@ int main(void) {
     CHECK(rfGetProperty(ctx, title, atom(ctx, "font-size"), &got));
     printf("title font-size = %.0f\n", got.number[0]);
 
+    /* a render target: a texture that <image src="thumb"/> would show. The
+       title is drawn into it (UI to texture) before the next frame. */
+    CHECK(rfCreateTarget(ctx, "thumb", 5, 128, 32));
+    CHECK(rfResizeTarget(ctx, "thumb", 5, 256, 64));
+    CHECK(rfRenderNodeToTarget(ctx, "thumb", 5, title, 2.0f, 0xFF000000u));
+    if (rfResizeTarget(ctx, "nope", 4, 8, 8) != RF_ERROR_INVALID_ARGUMENT) return 1;
+
     const char* out = "out/hello_c.png";
     RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 300, 1.0f };
     CHECK(rfRenderToPng(ctx, &ri));
     printf("wrote %s\n", out);
+    CHECK(rfDestroyTarget(ctx, "thumb", 5));
+
     /* A widget type of our own, usable in markup by name: a "knob" with a
        value property, a default size and style, and a drag handler. */
     RfPropertyDesc knob_props[1] = {{0}};

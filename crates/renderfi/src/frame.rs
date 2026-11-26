@@ -99,6 +99,8 @@ pub(crate) struct FrameState {
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
+    /// Paint this node's subtree instead of the root's (see `subtree_list`).
+    paint_root: Option<NodeId>,
     pub(crate) stats: FrameStats,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
@@ -1197,6 +1199,26 @@ impl FrameState {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }
 
+    /// The display list of `node` and its subtree, with the node's top left
+    /// corner at 0,0 (for render targets). The frame's own list is kept.
+    pub fn subtree_list(
+        &mut self,
+        node: NodeId,
+        ctx: &Context,
+        scroll: &HashMap<NodeId, (f32, f32)>,
+        edit: Option<EditView>,
+        images: &HashMap<String, Arc<rf_render::Image>>,
+        drawings: &HashMap<String, crate::canvas::Prepared>,
+    ) -> DisplayList {
+        let (frame_list, stats) = (std::mem::take(&mut self.display_list), self.stats);
+        self.paint_root = Some(node);
+        // the kept list is empty now, so this paints
+        self.display_list(ctx, scroll, edit, images, drawings);
+        self.paint_root = None;
+        self.stats = stats;
+        std::mem::replace(&mut self.display_list, frame_list)
+    }
+
     pub fn display_list(
         &mut self,
         ctx: &Context,
@@ -1213,9 +1235,11 @@ impl FrameState {
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
-        if let Some(root) = ctx.root() {
+        if let Some(root) = self.paint_root.or(ctx.root()) {
+            // a subtree is painted with its top left corner at 0,0
+            let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
             // (node, opacity, scroll offset applied to this node, entering?)
-            let mut stack = vec![(root, 1.0f32, (0.0f32, 0.0f32), true)];
+            let mut stack = vec![(root, 1.0f32, origin, true)];
             while let Some((id, parent_opacity, off, enter)) = stack.pop() {
                 let Some(l) = self.layout(id) else { continue };
                 if !enter {

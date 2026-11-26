@@ -22,6 +22,7 @@ const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
 const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
+const uint KIND_TARGET = 4u; // a render target: u_color is its texture
 
 
 
@@ -118,6 +119,9 @@ void main() {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
         color = v_color0 * shadow_alpha(p, v_rect + vec4(reach, reach, -reach, -reach), v_shape.x, sigma);
+    } else if (v_kind == KIND_TARGET) {
+        // stretched over the rectangle; texel for pixel when the sizes are equal
+        color = textureLod(u_color, (p - v_rect.xy) / (v_rect.zw - v_rect.xy), 0.0);
     } else {
         color = texelFetch(u_color, ivec2(p) + v_texel, 0);
     }
