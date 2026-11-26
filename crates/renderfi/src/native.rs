@@ -742,11 +742,11 @@ impl Painter<'_> {
     pub fn image(&mut self, name: &str, rect: Rect) -> bool {
         match self.images.get(name) {
             Some(img) => {
-                let img = img.clone();
+                let (img, opacity) = (img.clone(), self.opacity);
                 if self.simple {
-                    self.dl.image(self.map(rect), img);
+                    self.dl.image_with_opacity(self.map(rect), img, opacity);
                 } else {
-                    self.turned(|dl| dl.image(rect, img));
+                    self.turned(|dl| dl.image_with_opacity(rect, img, opacity));
                 }
                 true
             }
@@ -1832,7 +1832,7 @@ impl Ui {
 
     /// The accessibility nodes inside the native widget `node`, in window
     /// coordinates. Empty for other nodes.
-    pub(crate) fn native_access(&self, node: NodeId, off: (f32, f32)) -> Vec<AccessNode> {
+    pub(crate) fn native_access(&self, node: NodeId) -> Vec<AccessNode> {
         let store = self.native.borrow();
         let Some(slot) = store.slot(node) else { return Vec::new() };
         let Some(l) = self.frame.layout(node) else { return Vec::new() };
@@ -1850,10 +1850,22 @@ impl Ui {
             sizer: None,
             out: &mut out,
         };
-        // like the bounds of normal nodes: moved by the scroll of the nodes above (`off`)
-        let mut b = AccessBuilder { node, origin: (l.content.x - off.0, l.content.y - off.1), open: Vec::new(), done: Vec::new() };
+        // The widget gives rectangles in its content box. On screen they are
+        // where the widget's content is: moved by its own scroll offset, then
+        // scrolled and transformed like the widget (as the bounds of other nodes).
+        let own = self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0));
+        let mut b = AccessBuilder { node, origin: (l.content.x - own.0, l.content.y - own.1), open: Vec::new(), done: Vec::new() };
         slot.widget.access(&cx, &mut b);
-        b.finish()
+        let mut parts = b.finish();
+        let to_screen = self.frame.node_to_screen(&self.ctx, &self.input.scroll, node);
+        fn place(parts: &mut [AccessNode], to_screen: &Transform) {
+            for part in parts {
+                part.bounds = rf_render::map_rect(to_screen, &part.bounds);
+                place(&mut part.children, to_screen);
+            }
+        }
+        place(&mut parts, &to_screen);
+        parts
     }
 }
 

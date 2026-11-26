@@ -174,6 +174,7 @@ pub const VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: i32 = 7;
 
 pub const VK_FILTER_NEAREST: i32 = 0;
 pub const VK_SAMPLER_MIPMAP_MODE_NEAREST: i32 = 0;
+pub const VK_SAMPLER_MIPMAP_MODE_LINEAR: i32 = 1;
 pub const VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE: i32 = 2;
 
 pub const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP: i32 = 4;
@@ -214,6 +215,8 @@ pub const VK_ACCESS_COLOR_ATTACHMENT_READ_BIT: VkFlags = 0x80;
 pub const VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT: VkFlags = 0x200;
 pub const VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: VkFlags = 0x400;
 pub const VK_FILTER_LINEAR: i32 = 1;
+pub const VK_REMAINING_MIP_LEVELS: u32 = !0;
+pub const VK_LOD_CLAMP_NONE: f32 = 1000.0;
 pub const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: i32 = 3;
 pub const VK_CULL_MODE_BACK_BIT: VkFlags = 0x2;
 pub const VK_VERTEX_INPUT_RATE_VERTEX: i32 = 0;
@@ -910,6 +913,12 @@ vk_struct!(VkImageMemoryBarrier = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER {
     subresourceRange: VkImageSubresourceRange,
 });
 vk_struct!(VkImageSubresourceLayers { aspectMask: VkFlags, mipLevel: u32, baseArrayLayer: u32, layerCount: u32, });
+vk_struct!(VkImageBlit {
+    srcSubresource: VkImageSubresourceLayers,
+    srcOffsets: [VkOffset3D; 2],
+    dstSubresource: VkImageSubresourceLayers,
+    dstOffsets: [VkOffset3D; 2],
+});
 vk_struct!(VkBufferImageCopy {
     bufferOffset: VkDeviceSize,
     bufferRowLength: u32,
@@ -1155,6 +1164,7 @@ vk_functions!(
         vkCmdPipelineBarrier(commandBuffer: VkCommandBuffer, srcStageMask: VkFlags, dstStageMask: VkFlags, dependencyFlags: VkFlags, memoryBarrierCount: u32, pMemoryBarriers: *const c_void, bufferMemoryBarrierCount: u32, pBufferMemoryBarriers: *const c_void, imageMemoryBarrierCount: u32, pImageMemoryBarriers: *const VkImageMemoryBarrier);
         vkCmdCopyBufferToImage(commandBuffer: VkCommandBuffer, srcBuffer: VkBuffer, dstImage: VkImage, dstImageLayout: VkImageLayout, regionCount: u32, pRegions: *const VkBufferImageCopy);
         vkCmdClearColorImage(commandBuffer: VkCommandBuffer, image: VkImage, imageLayout: VkImageLayout, pColor: *const VkClearValue, rangeCount: u32, pRanges: *const VkImageSubresourceRange);
+        vkCmdBlitImage(commandBuffer: VkCommandBuffer, srcImage: VkImage, srcImageLayout: VkImageLayout, dstImage: VkImage, dstImageLayout: VkImageLayout, regionCount: u32, pRegions: *const VkImageBlit, filter: i32);
         vkCmdCopyImageToBuffer(commandBuffer: VkCommandBuffer, srcImage: VkImage, srcImageLayout: VkImageLayout, dstBuffer: VkBuffer, regionCount: u32, pRegions: *const VkBufferImageCopy);
 
         vkCreateQueryPool(device: VkDevice, pCreateInfo: *const VkQueryPoolCreateInfo, pAllocator: *const VkAllocationCallbacks, pQueryPool: *mut VkQueryPool) -> VkResult;

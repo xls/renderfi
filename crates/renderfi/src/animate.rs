@@ -8,7 +8,7 @@
 //! `color`) transition with no extra code.
 
 use rf_core::NodeId;
-use rf_core::style::{ComputedStyle, TransformList};
+use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -179,6 +179,21 @@ enum Val {
     D(Dimension),
     E([f32; 4]),
     T(TransformList),
+    /// A `transform-origin`: x and y in px, then x and y in percent. `None`
+    /// for a node without a transform: its origin is not known (the
+    /// computed style keeps an origin only next to a transform).
+    O(Option<[f32; 4]>),
+}
+
+impl Val {
+    /// The value is not known (see `Val::O`): nothing to animate from or to.
+    fn is_unknown(self) -> bool {
+        self == Val::O(None)
+    }
+}
+
+fn origin_val(o: &TransformOrigin) -> Val {
+    Val::O(Some([o.x, o.y, o.x_percent, o.y_percent]))
 }
 
 fn lerp(a: Val, b: Val, t: f32) -> Val {
@@ -192,6 +207,8 @@ fn lerp(a: Val, b: Val, t: f32) -> Val {
             Val::D(Dimension::from_linear(l(p0, p1), l(v0, v1)))
         }
         (Val::E(x), Val::E(y)) => Val::E([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])]),
+        // px and percent parts blend each on their own (like calc)
+        (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])])),
         // lists with different functions switch at the end too
         (Val::T(x), Val::T(y)) => x.mix(&y, t).map_or(if t < 1.0 { a } else { b }, Val::T),
         // different units or auto: switch at the end (CSS: discrete)
@@ -254,6 +271,16 @@ static FIELDS: &[Field] = &[
     field!("opacity", F, paint.opacity),
     field!("border-radius", F, paint.border_radius),
     Field { name: "transform", get: |s| Val::T(s.paint.transform_list()), set: |s, v| if let Val::T(x) = v { s.paint.set_transform_list(x) } },
+    // after `transform`: an origin is kept only next to a transform
+    Field {
+        name: "transform-origin",
+        get: |s| s.paint.transform.as_ref().map_or(Val::O(None), |t| origin_val(&t.origin)),
+        set: |s, v| {
+            if let (Val::O(Some([x, y, x_percent, y_percent])), Some(t)) = (v, &mut s.paint.transform) {
+                t.origin = TransformOrigin { x, y, x_percent, y_percent };
+            }
+        },
+    },
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
     field!("flex-shrink", F, layout.flex_shrink),
@@ -285,11 +312,16 @@ static FIELDS: &[Field] = &[
 
 /// Is this field part of layout (so animating it needs a relayout)?
 fn is_layout(field: usize) -> bool {
-    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius" | "transform")
+    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius" | "transform" | "transform-origin")
 }
 
+/// The field moves the node's transform: its functions or its origin.
 fn is_transform(field: usize) -> bool {
-    FIELDS[field].name == "transform"
+    matches!(FIELDS[field].name, "transform" | "transform-origin")
+}
+
+fn is_origin(field: usize) -> bool {
+    FIELDS[field].name == "transform-origin"
 }
 
 // ---- running transitions ------------------------------------------------------
@@ -390,6 +422,7 @@ fn parse_val(like: Val, text: &str) -> Option<Val> {
         Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
         Val::T(_) => Val::T(TransformList::parse(t).ok()?),
+        Val::O(_) => origin_val(&TransformOrigin::parse(t).ok()?),
     })
 }
 
@@ -411,8 +444,10 @@ pub(crate) struct Animator {
 pub(crate) struct Running {
     pub any: bool,
     pub layout: bool,
-    /// The `transform` is moving in this frame.
+    /// The `transform` is moving in this frame (its functions or its origin).
     pub transform: bool,
+    /// Keyframes set the `transform-origin` in this frame.
+    pub origin: bool,
 }
 
 /// `width` and `height`: sizes that can animate to and from `auto`.
@@ -442,7 +477,7 @@ impl Animator {
         if let Some(prev) = self.targets.get(&node) {
             for (f, field) in FIELDS.iter().enumerate() {
                 let (old, new) = ((field.get)(prev), (field.get)(cs));
-                if old == new {
+                if old == new || old.is_unknown() || new.is_unknown() {
                     continue;
                 }
                 let Some(spec) = spec_for(f) else { continue };
@@ -560,6 +595,7 @@ impl Animator {
             apply_keyframes(cs, &base, kf, p as f32, a.easing, &mut fields);
             running.layout |= fields.layout;
             running.transform |= fields.transform && !finished;
+            running.origin |= fields.origin;
         }
         running
     }
@@ -594,40 +630,142 @@ impl Animator {
 /// Set every property the keyframes mention to its value at progress `p`.
 /// A property missing from the first or last frame uses the node's own value there.
 fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup::Keyframes, p: f32, easing: Easing, running: &mut Running) {
-    let mut done: Vec<usize> = Vec::new();
-    for (_, decls) in &kf.frames {
-        for d in decls {
-            let Some(f) = FIELDS.iter().position(|x| x.name == d.name) else { continue };
-            if done.contains(&f) {
-                continue;
-            }
-            done.push(f);
-            let own = (FIELDS[f].get)(base);
-            // (offset, value) of this property in every frame that sets it
-            let mut points: Vec<(f32, Val)> = kf
-                .frames
-                .iter()
-                .filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == d.name).and_then(|x| parse_val(own, &x.value)).map(|v| (*o, v)))
-                .collect();
-            if points.first().is_none_or(|x| x.0 > 0.0) {
-                points.insert(0, (0.0, own));
-            }
-            if points.last().is_none_or(|x| x.0 < 1.0) {
-                points.push((1.0, own));
-            }
-            let i = points.partition_point(|x| x.0 <= p).clamp(1, points.len() - 1);
-            let ((o0, v0), (o1, v1)) = (points[i - 1], points[i]);
-            let t = if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 };
-            (FIELDS[f].set)(cs, lerp(v0, v1, easing.apply(t)));
-            running.layout |= is_layout(f);
-            running.transform |= is_transform(f);
+    // The fields the keyframes mention, in the order of `FIELDS`: the
+    // transform is set before its origin, however the frames list them.
+    let mut fields: Vec<usize> = kf.frames.iter().flat_map(|(_, decls)| decls).filter_map(|d| FIELDS.iter().position(|x| x.name == d.name)).collect();
+    fields.sort_unstable();
+    fields.dedup();
+    for f in fields {
+        let name = FIELDS[f].name;
+        let own = (FIELDS[f].get)(base);
+        // (offset, value) of this property in every frame that sets it
+        let mut points: Vec<(f32, Val)> =
+            kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == name).and_then(|x| parse_val(own, &x.value)).map(|v| (*o, v))).collect();
+        if points.first().is_none_or(|x| x.0 > 0.0) {
+            points.insert(0, (0.0, own));
         }
+        if points.last().is_none_or(|x| x.0 < 1.0) {
+            points.push((1.0, own));
+        }
+        let i = points.partition_point(|x| x.0 <= p).clamp(1, points.len() - 1);
+        let ((o0, v0), (o1, v1)) = (points[i - 1], points[i]);
+        let t = if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 };
+        let value = lerp(v0, v1, easing.apply(t));
+        (FIELDS[f].set)(cs, value);
+        running.layout |= is_layout(f);
+        running.transform |= is_transform(f);
+        running.origin |= is_origin(f) && !value.is_unknown();
+    }
+}
+
+// ---- transforms changed from code ---------------------------------------------
+
+/// Transforms the app changes itself, frame after frame, with no transition
+/// or keyframes: a node that follows the pointer, a dial driven by a timer.
+///
+/// The display list marks a transform that animates, so renderers reuse
+/// their glyph and path sprites instead of drawing sharp new ones for a
+/// transform they see once. A CSS animation says so by itself. For changes
+/// from code this counts them: a node whose transform changes again within
+/// [`CodeMoves::WINDOW`] counts as animating, until it rests that long.
+/// One change alone is a jump: it is drawn sharp at once.
+///
+/// Only nodes that were just changed are in the list, so it is nearly
+/// always empty and costs nothing.
+#[derive(Default)]
+pub(crate) struct CodeMoves {
+    nodes: Vec<CodeMove>,
+}
+
+struct CodeMove {
+    node: NodeId,
+    /// When the transform changed last (seconds).
+    last: f64,
+    /// How many changes came one soon after the other.
+    changes: u8,
+}
+
+impl CodeMoves {
+    /// Two changes this close together (seconds) are one movement.
+    pub const WINDOW: f64 = 0.1;
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The transform of `node` changed at `now`, not by a transition or
+    /// keyframes. True when it counts as animating.
+    pub fn changed(&mut self, node: NodeId, now: f64) -> bool {
+        match self.nodes.iter_mut().find(|m| m.node == node) {
+            Some(m) if now - m.last <= Self::WINDOW => {
+                // (a second style pass at the same time is not a new change)
+                if now > m.last {
+                    (m.last, m.changes) = (now, m.changes.saturating_add(1));
+                }
+                m.changes >= 2
+            }
+            Some(m) => {
+                (m.last, m.changes) = (now, 1);
+                false
+            }
+            None => {
+                self.nodes.push(CodeMove { node, last: now, changes: 1 });
+                false
+            }
+        }
+    }
+
+    /// The transform of `node` counts as animating at `now`.
+    pub fn is_moving(&self, node: NodeId, now: f64) -> bool {
+        self.nodes.iter().any(|m| m.node == node && m.changes >= 2 && now - m.last <= Self::WINDOW)
+    }
+
+    /// A node counts as animating: the UI must draw again soon, to see it rest.
+    pub fn any_moving(&self) -> bool {
+        self.nodes.iter().any(|m| m.changes >= 2)
+    }
+
+    /// Forget the nodes that did not change for [`Self::WINDOW`]. `rested`
+    /// is called for each one that counted as animating: it must be drawn
+    /// sharp now.
+    pub fn settle(&mut self, now: f64, mut rested: impl FnMut(NodeId)) {
+        self.nodes.retain(|m| {
+            let moving = now - m.last <= Self::WINDOW;
+            if !moving && m.changes >= 2 {
+                rested(m.node);
+            }
+            moving
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_from_code_count_as_animating_from_the_second_one() {
+        let (a, b) = (NodeId::new(1, 1), NodeId::new(2, 1));
+        let mut moves = CodeMoves::default();
+        assert!(!moves.changed(a, 1.0), "one change is a jump");
+        assert!(!moves.changed(a, 1.0), "the same moment again is the same change");
+        assert!(!moves.any_moving());
+        assert!(moves.changed(a, 1.016), "again a frame later: it moves");
+        assert!(moves.changed(a, 1.032) && moves.is_moving(a, 1.05) && !moves.is_moving(b, 1.05));
+        assert!(!moves.changed(b, 1.04));
+        // it rests: reported once, then forgotten
+        let mut rested = Vec::new();
+        moves.settle(1.1, |n| rested.push(n));
+        assert!(rested.is_empty() && moves.any_moving());
+        moves.settle(1.2, |n| rested.push(n));
+        assert_eq!(rested, [a]);
+        assert!(moves.is_empty());
+        // a change long after the last one starts over
+        assert!(!moves.changed(a, 5.0));
+        moves.changed(a, 5.05);
+        moves.settle(5.06, |_| {});
+        assert!(!moves.changed(a, 6.0), "too late to count as the same movement");
+    }
 
     #[test]
     fn parse_values() {

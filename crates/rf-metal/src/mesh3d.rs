@@ -11,7 +11,7 @@
 //!   they are memoryless: they exist only on the GPU's tiles.
 //! - A mesh is uploaded once and found again by its `Arc` pointer
 //!   (`rf_render::gpu::MeshCache`).
-//! - Per draw call only 96 bytes change (`rf_render::gpu::MeshPush`).
+//! - Per draw call only 128 bytes change (`rf_render::gpu::MeshPush`).
 //!
 //! The shaders are in `shaders/msl/mesh3d.metal`.
 
@@ -19,8 +19,8 @@ use crate::mtl::{self, Buffer, Error, FORMAT_DEPTH32, Gpu, LOAD_CLEAR, STORE_DON
 use rf_objc::{Id, NIL, Obj, class, msg};
 use crate::shaders::{self, Library, PipelineInfo};
 use crate::targets::TargetPass;
-use crate::{FRAMES_IN_FLIGHT, TARGET_FORMAT};
-use rf_render::gpu::{MeshCache, MeshPush, premultiplied_rgba};
+use crate::TARGET_FORMAT;
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MeshCache, MeshPush, premultiplied_rgba};
 use rf_render::scene3d::Scene3d;
 use rf_render::soft3d::mat_mul;
 use std::ffi::c_void;

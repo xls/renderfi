@@ -3,7 +3,10 @@
 //! See `rf_render::gpu::RenderTargets` for the API and the rules. Here:
 //!
 //! - A target's texture is `TARGET_FORMAT`, premultiplied alpha like every
-//!   other UI texture, sampled with linear filtering.
+//!   other UI texture, sampled with linear filtering. It has all mip
+//!   levels. Only the first is drawn into; the smaller ones are made with
+//!   blits (`make_mipmaps`) in a frame that shows the target smaller than
+//!   it is, and never otherwise.
 //! - A frame that shows a target makes its texture when it is missing or has
 //!   the wrong size (the image in the display list says the size).
 //! - Scenes and custom renderers of dirty targets run inside the frame's
@@ -14,13 +17,13 @@
 //!
 //! A renderer without targets holds an empty map and no Vulkan objects.
 
-use crate::gpu::{Error, Image};
+use crate::gpu::{COLOR_LAYERS, Error, Gpu, Image, level_range};
 use crate::mesh3d::Mesh3d;
 use crate::vk::*;
 use crate::{Attachment, VulkanRenderer};
 use rf_render::gpu::FRAMES_IN_FLIGHT;
 use rf_render::DisplayList;
-use rf_render::gpu::{RenderTargets, TargetFill, TargetTable};
+use rf_render::gpu::{RenderTargets, TargetFill, TargetTable, TargetWork};
 use rf_render::scene3d::Scene3d;
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -53,9 +56,9 @@ pub struct TargetPass {
     pub queue_family: u32,
     /// `VkCommandBuffer` of the frame, recording.
     pub command_buffer: *mut c_void,
-    /// `VkImage` of the target.
+    /// `VkImage` of the target. It has mip levels; draw into the first one.
     pub image: u64,
-    /// `VkImageView` of the whole image.
+    /// `VkImageView` of the first mip level: the one to draw into.
     pub view: u64,
     /// `VkFormat` of the image.
     pub format: i32,
@@ -70,9 +73,55 @@ pub struct TargetPass {
 /// App code that fills a target. See [`TargetPass`].
 pub type TargetRenderer = rf_render::gpu::TargetRenderer<TargetPass>;
 
-/// A target's texture and the descriptor set that binds it to the UI
-/// fragment shader.
-type Texture = (Image, VkDescriptorSet);
+/// A target's texture.
+#[derive(Clone, Copy)]
+struct Texture {
+    /// The image with all its mip levels; its view shows all of them (the
+    /// UI fragment shader reads through it).
+    image: Image,
+    /// A view of the first mip level only: what is drawn into.
+    first_level: VkImageView,
+    /// How many mip levels the image has.
+    levels: u32,
+    width: u32,
+    height: u32,
+    /// Binds the texture to the UI fragment shader.
+    set: VkDescriptorSet,
+}
+
+impl Texture {
+    fn destroy(&self, gpu: &Gpu) {
+        unsafe { (gpu.fns.vkDestroyImageView)(gpu.device, self.first_level, null()) };
+        gpu.destroy_image(&self.image);
+    }
+
+    /// Record the commands that make the smaller mip levels from the first
+    /// one: each level is the one before it, scaled to half the size with
+    /// linear filtering. The whole image is in the shader-read layout
+    /// before and after.
+    fn make_mipmaps(&self, gpu: &Gpu, cmd: VkCommandBuffer) {
+        let (read, from, to) = (VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        let image = self.image.image;
+        let size = |level: u32| VkOffset3D { x: (self.width >> level).max(1) as i32, y: (self.height >> level).max(1) as i32, z: 1 };
+        for level in 1..self.levels {
+            // the level before was just written (or is the first one)
+            gpu.transition_range(cmd, image, level_range(level - 1, 1), if level == 1 { read } else { to }, from);
+            // what the level holds now is not needed
+            gpu.transition_range(cmd, image, level_range(level, 1), VK_IMAGE_LAYOUT_UNDEFINED, to);
+            let blit = VkImageBlit {
+                srcSubresource: VkImageSubresourceLayers { mipLevel: level - 1, ..COLOR_LAYERS },
+                srcOffsets: [VkOffset3D::default(), size(level - 1)],
+                dstSubresource: VkImageSubresourceLayers { mipLevel: level, ..COLOR_LAYERS },
+                dstOffsets: [VkOffset3D::default(), size(level)],
+            };
+            unsafe { (gpu.fns.vkCmdBlitImage)(cmd, image, from, image, to, 1, &blit, VK_FILTER_LINEAR) };
+        }
+        if self.levels > 1 {
+            gpu.transition_range(cmd, image, level_range(0, self.levels - 1), from, read);
+            gpu.transition_range(cmd, image, level_range(self.levels - 1, 1), to, read);
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Targets {
@@ -92,8 +141,8 @@ impl Targets {
     /// Free everything. The GPU must be idle.
     pub fn destroy(&mut self, gpu: &crate::gpu::Gpu) {
         for (_, target) in self.table.map.drain() {
-            if let Some((image, _)) = &target.texture {
-                gpu.destroy_image(image);
+            if let Some(texture) = &target.texture {
+                texture.destroy(gpu);
             }
         }
         if let Some(mut mesh3d) = self.mesh3d.take() {
@@ -115,12 +164,15 @@ impl VulkanRenderer {
         let gpu = self.gpu.clone();
         if self.targets.sampler == VK_NULL_HANDLE {
             let info = VkSamplerCreateInfo {
+                // trilinear; the shader reads the first level alone unless
+                // the target is shown smaller than it is
                 magFilter: VK_FILTER_LINEAR,
                 minFilter: VK_FILTER_LINEAR,
-                mipmapMode: VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                mipmapMode: VK_SAMPLER_MIPMAP_MODE_LINEAR,
                 addressModeU: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                 addressModeV: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                 addressModeW: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                maxLod: VK_LOD_CLAMP_NONE,
                 ..Default::default()
             };
             crate::gpu::check("vkCreateSampler", unsafe { (gpu.fns.vkCreateSampler)(gpu.device, &info, null(), &mut self.targets.sampler) })?;
@@ -128,7 +180,7 @@ impl VulkanRenderer {
         let table = &self.targets.table;
         table.room_for(name).map_err(Error::Unsupported)?;
         // a target keeps its set when its texture changes
-        let old_set = table.map.get(name).and_then(|t| t.texture.as_ref()).map(|(_, set)| *set);
+        let old_set = table.map.get(name).and_then(|t| t.texture.as_ref()).map(|t| t.set);
         if old_set.is_some() {
             gpu.wait_idle(); // no frame may still use the old texture or its set
         }
@@ -136,9 +188,18 @@ impl VulkanRenderer {
             Some(set) => set,
             None => self.allocate_set(self.page_layout)?,
         };
-        let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        let image = match gpu.create_image(width, height, TARGET_FORMAT, usage) {
-            Ok(image) => image,
+        // drawn into, read by the UI, and copied from level to level for mipmaps
+        let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        let levels = rf_render::mip::level_count(width, height);
+        let made = gpu.create_mipmapped_image(width, height, TARGET_FORMAT, usage, levels).and_then(|image| match gpu.create_first_level_view(image.image, TARGET_FORMAT) {
+            Ok(first_level) => Ok((image, first_level)),
+            Err(e) => {
+                gpu.destroy_image(&image);
+                Err(e)
+            }
+        });
+        let (image, first_level) = match made {
+            Ok(made) => made,
             Err(e) => {
                 // the target keeps its old texture, or the set is free again
                 if old_set.is_none() {
@@ -156,8 +217,8 @@ impl VulkanRenderer {
             ..Default::default()
         };
         unsafe { (gpu.fns.vkUpdateDescriptorSets)(gpu.device, 1, &write, 0, null()) };
-        if let Some((old, _)) = self.targets.table.set_texture(name, (image, set), width, height) {
-            gpu.destroy_image(&old);
+        if let Some(old) = self.targets.table.set_texture(name, Texture { image, first_level, levels, width, height, set }, width, height) {
+            old.destroy(&gpu);
         }
         Ok(())
     }
@@ -165,10 +226,10 @@ impl VulkanRenderer {
     /// Free the target's texture and forget its scene and renderer.
     pub fn destroy_target(&mut self, name: &str) {
         let Some(target) = self.targets.table.map.remove(name) else { return };
-        if let Some((image, set)) = &target.texture {
+        if let Some(texture) = &target.texture {
             self.gpu.wait_idle();
-            self.gpu.destroy_image(image);
-            self.targets.free_sets.push(*set);
+            texture.destroy(&self.gpu);
+            self.targets.free_sets.push(texture.set);
         }
     }
 
@@ -203,10 +264,10 @@ impl VulkanRenderer {
     pub fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Error> {
         let missing = || Error::Unsupported(format!("no render target named '{name}' (make it with create_target)"));
         let target = self.targets.table.map.get(name).ok_or_else(missing)?;
-        let (image, _) = target.texture.ok_or_else(missing)?;
+        let texture = target.texture.ok_or_else(missing)?;
         let attachment = Attachment {
-            image: image.image,
-            view: image.view,
+            image: texture.image.image,
+            view: texture.first_level,
             format: TARGET_FORMAT,
             width: target.width,
             height: target.height,
@@ -255,12 +316,22 @@ impl VulkanRenderer {
         let timing = &mut self.timing;
         table.fill_shown(
             self.builder.targets(),
+            self.builder.targets_minified(),
             frame_sets,
             empty,
-            |(image, _)| image.image != attachment,
-            |(_, set)| *set,
+            |texture| texture.image.image != attachment,
+            |texture| texture.set,
             |job| {
-                let (image, _) = *job.texture;
+                let image = job.texture.image;
+                let fill = match job.work {
+                    TargetWork::Fill(fill) => fill,
+                    TargetWork::Mipmaps => {
+                        timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.mipmaps"));
+                        job.texture.make_mipmaps(&gpu, cmd);
+                        timing.end(&gpu, slot, cmd);
+                        return Ok(());
+                    }
+                };
                 let pass = TargetPass {
                     instance: gpu.instance,
                     physical_device: gpu.physical_device,
@@ -268,7 +339,7 @@ impl VulkanRenderer {
                     queue_family: gpu.queue_family,
                     command_buffer: cmd,
                     image: image.image,
-                    view: image.view,
+                    view: job.texture.first_level,
                     format: TARGET_FORMAT,
                     width: job.width,
                     height: job.height,
@@ -277,9 +348,9 @@ impl VulkanRenderer {
                 };
                 let old = if job.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
                 gpu.transition(cmd, image.image, old, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                let site = if matches!(job.fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
+                let site = if matches!(fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
                 timing.begin(&gpu, slot, cmd, site);
-                let drawn = match job.fill {
+                let drawn = match fill {
                     TargetFill::Scene(scene) => mesh3d.as_mut().expect("made by prepare_targets").draw(&gpu, &pass, scene),
                     TargetFill::Custom(renderer) => {
                         renderer(&pass);

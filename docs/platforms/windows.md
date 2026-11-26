@@ -78,7 +78,8 @@ The script needs `fxc.exe` (Windows SDK) and writes `shaders\hlsl\*.cso`.
 | push constants | root constants (b0) |
 | the clip table: a storage buffer in set 0 | a structured buffer (t0), bound by its address (a root SRV) |
 | mask page and color page: sets 1 and 2 | two descriptor tables (t1, t2) in one heap of texture views |
-| a sampler in each descriptor | one static linear sampler (s0), only used for render targets |
+| a sampler in each descriptor | one static linear sampler (s0, trilinear), only used for render targets |
+| mipmaps of a render target: `vkCmdBlitImage`, level into level | no such command: each level is drawn from the one before with the plain UI pipeline (one quad, `rf_render::gpu::mipmap_quads`); a target has a view of every level |
 | the dummy textures of a batch without a page | views of no texture (they read as zeros) |
 | image layouts | resource states |
 | one fence per frame in flight | one fence for the queue; each frame keeps the value it waits for |
@@ -161,6 +162,22 @@ Start with the debug layer on: install the optional Windows feature
     --nocapture` and `--test views` print frame times. Compare with
     rf-vulkan on the same machine if it has Vulkan: the CPU side (build,
     record, submit) should be about the same.
+14. **Mipmaps of render targets** (never run on Direct3D). In step 3 look
+    at `a_target_shown_smaller_is_read_from_its_mipmaps` (test `targets`):
+    `out\gpu\target-mipmaps-d3d12.png` must show three even gray squares,
+    no stripes. This is the one part with code only Direct3D has
+    (`TargetTexture::make_mipmaps` in `src/targets.rs`): each level is a
+    render target while the level before is read. With the debug layer on
+    it must print no error about resource states or about a texture bound
+    as render target and shader resource at once. Also check
+    `mesh3d_matches_soft3d` (the orange slab: lighting with the normal
+    matrix, 32 root constants) and the tests named below.
+15. **The other new shader paths** (they passed on Vulkan with the HLSL):
+    `rounded_clips_keep_their_corners_through_rotation`,
+    `a_large_image_shows_no_seam_inside_a_rotation`,
+    `image_opacity_matches`, `images_shown_smaller_are_read_from_smaller_copies`
+    and `lcd_text_stays_lcd_inside_a_move` in test `compare`. fxc must
+    accept `SampleGrad` and the 112 byte clip entry (seven `float4`).
 
 ## The platform layer (rf-platform)
 
@@ -240,14 +257,11 @@ Windows build of rf-app does not use it (one GPU renderer per build).
 ### The apps
 
 - **modeler, multiwindow, nodegraph**: should run as on Linux.
-- **vterm: does not work yet.** A terminal needs a pseudo console to run a
-  shell in. On Windows that is ConPTY (`CreatePseudoConsole`, Windows 10
-  version 1809), and `crates/rf-term/src/pty.rs` only has the Linux code;
-  on other systems opening a terminal gives an error. The work: a
-  `#[cfg(windows)]` part in `pty.rs` with `CreatePipe` for both directions,
-  `CreatePseudoConsole`, `CreateProcessW` with the
-  `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` attribute, `ResizePseudoConsole`,
-  and a reader thread that wakes the event loop like the Linux one.
+- **vterm**: runs the shell on ConPTY (`crates/rf-term/src/pty_windows.rs`,
+  Windows 10 version 1809 or later). The shell is `$SHELL` when it names a
+  program found on Windows, else PowerShell 7 (`pwsh.exe`), else Windows
+  PowerShell, else `%COMSPEC%` (`cmd.exe`). ConPTY gives no pixel size, so
+  programs that ask for the cell size in pixels get none.
 - **Screen readers** (Narrator, NVDA): not yet. `crates/rf-access/src/
   backend/uia.rs` has the plan for the UI Automation backend.
 
@@ -391,8 +405,7 @@ it with Win+Space, and turn on Hiragana (Alt+`).
       `DragEnter` with `text/uri-list`; the cursor shows "copy" where the
       UI takes it and "no" where it does not; dropping gives the path.
 - [ ] Drag selected text from a browser or WordPad into the app.
-- [ ] Drag out of the app (multiwindow: a color swatch; vterm cannot run
-      yet) into another program, and onto another window of the same app.
+- [ ] Drag out of the app (multiwindow: a color swatch) into another program, and onto another window of the same app.
 - [ ] Escape during a drag out cancels it (`DragEnded` with no action).
 
 **Several windows and popups**

@@ -10,6 +10,14 @@
 //! [`TARGET_PAGE`]` | index` into [`Builder::targets`]. The backend binds the
 //! target's texture (with linear filtering) where the color page goes.
 //!
+//! **Mipmaps.** A target's texture has all mip levels, but only the first
+//! one is drawn into. A frame that shows a target smaller than it is
+//! ([`Builder::targets_minified`]) needs the smaller levels: the backend
+//! makes them on the GPU once after each fill
+//! (`TargetTable::fill_shown`), and the instance asks the shader to read
+//! them (trilinear filtering). A target shown at its size or larger never
+//! pays for this.
+//!
 //! [`RenderTargets`] is the API every GPU backend offers to make and fill
 //! targets. A frame that shows no target pays nothing for any of this.
 
@@ -34,19 +42,37 @@ impl Builder {
         &self.targets
     }
 
+    /// For each of [`targets`](Self::targets): the frame shows the target
+    /// smaller than its texture, so the texture's mipmaps must be up to date.
+    pub fn targets_minified(&self) -> &[bool] {
+        &self.targets_minified
+    }
+
     /// Add the quad that shows the target of `image` in `rect`: device
     /// pixels, or local pixels when `local` is `KIND_LOCAL` (else 0).
-    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32) {
+    /// `tint` is white with the opacity as alpha.
+    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32, tint: u32) {
         let name = image.target_name();
         let index = match self.targets.iter().position(|t| t.target_name() == name) {
             Some(i) => i,
             None => {
                 self.targets.push(image.clone());
+                self.targets_minified.push(false);
                 self.targets.len() - 1
             }
         };
-        let instance = Instance { rect, kind: KIND_TARGET | local, ..Instance::default() };
-        self.push(instance, Some((PageFormat::Bgra8, TARGET_PAGE | index as u32)));
+        // the size on screen: the transform's axes say how much it scales
+        let (mut width, mut height) = (rect[2] - rect[0], rect[3] - rect[1]);
+        if local != 0 {
+            let t = self.clips[self.top().0].transform;
+            (width, height) = (width * t[0].hypot(t[1]), height * t[2].hypot(t[3]));
+        }
+        // more than a rounding error smaller
+        let minified = image.width as f32 > width + 1.0 || image.height as f32 > height + 1.0;
+        let instance = Instance { rect, radius: if minified { 1.0 } else { 0.0 }, color0: tint, kind: KIND_TARGET | local, ..Instance::default() };
+        if self.push(instance, Some((PageFormat::Bgra8, TARGET_PAGE | index as u32))) {
+            self.targets_minified[index] |= minified;
+        }
     }
 }
 
@@ -54,9 +80,11 @@ impl Builder {
 /// native handles (see [`RenderTargets::Pass`]).
 pub type TargetRenderer<P> = Box<dyn FnMut(&P) + Send>;
 
-/// A display list waiting to be drawn into a render target. The UI makes
-/// these (`Ui::render_node_to_target`); a GPU app gives each one to
-/// [`RenderTargets::run_target_job`].
+/// What the UI asks the renderer to do with a render target: draw a display
+/// list into it (`Ui::render_node_to_target`), or free it
+/// (`Ui::destroy_target`). A GPU app gives each job to
+/// [`RenderTargets::run_target_job`]: that one call is all a target of the
+/// UI needs from the app.
 #[derive(Clone, Debug)]
 pub struct TargetJob {
     /// Name of the target.
@@ -69,6 +97,15 @@ pub struct TargetJob {
     pub scale: f32,
     /// Background, straight alpha 0xAARRGGBB.
     pub clear: u32,
+    /// The UI destroyed the target: free its texture. Nothing is drawn.
+    pub destroy: bool,
+}
+
+impl TargetJob {
+    /// The job that frees the texture of the target `name`.
+    pub fn destroy(name: &str) -> TargetJob {
+        TargetJob { name: name.to_string(), width: 0, height: 0, list: DisplayList::new(), scale: 1.0, clear: 0, destroy: true }
+    }
 }
 
 /// Render targets of a GPU backend. A target is a named texture, sized in
@@ -96,7 +133,9 @@ pub trait RenderTargets {
     /// this by itself for every target a frame shows, from the image's size.
     fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Self::Error>;
 
-    /// Free the target's texture and forget its scene and renderer.
+    /// Free the target's texture and forget its scene and renderer. For a
+    /// target the UI made, `Ui::destroy_target` is enough: its job comes
+    /// here through [`run_target_job`](Self::run_target_job).
     fn destroy_target(&mut self, name: &str);
 
     /// Size of the target's texture in device pixels.
@@ -110,9 +149,14 @@ pub trait RenderTargets {
     /// pixel; `clear` is straight alpha 0xAARRGGBB. The target must exist.
     fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Self::Error>;
 
-    /// Make the job's target if it is missing or has another size, and draw
-    /// the job's list into it now.
+    /// Do what the UI asked for: make the job's target if it is missing or
+    /// has another size and draw the job's list into it now, or free the
+    /// target the UI destroyed.
     fn run_target_job(&mut self, job: &TargetJob, fonts: &FontCollection) -> Result<(), Self::Error> {
+        if job.destroy {
+            self.destroy_target(&job.name);
+            return Ok(());
+        }
         self.create_target(&job.name, job.width, job.height)?;
         self.render_to_target(&job.name, &job.list, fonts, job.scale, job.clear)
     }

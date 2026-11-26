@@ -38,10 +38,12 @@ cbuffer Push : register(b0) {
 // "Local pixels" are the pixels before the transform.
 struct Clip {
     float4 bounds;     // device pixels: x0 y0 x1 y1
-    float4 round_rect; // local pixels: x0 y0 x1 y1 of the rounded clip
+    float4 round_rect; // x0 y0 x1 y1 of the rounded clip, in the pixels it was pushed in
     float4 local;      // local pixels: the clips inside the transform
     float4 transform;  // local to device pixels: a b c d
     float4 rest;       // x y = e f of the transform, z = corner radius of `round_rect`, w = 1 with a transform
+    float4 round_space; // device pixels to the pixels of `round_rect`: a b c d
+    float4 round_rest;  // x y = e f of `round_space`
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]

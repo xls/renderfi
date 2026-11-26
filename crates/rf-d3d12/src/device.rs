@@ -383,13 +383,29 @@ impl Gpu {
         state: u32,
         clear: Option<&D3D12_CLEAR_VALUE>,
     ) -> Result<Com<ID3D12Resource>, Error> {
+        self.create_texture_with(width, height, format, flags, samples, 1, state, clear)
+    }
+
+    /// `create_texture` with `levels` mip levels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_texture_with(
+        &self,
+        width: u32,
+        height: u32,
+        format: i32,
+        flags: u32,
+        samples: u32,
+        levels: u32,
+        state: u32,
+        clear: Option<&D3D12_CLEAR_VALUE>,
+    ) -> Result<Com<ID3D12Resource>, Error> {
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Width: width as u64,
             Height: height,
             DepthOrArraySize: 1,
-            MipLevels: 1,
+            MipLevels: levels as u16,
             Format: format,
             SampleDesc: DXGI_SAMPLE_DESC { Count: samples, Quality: 0 },
             Flags: flags,
@@ -424,20 +440,38 @@ impl Gpu {
         Ok(DescriptorHeap { heap, cpu_start: cpu.ptr, gpu_start: gpu.ptr, increment, capacity, next: 0, free: Vec::new() })
     }
 
-    /// Make the render target view of a whole texture in a heap slot.
+    /// Make the render target view of a texture in a heap slot: its first
+    /// mip level, which is the whole of a texture with one level.
     pub fn write_rtv(&self, heap: &DescriptorHeap, slot: u32, texture: &Com<ID3D12Resource>) {
         // a null description: the format and size of the texture
         unsafe { self.device.CreateRenderTargetView(texture.as_ptr(), null(), heap.cpu(slot)) };
     }
 
-    /// Make the view a shader reads a whole texture through in a heap slot.
-    /// `None`: a view of no texture, which reads as zeros.
+    /// Make the render target view of one mip level of a texture in a heap slot.
+    pub fn write_level_rtv(&self, heap: &DescriptorHeap, slot: u32, texture: &Com<ID3D12Resource>, format: i32, level: u32) {
+        let desc = D3D12_RENDER_TARGET_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D12_RTV_DIMENSION_TEXTURE2D,
+            Texture2D: D3D12_TEX2D_RTV { MipSlice: level, PlaneSlice: 0 },
+            _union: [0; 2],
+        };
+        unsafe { self.device.CreateRenderTargetView(texture.as_ptr(), &desc as *const D3D12_RENDER_TARGET_VIEW_DESC as *const c_void, heap.cpu(slot)) };
+    }
+
+    /// Make the view a shader reads a texture with one mip level through in
+    /// a heap slot. `None`: a view of no texture, which reads as zeros.
     pub fn write_srv(&self, heap: &DescriptorHeap, slot: u32, texture: Option<&Com<ID3D12Resource>>, format: i32) {
+        self.write_levels_srv(heap, slot, texture, format, 0, 1)
+    }
+
+    /// Make the view a shader reads `count` mip levels of a texture
+    /// through, from level `first`, in a heap slot.
+    pub fn write_levels_srv(&self, heap: &DescriptorHeap, slot: u32, texture: Option<&Com<ID3D12Resource>>, format: i32, first: u32, count: u32) {
         let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
             Format: format,
             ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
             Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() },
+            Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: first, MipLevels: count, ..Default::default() },
         };
         let texture = texture.map_or(null(), |t| t.as_ptr());
         unsafe { self.device.CreateShaderResourceView(texture, &desc, heap.cpu(slot)) };
@@ -445,6 +479,12 @@ impl Gpu {
 
     /// Record a state change of a whole resource.
     pub fn transition(&self, cmd: &ID3D12GraphicsCommandList, resource: *const ID3D12Resource, before: u32, after: u32) {
+        self.transition_part(cmd, resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after)
+    }
+
+    /// Record a state change of one part of a resource: for a 2D texture,
+    /// `subresource` is the mip level.
+    pub fn transition_part(&self, cmd: &ID3D12GraphicsCommandList, resource: *const ID3D12Resource, subresource: u32, before: u32, after: u32) {
         if before == after {
             return;
         }
@@ -452,7 +492,7 @@ impl Gpu {
             Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
             Flags: 0,
             pResource: resource,
-            Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+            Subresource: subresource,
             StateBefore: before,
             StateAfter: after,
             _pad: 0,

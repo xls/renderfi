@@ -31,7 +31,7 @@
 //! `ruler-label`, `ruler-badge`.
 
 use super::{Names, Widgets, parts};
-use crate::tree::{children, number, screen_rect, string};
+use crate::tree::{children, local_point, number, string};
 use renderfi::{Action, Error, Key, Length, NodeId, Ui, atoms};
 
 /// Room a label needs, in pixels (the next label starts after this).
@@ -241,9 +241,9 @@ impl Widgets {
 
     /// Press or drag on the ruler: the frame under the pointer.
     pub(crate) fn scrub(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
-        let Some(rect) = screen_rect(ui, a.node) else { return Ok(()) };
+        let Some(((x, _), (width, _))) = local_point(ui, a.node, a.x, a.y) else { return Ok(()) };
         let r = range(ui, &self.n, a.node);
-        let frac = ((a.x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0) as f64;
+        let frac = (x / width.max(1.0)).clamp(0.0, 1.0) as f64;
         self.set_frame(ui, a.node, r.start + frac * (r.end - r.start))
     }
 
