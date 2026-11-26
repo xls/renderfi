@@ -88,6 +88,9 @@ pub struct Context {
     /// Destroyed nodes, kept while some code wants them (`track_destroyed`):
     /// the C API tells script hosts which nodes went away.
     destroyed: Option<Vec<NodeId>>,
+    /// Containers of sandboxed documents: (style scope, app styles reach in).
+    /// See `set_document_scope`. Empty in apps without such documents.
+    document_scopes: std::collections::HashMap<NodeId, (u32, bool)>,
 }
 
 impl Context {
@@ -112,6 +115,7 @@ impl Context {
             selector_props: Vec::new(),
             root_changes: 0,
             destroyed: None,
+            document_scopes: Default::default(),
         }
     }
 
@@ -287,8 +291,32 @@ impl Context {
         Ok(())
     }
 
+    /// Make `node` the container of a sandboxed document: the nodes whose
+    /// `host` it is are styled by the sheets with this scope number only
+    /// (and by the app's sheets too when `open`). None takes it back.
+    /// Scope numbers of documents start at 0x8000_0000, above every type id.
+    pub fn set_document_scope(&mut self, node: NodeId, scope: Option<(u32, bool)>) {
+        match scope {
+            Some(s) => self.document_scopes.insert(node, s),
+            None => self.document_scopes.remove(&node),
+        };
+        self.tree.mark(node, dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS);
+        self.paint_version += 1;
+    }
+
+    /// The scope a document container gives its inside (see `set_document_scope`).
+    #[inline]
+    pub fn document_scope(&self, node: NodeId) -> Option<(u32, bool)> {
+        if self.document_scopes.is_empty() { None } else { self.document_scopes.get(&node).copied() }
+    }
+
     pub fn destroy(&mut self, id: NodeId) -> Result<(), Error> {
         let removed = self.tree.remove_subtree(id)?;
+        if !self.document_scopes.is_empty() {
+            for r in &removed {
+                self.document_scopes.remove(r);
+            }
+        }
         if let Some(log) = &mut self.destroyed {
             log.extend_from_slice(&removed);
         }

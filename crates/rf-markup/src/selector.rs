@@ -425,19 +425,35 @@ pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> 
                 return false;
             }
             match el.host() {
-                Some(host) if scope.is_none_or(|s| host.scope() == s) => match_from(sel, n, host, scope),
+                Some(host) if scope.is_none_or(|s| host.scope() == s) => match_from(sel, n, host, scope) == Match::Yes,
                 _ => false,
             }
         }
-        None => match_from(sel, n, el, scope),
+        None => match_from(sel, n, el, scope) == Match::Yes,
     }
 }
 
+/// What matching the left part of a selector at one element found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Match {
+    Yes,
+    /// Not here, but an element higher up may do.
+    Higher,
+    /// Not here and not with any element higher up: stop looking.
+    Never,
+}
+
 /// Match `parts[..=idx]` with `parts[idx]` on `el`, walking right to left.
-/// Descendant combinators backtrack over every ancestor. With a scope,
-/// only elements of that scope take part, and the walk ends at the
-/// component node (which only `:host` matches).
-fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> bool {
+/// With a scope, only elements of that scope take part, and the walk ends
+/// at the component node (which only `:host` matches).
+///
+/// A descendant combinator tries the ancestors one after the other. It
+/// stops at the first `Never`: when the parts further left found no place
+/// above one ancestor, they find none above a higher one either (it has
+/// fewer ancestors). Without that, `.a b b b b b x` on a deep tree tries
+/// every way to spread the parts over the ancestors, which takes seconds
+/// for a selector of 60 bytes.
+fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> Match {
     let c = &sel.parts[idx];
     if c.host {
         let ok = match scope {
@@ -445,28 +461,32 @@ fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>)
             None => el.type_scope() != 0,
         };
         // for its scoped rules, nothing is outside a component node
-        return ok && idx == 0 && compound_matches(c, el);
+        return if ok && idx == 0 && compound_matches(c, el) { Match::Yes } else { Match::Higher };
     }
     if scope.is_some_and(|s| el.scope() != s) || !compound_matches(c, el) {
-        return false;
+        return Match::Higher;
     }
     if idx == 0 {
-        return true;
+        return Match::Yes;
     }
     match sel.combinators[idx - 1] {
-        Combinator::Child => parent_in(el, scope).is_some_and(|p| match_from(sel, idx - 1, p, scope)),
+        Combinator::Child => match parent_in(el, scope) {
+            Some(p) => match_from(sel, idx - 1, p, scope),
+            None => Match::Never,
+        },
         Combinator::Descendant => {
             let mut cur = parent_in(el, scope);
             while let Some(a) = cur {
-                if match_from(sel, idx - 1, a, scope) {
-                    return true;
+                match match_from(sel, idx - 1, a, scope) {
+                    Match::Higher => {}
+                    found => return found,
                 }
                 if scope.is_some_and(|s| s != 0 && a.type_scope() == s && a.scope() != s) {
-                    return false; // the component node: its scope ends here
+                    break; // the component node: its scope ends here
                 }
                 cur = parent_in(a, scope);
             }
-            false
+            Match::Never
         }
     }
 }
