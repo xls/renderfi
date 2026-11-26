@@ -16,6 +16,7 @@ dependencies = [
  "rf-platform",
  "rf-profiler",
  "rf-render",
+ "rf-services",
  "rf-timeline",
  "rf-widgets",
 ]
@@ -79,6 +80,7 @@ dependencies = [
  "rf-access",
  "rf-platform",
  "rf-profiler",
+ "rf-services",
  "rf-trace",
  "rf-vulkan",
 ]
