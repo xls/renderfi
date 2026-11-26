@@ -365,6 +365,12 @@ textDocument/completion => result [{"label":"fast"}]
     std::thread::sleep(Duration::from_millis(450));
     f.t.frame();
     assert_eq!(code::popups(&mut f.t.ui, ed).completions, ["fast"]);
+    // a new word elsewhere: the last list of names shows at once, before
+    // the server answers
+    code::set_completions(&mut f.t.ui, ed, None);
+    code::set_selections(&mut f.t.ui, ed, &[(19, 19)]);
+    f.t.app.lsp.handle(&mut f.t.ui, ed, &code::CodeEvent::Completion { offset: 19, trigger: None });
+    assert_eq!(code::popups(&mut f.t.ui, ed).completions, ["fast"]);
 }
 
 #[test]

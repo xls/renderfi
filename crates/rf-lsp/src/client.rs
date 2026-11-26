@@ -65,6 +65,8 @@ pub struct ServerStatus {
 struct Shown {
     line: usize,
     start: usize,
+    /// The word follows `.`, `:` or `>` (a member list, not names in scope).
+    member: bool,
     list: p::CompletionList,
 }
 
@@ -407,21 +409,30 @@ impl Lsp {
             return false;
         }
         let node = self.docs[di].node;
-        let Some((line, word_start)) = code::with_doc(ui, node, |d| {
+        let Some((line, word_start, member)) = code::with_doc(ui, node, |d| {
             let pos = d.pos(offset);
-            (pos.line, word_start(d, offset))
+            let start = word_start(d, offset);
+            (pos.line, start, is_member(d, start))
         }) else {
             return false;
         };
-        // the list shown last at this word goes up at once; the server's
-        // answer replaces it
+        // Something shows at once; the server's answer replaces it: the
+        // list shown last at this word, or else (for a new word that is
+        // not a member) the last list of names, without its ranges.
         let mut shown_cache = false;
-        if let Some(c) = &self.docs[di].completion
-            && c.line == line
-            && c.start == word_start
-        {
-            code::set_completions(ui, node, Some(Completions { items: c.list.items.clone(), start: c.list.start, end: None }));
-            shown_cache = true;
+        if let Some(c) = &self.docs[di].completion {
+            let interim = if c.line == line && c.start == word_start {
+                Some(Completions { items: c.list.items.clone(), start: c.list.start, end: None })
+            } else if !member && !c.member && trigger.is_none() {
+                let items = c.list.items.iter().map(|i| code::CompletionItem { replace_start: None, replace_after: 0, ..i.clone() }).collect();
+                Some(Completions { items, start: word_start, end: None })
+            } else {
+                None
+            };
+            if let Some(list) = interim {
+                code::set_completions(ui, node, Some(list));
+                shown_cache = true;
+            }
         }
         self.request_completion(ui, di, offset, trigger, Asked { node, word_start, line, shown_cache });
         true
@@ -466,18 +477,18 @@ impl Lsp {
             if head < word_start || d.pos(head).line != line || d.slice(word_start, head).chars().any(|c| !is_word(c)) {
                 return None;
             }
-            Some(p::completion_list(result, d, enc, head, word_start, replace))
+            Some((p::completion_list(result, d, enc, head, word_start, replace), is_member(d, word_start)))
         })
         .flatten();
-        let Some(list) = list else { return };
+        let Some((list, member)) = list else { return };
         // a cached list was shown and closed since (an item went in, or
         // Escape): do not open it again
         if shown_cache && !code::completion_open(ui, node) {
-            self.docs[di].completion = Some(Shown { line, start: word_start, list });
+            self.docs[di].completion = Some(Shown { line, start: word_start, member, list });
             return;
         }
         code::set_completions(ui, node, Some(Completions { items: list.items.clone(), start: list.start, end: None }));
-        self.docs[di].completion = Some(Shown { line, start: word_start, list });
+        self.docs[di].completion = Some(Shown { line, start: word_start, member, list });
     }
 
     /// An item went in: add its extra edits (imports), asking the server
@@ -1219,6 +1230,12 @@ impl Drop for Lsp {
 /// A letter, digit or `_`: the characters of a word for completion.
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// The word at `start` follows `.`, `:` or `>` (a member, a path).
+fn is_member(d: &Doc, start: usize) -> bool {
+    let pos = d.pos(start);
+    matches!(d.line(pos.line)[..pos.col].chars().next_back(), Some('.' | ':' | '>'))
 }
 
 /// Where the word that ends at `offset` starts (on its line).
