@@ -78,6 +78,10 @@ name = "rf-svg"
 version = "0.1.0"
 
 [[package]]
+name = "rf-term"
+version = "0.1.0"
+
+[[package]]
 name = "rf-text"
 version = "0.1.0"
 

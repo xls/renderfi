@@ -1,0 +1,287 @@
+//! Pseudo terminals: run a program (the shell) with a pty as its terminal.
+//!
+//! The public API is the same on every OS. The OS code is in one module
+//! per OS below (only Linux for now: libc functions declared by hand, no
+//! crates). On other systems [`Pty::spawn`] returns `Unsupported`.
+
+use std::fs::File;
+use std::io;
+
+/// A program running on a pseudo terminal. Read its output from
+/// [`Pty::reader`] (blocking; use a thread), write input with
+/// [`Pty::write`]. Dropping it hangs up the terminal.
+pub struct Pty {
+    master: File,
+    pid: i32,
+}
+
+/// What to run.
+#[derive(Clone, Debug, Default)]
+pub struct Command {
+    /// A path, or a name looked up in `PATH`.
+    pub program: String,
+    /// Arguments after the program name.
+    pub args: Vec<String>,
+    /// `argv[0]`; the program name when empty. A leading '-' makes a shell a login shell.
+    pub arg0: String,
+    /// Variables added to (or replacing) the inherited environment.
+    pub env: Vec<(String, String)>,
+    /// Working directory; the current one when empty.
+    pub dir: String,
+}
+
+impl Command {
+    /// The user's shell (`$SHELL`, else `/bin/sh`) with `TERM=xterm-256color`.
+    pub fn shell() -> Command {
+        let program = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        Command {
+            program,
+            env: vec![("TERM".into(), "xterm-256color".into()), ("COLORTERM".into(), "truecolor".into())],
+            ..Default::default()
+        }
+    }
+}
+
+/// Window size: cells and pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+    pub width_px: u16,
+    pub height_px: u16,
+}
+
+impl Pty {
+    /// Start `cmd` on a new pty of `size`.
+    pub fn spawn(cmd: &Command, size: Size) -> io::Result<Pty> {
+        let (master, pid) = sys::spawn(cmd, size)?;
+        Ok(Pty { master, pid })
+    }
+
+    /// A second handle to read the program's output from (blocking reads;
+    /// a read error or 0 bytes means the program exited).
+    pub fn reader(&self) -> io::Result<File> {
+        self.master.try_clone()
+    }
+
+    /// Send bytes to the program (keys, paste).
+    pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        use io::Write as _;
+        (&self.master).write_all(bytes)
+    }
+
+    /// Tell the program the new window size (it gets SIGWINCH).
+    pub fn resize(&self, size: Size) -> io::Result<()> {
+        sys::set_size(&self.master, size)
+    }
+
+    /// The child's process id.
+    pub fn pid(&self) -> i32 {
+        self.pid
+    }
+
+    /// The exit status if the program has ended (does not block).
+    pub fn try_wait(&self) -> Option<i32> {
+        sys::try_wait(self.pid)
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        sys::hang_up(self.pid);
+    }
+}
+
+/// `program` found in `PATH` (or as given when it holds a '/').
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn find_program(program: &str) -> Option<std::path::PathBuf> {
+    if program.contains('/') {
+        return Some(program.into());
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(program)).find(|p| p.is_file())
+}
+
+#[cfg(target_os = "linux")]
+mod sys {
+    //! Linux: posix_openpt + fork/execve. The ioctl numbers are those of
+    //! the common Linux ABI (x86, x86_64, arm, aarch64, riscv).
+
+    use super::{Command, Size, find_program};
+    use std::ffi::{CString, c_char, c_int, c_ulong, c_void};
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::{AsRawFd, FromRawFd};
+
+    const O_RDWR: c_int = 0o2;
+    const O_NOCTTY: c_int = 0o400;
+    const O_CLOEXEC: c_int = 0o2000000;
+    const TIOCSCTTY: c_ulong = 0x540E;
+    const TIOCSWINSZ: c_ulong = 0x5414;
+    const SIGHUP: c_int = 1;
+    const SIGPIPE: c_int = 13;
+    const SIG_DFL: usize = 0;
+    const WNOHANG: c_int = 1;
+
+    #[repr(C)]
+    struct Winsize {
+        ws_row: u16,
+        ws_col: u16,
+        ws_xpixel: u16,
+        ws_ypixel: u16,
+    }
+
+    unsafe extern "C" {
+        fn posix_openpt(flags: c_int) -> c_int;
+        fn grantpt(fd: c_int) -> c_int;
+        fn unlockpt(fd: c_int) -> c_int;
+        fn ptsname_r(fd: c_int, buf: *mut c_char, len: usize) -> c_int;
+        fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+        fn close(fd: c_int) -> c_int;
+        fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+        fn fork() -> c_int;
+        fn setsid() -> c_int;
+        fn dup2(old: c_int, new: c_int) -> c_int;
+        fn chdir(path: *const c_char) -> c_int;
+        fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> c_int;
+        fn signal(sig: c_int, handler: usize) -> usize;
+        fn kill(pid: c_int, sig: c_int) -> c_int;
+        fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+        fn _exit(code: c_int) -> !;
+    }
+
+    fn check(r: c_int) -> io::Result<c_int> {
+        if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r) }
+    }
+
+    fn cstr(s: impl Into<Vec<u8>>) -> io::Result<CString> {
+        CString::new(s).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL byte in a command string"))
+    }
+
+    pub fn set_size(master: &File, size: Size) -> io::Result<()> {
+        let ws = Winsize { ws_row: size.rows, ws_col: size.cols, ws_xpixel: size.width_px, ws_ypixel: size.height_px };
+        // SAFETY: the fd is open; TIOCSWINSZ reads one Winsize.
+        check(unsafe { ioctl(master.as_raw_fd(), TIOCSWINSZ, &ws as *const Winsize as *const c_void) })?;
+        Ok(())
+    }
+
+    pub fn spawn(cmd: &Command, size: Size) -> io::Result<(File, i32)> {
+        // everything the child needs is made before fork: after fork only
+        // async-signal-safe calls are allowed
+        let path = find_program(&cmd.program).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} not found", cmd.program)))?;
+        let path = cstr(path.into_os_string().into_encoded_bytes())?;
+        let arg0 = if cmd.arg0.is_empty() { cmd.program.rsplit('/').next().unwrap_or(&cmd.program).to_string() } else { cmd.arg0.clone() };
+        let args: Vec<CString> = std::iter::once(arg0).chain(cmd.args.iter().cloned()).map(cstr).collect::<io::Result<_>>()?;
+        let mut argv: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).collect();
+        argv.push(std::ptr::null());
+        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !cmd.env.iter().any(|(n, _)| n == k)).collect();
+        env.extend(cmd.env.iter().cloned());
+        let env: Vec<CString> = env.into_iter().map(|(k, v)| cstr(format!("{k}={v}"))).collect::<io::Result<_>>()?;
+        let mut envp: Vec<*const c_char> = env.iter().map(|e| e.as_ptr()).collect();
+        envp.push(std::ptr::null());
+        let dir = if cmd.dir.is_empty() { None } else { Some(cstr(cmd.dir.as_str())?) };
+
+        // SAFETY: plain libc calls on fds we own; buffers are large enough.
+        unsafe {
+            let fd = check(posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC))?;
+            let master = File::from_raw_fd(fd);
+            check(grantpt(fd))?;
+            check(unlockpt(fd))?;
+            let mut name = [0 as c_char; 128];
+            let r = ptsname_r(fd, name.as_mut_ptr(), name.len());
+            if r != 0 {
+                return Err(io::Error::from_raw_os_error(r));
+            }
+            set_size(&master, size)?;
+            let slave = check(open(name.as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC))?;
+            let pid = fork();
+            if pid < 0 {
+                let e = io::Error::last_os_error();
+                close(slave);
+                return Err(e);
+            }
+            if pid == 0 {
+                // the child: a new session with the pty as its terminal
+                setsid();
+                ioctl(slave, TIOCSCTTY, 0 as c_int);
+                dup2(slave, 0);
+                dup2(slave, 1);
+                dup2(slave, 2);
+                if slave > 2 {
+                    close(slave);
+                }
+                if let Some(d) = &dir {
+                    chdir(d.as_ptr());
+                }
+                // Rust ignores SIGPIPE; ignored signals survive exec
+                signal(SIGPIPE, SIG_DFL);
+                execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
+                _exit(127);
+            }
+            close(slave);
+            Ok((master, pid))
+        }
+    }
+
+    pub fn try_wait(pid: i32) -> Option<i32> {
+        let mut status = 0;
+        // SAFETY: waitpid on our own child.
+        let r = unsafe { waitpid(pid, &mut status, WNOHANG) };
+        (r == pid).then_some(status)
+    }
+
+    pub fn hang_up(pid: i32) {
+        // SAFETY: signals to our own child; reap it if it already ended.
+        unsafe {
+            kill(pid, SIGHUP);
+            let mut status = 0;
+            waitpid(pid, &mut status, WNOHANG);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod sys {
+    use super::{Command, Size};
+    use std::fs::File;
+    use std::io;
+
+    fn unsupported() -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, "no pty support on this OS yet")
+    }
+    pub fn spawn(_cmd: &Command, _size: Size) -> io::Result<(File, i32)> {
+        Err(unsupported())
+    }
+    pub fn set_size(_master: &File, _size: Size) -> io::Result<()> {
+        Err(unsupported())
+    }
+    pub fn try_wait(_pid: i32) -> Option<i32> {
+        None
+    }
+    pub fn hang_up(_pid: i32) {}
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn runs_a_program_and_reads_its_output() {
+        let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "stty size; printf 'hi\\033[1m'".into()], ..Default::default() };
+        let pty = Pty::spawn(&cmd, Size { cols: 77, rows: 22, ..Default::default() }).expect("spawn sh");
+        let mut r = pty.reader().unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0u8; 256];
+        // read until the program exits (EIO or 0 bytes)
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("22 77"), "{s:?}");
+        assert!(s.contains("hi\x1b[1m"), "{s:?}");
+    }
+}
