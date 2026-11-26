@@ -29,7 +29,8 @@
       {"name": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "value": 1, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TYPE_INFO", "value": 2, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "value": 3, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "value": 4, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "value": 4, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", "value": 5, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -168,6 +169,31 @@
       {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfPropertyDesc", "sType": null, "doc": "A new property of a type made with rfRegisterType.", "fields": [
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "e.g. 'value'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "valueType", "type": "RfValueType", "array": null, "len": null, "doc": "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."},
+      {"name": "flags", "type": "RfPropertyFlags", "array": null, "len": null, "doc": "What it affects (layout, paint, inherited...)."},
+      {"name": "defaultValue", "type": "RfValue", "array": null, "len": null, "doc": "The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small')."},
+      {"name": "keywords", "type": "const char*", "array": null, "len": null, "doc": "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."},
+      {"name": "keywordsLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "Shown in docs and tools."},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfTypeCreateInfo", "sType": "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", "doc": "A new node type for markup (a widget): new properties plus new defaults for the base type's properties.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "Its markup name, e.g. 'knob'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "base", "type": "const char*", "array": null, "len": null, "doc": "The type it derives from, e.g. 'box' (empty: 'node')."},
+      {"name": "baseLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "pProperties", "type": "const RfPropertyDesc*", "array": null, "len": "propertyCount", "doc": "New properties."},
+      {"name": "propertyCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "pDefaults", "type": "const RfField*", "array": null, "len": "defaultCount", "doc": "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."},
+      {"name": "defaultCount", "type": "uint32_t", "array": null, "len": null, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfRow", "sType": null, "doc": "One row of a data list: a key unique in the list, and its fields.", "fields": [
       {"name": "key", "type": "const char*", "array": null, "len": null, "doc": ""},
       {"name": "keyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
@@ -237,6 +263,11 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
       {"name": "pTypes", "type": "RfTypeId*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRegisterType", "returns": "RfResult", "thread": "owner", "doc": "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCreateInfo", "type": "const RfTypeCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pType", "type": "RfTypeId*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfFindType", "returns": "RfResult", "thread": "free", "doc": "Look a type up by name.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},

@@ -399,6 +399,68 @@ pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const RfTypeCreateInfo, pType: *mut RfTypeId) -> RfResult {
+    use renderfi::{Kind, PropDesc};
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(ci) = (unsafe { pCreateInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if ci.sType != RF_STRUCTURE_TYPE_TYPE_CREATE_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: sType must be RF_STRUCTURE_TYPE_TYPE_CREATE_INFO");
+        }
+        let text = |p: *const c_char, n: usize| unsafe { str_arg(p, n) };
+        let slice = |p: *const RfPropertyDesc, n: u32| if n == 0 || p.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(p, n as usize) } };
+        let (Some(name), Some(base), Some(doc)) = (text(ci.name, ci.nameLength), text(ci.base, ci.baseLength), text(ci.doc, ci.docLength)) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: name, base and doc must be UTF-8");
+        };
+        if name.is_empty() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: a type needs a name");
+        }
+        let mut props = Vec::new();
+        for d in slice(ci.pProperties, ci.propertyCount) {
+            let (Some(pname), Some(pdoc), Some(words)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength)) else {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: property strings must be UTF-8");
+            };
+            let kind = match d.valueType {
+                RF_VALUE_TYPE_BOOL => Kind::Bool,
+                RF_VALUE_TYPE_INT => Kind::Int,
+                RF_VALUE_TYPE_FLOAT => Kind::Float,
+                RF_VALUE_TYPE_STRING => Kind::String,
+                RF_VALUE_TYPE_COLOR => Kind::Color,
+                RF_VALUE_TYPE_LENGTH => Kind::Length,
+                RF_VALUE_TYPE_EDGES => Kind::Edges,
+                RF_VALUE_TYPE_ATOM => Kind::Enum(words.split('|').map(|w| ui.context().intern(w.trim())).collect()),
+                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported property value type"),
+            };
+            let Some(default) = value_from_c(&d.defaultValue) else {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default value");
+            };
+            props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into() });
+        }
+        let fields = if ci.defaultCount == 0 || ci.pDefaults.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pDefaults, ci.defaultCount as usize) } };
+        let mut defaults = Vec::with_capacity(fields.len());
+        for f in fields {
+            let (Some(fname), Some(v)) = (text(f.name, f.nameLength), value_from_c(&f.value)) else {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default");
+            };
+            defaults.push((fname, v));
+        }
+        let base = if base.is_empty() { "node" } else { base };
+        match ui.context_mut().add_type(name, base, doc, &defaults, props) {
+            Ok(t) => {
+                if let Some(out) = unsafe { pType.as_mut() } {
+                    *out = t.0 as RfTypeId;
+                }
+                RF_SUCCESS
+            }
+            Err(e) => fail(err(&e), format!("rfRegisterType '{name}': {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFindType(context: RfContext, name: RfAtom, pType: *mut RfTypeId) -> RfResult {
     guard(|| {
         let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };

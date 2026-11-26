@@ -57,6 +57,8 @@ public:
     std::string_view getAtomName(RfAtom atom) { const char* pName = nullptr; size_t pNameLength = 0; check(ctx_, rfGetAtomName(ctx_, atom, &pName, &pNameLength), "rfGetAtomName"); return std::string_view(pName, pNameLength); }
     /// Two-call idiom: pass NULL to get the count, then an array.
     std::vector<RfTypeId> enumerateTypes() { uint32_t pCount = 0; check(ctx_, rfEnumerateTypes(ctx_, &pCount, nullptr), "rfEnumerateTypes"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateTypes(ctx_, &pCount, out.data()), "rfEnumerateTypes"); out.resize(pCount); return out; }
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults.
+    RfTypeId registerType(const RfTypeCreateInfo* pCreateInfo) { RfTypeId pType{}; check(ctx_, rfRegisterType(ctx_, pCreateInfo, &pType), "rfRegisterType"); return pType; }
     /// Look a type up by name.
     RfTypeId findType(RfAtom name) { RfTypeId pType{}; check(ctx_, rfFindType(ctx_, name, &pType), "rfFindType"); return pType; }
     RfTypeInfo getTypeInfo(RfTypeId type) { RfTypeInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_TYPE_INFO; check(ctx_, rfGetTypeInfo(ctx_, type, &pInfo), "rfGetTypeInfo"); return pInfo; }

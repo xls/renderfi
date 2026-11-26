@@ -74,6 +74,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_TYPE_INFO = 2,
     RF_STRUCTURE_TYPE_PROPERTY_INFO = 3,
     RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
+    RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -252,6 +253,35 @@ typedef struct RfField {
     RfValue value;
 } RfField;
 
+/* A new property of a type made with rfRegisterType. */
+typedef struct RfPropertyDesc {
+    const char* name; /* e.g. 'value'. */
+    size_t nameLength;
+    RfValueType valueType; /* BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords). */
+    RfPropertyFlags flags; /* What it affects (layout, paint, inherited...). */
+    RfValue defaultValue; /* The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small'). */
+    const char* keywords; /* ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL. */
+    size_t keywordsLength;
+    const char* doc; /* Shown in docs and tools. */
+    size_t docLength;
+} RfPropertyDesc;
+
+/* A new node type for markup (a widget): new properties plus new defaults for the base type's properties. */
+typedef struct RfTypeCreateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name; /* Its markup name, e.g. 'knob'. */
+    size_t nameLength;
+    const char* base; /* The type it derives from, e.g. 'box' (empty: 'node'). */
+    size_t baseLength;
+    const char* doc;
+    size_t docLength;
+    const RfPropertyDesc* pProperties; /* New properties. */
+    uint32_t propertyCount;
+    const RfField* pDefaults; /* New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles. */
+    uint32_t defaultCount;
+} RfTypeCreateInfo;
+
 /* One row of a data list: a key unique in the list, and its fields. */
 typedef struct RfRow {
     const char* key;
@@ -312,6 +342,7 @@ typedef RfResult (RF_CALL *PFN_rfGetSchemaJson)(RfContext context, const char** 
 typedef RfAtom (RF_CALL *PFN_rfIntern)(RfContext context, const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfGetAtomName)(RfContext context, RfAtom atom, const char** pName, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfEnumerateTypes)(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
+typedef RfResult (RF_CALL *PFN_rfRegisterType)(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfFindType)(RfContext context, RfAtom name, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, RfTypeInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
@@ -379,6 +410,11 @@ RF_API RfResult RF_CALL rfGetAtomName(RfContext context, RfAtom atom, const char
  * pTypes (out, len=pCount, optional)
  */
 RF_API RfResult RF_CALL rfEnumerateTypes(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
+
+/* Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. [thread: owner]
+ * pType (out)
+ */
+RF_API RfResult RF_CALL rfRegisterType(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
 
 /* Look a type up by name. [thread: free]
  * pType (out)

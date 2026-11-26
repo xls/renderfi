@@ -59,6 +59,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_TYPE_INFO 2 ""
   RF_STRUCTURE_TYPE_PROPERTY_INFO 3 ""
   RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4 ""
+  RF_STRUCTURE_TYPE_TYPE_CREATE_INFO 5 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -212,6 +213,33 @@ struct RfField "One named value of a data list row."
   RfValue value ""
 end
 
+struct RfPropertyDesc "A new property of a type made with rfRegisterType."
+  const char* name "e.g. 'value'."
+  size_t nameLength ""
+  RfValueType valueType "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."
+  RfPropertyFlags flags "What it affects (layout, paint, inherited...)."
+  RfValue defaultValue "The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small')."
+  const char* keywords "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."
+  size_t keywordsLength ""
+  const char* doc "Shown in docs and tools."
+  size_t docLength ""
+end
+
+struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node type for markup (a widget): new properties plus new defaults for the base type's properties."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* name "Its markup name, e.g. 'knob'."
+  size_t nameLength ""
+  const char* base "The type it derives from, e.g. 'box' (empty: 'node')."
+  size_t baseLength ""
+  const char* doc ""
+  size_t docLength ""
+  const RfPropertyDesc* pProperties len=propertyCount "New properties."
+  uint32_t propertyCount ""
+  const RfField* pDefaults len=defaultCount "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."
+  uint32_t defaultCount ""
+end
+
 struct RfRow "One row of a data list: a key unique in the list, and its fields."
   const char* key ""
   size_t keyLength ""
@@ -293,6 +321,12 @@ fn rfEnumerateTypes -> RfResult thread=free "Two-call idiom: pass NULL to get th
   in RfContext context ""
   inout uint32_t* pCount ""
   out RfTypeId* pTypes len=pCount optional ""
+end
+
+fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults."
+  in RfContext context ""
+  in const RfTypeCreateInfo* pCreateInfo ""
+  out RfTypeId* pType ""
 end
 
 fn rfFindType -> RfResult thread=free "Look a type up by name."
