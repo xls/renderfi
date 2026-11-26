@@ -176,6 +176,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, and docking |
+| [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |

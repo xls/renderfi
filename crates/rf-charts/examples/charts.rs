@@ -98,6 +98,21 @@ fn main() {
     }
 }
 
+// region: api
+/// Data from code: a series, then live points. `append` repaints only:
+/// no layout, and a view that shows the newest points keeps following.
+pub fn show_samples(ui: &mut Ui, id: &str, samples: &[f64]) {
+    let chart = ui.find(id).expect("a chart with this id");
+    let throughput = Series::values("Throughput", samples[..samples.len() - 10].iter().copied());
+    rf_charts::set_data(ui, chart, ChartData::new(vec![throughput]));
+    let last: Vec<(f64, f64)> = (samples.len() - 10..samples.len()).map(|i| (i as f64, samples[i])).collect();
+    rf_charts::append(ui, chart, 0, &last);
+    if let Some(hit) = rf_charts::hovered(ui, chart) {
+        println!("the pointer is over point {} of series {}", hit.index, hit.series);
+    }
+}
+// endregion
+
 fn kinds(name: &str, theme: &str) {
     let (w, h) = (1400.0, 720.0);
     let mut ui = ui_with(theme, PAGE);
@@ -105,8 +120,8 @@ fn kinds(name: &str, theme: &str) {
     let line = ChartData::new(vec![named(wave(120, 0.08, 0.0, 1), "Requests"), named(wave(120, 0.05, 2.0, 2), "Errors x10"), named(wave(120, 0.11, 4.0, 3), "Latency")]);
     let node = id(&ui, "line");
     rf_charts::set_data(&mut ui, node, line);
-    let node = id(&ui, "area");
-    rf_charts::set_data(&mut ui, node, ChartData::new(vec![named(wave(300, 0.03, 1.0, 4), "Throughput")]));
+    let samples: Vec<f64> = wave(300, 0.03, 1.0, 4).y().to_vec();
+    show_samples(&mut ui, "area", &samples);
     let cluster = |cx: f64, cy: f64, seed: u64| (0..150).map(move |i| (cx + 18.0 * (noise(seed + i) - 0.5) + 8.0 * (noise(seed + 500 + i) - 0.5), cy + 20.0 * (noise(seed + 900 + i) - 0.5)));
     let node = id(&ui, "scatter");
     rf_charts::set_data(&mut ui, node, ChartData::new(vec![Series::new("Group A", cluster(30.0, 40.0, 10)), Series::new("Group B", cluster(60.0, 65.0, 20)), Series::new("Group C", cluster(45.0, 20.0, 30))]));

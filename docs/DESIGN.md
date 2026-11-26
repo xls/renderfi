@@ -38,6 +38,8 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-markup     HTML/CSS subset (milestone 2)
   rf-widgets    dock, tree, list, forms… built on the public API only
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
+  rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
+  rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend

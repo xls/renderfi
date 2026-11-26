@@ -3,7 +3,7 @@
 //!
 //!   cargo run --release -p rf-markdown --example markdown   # -> out/markdown-*.png
 
-use renderfi::Ui;
+use renderfi::{Input, Ui};
 use rf_markdown::Markdown;
 use std::time::Instant;
 
@@ -37,12 +37,32 @@ fn ui_with(theme: &str, page: &str) -> (Ui, Markdown) {
     (ui, md)
 }
 
-/// Update until the document, its file and its images are in.
+// region: loop
+/// One frame of an app that shows Markdown. `md.input` is `ui.input` plus
+/// links: a click on a link comes out as the `on-link` action with the URL.
+/// `md.frame` builds the blocks of new or changed documents.
+pub fn frame(ui: &mut Ui, md: &mut Markdown, events: Vec<Input>, (w, h): (f32, f32)) -> Vec<String> {
+    let mut links = Vec::new();
+    for event in events {
+        for action in md.input(ui, event) {
+            if &*action.name == "open-link" {
+                links.push(action.payload.as_str().unwrap_or("").to_string());
+            }
+        }
+    }
+    ui.update(w, h);
+    if md.frame(ui) {
+        ui.update(w, h); // lay out the new blocks before drawing
+    }
+    links
+}
+// endregion
+
+/// Run frames until the document, its file and its images are in.
 fn settle(ui: &mut Ui, md: &mut Markdown, h: f32) {
     for _ in 0..200 {
-        ui.update(W, h);
-        let changed = md.frame(ui);
-        if !changed && md.loading() == 0 && ui.images_loading() == 0 {
+        frame(ui, md, Vec::new(), (W, h));
+        if md.loading() == 0 && ui.images_loading() == 0 && !md.frame(ui) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));

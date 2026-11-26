@@ -34,9 +34,11 @@ name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-app",
+ "rf-charts",
  "rf-core",
  "rf-image",
  "rf-layout",
+ "rf-markdown",
  "rf-markup",
  "rf-platform",
  "rf-render",
