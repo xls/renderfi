@@ -1026,7 +1026,36 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   `rf-platform/src/backend/{headless,wayland,x11,windows,macos,ios,android}`.
   Every backend implements the same private traits (`BackendImpl`,
   `WindowImpl`). One function picks the backend at start-up.
-- Adding an OS = one new gated module + one line in that function.
+- Adding an OS = one new gated module + one block in that function (the
+  checklist is below).
+- Code that needs no OS call lives outside the backend's folder, once, and
+  has unit tests that run on every OS: X keysyms (`keysym.rs`), Windows
+  virtual keys (`vkey.rs`), UTF-16 (`utf16.rs`), clipboard format choice
+  (`backend/clipboard.rs`), Windows clipboard data layouts
+  (`backend/win_formats.rs`), the pre-edit event order (`backend/ime.rs`),
+  redraw pacing (`backend/pacer.rs`), popup placement (`backend/popup.rs`).
+- **Windows** (`backend/windows/`, see `docs/platforms/windows.md`): Win32
+  with hand-written bindings. The message loop runs on its own stack (a
+  fiber), so the pull API (`wait_events`) keeps returning while Windows is
+  inside its own resize, move or menu loop, and the app draws during a
+  resize. Per-monitor DPI version 2. IMM32 for input methods (TSF later).
+  OLE for drag and drop, with COM objects written by hand.
+- **Sizes.** `Window::physical_size()` is the size to draw. Window systems
+  that count in logical pixels (Wayland) give `ceil(logical * scale)`;
+  those that count in device pixels (Windows) give the exact client size,
+  which need not be a whole logical size at a fractional scale. Apps use
+  `physical_size()` and divide by the scale for layout.
+- **Appearance.** `Platform::appearance()` gives the desktop settings an app
+  should follow: dark or light, the accent color, reduced motion, high
+  contrast. There is no event: when a setting changes, every window gets a
+  `RedrawRequested`, and the app asks again when it draws (the same rule
+  as `Window::subpixel()`). Backends keep the answer, so the call is
+  cheap. Windows: the registry (`AppsUseLightTheme`), DWM (accent),
+  `SystemParametersInfo`; re-read on `WM_SETTINGCHANGE`. Wayland and X11:
+  the settings portal on the session bus (`rf-dbus`), read by one thread
+  that starts at the first call and then sleeps until a setting changes;
+  `GTK_THEME` without a portal. Headless: `Platform::inject_appearance`.
+  `RF_COLOR_SCHEME` overrides dark or light.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
 - **Optional system libraries go through `rf-syslib`.** Each library is a
@@ -1054,6 +1083,42 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
 
+#### Adding a platform
+
+1. `rf-platform/src/backend/<name>/mod.rs`: implement `BackendImpl` (the
+   connection: windows, `wait_events`, the waker, `appearance`) and
+   `WindowImpl` (one window). `headless.rs` is the smallest example,
+   `windows/` a full one with one file per topic. Add the gated `mod` and
+   one block in `backend::native`.
+2. Public names: a variant in `Backend` and in `RawHandle` (never gated),
+   and the backend's name for `RF_PLATFORM`.
+3. Events, with the same meaning as on the other backends:
+   - first `Resized`, then `RedrawRequested`, for a new window;
+   - logical pixels in events, the scale in `Resized`, the exact size in
+     `WindowImpl::physical_size` if the system counts in device pixels;
+   - `Key` (unshifted character, lowercase) and `Text` (typed characters,
+     no control codes) as two events; modifiers of the layout's AltGr key
+     are not `ctrl` + `alt`;
+   - wheel: `backend::WHEEL_NOTCH_PX` per notch, positive `dy` scrolls
+     content down;
+   - pre-edit and commit through `backend::ime::Preedit`;
+   - clipboard and drops through `backend::clipboard` (`pick`, `Answer`):
+     exactly one answer per request.
+4. Idle costs nothing: block in the system's wait call. Pace
+   `request_redraw` with the system's frame callback, or with
+   `backend::pacer::FramePacer` if it has none.
+5. `Waker::wake` works from any thread and is not lost when it comes
+   before the wait.
+6. A window stays safe to use after its `Platform` is dropped.
+7. Pure logic (tables, parsers, data layouts) goes outside the backend's
+   folder with unit tests.
+8. `rf-app`: the window handle in `Renderer::on_window` and
+   `parent_window`, and the renderer order in `RendererKind::order`.
+9. `rf-access/src/backend/`: a module with `start` (it may return `None`).
+10. `docs/platforms/<name>.md`: how to build, what is not done, and a
+    manual test checklist. A way to type-check from another OS
+    (`scripts/check_windows.sh` with `RF_CHECK_ONLY=1`).
+
 ### 6.1.1 Data between apps, and several windows
 
 - **Formats.** Clipboard, primary selection and drag and drop move
@@ -1063,7 +1128,14 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   for a requested name, which offer to take for what the app wants, and
   the event the received bytes become. Backends only move bytes.
 - **Primary selection** (middle-click paste): `Selection::Primary`, on
-  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`.
+  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`. Windows has none:
+  setting it does nothing, asking gives nothing.
+- **Windows formats.** One table (`backend/windows/formats.rs`) maps MIME
+  types to clipboard formats for the clipboard and for drag and drop: text
+  is `CF_UNICODETEXT`, HTML is "HTML Format", PNG is "PNG", `text/uri-list`
+  is `CF_HDROP`, and any other type is a format registered under its own
+  name. Drops come through an OLE `IDropTarget` per window; with fibers the
+  app answers each `DragEnter` and `DragMove` before OLE gets its reply.
 - **Drag and drop in.** The platform sends `DragEnter` (with the offered
   types), `DragMove`, `DragLeave`, and `Drop` with the data of the
   accepted type. The app answers each enter and move with
@@ -1086,6 +1158,9 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
   `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
   window placed and flipped by us, with a pointer and keyboard grab.
+  Windows: an owned window that never becomes active, placed with the same
+  code as on X11 inside the monitor's work area; with a grab it gets the
+  parent's key events and closes on a press elsewhere.
 - Tests use the headless backend only: it keeps its own clipboards, records
   `accept_drop` and `start_drag`, and `inject_drop` delivers what the
   window accepted. The protocol parsing (Wayland events, XDND messages) is
@@ -1462,8 +1537,13 @@ and layout pass over the row nodes, which incremental layout will cut.
 
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
-  `$AR`. MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
-  directly).
+  `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
+  when they are on `PATH`, else `cl` with `lib` (see
+  `docs/platforms/windows.md`).
+- `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
+  link: for `cargo check` and `cargo clippy` of a target that this machine
+  has no C compiler for. `scripts/check_windows.sh` uses it to type-check
+  the Windows code from Linux or macOS.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.

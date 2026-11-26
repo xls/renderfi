@@ -15,7 +15,8 @@
 //! 4. If the backend needs new public variants, add them to `Backend` and
 //!    `RawHandle` in `lib.rs`. Do not gate them: every OS sees every variant.
 //!
-//! Nothing else in the crate changes.
+//! Nothing else in the crate changes. The full checklist (events, units,
+//! idle cost, docs) is in `docs/DESIGN.md`, "Adding a platform".
 
 use std::sync::Arc;
 use std::time::Duration;
