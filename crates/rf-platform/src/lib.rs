@@ -500,7 +500,9 @@ impl Window {
     /// The buffer size to present right now: [`physical_size`] of the
     /// logical size, or the exact size in device pixels where the window
     /// system counts in those (Windows: a window can be 1001 pixels wide
-    /// at scale 1.5, which is no whole logical size).
+    /// at scale 1.5, which is no whole logical size). On Windows it is
+    /// (0, 0) while the window is minimized: draw nothing then
+    /// (`rf_app::Renderer::draw` skips such a frame).
     pub fn physical_size(&self) -> (u32, u32) {
         self.imp.physical_size()
     }

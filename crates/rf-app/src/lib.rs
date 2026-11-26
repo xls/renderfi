@@ -1,7 +1,9 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: Vulkan when available, else the CPU reference renderer
-//!   (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU renderer of the OS when available, else the CPU
+//!   reference renderer (fatmap). [`RendererKind`] lists them and says
+//!   which ones are tried on which window system; `RF_RENDERER` (`cpu`,
+//!   `vulkan`, `d3d12`) picks one.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -130,26 +132,91 @@ impl AppWindow {
     }
 }
 
-/// The GPU renderer, or the CPU one as a fallback.
+/// The renderers there are. Which one an app gets is decided in one
+/// place: [`RendererKind::order`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RendererKind {
+    /// `rf-vulkan`: Linux (Wayland, X11), and Windows until D3D12 runs.
+    Vulkan,
+    /// `rf-d3d12`: Windows. The crate is being written; until
+    /// [`Renderer`] has it, this kind is skipped.
+    D3d12,
+    /// fatmap on the CPU: works everywhere, also without a GPU.
+    Cpu,
+}
+
+impl RendererKind {
+    /// From a name: the values of `RF_RENDERER`.
+    pub fn parse(name: &str) -> Option<RendererKind> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "vulkan" => RendererKind::Vulkan,
+            "d3d12" => RendererKind::D3d12,
+            "cpu" => RendererKind::Cpu,
+            _ => return None,
+        })
+    }
+
+    /// The renderers to try for a window, best first. The CPU renderer
+    /// is always last, so there is always one that works.
+    ///
+    /// | window system | order |
+    /// |---|---|
+    /// | Wayland, X11 | Vulkan, CPU |
+    /// | Windows | D3D12, Vulkan, CPU |
+    /// | headless | CPU |
+    ///
+    /// `forced` (the value of `RF_RENDERER`) puts one kind first and
+    /// leaves only the CPU renderer behind it.
+    pub fn order(handle: &pf::RawHandle, forced: Option<RendererKind>) -> &'static [RendererKind] {
+        use RendererKind::*;
+        match (forced, handle) {
+            (_, pf::RawHandle::Headless) | (Some(Cpu), _) => &[Cpu],
+            (Some(Vulkan), _) => &[Vulkan, Cpu],
+            (Some(D3d12), _) => &[D3d12, Cpu],
+            (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. }) => &[Vulkan, Cpu],
+            (None, pf::RawHandle::Win32 { .. }) => &[D3d12, Vulkan, Cpu],
+        }
+    }
+}
+
+/// A GPU renderer, or the CPU one as a fallback.
+///
+/// A new GPU backend (D3D12, Metal) adds a variant here, its arm in
+/// [`Renderer::try_new`] and in the `match`es below; the choice itself is
+/// [`RendererKind::order`].
 pub enum Renderer {
+    /// Vulkan.
     Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
     Cpu { surface: Option<Surface> },
 }
 
 impl Renderer {
-    /// Vulkan on the window's surface, else the CPU renderer (with a note on stderr).
+    /// The best renderer for the window (see [`RendererKind::order`];
+    /// `RF_RENDERER` picks one). When a GPU renderer cannot start, a note
+    /// goes to stderr and the next one is tried.
     pub fn new(window: &pf::Window) -> Renderer {
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
-            return Renderer::Cpu { surface: None };
+        let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
+        RendererKind::order(&window.raw_handle(), forced)
+            .iter()
+            .find_map(|kind| Renderer::try_new(*kind, window))
+            .unwrap_or(Renderer::Cpu { surface: None })
+    }
+
+    /// One kind of renderer for the window. `None`: it cannot run here.
+    fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
+        match kind {
+            RendererKind::Vulkan => match VulkanRenderer::new(&VulkanOptions::default()) {
+                Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu { .. })),
+                Err(e) => {
+                    eprintln!("Vulkan not available ({e}); trying the next renderer");
+                    None
+                }
+            },
+            // rf-d3d12 plugs in here: make its renderer for the window's
+            // `RawHandle::Win32` and return the new `Renderer` variant.
+            RendererKind::D3d12 => None,
+            RendererKind::Cpu => Some(Renderer::Cpu { surface: None }),
         }
-        let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("Vulkan not available ({e}); using the CPU renderer");
-                return Renderer::Cpu { surface: None };
-            }
-        };
-        Renderer::on_window(Box::new(gpu), window)
     }
 
     /// A renderer for another window. With Vulkan it shares this one's
@@ -174,6 +241,7 @@ impl Renderer {
         let target = match window.raw_handle() {
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            pf::RawHandle::Win32 { hwnd, hinstance } => gpu.create_win32_target(hinstance, hwnd),
             pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
         };
         match target {
@@ -210,6 +278,9 @@ impl Renderer {
     }
 
     fn draw_frame(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        if pw == 0 || ph == 0 {
+            return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
+        }
         rf_trace::zone!("app.draw");
         // the screen's color stripes, for LCD text (they can change with the screen)
         ui.set_subpixel_order(subpixel_order(window.subpixel()));
@@ -423,6 +494,29 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_order() {
+        use RendererKind::*;
+        let null = std::ptr::null_mut();
+        let wayland = pf::RawHandle::Wayland { display: null, surface: null };
+        let x11 = pf::RawHandle::Xlib { display: null, window: 0 };
+        let win32 = pf::RawHandle::Win32 { hwnd: null, hinstance: null };
+        // Vulkan stays the default on Linux
+        assert_eq!(RendererKind::order(&wayland, None), [Vulkan, Cpu]);
+        assert_eq!(RendererKind::order(&x11, None), [Vulkan, Cpu]);
+        // Windows: D3D12 first, Vulkan while it is missing
+        assert_eq!(RendererKind::order(&win32, None), [D3d12, Vulkan, Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::Headless, None), [Cpu]);
+        // RF_RENDERER
+        assert_eq!(RendererKind::order(&win32, Some(Vulkan)), [Vulkan, Cpu]);
+        assert_eq!(RendererKind::order(&wayland, Some(Cpu)), [Cpu]);
+        assert_eq!(RendererKind::order(&wayland, Some(D3d12)), [D3d12, Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::Headless, Some(Vulkan)), [Cpu]);
+        assert_eq!(RendererKind::parse("CPU"), Some(Cpu));
+        assert_eq!(RendererKind::parse("d3d12"), Some(D3d12));
+        assert_eq!(RendererKind::parse("metal"), None);
+    }
 
     #[test]
     fn png_round_trip() {

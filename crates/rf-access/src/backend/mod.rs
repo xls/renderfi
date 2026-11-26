@@ -11,20 +11,27 @@
 //! or None when it cannot run. The backend calls `link.set_active(true)`
 //! when a screen reader listens (the UI then sends snapshots),
 //! `link.request(..)` for what the screen reader asks, and compares
-//! snapshots with [`crate::diff`] to announce changes. A Windows (UIA) or
-//! macOS (NSAccessibility) backend is a new module and one line here.
+//! snapshots with [`crate::diff`] to announce changes. A new OS is a new
+//! module and one block here. Windows (UIA) has its module with the plan
+//! (`uia.rs`), not the code yet; macOS (NSAccessibility) comes later.
 
 use crate::{Link, Options, Update};
 
 #[cfg(target_os = "linux")]
 mod atspi;
+#[cfg(target_os = "windows")]
+mod uia;
 
 pub(crate) fn start(options: Options, link: Link) -> Option<Box<dyn Fn(Update) + Send>> {
     #[cfg(target_os = "linux")]
     {
         atspi::start(options, link)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        uia::start(options, link)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (options, link);
         None

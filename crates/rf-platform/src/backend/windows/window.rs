@@ -68,6 +68,8 @@ pub struct WindowState {
     hwnd: Cell<HWND>,
     /// Size of the client area in device pixels (at least 1x1).
     client: Cell<(u32, u32)>,
+    /// The window is minimized (it keeps its `client` size for later).
+    minimized: Cell<bool>,
     /// Device pixels per logical pixel: the window's DPI / 96.
     scale: Cell<f32>,
     /// The client size and scale of the last `Resized` event, so the app
@@ -193,6 +195,7 @@ impl WindowState {
         match msg {
             WM_SIZE => {
                 // A minimized window has no client area: keep the last size.
+                self.minimized.set(wparam == SIZE_MINIMIZED);
                 if wparam != SIZE_MINIMIZED {
                     let l = lparam as usize;
                     self.client.set((loword(l).max(1), hiword(l).max(1)));
@@ -446,6 +449,7 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             id,
             hwnd: Cell::new(hwnd),
             client: Cell::new((1, 1)),
+            minimized: Cell::new(false),
             scale: Cell::new(scale),
             reported: Cell::new((0, 0, 0.0)),
             pacer: Cell::new(FramePacer::requested()),
@@ -519,7 +523,9 @@ impl WindowImpl for WindowsWindow {
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        self.state.client.get()
+        // Nothing can be shown in a minimized window (a swapchain cannot
+        // even be made for it): (0, 0) tells the app to skip the frame.
+        if self.state.minimized.get() { (0, 0) } else { self.state.client.get() }
     }
 
     fn subpixel(&self) -> Subpixel {
