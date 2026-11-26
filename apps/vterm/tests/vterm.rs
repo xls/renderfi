@@ -24,6 +24,28 @@ fn columns_with(s: &renderfi::Surface, vt: &Vterm, row: usize, color: u32) -> Ve
 }
 
 #[test]
+fn drops_type_quoted_paths_or_text() {
+    use renderfi::Input;
+    let (mut ui, mut vt) = setup();
+    vt.sync(&mut ui);
+    ui.update(W, H);
+    let offered = vec!["text/uri-list".to_string(), "UTF8_STRING".to_string()];
+    let a = ui.input(Input::DropEnter { x: 100.0, y: 100.0, mimes: offered });
+    assert_eq!(a.iter().map(|a| a.event).collect::<Vec<_>>(), ["drop-enter"]);
+    // files are taken as a file list, and typed as quoted paths
+    assert_eq!(ui.drop_accept().as_deref(), Some("text/uri-list"));
+    let data = b"file:///home/me/a.txt\r\nfile:///tmp/my%20notes.txt\r\n".to_vec();
+    let a = ui.input(Input::Drop { x: 100.0, y: 100.0, mime: "text/uri-list".into(), data });
+    let drop = a.iter().find(|a| a.event == "drop").expect("a drop action");
+    assert_eq!(&*drop.name, vterm::dropped::DROP_ACTION);
+    let files = ui.drop_data().is_some_and(|(m, _)| m == "text/uri-list");
+    let typed = vterm::dropped::dropped_text(drop.payload.as_str().unwrap(), files);
+    assert_eq!(typed, "/home/me/a.txt '/tmp/my notes.txt' ");
+    // the program gets it as a paste
+    assert_eq!(vt.paste(&typed), typed.as_bytes());
+}
+
+#[test]
 fn renders_the_theme_and_cell_colors() {
     let (mut ui, mut vt) = setup();
     let (cols, rows) = vt.size();
@@ -114,7 +136,7 @@ fn drag_selects_and_ctrl_shift_c_copies() {
     let (x, y) = at(6.0, 1.0);
     vt.pointer_move(&ui, x, y, Mods::default());
     vt.pointer_up(&ui, MouseButton::Left, x, y, Mods::default());
-    let ctrl_shift = Mods { ctrl: true, shift: true, alt: false };
+    let ctrl_shift = Mods { ctrl: true, shift: true, ..Mods::default() };
     assert_eq!(vt.key(Key::Char('c'), ctrl_shift), KeyResult::Copy("world\nsecond".into()));
     assert_eq!(vt.key(Key::Char('v'), ctrl_shift), KeyResult::Paste);
     // the selected cells are drawn with the selection color
@@ -184,7 +206,7 @@ fn shell_output_through_a_pty() {
     use rf_term::pty::{Command, Pty, Size};
     use std::io::Read;
     let (mut ui, mut vt) = setup();
-    let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "printf '\\033[32mok\\033[0m %s' \"$TERM\"".into()], env: Command::shell().env, ..Default::default() };
+    let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "printf '\\033[32mok\\033[0m %s' \"$TERM\"".into()], env: Command::shell("vterm", "test").env, ..Default::default() };
     let pty = Pty::spawn(&cmd, Size { cols: 80, rows: 24, ..Default::default() }).expect("spawn");
     let mut r = pty.reader().unwrap();
     let mut buf = [0u8; 1024];
@@ -195,6 +217,6 @@ fn shell_output_through_a_pty() {
         vt.feed(&buf[..n]);
     }
     vt.sync(&mut ui);
-    assert_eq!(vt.term.screen.line(0).text(0, 80, true), "ok xterm-256color");
+    assert_eq!(vt.term.screen.line(0).text(0, 80, true), format!("ok {}", rf_term::terminfo::term()));
     assert_eq!(vt.term.screen.line(0).cells[0].attr.fg, rf_term::Color::Indexed(2));
 }

@@ -53,8 +53,13 @@ pub struct NodeLayout {
     pub text: Option<Arc<TextLayout>>,
     /// The `cursor` property (inherited).
     pub cursor: Atom,
-    /// `pointer-events: none` or `disabled` (inherited down the tree).
+    /// `pointer-events: none`, `disabled` or `inert` (inherited down the tree).
     pub ignores_pointer: bool,
+    /// `inert` here or above: no pointer, no keys, no focus, not in the
+    /// accessibility tree.
+    pub inert: bool,
+    /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
+    pub modal: bool,
     /// The image of an `svg` node.
     pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
@@ -123,10 +128,23 @@ pub(crate) struct StyleInputs<'a> {
     pub focused: Option<NodeId>,
 }
 
+/// Per node flags found while styling: the inherited ones go down the tree.
+#[derive(Clone, Copy, Default)]
+struct Flags {
+    /// Ignores the pointer (inherited).
+    ignores: bool,
+    /// Inert (inherited).
+    inert: bool,
+    /// A focus scope (this node only).
+    modal: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     layouts: Vec<Option<NodeLayout>>,
     order: Vec<NodeId>,
+    /// The nodes with `modal`, in tree order (see `Ui::modal_scope`).
+    pub(crate) modals: Vec<NodeId>,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -138,6 +156,9 @@ pub(crate) struct FrameState {
     visual_version: u64,
     warnings: Vec<String>,
     warned: HashSet<String>,
+    /// `svg` and `image` nodes laid out without their image: (node, src,
+    /// is svg). The Ui takes them after each update (assets/mod.rs).
+    pub(crate) missing: Vec<(NodeId, String, bool)>,
     animator: Animator,
     /// A transition is running: the next update must restyle.
     animating: bool,
@@ -421,7 +442,12 @@ fn pieces<'a>(
     if !rich {
         let own = styles(node).unwrap_or(TextStyle::ROOT);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
+        let hidden = !placeholder && is_password(ctx, node);
+        if hidden {
+            text = Cow::Owned(mask_text(&text));
+        }
+        // a password field shows no composition (input methods are off there, as in browsers)
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
             let at = caret.min(base.len());
@@ -449,7 +475,7 @@ fn pieces<'a>(
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
-/// else `text`. `{name}` placeholders are filled from `text-args`.
+/// else `text`. `{name}` placeholders are filled from `text-args` (see `locale::fill`).
 pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>) -> Cow<'a, str> {
     let Some(n) = ctx.node(node) else { return Cow::Borrowed("") };
     let plain = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
@@ -462,13 +488,38 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
     if args.is_empty() || !template.contains('{') {
         return Cow::Borrowed(template);
     }
-    let mut out = template.to_string();
-    for pair in args.split(';') {
-        if let Some((k, v)) = pair.split_once('=') {
-            out = out.replace(&format!("{{{}}}", k.trim()), v.trim());
-        }
-    }
-    Cow::Owned(out)
+    // `{n:number:2}` writes the value the language's way; plain `{n}` needs no locale
+    let locale = match language {
+        Some(table) if template.contains(':') => crate::locale::Locale::from_table(table),
+        _ => crate::locale::Locale::ENGLISH,
+    };
+    crate::locale::fill(template, args, &locale)
+}
+
+/// The dot a `password` field shows for every character.
+pub(crate) const MASK: char = '\u{2022}';
+
+/// A text field with `password` set: it shows dots.
+pub(crate) fn is_password(ctx: &Context, node: NodeId) -> bool {
+    ctx.node(node).and_then(|n| n.get_set(atoms::PASSWORD)) == Some(&Value::Bool(true))
+}
+
+/// One dot per character of `text`.
+pub(crate) fn mask_text(text: &str) -> String {
+    let n = text.chars().count();
+    let mut out = String::with_capacity(n * MASK.len_utf8());
+    out.extend(std::iter::repeat_n(MASK, n));
+    out
+}
+
+/// A byte offset in `text` as a byte offset in its dots.
+pub(crate) fn mask_offset(text: &str, i: usize) -> usize {
+    text[..i.min(text.len())].chars().count() * MASK.len_utf8()
+}
+
+/// A byte offset in the dots of `text` as a byte offset in `text`.
+pub(crate) fn unmask_offset(text: &str, i: usize) -> usize {
+    text.char_indices().nth(i / MASK.len_utf8()).map_or(text.len(), |(b, _)| b)
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.
@@ -561,6 +612,15 @@ impl Element for El<'_> {
         }
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
+        }
+        if let Some(Value::Atom(v)) = self.node().get_set(atoms::VALIDITY) {
+            use rf_markup::state::{INVALID, USER_INVALID, VALID};
+            s |= match *v {
+                atoms::VALID => VALID,
+                atoms::INVALID => INVALID,
+                atoms::USER_INVALID => INVALID | USER_INVALID,
+                _ => 0,
+            };
         }
         s
     }
@@ -670,6 +730,95 @@ impl<'a> Adapter<'a> {
     }
 }
 
+// Native widgets that place their children (native.rs).
+impl Adapter<'_> {
+    fn text_env(&self) -> crate::native::TextEnv<'_> {
+        crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }
+    }
+
+    fn set(&self, node: NodeId, layout: L::Layout) {
+        let mut tree = self;
+        L::LayoutTree::set_layout(&mut tree, node, layout);
+    }
+
+    /// Give `node` and everything under it an empty box.
+    fn hide(&self, node: NodeId) {
+        self.set(node, L::Layout::default());
+        for &c in self.ctx.node(node).map_or(&[][..], |n| &n.children) {
+            self.hide(c);
+        }
+    }
+
+    /// The node has its box: if its widget places the children, ask it
+    /// where they go and lay out what is inside each of them.
+    fn place_children(&self, node: NodeId) {
+        let Some(hook) = self.native.filter(|n| n.places(node)) else { return };
+        let (Some(cs), Some(r)) = (self.computed(node), self.rect(node)) else { return };
+        // inside a hidden subtree: nothing to place (the children have no boxes)
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if self.computed(n).is_some_and(|c| c.layout.display == L::Display::None) {
+                return;
+            }
+            cur = self.ctx.node(n).and_then(|n| n.parent);
+        }
+        // the content box, from the corner of the border box
+        let content = content_box(Rect::new(0.0, 0.0, r.width, r.height), &cs.layout);
+        let size = crate::native::Size::new(content.width, content.height);
+        let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return };
+        let (mut right, mut bottom) = (0.0f32, 0.0f32);
+        let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
+        for (&child, rect) in children.iter().zip(rects) {
+            let shown = self.computed(child).is_some_and(|c| c.layout.display != L::Display::None);
+            let Some(rc) = rect.filter(|rc| shown && rc.x.is_finite() && rc.y.is_finite()) else {
+                self.hide(child);
+                continue;
+            };
+            let mut tree = self;
+            L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, L::Size { width: Some(content.width), height: Some(content.height) });
+            if let Some(Some(l)) = self.out.borrow_mut().get_mut(child.index().unwrap()) {
+                l.rect.x = content.x + rc.x;
+                l.rect.y = content.y + rc.y;
+                right = right.max(rc.x + l.rect.width);
+                bottom = bottom.max(rc.y + l.rect.height);
+            }
+        }
+        // what a scroll container scrolls over: from the padding box to
+        // the furthest child, plus the padding after it
+        let (b, p) = (cs.layout.border, cs.layout.padding);
+        if let Some(Some(l)) = self.out.borrow_mut().get_mut(node.index().unwrap()) {
+            l.content_size = L::Size { width: content.x - b.left + right + px(p.right), height: content.y - b.top + bottom + px(p.bottom) };
+        }
+    }
+}
+
+impl crate::native::ChildSizer for Adapter<'_> {
+    fn child_size(&self, child: NodeId, available: crate::native::Size) -> crate::native::Size {
+        if self.computed(child).is_none() {
+            return crate::native::Size::default();
+        }
+        let room = |v: f32| match v {
+            v if v.is_infinite() => L::AvailableSpace::MaxContent,
+            v if v > 0.0 => L::AvailableSpace::Definite(v),
+            _ => L::AvailableSpace::MinContent,
+        };
+        let s = L::measure_node(&self, child, L::Size { width: room(available.width), height: room(available.height) });
+        crate::native::Size::new(s.width, s.height)
+    }
+}
+
+/// Is `node` somewhere below `ancestor`?
+fn is_under(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+    let mut cur = ctx.node(node).and_then(|n| n.parent);
+    while let Some(p) = cur {
+        if p == ancestor {
+            return true;
+        }
+        cur = ctx.node(p).and_then(|n| n.parent);
+    }
+    false
+}
+
 /// True if `node` is of type `ty` or derives from it.
 fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
     match (ctx.node(node), ty) {
@@ -678,18 +827,40 @@ fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
     }
 }
 
-/// The image of an `svg` node (None for other nodes or a bad `src`).
+/// Why an `svg` or `image` node has no graphic.
+pub(crate) enum NoImage {
+    /// A broken inline SVG.
+    Bad(String),
+    /// No image of that name (yet): the asset loader may fetch it
+    /// (assets/mod.rs). `placeholder` is the graphic to show meanwhile.
+    Missing { src: String, svg: bool, placeholder: Option<Graphic> },
+}
+
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, String>> {
-    let src = || ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str);
-    if is_kind(ctx, node, svg_type) {
-        return Some(vectors.get(src()?).map(Graphic::Vector));
-    }
-    if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
-        let name = src()?;
-        return Some(images.get(name).cloned().map(Graphic::Pixels).ok_or_else(|| format!("image: no image named '{name}' (set it with Ui::set_image)")));
-    }
-    None
+fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+    let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
+    let svg = is_kind(ctx, node, svg_type);
+    let found = if svg {
+        let src = get(atoms::SRC)?;
+        match vectors.get(src) {
+            Ok(v) => return Some(Ok(Graphic::Vector(v))),
+            Err(e) if src.trim_start().starts_with('<') => return Some(Err(NoImage::Bad(e))),
+            Err(_) => src,
+        }
+    } else if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
+        let src = get(atoms::SRC)?;
+        match images.get(src) {
+            Some(p) => return Some(Ok(Graphic::Pixels(p.clone()))),
+            None => src,
+        }
+    } else {
+        return None;
+    };
+    let placeholder = get(atoms::PLACEHOLDER).and_then(|name| match svg {
+        true => vectors.get(name).ok().map(Graphic::Vector),
+        false => images.get(name).cloned().map(Graphic::Pixels),
+    });
+    Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 
 impl L::LayoutTree for &Adapter<'_> {
@@ -698,6 +869,12 @@ impl L::LayoutTree for &Adapter<'_> {
     fn child_count(&self, node: NodeId) -> usize {
         // text nodes are leaves: their span children are part of the text
         if is_kind(self.ctx, node, self.types.text) {
+            return 0;
+        }
+        // so is a native widget that places its children itself
+        if let Some(n) = &self.native
+            && n.places(node)
+        {
             return 0;
         }
         self.ctx.node(node).map_or(0, |n| n.children.len())
@@ -709,13 +886,13 @@ impl L::LayoutTree for &Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
         // native widgets (native.rs) measure themselves; results are cached
         if let Some(n) = &self.native
-            && let Some(size) = n.measure(self.ctx, node, self.computed(node), crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }, known, available)
+            && let Some(size) = n.measure(self.ctx, node, self.computed(node), self.text_env(), *self, known, available)
         {
             return Some(size);
         }
@@ -899,9 +1076,9 @@ impl FrameState {
         //    variables flow from parent to child.
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
-        // (node, cursor, ignores the pointer, transform is animating)
-        let mut extra: Vec<(NodeId, Atom, bool, bool)> = Vec::new();
-        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
+        // (node, cursor, flags, transform is animating)
+        let mut extra: Vec<(NodeId, Atom, Flags, bool)> = Vec::new();
+        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, Flags::default(), !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
         let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
@@ -921,7 +1098,8 @@ impl FrameState {
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
             {
-                let (text, cursor, ignores, vars) = (prev.style.text, prev.cursor, prev.ignores_pointer, vars.clone());
+                let ignores = Flags { ignores: prev.ignores_pointer, inert: prev.inert, modal: prev.modal };
+                let (text, cursor, vars) = (prev.style.text, prev.cursor, vars.clone());
                 styles[i] = Some(prev.style.clone());
                 extra.push((id, cursor, ignores, false));
                 self.order.push(id);
@@ -1020,9 +1198,15 @@ impl FrameState {
                 Some(Value::Atom(c)) => c,
                 _ => parent_cursor,
             };
-            let ignores = parent_ignores
-                || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
-                || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
+            let inert = parent_ignores.inert || matches!(explicit(atoms::INERT), Some(Value::Bool(true)));
+            let ignores = Flags {
+                ignores: parent_ignores.ignores
+                    || inert
+                    || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
+                    || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true))),
+                inert,
+                modal: matches!(explicit(atoms::MODAL), Some(Value::Bool(true))),
+            };
             extra.push((id, cursor, ignores, transform_animating));
             let text = cs.text;
             styles[i] = Some(cs);
@@ -1059,10 +1243,13 @@ impl FrameState {
                     l.style = cs;
                 }
             }
-            for (id, cursor, ignores, transform_animating) in extra {
+            self.modals = extra.iter().filter(|e| e.2.modal).map(|e| e.0).collect();
+            for (id, cursor, flags, transform_animating) in extra {
                 if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()) {
                     l.cursor = cursor;
-                    l.ignores_pointer = ignores;
+                    l.ignores_pointer = flags.ignores;
+                    l.inert = flags.inert;
+                    l.modal = flags.modal;
                     l.transform_animating = transform_animating;
                 }
             }
@@ -1083,7 +1270,8 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
-        let mut extra_by_index: Vec<(Atom, bool, bool)> = vec![(atoms::DEFAULT, false, false); cap];
+        self.modals = extra.iter().filter(|e| e.2.modal).map(|e| e.0).collect();
+        let mut extra_by_index: Vec<(Atom, Flags, bool)> = vec![(atoms::DEFAULT, Flags::default(), false); cap];
         for (id, c, ig, moving) in extra {
             extra_by_index[id.index().unwrap()] = (c, ig, moving);
         }
@@ -1147,6 +1335,8 @@ impl FrameState {
                             text: None,
                             cursor: extra_by_index[si].0,
                             ignores_pointer: true,
+                            inert: extra_by_index[si].1.inert,
+                            modal: false,
                             image: None,
                             placeholder: false,
                             field: None,
@@ -1161,12 +1351,17 @@ impl FrameState {
                     stack.push((c, rect.x, rect.y));
                 }
             }
-            let (cursor, ignores_pointer, transform_animating) = extra_by_index[i];
+            let (cursor, flags, transform_animating) = extra_by_index[i];
             let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
-                Some(Err(e)) => {
+                Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
                     None
+                }
+                Some(Err(NoImage::Missing { src, svg, placeholder })) => {
+                    // the Ui loads it from its assets or warns (assets/mod.rs)
+                    self.missing.push((id, src, svg));
+                    placeholder
                 }
                 None => None,
             };
@@ -1183,7 +1378,9 @@ impl FrameState {
                 style: cs,
                 text,
                 cursor,
-                ignores_pointer,
+                ignores_pointer: flags.ignores,
+                inert: flags.inert,
+                modal: flags.modal,
                 image,
                 placeholder,
                 field,
@@ -1303,7 +1500,7 @@ impl FrameState {
             out: RefCell::new(vec![None; styles.len()]),
             inline: RefCell::default(),
             text_cache: &self.text_cache,
-            native: inputs.native.map(|store| crate::native::LayoutHook { store, vars: &self.vars, scale: self.pixel_scale, now: inputs.now, focused: inputs.focused }),
+            native: inputs.native.map(|store| crate::native::LayoutHook::new(store, &self.vars, self.pixel_scale, inputs.now, inputs.focused)),
         };
         L::compute_layout(
             &mut &adapter,
@@ -1315,6 +1512,18 @@ impl FrameState {
         // this can change the layout inside a box.
         for &t in &boxed {
             adapter.final_text(t);
+        }
+        // Native widgets that place their children: parents first too. A
+        // text node with boxes under such a widget gets its size only now.
+        if adapter.native.is_some_and(|n| n.placing) {
+            for &id in &self.order {
+                if adapter.native.is_some_and(|n| n.places(id)) {
+                    adapter.place_children(id);
+                    for &t in boxed.iter().filter(|&&t| is_under(ctx, t, id)) {
+                        adapter.final_text(t);
+                    }
+                }
+            }
         }
         (adapter.out.into_inner(), adapter.inline.into_inner())
     }
@@ -1559,6 +1768,43 @@ impl FrameState {
             }
         }
         (x, y)
+    }
+
+    /// Hook for native widgets (native.rs): the other way of `point_in`.
+    /// The box in the window around `r`, a rectangle in the content box of
+    /// `node`, with the scrolling and the transforms at and above the node.
+    pub(crate) fn rect_out(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, r: Rect) -> Rect {
+        let mut chain = vec![node];
+        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
+            chain.push(p);
+        }
+        let mut off = (0.0, 0.0);
+        let mut turns: Vec<Transform> = Vec::new();
+        let mut origin = (0.0, 0.0);
+        for &id in chain.iter().rev() {
+            let Some(l) = self.layout(id) else { continue };
+            match l.placement(off) {
+                None => {}
+                Some(Placement::Offset(moved)) => off = moved,
+                Some(Placement::Matrix(m)) => turns.push(m),
+            }
+            if id == node {
+                origin = (l.content.x - off.0, l.content.y - off.1);
+            } else if l.style.paint.clip
+                && let Some(s) = scroll.get(&id)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        let (x0, y0, x1, y1) = (origin.0 + r.x, origin.1 + r.y, origin.0 + r.x + r.width, origin.1 + r.y + r.height);
+        if turns.is_empty() {
+            return Rect::new(x0, y0, r.width, r.height);
+        }
+        // the innermost transform first, as the picture is drawn
+        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| turns.iter().rev().fold((x, y), |(x, y), m| rf_render::map_point(m, x, y)));
+        let min = corners.iter().fold((f32::MAX, f32::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+        let max = corners.iter().fold((f32::MIN, f32::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
+        Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
     }
 
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {

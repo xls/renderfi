@@ -2,6 +2,7 @@
 //! icon, and expanded / selected state. Plain Rust, no UI: an app builds
 //! it, changes it and gives it to the view.
 
+use renderfi::Value;
 use std::sync::Arc;
 
 /// An item of a [`TreeModel`]. Ids are given by [`TreeModel::add`] and stay
@@ -29,6 +30,10 @@ pub struct Item {
     pub flags: u32,
     /// Free for the app (an object id, an index into its own data).
     pub data: u64,
+    /// Named values for the bindings of a row template: `{item.size}`
+    /// shows the field "size" (see the tree-view docs). Set them with
+    /// [`Item::set_field`]; the view writes the user's edits back here.
+    pub fields: Vec<(Arc<str>, Value)>,
     selected: bool,
     parent: Option<ItemId>,
     children: Vec<ItemId>,
@@ -44,6 +49,18 @@ impl Item {
     }
     pub fn children(&self) -> &[ItemId] {
         &self.children
+    }
+    /// The field `name` (None if it was never set).
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        self.fields.iter().find(|f| &*f.0 == name).map(|f| &f.1)
+    }
+    /// Set the field `name` (see [`Item::fields`]).
+    pub fn set_field(&mut self, name: &str, value: impl Into<Value>) {
+        let value = value.into();
+        match self.fields.iter_mut().find(|f| &*f.0 == name) {
+            Some(f) => f.1 = value,
+            None => self.fields.push((name.into(), value)),
+        }
     }
 }
 
@@ -127,6 +144,11 @@ impl TreeModel {
         id
     }
 
+    /// Set a field of an item, for row templates (see [`Item::fields`]).
+    pub fn set_field(&mut self, id: ItemId, name: &str, value: impl Into<Value>) {
+        self.item_mut(id).set_field(name, value);
+    }
+
     /// Like [`TreeModel::add`], with an icon.
     pub fn add_with_icon(&mut self, parent: Option<ItemId>, label: impl Into<String>, icon: &str) -> ItemId {
         let id = self.add(parent, label);
@@ -154,6 +176,20 @@ impl TreeModel {
         });
         if self.active.is_some_and(|a| !self.contains(a)) {
             self.active = None;
+        }
+    }
+
+    /// Sort the children of every item, and the roots, with `compare`
+    /// (for a click on a column of a tree table). Stable: equal items
+    /// keep their order.
+    pub fn sort_by(&mut self, mut compare: impl FnMut(&Item, &Item) -> std::cmp::Ordering) {
+        let mut lists = std::mem::take(&mut self.roots);
+        lists.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
+        self.roots = lists;
+        for i in 0..self.items.len() {
+            let mut kids = std::mem::take(&mut self.items[i].children);
+            kids.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
+            self.items[i].children = kids;
         }
     }
 
@@ -355,6 +391,33 @@ impl TreeModel {
         list.splice(at..at, items);
         true
     }
+
+    /// Where an item is: its parent and its index among the parent's
+    /// children (or the roots). Keep these before a move to undo it with
+    /// [`TreeModel::restore_positions`].
+    pub fn position(&self, id: ItemId) -> (Option<ItemId>, usize) {
+        let parent = self.parent(id);
+        (parent, self.children_of(parent).iter().position(|&c| c == id).unwrap_or(0))
+    }
+
+    /// Put items back where [`TreeModel::position`] said they were (the
+    /// undo of a move). All are taken out first, then put back in index
+    /// order, so the indexes hold again.
+    pub fn restore_positions(&mut self, places: &[(ItemId, Option<ItemId>, usize)]) {
+        let mut places: Vec<_> = places.iter().copied().filter(|p| self.contains(p.0) && p.1.is_none_or(|q| self.contains(q))).collect();
+        places.sort_by_key(|p| p.2);
+        for &(id, ..) in &places {
+            self.detach(id);
+        }
+        for (id, parent, at) in places {
+            self.items[id.index()].parent = parent;
+            let list = match parent {
+                Some(p) => &mut self.items[p.index()].children,
+                None => &mut self.roots,
+            };
+            list.insert(at.min(list.len()), id);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -387,6 +450,14 @@ mod tests {
         let c = m.add(None, "c");
         assert!(m.apply_move(&TreeMove { items: vec![a, a1], target: c, position: DropPosition::After }));
         assert_eq!(labels(&m, &m.preorder()), ["c", "a", "a2", "a1", "b"]);
+        // undo a move: two items move before a third and come back
+        let mut u = TreeModel::new();
+        let ids: Vec<ItemId> = ["p", "q", "r", "s"].iter().map(|l| u.add(None, *l)).collect();
+        let before: Vec<_> = [ids[2], ids[3]].iter().map(|&i| (i, u.position(i).0, u.position(i).1)).collect();
+        assert!(u.apply_move(&TreeMove { items: vec![ids[2], ids[3]], target: ids[0], position: DropPosition::Before }));
+        assert_eq!(labels(&u, &u.preorder()), ["r", "s", "p", "q"]);
+        u.restore_positions(&before);
+        assert_eq!(labels(&u, &u.preorder()), ["p", "q", "r", "s"]);
         m.remove(a);
         assert_eq!(labels(&m, &m.preorder()), ["c"]);
         assert!(!m.contains(a1));

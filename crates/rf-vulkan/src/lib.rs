@@ -35,11 +35,12 @@ mod timing;
 mod vk;
 
 pub use gpu::Error;
+pub use rf_render::gpu::FrameStats;
 pub use swapchain::SwapchainTarget;
 pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
-use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, TARGET_PAGE, as_bytes};
+use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, PipelineKind, TARGET_PAGE, as_bytes, premultiplied_rgba};
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -84,32 +85,6 @@ pub struct VulkanOptions {
     /// LCD text (a blend per color channel). `None`: on when the GPU has
     /// dual-source blending. `Some(false)`: LCD text is drawn gray.
     pub lcd_text: Option<bool>,
-}
-
-/// Numbers of the last frame.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FrameStats {
-    /// The CPU work of `rf-render::gpu` (batching, new sprites).
-    pub build: BuildStats,
-    /// Draw calls.
-    pub draws: usize,
-    /// Bytes of instance and clip data uploaded (every frame).
-    pub buffer_bytes: usize,
-    /// Bytes of atlas texels uploaded (0 in a steady frame).
-    pub atlas_bytes: usize,
-    /// Render targets filled by a scene or a custom renderer in this frame
-    /// (0 when no shown target was dirty).
-    pub target_fills: usize,
-    /// CPU time to upload buffers and atlas regions and to record the draw
-    /// calls, without `build.micros`.
-    pub record_micros: u128,
-    /// CPU time of the submit call.
-    pub submit_micros: u128,
-    /// Offscreen only: time from submit until the GPU finished the frame
-    /// (includes `submit_micros`).
-    pub gpu_micros: u128,
-    /// Offscreen only: time to copy the pixels into the `Surface`.
-    pub readback_micros: u128,
 }
 
 /// The texture of one atlas page.
@@ -166,7 +141,7 @@ pub struct VulkanRenderer {
     shaders: [VkShaderModule; 3],
     /// One pipeline per target format (dynamic rendering fixes the format)
     /// and kind of batch.
-    pipelines: Vec<(VkFormat, Pipeline, VkPipeline)>,
+    pipelines: Vec<(VkFormat, PipelineKind, VkPipeline)>,
     slots: Vec<FrameSlot>,
     /// The slot the next frame uses.
     next_slot: usize,
@@ -190,6 +165,17 @@ impl VulkanRenderer {
     pub fn new(options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
         let gpu = Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?);
+        Self::with_gpu(gpu, options)
+    }
+
+    /// Another renderer on the same device, for another window: it has its
+    /// own glyph atlas, frames and render targets, and shares the device,
+    /// its queue and the loaded driver. Use it from the same thread.
+    pub fn share_device(&self, options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
+        Self::with_gpu(self.gpu.clone(), options)
+    }
+
+    fn with_gpu(gpu: Arc<Gpu>, options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         // Start with null handles: if a step fails, `Drop` frees what exists.
         let mut r = VulkanRenderer {
             gpu,
@@ -472,9 +458,9 @@ impl VulkanRenderer {
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [self.pipeline(target.format, Pipeline::Plain)?, VK_NULL_HANDLE, VK_NULL_HANDLE];
-        for kind in [Pipeline::Transforms, Pipeline::Lcd] {
-            if self.builder.frame().batches.iter().any(|b| Pipeline::of(b) == kind) {
+        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain)?, VK_NULL_HANDLE, VK_NULL_HANDLE];
+        for kind in PipelineKind::LAZY {
+            if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
                 pipelines[kind as usize] = self.pipeline(target.format, kind)?;
             }
         }
@@ -510,15 +496,13 @@ impl VulkanRenderer {
         s.instances.write(0, instances);
         s.clips.write(0, clips);
 
-        let a = (clear >> 24) as f32 / 255.0;
-        let channel = |shift: u32| ((clear >> shift) & 0xFF) as f32 / 255.0 * a; // premultiplied
         let area = VkRect2D { offset: VkOffset2D::default(), extent: VkExtent2D { width: target.width, height: target.height } };
         let attachment = VkRenderingAttachmentInfo {
             imageView: target.view,
             imageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             loadOp: VK_ATTACHMENT_LOAD_OP_CLEAR,
             storeOp: VK_ATTACHMENT_STORE_OP_STORE,
-            clearValue: VkClearValue { color: [channel(16), channel(8), channel(0), a] },
+            clearValue: VkClearValue { color: premultiplied_rgba(clear) },
             ..Default::default()
         };
         let rendering =
@@ -540,7 +524,7 @@ impl VulkanRenderer {
             (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &s.instances.buffer, &0);
             let mut bound = VK_NULL_HANDLE;
             for batch in frame.batches.iter().filter(|b| b.count > 0) {
-                let pipeline = pipelines[Pipeline::of(batch) as usize];
+                let pipeline = pipelines[PipelineKind::of(batch) as usize];
                 if pipeline != bound {
                     (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                     bound = pipeline;
@@ -711,8 +695,8 @@ impl VulkanRenderer {
     }
 
     /// The pipeline that draws batches of `kind` into a target of `format`.
-    fn pipeline(&mut self, format: VkFormat, kind: Pipeline) -> Result<VkPipeline, Error> {
-        let transforms = kind == Pipeline::Transforms;
+    fn pipeline(&mut self, format: VkFormat, kind: PipelineKind) -> Result<VkPipeline, Error> {
+        let transforms = kind == PipelineKind::Transforms;
         if let Some((_, _, p)) = self.pipelines.iter().find(|(f, k, _)| (*f, *k) == (format, kind)) {
             return Ok(*p);
         }
@@ -747,7 +731,7 @@ impl VulkanRenderer {
             ..Default::default()
         };
         let multisample = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: VK_SAMPLE_COUNT_1_BIT, ..Default::default() };
-        let blend_attachment = blend_state(kind == Pipeline::Lcd);
+        let blend_attachment = blend_state(kind == PipelineKind::Lcd);
         let blend = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: &blend_attachment, ..Default::default() };
         let dynamic_states = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR];
         let dynamic = VkPipelineDynamicStateCreateInfo { dynamicStateCount: 2, pDynamicStates: dynamic_states.as_ptr(), ..Default::default() };
@@ -772,28 +756,6 @@ impl VulkanRenderer {
         })?;
         self.pipelines.push((format, kind, pipeline));
         Ok(pipeline)
-    }
-}
-
-/// What a batch needs from its pipeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pipeline {
-    /// Nearly everything: the plain fragment shader and blend.
-    Plain,
-    /// The fragment shader built with `TRANSFORMS`.
-    Transforms,
-    /// The blend per color channel, for LCD text.
-    Lcd,
-}
-
-impl Pipeline {
-    /// The builder never sets `lcd` and `transformed` on one batch.
-    fn of(batch: &rf_render::gpu::Batch) -> Pipeline {
-        match (batch.lcd, batch.transformed) {
-            (true, _) => Pipeline::Lcd,
-            (false, true) => Pipeline::Transforms,
-            (false, false) => Pipeline::Plain,
-        }
     }
 }
 

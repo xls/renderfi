@@ -13,7 +13,7 @@
     </menu>
     <menu title="Edit" title-key="menu.edit">
       <menu-item on-click="edit.undo" shortcut="Ctrl+Z" text-key="edit.undo">Undo</menu-item>
-      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z" text-key="edit.redo">Redo</menu-item>
+      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text-key="edit.redo">Redo</menu-item>
       <menu-separator/>
       <menu-item on-click="edit.prefs" text-key="edit.prefs">Preferences…</menu-item>
     </menu>
@@ -39,12 +39,14 @@
     </menu>
   </menu-bar>
 
-  <box class="toolbar">
-    <button class="button" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"><text text-key="tool.select">Select</text></button>
-    <button class="button active" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"><text text-key="tool.move">Move</text></button>
-    <button class="button" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
-    <button class="button" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
-    <box class="separator"/>
+  <!-- A toolbar (rf-widgets): one Tab stop, arrow keys, the tool buttons are
+       one group (one is checked), and what does not fit goes into a » menu. -->
+  <toolbar class="toolbar" label="Tools" label-key="panel.tools" on-change="tool">
+    <button class="button" group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"><text text-key="tool.select">Select</text></button>
+    <button class="button" group="tool" checked on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"><text text-key="tool.move">Move</text></button>
+    <button class="button" group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
+    <button class="button" group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
+    <toolbar-separator class="separator"/>
     <toggle id="snap" on-change="snap" text-key="tool.snap" tooltip="Snap to the grid while moving" tooltip-key="tip.snap">Snap</toggle>
     <box class="spacer"/>
     <select id="shading" class="shading" value="solid" on-change="shading" tooltip="Viewport shading" tooltip-key="tip.shading">
@@ -53,7 +55,7 @@
       <option value="material" text-key="shading.material">Material</option>
       <option value="rendered" text-key="shading.rendered">Rendered</option>
     </select>
-  </box>
+  </toolbar>
 
   <!-- The work area is a dock (rf-widgets): drag a tab to move its panel,
        drag the bars between areas to resize them. -->
@@ -62,12 +64,15 @@
       <dock-split axis="row">
         <dock-area size="46">
           <dock-panel id="tools" class="tools" title="Tools" title-key="panel.tools" hide-tab>
-            <button class="tool" on-click="tool.select" tooltip="Select" tooltip-key="tool.select" label-key="tool.select"><svg class="icon" src="select"/></button>
-            <button class="tool active" on-click="tool.move" tooltip="Move" tooltip-key="tool.move" label-key="tool.move"><svg class="icon" src="move"/></button>
-            <button class="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate" label-key="tool.rotate"><svg class="icon" src="rotate"/></button>
-            <button class="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale" label-key="tool.scale"><svg class="icon" src="scale"/></button>
-            <button class="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
-            <button class="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife" label-key="tool.knife"><svg class="icon" src="knife"/></button>
+            <!-- a vertical toolbar: Up/Down move, tooltips show at the side -->
+            <toolbar class="tool-column" orientation="vertical" label="Tools" label-key="panel.tools" on-change="tool">
+              <button class="tool" group="tool" on-click="tool.select" tooltip="Select" tooltip-key="tool.select" label-key="tool.select"><svg class="icon" src="select"/></button>
+              <button class="tool" group="tool" checked on-click="tool.move" tooltip="Move" tooltip-key="tool.move" label-key="tool.move"><svg class="icon" src="move"/></button>
+              <button class="tool" group="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate" label-key="tool.rotate"><svg class="icon" src="rotate"/></button>
+              <button class="tool" group="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale" label-key="tool.scale"><svg class="icon" src="scale"/></button>
+              <button class="tool" group="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
+              <button class="tool" group="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife" label-key="tool.knife"><svg class="icon" src="knife"/></button>
+            </toolbar>
           </dock-panel>
         </dock-area>
 
@@ -98,7 +103,8 @@
 
         <dock-split id="side" axis="column" size="320">
           <dock-area size="210">
-            <dock-panel id="outliner" class="outliner" title="Outliner" title-key="panel.outliner">
+            <dock-panel id="outliner" class="outliner" title="Outliner" title-key="panel.outliner"
+                        on-drop="outliner.files" drop-accept="files">
               <input class="search" placeholder="Search…" placeholder-key="outliner.search" on-change="outliner.filter"/>
               <!-- the items come from a TreeModel the app sets (rf-widgets tree-view) -->
               <tree-view id="outliner-tree" class="outliner-tree" row-height="20" indent="14" label-key="panel.outliner"
@@ -109,37 +115,8 @@
 
           <dock-area>
             <dock-panel id="properties" class="properties" title="Properties" title-key="panel.properties">
-              <box class="section" on-click="toggle.transform"><text>▾</text><text text-key="panel.transform">Transform</text></box>
-              <box class="section-body" id="transform">
-                <box class="field-row"><text class="label" text-key="field.location">Location</text>
-                  <number-field id="loc-x" value="0" step="0.1" precision="2" unit=" m" on-change="transform.location"/>
-                  <number-field id="loc-y" value="1.25" step="0.1" precision="2" unit=" m" on-change="transform.location"/>
-                  <number-field id="loc-z" value="0" step="0.1" precision="2" unit=" m" on-change="transform.location"/></box>
-                <box class="field-row"><text class="label" text-key="field.rotation">Rotation</text>
-                  <number-field id="rot-x" value="0" step="5" precision="0" unit="°" speed="0.5" on-change="transform.rotation"/>
-                  <number-field id="rot-y" value="45" step="5" precision="0" unit="°" speed="0.5" on-change="transform.rotation"/>
-                  <number-field id="rot-z" value="0" step="5" precision="0" unit="°" speed="0.5" on-change="transform.rotation"/></box>
-                <box class="field-row"><text class="label" text-key="field.scale">Scale</text>
-                  <number-field id="scale-x" value="1" step="0.1" on-change="transform.scale"/>
-                  <number-field id="scale-y" value="1" step="0.1" on-change="transform.scale"/>
-                  <number-field id="scale-z" value="1" step="0.1" on-change="transform.scale"/></box>
-              </box>
-
-              <box class="section" on-click="toggle.material"><text>▾</text><text text-key="panel.material">Material</text></box>
-              <box class="section-body" id="material">
-                <box class="field-row"><text class="label" text-key="field.color">Base Color</text>
-                  <color-picker id="base-color" value="#b87333" on-change="material.color" tooltip="Base color" tooltip-key="tip.color"/></box>
-                <box class="field-row"><text class="label" text-key="field.metallic">Metallic</text>
-                  <slider id="metallic" value="1" step="0.05" on-change="material.metallic"/></box>
-                <box class="field-row"><text class="label" text-key="field.roughness">Roughness</text>
-                  <slider id="roughness" value="0.35" step="0.05" on-change="material.roughness"/></box>
-              </box>
-
-              <box class="section" on-click="toggle.modifiers"><text>▾</text><text text-key="panel.modifiers">Modifiers</text></box>
-              <box class="section-body" id="modifiers">
-                <checkbox id="mod-bevel" checked on-change="modifier.bevel" text-key="mod.bevel">Bevel</checkbox>
-                <checkbox id="mod-subdiv" on-change="modifier.subdivision" text-key="mod.subdivision">Subdivision</checkbox>
-              </box>
+              <!-- the rows come from a PropertySchema the app sets (rf-widgets property-grid) -->
+              <property-grid id="props" on-change="props" label-key="panel.properties"/>
             </dock-panel>
           </dock-area>
         </dock-split>

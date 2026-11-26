@@ -2,6 +2,9 @@
 // The UI vertex shader. One instance is one quad (see rf-render::gpu::Instance).
 // It draws 4 vertices per instance as a triangle strip.
 // All positions are device pixels, y down, origin top left.
+//
+// Translated by hand to MSL in shaders/msl/ui.metal: keep the functions there in
+// sync with this file (the list is at its head).
 
 layout(push_constant) uniform Push {
     vec2 viewport; // target size in pixels

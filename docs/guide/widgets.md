@@ -49,11 +49,15 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 | `input(&mut ui, Input) -> Vec<Action>` | `Ui::input` plus widget behavior |
 | `handle(&mut ui, &Action) -> bool` | for one action from `Ui::input`: true if it was a widget action (use it when you call `Ui::input` yourself) |
 | `frame(&mut ui) -> bool` | per frame, after the update |
-| `wake_at() -> Option<f64>` | when the next frame must run without input (a tooltip is waiting), in `Ui::now()` seconds |
+| `wake_at() -> Option<f64>` | when the next frame must run without input (a tooltip or a search-field's change is waiting), in `Ui::now()` seconds |
+| `take_actions() -> Vec<Action>` | actions that came from time passing, after `frame` (a search-field's debounced change) |
 | `popup_open()`, `popup_node()` | is a list, menu or picker open |
 | `close_popup(&mut ui)` | close it |
 | `open_context_menu(&mut ui, menu, x, y)` | open a `context-menu` at a point |
 | `tooltip_node()` | the tooltip node, if shown |
+| `sync(&mut ui, node)` | show one widget's properties in its parts now (after `ui.set`), which saves a second layout |
+| `wants_key(&ui, &key, mods) -> bool` | the focused widget takes this key itself: do not use it as a shortcut |
+| `register_composite(...)` | add a widget type of your own: see "Composite widgets" |
 
 Every widget keeps its state in properties (`value`, `checked`, `min` ...). So markup, data bindings (`value={obj.x}`) and code (`ui.set`) all set it the same way.
 Setting a property from code never sends an action: actions come only from the user.
@@ -127,6 +131,7 @@ A `box` that is a row, centers its children vertically (`align-items: center`), 
 | attribute | meaning |
 |---|---|
 | `tooltip`, `tooltip-key` | text shown after the pointer rests on it for 0.5 s (`rf_widgets::TOOLTIP_DELAY`). Every widget has these |
+| `group` | in a [toolbar](#toolbar): buttons with the same group are exclusive |
 
 The tooltip is a `tooltip` node at the end of the root. It sits under the pointer, or above when there is no room. A press hides it. Use `widgets.wake_at()` in your loop so it shows without more input.
 
@@ -148,6 +153,7 @@ A drop-down list. A click opens the list under it (above if there is no room). K
 | `placeholder` | shown when no option has the value |
 | `on-change` | action name |
 | `option` `value` | what the select stores. Default: the option's text |
+| `required`, `validate` | form validation: an option must be chosen; app validators by name ([App kit](app-kit.md#form-validation)) |
 
 Options can come from data:
 
@@ -211,8 +217,11 @@ A number like in Blender. Drag left or right to change it (hold Shift for ten ti
 | `precision` | 3 | digits after the point |
 | `unit` | empty | text after the number |
 | `text`, `text-key` | empty | a label on the left |
+| `validate` | empty | form validation: app validators by name ([App kit](app-kit.md#form-validation)) |
 
-The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)`.
+The number is written the active language's way: `1,25 m` when the language table has `locale.decimal = ,` (see [App kit](app-kit.md#numbers-and-dates)). Typed numbers can use a point or a comma.
+
+The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)` (English), `number::format_number_in(&ui.locale(), v, precision, unit)`.
 
 ## checkbox and toggle
 
@@ -225,7 +234,7 @@ The field has the class `editing` while typing. Helpers: `number::value`, `numbe
 </box>
 ```
 
-Attributes: `text`, `text-key` (or the content), `on-change`, `checked`, `disabled`. Helpers: `check::checked(ui, node) -> bool`, `check::set_checked(ui, node, on)`.
+Attributes: `text`, `text-key` (or the content), `on-change`, `checked`, `disabled`, and for forms `required` (it must be checked, like "I agree") and `validate`. Helpers: `check::checked(ui, node) -> bool`, `check::set_checked(ui, node, on)`.
 Menu items with `checked` use the same helpers.
 
 ## color-picker
@@ -237,6 +246,230 @@ A swatch. A click opens a popup with a saturation/value square, a hue strip and 
 ```
 
 Colors are `0xAARRGGBB` with straight alpha. Helpers: `color::value(ui, node) -> u32`, `color::set_value(ui, node, argb)`, `color::to_hex`, `color::parse_hex`, `color::hsv_to_argb`, `color::argb_to_hsv`, `color::hsv_to_rgb`, `color::rgb_to_hsv`.
+
+## dialog
+
+A window inside the window: a title bar, content and a row of buttons. A `modal` dialog has a backdrop that fades in, and it is a core focus scope (see [markup](markup.md#focus-scopes-and-inert)): the rest of the UI is inert, Tab and Shift+Tab stay inside, and the focus goes back where it was when it closes. A dialog that is not modal floats over the UI; drag it by its title. Dialogs scale in when they open and fade out when they close.
+
+```html
+<box style="padding: 8">
+  <dialog id="settings" title="Settings" modal open on-close="settings.closed">
+    <checkbox id="autosave" checked>Save every 5 minutes</checkbox>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel text-key="rf.cancel">Cancel</dialog-button>
+      <dialog-button value="apply">Apply</dialog-button>
+      <dialog-button value="ok" default text-key="rf.ok">OK</dialog-button>
+    </dialog-buttons>
+  </dialog>
+</box>
+```
+
+| attribute | meaning |
+|---|---|
+| `title`, `title-key` | the text of the title bar (and the dialog's accessible name) |
+| `open` | the dialog shows. Set it to open the dialog; it is cleared when a button is picked |
+| `modal` | a backdrop, the rest inert, Tab trapped inside |
+| `on-close` | action sent with the event `"close"` when a button is picked; its `payload` is the button's value |
+| `role` | `dialog`, or `alertdialog` for an urgent question |
+| `dialog-button` `value` | the result. Default: its text |
+| `dialog-button` `default` | Enter picks it (also Enter in a one-line input without its own `on-submit`) |
+| `dialog-button` `cancel` | Escape and the close button pick it. Without one, the result is `"cancel"` |
+
+- A dialog in markup is hidden until it opens. Then it moves to the end of the root (in a `dialog-backdrop` when modal), so it paints on top, and it moves back when it closes.
+- Enter or Space on a focused `dialog-button` picks it. Keys no widget inside takes go to the dialog.
+- Dialogs stack: a dialog opened from a dialog is on top, Escape closes only the top one, and the focus goes back to the first one.
+- Popups opened inside a modal dialog (a select's list, a calendar) go inside it, so they still work.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#dialog-markup
+const SETTINGS: &str = r##"
+<box class="app">
+  <button id="open" class="btn" on-click="settings.open"><text>Settings...</text></button>
+  <dialog id="settings" title="Settings" modal on-close="settings.closed">
+    <checkbox id="autosave" checked>Save every 5 minutes</checkbox>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel text-key="rf.cancel">Cancel</dialog-button>
+      <dialog-button value="ok" default text-key="rf.ok">OK</dialog-button>
+    </dialog-buttons>
+  </dialog>
+</box>"##;
+
+/// A dialog in markup opens when `open` is set, and clears it when it closes.
+pub fn settings_action(ui: &mut Ui, a: &Action) {
+    match &*a.name {
+        "settings.open" => ui.set(ui.find("settings").unwrap(), "open", true).unwrap(),
+        "settings.closed" if dialog::result(a) == &Value::from("ok") => { /* keep the settings */ }
+        _ => {}
+    }
+}
+```
+
+Dialogs from code: `open_dialog` takes a `DialogSpec` (title, message, buttons, default, cancel, modal, alert, content nodes, action name). `DialogSpec::new(title, action)` is a modal OK / Cancel dialog. `confirm` and `prompt` are the usual questions. All return the dialog's node at once and never block: the answer comes later as the "close" action. Dialogs made by code are destroyed when they close.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#dialog-api
+/// What the app keeps about its questions.
+#[derive(Default)]
+pub struct Answers {
+    pub delete: Option<bool>,
+    pub name: Option<String>,
+    pub export: Option<String>,
+}
+
+/// Ask: each call opens a dialog and returns at once. The answer comes
+/// later as a "close" action with the name given here.
+pub fn ask(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), renderfi::Error> {
+    widgets.confirm(ui, "Delete preset?", "This cannot be undone.", "preset.delete")?;
+    widgets.prompt(ui, "Rename", "New name:", "Studio light", "preset.rename")?;
+    let buttons = [("cancel", "Cancel", "rf.cancel"), ("png", "PNG", ""), ("exr", "OpenEXR", "")];
+    let spec = DialogSpec { message: "Export as:", buttons: &buttons, default: "png", ..DialogSpec::new("Export", "export") };
+    widgets.open_dialog(ui, &spec)?;
+    Ok(())
+}
+
+/// Read the answers from the actions.
+pub fn answer(a: &Action, answers: &mut Answers) {
+    if a.event != "close" {
+        return;
+    }
+    match (&*a.name, dialog::result(a)) {
+        ("preset.delete", Value::Bool(yes)) => answers.delete = Some(*yes), // confirm: true or false
+        ("preset.rename", Value::String(s)) => answers.name = Some(s.to_string()), // prompt: the text
+        ("preset.rename", _) => answers.name = None,                               // prompt: null when cancelled
+        ("export", v) => answers.export = v.as_str().map(str::to_string),          // the button's value
+        _ => {}
+    }
+}
+```
+
+| `Widgets` function | what it does |
+|---|---|
+| `open_dialog(&mut ui, &DialogSpec) -> NodeId` | build and open a dialog; payload: the picked button's value |
+| `confirm(&mut ui, title, message, action) -> NodeId` | OK / Cancel, role `alertdialog`; payload: `true` or `false` |
+| `prompt(&mut ui, title, message, text, action) -> NodeId` | a text field; payload: the text, or null when cancelled |
+| `close_dialog(&mut ui, node, value)` | close it as if `value` was picked (sends the action) |
+| `open_dialogs() -> Vec<NodeId>` | the open dialogs, the top one last |
+
+`dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`, `dialog-backdrop`.
+
+## Toasts
+
+Short messages that slide in at the bottom right and go away by themselves. `widgets.toast(&mut ui, text, kind, seconds)` shows one (0 seconds: it stays until closed); `toast_action` gives it a button.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#toast-api
+/// Tell the user something without stopping them.
+pub fn notify(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), renderfi::Error> {
+    widgets.toast(ui, "Saved scene.blend", ToastKind::Success, 4.0)?; // gone after 4 s
+    let t = widgets.toast(ui, "12 objects deleted", ToastKind::Info, 6.0)?;
+    widgets.toast_action(ui, t, "Undo", "edit.undo")?; // a click sends edit.undo
+    widgets.toast(ui, "Render failed: no camera", ToastKind::Error, 0.0)?; // stays until closed
+    Ok(())
+}
+```
+
+- `ToastKind::Info`, `Success`, `Warning`, `Error` set the class (`info`, `success`, `warning`, `error`), the icon and the role: `status` for info and success (read when the screen reader is idle), `alert` for warnings and errors (read at once).
+- The pointer over a toast pauses its timer. Its close button, or its action button, dismisses it; it slides out first (`toast.closing`).
+- At most `toast::MAX_TOASTS` (5) show; a new one dismisses the oldest. The newest is at the bottom.
+- The time comes from `Ui::now`: tests use `ui.set_time`, apps wake up at `widgets.wake_at()`.
+- `dismiss_toast(&mut ui, node)` closes one, `toasts()` lists them. Parts: `toast-stack` (move it with CSS: `toast-stack { left: 0; right: auto }`), `toast`, `.toast-icon`, `toast-text`, `toast-action`, `toast-close`.
+
+## combo-box
+
+A text field with a list of suggestions that follows what you type. The options are `option`s, as in a select.
+
+```html
+<combo-box id="font" value="noto" on-change="font" style="width: 200">
+  <option value="noto">Noto Sans</option><option value="serif">Noto Serif</option><option value="fira">Fira Code</option>
+</combo-box>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the chosen option's value, or the typed text |
+| `filter` | `contains` | which options the text suggests: `contains` or `prefix`. Case is ignored |
+| `restrict` | false | only options are values: other text goes back. The first suggestion is highlighted |
+| `placeholder` | empty | shown while the field is empty |
+| `on-change` | | sent when the value changes (Enter, Tab, a click on a suggestion, leaving the field) |
+| `on-input` | | sent with the event `"input"` when the typed text changes |
+
+Keys while typing: Down and Up open the list and move through it, Enter takes the highlighted suggestion (or the text), Escape closes the list (a second Escape puts the old text back), Tab completes the text to the highlighted or first suggestion (and moves on when there is nothing to complete). The field has the role `combobox`, `expanded` while the list shows, and its `active-descendant` names the highlighted suggestion.
+
+Suggestions the app looks up (a search, a big list): answer `on-input` with `set_combo_options`.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#combo-async
+const FONTS: &str = r##"
+<box class="app">
+  <combo-box id="font" value="Noto Sans" on-change="font" on-input="font.search" style="width: 200">
+    <option>Noto Sans</option><option>Noto Serif</option>
+  </combo-box>
+</box>"##;
+
+/// Suggestions from the app: look them up when the text changes.
+pub fn font_action(ui: &mut Ui, widgets: &mut Widgets, a: &Action, all_fonts: &[&str]) {
+    if &*a.name == "font.search" {
+        let typed = combo::text(ui, a.node).to_lowercase();
+        let found: Vec<(&str, &str)> = all_fonts.iter().filter(|f| f.to_lowercase().contains(&typed)).map(|f| (*f, *f)).collect();
+        widgets.set_combo_options(ui, a.node, &found).unwrap();
+    }
+}
+```
+
+Helpers: `combo::value`, `combo::text` (what is typed now), `combo::set_value`, `combo::matches(option, query, prefix)`. Parts: `combo-input`, `combo-arrow`; the list is a popup with the class `combo-popup`.
+
+## date-picker and time-picker
+
+A date field with a popup calendar, and a time of day in fields. Values are ISO 8601 text: `2026-11-26`, `07:30` or `07:30:15` (24 hours).
+
+```html
+<box style="flex-direction: column; gap: 8; padding: 8">
+  <date-picker id="due" value="2026-11-26" min="2026-01-01" max="2026-12-31" week-start="1" week-numbers on-change="due" style="width: 150"/>
+  <time-picker id="start" value="14:05:30" seconds on-change="start"/>
+  <time-picker id="alarm" value="07:30" hour12 on-change="alarm"/>
+</box>
+```
+
+| date-picker attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the date, `YYYY-MM-DD` |
+| `min`, `max` | empty | the first and last date that can be chosen |
+| `week-start` | 1 | the first day of a week: 1 Monday ... 7 (or 0) Sunday |
+| `week-numbers` | false | ISO week numbers in the calendar |
+| `today` | empty | the day marked as today. Empty: the system date (UTC) |
+| `placeholder` | `YYYY-MM-DD` | shown while the field is empty |
+
+Type a date (Enter or leaving the field keeps it; text that is not a date in range goes back; empty text clears it), or click the calendar button (or press Down in the field). In the calendar: arrows move a day or a week, Page Up / Page Down a month (with Shift a year), Home / End to the start or end of the week, Enter or Space choose, Escape closes. `widgets.calendar_cursor()` is the day the keys are on.
+
+| time-picker attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the time, `HH:MM`, or `HH:MM:SS` with `seconds` |
+| `seconds` | false | a seconds field |
+| `hour12` | false | a 12-hour clock with an AM/PM field (the value stays 24 hours) |
+
+Click a field or Tab to it. Up/Down change it (going round), digits type it (two digits, or one that cannot start two, go on to the next field), Left/Right go to the field before or after, A and P choose on the AM/PM field.
+
+Helpers: `date_picker::value(ui, node) -> Option<Date>`, `date_picker::set_value`, `time_picker::value(ui, node) -> Option<Time>`, `time_picker::set_value`. The calendar math is in `rf_widgets::date`, in plain Rust (it is `renderfi::locale::date`, the same code the `{when:date}` placeholders use, see [App kit](app-kit.md#numbers-and-dates)):
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#date-math
+/// Calendar math without crates: the Gregorian calendar, ISO 8601 text.
+pub fn date_math() {
+    let d = Date::parse("2024-02-28").unwrap();
+    assert_eq!(d.add_days(1).to_string(), "2024-02-29"); // a leap year
+    assert_eq!(d.add_months(1).to_string(), "2024-03-28");
+    assert_eq!(Date::new(2024, 1, 31).unwrap().add_months(1).to_string(), "2024-02-29"); // the last day of a shorter month
+    assert_eq!(d.weekday(), Weekday::Wed);
+    assert_eq!(Date::new(2021, 1, 3).unwrap().iso_week(), (2020, 53)); // ISO week numbers
+    let grid = d.month_grid(Weekday::Mon); // the 42 days a calendar shows
+    assert_eq!(grid[0].to_string(), "2024-01-29");
+    assert_eq!(Time::parse("07:30").unwrap().hour12(), (7, false));
+}
+```
+
+Month and day names, Today, OK and Cancel come from the language keys `rf.month.1` ... `rf.month.12`, `rf.weekday.short.1` (Monday) ... `rf.weekday.short.7`, `rf.week.short`, `rf.today`, `rf.am`, `rf.pm`, `rf.ok`, `rf.cancel`, `rf.close`. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
+
+Parts: `date-input`, `date-button`; the calendar is a popup with the class `calendar-popup`: `.calendar-header` with two `calendar-nav` buttons and a `.calendar-title`, a `.calendar-grid` of `.calendar-weekday`, `.calendar-week` and `calendar-day` cells (classes `outside`, `today`, `selected`, `cursor`, and `:disabled` outside `min` and `max`), and a `calendar-today` button. The time-picker's fields are `time-segment`s (classes `hour`, `minute`, `second`, `ampm`) with `time-separator`s.
 
 ## menu-bar, menu, menu-item, context-menu
 
@@ -272,6 +505,7 @@ Choosing an item closes the menu and sends the item's `on-click` action (event `
 | `context-menu` | holds `menu-item`s. Hidden until the app opens it |
 
 **Shortcuts.** `shortcut="Shift+Ctrl+Z"` shows that text in the menu and triggers the item when the key is pressed, whether its menu is open or not.
+An item can have several, separated by commas: `shortcut="Shift+Ctrl+Z, Ctrl+Y"`. Any of them triggers it; the menu shows the first (`Ctrl+,` is the comma key).
 Modifiers are `Ctrl`, `Shift`, `Alt`, `Cmd` (also `Super`, `Meta`). Keys are one character or `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F24`.
 Shortcuts work while no text is typed and no popup is open. Disabled items are skipped. `rf_widgets::widgets::shortcut::parse(text)` shows how a text is read.
 
@@ -368,6 +602,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `on-rename` | | an item was renamed (`rename`) |
 | `on-move` | | items were dropped (`move`). The app applies the move |
 | `on-context-menu` | | a right click (`context-menu`): open a menu at the action's `x`, `y` |
+| `on-edit` | | the user changed a widget in a template row (`edit`); the payload is the item id |
+| `on-sort` | | the user clicked a column with a `sort` key (`sort`); the payload is the key. The app sorts |
 
 **The model.** The items live in a `TreeModel` that you own and give to the view with `widgets.set_tree_model(&mut ui, tree, model)`. Change it later through `widgets.tree_model_mut(tree)`: the view follows at the next `widgets.frame`. `tree_model(tree)` reads it, `tree_visible(tree)` lists the rows in order.
 
@@ -377,6 +613,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `add(parent, label)`, `add_with_icon(parent, label, svg_name)` | add an item as the last child (`None`: a root). Returns its `ItemId` |
 | `remove(id)` | remove an item and everything inside it |
 | `item(id)`, `item_mut(id)` | read it, or change `label`, `icon`, `expanded`, `flags` and `data` (a number of yours, like an object id) |
+| `set_field(id, name, value)`, `item(id).field(name)` | named values of an item, for the bindings of a row template (below) |
+| `sort_by(\|a, b\| ...)` | sort the children of every item (for a click on a column) |
 | `roots()`, `children_of(parent)`, `parent(id)`, `depth(id)`, `preorder()`, `len()` | read the structure |
 | `set_expanded(id, on)`, `set_expanded_all(id, on)` | open or close one item, or a whole subtree |
 | `selected()`, `is_selected(id)`, `set_selected(id, on)`, `select_only(id)`, `clear_selection()`, `active()`, `set_active(id)` | the selection and the active item |
@@ -401,6 +639,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `Rename { item, old }` | `item` has its new label. `old` was the label before |
 | `Move(TreeMove)` | items were dropped (`items`, `target`, `position`: `Before`, `After` or `Into`). **Nothing changed yet**: call `model.apply_move(&m)` |
 | `ContextMenu { item }` | a right click, on an item (now selected) or on empty space |
+| `Edit { item, field }` | a widget in a template row was changed: `field` of `item` has the new value |
+| `Sort { column, key, descending }` | a click on column number `column`. **Nothing is sorted yet**: sort the model, for example with `sort_by` |
 
 Style it with CSS: `tree-body`, `tree-row` (classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`), `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-toggle` (class `off`), `tree-drop-line`, `tree-rename`. Rows have the role `treeitem` with `level`, `expanded` and `selected`. Register item icons with `ui.add_svg`.
 
@@ -471,6 +711,555 @@ pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action)
 }
 ```
 
+### Row templates and columns: widgets in every row
+
+Put a `tree-template` in the tree-view and every row is built from its markup instead of the fixed twirl, icon, label and toggles. It takes any markup and widgets. `{item.x}` binds a property to field `x` of the row's item: `label`, `icon` and `id` are the item's own, every other name is a field you set with `model.set_field(id, name, value)`. A missing field leaves the widget at its default.
+
+```rust
+// from: crates/renderfi/examples/guide_tree.rs#tree-table
+/// A layer panel: every row is built from the template. `{item.x}` shows
+/// field `x` of the row's item; the k-th `tree-cell` is under the k-th column.
+const LAYERS: &str = r##"
+<box class="app">
+  <tree-view id="layers" class="card grow" row-height="26" on-edit="layer.edit" on-sort="layer.sort">
+    <tree-columns>
+      <tree-column sort="label">Layer</tree-column>
+      <tree-column width="34">On</tree-column>
+      <tree-column width="96">Blend</tree-column>
+      <tree-column id="by-opacity" width="84" sort="opacity">Opacity</tree-column>
+    </tree-columns>
+    <tree-template>
+      <tree-cell><tree-indent/><tree-twirl/><tree-icon/><tree-label/></tree-cell>
+      <tree-cell><checkbox checked={item.visible}/></tree-cell>
+      <tree-cell><select class="grow" value={item.blend}>
+        <option value="normal">Normal</option><option value="add">Add</option><option value="multiply">Multiply</option>
+      </select></tree-cell>
+      <tree-cell><number-field class="grow" value={item.opacity} min="0" max="100" step="5" precision="0" unit=" %"/></tree-cell>
+    </tree-template>
+  </tree-view>
+</box>"##;
+
+/// The fields of an item are what the bindings of its row show.
+pub fn layer_model() -> TreeModel {
+    let mut model = TreeModel::new();
+    let comp = model.add(None, "Comp 1");
+    model.set_expanded(comp, true);
+    for (name, blend, opacity) in [("Comp 1", "normal", 100.0), ("Title", "normal", 100.0), ("Glow", "add", 60.0), ("Footage", "normal", 100.0), ("Shadow", "multiply", 35.0)] {
+        let id = if name == "Comp 1" { comp } else { model.add(Some(comp), name) };
+        model.set_field(id, "visible", true);
+        model.set_field(id, "blend", blend);
+        model.set_field(id, "opacity", opacity);
+    }
+    model
+}
+
+/// The view writes an edit into the item's field before the app sees the
+/// action. The action's payload is the item id; the event has the field.
+pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<String> {
+    match (&*a.name, widgets.tree_event(tree).cloned()) {
+        ("layer.edit", Some(TreeEvent::Edit { item, field })) => {
+            let item = widgets.tree_model(tree)?.item(item);
+            let value = match item.field(&field)? {
+                Value::Bool(b) => b.to_string(),
+                Value::Float(f) => f.to_string(),
+                other => other.as_str()?.to_string(),
+            };
+            Some(format!("{}: {field} = {value}", item.label))
+        }
+        ("layer.sort", Some(TreeEvent::Sort { key, descending, .. })) => {
+            // the view only asks: sort the model the way your data needs
+            let number = |i: &rf_widgets::tree_view::Item| i.field(&key).and_then(Value::as_f32).unwrap_or(0.0);
+            widgets.tree_model_mut(tree)?.sort_by(|a, b| {
+                let order = if &*key == "label" { a.label.cmp(&b.label) } else { number(a).total_cmp(&number(b)) };
+                if descending { order.reverse() } else { order }
+            });
+            Some(format!("sort by {key}, descending: {descending}"))
+        }
+        _ => None,
+    }
+}
+```
+
+- **The parts the view fills.** `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label` and `tree-toggle` (the k-th one is toggle k of the model) work in a template as they do in the built-in row: the view sets them from the item. Leave out what you do not want. Renaming in place needs a `tree-label`.
+- **Rows are reused.** The template is built once per row node, about as many as fit on screen. While scrolling, a row node shows another item: the view sets only the fields that differ. This is the same data binding as `repeat`, so no node is built or destroyed.
+- **Edits go back.** When the user changes a bound property (checks the box, chooses in the select, types a number), the view writes the new value into the item's field and sends `on-edit` (event `"edit"`, payload: the item id, `TreeEvent::Edit { item, field }`). The model has the value before your code sees any action of that input. A widget's own action (its `on-change`) still comes; `widgets.tree_item_at(&ui, action.node)` gives the tree-view and the item of the row it is in. Changes you make to the model are not edits.
+- **Pointer.** A press on a widget in a row (anything that can take the focus) belongs to the widget: it does not select the row, start a drag or rename.
+- **Keys.** With the focus on the tree-view the arrow keys move between rows as before. Tab goes into the widgets of the active item's row, then through them; Tab after the last one leaves the tree-view, Shift+Tab before the first one goes back to it. Escape in a row widget also goes back to the tree-view. Keys in a row widget are the widget's: typing in a field does not search items. Do not put an `id` on nodes in a template (it would be there once per row).
+- **Popups.** A select or color picker opened from a row closes when the tree-view scrolls. When a row node gets another item (a far scroll, a changed model), a popup from it closes and the focus goes from its widgets to the tree-view.
+
+**Columns.** A `tree-columns` child is a header that stays at the top while the rows scroll. Each `tree-column` in it sizes one `tree-cell` of every row: the k-th cell is as wide as the k-th column. A column with a `width` has that width; one without takes the room that is left. The user drags the right edge of a column to resize it (your code may also set `width`). A click on a column with a `sort` key sets its `order` to `asc`, then `desc` (an arrow shows it; other columns lose theirs) and sends `on-sort`: the view sorts nothing itself, so sort the model in your handler.
+
+| | attribute | meaning |
+|---|---|---|
+| `tree-column` | `width` | pixels. Not set: the room that is left |
+| | `sort` | the key sent with `on-sort`. Empty: a click does nothing |
+| | `order` | `asc` or `desc` while the rows are sorted by this column. Set by the view on a click |
+
+Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
+
+Speed: with 100 000 items and four widgets per row a wheel step costs about 0.8 ms (0.15 ms with the built-in rows); nearly all of it is the style and layout pass over the row nodes (`cargo run --release -p rf-widgets --example tree_bench`).
+## toolbar
+
+A row (or column) of buttons and other widgets. It has one Tab stop, arrow keys, exclusive groups and an overflow menu.
+
+```html
+<toolbar label="Edit" on-change="mode" style="width: 420">
+  <button on-click="file.new" tooltip="New"><text>New</text></button>
+  <button on-click="file.save"><text>Save</text></button>
+  <toolbar-separator/>
+  <button group="mode" checked on-click="mode.object"><text>Object</text></button>
+  <button group="mode" on-click="mode.edit"><text>Edit</text></button>
+  <toolbar-separator/>
+  <toggle on-change="snap">Snap</toggle>
+</toolbar>
+```
+
+| attribute | meaning |
+|---|---|
+| `orientation` | `horizontal` (a row, the default) or `vertical` (a column). A vertical toolbar has the class `vertical` |
+| `on-change` | sent when a button of a group gets checked. `node`: the toolbar, `target`: the button |
+| `button` `group` | buttons with the same group are exclusive: a click checks one (`checked`, so CSS can use `:checked`) and unchecks the others |
+
+- **Keys.** Tab stops at one item only (roving focus): the item used last, at first the checked button or the first item. The arrow keys move between the items (Left/Right in a row, Up/Down in a column), Home and End go to the ends, Enter or Space press a button. A widget in the toolbar keeps the keys it uses: a select keeps Up/Down, and Left/Right still move on.
+- **Groups.** The buttons' own `on-click` actions are sent as usual; the toolbar's `on-change` comes after. A button of a group needs no `on-click`.
+- **Overflow.** Items that do not fit are hidden from the end, and a » button (`toolbar-overflow`) opens a menu of them (the popup list of menus): buttons, checkboxes and toggles. A select or a slider is not listed: put those early in the toolbar. A separator hides with the item after it.
+  The toolbar measures its room from its own size, so let it fill the space (stretch, or `flex-grow: 1` in the direction it runs). A toolbar that sizes itself to its items never overflows.
+- **Tooltips** of the items of a vertical toolbar show at its side, not under the pointer.
+- Roles: `toolbar` (named by `label`), `separator`.
+
+A vertical tool column, like the modeler's:
+
+```html
+<toolbar orientation="vertical" label="Tools" on-change="tool" style="width: 40; height: 200">
+  <button group="tool" checked on-click="tool.move" tooltip="Move"><svg src="move"/></button>
+  <button group="tool" on-click="tool.rotate" tooltip="Rotate"><svg src="rotate"/></button>
+  <toolbar-separator/>
+  <button on-click="tool.knife" tooltip="Knife"><svg src="knife"/></button>
+</toolbar>
+```
+
+Helpers: `toolbar::checked(ui, toolbar, "mode") -> Option<NodeId>`, `toolbar::set_checked(ui, button)` (it unchecks the rest of its group; sends no action).
+
+## tabs
+
+Pages with a strip of tabs above them, outside the dock.
+
+```html
+<tabs active="0" closable on-change="page" on-close="page.close" style="width: 360; height: 120">
+  <tab title="Scene" title-key="tab.scene"><text>Objects, cameras and lights.</text></tab>
+  <tab title="Render"><text>Engine and samples.</text></tab>
+  <tab title="Output"><text>Resolution and file format.</text></tab>
+</tabs>
+```
+
+| attribute | meaning |
+|---|---|
+| `active` | index of the page that shows (default 0) |
+| `closable` | on `tabs`: every tab has a close button. On one `tab`: only it |
+| `on-change` | sent when the user shows another page |
+| `on-close` | sent when the user closes a tab: `target` is the `tab`. The app removes it (`ui.destroy`) or keeps it |
+| `tab` `title`, `title-key` | the text of the tab |
+
+- A click on a tab shows its page. Keys on the focused tab: Left/Right show the tab before or after, Home/End the first and last, Delete closes a closable tab. Tab stops at the active tab only.
+- When the tabs do not fit, arrows at the ends scroll them (`tab-scroll`, class `off` at an end), and a newly active tab scrolls into view.
+- An indicator line (`tab-indicator`) slides to the active tab: it has a `transition` on `left` and `width` in the default look.
+- Roles: `tablist`, `tab` (selected), `tabpanel`.
+
+Helpers: `tabs::active(ui, tabs)`, `tabs::set_active(ui, tabs, 2)`, `tabs::pages(ui, tabs)`.
+
+## accordion
+
+Sections that open and shut, like the modeler's property panels.
+
+```html
+<accordion multiple on-change="section" style="width: 280">
+  <accordion-section title="Transform" title-key="panel.transform" open>
+    <number-field value="1.25" unit=" m"/>
+  </accordion-section>
+  <accordion-section title="Material">
+    <slider value="0.35"/>
+  </accordion-section>
+</accordion>
+```
+
+| attribute | meaning |
+|---|---|
+| `accordion` `multiple` | more than one section may be open. Without it, opening one shuts the others |
+| `accordion` `on-change` | sent when the user opens or shuts a section: `target` is the section |
+| `accordion-section` `title`, `title-key` | the header text |
+| `accordion-section` `open` | the body shows |
+
+- A click on a header, or Enter or Space on the focused header, opens or shuts it. Up/Down move between headers, Home/End go to the ends.
+- The body slides: the widget sets its `height` to 0 when shut and back to `auto` when open, so a `transition` on `height` animates both ways (the default look has one; see [CSS](css.md)). A shut section has the class `closed`.
+- The content of a section moves into its `accordion-body`, also content added later.
+- Roles: the header is a `button` with `expanded`; the body is a `region` named by the title.
+
+Helpers: `accordion::is_open(ui, section)`, `accordion::set_open(ui, section, true)` (no action, other sections stay).
+
+## radio and radio-group
+
+Radios of which one is chosen.
+
+```html
+<radio-group value="solid" on-change="shading">
+  <radio value="wire">Wireframe</radio>
+  <radio value="solid">Solid</radio>
+  <radio value="rendered" disabled>Rendered</radio>
+</radio-group>
+```
+
+| attribute | meaning |
+|---|---|
+| `radio-group` `value` | the `value` of the chosen radio |
+| `radio-group` `on-change` | sent when the user chooses another radio |
+| `radio` `value` | stored in the group when chosen. Default: its text |
+| `radio` `text`, `text-key` | the label (or the content) |
+| `radio` `on-change` | for a radio outside a group: it only checks itself |
+
+- The chosen radio is `checked` (`:checked` in CSS). A click chooses. The arrow keys (any direction) choose the radio before or after, skipping disabled ones, and wrap around. Tab stops at the chosen radio only.
+- Radios may sit in rows inside the group.
+- Roles: `radiogroup`, `radio` (checked).
+
+## segmented
+
+A row of buttons of which one is chosen. It works like a radio-group; a thumb (`segmented-thumb`) slides under the chosen segment.
+
+```html
+<box style="flex-direction: row; gap: 8">
+  <segmented value="grid" on-change="view">
+    <segment value="list"><text>List</text></segment>
+    <segment value="grid"><text>Grid</text></segment>
+  </segmented>
+  <segmented value="move">
+    <segment value="select" tooltip="Select"><svg src="select"/></segment>
+    <segment value="move" tooltip="Move"><svg src="move"/></segment>
+  </segmented>
+</box>
+```
+
+`segmented` has `value` and `on-change`; `segment` has `value`, `tooltip` and `tooltip-key`. Put a text or an icon in a segment. Roles: `radiogroup` and `radio`.
+
+Helpers for both: `radio::value(ui, group)`, `radio::set_value(ui, group, "grid")`, `radio::items(ui, group)`, `radio::item_value(ui, item)`.
+
+## progress and spinner
+
+A progress bar, and a turning arc for "busy".
+
+```html
+<box style="flex-direction: column; gap: 8; width: 240">
+  <progress value="0.4"/>
+  <progress value="30" max="60"/>
+  <progress indeterminate/>
+  <spinner/>
+</box>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `value` | 0 | how far, from 0 to `max` |
+| `max` | 1 | the value when done |
+| `indeterminate` | false | unknown progress: the bar gets the class `indeterminate` and its fill runs along it (a `@keyframes` animation in the default look) |
+
+- The fill (`progress-fill`) is `value / max` of the width, set in percent: a new value needs no layout of its own, and a `transition` on `width` makes it glide.
+- A `spinner` is an `svg` with an arc; the default look turns it with `@keyframes` and `transform: rotate`. Size and color it with CSS (`width`, `height`, `color`).
+- Roles: `progressbar`. A bar's accessible value is like "40%"; a spinner is named "Busy" (set `label` to say more).
+- A running animation keeps `ui.is_animating()` true: the app draws frames while a spinner shows.
+
+Helpers: `progress::value(ui, bar)`, `progress::set_value(ui, bar, 0.75)`, `progress::fraction(ui, bar)`.
+
+## breadcrumbs
+
+The path to where the user is, as links.
+
+```html
+<breadcrumbs style="width: 360">
+  <crumb on-click="go" value="/">Home</crumb>
+  <crumb on-click="go" value="/projects">Projects</crumb>
+  <crumb on-click="go" value="/projects/renderfi">renderfi</crumb>
+  <crumb>widgets.css</crumb>
+</breadcrumbs>
+```
+
+- Every `crumb` is a link with its own `on-click` (tell them apart by `value` or `id`). The last one is where the user is: class `current`, `selected`.
+- The crumbs must be children of `breadcrumbs`. The widget puts a `crumb-separator` before every crumb but the first.
+- When the path does not fit, the crumbs after the first collapse into a … button (`crumb-more`) that opens a menu of them; choosing one sends its `on-click`. The first and the last crumb always show.
+- Keys: Enter or Space on a focused crumb clicks it; Left/Right move along the path.
+- Roles: `navigation`, `link`.
+
+Helpers: `breadcrumbs::crumbs(ui, bar)`.
+
+## search-field
+
+A text field with a search icon and a clear button. Its change is debounced: it comes once typing stops.
+
+```html
+<search-field placeholder="Search objects…" delay="0.3" on-change="find" on-submit="find.go" style="width: 240"/>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the typed text (set it to change the text; no action) |
+| `placeholder`, `placeholder-key` | empty | shown while empty |
+| `delay` | 0.3 | seconds without typing before `on-change` is sent. 0: after every edit |
+| `on-change` | | the search should run: after the pause, or at once when cleared |
+| `on-submit` | | Enter. A waiting change is sent first |
+
+- `value` follows every edit at once; only the action waits.
+- **A debounced change comes from time passing, not from an input event.** Read it with `widgets.take_actions()` after `widgets.frame()` (the next `widgets.input` also returns it), and wake up at `widgets.wake_at()`.
+- The clear button (`search-clear`) shows while there is text. A click on the field outside the text types in it. The field has the class `focused` while its input has the focus (CSS has no `:focus-within`).
+- Roles: the input is a `searchbox`.
+
+Helpers: `search::value(ui, field)`, `search::set_value(ui, field, "cube")`.
+
+## password-field
+
+A text field that shows dots, with a button that shows the text.
+
+```html
+<password-field placeholder="Password" on-change="pw" on-submit="login" style="width: 240"/>
+```
+
+| attribute | meaning |
+|---|---|
+| `value` | the typed text |
+| `placeholder`, `placeholder-key` | shown while empty |
+| `revealed` | the text shows instead of dots |
+| `on-change` | sent after every edit |
+| `on-submit` | Enter |
+
+- The input has the core `password` flag ([markup](markup.md)): a dot per character, the text cannot be copied, and screen readers hear dots.
+- The eye button (`password-toggle`, `checked` while revealed, named "Show password" or "Hide password") flips `revealed`; a click keeps typing in the field, Enter or Space on the focused button keep the focus there.
+
+Helpers: `password::value(ui, field)`, `password::set_value(ui, field, "")`, `password::set_revealed(ui, field, true)`.
+
+## property-grid
+
+An inspector: the properties of the selected objects as rows of labels and editors, in categories that slide open and shut. It edits app objects described by a schema, or UI nodes through reflection.
+
+```html
+<property-grid id="props" schema="lamp" search filter="" on-change="props" style="height: 300"/>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `schema` | empty | the name of a schema kept in the `Ui` (`ui.set_schema(name, schema)`, or `rfSetPropertySchema` from C). The grid follows when the name gets another schema |
+| `filter` | empty | show only rows whose label or id contains this text (any case). Closed categories show open while it is set |
+| `search` | false | show a search box at the top that sets `filter` |
+| `on-change` | | action name for every event of the grid. The action's `event` is `preview`, `change`, `browse`, `copy` or `paste` |
+
+**The schema.** A `PropertySchema` is categories with fields. It is plain data with builder functions (no macros). The grid never sees your objects: it knows fields by their id.
+
+| `Field` | editor | value |
+|---|---|---|
+| `Field::number(id, label)` | `number-field` (drag, type, arrows); `.slider()` makes it a `slider` | `PropValue::Number` |
+| `Field::int(id, label)` | `number-field` with whole numbers | `PropValue::Int` |
+| `Field::angle(id, label)` | `number-field` in degrees | `PropValue::Number` |
+| `Field::bool(id, label)` | `checkbox`; `.inline()` puts the label in the checkbox and uses the whole row | `PropValue::Bool` |
+| `Field::choice(id, label, &[(value, label)])` | `select` | `PropValue::Text` (the option's value) |
+| `Field::color(id, label)` | `color-picker` | `PropValue::Color` |
+| `Field::text(id, label)` | `input` | `PropValue::Text` |
+| `Field::path(id, label)` | `input` and a browse button (the app opens the file dialog) | `PropValue::Text` |
+| `Field::vec2`, `vec3`, `vec4` | a row of number fields; `.labels(&["X", "Y", "Z"])` | `PropValue::Vec2`, `Vec3`, `Vec4` |
+| `Field::group(id, label, fields)`, `Field::array(id, label, len, item)` | a row with a twirl; its fields are under it | none |
+
+| option | meaning |
+|---|---|
+| `.range(min, max)`, `.step(s)`, `.precision(digits)`, `.unit(" m")` | for numbers (each number of a vector) |
+| `.default(value)` | the value "Reset to default" goes back to |
+| `.read_only()`, `.hidden()` | shown but not editable; not shown |
+| `.visible_when(id, value)` | show the field only while the field `id` has this value |
+| `.label_key(key)`, `Category::title_key(key)` | labels from the language table |
+| `.doc(text)` | a tooltip on the row |
+| `Category::new(id, title)`, `.field(f)`, `.collapsed()` | a section; `collapsed` starts closed |
+
+```rust
+// from: crates/renderfi/examples/guide_propgrid.rs#schema
+/// What the app edits. The grid never sees this type: it knows fields by id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lamp {
+    pub name: String,
+    pub position: [f64; 3],
+    pub kind: String,
+    pub color: u32,
+    pub power: f64,
+    pub cone: f64,
+    pub shadows: bool,
+}
+
+/// The rows of the inspector: categories with fields. A field has an id
+/// (yours), a label, a kind and options.
+pub fn lamp_schema() -> PropertySchema {
+    PropertySchema::new()
+        .category(
+            Category::new("object", "Object")
+                .field(Field::text("name", "Name"))
+                .field(Field::vec3("position", "Position").unit(" m").step(0.1).precision(2).labels(&["X", "Y", "Z"]).default([0.0, 0.0, 0.0])),
+        )
+        .category(
+            Category::new("light", "Light")
+                .field(Field::choice("kind", "Type", &[("point", "Point"), ("spot", "Spot")]).default("point"))
+                .field(Field::color("color", "Color").default(0xFFFF_FFFFu32))
+                .field(Field::number("power", "Power").range(0.0, 2000.0).step(10.0).precision(0).unit(" W").slider().default(100.0))
+                // shown only while Type is Spot
+                .field(Field::angle("cone", "Cone").range(1.0, 180.0).default(45.0).visible_when("kind", "spot"))
+                .field(Field::bool("shadows", "Shadows").default(true)),
+        )
+}
+
+/// How the grid reads an object: one value per field id.
+impl PropertyObject for Lamp {
+    fn property(&self, id: &str) -> Option<PropValue> {
+        Some(match id {
+            "name" => self.name.as_str().into(),
+            "position" => self.position.into(),
+            "kind" => self.kind.as_str().into(),
+            "color" => self.color.into(),
+            "power" => self.power.into(),
+            "cone" => self.cone.into(),
+            "shadows" => self.shadows.into(),
+            _ => return None,
+        })
+    }
+}
+
+impl Lamp {
+    /// Apply a change from the grid. `component`: one number of a vector.
+    pub fn set(&mut self, id: &str, component: Option<usize>, value: &PropValue) {
+        match (id, component, value) {
+            ("name", _, PropValue::Text(s)) => self.name = s.clone(),
+            ("position", Some(i), PropValue::Number(x)) => self.position[i] = *x,
+            ("position", None, PropValue::Vec3(v)) => self.position = *v,
+            ("kind", _, PropValue::Text(s)) => self.kind = s.clone(),
+            ("color", _, PropValue::Color(c)) => self.color = *c,
+            ("power", _, PropValue::Number(x)) => self.power = *x,
+            ("cone", _, PropValue::Number(x)) => self.cone = *x,
+            ("shadows", _, PropValue::Bool(b)) => self.shadows = *b,
+            _ => {}
+        }
+    }
+}
+```
+
+**Values.** Give the schema with `widgets.set_property_schema(&mut ui, grid, schema)` (or by name). Then tell the grid the values through `widgets.property_grid_mut(grid)`:
+
+| `PropertyGrid` | what it does |
+|---|---|
+| `set_value(id, value)` | show a value. False when the value does not fit the field's kind |
+| `set_values(id, &[values])` | the values of several objects: the first one shows, and "—" where they differ (each number of a vector on its own) |
+| `show(&[&dyn PropertyObject])` | read every field from your objects (`PropertyObject::property(id)`) |
+| `value(id)`, `is_mixed(id)`, `field(id)`, `fields()`, `len()` | read back |
+| `set_collapsed(id, closed)`, `is_collapsed(id)` | a category or a group |
+| `set_schema(schema)` | another schema (the rows are made at the next `widgets.frame`) |
+| `editors(id)`, `row_node(id)`, `category_node(id)`, `built_rows()` | the nodes, for tests and tools |
+
+Setting a value that is already shown costs nothing, and a new value touches only its own row. So after any change in your objects, call `show` again.
+
+**Events.** The grid never changes your objects. It queues `PropertyEvent`s and sends the `on-change` action; read them with `widgets.property_events(grid)`. A change comes in two steps, so one drag is one undo step:
+
+| `PropertyEvent` | action event | meaning |
+|---|---|---|
+| `Change(c)` with `c.commit == false` | `preview` | the user is dragging or typing: show the value live |
+| `Change(c)` with `c.commit == true` | `change` | the change is done: record one undo step. `c.old` is the value before the drag |
+| `Browse { field }` | `browse` | the browse button of a file path: open a dialog, then set the value |
+| `Copy { field, text }` | `copy` | "Copy value": put `text` on the clipboard |
+| `Paste { field }` | `paste` | "Paste value": call `widgets.paste_property(&mut ui, grid, field, clipboard_text)` |
+
+`PropertyChange` has `field`, `component`, `value`, `old` and `commit`. With `component: None` the `value` is the whole value. With `Some(i)` the user edited number `i` of a vector and `value` is that number: with several objects selected, set only that number in each of them. A click, a key or a list choice sends only the commit. Escape while typing in a text field brings the old text back (a commit with the old value). The widgets must get their input through `widgets.input`.
+
+```rust
+// from: crates/renderfi/examples/guide_propgrid.rs#events
+const INSPECTOR: &str = r##"
+<box class="app">
+  <property-grid id="props" class="card grow" search on-change="props" style="padding: 6; min-height: 0"/>
+  <text class="muted" text={props.status}/>
+</box>"##;
+
+/// The selected lamps and the undo stack: the app owns both.
+pub struct Scene {
+    pub lamps: Vec<Lamp>,
+    pub selected: Vec<usize>,
+    /// One entry per finished change: the lamps as they were before it.
+    pub undo: Vec<Vec<Lamp>>,
+    /// The lamps before the change in progress (a drag, typing).
+    before: Option<Vec<Lamp>>,
+    /// What "Copy value" put on the clipboard (a real app calls the window's clipboard).
+    pub clipboard: String,
+}
+
+/// Show the selected lamps: values that differ between them show as "—".
+pub fn show_selection(widgets: &mut Widgets, grid: NodeId, scene: &Scene) {
+    let lamps: Vec<&dyn PropertyObject> = scene.selected.iter().map(|&i| &scene.lamps[i] as &dyn PropertyObject).collect();
+    widgets.property_grid_mut(grid).unwrap().show(&lamps);
+}
+
+/// Call it for every action named "props". The grid changed nothing in
+/// the scene: the app applies each change to every selected lamp.
+pub fn props_action(ui: &mut Ui, widgets: &mut Widgets, grid: NodeId, scene: &mut Scene) {
+    for event in widgets.property_events(grid) {
+        match event {
+            PropertyEvent::Change(c) => {
+                // the first step of a change remembers the scene for undo
+                let before = scene.before.take().unwrap_or_else(|| scene.lamps.clone());
+                for &i in &scene.selected {
+                    scene.lamps[i].set(&c.field, c.component, &c.value);
+                }
+                if c.commit {
+                    scene.undo.push(before); // one undo step per drag
+                } else {
+                    scene.before = Some(before); // a live preview: more will follow
+                }
+            }
+            PropertyEvent::Copy { text, .. } => scene.clipboard = text,
+            PropertyEvent::Paste { field } => {
+                // the grid sends a Change if the text fits the field
+                widgets.paste_property(ui, grid, &field, &scene.clipboard);
+            }
+            PropertyEvent::Browse { .. } => {} // open a file dialog, then set the value
+        }
+    }
+    ui.set_data("props.status", format!("{} undo steps", scene.undo.len()));
+}
+```
+
+**What the user can do.**
+
+- Click a category header or the row of a group to open and close it (Enter or Space when it has the focus).
+- Tab goes through the editors. Up and Down go to the row above and below, also while typing; Left and Right change a focused number.
+- Right-click a row: Copy value, Paste value, Reset to default. From code: `widgets.reset_property(&mut ui, grid, field)` and `paste_property`. Text forms: `1.25`, `1 2 3` for a vector, `true`, `#b87333`, an option's value or label (`PropValue::to_text`, `Field::parse`).
+- Type in the search box.
+
+**UI nodes.** `widgets.inspect(&mut ui, grid, &[nodes])` shows the reflected properties of nodes of one type, grouped by the category of each property (`Layout`, `Flex`, `Text`... for the built-in ones; a property without a category goes under the name of the type that declared it). The grid reads the values from the nodes and sets them itself when the user edits; the events still come. Give your own properties a category with `PropDesc::new(name, kind, default).with_category("Material")`.
+
+```rust
+// from: crates/renderfi/examples/guide_propgrid.rs#nodes
+const NODE_PAGE: &str = r##"
+<box class="app" style="flex-direction: row">
+  <box class="card" style="width: 150"><slider id="volume" max="10" value="4"/></box>
+  <property-grid id="inspect" class="card grow" filter="m" style="padding: 6; min-height: 0"/>
+</box>"##;
+
+/// Show the reflected properties of a UI node. The grid reads the values
+/// from the node and sets them when the user edits.
+pub fn inspect_node(ui: &mut Ui, widgets: &mut Widgets) {
+    let (grid, volume) = (ui.find("inspect").unwrap(), ui.find("volume").unwrap());
+    widgets.inspect(ui, grid, &[volume]).unwrap();
+}
+```
+
+**Fast with many fields.** A row is one empty node until it comes into view; only then its label and editors are made. A schema of 500 fields builds in about 0.2 ms and shows after a first layout of about 1.5 ms (`cargo run --release -p rf-widgets --example grids`).
+
+Style it with CSS: `property-grid`, `prop-search`, `prop-category` (class `closed`) with `.prop-twirl` and `prop-title`, `prop-body` (classes `closed`, `nested`), `prop-row` (classes `group`, `closed`, `inline`, `read-only`, `mixed`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. An editor that shows "—" has the class `mixed`. The menu texts have the language keys `property.copy`, `property.paste`, `property.reset`, and the search box `property.search`.
+
+## data-grid
+
+A table for a lot of data, in the class of a spreadsheet: virtual in both directions, with a sticky header, frozen columns, cell selection, editing in place, sorting, and copy and paste. It has its own page: [data-grid.md](data-grid.md).
+
+```html
+<box style="flex-direction: column; height: 200">
+  <data-grid id="table" frozen-columns="1" footer on-change="table.edit" style="flex-grow: 1"/>
+</box>
+```
+
 ## chart and markdown
 
 Two content widgets live in their own crates, with their own page: [charts and Markdown](charts-and-markdown.md).
@@ -488,7 +1277,7 @@ A widget is a node type: new properties, plus new defaults for the base type's p
 /// and handler. Markup can use it by name, CSS can still change every default, and its events come
 /// back as actions like those of any node. (From C: `rfRegisterType`.)
 pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
-    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let value = PropDesc::new("value", Kind::Float, 0.5).with_flags(flags::PAINT).with_doc("0 to 1");
     let defaults: [(&str, Value); 6] = [
         ("width", "24px".into()),
         ("height", "24px".into()),
@@ -516,8 +1305,216 @@ pub fn knob_action(ui: &mut Ui, a: &renderfi::Action, start: &mut f32) {
 ```
 
 - `ctx.derive_type(name, base, doc, defaults)` is the short form without new properties.
-- Parts a widget needs (a thumb, a label) are child nodes: build them when your code first sees the widget (as `Widgets::frame` does for the built-in ones), keep them in sync with its properties, and give them types too.
+- Parts a widget needs (a thumb, a label) are child nodes. A widget with parts and code of its own is a composite widget: see the next section.
 - For widgets with a lot of content, keep few nodes: pool rows like the tree-view does, or draw with a `canvas`.
+
+## Composite widgets
+
+A node type alone has no code: the app turns the knob above. When a widget needs parts and behavior of its own (a thumb that follows a value, keys, a popup), write it as a **composite widget**: implement `rf_widgets::Composite` and register it in `Widgets`. It then lives like the built-in widgets, which work the same way:
+
+| step | what happens |
+|---|---|
+| `build(ui, node)` | once per node, when `Widgets` first sees it (at `Widgets::new` or the next `widgets.frame`): add the parts as child nodes |
+| `sync(ui, node)` | after `build`, after every change of the UI (markup, bindings, `ui.set`) and from `Widgets::sync(ui, node)`: show the properties in the parts |
+| `action(cx, action)` | an action of the node, one of its parts or a node in its popup, when its name starts with `widget:` |
+| `key(cx, key, mods) -> bool` | a key while the widget, a part or its popup has the focus; true when used |
+| `picked(cx, source)` | the user chose a row of a list opened with `cx.open_list` |
+| `wants_key(ui, node, key, mods) -> bool` | the focused widget takes this key itself: `Widgets::wants_key` tells the app not to use it as a shortcut |
+| `frame(ui, widgets, nodes) -> bool` | once per `widgets.frame` with all nodes of the type: work that needs the layout; true asks for another frame |
+| `wake_at() -> Option<f64>` | when a frame must run without input |
+
+Only `build` and `sync` are required. One object serves all nodes of the type; a widget's state is in its node's properties, so bindings, CSS and undo see it.
+
+```rust
+// from: crates/renderfi/examples/guide_composite.rs#widget
+/// `<stepper value="12" min="6" max="72">`: a number between a minus and a
+/// plus button. Left/Right step it, Home/End go to the ends. A click on the
+/// number opens a list of the `option` children (presets).
+pub struct Stepper;
+
+fn value(ui: &Ui, node: NodeId) -> f64 {
+    number(ui, node, ui.context().intern("value"))
+}
+
+fn range(ui: &Ui, node: NodeId) -> (f64, f64) {
+    (number(ui, node, ui.context().intern("min")), number(ui, node, ui.context().intern("max")))
+}
+
+impl Stepper {
+    /// A change by the user: keep the value in range, show it, tell the app.
+    fn set(&self, cx: &mut CompositeCx, v: f64) -> Result<(), Error> {
+        let (min, max) = range(cx.ui, cx.node());
+        let v = snap(v, min, max, 1.0);
+        if v != value(cx.ui, cx.node()) {
+            cx.ui.set(cx.node(), "value", v)?;
+            self.sync(cx.ui, cx.node())?; // show it now, not at the next frame
+            cx.changed(); // the node's on-change action
+        }
+        Ok(())
+    }
+}
+
+impl Composite for Stepper {
+    /// Once per node: the parts. They go before the children from markup.
+    fn build(&self, ui: &mut Ui, node: NodeId) -> Result<(), Error> {
+        for (i, (ty, text)) in [("stepper-button", "−"), ("stepper-value", ""), ("stepper-button", "+")].into_iter().enumerate() {
+            let p = add(ui, node, i, ty, "")?;
+            ui.set(p, atoms::TEXT, text)?;
+        }
+        Ok(())
+    }
+
+    /// After every change: the properties shown in the parts.
+    fn sync(&self, ui: &mut Ui, node: NodeId) -> Result<(), Error> {
+        let (v, (min, max)) = (value(ui, node), range(ui, node));
+        ui.set(part(ui, node, 0)?, atoms::DISABLED, v <= min)?;
+        ui.set(part(ui, node, 1)?, atoms::TEXT, format!("{v}"))?;
+        ui.set(part(ui, node, 2)?, atoms::DISABLED, v >= max)?;
+        ui.set(node, atoms::VALUE_TEXT, format!("{v}")) // for screen readers
+    }
+
+    /// `widget:` actions of the node and its parts. `a.node` is the part.
+    fn action(&mut self, cx: &mut CompositeCx, a: &Action) -> Result<(), Error> {
+        let node = cx.node();
+        match (&*a.name, a.event) {
+            ("widget:stepper-step", "click") => {
+                let up = part(cx.ui, node, 2)? == a.node;
+                self.set(cx, value(cx.ui, node) + if up { 1.0 } else { -1.0 })
+            }
+            ("widget:stepper-presets", "click") => {
+                let sources: Vec<NodeId> = children(cx.ui, node)[3..].to_vec();
+                cx.open_list(ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current: None, keep_focus: false })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Keys while the stepper has the focus. True: the key was used.
+    fn key(&mut self, cx: &mut CompositeCx, key: &Key, _mods: Modifiers) -> Result<bool, Error> {
+        let (v, (min, max)) = (value(cx.ui, cx.node()), range(cx.ui, cx.node()));
+        let to = match key {
+            Key::Left | Key::Down => v - 1.0,
+            Key::Right | Key::Up => v + 1.0,
+            Key::Home => min,
+            Key::End => max,
+            _ => return Ok(false),
+        };
+        self.set(cx, to).map(|_| true)
+    }
+
+    /// A row of the list was chosen: `source` is the `option` it shows.
+    fn picked(&mut self, cx: &mut CompositeCx, source: NodeId) -> Result<(), Error> {
+        let text = cx.ui.get(source, atoms::TEXT)?;
+        match text.as_str().and_then(|s| s.parse().ok()) {
+            Some(v) => self.set(cx, v),
+            None => Ok(()),
+        }
+    }
+}
+```
+
+Register the type with `widgets.register_composite(ui, name, base, props, defaults, widget)`. Like `add_type`, `defaults` are CSS text for properties of the base. The type also gets `tooltip`, `tooltip-key` and `on-change` properties, a `parts-built` flag that `Widgets` sets, and `on-key` and `on-hover` defaults that bring its keys and tooltips to `Widgets`. Give the parts their own types, with `widget:` handler names as defaults.
+
+```rust
+// from: crates/renderfi/examples/guide_composite.rs#register
+/// Register the type in `Widgets`, and the types of its parts. What every
+/// stepper has (layout, role, handlers) is a default of the types.
+pub fn register(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), Error> {
+    let f = |name: &str, v: f64, doc: &str| prop(name, Kind::Float, v, doc);
+    let props = vec![f("value", 0.0, "The number."), f("min", 0.0, "Smallest value."), f("max", 100.0, "Largest value.")];
+    let defaults = [("flex-direction", "row"), ("align-items", "center"), ("focusable", "true"), ("role", "spinbutton")];
+    widgets.register_composite(ui, "stepper", "box", props, &defaults, Stepper)?;
+    let ctx = ui.context_mut();
+    let button = [("on-click", "widget:stepper-step"), ("focusable", "false"), ("cursor", "pointer"), ("width", "22"), ("text-align", "center")];
+    add_type(ctx, "stepper-button", "text", "The minus or plus of a stepper. Made by the widget.", &button, vec![])?;
+    let number = [("on-click", "widget:stepper-presets"), ("cursor", "pointer"), ("flex-grow", "1"), ("text-align", "center")];
+    add_type(ctx, "stepper-value", "text", "The number of a stepper. Made by the widget.", &number, vec![])?;
+    Ok(())
+}
+
+const STYLE: &str = r#"
+stepper { height: 24; border-radius: 4; background-color: var(--field); border-width: 1; border-color: var(--line) }
+stepper:focus { border-color: var(--accent) }
+stepper-button:hover { color: var(--accent) }
+stepper-button:disabled { opacity: 0.35 }
+"#;
+
+const PAGE: &str = r##"
+<box class="app">
+  <text class="title">Text</text>
+  <box class="row"><text class="label">Font size</text>
+    <stepper id="size" style="width: 110" value="12" min="6" max="72" on-change="size" tooltip="Size in points">
+      <option>12</option><option>24</option><option>48</option>
+    </stepper></box>
+  <box class="row"><text class="label">Columns</text><stepper id="cols" style="width: 110" value={page.columns} min="1" max="4"/></box>
+</box>"##;
+```
+
+`Widgets` must exist before the type is registered, and the type before markup uses it. So make `Widgets` first here; `widgets.frame` builds the parts of widgets loaded later.
+
+```rust
+// from: crates/renderfi/examples/guide_composite.rs#use
+/// The widget in a page. Make `Widgets` first, register, then load markup.
+pub fn stepper_demo() -> Vec<String> {
+    let mut ui = common::base_ui();
+    let mut widgets = Widgets::new(&mut ui).unwrap();
+    register(&mut ui, &mut widgets).unwrap();
+    ui.set_stylesheet("stepper", STYLE).unwrap();
+    ui.set_data("page.columns", 2.0); // a binding is a property change: `sync` shows it
+    let mut h = Harness::with_widgets(ui, widgets, PAGE, (300.0, 150.0));
+    let (size, cols) = (h.ui.find("size").unwrap(), h.ui.find("cols").unwrap());
+    assert_eq!(h.ui.get(part(&h.ui, cols, 1).unwrap(), "text").unwrap().as_str(), Some("2"));
+
+    let mut said = Vec::new();
+    let mut hear = |ui: &Ui, actions: Vec<Action>| {
+        // the app sees only its own action; `widget:` actions stay inside
+        said.extend(actions.iter().filter(|a| &*a.name == "size").map(|a| format!("size = {}", value(ui, a.node))));
+    };
+    let plus = h.center_of(part(&h.ui, size, 2).unwrap());
+    let a = h.click_at(plus, renderfi::PointerButton::Primary);
+    hear(&h.ui, a);
+    let a = h.press_on("size", Key::Left);
+    hear(&h.ui, a);
+    let a = h.press_on("size", Key::End);
+    hear(&h.ui, a);
+    // a click on the number opens the presets; the second row is 24
+    let number = h.center_of(part(&h.ui, size, 1).unwrap());
+    h.click_at(number, renderfi::PointerButton::Primary);
+    let popup = h.widgets.popup_node().expect("the list is open");
+    h.png("composite");
+    let row = h.center_of(children(&h.ui, popup)[1]);
+    let a = h.click_at(row, renderfi::PointerButton::Primary);
+    hear(&h.ui, a);
+    assert_eq!(h.ui.focused(), Some(size)); // the popup gave the focus back
+    said
+}
+```
+
+Run it: `cargo run --release -p renderfi --example guide_composite` (writes `out/guide/composite.png`).
+
+The context `CompositeCx` has `ui`, `widgets` and `node()`, and:
+
+| call | |
+|---|---|
+| `changed()` | send the node's `on-change` action (event `"change"`) to the app |
+| `send(action)` | send any action to the app |
+| `open_popup(class, role) -> NodeId` | an empty popup under the widget, with the focus; fill it with any nodes. Their `widget:` actions and keys come to `action` and `key` |
+| `open_list(ListSpec { sources, class, role, item_role, current })` | a popup list with one row per source node (`option`, `menu-item`, `menu-separator`); the choice comes to `picked` |
+| `popup()`, `close_popup()` | the widget's open popup |
+
+A popup closes on a press outside or Escape and gives the focus back to the widget. `Widgets::open_popup` and `Widgets::open_list` do the same with an `Anchor` (`Below(rect)` or `Point(x, y)`).
+
+A UI with no composite widget pays one test per frame for all this. With them, `sync` runs only after something changed, and `frame` once per type, not per node.
+
+### Markup, composite or native?
+
+| use | when | cost |
+|---|---|---|
+| plain markup and CSS, maybe a node type with defaults (`add_type`) | the look is boxes and text and the app (or CSS `:hover`, `:checked`, transitions) does the rest: cards, toolbars, a knob the app turns | nothing extra |
+| a composite widget (`Composite`) | a reusable control made of a few styled parts with its own keys, drags, popups and `on-change`: a stepper, a rating, a tag field, a date picker. Its parts are nodes, so CSS themes them and screen readers see them | a few nodes per widget; code runs on input and on change |
+| a native widget ([native-widgets.md](native-widgets.md)) | the content is too much or too free for nodes: thousands of items, curves, a text engine, a graph, a plot. It measures, paints and handles input itself | one node; you paint, hit test and describe accessibility yourself |
+
+Start at the top and go down only when the row above cannot do it. A composite widget may contain native widgets and the other way round.
 
 ## Styling widgets
 
@@ -534,9 +1531,24 @@ The widgets set only what they need to work. `STYLE` is the default look. Change
 | number-field | `number-field`, `number-field.editing`, `number-label`, `number-value`, `number-arrow`, `number-editor` |
 | color-picker | `color-picker`, `color-swatch`, `.color-popup`, `color-sv`, `color-hue`, `color-cursor`, `color-hex` |
 | tooltip | `tooltip` |
+| property-grid | `property-grid`, `prop-category`, `prop-title`, `prop-body`, `prop-row`, `prop-label`, `prop-cells`, `prop-search` |
+| dialog | `dialog` (`.open`, `.closing`, `.modal`), `dialog-backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button` (`[default]`), `.dialog-input` |
+| toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`, `.closing`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` |
+| combo-box | `combo-box`, `combo-box.open`, `combo-input`, `combo-arrow`, `.combo-popup` |
+| date-picker | `date-picker`, `date-input`, `date-button`, `.calendar-popup`, `calendar-nav`, `calendar-day`, `calendar-today` (see above) |
+| time-picker | `time-picker`, `time-segment` (`.hour`, `.minute`, `.second`, `.ampm`), `time-separator` |
 | time-ruler | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` |
+| toolbar | `toolbar`, `toolbar.vertical`, `toolbar-separator`, `toolbar-overflow` (`.open`), `.popup-icon` (icons in its menu) |
+| tabs | `tabs`, `tab`, `tab-strip`, `tab-list`, `tab-button` (`.active`), `tab-title`, `tab-close`, `tab-indicator`, `tab-scroll` (`.left`, `.right`, `.off`) |
+| accordion | `accordion`, `accordion-section` (`.closed`), `accordion-header`, `accordion-arrow`, `accordion-title`, `accordion-body` |
+| radio | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` (`radio:checked radio-dot`) |
+| segmented | `segmented`, `segment` (`:checked`), `segmented-thumb` |
+| progress, spinner | `progress` (`.indeterminate`), `progress-fill`, `spinner` |
+| breadcrumbs | `breadcrumbs`, `crumb` (`.current`), `crumb-separator` (`.more`), `crumb-more` |
+| search-field | `search-field` (`.focused`), `search-icon`, `search-input`, `search-clear` |
+| password-field | `password-field` (`.focused`), `password-input`, `password-toggle` (`:checked`) |
 
-Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`.
+Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`.
 When you make a slider thumb wider, set the same width as `right` of `slider-rail`.
 
 Popups are absolutely placed nodes at the end of the root, so they paint on top. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.

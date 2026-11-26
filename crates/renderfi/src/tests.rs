@@ -298,6 +298,54 @@ fn key(ui: &mut Ui, k: Key, mods: Modifiers) -> Vec<Action> {
 }
 
 #[test]
+fn password_fields_show_dots() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "padding: 10; gap: 4").unwrap();
+    let plain = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    let field = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    ui.set(field, "password", true).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    let caret_x = |ui: &mut Ui, node, text: &str| {
+        ui.focus(Some(node));
+        ui.set(node, "text", text).unwrap();
+        ui.update(300.0, 100.0);
+        key(ui, Key::End, none);
+        ui.update(300.0, 100.0);
+        ui.ime_area().unwrap().x
+    };
+    // every character is one dot: a text of wide letters ends where one of thin letters does
+    let (wide, thin) = (caret_x(&mut ui, field, "WWWW"), caret_x(&mut ui, field, "iiii"));
+    assert_eq!(wide, thin);
+    assert!(caret_x(&mut ui, plain, "WWWW") > caret_x(&mut ui, plain, "iiii"));
+
+    // editing works on the real text (é is two bytes, one dot)
+    caret_x(&mut ui, field, "pässwort");
+    key(&mut ui, Key::Left, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("pässwot"));
+    key(&mut ui, Key::Home, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("psswot"));
+    // a click lands between two characters
+    let r = ui.layout(field).unwrap().content;
+    ui.input(Input::PointerDown { x: r.x + r.width - 2.0, y: r.y + 5.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerUp { x: r.x + r.width - 2.0, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.input(Input::Text("!".into()));
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("psswot!"));
+
+    // the text is never copied, and screen readers hear dots
+    key(&mut ui, Key::Char('a'), Modifiers { ctrl: true, ..none });
+    assert_eq!(ui.selection().map(|s| (s.1, s.2)), Some((0, 7)));
+    assert_eq!(ui.selected_text(), None);
+    ui.update(300.0, 100.0);
+    assert!(ui.dump_accessibility().contains("textbox value=\"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\""), "{}", ui.dump_accessibility());
+}
+
+#[test]
 fn text_field_editing() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();
@@ -528,7 +576,7 @@ fn a_property_change_restyles_only_what_it_can_reach() {
         name: "pane".into(),
         base: Some("box".into()),
         doc: "".into(),
-        props: vec![crate::PropDesc { name: "axis".into(), kind: crate::Kind::String, default: "".into(), flags: 0, doc: "".into() }],
+        props: vec![crate::PropDesc::new("axis", crate::Kind::String, "")],
     })
     .unwrap();
     let root = ui.load_markup(r#"<box><pane id="p"><box class="leaf" id="a"/><box class="leaf"/><box class="leaf"/></pane></box>"#).unwrap();
@@ -2359,6 +2407,322 @@ fn css_variables_can_be_read_by_code() {
     assert_eq!(ui.css_var(child, "--local"), Some("4"));
     assert_eq!(ui.css_var(root, "--local"), None);
     assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
+}
+
+// ---- focus scopes and inert ---------------------------------------------------
+
+const SCOPES: &str = r#"<box style="flex-direction: column">
+     <box id="a" on-click="a" on-dismiss="pop" style="width: 20; height: 20"/>
+     <box id="b" on-click="b" on-key="b.key" style="width: 20; height: 20"/>
+     <box id="area" on-press="area" style="width: 100; height: 20"/>
+   </box>"#;
+
+fn tab(ui: &mut Ui, shift: bool) -> Option<NodeId> {
+    ui.input(Input::Key { key: Key::Tab, pressed: true, mods: Modifiers { shift, ..Default::default() } });
+    ui.focused()
+}
+
+/// A modal box at the end of the root: it has two focusable children.
+fn open_modal(ui: &mut Ui, left: f32) -> (NodeId, NodeId, NodeId) {
+    let root = ui.context().root().unwrap();
+    let m = ui.add(Some(root), "box", &format!("position: absolute; left: {left}; top: 0; width: 100; height: 100; on-key: m.key; focusable: false")).unwrap();
+    ui.set(m, "modal", true).unwrap();
+    let x = ui.add(Some(m), "box", "width: 20; height: 20; on-click: x").unwrap();
+    let y = ui.add(Some(m), "box", "width: 20; height: 20; on-click: y").unwrap();
+    ui.update(400.0, 200.0);
+    (m, x, y)
+}
+
+#[test]
+fn a_modal_scope_traps_tab_and_gives_the_focus_back() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let b = ui.find("b").unwrap();
+    ui.focus(Some(b));
+    ui.update(400.0, 200.0);
+    let (m, x, y) = open_modal(&mut ui, 200.0);
+    assert_eq!(ui.modal_scope(), Some(m));
+    assert_eq!(ui.focused(), Some(x), "the scope takes the focus: its first focusable node");
+    assert_eq!([tab(&mut ui, false), tab(&mut ui, false), tab(&mut ui, true)], [Some(y), Some(x), Some(y)], "Tab goes round inside");
+    // closing it gives the focus back
+    ui.destroy(m).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.modal_scope(), None);
+    assert_eq!(ui.focused(), Some(b));
+}
+
+#[test]
+fn outside_a_modal_scope_is_inert() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (m, x, _) = open_modal(&mut ui, 200.0);
+    // no clicks, presses or dismisses outside; keys go to the scope
+    let acts = click(&mut ui, 10.0, 30.0);
+    assert!(acts.is_empty(), "{acts:?}");
+    assert_eq!(ui.hit_test(10.0, 50.0), None);
+    assert_eq!(ui.hit_test(205.0, 5.0), Some(x));
+    let acts = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
+    assert_eq!(acts.iter().map(|a| &*a.name).collect::<Vec<_>>(), ["m.key"], "Escape does not dismiss nodes outside; the scope gets the key");
+    // only the scope is in the accessibility tree
+    let dump = ui.dump_accessibility();
+    assert!(dump.contains("button [200 0 20x20] focused") && !dump.contains("[0 0 20x20]"), "{dump}");
+    // a modal that stops being modal closes the scope
+    ui.set(m, "modal", false).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.modal_scope(), None);
+    assert!(click(&mut ui, 10.0, 30.0).iter().any(|a| &*a.name == "b"));
+}
+
+#[test]
+fn scopes_stack() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (m1, _, y1) = open_modal(&mut ui, 200.0);
+    tab(&mut ui, false);
+    assert_eq!(ui.focused(), Some(y1));
+    ui.update(400.0, 200.0);
+    let (m2, x2, _) = open_modal(&mut ui, 300.0);
+    assert_eq!((ui.modal_scope(), ui.focused()), (Some(m2), Some(x2)), "the newest scope is active");
+    assert!(click(&mut ui, 225.0, 5.0).iter().all(|a| &*a.name != "y"), "the older scope is inert now");
+    ui.destroy(m2).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!((ui.modal_scope(), ui.focused()), (Some(m1), Some(y1)), "back to the older scope and its focus");
+}
+
+#[test]
+fn inert_nodes_get_no_input() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (a, b) = (ui.find("a").unwrap(), ui.find("b").unwrap());
+    ui.set(root, "inert", true).unwrap();
+    ui.set(b, "inert", false).unwrap(); // inert covers the whole subtree: this does not undo it
+    ui.update(400.0, 200.0);
+    assert!(ui.is_inert(a) && ui.is_inert(b));
+    assert!(click(&mut ui, 10.0, 30.0).is_empty());
+    assert_eq!(tab(&mut ui, false), None, "nothing to focus");
+    ui.focus(Some(b));
+    let acts = ui.input(Input::Key { key: Key::Char('k'), pressed: true, mods: Modifiers::default() });
+    assert!(acts.is_empty(), "keys do not reach an inert node");
+    assert_eq!(ui.dump_accessibility().lines().count(), 1, "only the root group");
+    ui.set(root, "inert", Value::Null).unwrap();
+    ui.update(400.0, 200.0);
+    assert!(click(&mut ui, 10.0, 30.0).iter().any(|a| &*a.name == "b"));
+}
+
+#[test]
+fn active_descendant_reads_as_focused() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box><box id="field" role="combobox" focusable expanded="true" active-descendant="opt2" style="height: 20"/>
+             <box role="listbox"><text id="opt1" role="option">One</text><text id="opt2" role="option">Two</text></box></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    ui.focus(ui.find("field"));
+    let dump = ui.dump_accessibility();
+    assert!(dump.lines().any(|l| l.contains("\"Two\"") && l.contains("focused")), "{dump}");
+    assert!(dump.lines().any(|l| l.contains("combobox") && l.contains("focused expanded")), "{dump}");
+}
+
+// ---- drops from other apps (on-drop) --------------------------------------------
+
+fn mimes(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// A row: a files zone with an image-only child, a text zone with a child
+/// that has its own handler, and a box that takes nothing.
+fn drop_ui() -> (Ui, [NodeId; 5]) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".zone { background-color: #000000 } .zone:drop-target { background-color: #00ff00 }").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: row">
+                 <box id="files" class="zone" on-drop="open.files" style="width: 100; height: 100">
+                   <box id="pic" on-drop="set.picture" drop-accept="image" style="width: 40; height: 40"/>
+                 </box>
+                 <box id="notes" class="zone" on-drop="notes.add" drop-accept="text" style="width: 100; height: 100">
+                   <box id="tag" on-drop="tag.add" drop-accept="text/plain;charset=utf-8" style="width: 40; height: 40"/>
+                 </box>
+                 <box id="plain" style="width: 100; height: 100"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+    let ids = ["files", "pic", "notes", "tag", "plain"].map(|id| ui.find(id).unwrap());
+    (ui, ids)
+}
+
+fn events(a: &[Action]) -> Vec<(&'static str, &str)> {
+    a.iter().map(|a| (a.event, &*a.name)).collect()
+}
+
+#[test]
+fn drops_find_the_target_under_the_pointer() {
+    let (mut ui, [files, pic, notes, tag, _plain]) = drop_ui();
+    // a file list enters over the image child: it takes no files, its parent does
+    let a = ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["text/uri-list", "UTF8_STRING"]) });
+    assert_eq!(events(&a), [("drop-enter", "open.files")]);
+    assert_eq!((a[0].node, a[0].target), (files, pic));
+    assert_eq!(ui.drop_target(), Some(files));
+    assert_eq!(ui.drop_accept().as_deref(), Some("text/uri-list"));
+    // moving inside the same target sends nothing
+    assert!(ui.input(Input::DropMove { x: 60.0, y: 60.0 }).is_empty());
+    // over the text zone's child: it has its own handler and takes the text
+    let a = ui.input(Input::DropMove { x: 110.0, y: 10.0 });
+    assert_eq!(events(&a), [("drop-leave", "open.files"), ("drop-enter", "tag.add")]);
+    assert_eq!(a[1].node, tag);
+    assert_eq!(ui.drop_accept().as_deref(), Some("text/plain;charset=utf-8"));
+    let a = ui.input(Input::DropMove { x: 160.0, y: 60.0 });
+    assert_eq!(events(&a), [("drop-leave", "tag.add"), ("drop-enter", "notes.add")]);
+    assert_eq!(a[1].node, notes);
+    // over a box without on-drop: no target, the window refuses
+    let a = ui.input(Input::DropMove { x: 250.0, y: 50.0 });
+    assert_eq!(events(&a), [("drop-leave", "notes.add")]);
+    assert_eq!((ui.drop_target(), ui.drop_accept()), (None, None));
+    // back, then the drag leaves the window
+    ui.input(Input::DropMove { x: 50.0, y: 50.0 });
+    let a = ui.input(Input::DropLeave);
+    assert_eq!(events(&a), [("drop-leave", "open.files")]);
+    assert_eq!(ui.drop_target(), None);
+    assert!(ui.input(Input::DropMove { x: 50.0, y: 50.0 }).is_empty(), "no drag any more");
+}
+
+#[test]
+fn a_drop_gives_file_paths_or_text() {
+    let (mut ui, [files, pic, notes, _, _]) = drop_ui();
+    let list = "file:///home/me/my%20notes.txt\r\nhttps://example.org/x\r\nfile:///tmp/a.png\r\n";
+    ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 50.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
+    assert_eq!(events(&a), [("drop", "open.files")]);
+    assert_eq!(a[0].node, files);
+    assert_eq!(a[0].payload, Value::from("/home/me/my notes.txt\n/tmp/a.png"), "web links are left out");
+    assert_eq!(ui.drop_data(), Some(("text/uri-list", list.as_bytes())));
+    assert_eq!(ui.drop_target(), None, "the drag is over");
+    // text, with a trailing NUL some apps send
+    ui.input(Input::DropEnter { x: 150.0, y: 50.0, mimes: mimes(&["text/plain", "STRING"]) });
+    let a = ui.input(Input::Drop { x: 150.0, y: 50.0, mime: "text/plain;charset=utf-8".into(), data: "héllo\0".as_bytes().to_vec() });
+    assert_eq!(events(&a), [("drop", "notes.add")]);
+    assert_eq!((a[0].node, a[0].payload.clone()), (notes, Value::from("héllo")));
+    // an image: no payload, the bytes are in drop_data
+    ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["image/png"]) });
+    assert_eq!(ui.drop_data(), None, "a new drag forgets the old drop");
+    let a = ui.input(Input::Drop { x: 10.0, y: 10.0, mime: "image/png".into(), data: vec![0x89, b'P'] });
+    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::Null));
+    assert_eq!(ui.drop_data(), Some(("image/png", &[0x89, b'P'][..])));
+    // dropped where nothing takes it: a leave for the old target, no drop
+    ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 250.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
+    assert_eq!(events(&a), [("drop-leave", "open.files")]);
+}
+
+#[test]
+fn drop_accept_tokens() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="d" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    let z = ui.find("z").unwrap();
+    let mut accept = |accept: &str, offered: &[&str]| {
+        ui.set(z, "drop-accept", accept).unwrap();
+        ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: mimes(offered) });
+        let r = ui.drop_accept();
+        ui.input(Input::DropLeave);
+        r
+    };
+    // empty: files, then text
+    assert_eq!(accept("", &["UTF8_STRING", "text/uri-list"]).as_deref(), Some("text/uri-list"));
+    assert_eq!(accept("", &["UTF8_STRING"]).as_deref(), Some("text/plain;charset=utf-8"));
+    assert_eq!(accept("", &["image/png"]), None);
+    // the token order wins over the offer order
+    assert_eq!(accept("text files", &["text/uri-list", "text/plain"]).as_deref(), Some("text/plain;charset=utf-8"));
+    assert_eq!(accept("files", &["text/plain"]), None);
+    assert_eq!(accept("uri", &["text/x-moz-url"]).as_deref(), Some("text/x-moz-url"));
+    assert_eq!(accept("html text", &["text/html", "STRING"]).as_deref(), Some("text/html"));
+    assert_eq!(accept("image", &["image/jpeg", "text/plain"]).as_deref(), Some("image/jpeg"));
+    assert_eq!(accept("image", &["image/jpeg", "image/png"]).as_deref(), Some("image/png"));
+    // literal types, compared without case and spaces
+    assert_eq!(accept("application/x-node", &["Application/X-Node"]).as_deref(), Some("Application/X-Node"));
+    assert_eq!(accept("text/plain", &["UTF8_STRING"]).as_deref(), Some("text/plain;charset=utf-8"));
+    assert_eq!(accept("nonsense", &["text/plain"]), None);
+}
+
+#[test]
+fn uri_drops_keep_web_links() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="links" drop-accept="uri" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 5.0, y: 5.0, mime: "text/uri-list".into(), data: b"https://example.org/a\r\nfile:///b%20c\r\n".to_vec() });
+    assert_eq!(a[0].payload, Value::from("https://example.org/a\n/b c"));
+}
+
+#[test]
+fn drop_target_state_restyles() {
+    let (mut ui, [files, _, notes, _, _]) = drop_ui();
+    let bg = |ui: &Ui, n| ui.layout(n).unwrap().style.paint.background;
+    assert_eq!(bg(&ui, files), 0xFF00_0000);
+    ui.input(Input::DropEnter { x: 60.0, y: 60.0, mimes: mimes(&["text/uri-list", "text/plain"]) });
+    ui.update(400.0, 100.0);
+    assert_eq!(bg(&ui, files), 0xFF00_FF00, ":drop-target while the drag is over it");
+    ui.input(Input::DropMove { x: 160.0, y: 60.0 });
+    ui.update(400.0, 100.0);
+    assert_eq!((bg(&ui, files), bg(&ui, notes)), (0xFF00_0000, 0xFF00_FF00));
+    ui.input(Input::DropLeave);
+    ui.update(400.0, 100.0);
+    assert_eq!(bg(&ui, notes), 0xFF00_0000, "gone after the drag left");
+    ui.input(Input::DropEnter { x: 60.0, y: 60.0, mimes: mimes(&["text/uri-list"]) });
+    ui.input(Input::Drop { x: 60.0, y: 60.0, mime: "text/uri-list".into(), data: b"file:///a\r\n".to_vec() });
+    ui.update(400.0, 100.0);
+    assert_eq!(bg(&ui, files), 0xFF00_0000, "gone after the drop");
+}
+
+#[test]
+fn drops_without_handlers_do_nothing() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box on-click="c" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    assert!(ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: mimes(&["text/uri-list", "text/plain"]) }).is_empty());
+    assert!(ui.input(Input::DropMove { x: 6.0, y: 6.0 }).is_empty());
+    assert_eq!(ui.drop_accept(), None);
+    assert!(ui.input(Input::Drop { x: 6.0, y: 6.0, mime: "text/plain".into(), data: b"x".to_vec() }).is_empty());
+    assert!(ui.input(Input::DropLeave).is_empty());
+}
+
+#[test]
+fn pointer_cancel_ends_a_drag_without_a_click() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><box id="h" style="width: 200; height: 30" on-drag="d" on-click="c"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    assert_eq!(ui.input(Input::PointerMove { x: 30.0, y: 10.0 })[0].event, "drag-start");
+    // an OS drag took the pointer
+    let a = ui.input(Input::PointerCancel);
+    assert_eq!(events(&a), [("drag-cancel", "d")]);
+    assert_eq!(ui.dragging(), None);
+    assert_eq!(ui.hovered(), None);
+    // the pointer comes back without the button: no drag, no click
+    assert!(ui.input(Input::PointerMove { x: 40.0, y: 10.0 }).is_empty());
+    assert!(ui.input(Input::PointerUp { x: 40.0, y: 10.0, button: PointerButton::Primary }).is_empty());
+    // a press that is cancelled before it moves does not click either
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    assert!(ui.input(Input::PointerCancel).is_empty());
+    assert!(ui.input(Input::PointerUp { x: 10.0, y: 10.0, button: PointerButton::Primary }).iter().all(|a| a.event != "click"));
 }
 
 #[test]
