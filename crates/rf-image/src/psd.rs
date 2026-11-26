@@ -11,7 +11,7 @@
 
 use crate::util::{self, be16, be32, check_size, corrupt, unsupported};
 use crate::image::{Error, ImageBuf, ImageMeta, Orientation, Result};
-use crate::provider::{CancelToken, DecodeOptions, DecoderProvider, Source};
+use crate::provider::{DecodeOptions, DecoderProvider, Source};
 
 const FORMAT: &str = "psd";
 
@@ -93,7 +93,7 @@ impl DecoderProvider for PsdDecoder {
 
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
-        util::guard(FORMAT, || decode(source.bytes(), &options.cancel))
+        util::guard(FORMAT, || decode(source.bytes(), options))
     }
 }
 
@@ -192,7 +192,8 @@ fn merged_alpha(section: &[u8], psb: bool) -> bool {
     false
 }
 
-fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
+fn decode(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
+    let cancel = &options.cancel;
     let h = header(d)?;
     let (w, ht) = (h.width, h.height);
     // Limits for the output layout before any plane is allocated.
@@ -383,7 +384,7 @@ fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
                     rgba.extend_from_slice(&[v, v, v, a]);
                 }
             }
-            util::rgbaf32_image(w, ht, &rgba)
+            crate::deep::linear_to_image(w, ht, &rgba, options.tone_map)
         }
     }
 }

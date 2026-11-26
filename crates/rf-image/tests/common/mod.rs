@@ -15,6 +15,25 @@ pub fn still(bytes: &[u8], name: &str) -> ImageBuf {
         .unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+/// Like [`still`] with other options.
+pub fn still_with(bytes: &[u8], name: &str, opts: &DecodeOptions) -> ImageBuf {
+    Registry::standard().decode(&Source::from_bytes(bytes, Some(name.into())), opts).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// Like [`still`], with HDR values cut at 1.0 instead of tone mapped.
+pub fn still_clip(bytes: &[u8], name: &str) -> ImageBuf {
+    let mut opts = DecodeOptions::default();
+    opts.tone_map = rf_image::ToneMap::Clip;
+    still_with(bytes, name, &opts)
+}
+
+/// Decode keeping deep samples.
+pub fn deep(bytes: &[u8], name: &str) -> rf_image::DeepImage {
+    Registry::standard()
+        .decode_deep(&Source::from_bytes(bytes, Some(name.into())), &DecodeOptions::default())
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
 /// Straight-alpha [r, g, b, a] at (x, y).
 pub fn px(img: &ImageBuf, x: u32, y: u32) -> [u8; 4] {
     img.rgba(x, y)

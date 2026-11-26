@@ -164,24 +164,6 @@ pub(crate) fn rgba16_image(width: u32, height: u32, samples: &[u16]) -> Result<I
     ImageBuf::new(width, height, px)
 }
 
-/// An image from linear-light RGBA f32 samples (4 per pixel): values are
-/// clamped to 0..1 and encoded as sRGB.
-pub(crate) fn rgbaf32_image(width: u32, height: u32, samples: &[f32]) -> Result<ImageBuf> {
-    let n = check_size(width, height)?;
-    let mut px = alloc::<u32>(n, width, height)?;
-    // A 4096-entry table for the transfer function: much faster than powf.
-    let lut: Vec<u8> = (0..4096).map(|i| (linear_to_srgb(i as f32 / 4095.0) * 255.0 + 0.5) as u8).collect();
-    let enc = |v: f32| lut[(if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) } * 4095.0 + 0.5) as usize];
-    let alpha = |v: f32| ((if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }) * 255.0 + 0.5) as u8;
-    parallel_rows(&mut px, width as usize, |y0, band| {
-        let src = &samples[(y0 * width as usize * 4).min(samples.len())..];
-        for (o, s) in band.iter_mut().zip(src.as_chunks::<4>().0) {
-            *o = premul(enc(s[0]), enc(s[1]), enc(s[2]), alpha(s[3]));
-        }
-    });
-    ImageBuf::new(width, height, px)
-}
-
 /// Split `out` (`row_len` values per row) into bands of rows and run
 /// `f(first_row, band)` on several threads. Small images use one thread.
 pub(crate) fn parallel_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {

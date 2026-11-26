@@ -1,9 +1,11 @@
 //! GPU texture pixel formats for the DDS decoder: BC1 to BC5 (DXT1 to
 //! DXT5, ATI1/ATI2) block compression and the common uncompressed layouts.
 //! BC6H, BC7, ETC, EAC and ASTC are recognized but not decoded yet. Float
-//! formats are clamped to 0..1 and encoded as 8-bit sRGB.
+//! formats are tone mapped to 8-bit sRGB, or kept as half floats by
+//! [`decode_deep`].
 
 use crate::util::{self, check_size, corrupt, unsupported};
+use crate::deep::{DeepFormat, DeepImage, ToneMap, f16_to_f32};
 use crate::image::{Error, ImageBuf, Result};
 
 /// A texel layout the decoders can convert.
@@ -104,14 +106,9 @@ impl Tex {
 
 /// Decode one `w` x `h` image stored in `fmt`.
 /// `premultiplied`: the colour is stored premultiplied already (DXT2, DXT4).
-pub(crate) fn decode(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str, premultiplied: bool) -> Result<ImageBuf> {
-    let need = fmt.size(w, h).ok_or(Error::TooLarge {
-        width: w,
-        height: h,
-    })?;
-    let data = data
-        .get(..need)
-        .ok_or_else(|| corrupt(what, "truncated texture data"))?;
+/// `tone` maps float formats with values above 1.0.
+pub(crate) fn decode(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str, premultiplied: bool, tone: ToneMap) -> Result<ImageBuf> {
+    let data = texels(fmt, data, w, h, what)?;
     if fmt == Tex::Rgba16Unorm {
         check_size(w, h)?;
         let samples: Vec<u16> = data
@@ -123,7 +120,7 @@ pub(crate) fn decode(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str, premulti
     if fmt.is_hdr() {
         check_size(w, h)?;
         let px = decode_float(fmt, data, w as usize, h as usize)?;
-        util::rgbaf32_image(w, h, &px)
+        crate::deep::linear_to_image(w, h, &px, tone)
     } else {
         let len = check_size(w, h)? * 4;
         let mut out = util::alloc(len, w, h)?;
@@ -134,6 +131,30 @@ pub(crate) fn decode(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str, premulti
         }
         util::rgba8_image(w, h, out)
     }
+}
+
+/// The `w` x `h` image's bytes at the start of `data`.
+fn texels<'a>(fmt: Tex, data: &'a [u8], w: u32, h: u32, what: &str) -> Result<&'a [u8]> {
+    let need = fmt.size(w, h).ok_or(Error::TooLarge { width: w, height: h })?;
+    data.get(..need).ok_or_else(|| corrupt(what, "truncated texture data"))
+}
+
+/// Decode keeping deep samples: float formats as half floats, 16-bit
+/// unorm as `Rgba16`. `None` for 8-bit formats.
+pub(crate) fn decode_deep(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str) -> Result<Option<DeepImage>> {
+    if fmt == Tex::Rgba16Unorm {
+        let data = texels(fmt, data, w, h, what)?;
+        check_size(w, h)?;
+        let samples = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        return DeepImage::new(w, h, DeepFormat::Rgba16, samples).map(Some);
+    }
+    if !fmt.is_hdr() {
+        return Ok(None);
+    }
+    let data = texels(fmt, data, w, h, what)?;
+    check_size(w, h)?;
+    let px = decode_float(fmt, data, w as usize, h as usize)?;
+    DeepImage::from_linear(w, h, &px).map(Some)
 }
 
 /// Run `f` for each block; `f` fills a scratch tile of `bw * bh` RGBA8
@@ -289,24 +310,6 @@ fn bc4(b: &[u8], signed: bool) -> [u8; 16] {
     out
 }
 
-/// IEEE half to f32.
-pub(crate) fn half(bits: u16) -> f32 {
-    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
-    let exp = i32::from((bits >> 10) & 0x1F);
-    let frac = f32::from(bits & 0x3FF);
-    match exp {
-        0 => sign * frac * 2f32.powi(-24),
-        31 => {
-            if frac == 0.0 {
-                sign * f32::INFINITY
-            } else {
-                f32::NAN
-            }
-        }
-        e => sign * (1.0 + frac / 1024.0) * 2f32.powi(e - 15),
-    }
-}
-
 /// Unsigned float with `mbits` mantissa bits and a 5-bit exponent (the
 /// packed 11 and 10-bit formats).
 fn small_float(v: u32, mbits: u32) -> f32 {
@@ -330,7 +333,7 @@ fn decode_float(fmt: Tex, data: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
     let f32_at = |p: &[u8], i: usize| {
         f32::from_le_bytes([p[4 * i], p[4 * i + 1], p[4 * i + 2], p[4 * i + 3]])
     };
-    let h16_at = |p: &[u8], i: usize| half(u16::from_le_bytes([p[2 * i], p[2 * i + 1]]));
+    let h16_at = |p: &[u8], i: usize| f16_to_f32(u16::from_le_bytes([p[2 * i], p[2 * i + 1]]));
     match fmt {
         Tex::Rgba32Float => {
             for p in data.as_chunks::<16>().0 {
@@ -400,15 +403,6 @@ fn decode_float(fmt: Tex, data: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn half_floats() {
-        assert_eq!(half(0x3C00), 1.0);
-        assert_eq!(half(0xC000), -2.0);
-        assert_eq!(half(0x3800), 0.5);
-        assert_eq!(half(0), 0.0);
-        assert!(half(0x7C00).is_infinite());
-    }
 
     #[test]
     fn sizes_round_up_to_blocks() {

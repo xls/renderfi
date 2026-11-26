@@ -4,6 +4,7 @@
 //! back clamped to 0..1 and encoded as 8-bit sRGB (no tone mapping).
 
 use crate::util::{self, check_size, corrupt, unsupported};
+use crate::deep::DeepImage;
 use crate::image::{ImageBuf, ImageMeta, Orientation, Result};
 use crate::provider::{CancelToken, DecodeOptions, DecoderProvider, Source};
 
@@ -128,13 +129,27 @@ impl DecoderProvider for HdrDecoder {
         })
     }
 
+    fn decode_deep(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<Option<DeepImage>> {
+        options.cancel.check()?;
+        let (w, h, out, orientation) = decode_linear(source.bytes(), &options.cancel)?;
+        crate::orient::orient_deep(DeepImage::from_linear(w, h, &out)?, orientation).map(Some)
+    }
+
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
-        util::guard(FORMAT, || decode(source.bytes(), &options.cancel))
+        util::guard(FORMAT, || decode(source.bytes(), options))
     }
 }
 
-fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
+fn decode(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
+    let (w, h, out, orientation) = decode_linear(d, &options.cancel)?;
+    let image = crate::deep::linear_to_image(w, h, &out, options.tone_map)?;
+    crate::orient::apply_orientation(image, orientation)
+}
+
+/// The pixels as linear RGBA f32, in stored order, and the orientation
+/// that makes them upright.
+fn decode_linear(d: &[u8], cancel: &CancelToken) -> Result<(u32, u32, Vec<f32>, Orientation)> {
     let h = header(d)?;
     check_size(h.width, h.height)?;
     let (w, ht) = (h.width as usize, h.height as usize);
@@ -156,8 +171,7 @@ fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
             out.extend_from_slice(&[r, g, b, 1.0]);
         }
     }
-    let image = util::rgbaf32_image(h.width, h.height, &out)?;
-    crate::orient::apply_orientation(image, h.orientation)
+    Ok((h.width, h.height, out, h.orientation))
 }
 
 /// RGBE (or XYZE) to linear RGB.

@@ -66,7 +66,7 @@ fn seeds() -> Vec<(String, Vec<u8>)> {
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".png") || n.ends_with(".jpg"))
+        .filter(|n| [".png", ".jpg", ".gif", ".webp", ".tif", ".tiff", ".dds"].iter().any(|e| n.ends_with(e)))
         .map(|n| (n.clone(), data(&n)))
         .collect();
     out.sort();

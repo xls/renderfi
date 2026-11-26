@@ -28,8 +28,11 @@
 //! (github.com/xls/pandite, same author, MIT). PNG, JPEG, inflate and QOI
 //! are written for rf-image.
 
+mod anim;
 mod bmp;
+pub mod color;
 mod dds;
+mod deep;
 mod exif;
 mod hdr;
 mod ico;
@@ -46,6 +49,9 @@ mod texture;
 mod tga;
 mod util;
 
+pub use anim::{AnimFrame, AnimatedImage, AnimationDecoder};
+pub use color::{ColorMode, Profile};
+pub use deep::{DeepFormat, DeepImage, ToneMap, f16_to_f32, f32_to_f16};
 pub use image::{Error, ImageBuf, ImageMeta, MAX_DIMENSION, MAX_PIXELS, Orientation, Result};
 pub use orient::apply_orientation;
 pub use provider::{
