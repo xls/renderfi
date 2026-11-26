@@ -53,6 +53,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Widget pack 1, docking, tree-view, timeline, native widgets | done |
+| Markup components: `<component>` with typed props, `{prop}` bindings, slots, scoped style (`:host`, `::part`), actions, files, URLs, hot reload, C API | done (DESIGN.md §2.8.1, guide: components.md). Later: `<repeat>` and `<include>` inside templates, widget skins as components |
 | Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
 | Tree-view row templates and columns | in progress |
 | Property grid and data grid | in progress |
