@@ -59,6 +59,8 @@ pub struct Ui {
     /// Named stylesheets in cascade order (later wins). A theme is one slot.
     sheets: Vec<(String, rf_markup::Stylesheet)>,
     style_index: Option<rf_markup::StyleIndex>,
+    /// `@keyframes` of all stylesheets by name (a later sheet wins).
+    keyframes: HashMap<String, rf_markup::Keyframes>,
     language: Option<(String, HashMap<String, String>)>,
     input: input::InputState,
     vectors: vectors::VectorStore,
@@ -89,6 +91,7 @@ impl Ui {
             threads,
             sheets: Vec::new(),
             style_index: None,
+            keyframes: HashMap::new(),
             language: None,
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
@@ -293,6 +296,7 @@ impl Ui {
 
     fn rebuild_style_index(&mut self) {
         let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
+        self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
         self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
         self.frame.invalidate_style();
     }
@@ -348,6 +352,7 @@ impl Ui {
             language: self.language.as_ref().map(|(_, t)| t),
             vectors: &self.vectors,
             now: self.now(),
+            keyframes: &self.keyframes,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         // virtual lists follow the scroll position: build what came into view

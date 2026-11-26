@@ -29,6 +29,7 @@ impl Ui {
                     let mut merged = rf_markup::Stylesheet::default();
                     for s in &doc.stylesheets {
                         merged.rules.extend(s.rules.iter().cloned());
+                        merged.keyframes.extend(s.keyframes.iter().cloned());
                     }
                     self.put_stylesheet(&sheet_name(root), merged);
                 }

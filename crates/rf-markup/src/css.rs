@@ -8,15 +8,15 @@ use crate::{Declaration, Diagnostic, MediaQuery, Pos, Rule, Stylesheet};
 
 /// Parse a whole stylesheet. `base` is the position of the first char of `src`.
 pub(crate) fn parse_stylesheet_at(src: &str, base: Pos) -> (Stylesheet, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new() };
+    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new() };
     let mut rules = Vec::new();
     p.parse_rules(None, None, &mut rules);
-    (Stylesheet { rules }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
 pub(crate) fn parse_declarations_at(src: &str, base: Pos) -> (Vec<Declaration>, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new() };
+    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new() };
     let decls = p.parse_decl_list(None);
     (decls, p.diags)
 }
@@ -24,6 +24,7 @@ pub(crate) fn parse_declarations_at(src: &str, base: Pos) -> (Vec<Declaration>, 
 struct CssParser<'a> {
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
+    keyframes: Vec<crate::Keyframes>,
 }
 
 /// What stopped a scan of balanced CSS text.
@@ -241,13 +242,17 @@ impl<'a> CssParser<'a> {
         if has_block {
             self.c.bump();
         }
+        if name == "keyframes" && has_block && !nested {
+            self.keyframes_block(prelude.trim(), pos, open);
+            return;
+        }
         if name != "media" {
             let hint = match name.as_str() {
                 "import" => "; put the CSS in a <style> element instead",
-                "font-face" | "keyframes" => "; it is not supported yet",
+                "font-face" => "; it is not supported yet",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes{hint}"));
             if has_block {
                 self.skip_block(open);
             }
@@ -270,6 +275,54 @@ impl<'a> CssParser<'a> {
                 self.skip_block(open);
             }
         }
+    }
+
+    /// `@keyframes name { from {..} 50% {..} to {..} }` (the outer `{` is consumed).
+    fn keyframes_block(&mut self, name: &str, pos: Pos, open: Pos) {
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            self.error(pos, "@keyframes needs one name: @keyframes pulse { ... }");
+            self.skip_block(open);
+            return;
+        }
+        let mut frames = Vec::new();
+        loop {
+            self.skip_trivia();
+            match self.c.peek() {
+                None => {
+                    self.error(open, "unclosed '{' of @keyframes; add '}'");
+                    break;
+                }
+                Some('}') => {
+                    self.c.bump();
+                    break;
+                }
+                Some(_) => {}
+            }
+            let sel_pos = self.c.pos();
+            let start = self.c.i;
+            let (stop, _, _) = self.scan(&['{', '}']);
+            let selector = self.c.src[start..self.c.i].trim().to_ascii_lowercase();
+            if stop != Stop::Char('{') {
+                self.error(sel_pos, format!("expected '{{' after keyframe '{selector}'"));
+                continue;
+            }
+            let block = self.c.pos();
+            self.c.bump();
+            let decls = self.parse_decl_list(Some(block));
+            for part in selector.split(',').map(str::trim) {
+                let offset = match part {
+                    "from" => Some(0.0),
+                    "to" => Some(1.0),
+                    p => p.strip_suffix('%').and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| (0.0..=100.0).contains(v)).map(|v| v / 100.0),
+                };
+                match offset {
+                    Some(o) => frames.push((o, decls.clone())),
+                    None => self.error(sel_pos, format!("keyframe selector '{part}' must be from, to or a percentage")),
+                }
+            }
+        }
+        frames.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.keyframes.push(crate::Keyframes { name: name.to_string(), frames, pos });
     }
 
     /// Parse declarations until the end of input or until the `}` closing the

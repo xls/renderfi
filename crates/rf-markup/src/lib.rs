@@ -222,6 +222,17 @@ pub struct Rule {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stylesheet {
     pub rules: Vec<Rule>,
+    /// `@keyframes` blocks, in source order.
+    pub keyframes: Vec<Keyframes>,
+}
+
+/// One `@keyframes name { from {..} 50% {..} to {..} }` block.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keyframes {
+    pub name: String,
+    /// (offset 0..1, declarations), sorted by offset.
+    pub frames: Vec<(f32, Vec<Declaration>)>,
+    pub pos: Pos,
 }
 
 /// Parse a stylesheet. Recovers per rule (bad rules are skipped and reported).

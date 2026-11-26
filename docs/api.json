@@ -394,6 +394,7 @@
       {"name": "cursor", "kind": "enum", "values": ["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"], "default": "default", "flags": ["inherited"], "doc": "Mouse cursor shown over the node."},
       {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "doc": "none: the node and its children ignore the pointer."},
       {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "Disabled nodes get no input and match :disabled."},
+      {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},

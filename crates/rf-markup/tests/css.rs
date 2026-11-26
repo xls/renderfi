@@ -155,7 +155,7 @@ fn unknown_at_rules_are_skipped() {
     assert_eq!(e[0].pos, pos(1, 1));
     assert_eq!(
         e[0].message,
-        "unsupported at-rule '@import' was skipped; supported: @media; put the CSS in a <style> element instead"
+        "unsupported at-rule '@import' was skipped; supported: @media, @keyframes; put the CSS in a <style> element instead"
     );
     assert_eq!(e[1].pos, pos(2, 1));
     assert!(e[1].message.starts_with("unsupported at-rule '@font-face' was skipped"));
@@ -310,4 +310,18 @@ fn unsupported_selectors() {
 fn selector_error_positions() {
     let e = parse_selectors("a,\n  b ~ c").unwrap_err();
     assert_eq!(e.pos, pos(2, 5));
+}
+
+#[test]
+fn keyframes_blocks() {
+    let s = rf_markup::parse_stylesheet("@keyframes pulse { from { opacity: 1 } 50%, 75% { opacity: 0.4 } to { opacity: 1; color: red } } .a { color: blue }").unwrap();
+    assert_eq!(s.rules.len(), 1);
+    assert_eq!(s.keyframes.len(), 1);
+    let k = &s.keyframes[0];
+    assert_eq!(k.name, "pulse");
+    let offsets: Vec<f32> = k.frames.iter().map(|f| f.0).collect();
+    assert_eq!(offsets, [0.0, 0.5, 0.75, 1.0]);
+    assert_eq!(k.frames[3].1.len(), 2);
+    let e = rf_markup::parse_stylesheet("@keyframes x { half { opacity: 1 } }").unwrap_err();
+    assert!(e[0].message.contains("from, to or a percentage"), "{e:?}");
 }

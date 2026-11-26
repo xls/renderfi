@@ -194,9 +194,11 @@ without old quirks such as floats or table layout.
   `:active`, `:focus`, `:disabled`, `:checked`, `:first-child`,
   `:last-child`, `:root`, descendant and `>` combinators); `!important`;
   the normal cascade order.
-- **Also now:** `transition` (§2.4.2); `display: block` and `display: grid`.
-- **Planned:** `@keyframes`/`animation` (run by the core, never by
-  scripts); inline flow; CSS Nesting; `calc()`; units `em`, `rem`, `%`,
+- **Also now:** `transition` (§2.4.2); `@keyframes` + `animation` (count,
+  `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
+  by scripts); `display: block` and `display: grid`; `box-shadow`;
+  `rgb()`/`rgba()`.
+- **Planned:** inline flow; CSS Nesting; `calc()`; units `em`, `rem`, `%`,
   `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
 - **Deviation:** border-box sizing everywhere (§2.5).
 

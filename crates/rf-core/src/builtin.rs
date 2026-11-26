@@ -101,6 +101,7 @@ pub const ATOMS: &[&str] = &[
     "crosshair",
     "pointer-events",
     "disabled",
+    "animation",
     "transition",
     "on-click",
     "on-press",
@@ -225,31 +226,32 @@ pub mod atoms {
     pub const CROSSHAIR: Atom = Atom(92);
     pub const POINTER_EVENTS: Atom = Atom(93);
     pub const DISABLED: Atom = Atom(94);
-    pub const TRANSITION: Atom = Atom(95);
-    pub const ON_CLICK: Atom = Atom(96);
-    pub const ON_PRESS: Atom = Atom(97);
-    pub const ON_RELEASE: Atom = Atom(98);
-    pub const ON_DRAG: Atom = Atom(99);
-    pub const BOX: Atom = Atom(100);
-    pub const TEXT_KEY: Atom = Atom(101);
-    pub const TEXT_ARGS: Atom = Atom(102);
-    pub const SVG: Atom = Atom(103);
-    pub const SRC: Atom = Atom(104);
-    pub const INPUT: Atom = Atom(105);
-    pub const PLACEHOLDER: Atom = Atom(106);
-    pub const ON_CHANGE: Atom = Atom(107);
-    pub const ON_SUBMIT: Atom = Atom(108);
-    pub const SPLITTER: Atom = Atom(109);
-    pub const RESIZES: Atom = Atom(110);
-    pub const AXIS: Atom = Atom(111);
-    pub const HORIZONTAL: Atom = Atom(112);
-    pub const VERTICAL: Atom = Atom(113);
-    pub const INVERT: Atom = Atom(114);
-    pub const SPAN: Atom = Atom(115);
-    pub const B: Atom = Atom(116);
-    pub const CODE: Atom = Atom(117);
-    pub const REPEAT: Atom = Atom(118);
-    pub const ROW_HEIGHT: Atom = Atom(119);
+    pub const ANIMATION: Atom = Atom(95);
+    pub const TRANSITION: Atom = Atom(96);
+    pub const ON_CLICK: Atom = Atom(97);
+    pub const ON_PRESS: Atom = Atom(98);
+    pub const ON_RELEASE: Atom = Atom(99);
+    pub const ON_DRAG: Atom = Atom(100);
+    pub const BOX: Atom = Atom(101);
+    pub const TEXT_KEY: Atom = Atom(102);
+    pub const TEXT_ARGS: Atom = Atom(103);
+    pub const SVG: Atom = Atom(104);
+    pub const SRC: Atom = Atom(105);
+    pub const INPUT: Atom = Atom(106);
+    pub const PLACEHOLDER: Atom = Atom(107);
+    pub const ON_CHANGE: Atom = Atom(108);
+    pub const ON_SUBMIT: Atom = Atom(109);
+    pub const SPLITTER: Atom = Atom(110);
+    pub const RESIZES: Atom = Atom(111);
+    pub const AXIS: Atom = Atom(112);
+    pub const HORIZONTAL: Atom = Atom(113);
+    pub const VERTICAL: Atom = Atom(114);
+    pub const INVERT: Atom = Atom(115);
+    pub const SPAN: Atom = Atom(116);
+    pub const B: Atom = Atom(117);
+    pub const CODE: Atom = Atom(118);
+    pub const REPEAT: Atom = Atom(119);
+    pub const ROW_HEIGHT: Atom = Atom(120);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -310,6 +312,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "cursor", kind: PropKind::Enum(&["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"]), default: "default", flags: flags::INHERITED, doc: "Mouse cursor shown over the node." },
             BuiltinProp { name: "pointer-events", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, doc: "none: the node and its children ignore the pointer." },
             BuiltinProp { name: "disabled", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "Disabled nodes get no input and match :disabled." },
+            BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
             BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },

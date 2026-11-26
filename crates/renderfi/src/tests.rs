@@ -720,3 +720,43 @@ fn immediate_builder_reuses_nodes() {
     assert_eq!(ui.context().get_set(n, atoms::COLOR), None, "color was reset");
     assert!(ui.take_warnings().is_empty());
 }
+
+#[test]
+fn keyframe_animations() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes pulse { from { opacity: 1 } 50% { opacity: 0.2; background-color: #ff0000 } to { opacity: 1 } }
+         @keyframes grow { to { width: 200 } }
+         .p { width: 100; height: 20; background-color: #000000; animation: pulse 1s linear infinite }
+         .g { width: 100; height: 20; animation: grow 2s linear 1 forwards }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let p = ui.add(Some(root), "box", "").unwrap();
+    ui.set(p, "class", "p").unwrap();
+    let g = ui.add(Some(root), "box", "").unwrap();
+    ui.set(g, "class", "g").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(10.0);
+    ui.update(400.0, 200.0); // both start at t = 10
+    assert!(ui.is_animating());
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 200.0);
+    };
+    at(&mut ui, 10.25);
+    let st = &ui.layout(p).unwrap().style.paint;
+    assert!((st.opacity - 0.6).abs() < 0.01, "a quarter: half way to 0.2 ({})", st.opacity);
+    assert_eq!(ui.layout(g).unwrap().rect.width, 112.5, "grow: 1/8 of the way");
+    at(&mut ui, 10.5);
+    let st = &ui.layout(p).unwrap().style.paint;
+    assert!((st.opacity - 0.2).abs() < 0.01);
+    assert_eq!(st.background, 0xFFFF_0000, "50% frame color");
+    at(&mut ui, 11.25); // second iteration of pulse, same as 10.25
+    assert!((ui.layout(p).unwrap().style.paint.opacity - 0.6).abs() < 0.01);
+    at(&mut ui, 13.0); // grow is done and stays at its end (forwards)
+    assert_eq!(ui.layout(g).unwrap().rect.width, 200.0);
+    assert!(ui.is_animating(), "pulse is infinite");
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}

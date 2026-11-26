@@ -301,12 +301,88 @@ impl Track {
     }
 }
 
+// ---- keyframe animations ----------------------------------------------------
+
+/// One entry of an `animation` value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    name: String,
+    duration: f64,
+    delay: f64,
+    easing: Easing,
+    /// None = infinite.
+    count: Option<f64>,
+    alternate: bool,
+    forwards: bool,
+}
+
+/// Parse an `animation` value (comma-separated list).
+pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation> {
+    let mut out = Vec::new();
+    for part in split_top(value) {
+        let mut a = Animation {
+            name: String::new(),
+            duration: 0.0,
+            delay: 0.0,
+            easing: Easing::CubicBezier(0.25, 0.1, 0.25, 1.0),
+            count: Some(1.0),
+            alternate: false,
+            forwards: false,
+        };
+        let mut times = Vec::new();
+        for tok in split_ws_top(part) {
+            if let Some(t) = parse_time(tok) {
+                times.push(t);
+            } else if let Some(e) = Easing::parse(tok) {
+                a.easing = e;
+            } else if tok == "infinite" {
+                a.count = None;
+            } else if let Ok(n) = tok.parse::<f64>() {
+                a.count = Some(n.max(0.0));
+            } else if tok == "alternate" {
+                a.alternate = true;
+            } else if tok == "forwards" || tok == "both" {
+                a.forwards = true;
+            } else if matches!(tok, "normal" | "none" | "backwards" | "running") {
+            } else if a.name.is_empty() {
+                a.name = tok.to_string();
+            } else {
+                errors.push(format!("animation: unknown word '{tok}'"));
+            }
+        }
+        a.duration = times.first().copied().unwrap_or(0.0).max(0.0);
+        a.delay = times.get(1).copied().unwrap_or(0.0);
+        if !a.name.is_empty() && a.duration > 0.0 {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// A keyframe value as text -> a value of the same kind as `like`.
+fn parse_val(like: Val, text: &str) -> Option<Val> {
+    let t = text.trim();
+    Some(match like {
+        Val::F(_) => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
+        Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
+        Val::D(_) => Val::D(match rf_core::Length::parse(t)? {
+            rf_core::Length { unit: rf_core::LengthUnit::Px, value } => Dimension::Px(value),
+            rf_core::Length { unit: rf_core::LengthUnit::Percent, value } => Dimension::Percent(value),
+            _ => Dimension::Auto,
+        }),
+        Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct Animator {
     /// Last target (un-animated) style of each node with transitions.
     targets: HashMap<NodeId, ComputedStyle>,
     tracks: HashMap<NodeId, Vec<Track>>,
     parsed: HashMap<Arc<str>, Arc<Vec<Transition>>>,
+    /// Keyframe animations per node: the `animation` value and when it started.
+    playing: HashMap<NodeId, (Arc<str>, f64)>,
+    parsed_animations: HashMap<Arc<str>, Arc<Vec<Animation>>>,
 }
 
 /// What `apply` found.
@@ -366,6 +442,68 @@ impl Animator {
         running
     }
 
+    /// Play the node's keyframe animations into `cs` (after transitions).
+    pub fn animate(
+        &mut self,
+        node: NodeId,
+        cs: &mut ComputedStyle,
+        value: &Arc<str>,
+        keyframes: &HashMap<String, rf_markup::Keyframes>,
+        now: f64,
+        errors: &mut Vec<String>,
+    ) -> Running {
+        // a new or changed value starts the animations now
+        let start = match self.playing.get(&node) {
+            Some((v, start)) if v == value => *start,
+            _ => {
+                self.playing.insert(node, (value.clone(), now));
+                now
+            }
+        };
+        let list = match self.parsed_animations.get(value) {
+            Some(l) => l.clone(),
+            None => {
+                let l = Arc::new(parse_animations(value, errors));
+                self.parsed_animations.insert(value.clone(), l.clone());
+                l
+            }
+        };
+        let base = cs.clone();
+        let mut running = Running::default();
+        for a in list.iter() {
+            let Some(kf) = keyframes.get(&a.name) else {
+                errors.push(format!("animation: no @keyframes named '{}'", a.name));
+                continue;
+            };
+            let local = now - start - a.delay;
+            if local < 0.0 {
+                running.any = true; // waiting for the delay
+                continue;
+            }
+            let iteration = local / a.duration;
+            let finished = a.count.is_some_and(|c| iteration >= c);
+            if finished && !a.forwards {
+                continue;
+            }
+            let (whole, mut p) = if finished {
+                let c = a.count.unwrap_or(1.0);
+                (c.ceil() - 1.0, if c.fract() == 0.0 { 1.0 } else { c.fract() })
+            } else {
+                (iteration.floor(), iteration.fract())
+            };
+            if a.alternate && (whole as i64) % 2 == 1 {
+                p = 1.0 - p;
+            }
+            running.any |= !finished;
+            apply_keyframes(cs, &base, kf, p as f32, a.easing, &mut running);
+        }
+        running
+    }
+
+    pub fn stop_animations(&mut self, node: NodeId) {
+        self.playing.remove(&node);
+    }
+
     /// Forget a node with no transitions any more.
     pub fn clear(&mut self, node: NodeId) {
         self.targets.remove(&node);
@@ -376,10 +514,44 @@ impl Animator {
     pub fn prune(&mut self, alive: impl Fn(NodeId) -> bool) {
         self.targets.retain(|n, _| alive(*n));
         self.tracks.retain(|n, _| alive(*n));
+        self.playing.retain(|n, _| alive(*n));
     }
 
     pub fn len(&self) -> usize {
         self.targets.len()
+    }
+}
+
+/// Set every property the keyframes mention to its value at progress `p`.
+/// A property missing from the first or last frame uses the node's own value there.
+fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup::Keyframes, p: f32, easing: Easing, running: &mut Running) {
+    let mut done: Vec<usize> = Vec::new();
+    for (_, decls) in &kf.frames {
+        for d in decls {
+            let Some(f) = FIELDS.iter().position(|x| x.name == d.name) else { continue };
+            if done.contains(&f) {
+                continue;
+            }
+            done.push(f);
+            let own = (FIELDS[f].get)(base);
+            // (offset, value) of this property in every frame that sets it
+            let mut points: Vec<(f32, Val)> = kf
+                .frames
+                .iter()
+                .filter_map(|(o, ds)| ds.iter().rev().find(|x| x.name == d.name).and_then(|x| parse_val(own, &x.value)).map(|v| (*o, v)))
+                .collect();
+            if points.first().is_none_or(|x| x.0 > 0.0) {
+                points.insert(0, (0.0, own));
+            }
+            if points.last().is_none_or(|x| x.0 < 1.0) {
+                points.push((1.0, own));
+            }
+            let i = points.partition_point(|x| x.0 <= p).clamp(1, points.len() - 1);
+            let ((o0, v0), (o1, v1)) = (points[i - 1], points[i]);
+            let t = if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 };
+            (FIELDS[f].set)(cs, lerp(v0, v1, easing.apply(t)));
+            running.layout |= is_layout(f);
+        }
     }
 }
 

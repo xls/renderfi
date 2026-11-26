@@ -74,8 +74,10 @@ pub(crate) struct StyleInputs<'a> {
     /// Active language table.
     pub language: Option<&'a HashMap<String, String>>,
     pub vectors: &'a VectorStore,
-    /// Seconds, for transitions.
+    /// Seconds, for transitions and animations.
     pub now: f64,
+    /// `@keyframes` by name.
+    pub keyframes: &'a HashMap<String, rf_markup::Keyframes>,
 }
 
 #[derive(Default)]
@@ -502,6 +504,13 @@ impl FrameState {
                     any_running |= r.any;
                 }
                 _ => self.animator.clear(id),
+            }
+            match explicit(atoms::ANIMATION) {
+                Some(Value::String(a)) if !a.is_empty() => {
+                    let r = self.animator.animate(id, &mut cs, &a, inputs.keyframes, inputs.now, &mut new_warnings);
+                    any_running |= r.any;
+                }
+                _ => self.animator.stop_animations(id),
             }
             let cursor = match explicit(atoms::CURSOR) {
                 Some(Value::Atom(c)) => c,
