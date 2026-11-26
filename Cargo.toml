@@ -39,6 +39,7 @@ members = [
     "apps/vterm",
     "apps/nodegraph",
     "apps/multiwindow",
+    "apps/code",
 ]
 
 [workspace.package]

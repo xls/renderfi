@@ -419,6 +419,11 @@ impl Grammar {
         self.words.get(word).copied()
     }
 
+    /// Every word of the word lists with its kind (for completions).
+    pub fn words(&self) -> impl Iterator<Item = (&str, Kind)> {
+        self.words.iter().map(|(w, k)| (w.as_str(), *k))
+    }
+
     /// Tokenize one line (without its `\n`). `stack` is the state stack
     /// at the line start (an empty stack is the first state) and is left
     /// as it is at the line end. `caches` holds one cache per state (it
