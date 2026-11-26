@@ -72,10 +72,16 @@ rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 
 ### 2.2 Runtime reflection is the backbone
 
-Every node type, property, event and command is described at runtime.
-Built-in types come from the spec (`spec/renderfi.rfspec` → `rf-core/src/builtin.rs`).
-Native code or scripts register more with `register_type` (`rfRegisterType`
-later). A registered type is indistinguishable from a built-in one.
+Every node type, its properties and the events it sends are described at
+runtime. Built-in types come from the spec (`spec/renderfi.rfspec` →
+`rf-core/src/builtin.rs`): `prop` lines give properties (kind, default,
+flags, category, docs) and `event` lines give events (the action event
+name, the handler property that holds the action name, and the payload
+kind). From C: `rfGetTypeInfo`, `rfGetPropertyInfo`, `rfGetEventInfo`.
+Native code or scripts register more with `register_type` (`rfRegisterType`,
+with `RfEventDesc` for the names a native widget emits). A registered type
+is indistinguishable from a built-in one. Commands (actions a node accepts,
+like the accessibility actions) are not reflected yet.
 
 The C ABI is **generic**: `rfSetProperty(node, atom, value)` rather than one
 function per property. As a result:
@@ -114,9 +120,13 @@ Creating and modifying widgets at runtime does not mean every widget is locked.
   create nodes of any type registered so far (`rfCreateNode`, `rfFindType`
   and the other reflection functions see the same snapshot). Hot reload
   replaces a type at a frame boundary and keeps its id.
-- **Inside a frame** the work is parallel: after changes are applied the tree is
-  read-only, so styles, text, layout and paint recording can run on workers
-  without locks. fatmap already renders deterministically on all cores.
+- **Inside a frame** the tree is read-only after the changes are applied, so
+  the work could be shared out without locks. Today styles, text shaping,
+  layout and paint recording run on the owner thread, one after the other.
+  What runs in parallel: the CPU renderer (fatmap rasterizes on all cores,
+  deterministically), image decoding and network loads (worker pools), the
+  text layout of very long text fields (split over threads), and the scan of
+  system fonts. GPU backends draw on the GPU.
 
 Every C function has a thread annotation in the spec (`free`, `any` or
 `owner`). A call on the wrong thread returns `RF_ERROR_WRONG_THREAD`, never
@@ -1132,6 +1142,8 @@ regenerates:
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
+| `examples/swift/Sources/RenderFi/RenderFi.swift` | Swift wrapper made by rules: enums, `Node`, `throws`, closures |
+| `spec/renderfi.abi`, `crates/rf-capi/tests/abi_check.c` | the ABI manifest and the C file that checks the header against it |
 | `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
@@ -1144,7 +1156,8 @@ regenerates:
 - strings are UTF-8 pointer plus length;
 - every parameter is marked in/out/inout and optional, with `len=` links for
   arrays and a documented lifetime for returned pointers;
-- extensible structs start with `sType` and `pNext`;
+- every struct that can grow starts with `sType` and `pNext`; enum values
+  from `RF_EXTENSION_ENUM_BASE` (1000000000) up are kept for extensions;
 - errors are only result codes (panics are caught at the boundary and return
   `RF_ERROR_INTERNAL`);
 - handles: dispatchable ones are opaque pointers; nodes are 64-bit
@@ -1154,9 +1167,15 @@ Bindings are generated (C now, Rust next, then one garbage-collected language
 such as C# in CI to test the callback and lifetime rules). Dynamic languages can
 also bind at runtime from `rfGetSchemaJson` plus reflection.
 
-Versioning follows Vulkan: `RF_MAKE_API_VERSION(major, minor, patch)`. A context
+Versioning follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`. A context
 accepts callers written against any version with the same major version and an
-older or equal minor version.
+older or equal minor version (while the major version is 0, the same minor
+version). rf-gen also writes `spec/renderfi.abi`, the ABI manifest: every
+struct size and field offset (64-bit), enum value and function signature.
+The C compiler (`crates/rf-capi/tests/abi.rs`) and the Rust compiler
+(asserts in `generated.rs`) check the header and the FFI types against it,
+and rf-gen refuses a changed manifest without a new version and a note in
+`spec/ABI-CHANGES.md`. Loaders find functions by name with `rfGetProcAddress`.
 
 ## 4. Rendering
 
