@@ -516,6 +516,47 @@ fn drag_events_and_drop_target() {
 }
 
 #[test]
+fn a_property_change_restyles_only_what_it_can_reach() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "s",
+        ".on .leaf { width: 30 } box[axis=column] .leaf { height: 7 } .leaf { width: 10; height: 5 }",
+    )
+    .unwrap();
+    ui.context_mut().register_type(crate::TypeDesc {
+        name: "pane".into(),
+        base: Some("box".into()),
+        doc: "".into(),
+        props: vec![crate::PropDesc { name: "axis".into(), kind: crate::Kind::String, default: "".into(), flags: 0, doc: "".into() }],
+    })
+    .unwrap();
+    let root = ui.load_markup(r#"<box><pane id="p"><box class="leaf" id="a"/><box class="leaf"/><box class="leaf"/></pane></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let (p, a) = (ui.find("p").unwrap(), ui.find("a").unwrap());
+    // a place or a size: only the node itself gets a new style
+    ui.set(p, "left", 5.0).unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 1);
+    // a class can match rules of the children: the subtree
+    ui.add_class(p, "on").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 30.0);
+    // so can a property that an attribute selector reads
+    ui.set_stylesheet("s", ".on .leaf { width: 30 } pane[axis=column] .leaf { height: 7 } .leaf { width: 10; height: 5 }").unwrap();
+    ui.update(300.0, 100.0);
+    ui.set(p, "axis", "column").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().rect.height, 7.0);
+    // and a value the children inherit
+    ui.set(p, "color", "#ff0000").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().style.text.color, 0xFFFF_0000);
+    // a new child: its parent's subtree (first-child and last-child may change)
+    ui.add(Some(p), "box", "").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 5);
+}
+
+#[test]
 fn press_and_click_actions_carry_the_modifier_keys() {
     let mut ui = Ui::with_threads(1);
     let root = ui.load_markup(r#"<box><box style="width: 200; height: 30" on-press="p" on-click="c" on-key="k"/></box>"#).unwrap();

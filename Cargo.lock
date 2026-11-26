@@ -81,6 +81,14 @@ name = "rf-text"
 version = "0.1.0"
 
 [[package]]
+name = "rf-timeline"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-util"
 version = "0.1.0"
 

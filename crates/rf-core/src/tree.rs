@@ -60,6 +60,11 @@ impl HandleAllocator {
 pub mod dirty {
     pub const LAYOUT: u8 = 1;
     pub const PAINT: u8 = 2;
+    /// The change can reach the styles of the nodes below: the child list
+    /// changed, or a property that children inherit or that selectors
+    /// look at (class, id, checked, ...). Without this bit only the node
+    /// itself gets a new style.
+    pub const SUBTREE: u8 = 4;
 }
 
 #[derive(Clone, Debug)]
@@ -146,7 +151,7 @@ impl Tree {
             parent: None,
             children: Vec::new(),
             props: Vec::new(),
-            dirty: dirty::LAYOUT | dirty::PAINT,
+            dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE,
         });
         self.count += 1;
         Ok(())
@@ -188,7 +193,7 @@ impl Tree {
         if let Some(p) = parent {
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
-                pn.dirty |= dirty::LAYOUT;
+                pn.dirty |= dirty::LAYOUT | dirty::SUBTREE;
             }
             self.get_mut(id).unwrap().parent = None;
         }
@@ -213,7 +218,7 @@ impl Tree {
         let p = self.get_mut(parent).unwrap();
         let at = index.min(p.children.len());
         p.children.insert(at, child);
-        p.dirty |= dirty::LAYOUT;
+        p.dirty |= dirty::LAYOUT | dirty::SUBTREE;
         Ok(())
     }
 

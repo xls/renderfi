@@ -9,6 +9,7 @@
 //! - The tree is never locked and never visible half-updated.
 
 use crate::atom::{Atom, Interner};
+use crate::builtin::atoms;
 use crate::error::Error;
 use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
 use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
@@ -75,6 +76,8 @@ pub struct Context {
     layout_version: u64,
     /// Bumped on every change that needs repainting.
     paint_version: u64,
+    /// Properties that stylesheet selectors look at (`[attr]`).
+    selector_props: Vec<Atom>,
 }
 
 impl Context {
@@ -95,6 +98,7 @@ impl Context {
             errors: Vec::new(),
             layout_version: 1,
             paint_version: 1,
+            selector_props: Vec::new(),
         }
     }
 
@@ -166,6 +170,14 @@ impl Context {
 
     pub fn paint_version(&self) -> u64 {
         self.paint_version
+    }
+
+    /// Tell which properties the stylesheets' attribute selectors
+    /// (`[axis=row]`) look at. Setting one of them restyles the node's
+    /// whole subtree, like a class change; other properties that children
+    /// do not inherit restyle only the node itself.
+    pub fn set_selector_props(&mut self, props: Vec<Atom>) {
+        self.selector_props = props;
     }
 
     /// Clear dirty bits after a frame used them.
@@ -265,11 +277,18 @@ impl Context {
             coerce(&value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
+        // can the change reach the styles of the nodes below?
+        let subtree = pflags & flags::INHERITED != 0
+            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS)
+            || self.selector_props.contains(&prop);
         let n = self.tree.get_mut(node).unwrap();
         if n.store(prop, v) {
             if pflags & flags::LAYOUT != 0 {
                 n.dirty |= dirty::LAYOUT;
                 self.layout_version += 1;
+            }
+            if subtree {
+                n.dirty |= dirty::SUBTREE;
             }
             n.dirty |= dirty::PAINT;
             self.paint_version += 1;

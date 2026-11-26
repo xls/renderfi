@@ -311,6 +311,14 @@ impl Ui {
     fn rebuild_style_index(&mut self) {
         let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
         self.keyframes = sheets.iter().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        // properties the selectors read: a change of one restyles the subtree
+        let attrs = sheets.iter().flat_map(|s| &s.rules).flat_map(|r| &r.selectors).flat_map(|s| &s.parts).flat_map(|c| &c.attrs);
+        let mut props: Vec<Atom> = attrs.map(|a| match a {
+            rf_markup::AttrMatch::Exists(name) | rf_markup::AttrMatch::Equals(name, _) => self.ctx.intern(name),
+        }).collect();
+        props.sort_unstable();
+        props.dedup();
+        self.ctx.set_selector_props(props);
         self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
         self.frame.invalidate_style();
     }

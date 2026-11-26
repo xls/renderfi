@@ -69,6 +69,15 @@ fn range(ui: &Ui, n: &Names, ruler: NodeId) -> Range {
     }
 }
 
+/// The frames between two labels of a ruler, and how many minor ticks
+/// each such step has, as it shows them now. For grids that line up with
+/// the ruler. None before the first layout.
+pub fn steps(ui: &Ui, ruler: NodeId) -> Option<(f64, u32)> {
+    let n = Names::new(ui).ok()?;
+    let width = ui.layout(ruler)?.rect.width as f64;
+    Some(range(ui, &n, ruler).steps(width.max(1.0)))
+}
+
 /// A frame as seconds and frames, like After Effects: `05f`, `01:00f`, `1:01:00f`.
 pub fn short_label(frame: f64, fps: f64) -> String {
     let fps = fps.round().max(1.0) as i64;

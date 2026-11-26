@@ -595,6 +595,18 @@ impl Widgets {
         changed || self.seen != before
     }
 
+    /// Bring one widget's parts in line with its properties now.
+    /// [`Widgets::frame`] does this for every widget after something
+    /// changed. Call this right after setting a widget's properties from
+    /// code (a `value`, a ruler's `start`) when the next layout should
+    /// already show them: it saves a second layout.
+    pub fn sync(&self, ui: &mut Ui, node: NodeId) -> Result<(), Error> {
+        match crate::tree::type_of(ui, node).and_then(|ty| self.n.kind(ty)) {
+            Some(kind) => parts::sync(ui, &self.n, node, kind),
+            None => Ok(()),
+        }
+    }
+
     /// When the next frame must run even without input (a tooltip waiting
     /// to show), as a time of `Ui::now`.
     pub fn wake_at(&self) -> Option<f64> {
