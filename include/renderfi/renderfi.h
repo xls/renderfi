@@ -106,6 +106,11 @@ typedef enum RfInputType {
     RF_INPUT_KEY_UP = 6, /* key, modifiers */
     RF_INPUT_TEXT = 7, /* text + textLength: committed text (typing, IME) */
     RF_INPUT_IME_PREEDIT = 8, /* text + textLength: an input method's composition, not committed yet (empty clears it) */
+    RF_INPUT_DROP_ENTER = 9, /* x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept */
+    RF_INPUT_DROP_MOVE = 10, /* x, y: the drag moved over the window. Then ask rfAcceptDrop again */
+    RF_INPUT_DROP_LEAVE = 11, /* the drag left the window or was cancelled */
+    RF_INPUT_DROP = 12, /* x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped */
+    RF_INPUT_POINTER_CANCEL = 13, /* the system took the pointer (an OS drag started): ends a press or drag without a click */
     RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfInputType;
 
@@ -159,7 +164,7 @@ typedef enum RfActionEvent {
     RF_ACTION_EMIT = 14, /* Sent by a native widget (rfWidgetEmit): name and payload are the widget's */
     RF_ACTION_DROP_ENTER = 15, /* on-drop: a drag from another app or window moved onto the node */
     RF_ACTION_DROP_LEAVE = 16, /* on-drop: the drag moved off the node, left the window or was dropped elsewhere */
-    RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line) or the text */
+    RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -264,8 +269,10 @@ typedef struct RfInputEvent {
     RfKey key;
     uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
     RfModifierFlags modifiers;
-    const char* text; /* RF_INPUT_TEXT: UTF-8. */
+    const char* text; /* RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type. */
     size_t textLength;
+    const void* data; /* RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput. */
+    size_t dataLength;
 } RfInputEvent;
 
 /* Something the user did that the app may act on (see the on-* properties). */
@@ -283,7 +290,7 @@ typedef struct RfAction {
     RfKey key; /* RF_ACTION_KEY: the key. */
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
-    RfValue payload; /* RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name. */
+    RfValue payload; /* RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */
 } RfAction;
 
 /* One named value of a data list row. */
@@ -573,6 +580,7 @@ typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, s
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMime, size_t* pMimeLength);
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
@@ -959,6 +967,12 @@ RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, 
 
 /* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
 RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
+
+/* After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [thread: owner]
+ * pMime (out)
+ * pMimeLength (out)
+ */
+RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size_t* pMimeLength);
 
 /* The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. [thread: owner]
  * pRect (out)

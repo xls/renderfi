@@ -85,6 +85,45 @@ static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
 }
 /* endregion */
 
+/* region: c-drop */
+/* A drag from another app (a file manager) onto a node with on-drop. Feed the window's drag events as
+   input; after each enter and move, rfAcceptDrop says which MIME type to accept in the window (RF_EMPTY:
+   refuse). The drop action's payload is the file paths (one per line), the text, or an image's name. */
+static int drop_files(RfContext ctx, RfNode root, int* dropped) {
+    RfNode zone;
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &zone));
+    CHECK(set(ctx, zone, "on-drop", "open.files"));
+    CHECK(set(ctx, zone, "drop-accept", "files"));
+    CHECK(set(ctx, zone, "height", "40"));
+    CHECK(rfAppendChild(ctx, root, zone));
+    RfRect r;
+    CHECK(rfUpdate(ctx, 480, 300));
+    CHECK(rfGetLayout(ctx, zone, &r));
+
+    RfInputEvent e; memset(&e, 0, sizeof e);
+    e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
+    const char* offered = "text/uri-list\ntext/plain"; /* the offered MIME types, one per line */
+    e.type = RF_INPUT_DROP_ENTER; e.text = offered; e.textLength = strlen(offered);
+    CHECK(rfInput(ctx, &e));
+    const char* mime; size_t mimeLength;
+    if (rfAcceptDrop(ctx, &mime, &mimeLength) != RF_SUCCESS) return 1; /* tell the window to accept this type */
+    printf("accept %.*s\n", (int)mimeLength, mime);
+
+    const char* files = "file:///home/me/notes.txt\r\n"; /* what the window delivers on drop */
+    e.type = RF_INPUT_DROP; e.text = "text/uri-list"; e.textLength = 13;
+    e.data = files; e.dataLength = strlen(files);
+    CHECK(rfInput(ctx, &e));
+    RfAction a;
+    while (rfNextAction(ctx, &a) == RF_SUCCESS) {
+        if (a.event == RF_ACTION_DROP && a.payload.type == RF_VALUE_TYPE_STRING) {
+            printf("dropped: %.*s\n", (int)a.payload.stringLength, a.payload.string);
+            (*dropped)++;
+        }
+    }
+    return 0;
+}
+/* endregion */
+
 /* region: c-draw */
 /* A canvas takes a list of draw commands. An image takes pixels (premultiplied 0xAARRGGBB). */
 static int draw(RfContext ctx) {
@@ -179,6 +218,9 @@ int main(void) {
     int found = 0;
     if (click(ctx, button, "go", &found)) return 1;
     if (found != 1) { fprintf(stderr, "the click made no action\n"); return 1; }
+    int dropped = 0;
+    if (drop_files(ctx, root, &dropped)) return 1;
+    if (dropped != 1) { fprintf(stderr, "the drop made no action\n"); return 1; }
 
     pthread_t th;
     Job job = { ctx, root };
