@@ -3,8 +3,9 @@
 // per vertex, lit by one directional light or drawn in one flat color.
 // It gives the same picture as the CPU path (rf-render/src/soft3d.rs).
 //
-// Translated by hand to MSL in shaders/msl/mesh3d.metal: keep the functions there in
-// sync with this file (the list is at its head).
+// Translated by hand to MSL in shaders/msl/mesh3d.metal and to HLSL in
+// shaders/hlsl: keep the functions there in sync with this file (the lists
+// are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks the HLSL).
 
 layout(push_constant) uniform Push {
     mat4 mvp;       // model to clip space: y up, depth 0..1

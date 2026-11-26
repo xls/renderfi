@@ -1907,7 +1907,7 @@ fn node_to_screen_follows_scrolling_and_transforms() {
     assert_eq!(ui.node_to_screen(NodeId::NULL), None);
 
     // accessibility: the bounds are where the node is on screen
-    fn find<'a>(n: &'a crate::AccessNode, node: NodeId) -> Option<&'a crate::AccessNode> {
+    fn find(n: &crate::AccessNode, node: NodeId) -> Option<&crate::AccessNode> {
         if n.node == node { Some(n) } else { n.children.iter().find_map(|c| find(c, node)) }
     }
     let tree = ui.accessibility_tree().unwrap();

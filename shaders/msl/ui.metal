@@ -2,7 +2,7 @@
 // of shaders/ui.vert and shaders/ui.frag. Read the comments there; here only
 // what differs is explained.
 //
-// KEEP IN SYNC with the GLSL (and the HLSL, when there is one). The same
+// KEEP IN SYNC with the GLSL and the HLSL (shaders/hlsl/ui.*.hlsl). The same
 // functions, in the same order, with the same math:
 //
 //   ui.vert:  premultiply, main (here: ui_vertex)
@@ -28,6 +28,9 @@
 //   textures are y down, as in Vulkan.
 // - GLSL globals (the varyings, the textures, `inverse`) are parameters, and
 //   `lcd_text` returns its two results in a struct: no references are used.
+// - The sampler of render targets is declared here (`target_sampler`,
+//   trilinear). `textureGrad` is `sample` with `gradient2d`, `textureLod`
+//   is `sample` with `level`.
 //
 // Buffers: 0 = instances (vertex), 1 = the clip table (vertex; fragment
 // with TRANSFORMS), 2 = the viewport size (vertex).
@@ -275,7 +278,7 @@ static float local_round_coverage(float4 inv, float2 q, float4 r, float radius) 
 // The tiles of a large image join with no seam: see the GLSL.
 static float4 filtered(texture2d<float> page, Varyings in, float2 q) {
     uint join = in.kind >> KIND_JOIN_SHIFT;
-    int4 joined = int4(join & 1u, (join >> 1u) & 1u, (join >> 2u) & 1u, (join >> 3u) & 1u); // left top right bottom
+    int4 joined = int4(uint4(join & 1u, (join >> 1u) & 1u, (join >> 2u) & 1u, (join >> 3u) & 1u)); // left top right bottom
     if ((joined.x != 0 && q.x < in.rect.x) || (joined.y != 0 && q.y < in.rect.y) || (joined.z != 0 && q.x >= in.rect.z) || (joined.w != 0 && q.y >= in.rect.w)) {
         return float4(0.0);
     }

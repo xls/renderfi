@@ -365,11 +365,11 @@ impl MetalRenderer {
 
     /// Pick the slot for a new frame. Its buffers are free to reuse after this.
     fn begin_frame(&mut self) -> usize {
-        // (the timing wants the slots oldest first: read it before the ring moves on)
+        // The oldest frame is done after the wait: read the GPU times of
+        // the finished frames (oldest first) before the ring moves on.
+        self.wait(self.ring.oldest());
         self.collect_gpu_timing();
-        let slot = self.ring.advance();
-        self.wait(slot);
-        slot
+        self.ring.advance()
     }
 
     /// Build the frame and record all of it into a new command buffer: the

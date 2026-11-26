@@ -14,7 +14,7 @@
 //! - **atlas** ([`Builder::atlas`]): CPU pixels of the sprite pages and the
 //!   region of each page that changed.
 //!
-//! # What a backend does (rf-vulkan, rf-metal; D3D12 later)
+//! # What a backend does (rf-vulkan, rf-d3d12, rf-metal)
 //!
 //! Per frame:
 //! 1. `let frame = builder.build(list, fonts, width, height, scale);`
@@ -44,6 +44,10 @@
 //! a frame without LCD text never uses it and large shapes stay out of it.
 //!
 //! In a steady frame nothing in the atlas changes and only step 3 uploads data.
+//!
+//! The steps that touch no GPU API are shared helpers in `backend.rs`
+//! (`FrameRing`, `plan_uploads`, `draws`, `TargetTable::fill_shown`,
+//! `FrameStats::recorded`): all three backends use them.
 //!
 //! # Transforms
 //!

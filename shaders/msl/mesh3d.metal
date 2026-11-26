@@ -1,7 +1,7 @@
 // The built-in 3D pipeline in Metal Shading Language (rf-metal/src/mesh3d.rs):
 // a translation by hand of shaders/mesh3d.vert and shaders/mesh3d.frag.
 //
-// KEEP IN SYNC with the GLSL (and the HLSL, when there is one):
+// KEEP IN SYNC with the GLSL and the HLSL (shaders/hlsl/mesh3d.*.hlsl):
 //
 //   mesh3d.vert:  main (here: mesh3d_vertex)
 //   mesh3d.frag:  main (here: mesh3d_fragment)

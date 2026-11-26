@@ -154,6 +154,12 @@ unsafe impl Sync for Gpu {}
 impl Gpu {
     /// Load Vulkan, make an instance, pick a GPU and make a device.
     pub fn new(validation: bool, dual_source: bool) -> Result<Gpu, Error> {
+        // One thread at a time: the Vulkan loader finds and loads the
+        // drivers in its first calls, and some drivers crash when two
+        // threads do that at once (seen with parallel tests: a null call
+        // inside `vkEnumerateInstanceExtensionProperties`).
+        static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one_at_a_time = STARTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let library = Library::open().map_err(Error::NoLibrary)?;
         let entry = EntryFunctions::load(|name| library.symbol(name)).map_err(Error::MissingFunction)?;
         let global =

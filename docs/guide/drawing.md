@@ -339,7 +339,9 @@ There are three ways to fill a target:
 2. **A 3D scene** with the built-in pipeline. A `rf_render::scene3d::Scene3d` is a camera and a list of draws (mesh, model matrix, color, lit or unlit). The CPU (`Soft3d::render(&scene)`) and the GPU (`set_target_scene(name, scene)`: 4x MSAA, depth, one light) draw the same scene to the same picture, so you write the view code once. The modeler does this (`apps/modeler/src/views.rs`).
 3. **Your own renderer**: `gpu.set_target_renderer(name, Some(callback))`. The callback gets the backend's native handles (on Vulkan a `rf_vulkan::TargetPass`: instance, device, the frame's command buffer, the target's image and view, format, size, frame index) in each frame that shows the target while it is dirty. Rust only: the C API has no GPU backend yet.
 
-`ui.create_target(name, w, h)` makes the image of a target (the same size again does nothing; a new size loses the content). `ui.target_size(name)`, `ui.destroy_target(name)`. A scene or a callback runs only in a frame that shows its target while the target is dirty (`gpu.mark_target_dirty(name)`, a new scene, a new size). A frame without dirty targets does no target work.
+`ui.create_target(name, w, h)` makes the image of a target (the same size again does nothing; a new size loses the content). `ui.target_size(name)`, `ui.destroy_target(name)`. Destroying a target is one call: the UI queues a job, and the backend frees its texture when the app hands the jobs on (`take_target_jobs`, `run_target_job`), as it does for drawings. A scene or a callback runs only in a frame that shows its target while the target is dirty (`gpu.mark_target_dirty(name)`, a new scene, a new size). A frame without dirty targets does no target work.
+
+The image node's `opacity` fades a target like any picture. A target shown smaller than it is, is read from its mipmaps (made on the GPU, only in such frames), so a thumbnail of a large view does not flicker. Scenes are lit with the normal matrix: a model stretched along one axis is lit right.
 
 C: `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and `rfRenderNodeToTarget`.
 

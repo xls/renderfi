@@ -82,11 +82,16 @@ impl FrameRing {
         slot
     }
 
+    /// The slot used longest ago: the one the next `advance` gives.
+    pub fn oldest(&self) -> usize {
+        self.next
+    }
+
     /// Every slot, the one used longest ago first: the order the GPU
     /// finishes their frames in.
     pub fn oldest_first(&self) -> impl Iterator<Item = usize> + use<> {
-        let next = self.next;
-        (0..FRAMES_IN_FLIGHT).map(move |i| (next + i) % FRAMES_IN_FLIGHT)
+        let oldest = self.oldest();
+        (0..FRAMES_IN_FLIGHT).map(move |i| (oldest + i) % FRAMES_IN_FLIGHT)
     }
 }
 
@@ -848,7 +853,7 @@ mod tests {
         let last = ring.advance();
         let order: Vec<usize> = ring.oldest_first().collect();
         assert_eq!((order.len(), *order.last().unwrap()), (FRAMES_IN_FLIGHT, last));
-        assert_eq!(ring.advance(), order[0]);
+        assert_eq!((ring.oldest(), ring.advance()), (order[0], order[0]));
     }
 
     #[test]
