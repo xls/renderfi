@@ -163,24 +163,33 @@ impl Test {
 // ---- accessibility ------------------------------------------------------------
 
 #[test]
-fn widgets_have_roles() {
+fn widgets_have_roles_states_and_values() {
     let t = Test::new(FORM);
-    let dump = t.ui.dump_accessibility();
-    for want in [
-        "toolbar",
-        "menuitem \"File\"",
-        "menuitem \"Edit\"",
-        "button \"Beta\"",
-        "checkbox \"Check me\"",
-        "checkbox [",
-        "slider [",
-        "slider \"1.00\"",
-        "slider \"1.00\" [10 148 120x20] (click, drag)\n  button [10 176",
-    ] {
-        assert!(dump.contains(want), "missing {want:?} in\n{dump}");
+    let want = "\
+group [0 0 800x600]
+  menubar \"File Edit\" [10 10 79x22]
+    menuitem \"File\" [10 10 37x22] (click)
+    menuitem \"Edit\" [49 10 40x22] (click)
+  combobox \"Beta\" [10 40 120x22] (click)
+  checkbox \"Check me\" [10 70 80x20] unchecked (click)
+  switch [10 98 26x20] checked (click)
+  slider value=\"50\" [10 126 214x14] (drag)
+  spinbutton \"1.00\" value=\"1.00\" [10 148 120x20] (click, drag)
+  button value=\"#ff0000\" [10 176 40x20] (click)
+  button [10 204 50x20] (click)
+";
+    // hidden menu items and options are not in the tree; parts are not either
+    assert_eq!(t.ui.dump_accessibility(), want);
+}
+
+#[test]
+fn type_defaults_stay_off_the_nodes() {
+    let t = Test::new(FORM);
+    let dump = t.ui.dump_tree();
+    // handlers, cursors, roles and pointer-events come from the widget types
+    for prop in ["cursor=", "role=", "pointer-events=", "on-click=\"widget", "on-key=", "on-hover="] {
+        assert!(!dump.contains(prop), "{prop} in\n{dump}");
     }
-    // hidden menu items and options are not in the tree
-    assert!(!dump.contains("Gamma") && !dump.contains("Quit"), "{dump}");
 }
 
 #[test]
@@ -188,10 +197,61 @@ fn popup_roles() {
     let mut t = Test::new(FORM);
     t.click(t.at("sel"));
     let dump = t.ui.dump_accessibility();
-    assert!(dump.contains("\n  list ") && dump.contains("listitem \"Gamma\""), "{dump}");
+    assert!(dump.contains("\n  listbox ") && dump.contains("focused (dismiss)"), "{dump}");
+    assert!(dump.contains("    option \"Beta\" [15 89 110x22] checked (click)\n    option \"Gamma\""), "{dump}");
     t.click(t.at("file"));
     let dump = t.ui.dump_accessibility();
-    assert!(dump.contains("\n  menu ") && dump.contains("menuitem \"New Ctrl+N\""), "{dump}");
+    // the menu is named by its title; a row by its text and shortcut
+    assert!(dump.contains("\n  menu \"File\" ") && dump.contains("menuitem \"New Ctrl+N\""), "{dump}");
+}
+
+#[test]
+fn a_typed_number_is_a_textbox_in_the_spinbutton() {
+    let mut t = Test::new(FORM);
+    t.click(t.at("nf"));
+    let dump = t.ui.dump_accessibility();
+    assert!(dump.contains("  spinbutton value=\"1.00\" [10 148 120x20] (click, drag)\n    textbox value=\"1.00\" [11 151 118x14] focused (edit)\n"), "{dump}");
+}
+
+// ---- focus and keys -----------------------------------------------------------
+
+#[test]
+fn tab_moves_through_the_widgets_and_keys_follow() {
+    let mut t = Test::new(FORM);
+    let tab = |t: &mut Test, n: usize| (0..n).for_each(|_| _ = t.key(Key::Tab));
+    // menus, then the select: keys go to the focused widget
+    tab(&mut t, 3);
+    assert_eq!(t.ui.focused(), Some(t.node("sel")));
+    assert_eq!(Test::names(&t.key(Key::Down)), ["sel/change"]);
+    tab(&mut t, 1);
+    assert_eq!(t.ui.focused(), Some(t.node("cb")));
+    assert_eq!(Test::names(&t.key(Key::Char(' '))), ["cb/change"]);
+    // Shift+Tab goes back
+    t.key_with(Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
+    assert_eq!(t.ui.focused(), Some(t.node("sel")));
+    // the public key() takes the same path
+    let sel = t.node("sel");
+    assert!(t.w.key(&mut t.ui, &Key::Up));
+    assert_eq!(select::value(&t.ui, sel), "b");
+}
+
+#[test]
+fn a_popup_takes_the_focus_and_gives_it_back() {
+    let mut t = Test::new(FORM);
+    let sel = t.node("sel");
+    t.click(t.at("sel"));
+    assert_eq!(t.ui.focused(), t.popup());
+    t.key(Key::Down);
+    assert_eq!(Test::names(&t.key(Key::Enter)), ["sel/change"]);
+    assert_eq!(t.ui.focused(), Some(sel));
+    // a context menu gives it back to what had it
+    let ctx = t.node("ctx");
+    t.w.open_context_menu(&mut t.ui, ctx, 400.0, 300.0).unwrap();
+    t.update();
+    assert_eq!(t.ui.focused(), t.popup());
+    t.key(Key::Escape);
+    assert!(t.popup().is_none());
+    assert_eq!(t.ui.focused(), Some(sel));
 }
 
 // ---- select ---------------------------------------------------------------------
@@ -604,8 +664,10 @@ fn tooltip_after_delay() {
     t.update();
     let tip = t.w.tooltip_node().expect("tooltip shows");
     assert!(t.ui.dump_tree().contains("text=\"Help text\""));
-    let (b, r) = (t.rect(t.node("btn")), t.rect(tip));
-    assert_eq!((r.x, r.y), (b.x, b.y + b.height));
+    assert!(t.ui.dump_accessibility().contains("tooltip \"Help text\""));
+    // under the pointer, with a gap for the cursor
+    let r = t.rect(tip);
+    assert_eq!((r.x, r.y), (x.round(), y + 18.0));
     // a press hides it, and it stays hidden on the same node
     t.press((x, y));
     t.release((x, y));
@@ -615,6 +677,18 @@ fn tooltip_after_delay() {
     // leaving hides it for good
     t.input(Input::PointerMove { x: 700.0, y: 500.0 });
     assert_eq!(t.w.wake_at(), None);
+}
+
+#[test]
+fn tooltip_flips_above_the_pointer_near_the_bottom() {
+    let mut t = Test::new(r#"<box style="flex-direction: column; justify-content: flex-end">
+        <button id="btn" tooltip="Help" style="height: 10"/></box>"#);
+    let (x, y) = t.at("btn");
+    t.input(Input::PointerMove { x, y });
+    t.ui.set_time(1.0);
+    t.update();
+    let r = t.rect(t.w.tooltip_node().expect("tooltip shows"));
+    assert_eq!(r.y + r.height, y - 18.0);
 }
 
 // ---- syncing from properties --------------------------------------------------------------

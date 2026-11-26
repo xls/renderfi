@@ -39,7 +39,9 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, picker: NodeId) -> Result<(), Error> 
         parts::add(ui, picker, 0, "color-swatch", "")?;
     }
     let swatch = parts::part(ui, picker, 0)?;
-    ui.set(swatch, atoms::BACKGROUND_COLOR, Value::Color(value(ui, picker)))
+    let color = value(ui, picker);
+    ui.set(swatch, atoms::BACKGROUND_COLOR, Value::Color(color))?;
+    ui.set(picker, atoms::VALUE_TEXT, to_hex(color))
 }
 
 /// HSV to RGB. `h` in degrees (any value, wraps), `s` and `v` from 0 to 1.

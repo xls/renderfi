@@ -60,7 +60,7 @@
 //!
 //! The dock sets no colors or sizes of its own, except the things it needs to
 //! work. Style it with CSS: `dock-tabs`, `dock-tab`, `dock-tab.active`,
-//! `dock-handle`, `.dock-max` (the maximize button), `dock-area.maximized`,
+//! `dock-handle`, `dock-max` (the maximize button), `dock-area.maximized`,
 //! `.dock-ghost` (follows the pointer while a tab is dragged), `.dock-drop`
 //! (shows where the tab would land) and `.dock-enter` (put a `transition` on
 //! `flex-grow` and `flex-basis` here to animate new areas).
@@ -71,7 +71,7 @@ mod layout;
 
 pub use edit::Zone;
 
-use crate::tree::{add_type, children, closest, copy_props, is, parent, prop, set_children, type_id};
+use crate::tree::{add_type, children, closest, copy_props, is, parent, prop, put, type_id};
 use renderfi::{Action, Atom, Error, Kind, LengthUnit, NodeId, TypeId, Ui, Value, atoms};
 
 /// Action names the dock puts on its nodes. All start with [`ACTION_PREFIX`].
@@ -115,9 +115,13 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         prop("title-key", Kind::String, "", "Language key for the tab text (like text-key)."),
         prop("hide-tab", Kind::Bool, false, "Hide the tab strip while this panel is alone in its area."),
     ])?;
-    add_type(ctx, "dock-tabs", "box", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0")], vec![])?;
-    add_type(ctx, "dock-tab", "box", "One tab. Made by the dock.", &[], vec![])?;
-    add_type(ctx, "dock-handle", "box", "The bar between two children of a dock-split. Drag it to resize them. Made by the dock.", &[("flex-basis", "4"), ("flex-shrink", "0")], vec![])?;
+    add_type(ctx, "dock-tabs", "box", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0"), ("role", "tablist")], vec![])?;
+    add_type(ctx, "dock-tab", "box", "One tab. Made by the dock.", &[("on-click", action::TAB), ("on-drag", action::TAB), ("cursor", "pointer"), ("role", "tab")], vec![])?;
+    add_type(ctx, "dock-max", "box", "The maximize button of a dock-area. Made by the dock.",
+        &[("on-click", action::MAXIMIZE), ("cursor", "pointer"), ("role", "button"), ("label", "Maximize"), ("label-key", "dock.maximize")], vec![])?;
+    // the cursor of a row split; handles of column splits set ns-resize
+    add_type(ctx, "dock-handle", "box", "The bar between two children of a dock-split. Drag it to resize them. Made by the dock.",
+        &[("flex-basis", "4"), ("flex-shrink", "0"), ("on-drag", action::RESIZE), ("cursor", "ew-resize"), ("role", "splitter")], vec![])?;
     Ok(())
 }
 
@@ -189,7 +193,7 @@ impl Dock {
         let kids = children(ui, root).to_vec();
         if !kids.is_empty() && kids.iter().all(|&k| is(ui, k, n.panel)) {
             let area = ui.add(Some(root), "dock-area", "")?;
-            set_children(ui, area, &kids)?;
+            kids.iter().try_for_each(|&k| ui.append_child(area, k))?;
         }
         let &[item] = children(ui, root) else {
             return Err(Error::InvalidArgument("a <dock> holds one dock-split or dock-area, or only dock-panels"));
@@ -225,7 +229,7 @@ impl Dock {
                 return Err(Error::InvalidArgument("a dock-area holds only dock-panels"));
             }
             let tabs = ui.add(None, "dock-tabs", "")?;
-            set_children(ui, item, &[&[tabs], &kids[..]].concat())?;
+            ui.insert_child(item, 0, tabs)?;
             self.sync_tabs(ui, item)
         } else {
             Err(Error::InvalidArgument("a dock-split holds only dock-splits and dock-areas"))
@@ -384,14 +388,10 @@ impl Dock {
         }
         for &panel in panels {
             let tab = ui.add(Some(strip), "dock-tab", "")?;
-            ui.set(tab, atoms::ON_CLICK, action::TAB)?;
-            ui.set(tab, atoms::ON_DRAG, action::TAB)?;
             self.title_text(ui, tab, panel)?;
         }
         ui.add(Some(strip), "box", "flex-grow: 1")?;
-        let max = ui.add(Some(strip), "box", "")?;
-        ui.set(max, atoms::CLASS, "dock-max")?;
-        ui.set(max, atoms::ON_CLICK, action::MAXIMIZE)?;
+        ui.add(Some(strip), "dock-max", "")?;
         let bare = panels.len() == 1 && ui.get(panels[0], self.n.hide_tab) == Ok(Value::Bool(true));
         ui.set(strip, atoms::DISPLAY, if bare { Value::Atom(atoms::NONE) } else { Value::Null })?;
         self.show_active(ui, area)
@@ -440,22 +440,24 @@ impl Dock {
 
     fn new_handle(&self, ui: &mut Ui, column: bool) -> Result<NodeId, Error> {
         let handle = ui.add(None, "dock-handle", "")?;
-        ui.set(handle, atoms::ON_DRAG, action::RESIZE)?;
-        ui.set(handle, atoms::CURSOR, if column { atoms::NS_RESIZE } else { atoms::EW_RESIZE })?;
+        if column {
+            ui.set(handle, atoms::CURSOR, atoms::NS_RESIZE)?;
+        }
         Ok(handle)
     }
 
     /// Make `items` the children of `split`, with a handle between them.
+    /// `split` must hold no other children.
     fn link_split(&self, ui: &mut Ui, split: NodeId, items: &[NodeId]) -> Result<(), Error> {
         let column = self.is_column(ui, split);
-        let mut kids = Vec::with_capacity(items.len() * 2);
         for (i, &item) in items.iter().enumerate() {
             if i > 0 {
-                kids.push(self.new_handle(ui, column)?);
+                let handle = self.new_handle(ui, column)?;
+                ui.insert_child(split, 2 * i - 1, handle)?;
             }
-            kids.push(item);
+            put(ui, split, 2 * i, item)?;
         }
-        set_children(ui, split, &kids)
+        Ok(())
     }
 }
 

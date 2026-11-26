@@ -1,7 +1,7 @@
 //! Changing the dock tree: moving panels, removing empty areas, maximizing.
 
 use super::{Dock, FLEXIBLE, Flex, flex, set_flex};
-use crate::tree::{children, is, parent, replace, set_children};
+use crate::tree::{children, is, parent, replace};
 use renderfi::{Error, NodeId, Rect, Ui, Value, atoms};
 
 /// Where a panel lands in a target area.
@@ -122,10 +122,10 @@ impl Dock {
         if is(ui, split, self.n.split) && self.is_column(ui, split) == column {
             // the split already runs this way: the new area takes half of the target's share
             let handle = self.new_handle(ui, column)?;
-            let mut kids = children(ui, split).to_vec();
-            let at = kids.iter().position(|&k| k == target).ok_or(Error::InvalidHandle)? + usize::from(!before);
-            kids.splice(at..at, if before { [new, handle] } else { [handle, new] });
-            set_children(ui, split, &kids)?;
+            let at = children(ui, split).iter().position(|&k| k == target).ok_or(Error::InvalidHandle)? + usize::from(!before);
+            for (i, node) in (if before { [new, handle] } else { [handle, new] }).into_iter().enumerate() {
+                ui.insert_child(split, at + i, node)?;
+            }
             let half = (size.0 / 2.0, size.1 / 2.0);
             self.size_to(ui, target, None, half)?;
             self.size_to(ui, new, Some((0.0, 0.0)), half)
@@ -206,11 +206,12 @@ impl Dock {
         for &(item, now, end) in items.iter().filter(|i| i.2 > 0.0) {
             self.size_to(ui, item, Some(share(now / total_now)), share(end / total_final))?;
         }
+        // the children take the place of `inner`, which is then empty
         let moved = children(ui, inner).to_vec();
-        let mut kids = children(ui, outer).to_vec();
-        let at = kids.iter().position(|&k| k == inner).ok_or(Error::InvalidHandle)?;
-        kids.splice(at..=at, moved);
-        set_children(ui, outer, &kids)?;
+        let at = children(ui, outer).iter().position(|&k| k == inner).ok_or(Error::InvalidHandle)?;
+        for (i, &node) in moved.iter().enumerate() {
+            ui.insert_child(outer, at + i, node)?;
+        }
         ui.destroy(inner)?;
         self.keep_filled(ui, outer)
     }

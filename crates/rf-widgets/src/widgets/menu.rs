@@ -26,8 +26,8 @@
 //! [`Widgets::open_context_menu`] when `action.button == 1`.
 
 use super::list::ListSpec;
-use super::{Anchor, Names, PopupBody, Widgets, parts};
-use crate::tree::{children, closest, copy_props, is, parent, screen_rect};
+use super::{Anchor, Names, Widgets, parts};
+use crate::tree::{children, copy_props, is, parent, screen_rect};
 use renderfi::{Error, NodeId, Ui, atoms};
 
 pub(crate) fn sync(ui: &mut Ui, n: &Names, menu: NodeId) -> Result<(), Error> {
@@ -49,25 +49,22 @@ impl Widgets {
     pub(crate) fn open_menu_at(&mut self, ui: &mut Ui, menu: NodeId, anchor: Anchor) -> Result<(), Error> {
         let sources: Vec<NodeId> = children(ui, menu).iter().copied().filter(|&c| is(ui, c, self.n.menu_item) || is(ui, c, self.n.menu_separator)).collect();
         self.open_list(ui, menu, anchor, ListSpec { sources: &sources, class: "menu-popup", role: "menu", item_role: "menuitem", current: None })?;
+        let p = self.popup.as_ref().map(|p| p.node).ok_or(Error::InvalidHandle)?;
+        // the menu is named like its title (a context-menu has none)
+        copy_props(ui, menu, p, &[(self.n.title, atoms::LABEL), (self.n.title_key, atoms::LABEL_KEY)])?;
         if let Anchor::Below(_) = anchor {
             // a menu list need not be as wide as its title
-            let p = self.popup.as_ref().map(|p| p.node).ok_or(Error::InvalidHandle)?;
             ui.set(p, atoms::MIN_WIDTH, renderfi::Value::Null)?;
         }
         Ok(())
     }
 
-    /// While a menu of a bar is open, hovering another menu of the same bar opens it.
-    pub(crate) fn menu_hover(&mut self, ui: &mut Ui) {
-        let Some(p) = &self.popup else { return };
-        if !matches!(p.body, PopupBody::List(_)) || !is(ui, p.owner, self.n.menu) {
-            return;
-        }
-        let owner = p.owner;
-        let Some(hovered) = ui.hovered().and_then(|h| closest(ui, h, self.n.menu)) else { return };
-        if hovered != owner && parent(ui, hovered) == parent(ui, owner) {
-            let r = self.open_menu(ui, hovered);
-            debug_assert!(r.is_ok(), "menu hover: {r:?}");
+    /// The pointer entered `menu` (its on-hover). While another menu of
+    /// the same bar is open, this one opens instead.
+    pub(crate) fn menu_hover(&mut self, ui: &mut Ui, menu: NodeId) -> Result<(), Error> {
+        match &self.popup {
+            Some(p) if p.owner != menu && is(ui, p.owner, self.n.menu) && parent(ui, p.owner) == parent(ui, menu) => self.open_menu(ui, menu),
+            _ => Ok(()),
         }
     }
 }

@@ -22,8 +22,8 @@
 //! The field has the class `editing` while typing.
 
 use super::{Names, Widgets, parts};
-use crate::tree::{copy_props, number, parent, screen_rect, string};
-use renderfi::{Action, Error, Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
+use crate::tree::{copy_props, number, parent, string};
+use renderfi::{Action, Error, Key, NodeId, Ui, Value, atoms};
 
 /// Part positions.
 const DEC: usize = 0;
@@ -31,15 +31,6 @@ const LABEL: usize = 1;
 const VALUE: usize = 2;
 const INC: usize = 3;
 const EDITOR: usize = 4;
-
-/// A number being typed.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Edit {
-    field: NodeId,
-    editor: NodeId,
-    /// The editor must still get the keyboard (it needs a layout first).
-    focus_pending: bool,
-}
 
 /// A running drag.
 #[derive(Clone, Copy, Debug)]
@@ -102,10 +93,6 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
         ui.set(inc, atoms::RIGHT, 0.0)?;
         parts::icon(ui, inc, 0, "rf-right", "")?;
         parts::add(ui, field, EDITOR, "number-editor", "")?;
-        // the field itself is the slider; the arrows repeat what the keys do
-        for i in [DEC, VALUE, INC] {
-            ui.set(parts::part(ui, field, i)?, atoms::ROLE, atoms::NONE)?;
-        }
     }
     let label = parts::part(ui, field, LABEL)?;
     copy_props(ui, field, label, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY)])?;
@@ -114,7 +101,9 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     parts::show(ui, label, has_label && !editing)?;
     let text = format_number(number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     // no-break spaces: "1.25 m" stays on one line in a narrow field
-    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.replace(' ', "\u{a0}"))
+    // (white-space: nowrap would also stop the centering)
+    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.replace(' ', "\u{a0}"))?;
+    ui.set(field, atoms::VALUE_TEXT, text)
 }
 
 impl Widgets {
@@ -180,9 +169,9 @@ impl Widgets {
 
     // ---- typing -----------------------------------------------------------
 
-    /// Turn the field into a text field.
+    /// Turn the field into a text field with the whole number selected.
     pub(crate) fn start_edit(&mut self, ui: &mut Ui, field: NodeId) -> Result<(), Error> {
-        if self.edit.is_some_and(|e| e.field == field) {
+        if self.edit == Some(field) {
             return Ok(());
         }
         self.commit_edit(ui)?;
@@ -191,7 +180,8 @@ impl Widgets {
         ui.set(editor, atoms::TEXT, text)?;
         ui.add_class(field, "editing")?;
         self.show_editor(ui, field, true)?;
-        self.edit = Some(Edit { field, editor, focus_pending: true });
+        ui.focus(Some(editor));
+        self.edit = Some(field);
         Ok(())
     }
 
@@ -205,12 +195,12 @@ impl Widgets {
 
     /// Keep the typed number (Enter, or a click elsewhere).
     pub(crate) fn commit_edit(&mut self, ui: &mut Ui) -> Result<(), Error> {
-        let Some(e) = self.edit else { return Ok(()) };
-        let typed = ui.get(e.editor, atoms::TEXT)?;
-        let unit = string(ui, e.field, self.n.unit);
+        let Some(field) = self.edit else { return Ok(()) };
+        let typed = ui.get(parts::part(ui, field, EDITOR)?, atoms::TEXT)?;
+        let unit = string(ui, field, self.n.unit);
         self.end_edit(ui)?;
         match typed.as_str().and_then(|t| parse(t, &unit)) {
-            Some(v) => self.set_number(ui, e.field, v),
+            Some(v) => self.set_number(ui, field, v),
             None => Ok(()),
         }
     }
@@ -221,42 +211,34 @@ impl Widgets {
         debug_assert!(r.is_ok(), "cancel edit: {r:?}");
     }
 
+    /// Show the number again. The keyboard goes back to the field, unless
+    /// the user moved it elsewhere.
     fn end_edit(&mut self, ui: &mut Ui) -> Result<(), Error> {
-        let Some(e) = self.edit.take() else { return Ok(()) };
-        if ui.editing() == Some(e.editor) {
-            // there is no API to stop editing: Escape does it
-            ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
+        let Some(field) = self.edit.take() else { return Ok(()) };
+        let editor = parts::part(ui, field, EDITOR)?;
+        if ui.focused() == Some(editor) || ui.editing() == Some(editor) {
+            ui.focus(Some(field));
         }
-        ui.remove_class(e.field, "editing")?;
-        self.show_editor(ui, e.field, false)
+        ui.remove_class(field, "editing")?;
+        self.show_editor(ui, field, false)
     }
 
-    /// Per frame: give the new editor the keyboard, and keep the number
-    /// when the user clicked elsewhere. Returns true if something changed.
-    pub(crate) fn edit_frame(&mut self, ui: &mut Ui) -> bool {
-        let Some(mut e) = self.edit else { return false };
-        if ui.context().node(e.editor).is_none() {
+    /// Keep the typed number when the editor lost the keyboard (a click
+    /// elsewhere, Tab, `Ui::focus`). Returns true if typing ended.
+    pub(crate) fn edit_ended(&mut self, ui: &mut Ui) -> bool {
+        let Some(field) = self.edit else { return false };
+        let editor = crate::tree::children(ui, field).get(EDITOR).copied();
+        if editor.is_none() {
+            // the field is gone
             self.edit = None;
             return false;
         }
-        if e.focus_pending {
-            // there is no API to start editing: click into the field and
-            // select all, like the user would
-            let Some(r) = screen_rect(ui, e.editor).filter(|r| r.width > 0.0) else { return false };
-            let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
-            ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
-            ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
-            ui.input(Input::Key { key: Key::Char('a'), pressed: true, mods: Modifiers { ctrl: true, ..Modifiers::default() } });
-            e.focus_pending = false;
-            self.edit = Some(e);
-            return true;
+        if ui.editing() == editor {
+            return false;
         }
-        if ui.editing() != Some(e.editor) {
-            let r = self.commit_edit(ui);
-            debug_assert!(r.is_ok(), "commit edit: {r:?}");
-            return true;
-        }
-        false
+        let r = self.commit_edit(ui);
+        debug_assert!(r.is_ok(), "commit edit: {r:?}");
+        true
     }
 }
 

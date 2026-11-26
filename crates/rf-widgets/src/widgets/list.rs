@@ -4,7 +4,7 @@
 //! the menu-item's `on-click` action.
 
 use super::{Anchor, Popup, PopupBody, Widgets, parts};
-use crate::tree::{children, copy_props, create, is, parent};
+use crate::tree::{children, copy_props, is, parent};
 use renderfi::{Error, Key, NodeId, Ui, Value, atoms};
 
 /// An open popup list.
@@ -42,7 +42,7 @@ impl Widgets {
                 ui.add(Some(popup), "popup-separator", "")?;
                 continue;
             }
-            let row = create(ui, Some(popup), "popup-item")?;
+            let row = ui.add(Some(popup), "popup-item", "")?;
             ui.set(row, atoms::ROLE, spec.item_role)?;
             let on = spec.current == Some(i) || ui.get(src, atoms::CHECKED) == Ok(Value::Bool(true));
             if on {
@@ -55,12 +55,12 @@ impl Widgets {
                 let mark = parts::icon(ui, row, 0, "rf-check", "popup-check")?;
                 ui.set(mark, atoms::OPACITY, if on { 1.0 } else { 0.0 })?;
             }
-            let text = ui.add(Some(row), "text", "")?;
-            ui.set(text, atoms::CLASS, "popup-text")?;
+            let text = ui.add(Some(row), "popup-text", "")?;
             copy_props(ui, src, text, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY), (atoms::TEXT_ARGS, atoms::TEXT_ARGS)])?;
             if let Some(Value::String(s)) = ui.context().get_set(src, self.n.shortcut).cloned() {
                 ui.add(Some(row), "box", "flex-grow: 1")?;
-                let key = ui.add_text(row, &s, "")?;
+                let key = ui.add(Some(row), "popup-text", "")?;
+                ui.set(key, atoms::TEXT, Value::String(s))?;
                 ui.set(key, atoms::CLASS, "popup-shortcut")?;
             }
             rows.push((row, src));
@@ -68,7 +68,7 @@ impl Widgets {
         let highlight = spec.current.and_then(|c| rows.iter().position(|&(_, s)| s == spec.sources[c]));
         let mut list = List { rows, highlight: None };
         list.set_highlight(ui, highlight)?;
-        self.popup = Some(Popup { node: popup, owner, anchor, placed: false, body: PopupBody::List(list) });
+        self.show_popup(ui, popup, owner, anchor, PopupBody::List(list));
         Ok(())
     }
 
@@ -99,8 +99,8 @@ impl Widgets {
         }
     }
 
-    /// Keys while a popup is open. Escape is left to the core (it sends
-    /// the popup's on-dismiss).
+    /// Keys for the open popup. Escape is left to the core (it sends the
+    /// popup's on-dismiss).
     pub(crate) fn popup_key(&mut self, ui: &mut Ui, key: &Key) -> bool {
         let Some(p) = &mut self.popup else { return false };
         let owner = p.owner;

@@ -2,7 +2,7 @@
 
 use super::color::{argb_to_hsv, hsv_to_argb, parse_hex, to_hex};
 use super::{Anchor, Popup, PopupBody, Widgets};
-use crate::tree::{create, screen_rect};
+use crate::tree::screen_rect;
 use renderfi::{Action, Error, Length, NodeId, Ui, Value, atoms};
 
 /// Thin columns that make up the square. More look smoother, fewer are cheaper.
@@ -29,29 +29,29 @@ impl Widgets {
         let popup = self.new_popup(ui, picker, "color-popup", "dialog", anchor)?;
         let main = ui.add(Some(popup), "box", "flex-direction: row")?;
         ui.set(main, atoms::CLASS, "color-main")?;
-        let sv = create(ui, Some(main), "color-sv")?;
+        let sv = ui.add(Some(main), "color-sv", "")?;
         let column = "flex-grow: 1; flex-basis: 0; pointer-events: none";
         let columns = (0..COLUMNS).map(|_| ui.add(Some(sv), "box", column)).collect::<Result<Vec<_>, _>>()?;
-        let sv_cursor = create(ui, Some(sv), "color-cursor")?;
+        let sv_cursor = ui.add(Some(sv), "color-cursor", "")?;
         ui.set(sv_cursor, atoms::CLASS, "sv")?;
-        let hue = create(ui, Some(main), "color-hue")?;
+        let hue = ui.add(Some(main), "color-hue", "")?;
         for i in 0..6 {
             let seg = ui.add(Some(hue), "box", column)?;
             ui.set(seg, atoms::BACKGROUND_COLOR, Value::Color(hsv_to_argb(i as f32 * 60.0, 1.0, 1.0)))?;
             ui.set(seg, atoms::BACKGROUND_GRADIENT_TO, Value::Color(hsv_to_argb((i + 1) as f32 * 60.0, 1.0, 1.0)))?;
         }
-        let hue_cursor = create(ui, Some(hue), "color-cursor")?;
+        let hue_cursor = ui.add(Some(hue), "color-cursor", "")?;
         ui.set_style(hue_cursor, "left: 0; right: 0; width: auto")?;
         ui.set(hue_cursor, atoms::CLASS, "hue")?;
         let bottom = ui.add(Some(popup), "box", "flex-direction: row; align-items: center")?;
         ui.set(bottom, atoms::CLASS, "color-bottom")?;
         let preview = ui.add(Some(bottom), "box", "")?;
         ui.set(preview, atoms::CLASS, "color-preview")?;
-        let hex = create(ui, Some(bottom), "color-hex")?;
+        let hex = ui.add(Some(bottom), "color-hex", "")?;
         let (h, s, v) = argb_to_hsv(super::color::value(ui, picker));
         let mut p = Picker { h, s, v, hue, columns, sv_cursor, hue_cursor, preview, hex };
         p.show(ui, true, true)?;
-        self.popup = Some(Popup { node: popup, owner: picker, anchor, placed: false, body: PopupBody::Color(p) });
+        self.show_popup(ui, popup, picker, anchor, PopupBody::Color(p));
         Ok(())
     }
 

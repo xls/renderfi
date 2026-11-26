@@ -6,25 +6,28 @@
 //! ```
 //!
 //! Unknown attributes are errors in markup, so `tooltip` is a property of
-//! the widget types and of `button` (a box with a tooltip). The tooltip
-//! goes under the node, or above it when there is no room. A press hides it
+//! the widget types and of `button` (a box with a tooltip). Their `on-hover`
+//! tells the widgets when the pointer comes and goes. The tooltip goes
+//! under the pointer, or above it when there is no room. A press hides it
 //! until the pointer moves to another node. The time comes from `Ui::now`,
 //! so tests can use `Ui::set_time`; apps wake up at [`Widgets::wake_at`].
 
 use super::{Anchor, TOOLTIP_DELAY, Widgets, place};
-use crate::tree::{ancestors, copy_props, create, root_rect, screen_rect};
-use renderfi::{NodeId, Ui, Value, atoms};
+use crate::tree::{ancestors, copy_props, root_rect};
+use renderfi::{NodeId, Rect, Ui, Value, atoms};
+
+/// Distance of the tooltip from the pointer, so the cursor does not hide it.
+const POINTER_GAP: f32 = 18.0;
 
 #[derive(Default)]
 pub(crate) struct Tip {
-    /// The hovered node at the last frame.
-    hovered: Option<NodeId>,
     /// The node whose tooltip waits or shows.
     owner: Option<NodeId>,
     /// When the pointer came to `owner`.
     since: f64,
     shown: Option<NodeId>,
-    placed: bool,
+    /// Where the pointer was when the tooltip showed; None once placed.
+    place: Option<Anchor>,
     /// A press hid it: wait until the pointer goes to another node.
     blocked: bool,
 }
@@ -59,22 +62,24 @@ impl Widgets {
         self.tip.shown
     }
 
-    pub(crate) fn tooltip_frame(&mut self, ui: &mut Ui) {
-        let hovered = ui.hovered();
-        if hovered != self.tip.hovered {
-            self.tip.hovered = hovered;
-            let owner = hovered.and_then(|h| self.tip_owner(ui, h));
-            if owner != self.tip.owner {
-                self.tip.hide(ui);
-                self.tip = Tip { hovered, owner, since: ui.now(), ..Tip::default() };
-            }
+    /// The pointer entered or left a node with an `on-hover` for tooltips:
+    /// start waiting for the tooltip of the node under the pointer.
+    pub(crate) fn tooltip_hover(&mut self, ui: &mut Ui) {
+        let owner = ui.hovered().and_then(|h| self.tip_owner(ui, h));
+        if owner != self.tip.owner {
+            self.tip.hide(ui);
+            self.tip = Tip { owner, since: ui.now(), ..Tip::default() };
         }
+    }
+
+    /// Per frame: show the tooltip when it is due, place it once it has a size.
+    pub(crate) fn tooltip_frame(&mut self, ui: &mut Ui) {
         let Some(owner) = self.tip.owner else { return };
         if let Some(t) = self.tip.shown {
-            if !self.tip.placed
-                && let Some(r) = screen_rect(ui, owner)
+            if let Some(anchor) = self.tip.place
+                && place(ui, t, anchor).is_some()
             {
-                self.tip.placed = place(ui, t, Anchor::Below(r)).is_some();
+                self.tip.place = None;
             }
             return;
         }
@@ -82,18 +87,21 @@ impl Widgets {
         if !due || self.tip.blocked || self.popup.is_some() || ui.dragging().is_some() {
             return;
         }
-        let r = self.show_tooltip(ui, owner);
+        let Some((x, y)) = ui.pointer() else { return };
+        let r = self.show_tooltip(ui, owner, x, y);
         debug_assert!(r.is_ok(), "tooltip: {r:?}");
     }
 
-    fn show_tooltip(&mut self, ui: &mut Ui, owner: NodeId) -> Result<(), renderfi::Error> {
+    fn show_tooltip(&mut self, ui: &mut Ui, owner: NodeId, x: f32, y: f32) -> Result<(), renderfi::Error> {
         let (root, _) = root_rect(ui).ok_or(renderfi::Error::InvalidHandle)?;
-        let r = screen_rect(ui, owner).ok_or(renderfi::Error::InvalidHandle)?;
-        let tip = create(ui, Some(root), "tooltip")?;
+        let tip = ui.add(Some(root), "tooltip", "")?;
         let text = ui.add(Some(tip), "text", "")?;
         copy_props(ui, owner, text, &[(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY)])?;
-        crate::tree::place_at(ui, tip, r.x, r.y + r.height)?;
+        // under the pointer, or above it: the gap on both sides
+        let around = Rect::new(x, y - POINTER_GAP, 0.0, 2.0 * POINTER_GAP);
+        crate::tree::place_at(ui, tip, x, y + POINTER_GAP)?;
         self.tip.shown = Some(tip);
+        self.tip.place = Some(Anchor::Below(around));
         Ok(())
     }
 }

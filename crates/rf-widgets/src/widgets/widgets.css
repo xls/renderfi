@@ -24,7 +24,7 @@ popup-separator { height: 1; margin: 4 2; background-color: var(--line, #3a3d44)
 
 /* menus */
 menu-bar { gap: 2 }
-menu { height: 22; padding: 0 8; border-radius: 4; cursor: pointer }
+menu { height: 22; padding: 0 8; border-radius: 4 }
 menu:hover, menu.open { background-color: var(--button-hover, #454953) }
 
 /* checkbox and toggle */

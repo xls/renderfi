@@ -10,7 +10,7 @@ const H: f32 = 600.0;
 const CSS: &str = "
     dock-tabs { height: 20 }
     dock-tab { width: 60 }
-    .dock-max { width: 16 }
+    dock-max { width: 16 }
     .dock-ghost { width: 60; height: 20 }
     .dock-enter { transition: flex-grow 100ms linear, flex-basis 100ms linear }
 ";
@@ -139,6 +139,20 @@ fn attach_adds_tabs_and_handles() {
     let dump = t.ui.dump_tree();
     assert!(dump.contains("dock-tab .active"), "{dump}");
     assert!(!dump.contains("size="), "`size` became flex-basis:\n{dump}");
+    // handlers, cursors and roles are type defaults, not set on each node
+    assert!(!dump.contains("on-click") && !dump.contains("on-drag") && !dump.contains("cursor="), "{dump}");
+}
+
+#[test]
+fn tabs_handles_and_buttons_have_roles() {
+    let t = Test::new(TWO_AREAS);
+    let dump = t.ui.dump_accessibility();
+    for want in [
+        "  tablist \"A B\" [0 0 200x20]\n    tab \"A\" [0 0 60x20] (click, drag)\n    tab \"B\" [60 0 60x20] (click, drag)\n    button \"Maximize\" [184 0 16x20] (click)\n",
+        "  splitter [200 0 4x600] (drag)\n",
+    ] {
+        assert!(dump.contains(want), "missing {want:?} in\n{dump}");
+    }
 }
 
 #[test]

@@ -8,7 +8,7 @@
 //! The state is the core `checked` property, so CSS can use `:checked`.
 //! A click, or Space / Enter on a focused one, flips it and sends the
 //! `on-change` action. Parts: `check-box` with an `svg.check-mark` (or
-//! `toggle-track` with a `toggle-knob`) and a `text.check-label`.
+//! `toggle-track` with a `toggle-knob`) and a `check-label`.
 
 use super::{Names, Widgets, parts};
 use crate::tree::{copy_props, flag, is};
@@ -35,7 +35,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId) -> Result<(), Error> {
             let bx = parts::add(ui, node, 0, "check-box", "")?;
             parts::icon(ui, bx, 0, "rf-check", "check-mark")?;
         }
-        parts::add(ui, node, 1, "text", "check-label")?;
+        parts::add(ui, node, 1, "check-label", "")?;
     }
     let label = parts::part(ui, node, 1)?;
     copy_props(ui, node, label, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY)])?;

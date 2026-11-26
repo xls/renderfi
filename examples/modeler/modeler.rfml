@@ -62,12 +62,12 @@
       <dock-split axis="row">
         <dock-area size="46">
           <dock-panel id="tools" class="tools" title="Tools" title-key="panel.tools" hide-tab>
-            <button class="tool" on-click="tool.select" tooltip="Select" tooltip-key="tool.select"><svg class="icon" src="select"/></button>
-            <button class="tool active" on-click="tool.move" tooltip="Move" tooltip-key="tool.move"><svg class="icon" src="move"/></button>
-            <button class="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate"><svg class="icon" src="rotate"/></button>
-            <button class="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale"><svg class="icon" src="scale"/></button>
-            <button class="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude"><svg class="icon" src="extrude"/></button>
-            <button class="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife"><svg class="icon" src="knife"/></button>
+            <button class="tool" on-click="tool.select" tooltip="Select" tooltip-key="tool.select" label-key="tool.select"><svg class="icon" src="select"/></button>
+            <button class="tool active" on-click="tool.move" tooltip="Move" tooltip-key="tool.move" label-key="tool.move"><svg class="icon" src="move"/></button>
+            <button class="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate" label-key="tool.rotate"><svg class="icon" src="rotate"/></button>
+            <button class="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale" label-key="tool.scale"><svg class="icon" src="scale"/></button>
+            <button class="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
+            <button class="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife" label-key="tool.knife"><svg class="icon" src="knife"/></button>
           </dock-panel>
         </dock-area>
 
@@ -150,9 +150,9 @@
       <dock-area size="190">
         <dock-panel id="animator" class="animator" title="Timeline" title-key="panel.timeline">
           <box class="anim-bar">
-            <box class="button" on-click="anim.start"><text>|&lt;</text></box>
+            <box class="button" on-click="anim.start" label-key="anim.start"><text>|&lt;</text></box>
             <box class="button active" on-click="anim.play"><text text-key="anim.play">Play</text></box>
-            <box class="button" on-click="anim.end"><text>&gt;|</text></box>
+            <box class="button" on-click="anim.end" label-key="anim.end"><text>&gt;|</text></box>
             <text class="frame-label" text-key="anim.frame.label">Frame</text>
             <number-field id="frame" class="frame" value="48" min="1" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
             <text class="frame-total" text-key="anim.frame.total" text-args="total=250">/ 250</text>

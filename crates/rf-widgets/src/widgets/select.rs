@@ -87,7 +87,7 @@ impl Widgets {
         let sources = options_of(ui, select, self.n.option);
         let current = index(ui, select);
         let anchor = Anchor::Below(screen_rect(ui, select).ok_or(Error::InvalidHandle)?);
-        self.open_list(ui, select, anchor, ListSpec { sources: &sources, class: "select-popup", role: "list", item_role: "listitem", current })
+        self.open_list(ui, select, anchor, ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current })
     }
 
     /// Set the value from the user: show it and send `on-change` if it changed.

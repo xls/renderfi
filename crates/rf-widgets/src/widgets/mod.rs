@@ -39,8 +39,15 @@
 //! `on-change` property and the event "change". Read the new state with
 //! the module functions ([`select::value`], [`slider::value`], ...).
 //!
+//! Handlers, cursors and roles are defaults of the widget types, so they
+//! are not set on every node (see [`register`]). Widgets take part in the
+//! core's focus: a click or Tab focuses them, and their `on-key` sends the
+//! keys to [`Widgets::handle`]. Their `on-hover` starts tooltips and
+//! switches open menus.
+//!
 //! Popups (select lists, menus, the color picker) are absolutely placed
-//! nodes at the end of the root, so they paint on top. They close with
+//! nodes at the end of the root, so they paint on top. An open popup has
+//! the keyboard focus and gives it back when it closes. Popups close with
 //! `on-dismiss`: a press outside or Escape.
 //!
 //! # Looks
@@ -49,7 +56,8 @@
 //! default look that uses theme variables with fallbacks (`--accent`,
 //! `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`,
 //! `--header`, `--accent-fg`). Style the types and classes with CSS:
-//! `select`, `popup`, `popup-item`, `checkbox`, `slider-thumb`, ...
+//! `select`, `popup`, `popup-item`, `popup-text`, `checkbox`, `check-label`,
+//! `slider-thumb`, ...
 
 mod color_popup;
 mod list;
@@ -63,7 +71,7 @@ pub mod number;
 pub mod select;
 pub mod slider;
 
-use crate::tree::{add_type, ancestors, inside, prop, root_rect, type_id};
+use crate::tree::{add_type, ancestors, inside, is, prop, root_rect, type_id};
 use renderfi::{Action, Atom, Error, Input, Key, Kind, Modifiers, NodeId, Rect, TypeId, Ui, Value, atoms};
 
 /// Action names the widgets put on their nodes. All start with [`ACTION_PREFIX`].
@@ -81,6 +89,10 @@ pub(crate) mod action {
     pub const COLOR_SV: &str = "widget:color-sv";
     pub const COLOR_HUE: &str = "widget:color-hue";
     pub const COLOR_HEX: &str = "widget:color-hex";
+    /// `on-key` of the widgets and popups: keys from the focused node.
+    pub const KEY: &str = "widget:key";
+    /// `on-hover` of the widgets with a tooltip.
+    pub const TIP: &str = "widget:tip";
 }
 
 /// Every action with this prefix belongs to [`Widgets::handle`].
@@ -103,6 +115,10 @@ const ICONS: &[(&str, &str)] = &[
 
 /// Register the widget node types and icons. Call it once, before loading
 /// markup that uses them.
+///
+/// Everything a widget type always has (its handlers, cursor, role, the
+/// styles its parts need) is a default of the type, so the nodes carry only
+/// what differs, and stylesheets can still change the styles.
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
     for (name, src) in ICONS {
         ui.add_svg(name, src).map_err(|_| Error::InvalidArgument("widget icon does not parse"))?;
@@ -118,22 +134,26 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         a.extend(b);
         a
     };
-    let row = [("flex-direction", "row"), ("align-items", "center")];
-    let part = [("pointer-events", "none"), ("flex-shrink", "0")];
     let hidden = [("display", "none")];
+    // the defaults of a widget that takes keys and shows a tooltip
+    let widget = |role: &'static str, cursor: &'static str| [("on-key", action::KEY), ("on-hover", action::TIP), ("role", role), ("cursor", cursor)];
+    let row = [("flex-direction", "row"), ("align-items", "center")];
+    let both = |a: &[(&'static str, &'static str)], b: &[(&'static str, &'static str)]| [a, b].concat();
 
-    add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.", &[("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center")], tip())?;
+    add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.",
+        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]], tip())?;
 
     // select
     add_type(ctx, "select", "box", "A drop-down list: shows the chosen option; a click opens the list.",
-        &[("on-click", action::SELECT), ("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center")],
+        &both(&widget("combobox", "pointer"), &[("on-click", action::SELECT), row[0], row[1]]),
         with(vec![s("value", "The value of the chosen option."), s("placeholder", "Shown when no option has the value."), change()], tip()))?;
     add_type(ctx, "option", "text", "One choice of a select. Its text is shown; `value` is what the select stores.", &hidden, vec![s("value", "Stored in the select when chosen. Default: the text.")])?;
-    add_type(ctx, "select-text", "text", "The chosen option's text inside a select. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
+    add_type(ctx, "select-text", "text", "The chosen option's text inside a select. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("role", "none")], vec![])?;
 
     // menus
-    add_type(ctx, "menu-bar", "box", "A row of menus (File, Edit, ...).", &row, vec![])?;
-    add_type(ctx, "menu", "box", "A menu title in a menu-bar; a click opens its menu-items.", &[("on-click", action::MENU), ("flex-direction", "row"), ("align-items", "center")],
+    add_type(ctx, "menu-bar", "box", "A row of menus (File, Edit, ...).", &[("role", "menubar"), row[0], row[1]], vec![])?;
+    add_type(ctx, "menu", "box", "A menu title in a menu-bar; a click opens its menu-items.",
+        &[("on-click", action::MENU), ("on-hover", action::MENU), ("on-key", action::KEY), ("role", "menuitem"), ("cursor", "pointer"), row[0], row[1]],
         vec![s("title", "Text of the menu title."), s("title-key", "Language key of the title.")])?;
     add_type(ctx, "menu-title", "text", "The title text of a menu. Made by the widget.", &[("pointer-events", "none")], vec![])?;
     add_type(ctx, "menu-item", "text", "An entry of a menu or context-menu. Its on-click action is sent when it is chosen.", &hidden,
@@ -143,14 +163,16 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
 
     // checkbox and toggle
     let check_props = || with(with(label(), vec![change()]), tip());
-    add_type(ctx, "checkbox", "box", "A box with a check mark. `checked` is its state.", &[("on-click", action::CHECK), ("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center")], check_props())?;
-    add_type(ctx, "toggle", "box", "An on/off switch. `checked` is its state.", &[("on-click", action::CHECK), ("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center")], check_props())?;
+    add_type(ctx, "checkbox", "box", "A box with a check mark. `checked` is its state.", &both(&widget("checkbox", "pointer"), &[("on-click", action::CHECK), row[0], row[1]]), check_props())?;
+    add_type(ctx, "toggle", "box", "An on/off switch. `checked` is its state.", &both(&widget("switch", "pointer"), &[("on-click", action::CHECK), row[0], row[1]]), check_props())?;
     add_type(ctx, "check-box", "box", "The box of a checkbox. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;
     add_type(ctx, "toggle-track", "box", "The track of a toggle. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("width", "26"), ("height", "14")], vec![])?;
     add_type(ctx, "toggle-knob", "box", "The knob of a toggle; move it with `toggle:checked toggle-knob { left: ... }`. Made by the widget.", &[("position", "absolute"), ("top", "0"), ("left", "0"), ("width", "14"), ("height", "14")], vec![])?;
+    add_type(ctx, "check-label", "text", "The text of a checkbox or toggle. Made by the widget.", &[("role", "none")], vec![])?;
 
     // slider
-    add_type(ctx, "slider", "box", "A horizontal slider: drag the thumb or click the track.", &[("on-press", action::SLIDER), ("on-drag", action::SLIDER), ("height", "14"), ("flex-direction", "row"), ("align-items", "center"), ("cursor", "pointer")],
+    add_type(ctx, "slider", "box", "A horizontal slider: drag the thumb or click the track.",
+        &both(&widget("slider", "pointer"), &[("on-press", action::SLIDER), ("on-drag", action::SLIDER), ("height", "14"), row[0], row[1]]),
         with(vec![f("value", 0.0, "The value, from min to max."), f("min", 0.0, "Smallest value."), f("max", 1.0, "Largest value."), f("step", 0.0, "Values snap to min + n * step. 0: no snapping."), change()], tip()))?;
     add_type(ctx, "slider-track", "box", "The line of a slider. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("height", "4")], vec![])?;
     add_type(ctx, "slider-fill", "box", "The part of the track left of the thumb. Made by the widget.", &[("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0")], vec![])?;
@@ -159,7 +181,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
 
     // number field
     add_type(ctx, "number-field", "box", "A number: drag left/right to change it (Shift: fine), click to type, arrows step it.",
-        &[("on-click", action::NUMBER), ("on-drag", action::NUMBER), ("cursor", "ew-resize"), ("flex-direction", "row"), ("align-items", "center"), ("overflow", "hidden")],
+        &both(&widget("spinbutton", "ew-resize"), &[("on-click", action::NUMBER), ("on-drag", action::NUMBER), row[0], row[1], ("overflow", "hidden")]),
         with(with(vec![
             f("value", 0.0, "The value."),
             f("min", -f64::MAX, "Smallest value."),
@@ -170,15 +192,17 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             s("unit", "Text after the number, like '°' or ' m'."),
             change(),
         ], label()), tip()))?;
+    // the field itself is the spin button; the arrows repeat what the keys do
     add_type(ctx, "number-arrow", "box", "An arrow at one end of a number-field, over the number (it takes no room). Made by the widget.",
-        &[("on-click", action::NUMBER_STEP), ("cursor", "pointer"), ("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
-    add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &part, vec![])?;
-    add_type(ctx, "number-value", "text", "The shown number. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center")], vec![])?;
+        &[("on-click", action::NUMBER_STEP), ("cursor", "pointer"), ("role", "none"), ("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
+    add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("role", "none")], vec![])?;
+    add_type(ctx, "number-value", "text", "The shown number. Made by the widget.",
+        &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center"), ("role", "none")], vec![])?;
     add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
 
     // color picker
     add_type(ctx, "color-picker", "box", "A color swatch; a click opens a picker (saturation/value square, hue strip, hex field).",
-        &[("on-click", action::COLOR), ("cursor", "pointer"), ("flex-direction", "row")],
+        &both(&widget("button", "pointer"), &[("on-click", action::COLOR), ("flex-direction", "row")]),
         with(vec![prop("value", Kind::Color, Value::Color(0xFF80_8080), "The color."), change()], tip()))?;
     add_type(ctx, "color-swatch", "box", "Shows the color of a color-picker. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
     add_type(ctx, "color-sv", "box", "The saturation (x) / value (y) square of the picker. Made by the widget.", &[("on-press", action::COLOR_SV), ("on-drag", action::COLOR_SV), ("flex-direction", "row"), ("overflow", "hidden"), ("cursor", "crosshair"), ("width", "160"), ("height", "120")], vec![])?;
@@ -188,18 +212,17 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
 
     // popups and tooltips
     add_type(ctx, "popup", "box", "A list or panel on top of everything (select lists, menus, the color picker). Made by the widgets.",
-        &[("position", "absolute"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS)], vec![])?;
-    add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("flex-direction", "row"), ("align-items", "center"), ("cursor", "pointer")], vec![])?;
+        &[("position", "absolute"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS), ("on-key", action::KEY)], vec![])?;
+    add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), row[0], row[1]], vec![])?;
+    add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[("role", "none")], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
-    add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none")], vec![])?;
+    add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
     Ok(())
 }
 
 /// The widget types that take part in input and syncing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WidgetKind {
-    Button,
-    MenuBar,
     Select,
     Menu,
     Check,
@@ -211,11 +234,9 @@ pub(crate) enum WidgetKind {
 /// Type ids and property atoms, looked up once.
 #[derive(Clone, Copy)]
 pub(crate) struct Names {
-    pub button: TypeId,
     pub select: TypeId,
     pub option: TypeId,
     pub select_text: TypeId,
-    pub menu_bar: TypeId,
     pub menu: TypeId,
     pub menu_title: TypeId,
     pub menu_item: TypeId,
@@ -251,11 +272,9 @@ impl Names {
         let ty = |name| type_id(ui, name);
         let a = |name| ui.context().intern(name);
         Ok(Names {
-            button: ty("button")?,
             select: ty("select")?,
             option: ty("option")?,
             select_text: ty("select-text")?,
-            menu_bar: ty("menu-bar")?,
             menu: ty("menu")?,
             menu_title: ty("menu-title")?,
             menu_item: ty("menu-item")?,
@@ -290,8 +309,6 @@ impl Names {
     /// Which widget a node of type `ty` is.
     pub(crate) fn kind(&self, ty: TypeId) -> Option<WidgetKind> {
         Some(match ty {
-            t if t == self.button => WidgetKind::Button,
-            t if t == self.menu_bar => WidgetKind::MenuBar,
             t if t == self.select => WidgetKind::Select,
             t if t == self.menu => WidgetKind::Menu,
             t if t == self.checkbox || t == self.toggle => WidgetKind::Check,
@@ -328,6 +345,8 @@ pub(crate) struct Popup {
     pub node: NodeId,
     /// The select, menu, context-menu or color-picker that opened it.
     pub owner: NodeId,
+    /// Gets the focus back when the popup closes with the focus inside.
+    pub back: Option<NodeId>,
     pub anchor: Anchor,
     pub placed: bool,
     pub body: PopupBody,
@@ -339,10 +358,9 @@ pub struct Widgets {
     pub(crate) n: Names,
     pub(crate) popup: Option<Popup>,
     pub(crate) drag: Option<number::Drag>,
-    pub(crate) edit: Option<number::Edit>,
+    /// The number-field being typed in.
+    pub(crate) edit: Option<NodeId>,
     pub(crate) tip: tooltip::Tip,
-    /// The widget that gets the keys (the last one pressed).
-    pub(crate) focus: Option<NodeId>,
     /// A press that closed the popup of this node: its click must not open it again.
     pub(crate) suppress: Option<NodeId>,
     pub(crate) mods: Modifiers,
@@ -362,7 +380,6 @@ impl Widgets {
             drag: None,
             edit: None,
             tip: tooltip::Tip::default(),
-            focus: None,
             suppress: None,
             mods: Modifiers::default(),
             out: Vec::new(),
@@ -374,30 +391,28 @@ impl Widgets {
 
     // ---- events -----------------------------------------------------------
 
-    /// Feed one input event: keys go to the focused widget or the open
-    /// popup first, then the event goes to `Ui::input`. Returns the actions
-    /// for the app: the ones no widget took, and the widgets' own (value
-    /// changes, chosen menu items).
+    /// Feed one input event to `Ui::input` and handle the widget actions
+    /// it makes (keys reach the focused widget as `on-key` actions). Returns
+    /// the actions for the app: the ones no widget took, and the widgets'
+    /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
-        let down = matches!(event, Input::PointerDown { .. });
         match &event {
             Input::PointerDown { mods, .. } => {
                 self.mods = *mods;
                 self.suppress = None;
                 self.tooltip_block(ui);
             }
-            Input::Key { key, pressed, mods } => {
-                self.mods = *mods;
-                if *pressed && self.key(ui, key) {
-                    return std::mem::take(&mut self.out);
-                }
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.edit.is_some() => {
+                // the core would only stop editing: throw the typed text away
+                self.cancel_edit(ui);
+                return std::mem::take(&mut self.out);
             }
+            Input::Key { mods, .. } => self.mods = *mods,
             _ => {}
         }
         let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
-        if down {
-            self.update_focus(ui);
-        }
+        // a click elsewhere or Tab ends typing in a number-field
+        self.edit_ended(ui);
         rest.append(&mut self.out);
         rest
     }
@@ -426,10 +441,21 @@ impl Widgets {
                 self.dismiss(ui, a);
                 Ok(())
             }
+            (action::KEY, "key") => {
+                if let Some(key) = &a.key {
+                    self.key_at(ui, a.node, key);
+                }
+                Ok(())
+            }
+            (action::TIP, _) => {
+                self.tooltip_hover(ui);
+                Ok(())
+            }
             (action::ITEM, "click") => self.choose_row(ui, a.node),
             (action::SELECT | action::MENU | action::COLOR, "click") if self.suppress.take() == Some(a.node) => Ok(()),
             (action::SELECT, "click") => self.open_select(ui, a.node),
             (action::MENU, "click") => self.open_menu(ui, a.node),
+            (action::MENU, "enter") => self.menu_hover(ui, a.node),
             (action::COLOR, "click") => self.open_color(ui, a.node),
             (action::CHECK, "click") => self.toggle_check(ui, a.node),
             (action::SLIDER, "press") if a.button == 0 => self.slide(ui, a),
@@ -447,54 +473,42 @@ impl Widgets {
         true
     }
 
-    /// A key for the open popup, the field being typed in, or the focused
-    /// widget. Returns true if a widget used it.
+    /// A key for the open popup, the number-field being typed in (Escape),
+    /// or the focused widget. Returns true if a widget used it.
+    /// [`Widgets::input`] needs no call to this: keys come as `on-key` actions.
     pub fn key(&mut self, ui: &mut Ui, key: &Key) -> bool {
-        if self.popup.is_some() {
-            return self.popup_key(ui, key);
-        }
-        if self.edit.is_some() {
+        if self.popup.is_none() && self.edit.is_some() {
             if *key == Key::Escape {
                 self.cancel_edit(ui);
                 return true;
             }
             return false;
         }
-        let Some((node, kind)) = self.focus.filter(|&f| ui.context().node(f).is_some()).and_then(|f| self.n.widget_of(ui, f)) else { return false };
-        let r = match kind {
-            WidgetKind::Select => self.select_key(ui, node, key),
-            WidgetKind::Menu => match key {
-                Key::Enter | Key::Down | Key::Char(' ') => self.open_menu(ui, node).map(|_| true),
-                _ => Ok(false),
-            },
-            WidgetKind::Check => match key {
-                Key::Enter | Key::Char(' ') => self.toggle_check(ui, node).map(|_| true),
-                _ => Ok(false),
-            },
-            WidgetKind::Slider => self.slider_key(ui, node, key),
-            WidgetKind::Number => self.number_key(ui, node, key),
-            WidgetKind::Color => match key {
-                Key::Enter | Key::Char(' ') => self.open_color(ui, node).map(|_| true),
-                _ => Ok(false),
-            },
-            WidgetKind::Button | WidgetKind::MenuBar => Ok(false),
-        };
-        r.unwrap_or(false)
+        match self.popup.as_ref().map(|p| p.node).or(ui.focused()) {
+            Some(node) => self.key_at(ui, node, key),
+            None => false,
+        }
     }
 
-    /// The widget that gets keys follows the last press. A press in a
-    /// popup keeps it (the popup's owner).
-    fn update_focus(&mut self, ui: &Ui) {
-        let Some(f) = ui.focused() else {
-            self.focus = None;
-            return;
-        };
-        if let Some(p) = &self.popup
-            && inside(ui, f, p.node)
-        {
-            return;
+    /// A key from `node` (the focused node, or the node of an on-key
+    /// action): for the open popup if `node` is in it, else for the widget
+    /// at or above `node`. Returns true if a widget used it.
+    fn key_at(&mut self, ui: &mut Ui, node: NodeId, key: &Key) -> bool {
+        if self.popup.as_ref().is_some_and(|p| inside(ui, node, p.node)) {
+            return self.popup_key(ui, key);
         }
-        self.focus = self.n.widget_of(ui, f).map(|(n, _)| n);
+        let Some((node, kind)) = self.n.widget_of(ui, node) else { return false };
+        let enter = matches!(key, Key::Enter | Key::Char(' '));
+        let r = match kind {
+            WidgetKind::Select => self.select_key(ui, node, key),
+            WidgetKind::Menu if enter || *key == Key::Down => self.open_menu(ui, node).map(|_| true),
+            WidgetKind::Check if enter => self.toggle_check(ui, node).map(|_| true),
+            WidgetKind::Color if enter => self.open_color(ui, node).map(|_| true),
+            WidgetKind::Slider => self.slider_key(ui, node, key),
+            WidgetKind::Number => self.number_key(ui, node, key),
+            WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
+        };
+        r.unwrap_or(false)
     }
 
     /// Queue a "change" action with the node's `on-change` name.
@@ -516,8 +530,8 @@ impl Widgets {
 
     /// Call once per frame after `Ui::update` (or the update in a render):
     /// builds the parts of new widgets, follows property changes (data
-    /// bindings, `ui.set`), places popups and tooltips, and switches menus
-    /// on hover. Returns true if something changed: draw another frame.
+    /// bindings, `ui.set`), and places popups and tooltips. Returns true if
+    /// something changed: draw another frame.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         let before = ui.context().paint_version();
         let mut changed = false;
@@ -525,8 +539,7 @@ impl Widgets {
             self.sync_all(ui);
         }
         self.place_popup(ui);
-        self.menu_hover(ui);
-        changed |= self.edit_frame(ui);
+        changed |= self.edit_ended(ui);
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before
@@ -559,7 +572,8 @@ impl Widgets {
 
     // ---- popups -----------------------------------------------------------
 
-    /// Make a new popup node at the end of the root.
+    /// Make a new popup node at the end of the root (it closes the open one).
+    /// Fill it, then call [`Widgets::show_popup`].
     pub(crate) fn new_popup(&mut self, ui: &mut Ui, owner: NodeId, class: &str, role: &str, anchor: Anchor) -> Result<NodeId, Error> {
         self.close_popup(ui);
         let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
@@ -577,9 +591,20 @@ impl Widgets {
         Ok(node)
     }
 
+    /// Make a filled popup the open one and give it the keyboard focus.
+    pub(crate) fn show_popup(&mut self, ui: &mut Ui, node: NodeId, owner: NodeId, anchor: Anchor, body: PopupBody) {
+        // a context menu gives the focus back to where it was
+        let back = if is(ui, owner, self.n.context_menu) { ui.focused() } else { Some(owner) };
+        ui.focus(Some(node));
+        self.popup = Some(Popup { node, owner, back, anchor, placed: false, body });
+    }
+
     /// Close the open popup, if any.
     pub fn close_popup(&mut self, ui: &mut Ui) {
         if let Some(p) = self.popup.take() {
+            if ui.focused().is_some_and(|f| inside(ui, f, p.node)) {
+                ui.focus(p.back);
+            }
             let _ = ui.destroy(p.node);
             let _ = ui.remove_class(p.owner, "open");
         }

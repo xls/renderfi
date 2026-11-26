@@ -68,3 +68,6 @@ mod.subdivision = Unterteilung
 anim.frame.label = Bild
 anim.frame.total = / {total}
 outliner.search = Suchen…
+anim.start = Zum Anfang
+anim.end = Zum Ende
+dock.maximize = Maximieren

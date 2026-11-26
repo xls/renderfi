@@ -50,7 +50,8 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, slider: NodeId) -> Result<(), Error> 
     let fill = parts::part(ui, track, 0)?;
     let thumb = parts::part(ui, parts::part(ui, slider, 1)?, 0)?;
     ui.set(fill, atoms::WIDTH, pct)?;
-    ui.set(thumb, atoms::LEFT, pct)
+    ui.set(thumb, atoms::LEFT, pct)?;
+    ui.set(slider, atoms::VALUE_TEXT, v.to_string())
 }
 
 impl Widgets {
