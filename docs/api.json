@@ -87,7 +87,10 @@
       {"name": "RF_ACTION_KEY", "value": 11, "doc": "on-key: key and character say which key"},
       {"name": "RF_ACTION_ENTER", "value": 12, "doc": "on-hover: the pointer entered the node"},
       {"name": "RF_ACTION_LEAVE", "value": 13, "doc": "on-hover: the pointer left the node"},
-      {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"}
+      {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
+      {"name": "RF_ACTION_DROP_ENTER", "value": 15, "doc": "on-drop: a drag from another app or window moved onto the node"},
+      {"name": "RF_ACTION_DROP_LEAVE", "value": 16, "doc": "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
+      {"name": "RF_ACTION_DROP", "value": 17, "doc": "on-drop: dropped on the node; payload is the file paths (one per line) or the text"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -137,11 +140,12 @@
       {"name": "RF_DRAW_VERB_CUBIC_TO", "value": 3, "doc": "Cubic curve: controls (v[0], v[1]) and (v[2], v[3]), end (v[4], v[5])."},
       {"name": "RF_DRAW_VERB_CLOSE", "value": 4, "doc": "Close the subpath."},
       {"name": "RF_DRAW_VERB_FILL", "value": 5, "doc": "Fill the path made since the last fill/stroke with color."},
-      {"name": "RF_DRAW_VERB_STROKE", "value": 6, "doc": "Stroke that path with color, v[0] pixels wide (round joins)."}
+      {"name": "RF_DRAW_VERB_STROKE", "value": 6, "doc": "Stroke that path with color, v[0] pixels wide (round joins)."},
+      {"name": "RF_DRAW_VERB_FILL_RECT", "value": 7, "doc": "Fill the rectangle at (v[0], v[1]), v[2] wide and v[3] high, corners rounded by v[4], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts)."}
     ]},
     {"kind": "struct", "name": "RfDrawCommand", "sType": null, "doc": "One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box.", "fields": [
       {"name": "verb", "type": "RfDrawVerb", "array": null, "len": null, "doc": ""},
-      {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "FILL and STROKE: straight alpha 0xAARRGGBB."},
+      {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB."},
       {"name": "v", "type": "float", "array": 6, "len": null, "doc": "Coordinates (see RfDrawVerb)."}
     ]},
     {"kind": "struct", "name": "RfRect", "sType": null, "doc": "Axis aligned rectangle in logical pixels.", "fields": [
@@ -730,6 +734,26 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "const RfRenderToPngInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfTraceSetEnabled", "returns": "void", "thread": "free", "doc": "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.", "params": [
+      {"name": "enabled", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTraceName", "returns": "uint32_t", "thread": "free", "doc": "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments.", "params": [
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTraceBegin", "returns": "void", "thread": "free", "doc": "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest.", "params": [
+      {"name": "name", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "From rfTraceName."}
+    ]},
+    {"kind": "function", "name": "rfTraceEnd", "returns": "void", "thread": "free", "doc": "End the zone of the last rfTraceBegin on the calling thread.", "params": []},
+    {"kind": "function", "name": "rfTraceCounter", "returns": "void", "thread": "free", "doc": "Record a number that changes over time (nodes, draw calls). It is shown as a graph.", "params": [
+      {"name": "name", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "From rfTraceName."},
+      {"name": "value", "type": "double", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTraceFrameMark", "returns": "void", "thread": "free", "doc": "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded.", "params": []},
+    {"kind": "function", "name": "rfTraceSave", "returns": "RfResult", "thread": "free", "doc": "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.", "params": [
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"], "default": "flex", "flags": ["layout"], "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
       {"name": "position", "kind": "enum", "values": ["relative", "absolute"], "default": "relative", "flags": ["layout"], "doc": ""},
@@ -778,7 +802,9 @@
       {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "doc": ""},
       {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "doc": ""},
+      {"name": "font-style", "kind": "enum", "values": ["normal", "italic"], "default": "normal", "flags": ["layout", "inherited"], "doc": "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face."},
       {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "doc": "Multiple of font-size."},
+      {"name": "letter-spacing", "kind": "float", "values": [], "default": "0", "flags": ["layout", "inherited"], "doc": "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."},
       {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "doc": ""},
       {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre"], "default": "normal", "flags": ["layout", "inherited"], "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."},
       {"name": "font-smooth", "kind": "enum", "values": ["auto", "subpixel", "grayscale", "none"], "default": "auto", "flags": ["paint", "inherited"], "doc": "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."},
@@ -808,6 +834,8 @@
       {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
       {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
       {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."},
+      {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."},
+      {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."},
       {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
       {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."}
     ]},

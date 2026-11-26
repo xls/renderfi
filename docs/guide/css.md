@@ -33,6 +33,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
+| `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:first-child`, `:last-child` | `.row:last-child` | |
@@ -73,7 +74,7 @@ input:user-invalid { border-color: #e5534b }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :valid, :invalid, :user-invalid, :first-child, :last-child, :root; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
 3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped

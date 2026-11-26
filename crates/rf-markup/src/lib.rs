@@ -166,6 +166,8 @@ pub enum PseudoClass {
     Focus,
     Disabled,
     Checked,
+    /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
+    DropTarget,
     /// `:valid`, `:invalid`, `:user-invalid`: the `validity` property (form validation).
     Valid,
     Invalid,
@@ -272,10 +274,12 @@ pub mod state {
     pub const FOCUS: u32 = 4;
     pub const DISABLED: u32 = 8;
     pub const CHECKED: u32 = 16;
-    pub const VALID: u32 = 32;
+    /// `:drop-target`.
+    pub const DROP_TARGET: u32 = 32;
+    pub const VALID: u32 = 64;
     /// Set for both `invalid` and `user-invalid` validity.
-    pub const INVALID: u32 = 64;
-    pub const USER_INVALID: u32 = 128;
+    pub const INVALID: u32 = 128;
+    pub const USER_INVALID: u32 = 256;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

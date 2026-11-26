@@ -203,7 +203,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             f("min", -f64::MAX, "The first frame of the timeline: no ticks and no scrubbing before it."),
             f("max", f64::MAX, "The last frame of the timeline."),
             f("fps", 24.0, "Frames per second, for time codes."),
-            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF) or 'short' (05f, 01:00f)."),
+            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF), 'short' (05f, 01:00f) or 'time' (250 µs, 1.5 ms, 2 s; a frame is 1/fps seconds)."),
             s("ticks-key", "What the ticks were made for. Made by the widget."),
             f("ticks-from", 0.0, "The first frame the ticks box covers. Made by the widget."),
             f("ticks-to", 0.0, "The last frame the ticks box covers. Made by the widget."),
@@ -470,6 +470,7 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        rf_trace::zone!("widgets.input");
         match &event {
             Input::PointerDown { .. } => {
                 self.suppress = None;
@@ -510,6 +511,16 @@ impl Widgets {
     /// you call [`Widgets::handle`] yourself instead of [`Widgets::input`]).
     pub fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.out)
+    }
+
+    /// Actions that did not come from [`Widgets::input`] (a screen reader's
+    /// click, `Ui::activate`): the widgets handle theirs, and the rest
+    /// comes back with the actions the widgets made (a checkbox's
+    /// `on-change`).
+    pub fn handle_all(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
+        rest.append(&mut self.out);
+        rest
     }
 
     /// Handle an action from `Ui::input`. Returns true if it was a widget
@@ -616,6 +627,7 @@ impl Widgets {
     /// bindings, `ui.set`), and places popups and tooltips. Returns true if
     /// something changed: draw another frame.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        rf_trace::zone!("widgets.frame");
         let before = ui.context().paint_version();
         let mut changed = false;
         // a new language writes numbers another way (1.5 or 1,5)

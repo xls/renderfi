@@ -7,5 +7,6 @@ description = "renderfi display list and backends (fatmap CPU backend first)"
 
 [dependencies]
 rf-util = { path = "../rf-util" }
+rf-trace = { path = "../rf-trace" }
 fatmap-sys = { path = "../fatmap-sys" }
 rf-text = { path = "../rf-text" }

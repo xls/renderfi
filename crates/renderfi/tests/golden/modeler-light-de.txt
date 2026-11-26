@@ -116,7 +116,7 @@ box #root [0 0 1600x1000]
                 text [1290 67.5 67x15] text="Outliner" text-key="panel.outliner" shown="Gliederung"
               box [1367 64 217x22] flex-grow=1
               dock-max [1584 70 10x10]
-            dock-panel #outliner .outliner [1280 86 320x188] title="Outliner" title-key="panel.outliner"
+            dock-panel #outliner .outliner [1280 86 320x188] drop-accept="files" on-drop="outliner.files" title="Outliner" title-key="panel.outliner"
               input .search [1288 92 304x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
               tree-view #outliner-tree .outliner-tree [1288 122 304x146] indent=14 label-key="panel.outliner" on-change="outliner.select" on-context-menu="outliner.menu" on-move="outliner.move" on-rename="outliner.rename" on-toggle="outliner.toggle" row-height=20
                 tree-body [1288 122 304x140] height=140px

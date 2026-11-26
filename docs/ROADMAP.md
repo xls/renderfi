@@ -1,0 +1,89 @@
+# renderfi roadmap and backlog
+
+The goal: rich desktop and mobile apps (an Electron replacement) that start
+faster, use less memory and draw faster than a browser engine, written in
+markup + CSS + native code, with bindings for any language.
+
+Status legend: **done**, **in progress** (an agent or branch is on it),
+**planned** (next), **later**.
+
+## 1. Platforms and GPU backends
+
+| Item | Status |
+|---|---|
+| Linux: Wayland, X11, headless; Vulkan; CPU (fatmap) | done |
+| Windows: Win32 platform layer, D3D12 backend | in progress (user tests on Windows) |
+| macOS: AppKit platform layer, Metal backend | in progress (user tests on a Mac) |
+| iOS: UIKit platform layer on the Metal backend | later |
+| Android: NativeActivity/GameActivity, Vulkan (GLES fallback) | later |
+| Static and dynamic linking of every system library (`rf-syslib`) | in progress |
+| OS drag and drop, multiple windows, popup windows, clipboard formats | in progress |
+| System appearance (dark/light, accent, reduced motion, high contrast) | in progress |
+| File open/save dialogs (xdg-desktop-portal, IFileDialog, NSOpenPanel) | planned (needs rf-dbus on Linux: done) |
+| Notifications, tray / status icon, badges | planned |
+| Single instance, deep links / URL schemes, file associations | planned |
+| Printing (portal, Win32 print, NSPrintOperation) | later |
+| Power, battery, network state, idle/lock events | later |
+| Screen-reader bridges: AT-SPI (Linux) | done |
+| Screen-reader bridges: UI Automation (Windows), NSAccessibility (macOS) | planned |
+
+## 2. Rendering and text
+
+| Item | Status |
+|---|---|
+| Crisp text: hinting, gamma, LCD subpixel, `font-smooth`, `text-rendering` | done |
+| Colour emoji, grapheme clusters, system font index and fallback | in progress |
+| Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping | planned |
+| Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
+| Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
+| CSS filters (`blur`, `backdrop-filter`), masks, blend modes | planned |
+| `clip-path`, borders per side, `outline`, dashed borders | planned |
+| Incremental layout and style reuse | in progress |
+| Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | planned |
+| Video playback (OS decoders: VA-API/GStreamer via syslib, Media Foundation, AVFoundation) | later |
+| Audio output (PipeWire/ALSA, WASAPI, CoreAudio) | later |
+| PDF viewing (render pages to images) | later |
+
+## 3. Widgets and app framework
+
+| Item | Status |
+|---|---|
+| Widget pack 1, docking, tree-view, timeline, native widgets | done |
+| Widget registration gaps: child layout, composite trait, C text layout, nested lists, Python widget | in progress |
+| Tree-view row templates and columns | in progress |
+| Property grid and data grid | in progress |
+| Widget pack 2a: toolbar, tabs, accordion, radio, segmented, progress, spinner, breadcrumbs, search/password fields | in progress |
+| Widget pack 2b: dialogs, focus scopes, toasts, combo box, date/time pickers | in progress |
+| Undo/redo, form validation, locale number/date formatting | in progress |
+| Assets: bundles, includes, hot reload, async network loading | in progress |
+| Rich text editor (styled spans, lists, links, embeds) | planned |
+| Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap) | planned |
+| Markdown viewer | planned |
+| Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
+| Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |
+| Virtual keyboard support on touch screens; touch gestures (pinch, pan, long press) | later |
+
+## 4. Tools
+
+| Item | Status |
+|---|---|
+| Profiler (rf-trace, rf-profiler, GPU lane) | done |
+| Real-time inspector / devtools (elements, styles, box model, accessibility) | planned (DESIGN.md milestone 8) |
+| UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |
+| App packaging: AppImage/Flatpak, MSI/MSIX, .app/.dmg; code signing notes | later |
+| Crash reporting (minidumps), auto-update | later |
+| Memory profiler (allocation counters per subsystem) | later |
+
+## 5. Scripting (planned, not started on purpose)
+
+See [scripting.md](scripting.md). No script language is added yet; the API
+and the generated bindings must make adding one a pure extension.
+
+## 6. Speed targets (to measure and keep in CI)
+
+- Cold start to first frame: under 50 ms for a modeler-sized app.
+- Idle: zero CPU and GPU work.
+- Hover, click, scroll: under 0.2 ms of UI work in typical apps.
+- Typing in big documents and terminals: cost proportional to the change.
+- Memory: a hello-world window under 30 MB resident.
+- Binary: a hello-world app under 10 MB with fonts.

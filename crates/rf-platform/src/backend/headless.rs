@@ -4,8 +4,10 @@
 //! `Resized` + `RedrawRequested`, `request_redraw` and `request_clipboard`)
 //! and injected ones.
 //!
-//! The clipboard is a string inside the backend, shared by its windows.
-//! IME calls are only recorded (see `Window::ime_state`).
+//! The clipboard and the primary selection are data inside the backend,
+//! shared by its windows (never the real ones). IME and drag and drop calls
+//! are only recorded (see `Window::ime_state` and `Window::drag_state`);
+//! drags into a window are injected (`DragEnter`..., `Platform::inject_drop`).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -13,8 +15,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use super::clipboard::{Want, answer_from};
 use super::{BackendImpl, WakeImpl, WindowImpl};
-use crate::{Backend, CursorIcon, Error, Event, ImeState, RawHandle, WindowDesc, WindowId};
+use crate::{
+    Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, WindowDesc,
+    WindowId,
+};
 
 struct WindowState {
     width: u32,
@@ -24,13 +30,24 @@ struct WindowState {
     redraw_queued: bool,
     last_frame: Option<(Vec<u32>, u32, u32)>,
     ime: ImeState,
+    drag: DragState,
 }
 
 #[derive(Default)]
 struct State {
     events: VecDeque<Event>,
     windows: HashMap<u64, WindowState>,
-    clipboard: Option<String>,
+    clipboard: MimeData,
+    primary: MimeData,
+}
+
+impl State {
+    fn selection(&mut self, selection: Selection) -> &mut MimeData {
+        match selection {
+            Selection::Clipboard => &mut self.clipboard,
+            Selection::Primary => &mut self.primary,
+        }
+    }
 }
 
 /// Shared by the backend and its windows (same thread).
@@ -78,6 +95,11 @@ impl BackendImpl for HeadlessBackend {
     fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
         let (width, height) = (desc.width.max(1), desc.height.max(1));
         let mut st = self.state.borrow_mut();
+        if let Some(p) = desc.popup
+            && !st.windows.contains_key(&p.parent.0)
+        {
+            return Err(Error(format!("popup: the parent window {} is closed", p.parent.0)));
+        }
         st.windows.insert(id.0, WindowState {
             width,
             height,
@@ -85,6 +107,7 @@ impl BackendImpl for HeadlessBackend {
             redraw_queued: true,
             last_frame: None,
             ime: ImeState::default(),
+            drag: DragState::default(),
         });
         // Same first events as a real backend, so app loops behave the same.
         st.events.push_back(Event::Resized { window: id, width, height, scale: 1.0 });
@@ -123,6 +146,16 @@ impl BackendImpl for HeadlessBackend {
         {
             (w.width, w.height, w.scale) = (width, height, scale);
         }
+        st.events.push_back(event);
+    }
+
+    fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
+        let mut st = self.state.borrow_mut();
+        let accepted = st.windows.get(&window.0).and_then(|w| w.drag.accepted.clone());
+        let event = match accepted {
+            Some((mime, action)) => Event::Drop { window, x, y, action, data: data.get(&mime).cloned() },
+            None => Event::DragLeave { window },
+        };
         st.events.push_back(event);
     }
 
@@ -179,14 +212,30 @@ impl WindowImpl for HeadlessWindow {
         self.state.borrow().windows.get(&self.id.0).and_then(|w| w.last_frame.clone())
     }
 
-    fn set_clipboard(&mut self, text: &str) {
-        self.state.borrow_mut().clipboard = Some(text.to_string());
+    fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        *self.state.borrow_mut().selection(selection) = data;
     }
 
-    fn request_clipboard(&mut self) {
+    fn request_selection(&mut self, selection: Selection, want: Want) {
         let mut st = self.state.borrow_mut();
-        let text = st.clipboard.clone();
-        st.events.push_back(Event::Clipboard { window: self.id, text });
+        let event = answer_from(st.selection(selection), self.id, selection, &want);
+        st.events.push_back(event);
+    }
+
+    fn accept_drop(&mut self, mime: Option<&str>, action: DragAction) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.drag.accepted = mime.map(|m| (m.to_string(), action));
+        }
+    }
+
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], _icon: Option<&DragIcon>) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.drag.started = Some((data, actions.to_vec()));
+        }
+    }
+
+    fn drag_state(&self) -> Option<DragState> {
+        self.state.borrow().windows.get(&self.id.0).map(|w| w.drag.clone())
     }
 
     fn set_ime_allowed(&mut self, allowed: bool) {
@@ -212,24 +261,7 @@ impl Drop for HeadlessWindow {
         st.windows.remove(&self.id.0);
         // Events of a closed window are of no use to anybody.
         let id = self.id;
-        st.events.retain(|e| event_window(e) != id);
-    }
-}
-
-fn event_window(e: &Event) -> WindowId {
-    match e {
-        Event::Resized { window, .. }
-        | Event::CloseRequested { window }
-        | Event::RedrawRequested { window }
-        | Event::Focused { window, .. }
-        | Event::PointerMoved { window, .. }
-        | Event::PointerLeft { window }
-        | Event::PointerButton { window, .. }
-        | Event::Wheel { window, .. }
-        | Event::Key { window, .. }
-        | Event::Text { window, .. }
-        | Event::ImePreedit { window, .. }
-        | Event::Clipboard { window, .. } => *window,
+        st.events.retain(|e| e.window() != id);
     }
 }
 
@@ -406,6 +438,130 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_formats_and_primary_selection() {
+        let mut p = Platform::headless();
+        let mut a = open(&mut p, 10, 10);
+        let mut b = open(&mut p, 10, 10);
+        p.wait_events(None);
+        let (ia, ib) = (a.id(), b.id());
+        a.set_clipboard_data(Selection::Clipboard, MimeData::from_text("hi").with_html("<b>hi</b>").with_png(vec![0x89, 1]));
+        a.set_clipboard_data(Selection::Primary, MimeData::from_text("selected"));
+        // the first wanted format that is offered
+        b.request_clipboard_data(Selection::Clipboard, &["image/jpeg", mime::PNG, mime::TEXT]);
+        b.request_clipboard_data(Selection::Clipboard, &[mime::HTML]);
+        b.request_clipboard_data(Selection::Clipboard, &[mime::URI_LIST]);
+        b.request_clipboard();
+        b.request_clipboard_data(Selection::Primary, &[mime::TEXT]);
+        a.request_clipboard_data(Selection::Primary, &[mime::HTML]);
+        assert_eq!(
+            p.wait_events(None),
+            vec![
+                Event::ClipboardData { window: ib, selection: Selection::Clipboard, data: Some(DataItem::new(mime::PNG, vec![0x89, 1])) },
+                Event::ClipboardData { window: ib, selection: Selection::Clipboard, data: Some(DataItem::new(mime::HTML, "<b>hi</b>")) },
+                Event::ClipboardData { window: ib, selection: Selection::Clipboard, data: None },
+                Event::Clipboard { window: ib, text: Some("hi".into()) },
+                Event::ClipboardData { window: ib, selection: Selection::Primary, data: Some(DataItem::new(mime::TEXT, "selected")) },
+                Event::ClipboardData { window: ia, selection: Selection::Primary, data: None },
+            ]
+        );
+        // files
+        a.set_clipboard_data(Selection::Clipboard, MimeData::new().with_paths(&["/tmp/a b.txt"]));
+        b.request_clipboard_data(Selection::Clipboard, &[mime::URI_LIST]);
+        let ev = p.wait_events(None);
+        let [Event::ClipboardData { data: Some(item), .. }] = ev.as_slice() else { panic!("{ev:?}") };
+        assert_eq!(item.paths(), [std::path::PathBuf::from("/tmp/a b.txt")]);
+        // only text: request_clipboard finds none in a file list
+        b.request_clipboard();
+        assert_eq!(p.wait_events(None), vec![Event::Clipboard { window: ib, text: None }]);
+    }
+
+    #[test]
+    fn drops_follow_what_the_window_accepted() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 200, 100);
+        let id = w.id();
+        p.wait_events(None);
+        let files = MimeData::new().with_paths(&["/home/me/a.txt", "/home/me/b c.png"]).with_text("/home/me/a.txt");
+        let mimes: Vec<String> = files.mimes().map(String::from).collect();
+        p.inject(Event::DragEnter { window: id, x: 10.0, y: 20.0, mimes: mimes.clone() });
+        assert_eq!(p.wait_events(None), vec![Event::DragEnter { window: id, x: 10.0, y: 20.0, mimes }]);
+        assert_eq!(w.drag_state(), Some(DragState::default()));
+        // refused: the drop becomes a leave
+        p.inject_drop(id, 12.0, 20.0, &files);
+        assert_eq!(p.wait_events(None), vec![Event::DragLeave { window: id }]);
+        // accepted as a file list, moved
+        w.accept_drop(Some(mime::URI_LIST), DragAction::Move);
+        assert_eq!(w.drag_state().unwrap().accepted, Some((mime::URI_LIST.to_string(), DragAction::Move)));
+        p.inject_drop(id, 12.0, 21.0, &files);
+        let ev = p.wait_events(None);
+        let [Event::Drop { window, x, y, action: DragAction::Move, data: Some(item) }] = ev.as_slice() else { panic!("{ev:?}") };
+        assert_eq!((*window, *x, *y), (id, 12.0, 21.0));
+        assert_eq!(item.paths(), ["/home/me/a.txt", "/home/me/b c.png"].map(std::path::PathBuf::from));
+        // a refusal after an accept
+        w.accept_drop(None, DragAction::Copy);
+        assert_eq!(w.drag_state().unwrap().accepted, None);
+    }
+
+    #[test]
+    fn drags_out_are_recorded() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 10, 10);
+        let id = w.id();
+        w.start_drag(MimeData::from_text("cube"), &[], None);
+        assert_eq!(w.drag_state().unwrap().started, Some((MimeData::from_text("cube"), vec![DragAction::Copy])));
+        let icon = DragIcon { pixels: vec![0xff00_00ff; 4], width: 2, height: 2, hotspot: (1, 1) };
+        w.start_drag(MimeData::from_text("a"), &[DragAction::Copy, DragAction::Move], Some(&icon));
+        assert_eq!(w.drag_state().unwrap().started.unwrap().1, [DragAction::Copy, DragAction::Move]);
+        p.wait_events(None);
+        p.inject(Event::DragEnded { window: id, action: Some(DragAction::Move) });
+        assert_eq!(p.wait_events(None), vec![Event::DragEnded { window: id, action: Some(DragAction::Move) }]);
+    }
+
+    #[test]
+    fn several_windows_get_their_own_events() {
+        let mut p = Platform::headless();
+        let main = open(&mut p, 800, 600);
+        let palette = p
+            .create_window(&WindowDesc { title: "Tools".into(), width: 200, height: 300, ..WindowDesc::default() })
+            .unwrap();
+        let (m, t) = (main.id(), palette.id());
+        let first = p.wait_events(None);
+        assert_eq!(first.iter().filter(|e| e.window() == m).count(), 2);
+        assert_eq!(first.iter().filter(|e| e.window() == t).count(), 2);
+        for e in [
+            Event::Focused { window: m, focused: false },
+            Event::Focused { window: t, focused: true },
+            Event::Resized { window: t, width: 220, height: 310, scale: 2.0 },
+            Event::PointerMoved { window: t, x: 5.0, y: 6.0 },
+            Event::CloseRequested { window: t },
+        ] {
+            p.inject(e);
+        }
+        let ev = p.wait_events(None);
+        assert_eq!(ev.len(), 5);
+        assert_eq!(ev.iter().map(Event::window).collect::<Vec<_>>(), [m, t, t, t, t]);
+        // resizes apply per window
+        assert_eq!(palette.size(), (220, 310, 2.0));
+        assert_eq!(main.size(), (800, 600, 1.0));
+        // the app closes the palette; the main window goes on
+        drop(palette);
+        p.inject(Event::PointerMoved { window: m, x: 1.0, y: 1.0 });
+        assert_eq!(p.wait_events(None), vec![Event::PointerMoved { window: m, x: 1.0, y: 1.0 }]);
+    }
+
+    #[test]
+    fn popups_need_an_open_parent() {
+        let mut p = Platform::headless();
+        let main = open(&mut p, 400, 300);
+        let popup = |parent| WindowDesc { width: 120, height: 80, popup: Some(Popup { parent, anchor: (10, 20, 60, 20), grab: true }), ..WindowDesc::default() };
+        let menu = p.create_window(&popup(main.id())).unwrap();
+        assert_eq!(menu.size(), (120, 80, 1.0));
+        let sub = p.create_window(&popup(menu.id())).unwrap();
+        assert_ne!(sub.id(), menu.id());
+        assert!(p.create_window(&popup(WindowId(999))).is_err());
+    }
+
+    #[test]
     fn closed_windows_leave_no_events() {
         let mut p = Platform::headless();
         let a = open(&mut p, 10, 10);
@@ -414,7 +570,7 @@ mod tests {
         drop(a);
         let ev = p.wait_events(None);
         assert_eq!(ev.len(), 2);
-        assert!(ev.iter().all(|e| super::event_window(e) == b_id));
+        assert!(ev.iter().all(|e| e.window() == b_id));
         // A window outlives its platform without trouble.
         drop(p);
         assert_eq!(b.size(), (10, 10, 1.0));
