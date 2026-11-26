@@ -28,6 +28,7 @@
 //! by `scripts/compile_shaders.sh`. The `.spv` files are checked in.
 
 mod gpu;
+mod layers;
 mod loader;
 mod swapchain;
 mod timing;
@@ -41,8 +42,8 @@ pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
 use rf_render::gpu::{
-    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat, PageRef, PageUpload,
-    PipelineKind, as_bytes, draws, plan_uploads, premultiplied_rgba, read_back,
+    BuildStats, Builder, BuilderOptions, Clear, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, MAX_LAYER_TEXTURES, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat,
+    PageRef, PageUpload, PipelineKind, Step, as_bytes, draws, plan_uploads, premultiplied_rgba, read_back,
 };
 pub use rf_render::Overlay;
 use rf_render::{DisplayList, Surface};
@@ -74,6 +75,8 @@ static VERTEX_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.vert.spv");
 static FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.frag.spv");
 /// The fragment shader for batches with a transform (`Batch::transformed`).
 static TRANSFORM_FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.transform.frag.spv");
+/// The fragment shader for effect instances (`Batch::effect`).
+static EFFECTS_FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.effects.frag.spv");
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VulkanOptions {
@@ -142,8 +145,8 @@ pub struct VulkanRenderer {
     page_layout: VkDescriptorSetLayout,
     pipeline_layout: VkPipelineLayout,
     descriptor_pool: VkDescriptorPool,
-    /// Vertex, fragment, fragment with transforms.
-    shaders: [VkShaderModule; 3],
+    /// Vertex, fragment, fragment with transforms, fragment with effects.
+    shaders: [VkShaderModule; 4],
     /// One pipeline per target format (dynamic rendering fixes the format)
     /// and kind of batch.
     pipelines: Vec<(VkFormat, PipelineKind, VkPipeline)>,
@@ -158,6 +161,10 @@ pub struct VulkanRenderer {
     dummies: Vec<PageTexture>,
     offscreen: Option<Offscreen>,
     targets: targets::Targets,
+    /// Scratch list: the sizes of the pool textures a frame needs.
+    layer_sizes: Vec<rf_render::gpu::LayerTexture>,
+    /// The pool textures of effect layers.
+    layers: layers::Layers,
     /// GPU timestamps for the profiler (off unless tracing is on).
     timing: timing::Timing,
     /// `VulkanOptions::calibrated_timestamps` is not `Some(false)`.
@@ -195,7 +202,7 @@ impl VulkanRenderer {
             page_layout: VK_NULL_HANDLE,
             pipeline_layout: VK_NULL_HANDLE,
             descriptor_pool: VK_NULL_HANDLE,
-            shaders: [VK_NULL_HANDLE; 3],
+            shaders: [VK_NULL_HANDLE; 4],
             pipelines: Vec::new(),
             slots: Vec::new(),
             ring: FrameRing::default(),
@@ -204,6 +211,8 @@ impl VulkanRenderer {
             dummies: Vec::new(),
             offscreen: None,
             targets: targets::Targets::default(),
+            layer_sizes: Vec::new(),
+            layers: layers::Layers::default(),
             timing: timing::Timing::NONE,
             calibrate: options.calibrated_timestamps != Some(false),
             stats: FrameStats::default(),
@@ -262,7 +271,8 @@ impl VulkanRenderer {
             };
             check("vkCreatePipelineLayout", (f.vkCreatePipelineLayout)(device, &info, null(), &mut self.pipeline_layout))?;
 
-            let page_sets = MAX_PAGE_TEXTURES + 2 + MAX_TARGETS; // pages, the two dummies, render targets
+            // pages, the two dummies, render targets, pool textures of effect layers
+            let page_sets = MAX_PAGE_TEXTURES + 2 + MAX_TARGETS + MAX_LAYER_TEXTURES;
             let sizes = [
                 VkDescriptorPoolSize { r#type: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount: FRAMES_IN_FLIGHT as u32 },
                 VkDescriptorPoolSize { r#type: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount: page_sets },
@@ -275,7 +285,7 @@ impl VulkanRenderer {
             };
             check("vkCreateDescriptorPool", (f.vkCreateDescriptorPool)(device, &info, null(), &mut self.descriptor_pool))?;
 
-            for (module, code) in self.shaders.iter_mut().zip([VERTEX_SPIRV, FRAGMENT_SPIRV, TRANSFORM_FRAGMENT_SPIRV]) {
+            for (module, code) in self.shaders.iter_mut().zip([VERTEX_SPIRV, FRAGMENT_SPIRV, TRANSFORM_FRAGMENT_SPIRV, EFFECTS_FRAGMENT_SPIRV]) {
                 let info = VkShaderModuleCreateInfo { codeSize: code.len(), pCode: code.as_ptr() as *const u32, ..Default::default() };
                 check("vkCreateShaderModule", (f.vkCreateShaderModule)(device, &info, null(), module))?;
             }
@@ -511,11 +521,42 @@ impl VulkanRenderer {
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain)?, VK_NULL_HANDLE, VK_NULL_HANDLE];
-        for kind in PipelineKind::LAZY {
-            if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
-                pipelines[kind as usize] = self.pipeline(target.format, kind)?;
+        // (A frame with effect layers also draws into pool textures: see below.)
+        let mut pipelines = [VK_NULL_HANDLE; PipelineKind::COUNT];
+        pipelines[PipelineKind::Plain as usize] = self.pipeline(target.format, PipelineKind::Plain)?;
+        let effects = self.builder.frame().steps.len() > 1;
+        let mut pool_pipelines = [VK_NULL_HANDLE; PipelineKind::COUNT];
+        if !effects {
+            for kind in PipelineKind::LAZY {
+                if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
+                    pipelines[kind as usize] = self.pipeline(target.format, kind)?;
+                }
             }
+        } else {
+            // which kinds the steps into the frame's target need, and the ones into pool textures
+            let mut needed = [[false; PipelineKind::COUNT]; 2];
+            let frame = self.builder.frame();
+            for step in frame.steps {
+                if let Step::Draw { target, first, count, .. } = *step {
+                    for batch in &frame.batches[first as usize..(first + count) as usize] {
+                        needed[target.is_some() as usize][PipelineKind::of(batch) as usize] |= batch.count > 0;
+                    }
+                }
+            }
+            for kind in [PipelineKind::Plain].into_iter().chain(PipelineKind::LAZY) {
+                if needed[0][kind as usize] {
+                    pipelines[kind as usize] = self.pipeline(target.format, kind)?;
+                }
+                if needed[1][kind as usize] {
+                    pool_pipelines[kind as usize] = self.pipeline(OFFSCREEN_FORMAT, kind)?;
+                }
+            }
+            let mut wanted = std::mem::take(&mut self.layer_sizes);
+            wanted.clear();
+            wanted.extend_from_slice(self.builder.frame().layers);
+            let made = self.prepare_layers(&wanted);
+            self.layer_sizes = wanted;
+            made?;
         }
         let t0 = Instant::now();
         let shows_targets = !self.builder.targets().is_empty();
@@ -549,53 +590,83 @@ impl VulkanRenderer {
         s.instances.write(0, instances);
         s.clips.write(0, clips);
 
-        let area = VkRect2D { offset: VkOffset2D::default(), extent: VkExtent2D { width: target.width, height: target.height } };
-        let attachment = VkRenderingAttachmentInfo {
-            imageView: target.view,
-            imageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            loadOp: VK_ATTACHMENT_LOAD_OP_CLEAR,
-            storeOp: VK_ATTACHMENT_STORE_OP_STORE,
-            clearValue: VkClearValue { color: premultiplied_rgba(clear) },
-            ..Default::default()
-        };
-        let rendering =
-            VkRenderingInfo { renderArea: area, layerCount: 1, colorAttachmentCount: 1, pColorAttachments: &attachment, ..Default::default() };
-        let viewport = VkViewport { x: 0.0, y: 0.0, width: target.width as f32, height: target.height as f32, minDepth: 0.0, maxDepth: 1.0 };
-        let size = [target.width as f32, target.height as f32];
         let page_set = |page: PageRef, dummy: usize| match page {
             PageRef::None => self.dummies[dummy].set,
             PageRef::Target(index) => self.targets.frame_sets[index],
             PageRef::Page(index) => self.pages[index].set,
+            PageRef::Layer(index) => self.layers.sets[index],
         };
-        self.timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.ui_pass"));
-        unsafe {
-            gpu.transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            (f.vkCmdBeginRendering)(cmd, &rendering);
-            (f.vkCmdSetViewport)(cmd, 0, 1, &viewport);
-            (f.vkCmdSetScissor)(cmd, 0, 1, &area);
-            (f.vkCmdPushConstants)(cmd, self.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, size.as_ptr() as *const c_void);
-            (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &s.instances.buffer, &0);
-            // the overlay's draws come last: a tool's GPU time (timing.rs)
-            let overlay_first = frame.overlay.map(|b| frame.batches[b].first);
-            let mut overlay_open = false;
-            for draw in draws(frame.batches) {
-                if !overlay_open && overlay_first.is_some_and(|first| draw.first >= first) {
-                    self.timing.begin_tool(&gpu, slot, cmd, rf_trace::site!("gpu.overlay"));
-                    overlay_open = true;
+        // the overlay's draws come last: a tool's GPU time (timing.rs)
+        let overlay_first = frame.overlay.map(|b| frame.batches[b].first);
+        // The steps of the frame, in order. Without effect layers there is
+        // one: all batches into the target.
+        if effects {
+            self.timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.layers"));
+        }
+        for step in frame.steps {
+            let (to, first, count, clear_to, size) = match *step {
+                Step::Copy { from, to, rect, at } => {
+                    layers::copy(&gpu, &mut self.layers.textures, cmd, from, to, rect, at);
+                    continue;
                 }
-                if draw.bind_pipeline {
-                    (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[draw.pipeline as usize]);
+                Step::Draw { target, first, count, clear, size } => (target, first, count, clear, size),
+            };
+            // where the step draws: the image, its view, the layouts before and after, its pipelines
+            let (image, view, before, after, pipelines) = match to {
+                None => {
+                    if effects {
+                        self.timing.end(&gpu, slot, cmd);
+                    }
+                    self.timing.begin(&gpu, slot, cmd, rf_trace::site!("gpu.ui_pass"));
+                    (target.image, target.view, VK_IMAGE_LAYOUT_UNDEFINED, target.final_layout, &pipelines)
                 }
-                // set 0: clips, set 1: mask page, set 2: color page
-                let sets = [s.clip_set, page_set(draw.mask, 0), page_set(draw.color, 1)];
-                (f.vkCmdBindDescriptorSets)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline_layout, 0, 3, sets.as_ptr(), 0, null());
-                (f.vkCmdDraw)(cmd, 4, draw.count, 0, draw.first);
+                Some(pool_slot) => {
+                    let Some(texture) = self.layers.textures.get_mut(pool_slot as usize) else { continue };
+                    let before = if texture.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
+                    texture.ready = true;
+                    (texture.image.image, texture.image.view, before, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, &pool_pipelines)
+                }
+            };
+            let area = VkRect2D { offset: VkOffset2D::default(), extent: VkExtent2D { width: size[0], height: size[1] } };
+            let attachment = VkRenderingAttachmentInfo {
+                imageView: view,
+                imageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                loadOp: if clear_to == Clear::Load { VK_ATTACHMENT_LOAD_OP_LOAD } else { VK_ATTACHMENT_LOAD_OP_CLEAR },
+                storeOp: VK_ATTACHMENT_STORE_OP_STORE,
+                clearValue: VkClearValue { color: if clear_to == Clear::Frame { premultiplied_rgba(clear) } else { [0.0; 4] } },
+                ..Default::default()
+            };
+            let rendering =
+                VkRenderingInfo { renderArea: area, layerCount: 1, colorAttachmentCount: 1, pColorAttachments: &attachment, ..Default::default() };
+            let viewport = VkViewport { x: 0.0, y: 0.0, width: size[0] as f32, height: size[1] as f32, minDepth: 0.0, maxDepth: 1.0 };
+            let size = [size[0] as f32, size[1] as f32];
+            unsafe {
+                gpu.transition(cmd, image, before, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                (f.vkCmdBeginRendering)(cmd, &rendering);
+                (f.vkCmdSetViewport)(cmd, 0, 1, &viewport);
+                (f.vkCmdSetScissor)(cmd, 0, 1, &area);
+                (f.vkCmdPushConstants)(cmd, self.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, size.as_ptr() as *const c_void);
+                (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &s.instances.buffer, &0);
+                let mut overlay_open = false;
+                for draw in draws(&frame.batches[first as usize..(first + count) as usize]) {
+                    if !overlay_open && overlay_first.is_some_and(|first| draw.first >= first) {
+                        self.timing.begin_tool(&gpu, slot, cmd, rf_trace::site!("gpu.overlay"));
+                        overlay_open = true;
+                    }
+                    if draw.bind_pipeline {
+                        (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[draw.pipeline as usize]);
+                    }
+                    // set 0: clips, set 1: mask page, set 2: color page
+                    let sets = [s.clip_set, page_set(draw.mask, 0), page_set(draw.color, 1)];
+                    (f.vkCmdBindDescriptorSets)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline_layout, 0, 3, sets.as_ptr(), 0, null());
+                    (f.vkCmdDraw)(cmd, 4, draw.count, 0, draw.first);
+                }
+                if overlay_open {
+                    self.timing.end(&gpu, slot, cmd);
+                }
+                (f.vkCmdEndRendering)(cmd);
+                gpu.transition(cmd, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, after);
             }
-            if overlay_open {
-                self.timing.end(&gpu, slot, cmd);
-            }
-            (f.vkCmdEndRendering)(cmd);
-            gpu.transition(cmd, target.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, target.final_layout);
         }
         self.timing.end(&gpu, slot, cmd);
         self.stats = FrameStats::recorded(build, &frame, atlas_bytes, target_fills, t0);
@@ -740,12 +811,17 @@ impl VulkanRenderer {
 
     /// The pipeline that draws batches of `kind` into a target of `format`.
     fn pipeline(&mut self, format: VkFormat, kind: PipelineKind) -> Result<VkPipeline, Error> {
-        let transforms = kind == PipelineKind::Transforms;
+        // which fragment shader: see `shaders`
+        let fragment = match kind {
+            PipelineKind::Plain | PipelineKind::Lcd => 1,
+            PipelineKind::Transforms => 2,
+            PipelineKind::Effects | PipelineKind::Replace => 3,
+        };
         if let Some((_, _, p)) = self.pipelines.iter().find(|(f, k, _)| (*f, *k) == (format, kind)) {
             return Ok(*p);
         }
         let stage = |stage, module| VkPipelineShaderStageCreateInfo { stage, module, pName: c"main".as_ptr(), ..Default::default() };
-        let stages = [stage(VK_SHADER_STAGE_VERTEX_BIT, self.shaders[0]), stage(VK_SHADER_STAGE_FRAGMENT_BIT, self.shaders[1 + transforms as usize])];
+        let stages = [stage(VK_SHADER_STAGE_VERTEX_BIT, self.shaders[0]), stage(VK_SHADER_STAGE_FRAGMENT_BIT, self.shaders[fragment])];
         // One instance is one "vertex": the fields of `Instance`, see shaders/ui.vert.
         let binding = VkVertexInputBindingDescription { binding: 0, stride: size_of::<Instance>() as u32, inputRate: VK_VERTEX_INPUT_RATE_INSTANCE };
         let attribute = |location, format, offset: usize| VkVertexInputAttributeDescription { location, binding: 0, format, offset: offset as u32 };
@@ -775,7 +851,9 @@ impl VulkanRenderer {
             ..Default::default()
         };
         let multisample = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: VK_SAMPLE_COUNT_1_BIT, ..Default::default() };
-        let blend_attachment = blend_state(kind == PipelineKind::Lcd);
+        let mut blend_attachment = blend_state(kind == PipelineKind::Lcd);
+        // the instance writes the final pixel
+        blend_attachment.blendEnable = (kind != PipelineKind::Replace) as u32;
         let blend = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: &blend_attachment, ..Default::default() };
         let dynamic_states = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR];
         let dynamic = VkPipelineDynamicStateCreateInfo { dynamicStateCount: 2, pDynamicStates: dynamic_states.as_ptr(), ..Default::default() };
@@ -846,6 +924,7 @@ impl Drop for VulkanRenderer {
                 gpu.destroy_host_buffer(&mut o.readback);
             }
             self.targets.destroy(&gpu);
+            self.layers.destroy(&gpu);
             self.timing.destroy(&gpu);
             for s in &mut self.slots {
                 (f.vkDestroyFence)(device, s.fence, null());

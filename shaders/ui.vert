@@ -46,6 +46,7 @@ layout(location = 8) flat out uint v_kind;
 layout(location = 9) flat out ivec2 v_texel; // add the pixel position to get the texel
 
 const uint KIND_RECT = 0u;
+const uint KIND_LAYER = 6u;           // an effect instance (and KIND_BLUR = 7): see ui.frag
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform (set here for the fragment shader)
 const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
@@ -68,14 +69,15 @@ void main() {
     // Without a transform the fragment shader gets what it always got. With
     // one it reads the rest from the clip table itself.
     v_kind = clip.rest.w != 0.0 ? kind | KIND_TRANSFORMED | (in_clip_kind.x << CLIP_SHIFT) : kind;
-    v_texel = ivec2(in_uv) - ivec2(in_rect.xy);
+    // An effect instance has no sprite: its two numbers go on as they are.
+    v_texel = (kind & 0xFFu) >= KIND_LAYER ? ivec2(in_uv) : ivec2(in_uv) - ivec2(in_rect.xy);
 
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
     vec2 pos;
     if ((kind & KIND_LOCAL) == 0u) {
         // A rectangle can cover part of a pixel whose center is outside it, so
-        // its quad grows by half a pixel. Sprites sit on whole pixels.
-        float grow = kind == KIND_RECT ? 0.5 : 0.0;
+        // its quad grows by half a pixel (so does a layer's). Sprites sit on whole pixels.
+        float grow = (kind == KIND_RECT || kind == KIND_LAYER) ? 0.5 : 0.0;
         pos = mix(in_rect.xy - grow, in_rect.zw + grow, corner);
     } else {
         // Move the corner with the transform, then push every edge out by one

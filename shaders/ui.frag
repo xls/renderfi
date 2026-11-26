@@ -20,9 +20,14 @@ layout(location = 7) flat in float v_clip_radius;
 layout(location = 8) flat in uint v_kind;
 layout(location = 9) flat in ivec2 v_texel;
 
-// This file is compiled twice: plain, and with TRANSFORMS for batches that
-// have an instance inside a transform. The transform code is never run for
-// other instances, but its mere presence makes every pixel slower.
+// This file is compiled three times: plain, with TRANSFORMS for batches that
+// have an instance inside a transform, and with EFFECTS for effect
+// instances (layers, filters: rf-render/src/gpu/layers.rs). The transform
+// code is never run for other instances, but its mere presence makes every
+// pixel slower. EFFECTS includes TRANSFORMS.
+#ifdef EFFECTS
+#define TRANSFORMS
+#endif
 #ifdef TRANSFORMS
 // The clip table (see ui.vert). Only read for instances with a transform.
 struct Clip {
@@ -52,6 +57,8 @@ const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
 const uint KIND_TARGET = 4u; // a render target: u_color is its texture
 const uint KIND_LCD = 5u;    // LCD text: u_color holds a coverage per channel
+const uint KIND_LAYER = 6u;  // the picture of a layer: u_color is a pool texture (EFFECTS only)
+const uint KIND_BLUR = 7u;   // one pass of a Gaussian blur over a pool texture (EFFECTS only)
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
@@ -232,14 +239,32 @@ vec4 filtered(sampler2D page, vec2 q) {
     return sum;
 }
 
-vec4 transformed(vec2 p) {
-    uint kind = v_kind & 0xFFu;
-    Clip clip = clips[v_kind >> CLIP_SHIFT];
+// The pixel center `p` in the local pixels of the group `clip`. Sets `inverse`.
+vec2 to_local(vec2 p, Clip clip) {
     vec2 ax = clip.transform.xy; // where the local x and y axes go
     vec2 ay = clip.transform.zw;
     inverse = vec4(ay.y, -ax.y, -ay.x, ax.x) / (ax.x * ay.y - ax.y * ay.x);
     vec2 d = p - clip.rest.xy;
-    vec2 q = inverse.xy * d.x + inverse.zw * d.y; // the pixel center in local pixels
+    return inverse.xy * d.x + inverse.zw * d.y;
+}
+
+// The part of the pixel that the clips of a group with a transform leave.
+// `q` is the pixel center in local pixels (`to_local`). Changes `inverse`.
+float transformed_clip(vec2 p, vec2 q, Clip clip) {
+    float inside = local_round_coverage(q, clip.local, 0.0);
+    // The rounded clip is in the pixels it was pushed in. A transform pushed
+    // after it does not change them: look at the clip from there, so its
+    // corners stay round at any angle.
+    inverse = clip.round_space;
+    vec2 in_round = inverse.xy * p.x + inverse.zw * p.y + clip.round_rest.xy;
+    inside = min(inside, local_round_coverage(in_round, v_clip_round, v_clip_radius));
+    return min(inside, box_coverage(p, v_clip_bounds));
+}
+
+vec4 transformed(vec2 p) {
+    uint kind = v_kind & 0xFFu;
+    Clip clip = clips[v_kind >> CLIP_SHIFT];
+    vec2 q = to_local(p, clip); // the pixel center in local pixels
     vec4 color;
     if ((v_kind & KIND_LOCAL) == 0u) {
         // a sprite drawn for this transform: device pixels, as without one
@@ -274,20 +299,170 @@ vec4 transformed(vec2 p) {
     } else {
         color = filtered(u_color, q) * v_color0;
     }
-    float inside = local_round_coverage(q, clip.local, 0.0);
-    // The rounded clip is in the pixels it was pushed in. A transform pushed
-    // after it does not change them: look at the clip from there, so its
-    // corners stay round at any angle.
-    inverse = clip.round_space;
-    vec2 in_round = inverse.xy * p.x + inverse.zw * p.y + clip.round_rest.xy;
-    inside = min(inside, local_round_coverage(in_round, v_clip_round, v_clip_radius));
-    return color * min(inside, box_coverage(p, v_clip_bounds));
+    return color * transformed_clip(p, q, clip);
 }
 
 #endif
 
+#ifdef EFFECTS
+// ---- effect instances ---------------------------------------------------------
+// The steps of rf-render/src/effect_cpu.rs, one pass each. A pool texture is
+// read texel by texel (texelFetch), so the sampler does not matter.
+
+const uint FLAG_BLEND_MASK = 0xFu; // the blend mode (with FLAG_BACKDROP)
+const uint FLAG_MATRIX = 0x10u;    // the next clip table entry is a colour matrix
+const uint FLAG_MASK = 0x20u;      // the alpha of u_mask multiplies the result
+const uint FLAG_BACKDROP = 0x40u;  // u_mask is a copy of what is below: blend onto it
+const uint FLAG_REPLACE = 0x80u;   // u_mask is a copy of what is below: replace it under the shape
+const uint FLAG_CLAMP = 0x100u;    // outside the texels that count: the nearest one (else transparent)
+const uint FLAG_DEVICE = 0x200u;   // read u_color by device pixel, also inside a transform
+const uint FLAG_DOWN = 1u;         // KIND_BLUR: down (else across)
+
+// The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
+vec4 pool_texel(sampler2D page, ivec2 t, ivec4 texels, bool clamp_edge) {
+    ivec2 inside = clamp(t, texels.xy, texels.zw - 1);
+    if (!clamp_edge && inside != t) {
+        return vec4(0.0);
+    }
+    return texelFetch(page, inside, 0);
+}
+
+// A pool texture at `at` (texels; whole numbers are texel corners) with
+// bilinear filtering.
+vec4 pool_color(sampler2D page, vec2 at, vec4 texels, bool clamp_edge) {
+    vec2 f = at - 0.5;
+    ivec2 base = ivec2(floor(f));
+    vec2 w = f - floor(f);
+    ivec4 count = ivec4(texels);
+    vec4 top = mix(pool_texel(page, base, count, clamp_edge), pool_texel(page, base + ivec2(1, 0), count, clamp_edge), w.x);
+    vec4 bottom = mix(pool_texel(page, base + ivec2(0, 1), count, clamp_edge), pool_texel(page, base + ivec2(1, 1), count, clamp_edge), w.x);
+    return mix(top, bottom, w.y);
+}
+
+// One pass of the Gaussian: taps at whole texels, weights that sum to 1.
+vec4 blur_pass(ivec2 texel, uint flags) {
+    float sigma = v_shape.x;
+    int reach = int(ceil(3.0 * sigma));
+    ivec2 dir = (flags & FLAG_DOWN) != 0u ? ivec2(0, 1) : ivec2(1, 0);
+    ivec4 texels = ivec4(v_rect);
+    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int i = -reach; i <= reach; i++) {
+        float weight = exp(-float(i * i) / (2.0 * sigma * sigma));
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
+        total += weight;
+    }
+    return sum / total;
+}
+
+// A colour matrix on a premultiplied color: `m` holds four rows of factors
+// (bounds, round, local, transform) and the four constants (rest).
+vec4 color_matrix(vec4 c, Clip m) {
+    vec4 s = vec4(c.a > 0.0 ? min(c.rgb / c.a, 1.0) : vec3(0.0), c.a);
+    vec4 o = clamp(vec4(dot(m.bounds, s), dot(m.round, s), dot(m.local, s), dot(m.transform, s)) + m.rest, 0.0, 1.0);
+    return vec4(o.rgb * o.a, o.a);
+}
+
+// The blend function B(cb, cs) of the separable blend modes (W3C
+// Compositing and Blending). `cb` is the color below.
+vec3 hard_light(vec3 cb, vec3 cs) {
+    vec3 screen = cb + (2.0 * cs - 1.0) - cb * (2.0 * cs - 1.0);
+    return mix(screen, cb * 2.0 * cs, step(cs, vec3(0.5)));
+}
+vec3 blend_function(uint mode, vec3 cb, vec3 cs) {
+    if (mode == 1u) { // multiply
+        return cb * cs;
+    } else if (mode == 2u) { // screen
+        return cb + cs - cb * cs;
+    } else if (mode == 3u) { // overlay
+        return hard_light(cs, cb);
+    } else if (mode == 4u) { // darken
+        return min(cb, cs);
+    } else if (mode == 5u) { // lighten
+        return max(cb, cs);
+    } else if (mode == 6u) { // color-dodge
+        vec3 dodge = min(cb / max(1.0 - cs, 1e-6), 1.0);
+        return mix(mix(dodge, vec3(1.0), step(1.0, cs)), vec3(0.0), step(cb, vec3(0.0)));
+    } else if (mode == 7u) { // color-burn
+        vec3 burn = 1.0 - min((1.0 - cb) / max(cs, 1e-6), 1.0);
+        return mix(mix(burn, vec3(0.0), step(cs, vec3(0.0))), vec3(1.0), step(1.0, cb));
+    } else if (mode == 8u) { // hard-light
+        return hard_light(cb, cs);
+    } else if (mode == 9u) { // soft-light
+        vec3 d = mix(sqrt(cb), ((16.0 * cb - 12.0) * cb + 4.0) * cb, step(cb, vec3(0.25)));
+        return mix(cb + (2.0 * cs - 1.0) * (d - cb), cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb), step(cs, vec3(0.5)));
+    } else if (mode == 10u) { // difference
+        return abs(cb - cs);
+    } else if (mode == 11u) { // exclusion
+        return cb + cs - 2.0 * cb * cs;
+    }
+    return cs;
+}
+
+// Premultiplied `src` blended onto premultiplied `dst`:
+// co = cs (1 - ab) + cb (1 - as) + as ab B(Cb, Cs), ao = as + ab - as ab.
+vec4 blend_onto(uint mode, vec4 src, vec4 dst) {
+    vec3 cs = src.a > 0.0 ? min(src.rgb / src.a, 1.0) : vec3(0.0);
+    vec3 cb = dst.a > 0.0 ? min(dst.rgb / dst.a, 1.0) : vec3(0.0);
+    vec3 color = src.rgb * (1.0 - dst.a) + dst.rgb * (1.0 - src.a) + src.a * dst.a * blend_function(mode, cb, cs);
+    return vec4(color, src.a + dst.a - src.a * dst.a);
+}
+
+// An effect instance: v_texel.x is the index of its parameters in the clip
+// table, v_texel.y its flags.
+vec4 effect(vec2 p) {
+    uint flags = uint(v_texel.y);
+    if ((v_kind & 0xFFu) == KIND_BLUR) {
+        return blur_pass(ivec2(p), flags);
+    }
+    // where the textures are read, and how much of the pixel the shape and the clip cover
+    vec2 at = p;
+    float cover;
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        Clip clip = clips[v_kind >> CLIP_SHIFT];
+        vec2 q = to_local(p, clip);
+        cover = local_round_coverage(q, v_rect, v_shape.x);
+        cover *= transformed_clip(p, q, clip);
+        at = (flags & FLAG_DEVICE) != 0u ? p : q;
+    } else {
+        cover = round_coverage(p, v_rect, v_shape.x) * min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    }
+    uint index = uint(v_texel.x);
+    Clip e = clips[index];
+    vec4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round, (flags & FLAG_CLAMP) != 0u);
+    if ((flags & FLAG_MATRIX) != 0u) {
+        color = color_matrix(color, clips[index + 1u]);
+    }
+    color *= v_color0; // white with the opacity
+    if ((flags & (FLAG_MASK | FLAG_BACKDROP | FLAG_REPLACE)) == 0u) {
+        return color * cover;
+    }
+    if ((flags & FLAG_MASK) != 0u) {
+        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false).a);
+    }
+    // The blend is off for these: the pixel written is the final one. The
+    // copy of what is below has texels only where the shape can be.
+    if (cover <= 0.0) {
+        discard;
+    }
+    vec4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
+    if ((flags & FLAG_REPLACE) != 0u) {
+        return mix(below, color, cover);
+    }
+    return blend_onto(flags & FLAG_BLEND_MASK, color * cover, below);
+}
+#endif
+
 void main() {
     vec2 p = gl_FragCoord.xy; // the pixel center
+#ifdef EFFECTS
+    if ((v_kind & 0xFFu) >= KIND_LAYER) {
+        out_color = effect(p);
+        out_blend = out_color.aaaa;
+        return;
+    }
+#endif
 #ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
         out_color = transformed(p);

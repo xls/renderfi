@@ -8,7 +8,7 @@
 //!
 //! A backend (rf-vulkan, rf-metal, rf-d3d12) keeps only the calls into its API.
 
-use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Frame, Instance, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
+use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Effect, Frame, Instance, LAYER_PAGE, LayerTexture, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
 use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use std::time::Instant;
@@ -104,18 +104,27 @@ pub enum PipelineKind {
     Transforms,
     /// The blend per color channel, for LCD text.
     Lcd,
+    /// The fragment shader built with `EFFECTS`, for effect instances
+    /// (`Batch::effect`), with the plain blend.
+    Effects,
+    /// The same shader with the blend off: the instance writes the final pixel.
+    Replace,
 }
 
 impl PipelineKind {
     /// The kinds a backend makes only when a frame first needs them.
-    pub const LAZY: [PipelineKind; 2] = [PipelineKind::Transforms, PipelineKind::Lcd];
+    pub const LAZY: [PipelineKind; 4] = [PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace];
+    /// How many kinds there are (`kind as usize` is below this).
+    pub const COUNT: usize = 5;
 
     /// The builder never sets `lcd` and `transformed` on one batch.
     pub fn of(batch: &Batch) -> PipelineKind {
-        match (batch.lcd, batch.transformed) {
-            (true, _) => PipelineKind::Lcd,
-            (false, true) => PipelineKind::Transforms,
-            (false, false) => PipelineKind::Plain,
+        match (batch.effect, batch.lcd, batch.transformed) {
+            (Effect::Over, ..) => PipelineKind::Effects,
+            (Effect::Replace, ..) => PipelineKind::Replace,
+            (_, true, _) => PipelineKind::Lcd,
+            (_, false, true) => PipelineKind::Transforms,
+            (_, false, false) => PipelineKind::Plain,
         }
     }
 }
@@ -129,6 +138,8 @@ pub enum PageRef {
     Page(usize),
     /// A render target, by index into `Builder::targets`.
     Target(usize),
+    /// A pool texture of the effect layers, by slot (`Frame::layers`).
+    Layer(usize),
 }
 
 impl PageRef {
@@ -136,6 +147,7 @@ impl PageRef {
         match page {
             NO_PAGE => PageRef::None,
             p if p & TARGET_PAGE != 0 => PageRef::Target((p & !TARGET_PAGE) as usize),
+            p if p & LAYER_PAGE != 0 => PageRef::Layer((p & !LAYER_PAGE) as usize),
             p => PageRef::Page(p as usize),
         }
     }
@@ -469,6 +481,66 @@ pub fn mipmap_quads(width: u32, height: u32) -> (Vec<Instance>, Clip) {
         spare: [0.0; 2],
     };
     ((1..crate::mip::level_count(width, height)).map(quad).collect(), clip)
+}
+
+// ---- pool textures of the effect layers -----------------------------------------
+
+/// The pool textures of a backend, by slot (see `layers.rs`). `T` is what
+/// the backend keeps for a texture: a color target the UI pipeline can also
+/// read, in the format of offscreen frames (BGRA8, not sRGB).
+pub struct LayerTextures<T> {
+    textures: Vec<Option<(T, LayerTexture)>>,
+}
+
+impl<T> Default for LayerTextures<T> {
+    fn default() -> Self {
+        LayerTextures { textures: Vec::new() }
+    }
+}
+
+impl<T> LayerTextures<T> {
+    /// True when `sync` would make or free a texture. A backend that must
+    /// wait for the GPU before it frees one asks this first.
+    pub fn changes(&self, wanted: &[LayerTexture]) -> bool {
+        let have = |i: usize| self.textures.get(i).and_then(|t| t.as_ref()).map_or(LayerTexture::default(), |t| t.1);
+        (0..wanted.len().max(self.textures.len())).any(|i| have(i) != wanted.get(i).copied().unwrap_or_default())
+    }
+
+    /// Make the textures match `wanted` (`Frame::layers`): `create(width,
+    /// height)` for a slot that needs one, `destroy` for one that has the
+    /// wrong size or is not needed any more. In a steady frame it does nothing.
+    pub fn sync<E>(&mut self, wanted: &[LayerTexture], mut create: impl FnMut(u32, u32) -> Result<T, E>, mut destroy: impl FnMut(T)) -> Result<(), E> {
+        if self.textures.len() < wanted.len() {
+            self.textures.resize_with(wanted.len(), || None);
+        }
+        for (i, slot) in self.textures.iter_mut().enumerate() {
+            let want = wanted.get(i).copied().unwrap_or_default();
+            if slot.as_ref().map_or(LayerTexture::default(), |t| t.1) == want {
+                continue;
+            }
+            if let Some((old, _)) = slot.take() {
+                destroy(old);
+            }
+            if want.width > 0 {
+                *slot = Some((create(want.width, want.height)?, want));
+            }
+        }
+        Ok(())
+    }
+
+    /// The texture of `slot`.
+    pub fn get(&self, slot: usize) -> Option<&T> {
+        self.textures.get(slot).and_then(|t| t.as_ref()).map(|t| &t.0)
+    }
+
+    pub fn get_mut(&mut self, slot: usize) -> Option<&mut T> {
+        self.textures.get_mut(slot).and_then(|t| t.as_mut()).map(|t| &mut t.0)
+    }
+
+    /// Take every texture out, for the backend to free.
+    pub fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.textures.drain(..).flatten().map(|t| t.0)
+    }
 }
 
 // ---- the built-in 3D pipeline ---------------------------------------------------
@@ -902,7 +974,7 @@ mod tests {
     use super::*;
 
     fn batch(first: u32, count: u32, mask_page: u32, color_page: u32, transformed: bool, lcd: bool) -> Batch {
-        Batch { first, count, mask_page, color_page, transformed, lcd }
+        Batch { first, count, mask_page, color_page, transformed, lcd, effect: crate::gpu::Effect::None }
     }
 
     #[test]

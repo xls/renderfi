@@ -193,6 +193,7 @@ pub const VK_COLOR_COMPONENT_RGBA: VkFlags = 0xF; // R | G | B | A bits
 pub const VK_DYNAMIC_STATE_VIEWPORT: i32 = 0;
 pub const VK_DYNAMIC_STATE_SCISSOR: i32 = 1;
 
+pub const VK_ATTACHMENT_LOAD_OP_LOAD: i32 = 0;
 pub const VK_ATTACHMENT_LOAD_OP_CLEAR: i32 = 1;
 pub const VK_ATTACHMENT_STORE_OP_STORE: i32 = 0;
 

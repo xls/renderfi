@@ -1,0 +1,416 @@
+//! Effect layers on a GPU backend against fatmap: group opacity, filters,
+//! backdrop filters, blend modes and masks. The CPU picture is the
+//! definition (`rf_render::effect_cpu`); the GPU does the same steps.
+//! Skipped (with a note) on machines without a GPU for the backend.
+//!
+//! Shared by the GPU backends, like `compare.rs`.
+
+mod common;
+
+use common::{CLEAR, Limits, compare, compare_on, renderer};
+use rf_render::effect::{BlendMode, ColorMatrix, FilterOp, Layer, filter};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Paint, Path, PathVerb, Rect, Spread};
+use rf_text::{Font, FontCollection, FontId};
+use std::sync::Arc;
+
+/// Flat areas must match almost exactly. Every pass rounds to 8 bits on
+/// both sides, in the same order, so the two pictures differ by rounding
+/// only (the GPU works in 32 bit floats, fatmap blends in integers).
+const EXACT: Limits = Limits { exact: 2, edge_fraction: 0.0, worst: 2 };
+
+/// A filter with several passes: each pass can round one step apart, and
+/// a colour matrix can make that larger (contrast 1.5 times).
+const PASSES: Limits = Limits { exact: 3, edge_fraction: 0.002, worst: 5 };
+
+/// With text or antialiased shapes inside: as loose as `compare.rs` is for
+/// the same shapes without a layer.
+const SHAPES: Limits = Limits { exact: 2, edge_fraction: 0.03, worst: 40 };
+
+fn fonts() -> (FontCollection, FontId) {
+    let mut fonts = FontCollection::new();
+    let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSans-Regular.ttf")).unwrap();
+    let id = fonts.add(Font::from_bytes(data).unwrap());
+    (fonts, id)
+}
+
+fn text(fonts: &FontCollection, font: FontId, s: &str, x: f32, y: f32, size: f32) -> Vec<GlyphInstance> {
+    let f = fonts.get(font).unwrap();
+    let k = size / f.metrics().units_per_em as f32;
+    let mut pen = x;
+    s.chars()
+        .map(|ch| {
+            let glyph = f.glyph_id(ch).unwrap();
+            let g = GlyphInstance { font, glyph, x: pen, y, size };
+            pen += f.advance(glyph) * k;
+            g
+        })
+        .collect()
+}
+
+/// Stripes of many colours, some of them not opaque: something to see a
+/// filter or a blend mode on.
+fn stripes(dl: &mut DisplayList, r: Rect) {
+    let colors = [0xFFE0_3020, 0xFF20_B040, 0xFF30_50E0, 0xFFF0_D020, 0xC0FF_FFFF, 0xFF10_1010, 0x8040_C0F0, 0xFFB0_40C0];
+    let w = r.width / colors.len() as f32;
+    for (i, c) in colors.iter().enumerate() {
+        dl.rect(Rect::new(r.x + (i as f32 * w).round(), r.y, w.ceil(), r.height), 0.0, Fill::Solid(*c));
+    }
+    dl.rect(Rect::new(r.x, r.y + (r.height * 0.5).round(), r.width, (r.height * 0.25).round()), 0.0, Fill::VerticalGradient(0xFFFF_FFFF, 0x0000_0000));
+}
+
+fn layer(dl: &mut DisplayList, bounds: Rect, set: impl FnOnce(&mut Layer), content: impl FnOnce(&mut DisplayList)) {
+    let mut l = Layer::new(bounds);
+    set(&mut l);
+    dl.push_layer(l);
+    content(dl);
+    dl.pop_layer();
+}
+
+#[test]
+fn group_opacity_fades_overlapping_shapes_as_one_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 240.0, 160.0));
+    layer(&mut dl, Rect::new(20.0, 20.0, 200.0, 120.0), |l| l.opacity = 0.5, |dl| {
+        dl.rect(Rect::new(20.0, 20.0, 120.0, 80.0), 0.0, Fill::Solid(0xFFCC_3311));
+        dl.rect(Rect::new(80.0, 60.0, 140.0, 80.0), 0.0, Fill::Solid(0xFF11_44CC));
+    });
+    compare(&mut gpu, "fx-group-opacity", &dl, &fonts, 240, 160, 1.0, EXACT);
+    // one step for the layer's content, one for the frame
+    assert_eq!(gpu.stats().build.steps, 2);
+
+    // rounded shapes and text inside, at a scale that is not whole
+    let mut dl = DisplayList::new();
+    layer(&mut dl, Rect::new(10.3, 10.6, 200.0, 100.0), |l| l.opacity = 0.7, |dl| {
+        dl.rect(Rect::new(10.3, 10.6, 150.0, 70.0), 12.0, Fill::Solid(0xFF22_8855));
+        dl.rect(Rect::new(60.0, 40.0, 150.0, 70.0), 20.0, Fill::Solid(0xC0EE_AA22));
+        dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "Group opacity", 24.0, 60.0, 18.0));
+    });
+    compare(&mut gpu, "fx-group-opacity-shapes", &dl, &fonts, 300, 180, 1.25, SHAPES);
+}
+
+#[test]
+fn colour_filters_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let matrices = [
+        ColorMatrix::brightness(1.4),
+        ColorMatrix::brightness(0.5),
+        ColorMatrix::contrast(1.5),
+        ColorMatrix::grayscale(1.0),
+        ColorMatrix::sepia(0.8),
+        ColorMatrix::saturate(2.5),
+        ColorMatrix::hue_rotate(90.0),
+        ColorMatrix::invert(1.0),
+        ColorMatrix::opacity(0.4),
+        ColorMatrix::grayscale(0.5).then(&ColorMatrix::contrast(0.7)),
+    ];
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 250.0), 0.0, Fill::VerticalGradient(0xFF30_3840, 0xFF80_7060));
+    for (i, m) in matrices.iter().enumerate() {
+        let r = Rect::new(8.0 + (i % 5) as f32 * 78.0, 8.0 + (i / 5) as f32 * 120.0, 70.0, 110.0);
+        layer(&mut dl, r, |l| l.filter = Some(filter([FilterOp::Color(*m)])), |dl| stripes(dl, r));
+    }
+    compare(&mut gpu, "fx-colour-filters", &dl, &FontCollection::new(), 400, 250, 1.0, PASSES);
+}
+
+#[test]
+fn blurs_match_at_small_and_large_radius() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 520.0, 200.0), 0.0, Fill::Solid(0xFF18_1C20));
+    // 1.5 and 4: the Gaussian at full size. 9, 20 and 40: halved 2, 3 and 4 times first.
+    for (i, sigma) in [1.5, 4.0, 9.0, 20.0, 40.0].into_iter().enumerate() {
+        let r = Rect::new(20.0 + i as f32 * 100.0, 50.0, 60.0, 100.0);
+        layer(&mut dl, r, |l| l.filter = Some(filter([FilterOp::Blur(sigma)])), |dl| stripes(dl, r));
+    }
+    compare(&mut gpu, "fx-blur", &dl, &FontCollection::new(), 520, 200, 1.0, PASSES);
+
+    // device pixels are smaller than logical ones: the radius grows with the scale
+    let mut dl = DisplayList::new();
+    let r = Rect::new(31.0, 27.0, 90.0, 60.0);
+    layer(&mut dl, r, |l| l.filter = Some(filter([FilterOp::Blur(5.0)])), |dl| stripes(dl, r));
+    compare(&mut gpu, "fx-blur-scaled", &dl, &FontCollection::new(), 300, 220, 2.0, PASSES);
+
+    // cut by a clip: what shows inside the clip is the same as without the cut
+    let mut dl = DisplayList::new();
+    dl.push_clip(Rect::new(40.0, 20.0, 70.0, 70.0), 0.0);
+    let r = Rect::new(10.0, 10.0, 180.0, 100.0);
+    layer(&mut dl, r, |l| l.filter = Some(filter([FilterOp::Blur(11.0)])), |dl| stripes(dl, r));
+    dl.pop_clip();
+    compare(&mut gpu, "fx-blur-clipped", &dl, &FontCollection::new(), 200, 120, 1.0, PASSES);
+}
+
+#[test]
+fn filter_chains_and_drop_shadows_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 420.0, 220.0), 0.0, Fill::Solid(0xFFE8_E4DC));
+    let shadow = |dx: f32, dy: f32, blur: f32, color: u32| FilterOp::DropShadow { dx, dy, blur, color };
+    let chains = [
+        filter([shadow(6.0, 8.0, 5.0, 0xA000_0000)]),
+        filter([shadow(-10.0, 4.0, 0.0, 0xFF20_60C0)]),
+        // a matrix before a blur needs a pass of its own; the one at the end does not
+        filter([FilterOp::Color(ColorMatrix::saturate(0.2)), FilterOp::Blur(6.0), FilterOp::Color(ColorMatrix::brightness(1.2))]),
+        filter([FilterOp::Blur(7.0), shadow(4.0, 4.0, 10.0, 0xC0A0_2020), FilterOp::Color(ColorMatrix::opacity(0.8))]),
+    ];
+    for (i, chain) in chains.iter().enumerate() {
+        let x = 20.0 + i as f32 * 100.0;
+        layer(&mut dl, Rect::new(x, 30.0, 70.0, 90.0), |l| l.filter = Some(chain.clone()), |dl| {
+            dl.rect(Rect::new(x, 30.0, 70.0, 60.0), 14.0, Fill::Solid(0xFF30_90D0));
+            dl.rect(Rect::new(x + 20.0, 70.0, 40.0, 50.0), 0.0, Fill::Solid(0xD0F0_B030));
+        });
+    }
+    layer(&mut dl, Rect::new(20.0, 150.0, 300.0, 50.0), |l| l.filter = Some(filter([shadow(2.0, 3.0, 2.0, 0xFF00_0000)])), |dl| {
+        dl.glyphs(0xFFF8_F8F8, text(&fonts, font, "A shadow under text", 24.0, 185.0, 26.0));
+    });
+    compare(&mut gpu, "fx-filter-chains", &dl, &fonts, 420, 220, 1.0, Limits { exact: 3, edge_fraction: 0.03, worst: 40 });
+}
+
+#[test]
+fn backdrop_filters_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
+    dl.glyphs(0xFF00_0000, text(&fonts, font, "Behind the glass, behind the glass", 10.0, 70.0, 22.0));
+    // the glass effect: blur and more colour under a rounded box
+    let glass = filter([FilterOp::Blur(8.0), FilterOp::Color(ColorMatrix::saturate(1.8))]);
+    dl.backdrop(Rect::new(30.0, 30.0, 160.0, 100.0), 18.0, glass.clone());
+    dl.rect(Rect::new(30.0, 30.0, 160.0, 100.0), 18.0, Fill::Solid(0x40FF_FFFF));
+    // edges inside pixels, only a colour matrix, and one over the other
+    dl.backdrop(Rect::new(150.4, 100.7, 120.2, 90.5), 0.0, filter([FilterOp::Color(ColorMatrix::invert(1.0))]));
+    dl.backdrop(Rect::new(220.0, 20.0, 150.0, 150.0), 75.0, filter([FilterOp::Blur(20.0)]));
+    // partly outside the target, and cut by a clip
+    dl.backdrop(Rect::new(-30.0, 200.0, 120.0, 100.0), 10.0, glass.clone());
+    dl.push_clip(Rect::new(300.0, 190.0, 60.0, 50.0), 12.0);
+    dl.backdrop(Rect::new(250.0, 180.0, 200.0, 100.0), 30.0, filter([FilterOp::Blur(3.0), FilterOp::Color(ColorMatrix::brightness(0.6))]));
+    dl.pop_clip();
+    // The stripes have hard edges and a blur spreads rounding differences
+    // of the edge pixels: one step more than a plain filter.
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 40 };
+    compare(&mut gpu, "fx-backdrop", &dl, &fonts, 400, 260, 1.0, limits);
+    // on a target that is not opaque the filtered pixels replace what was there
+    let (_, got) = compare_on(&mut gpu, "fx-backdrop-clear", &dl, &fonts, 400, 260, 1.0, 0x0000_0000, limits);
+    assert_eq!(got.pixel(390, 250), 0, "outside the stripes nothing is drawn");
+}
+
+const MODES: [BlendMode; 11] = [
+    BlendMode::Multiply,
+    BlendMode::Screen,
+    BlendMode::Overlay,
+    BlendMode::Darken,
+    BlendMode::Lighten,
+    BlendMode::ColorDodge,
+    BlendMode::ColorBurn,
+    BlendMode::HardLight,
+    BlendMode::SoftLight,
+    BlendMode::Difference,
+    BlendMode::Exclusion,
+];
+
+fn blend_modes() -> DisplayList {
+    let mut dl = DisplayList::new();
+    for (i, mode) in MODES.into_iter().enumerate() {
+        let (x, y) = (6.0 + (i % 6) as f32 * 80.0, 6.0 + (i / 6) as f32 * 100.0);
+        stripes(&mut dl, Rect::new(x, y, 72.0, 88.0));
+        layer(&mut dl, Rect::new(x + 6.0, y + 10.0, 60.0, 70.0), |l| l.blend = mode, |dl| {
+            dl.rect(Rect::new(x + 6.0, y + 10.0, 60.0, 30.0), 0.0, Fill::VerticalGradient(0xFFE0_8020, 0xFF20_60E0));
+            dl.rect(Rect::new(x + 6.0, y + 40.0, 60.0, 40.0), 0.0, Fill::VerticalGradient(0xFFFF_FFFF, 0x6000_0000));
+        });
+    }
+    dl
+}
+
+#[test]
+fn every_blend_mode_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    // fatmap's own blend operators are within 2 of the W3C formulas (a
+    // test in rf-render checks that) and the shader is the formula: 2 + 2.
+    // Color-dodge and color-burn divide by a colour: where that is nearly
+    // zero, one step of rounding becomes several (a few pixels).
+    let limits = Limits { exact: 4, edge_fraction: 0.001, worst: 10 };
+    compare(&mut gpu, "fx-blend-modes", &blend_modes(), &FontCollection::new(), 490, 210, 1.0, limits);
+    // onto a target that is not opaque: the alpha of the result counts too
+    compare_on(&mut gpu, "fx-blend-modes-clear", &blend_modes(), &FontCollection::new(), 490, 210, 1.0, 0x0000_0000, limits);
+
+    // with opacity, and with a rounded clip around it
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 200.0, 120.0));
+    dl.push_clip(Rect::new(20.0, 10.0, 160.0, 100.0), 30.0);
+    layer(
+        &mut dl,
+        Rect::new(0.0, 0.0, 200.0, 120.0),
+        |l| (l.blend, l.opacity) = (BlendMode::Multiply, 0.6),
+        |dl| dl.rect(Rect::new(0.0, 0.0, 200.0, 120.0), 0.0, Fill::VerticalGradient(0xFFFF_C040, 0xFF40_C0FF)),
+    );
+    dl.pop_clip();
+    compare(&mut gpu, "fx-blend-clipped", &dl, &FontCollection::new(), 200, 120, 1.0, Limits { exact: 4, edge_fraction: 0.02, worst: 40 });
+}
+
+fn star(cx: f32, cy: f32, r: f32) -> Arc<Path> {
+    let mut verbs = Vec::new();
+    for i in 0..10 {
+        let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+        let k = if i % 2 == 0 { r } else { r * 0.45 };
+        let (x, y) = (cx + k * a.cos(), cy + k * a.sin());
+        verbs.push(if i == 0 { PathVerb::MoveTo(x, y) } else { PathVerb::LineTo(x, y) });
+    }
+    verbs.push(PathVerb::Close);
+    Arc::new(Path::new(verbs))
+}
+
+fn box_path(r: Rect) -> Arc<Path> {
+    let (x1, y1) = (r.x + r.width, r.y + r.height);
+    Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y), PathVerb::LineTo(x1, r.y), PathVerb::LineTo(x1, y1), PathVerb::LineTo(r.x, y1), PathVerb::Close]))
+}
+
+#[test]
+fn masks_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 420.0, 150.0), 0.0, Fill::Solid(0xFF20_2830));
+    // a linear gradient: opaque on the left, gone on the right
+    let r = Rect::new(10.0, 10.0, 120.0, 130.0);
+    let stops: Arc<[(f32, u32)]> = Arc::new([(0.0, 0xFF00_0000), (0.6, 0x8000_0000), (1.0, 0x0000_0000)]);
+    let mut mask = DisplayList::new();
+    mask.path(box_path(r), IDENTITY, Some((Paint::Linear { x1: 10.0, y1: 0.0, x2: 130.0, y2: 0.0, stops: stops.clone(), spread: Spread::Pad, transform: IDENTITY }, FillRule::NonZero)), None);
+    layer(&mut dl, r, |l| l.mask = Some(Arc::new(mask)), |dl| stripes(dl, r));
+    // a radial gradient, with opacity
+    let r = Rect::new(145.0, 10.0, 120.0, 130.0);
+    let mut mask = DisplayList::new();
+    mask.path(box_path(r), IDENTITY, Some((Paint::Radial { cx: 205.0, cy: 75.0, r: 70.0, fx: 205.0, fy: 75.0, stops, spread: Spread::Pad, transform: IDENTITY }, FillRule::NonZero)), None);
+    layer(&mut dl, r, |l| (l.mask, l.opacity) = (Some(Arc::new(mask)), 0.8), |dl| stripes(dl, r));
+    // a shape (clip-path: polygon), with a filter: the mask is not blurred
+    let r = Rect::new(280.0, 10.0, 130.0, 130.0);
+    let mut mask = DisplayList::new();
+    mask.path(star(345.0, 78.0, 62.0), IDENTITY, Some((Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
+    layer(&mut dl, r, |l| (l.mask, l.filter) = (Some(Arc::new(mask)), Some(filter([FilterOp::Blur(3.0)]))), |dl| stripes(dl, r));
+    compare(&mut gpu, "fx-masks", &dl, &FontCollection::new(), 420, 150, 1.0, PASSES);
+
+    // a mask and a blend mode together
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 150.0, 150.0));
+    let r = Rect::new(10.0, 10.0, 130.0, 130.0);
+    let mut mask = DisplayList::new();
+    mask.path(star(75.0, 78.0, 62.0), IDENTITY, Some((Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
+    layer(&mut dl, r, |l| (l.mask, l.blend) = (Some(Arc::new(mask)), BlendMode::Difference), |dl| dl.rect(r, 0.0, Fill::VerticalGradient(0xFFFF_FFFF, 0xFF40_80C0)));
+    compare(&mut gpu, "fx-mask-blend", &dl, &FontCollection::new(), 150, 150, 1.0, Limits { exact: 4, edge_fraction: 0.01, worst: 6 });
+}
+
+#[test]
+fn nested_layers_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 300.0, 200.0));
+    layer(&mut dl, Rect::new(20.0, 20.0, 260.0, 160.0), |l| l.opacity = 0.8, |dl| {
+        dl.rect(Rect::new(20.0, 20.0, 260.0, 160.0), 16.0, Fill::Solid(0xFF28_3848));
+        // a blurred layer and a blended one inside the faded one
+        layer(dl, Rect::new(40.0, 40.0, 100.0, 120.0), |l| l.filter = Some(filter([FilterOp::Blur(4.0)])), |dl| stripes(dl, Rect::new(40.0, 40.0, 100.0, 120.0)));
+        layer(dl, Rect::new(120.0, 60.0, 140.0, 100.0), |l| (l.blend, l.opacity) = (BlendMode::Screen, 0.9), |dl| {
+            dl.rect(Rect::new(120.0, 60.0, 140.0, 100.0), 0.0, Fill::VerticalGradient(0xFFD0_4030, 0xFF30_40D0));
+            layer(dl, Rect::new(150.0, 80.0, 80.0, 60.0), |l| l.opacity = 0.5, |dl| {
+                dl.rect(Rect::new(150.0, 80.0, 60.0, 40.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+                dl.rect(Rect::new(170.0, 100.0, 60.0, 40.0), 0.0, Fill::Solid(0xFF00_FF00));
+            });
+        });
+        // glass inside a layer: it reads the layer's picture, not the frame
+        dl.backdrop(Rect::new(60.0, 130.0, 180.0, 40.0), 8.0, filter([FilterOp::Blur(5.0)]));
+    });
+    compare(&mut gpu, "fx-nested", &dl, &FontCollection::new(), 300, 200, 1.0, Limits { exact: 4, edge_fraction: 0.03, worst: 40 });
+}
+
+/// Rotate by `degrees` around (cx, cy).
+fn around(cx: f32, cy: f32, degrees: f32, scale: f32) -> rf_render::Transform {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let (a, b, cc, d) = (c * scale, s * scale, -s * scale, c * scale);
+    [a, b, cc, d, cx - a * cx - cc * cy, cy - b * cx - d * cy]
+}
+
+#[test]
+fn layers_inside_transforms_match() {
+    let Some(mut gpu) = renderer() else { return };
+    // The layer's picture is drawn upright and put through the transform
+    // with bilinear filtering on both sides. fatmap filters the turned
+    // picture with its own code, so edges and fine detail differ a little.
+    let limits = Limits { exact: 6, edge_fraction: 0.08, worst: 90 };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 220.0), 0.0, Fill::Solid(0xFF20_2428));
+    dl.push_transform(around(150.0, 110.0, 20.0, 1.0), false);
+    layer(&mut dl, Rect::new(60.0, 50.0, 180.0, 120.0), |l| l.opacity = 0.6, |dl| {
+        dl.rect(Rect::new(60.0, 50.0, 120.0, 80.0), 0.0, Fill::Solid(0xFFCC_3311));
+        dl.rect(Rect::new(120.0, 90.0, 120.0, 80.0), 0.0, Fill::Solid(0xFF11_44CC));
+    });
+    dl.pop_transform();
+    compare(&mut gpu, "fx-layer-rotated", &dl, &FontCollection::new(), 300, 220, 1.0, limits);
+
+    // scaled up for good: the picture is drawn at the larger size, so it stays sharp
+    let mut dl = DisplayList::new();
+    dl.push_transform([2.0, 0.0, 0.0, 2.0, 10.0, 10.0], false);
+    layer(&mut dl, Rect::new(10.0, 10.0, 100.0, 60.0), |l| l.filter = Some(filter([FilterOp::Blur(3.0)])), |dl| {
+        dl.rect(Rect::new(20.0, 20.0, 60.0, 30.0), 6.0, Fill::Solid(0xFF30_C080));
+    });
+    dl.pop_transform();
+    compare(&mut gpu, "fx-layer-scaled", &dl, &FontCollection::new(), 260, 170, 1.0, limits);
+
+    // a transform inside a layer is drawn as without the layer
+    let mut dl = DisplayList::new();
+    layer(&mut dl, Rect::new(0.0, 0.0, 200.0, 200.0), |l| l.opacity = 0.5, |dl| {
+        dl.push_transform(around(100.0, 100.0, 30.0, 1.0), false);
+        dl.rect(Rect::new(50.0, 50.0, 100.0, 100.0), 10.0, Fill::Solid(0xFFE0_A020));
+        dl.pop_transform();
+        dl.rect(Rect::new(80.0, 80.0, 40.0, 40.0), 0.0, Fill::Solid(0xFF20_60E0));
+    });
+    compare(&mut gpu, "fx-transform-in-layer", &dl, &FontCollection::new(), 200, 200, 1.0, Limits { exact: 2, edge_fraction: 0.02, worst: 40 });
+}
+
+#[test]
+fn a_cached_layer_is_not_drawn_again() {
+    let Some(mut gpu) = renderer() else { return };
+    let frame = |opacity: f32, version: u64, blur: f32| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 240.0, 160.0), 0.0, Fill::Solid(0xFF30_3438));
+        let r = Rect::new(20.0, 20.0, 200.0, 120.0);
+        layer(&mut dl, r, |l| (l.opacity, l.cache, l.filter) = (opacity, Some((7, version)), Some(filter([FilterOp::Blur(blur)]))), |dl| stripes(dl, r));
+        dl
+    };
+    let none = FontCollection::new();
+    compare(&mut gpu, "fx-cached-1", &frame(1.0, 1, 6.0), &none, 240, 160, 1.0, PASSES);
+    let first = gpu.stats();
+    // content, halve, blur across, blur down, the frame
+    assert_eq!(first.build.steps, 5);
+    // the same content with another opacity: only the frame's step is left
+    compare(&mut gpu, "fx-cached-2", &frame(0.5, 1, 6.0), &none, 240, 160, 1.0, PASSES);
+    let second = gpu.stats();
+    assert_eq!(second.build.steps, 1, "neither the content nor the blur is drawn again");
+    assert!(second.build.instances < first.build.instances);
+    // another blur: the kept content is blurred again, but not drawn again
+    compare(&mut gpu, "fx-cached-3", &frame(0.5, 1, 3.0), &none, 240, 160, 1.0, PASSES);
+    assert_eq!(gpu.stats().build.steps, 3);
+    // a new version: everything again
+    compare(&mut gpu, "fx-cached-4", &frame(0.5, 2, 3.0), &none, 240, 160, 1.0, PASSES);
+    assert_eq!(gpu.stats().build.steps, 4);
+    assert_eq!(CLEAR >> 24, 0xFF);
+}
+
+#[test]
+fn many_frames_with_effects_reuse_the_pool() {
+    let Some(mut gpu) = renderer() else { return };
+    let none = FontCollection::new();
+    // sizes change from frame to frame, with and without effects in between
+    for i in 0..12u32 {
+        let mut dl = blend_modes();
+        let r = Rect::new(10.0 + i as f32 * 7.0, 20.0, 100.0 + i as f32 * 13.0, 90.0);
+        layer(&mut dl, r, |l| l.filter = Some(filter([FilterOp::Blur(2.0 + i as f32 * 3.0)])), |dl| stripes(dl, r));
+        dl.backdrop(Rect::new(200.0, 60.0, 90.0 + i as f32 * 5.0, 80.0), 10.0, filter([FilterOp::Blur(6.0)]));
+        let (w, h) = (490 + (i % 3) * 30, 210 + (i % 2) * 20);
+        compare(&mut gpu, "fx-pool", &dl, &none, w, h, 1.0, Limits { exact: 4, edge_fraction: 0.03, worst: 40 });
+        if i % 4 == 3 {
+            let mut plain = DisplayList::new();
+            stripes(&mut plain, Rect::new(0.0, 0.0, 200.0, 100.0));
+            compare(&mut gpu, "fx-pool-plain", &plain, &none, 200, 100, 1.0, EXACT);
+            assert_eq!(gpu.stats().build.steps, 1);
+        }
+    }
+}

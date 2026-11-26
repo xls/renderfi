@@ -148,7 +148,16 @@ const SNAP: f32 = 0.01;
 ///   layer was cut.
 /// - A picture is at most 8192 pixels wide and high.
 pub fn layer_rect(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
-    let reach = filter_reach(ops, scale) as i32;
+    layer_rect_with(bounds, filter_reach(ops, scale) as i32, 1 << filter_levels(ops, scale), cut)
+}
+
+/// [`layer_rect`] with the room around the bounds (`reach`, at least the
+/// filter's reach) and the grid the top left corner sits on (`block`, a
+/// multiple of `2^filter_levels`) given. More room or a coarser grid does
+/// not change the picture: the room is transparent and the 2 x 2 blocks
+/// stay where they are. A renderer that keeps a layer's picture uses that
+/// to get the same rectangle for filters of different reach.
+pub fn layer_rect_with(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
     let whole = |r: [f32; 4]| [(r[0] + SNAP).floor() as i32 - reach, (r[1] + SNAP).floor() as i32 - reach, (r[2] - SNAP).ceil() as i32 + reach, (r[3] - SNAP).ceil() as i32 + reach];
     if !bounds.iter().all(|v| v.is_finite() && v.abs() < 1.0e9) {
         return None;
@@ -161,7 +170,6 @@ pub fn layer_rect(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f
     if r[0] >= r[2] || r[1] >= r[3] {
         return None;
     }
-    let block = 1 << filter_levels(ops, scale);
     (r[0], r[1]) = (r[0] - r[0].rem_euclid(block), r[1] - r[1].rem_euclid(block));
     Some([r[0], r[1], r[2].min(r[0] + 8192), r[3].min(r[1] + 8192)])
 }

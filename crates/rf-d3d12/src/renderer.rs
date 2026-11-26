@@ -96,7 +96,7 @@ pub struct D3d12Renderer {
     pipelines: Vec<(i32, PipelineKind, Com<ID3D12PipelineState>)>,
     /// Bytecode by `PipelineKind`, compiled when first needed; then the
     /// vertex shader.
-    pixel_shaders: [Option<Vec<u8>>; 3],
+    pixel_shaders: [Option<Vec<u8>>; PipelineKind::COUNT],
     vertex_shader: Vec<u8>,
     /// Views of the textures shaders read: atlas pages and render targets.
     pub(crate) texture_views: DescriptorHeap,
@@ -174,7 +174,7 @@ impl D3d12Renderer {
             builder: Builder::new(options.builder),
             cmd,
             pipelines: Vec::new(),
-            pixel_shaders: [None, None, None],
+            pixel_shaders: [const { None }; PipelineKind::COUNT],
             texture_views,
             target_views,
             empty_views,
@@ -350,8 +350,12 @@ impl D3d12Renderer {
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain)?, null(), null()];
-        for kind in PipelineKind::LAZY {
+        let mut pipelines = [null(); PipelineKind::COUNT];
+        pipelines[PipelineKind::Plain as usize] = self.pipeline(target.format, PipelineKind::Plain)?;
+        // M3: effect layers (`Frame::steps`, `PipelineKind::Effects` and
+        // `Replace`, `PageRef::Layer`) are not drawn by this backend yet:
+        // every plain batch goes into the frame's target, effect batches are left out.
+        for kind in [PipelineKind::Transforms, PipelineKind::Lcd] {
             if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
                 pipelines[kind as usize] = self.pipeline(target.format, kind)?;
             }
@@ -383,7 +387,7 @@ impl D3d12Renderer {
 
     /// The commands of a frame. Returns the atlas bytes uploaded and the
     /// number of render targets filled.
-    fn record_commands(&mut self, slot: usize, target: &Attachment, clear: u32, pipelines: &[*const ID3D12PipelineState; 3]) -> Result<(usize, usize), Error> {
+    fn record_commands(&mut self, slot: usize, target: &Attachment, clear: u32, pipelines: &[*const ID3D12PipelineState; PipelineKind::COUNT]) -> Result<(usize, usize), Error> {
         let gpu = self.gpu.clone();
         let cmd = self.cmd.clone();
         self.timing.begin_frame(&gpu, slot, &cmd, rf_trace::site!("gpu.frame"));
@@ -408,7 +412,8 @@ impl D3d12Renderer {
             D3D12_VERTEX_BUFFER_VIEW { BufferLocation: s.instances.address, SizeInBytes: instances.len() as u32, StrideInBytes: size_of::<Instance>() as u32 };
         let views = &self.texture_views;
         let view_of = |page: PageRef, empty: usize| match page {
-            PageRef::None => views.gpu(self.empty_views[empty]),
+            // M3: pool textures of effect layers
+            PageRef::None | PageRef::Layer(_) => views.gpu(self.empty_views[empty]),
             PageRef::Target(index) => self.targets.frame_views[index],
             PageRef::Page(index) => views.gpu(self.pages[index].view),
         };
@@ -428,7 +433,7 @@ impl D3d12Renderer {
             cmd.SetGraphicsRootShaderResourceView(ROOT_CLIPS, s.clips.address);
             // what is bound now: the mask and the color texture
             let mut bound = [D3D12_GPU_DESCRIPTOR_HANDLE { ptr: u64::MAX }; 2];
-            for draw in draws(frame.batches) {
+            for draw in draws(frame.batches).filter(|d| !matches!(d.pipeline, PipelineKind::Effects | PipelineKind::Replace)) {
                 if draw.bind_pipeline {
                     cmd.SetPipelineState(pipelines[draw.pipeline as usize]);
                 }
@@ -537,7 +542,8 @@ impl D3d12Renderer {
             return Ok(p.as_ptr());
         }
         let source: &Shader = match kind {
-            PipelineKind::Plain => &shaders::UI_PIXEL,
+            // M3: the effect shaders
+            PipelineKind::Plain | PipelineKind::Effects | PipelineKind::Replace => &shaders::UI_PIXEL,
             PipelineKind::Transforms => &shaders::UI_PIXEL_TRANSFORMS,
             PipelineKind::Lcd => &shaders::UI_PIXEL_LCD,
         };

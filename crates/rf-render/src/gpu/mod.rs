@@ -78,6 +78,16 @@
 //! Render targets (textures the backend fills and an image shows) are the
 //! one more thing a backend does: see `target.rs` and [`RenderTargets`].
 //!
+//! # Effect layers
+//!
+//! `Cmd::PushLayer` and `Cmd::Backdrop` (group opacity, filters, masks,
+//! blend modes, backdrop filters) make a frame a list of steps
+//! ([`Frame::steps`]): draw some batches into a pool texture, copy a part
+//! of a pool texture, and at the end draw into the frame's target. A
+//! backend runs the steps in order. A frame without effects has one step,
+//! which is the list of point 4 above. See `layers.rs` for the steps, the
+//! effect instances ([`KIND_LAYER`], [`KIND_BLUR`]) and the texture pool.
+//!
 //! # Limits
 //!
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
@@ -104,6 +114,7 @@
 
 mod atlas;
 mod backend;
+mod layers;
 mod sprites;
 mod target;
 
@@ -113,8 +124,12 @@ pub use backend::{
     plan_uploads, read_back,
 };
 pub use backend::{
-    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
+    CachedMesh, FrameStats, LayerTextures, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
     premultiplied_rgba, straight_rgba,
+};
+pub use layers::{
+    Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
+    MAX_LAYER_TEXTURES, Step,
 };
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
@@ -138,6 +153,11 @@ pub const KIND_SHADOW: u32 = 3;
 /// (LCD text), tinted with `color0`. Needs a blend per channel: see
 /// [`Builder::set_lcd`]. Never inside a transform.
 pub const KIND_LCD: u32 = 5;
+/// The picture of a layer (a pool texture, `LAYER_PAGE`), read with
+/// bilinear filtering: see `layers.rs` for what its fields mean.
+pub const KIND_LAYER: u32 = 6;
+/// One pass of a Gaussian blur over a pool texture: see `layers.rs`.
+pub const KIND_BLUR: u32 = 7;
 
 /// A flag added to a kind: `rect` (and `radius`, `border_width`) are in the
 /// local pixels of the group's transform, not in device pixels.
@@ -266,6 +286,28 @@ pub struct Batch {
     /// none that is inside a transform (`lcd` and `transformed` are never
     /// both set).
     pub lcd: bool,
+    /// The batch is one effect instance (`KIND_LAYER`, `KIND_BLUR`): it
+    /// needs the fragment shader built with `EFFECTS`.
+    pub effect: Effect,
+}
+
+/// What a batch with an effect instance needs (see `layers.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Effect {
+    /// A batch of plain instances.
+    #[default]
+    None,
+    /// Blended like everything else (premultiplied source-over).
+    Over,
+    /// The blend is off: the instance writes the final pixel.
+    Replace,
+}
+
+impl Batch {
+    /// An empty batch of plain instances that starts at instance `first`.
+    fn empty(first: u32, lcd: bool) -> Batch {
+        Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd, effect: Effect::None }
+    }
 }
 
 /// An instance up to this many pixels may join a batch of LCD text. Larger
@@ -281,6 +323,11 @@ pub struct Frame<'a> {
     /// The first batch of the overlay, if one was built
     /// ([`Builder::build_with_overlay`]): its batches come last.
     pub overlay: Option<usize>,
+    /// What to draw where, in order. A frame without effects has one step:
+    /// all batches into the frame's target. See `layers.rs`.
+    pub steps: &'a [Step],
+    /// The pool textures the steps use, by slot (see [`LayerTexture`]).
+    pub layers: &'a [LayerTexture],
 }
 
 /// View plain `repr(C)` data as bytes for an upload.
@@ -321,6 +368,8 @@ fn glyph_count(cmds: &[Cmd]) -> usize {
 pub struct BuildStats {
     pub instances: usize,
     pub batches: usize,
+    /// Steps of the frame: 1 without effect layers (see `layers.rs`).
+    pub steps: usize,
     pub clips: usize,
     /// Sprites drawn by fatmap in this frame (0 in a steady frame).
     pub sprites_drawn: usize,
@@ -362,6 +411,8 @@ pub struct Builder {
     offset: (f32, f32),
     /// See `Frame::overlay`.
     overlay: Option<usize>,
+    /// Effect layers: the passes, the steps and the texture pool.
+    fx: layers::Effects,
     stats: BuildStats,
 }
 
@@ -385,6 +436,7 @@ impl Builder {
             open_transforms: Vec::new(),
             offset: (0.0, 0.0),
             overlay: None,
+            fx: layers::Effects::default(),
             stats: BuildStats::default(),
         }
     }
@@ -404,6 +456,7 @@ impl Builder {
 
     /// The GPU textures are gone or new: upload all pages again next frame.
     pub fn textures_lost(&mut self) {
+        self.fx.textures_lost();
         self.sprites.atlas_mut().mark_all_dirty();
     }
 
@@ -459,7 +512,8 @@ impl Builder {
             spare: [0.0; 2],
         });
         self.clip_stack.push((0, Space::Device));
-        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
+        self.batches.push(Batch::empty(0, false));
+        self.fx.begin_frame(width, height);
 
         self.transform_depth = 0;
         self.open_transforms.clear();
@@ -472,16 +526,18 @@ impl Builder {
             let _lane = overlay.lane.enter();
             rf_trace::zone!("gpu.build.overlay");
             let first = self.instances.len() as u32;
-            self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
+            self.batches.push(Batch::empty(first, false));
             self.overlay = Some(self.batches.len() - 1);
             self.walk(&overlay.list.cmds, fonts, scale);
         }
+        self.finish_passes();
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
             glyphs_drawn,
             glyph_micros,
             instances: self.instances.len(),
-            batches: self.batches.len(),
+            batches: self.fx.done.len(),
+            steps: self.fx.steps.len(),
             clips: self.clips.len(),
             sprites_drawn: self.sprites.take_drawn(),
             atlas_resets: self.stats.atlas_resets,
@@ -500,7 +556,8 @@ impl Builder {
     fn walk(&mut self, cmds: &[Cmd], fonts: &FontCollection, scale: f32) {
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
-        for cmd in cmds {
+        let mut rest = cmds.iter();
+        while let Some(cmd) = rest.next() {
             let before = last_rect.take();
             let (group, space) = self.top();
             let off = if self.transform_depth == 0 { self.offset } else { (0.0, 0.0) };
@@ -539,10 +596,17 @@ impl Builder {
                     self.open_transforms.push(None);
                     self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], *animating, scale)
                 }
-                // M2: the GPU builder has no effects yet. A layer's content is
-                // drawn without the effect and a backdrop filter is left out.
-                Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } => {}
-                // M3: no perspective yet, only the 2D part of the matrix.
+                // A layer: its content (up to the matching pop) is walked by
+                // `layer`, into a pass of its own.
+                Cmd::PushLayer(layer) => {
+                    let inside = rest.as_slice();
+                    let end = layers::layer_end(inside);
+                    self.layer(layer, &inside[..end], off, fonts, scale);
+                    rest = inside[(end + 1).min(inside.len())..].iter();
+                }
+                Cmd::PopLayer => {}
+                Cmd::Backdrop { rect, radius, filter } => self.backdrop(rect, *radius, filter, off, scale),
+                // M4: no perspective yet, only the 2D part of the matrix.
                 Cmd::PushTransform3d { matrix, animating, .. } => {
                     let h = crate::effect::homography(matrix);
                     let w = if h[8] != 0.0 { h[8] } else { 1.0 };
@@ -743,7 +807,7 @@ impl Builder {
 
     /// The frame made by the last `build`.
     pub fn frame(&self) -> Frame<'_> {
-        Frame { instances: &self.instances, clips: &self.clips, batches: &self.batches, overlay: self.overlay }
+        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures() }
     }
 
     /// Index of the active clip, and how its instances are placed.
@@ -882,7 +946,7 @@ impl Builder {
         // LCD text needs its blend; large shapes should not pay for it, and
         // the shader for transforms is never used with it
         let lcd = if instance.kind == KIND_LCD { true } else { batch.lcd && !transformed && (r[2] - r[0]) * (r[3] - r[1]) <= LCD_BATCH_AREA };
-        let new_batch = Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd };
+        let new_batch = Batch::empty(first, lcd);
         if batch.count == 0 {
             batch.lcd = lcd;
         } else if batch.lcd != lcd || (lcd && batch.transformed) {
@@ -1000,5 +1064,7 @@ pub trait Renderer {
     fn build_stats(&self) -> BuildStats;
 }
 
+#[cfg(test)]
+mod layer_tests;
 #[cfg(test)]
 pub(crate) mod tests;

@@ -391,8 +391,12 @@ impl MetalRenderer {
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain)?, NIL, NIL];
-        for kind in PipelineKind::LAZY {
+        let mut pipelines = [NIL; PipelineKind::COUNT];
+        pipelines[PipelineKind::Plain as usize] = self.pipeline(target.format, PipelineKind::Plain)?;
+        // M3: effect layers (`Frame::steps`, `PipelineKind::Effects` and
+        // `Replace`, `PageRef::Layer`) are not drawn by this backend yet:
+        // every plain batch goes into the frame's target, effect batches are left out.
+        for kind in [PipelineKind::Transforms, PipelineKind::Lcd] {
             if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
                 pipelines[kind as usize] = self.pipeline(target.format, kind)?;
             }
@@ -429,7 +433,8 @@ impl MetalRenderer {
         if !texture.is_null() {
             let size = [target.width as f32, target.height as f32];
             let page = |page: PageRef, dummy: usize| match page {
-                PageRef::None => self.dummies[dummy].id(),
+                // M3: pool textures of effect layers
+                PageRef::None | PageRef::Layer(_) => self.dummies[dummy].id(),
                 PageRef::Target(index) => self.targets.frame_textures[index],
                 PageRef::Page(index) => self.pages[index].texture.id(),
             };
@@ -445,7 +450,7 @@ impl MetalRenderer {
                 msg![(): encoder, "setFragmentBuffer:offset:atIndex:", s.clips.id() => Id, 0 => usize, 1 => usize];
                 msg![(): encoder, "setVertexBytes:length:atIndex:", size.as_ptr().cast() => *const c_void, 8 => usize, 2 => usize];
                 let mut bound_pages = [NIL; 2];
-                for draw in draws(frame.batches) {
+                for draw in draws(frame.batches).filter(|d| !matches!(d.pipeline, PipelineKind::Effects | PipelineKind::Replace)) {
                     if draw.bind_pipeline {
                         msg![(): encoder, "setRenderPipelineState:", pipelines[draw.pipeline as usize] => Id];
                     }
@@ -534,7 +539,8 @@ impl MetalRenderer {
             return Ok(p.id());
         }
         let which = match kind {
-            PipelineKind::Plain => Library::Ui,
+            // M3: the effect shaders
+            PipelineKind::Plain | PipelineKind::Effects | PipelineKind::Replace => Library::Ui,
             PipelineKind::Transforms => Library::UiTransforms,
             PipelineKind::Lcd => Library::UiLcd,
         };
