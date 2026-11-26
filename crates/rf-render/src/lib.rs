@@ -7,6 +7,7 @@
 
 mod fatmap;
 pub mod gpu;
+pub mod shadow;
 
 pub use fatmap::{FatmapRenderer, Surface};
 
@@ -165,6 +166,9 @@ pub enum Cmd {
     },
     PushClip { rect: Rect, radius: f32 },
     PopClip,
+    /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
+    /// box (offset and spread applied); the blur reaches outside it.
+    Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -201,6 +205,11 @@ impl DisplayList {
     pub fn path(&mut self, path: Arc<Path>, transform: Transform, fill: Option<(Paint, FillRule)>, stroke: Option<(Paint, StrokeStyle)>) {
         if (fill.is_some() || stroke.is_some()) && !path.verbs.is_empty() {
             self.cmds.push(Cmd::Path { path, transform, fill, stroke });
+        }
+    }
+    pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {
+        if color >> 24 != 0 && !rect.is_empty() {
+            self.cmds.push(Cmd::Shadow { rect, radius, blur, color });
         }
     }
     pub fn push_clip(&mut self, rect: Rect, radius: f32) {

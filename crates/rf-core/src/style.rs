@@ -33,6 +33,64 @@ pub struct TextStyle {
     pub align: TextAlign,
 }
 
+/// One CSS box shadow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    pub spread: f32,
+    /// Straight alpha 0xAARRGGBB.
+    pub color: u32,
+}
+
+impl Shadow {
+    /// `x y [blur [spread]] [color]` in any order of the color. Lengths in px.
+    /// Default color: semi-transparent black. `inset` is not supported (None).
+    pub fn parse(s: &str) -> Option<Shadow> {
+        let s = s.trim();
+        if s.is_empty() || s.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        let mut nums = Vec::new();
+        let mut color = None;
+        // split on spaces outside parentheses: rgba(0, 0, 0, 0.4) stays whole
+        let (mut depth, mut start) = (0, 0);
+        let mut tokens = Vec::new();
+        for (i, ch) in s.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ' ' | '\t' if depth == 0 => {
+                    tokens.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        tokens.push(&s[start..]);
+        for t in tokens.into_iter().map(str::trim).filter(|t| !t.is_empty()) {
+            if t.eq_ignore_ascii_case("inset") {
+                return None;
+            }
+            match t.strip_suffix("px").unwrap_or(t).parse::<f32>() {
+                Ok(v) if v.is_finite() => nums.push(v),
+                _ => color = Some(crate::value::parse_color(t)?),
+            }
+        }
+        if !(2..=4).contains(&nums.len()) {
+            return None;
+        }
+        Some(Shadow {
+            dx: nums[0],
+            dy: nums[1],
+            blur: nums.get(2).copied().unwrap_or(0.0).max(0.0),
+            spread: nums.get(3).copied().unwrap_or(0.0),
+            color: color.unwrap_or(0x4D00_0000),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintStyle {
     pub background: u32,
@@ -43,6 +101,7 @@ pub struct PaintStyle {
     pub border_radius: f32,
     pub opacity: f32,
     pub clip: bool,
+    pub shadow: Option<Shadow>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -234,6 +293,7 @@ pub fn compute_layered(
         border_radius: f(g(a::BORDER_RADIUS), 0.0).max(0.0),
         opacity: f(g(a::OPACITY), 1.0).clamp(0.0, 1.0),
         clip: s.overflow != L::Overflow::Visible,
+        shadow: g(a::BOX_SHADOW).as_str().and_then(Shadow::parse),
     };
 
     let text = TextStyle {

@@ -20,6 +20,10 @@ layout(location = 0) out vec4 out_color;
 
 const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
+const uint KIND_COLOR = 2u;
+const uint KIND_SHADOW = 3u;
+
+
 
 // Part of the pixel at center `p` that is inside the rectangle `r`. Exact.
 float box_coverage(vec2 p, vec4 r) {
@@ -56,6 +60,42 @@ float round_coverage(vec2 p, vec4 r, float radius) {
     return min(box, half_plane_coverage(q / dist, radius - dist));
 }
 
+// Blurred rounded box (CSS box-shadow), the same formula as rf-render/src/shadow.rs.
+float erf1(float x) {
+    float s = sign(x), a = abs(x);
+    float t = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    t *= t;
+    return s - s / (t * t);
+}
+float gaussian(float x, float sigma) {
+    return exp(-(x * x) / (2.0 * sigma * sigma)) / (2.5066283 * sigma);
+}
+float shadow_row(float x, float y, float sigma, float corner, vec2 half_size) {
+    float delta = min(half_size.y - corner - abs(y), 0.0);
+    float curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    float k = 0.70710678 / sigma;
+    return (0.5 + 0.5 * erf1((x + curved) * k)) - (0.5 + 0.5 * erf1((x - curved) * k));
+}
+float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
+    vec2 half_size = (r.zw - r.xy) * 0.5;
+    float corner = max(min(radius, min(half_size.x, half_size.y)), 0.0);
+    vec2 q = p - (r.xy + r.zw) * 0.5;
+    if (sigma < 0.01) {
+        return round_coverage(p, r, corner);
+    }
+    float low = q.y - half_size.y, high = q.y + half_size.y;
+    float start = clamp(-3.0 * sigma, low, high);
+    float end = clamp(3.0 * sigma, low, high);
+    float step = (end - start) / 4.0;
+    float t = start + step * 0.5;
+    float value = 0.0;
+    for (int i = 0; i < 4; i++) {
+        value += shadow_row(q.x, q.y - t, sigma, corner, half_size) * gaussian(t, sigma) * step;
+        t += step;
+    }
+    return clamp(value, 0.0, 1.0);
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy; // the pixel center
     vec4 color;
@@ -74,6 +114,10 @@ void main() {
         color = border + fill * (1.0 - border.a); // border over fill
     } else if (v_kind == KIND_MASK) {
         color = v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r;
+    } else if (v_kind == KIND_SHADOW) {
+        float sigma = v_shape.y;
+        float reach = 3.0 * sigma + 1.0;
+        color = v_color0 * shadow_alpha(p, v_rect + vec4(reach, reach, -reach, -reach), v_shape.x, sigma);
     } else {
         color = texelFetch(u_color, ivec2(p) + v_texel, 0);
     }

@@ -129,6 +129,8 @@ pub struct FatmapRenderer {
     glyphs: HashMap<(FontId, GlyphId), Option<Path2D>>,
     /// Vector paths by `Path::id`, with the frame they were last used in.
     paths: HashMap<u64, (Path2D, u64)>,
+    /// Shadow images, with the frame they were last used in.
+    shadows: HashMap<ShadowKey, (Surface, u64)>,
     frame: u64,
     stats: RenderStats,
 }
@@ -148,7 +150,14 @@ impl FatmapRenderer {
     pub fn new(threads: u32) -> FatmapRenderer {
         unsafe { fm::fm_init() };
         let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
-        FatmapRenderer { executor, glyphs: HashMap::new(), paths: HashMap::new(), frame: 0, stats: RenderStats::default() }
+        FatmapRenderer {
+            executor,
+            glyphs: HashMap::new(),
+            paths: HashMap::new(),
+            shadows: HashMap::new(),
+            frame: 0,
+            stats: RenderStats::default(),
+        }
     }
 
     pub fn stats(&self) -> RenderStats {
@@ -247,6 +256,26 @@ impl FatmapRenderer {
                         fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
                     }
                     Cmd::PopClip => fm::fm2d_restore(ctx),
+                    Cmd::Shadow { rect, radius, blur, color } => {
+                        // device pixels; the box is snapped to whole pixels (a blur hides it)
+                        let sigma = crate::shadow::sigma(blur * scale);
+                        let reach = crate::shadow::reach(sigma).ceil();
+                        let (x0, y0) = ((rect.x * scale).round(), (rect.y * scale).round());
+                        let (bw, bh) = ((rect.width * scale).round().max(1.0), (rect.height * scale).round().max(1.0));
+                        let (w, h) = ((bw + 2.0 * reach) as u32, (bh + 2.0 * reach) as u32);
+                        let r = radius * scale;
+                        if w > 8192 || h > 8192 {
+                            continue;
+                        }
+                        let key = (w, h, r.to_bits(), sigma.to_bits(), *color);
+                        let frame = self.frame;
+                        let entry = self.shadows.entry(key).or_insert_with(|| (shadow_image(w, h, reach, r, sigma, *color), frame));
+                        entry.1 = frame;
+                        fm::fm2d_save(ctx);
+                        fm::fm2d_reset_transform(ctx);
+                        fm::fm2d_draw_image(ctx, entry.0.raw, x0 - reach, y0 - reach);
+                        fm::fm2d_restore(ctx);
+                    }
                 }
             }
             fm::fm2d_flush(ctx);
@@ -260,6 +289,10 @@ impl FatmapRenderer {
         if self.paths.len() > 256 {
             let keep_after = self.frame.saturating_sub(120);
             self.paths.retain(|_, (_, used)| *used >= keep_after);
+        }
+        if self.shadows.len() > 64 {
+            let keep_after = self.frame.saturating_sub(120);
+            self.shadows.retain(|_, (_, used)| *used >= keep_after);
         }
         self.stats = RenderStats {
             commands: list.cmds.len(),
@@ -405,6 +438,25 @@ unsafe fn set_paint(ctx: *mut fm::fm2d_ctx, paint: &Paint, fill: bool) -> Option
         }
         Some(p)
     }
+}
+
+/// (width, height, radius bits, sigma bits, color) of a shadow image.
+type ShadowKey = (u32, u32, u32, u32, u32);
+
+/// A shadow image: `color` times the blurred box, premultiplied.
+fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32) -> Surface {
+    let mut s = Surface::new(w.max(1), h.max(1));
+    let rect = [reach, reach, w as f32 - reach, h as f32 - reach];
+    let ca = (color >> 24) as f32 / 255.0;
+    let (pixels, stride) = s.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let a = crate::shadow::alpha(x as f32 + 0.5, y as f32 + 0.5, rect, radius, sigma) * ca;
+            let ch = |shift: u32| (((color >> shift) & 0xFF) as f32 * a).round() as u32;
+            pixels[(y * stride + x) as usize] = (((a * 255.0).round() as u32) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        }
+    }
+    s
 }
 
 pub(crate) fn clamp_radius(r: &Rect, radius: f32) -> f32 {

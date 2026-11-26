@@ -381,6 +381,7 @@
       {"name": "border-width", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": ""},
       {"name": "border-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": ""},
       {"name": "border-radius", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "box-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it."},
       {"name": "opacity", "kind": "float", "values": [], "default": "1", "flags": ["paint", "animatable"], "doc": ""},
       {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "doc": "Text color."},
       {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},

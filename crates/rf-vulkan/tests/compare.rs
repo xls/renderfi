@@ -260,3 +260,20 @@ fn many_frames_and_sizes_reuse_the_renderer() {
     let s = gpu.render_to_surface(&DisplayList::new(), &fonts, 16, 16, 1.0, 0x8000_FF00).unwrap();
     assert_eq!(s.pixel(3, 3), 0x8000_FF00, "a transparent clear color comes back as straight alpha");
 }
+
+#[test]
+fn shadows_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 220.0), 0.0, Fill::Solid(0xFFE8_E8EC));
+    for (i, (blur, radius)) in [(0.0, 0.0), (4.0, 2.0), (12.0, 6.0), (24.0, 12.0)].into_iter().enumerate() {
+        let x = 20.0 + i as f32 * 95.0;
+        dl.shadow(Rect::new(x + 2.0, 34.0, 70.0, 60.0), radius, blur, 0x6600_0000);
+        dl.rect(Rect::new(x, 30.0, 70.0, 60.0), radius, Fill::Solid(0xFFFF_FFFF));
+        // a colored shadow on its own
+        dl.shadow(Rect::new(x, 130.0, 70.0, 50.0), radius, blur, 0xCC33_66FF);
+    }
+    // Both use the same formula; the CPU snaps the shadow box to whole pixels
+    // and the GPU does not, which moves soft edges by less than a pixel.
+    compare(&mut gpu, "shadows", &dl, &FontCollection::new(), 400, 220, 1.0, Limits { exact: 3, edge_fraction: 0.03, worst: 40 });
+}

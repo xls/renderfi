@@ -58,6 +58,9 @@ pub const KIND_RECT: u32 = 0;
 pub const KIND_MASK: u32 = 1;
 /// A sprite from a color page, drawn as it is.
 pub const KIND_COLOR: u32 = 2;
+/// A blurred rounded box: `rect` is the box grown by `shadow::reach`,
+/// `radius` its corner radius and `border_width` the Gaussian sigma.
+pub const KIND_SHADOW: u32 = 3;
 
 /// "This batch uses no page of this format."
 pub const NO_PAGE: u32 = u32::MAX;
@@ -314,6 +317,23 @@ impl Builder {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();
                     }
+                }
+                Cmd::Shadow { rect, radius, blur, color } => {
+                    let sigma = crate::shadow::sigma(*blur * scale);
+                    let reach = crate::shadow::reach(sigma);
+                    let r = device_rect(rect, scale);
+                    self.push(
+                        Instance {
+                            rect: [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach],
+                            radius: clamp_radius(rect, *radius) * scale,
+                            border_width: sigma,
+                            color0: *color,
+                            color1: *color,
+                            kind: KIND_SHADOW,
+                            ..Instance::default()
+                        },
+                        None,
+                    );
                 }
             }
         }

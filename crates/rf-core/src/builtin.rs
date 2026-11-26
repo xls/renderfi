@@ -72,6 +72,7 @@ pub const ATOMS: &[&str] = &[
     "border-width",
     "border-color",
     "border-radius",
+    "box-shadow",
     "opacity",
     "color",
     "font-size",
@@ -195,59 +196,60 @@ pub mod atoms {
     pub const BORDER_WIDTH: Atom = Atom(63);
     pub const BORDER_COLOR: Atom = Atom(64);
     pub const BORDER_RADIUS: Atom = Atom(65);
-    pub const OPACITY: Atom = Atom(66);
-    pub const COLOR: Atom = Atom(67);
-    pub const FONT_SIZE: Atom = Atom(68);
-    pub const FONT_WEIGHT: Atom = Atom(69);
-    pub const NORMAL: Atom = Atom(70);
-    pub const BOLD: Atom = Atom(71);
-    pub const FONT_FAMILY: Atom = Atom(72);
-    pub const SANS: Atom = Atom(73);
-    pub const MONO: Atom = Atom(74);
-    pub const LINE_HEIGHT: Atom = Atom(75);
-    pub const TEXT_ALIGN: Atom = Atom(76);
-    pub const START: Atom = Atom(77);
-    pub const END: Atom = Atom(78);
-    pub const ID: Atom = Atom(79);
-    pub const CLASS: Atom = Atom(80);
-    pub const CURSOR: Atom = Atom(81);
-    pub const DEFAULT: Atom = Atom(82);
-    pub const POINTER: Atom = Atom(83);
-    pub const TEXT: Atom = Atom(84);
-    pub const MOVE: Atom = Atom(85);
-    pub const EW_RESIZE: Atom = Atom(86);
-    pub const NS_RESIZE: Atom = Atom(87);
-    pub const GRAB: Atom = Atom(88);
-    pub const GRABBING: Atom = Atom(89);
-    pub const NOT_ALLOWED: Atom = Atom(90);
-    pub const CROSSHAIR: Atom = Atom(91);
-    pub const POINTER_EVENTS: Atom = Atom(92);
-    pub const DISABLED: Atom = Atom(93);
-    pub const TRANSITION: Atom = Atom(94);
-    pub const ON_CLICK: Atom = Atom(95);
-    pub const ON_PRESS: Atom = Atom(96);
-    pub const ON_RELEASE: Atom = Atom(97);
-    pub const ON_DRAG: Atom = Atom(98);
-    pub const BOX: Atom = Atom(99);
-    pub const TEXT_KEY: Atom = Atom(100);
-    pub const TEXT_ARGS: Atom = Atom(101);
-    pub const SVG: Atom = Atom(102);
-    pub const SRC: Atom = Atom(103);
-    pub const INPUT: Atom = Atom(104);
-    pub const PLACEHOLDER: Atom = Atom(105);
-    pub const ON_CHANGE: Atom = Atom(106);
-    pub const ON_SUBMIT: Atom = Atom(107);
-    pub const SPLITTER: Atom = Atom(108);
-    pub const RESIZES: Atom = Atom(109);
-    pub const AXIS: Atom = Atom(110);
-    pub const HORIZONTAL: Atom = Atom(111);
-    pub const VERTICAL: Atom = Atom(112);
-    pub const INVERT: Atom = Atom(113);
-    pub const SPAN: Atom = Atom(114);
-    pub const B: Atom = Atom(115);
-    pub const CODE: Atom = Atom(116);
-    pub const REPEAT: Atom = Atom(117);
-    pub const ROW_HEIGHT: Atom = Atom(118);
+    pub const BOX_SHADOW: Atom = Atom(66);
+    pub const OPACITY: Atom = Atom(67);
+    pub const COLOR: Atom = Atom(68);
+    pub const FONT_SIZE: Atom = Atom(69);
+    pub const FONT_WEIGHT: Atom = Atom(70);
+    pub const NORMAL: Atom = Atom(71);
+    pub const BOLD: Atom = Atom(72);
+    pub const FONT_FAMILY: Atom = Atom(73);
+    pub const SANS: Atom = Atom(74);
+    pub const MONO: Atom = Atom(75);
+    pub const LINE_HEIGHT: Atom = Atom(76);
+    pub const TEXT_ALIGN: Atom = Atom(77);
+    pub const START: Atom = Atom(78);
+    pub const END: Atom = Atom(79);
+    pub const ID: Atom = Atom(80);
+    pub const CLASS: Atom = Atom(81);
+    pub const CURSOR: Atom = Atom(82);
+    pub const DEFAULT: Atom = Atom(83);
+    pub const POINTER: Atom = Atom(84);
+    pub const TEXT: Atom = Atom(85);
+    pub const MOVE: Atom = Atom(86);
+    pub const EW_RESIZE: Atom = Atom(87);
+    pub const NS_RESIZE: Atom = Atom(88);
+    pub const GRAB: Atom = Atom(89);
+    pub const GRABBING: Atom = Atom(90);
+    pub const NOT_ALLOWED: Atom = Atom(91);
+    pub const CROSSHAIR: Atom = Atom(92);
+    pub const POINTER_EVENTS: Atom = Atom(93);
+    pub const DISABLED: Atom = Atom(94);
+    pub const TRANSITION: Atom = Atom(95);
+    pub const ON_CLICK: Atom = Atom(96);
+    pub const ON_PRESS: Atom = Atom(97);
+    pub const ON_RELEASE: Atom = Atom(98);
+    pub const ON_DRAG: Atom = Atom(99);
+    pub const BOX: Atom = Atom(100);
+    pub const TEXT_KEY: Atom = Atom(101);
+    pub const TEXT_ARGS: Atom = Atom(102);
+    pub const SVG: Atom = Atom(103);
+    pub const SRC: Atom = Atom(104);
+    pub const INPUT: Atom = Atom(105);
+    pub const PLACEHOLDER: Atom = Atom(106);
+    pub const ON_CHANGE: Atom = Atom(107);
+    pub const ON_SUBMIT: Atom = Atom(108);
+    pub const SPLITTER: Atom = Atom(109);
+    pub const RESIZES: Atom = Atom(110);
+    pub const AXIS: Atom = Atom(111);
+    pub const HORIZONTAL: Atom = Atom(112);
+    pub const VERTICAL: Atom = Atom(113);
+    pub const INVERT: Atom = Atom(114);
+    pub const SPAN: Atom = Atom(115);
+    pub const B: Atom = Atom(116);
+    pub const CODE: Atom = Atom(117);
+    pub const REPEAT: Atom = Atom(118);
+    pub const ROW_HEIGHT: Atom = Atom(119);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -295,6 +297,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "border-width", kind: PropKind::Float, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, doc: "" },
             BuiltinProp { name: "border-color", kind: PropKind::Color, default: "#00000000", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
             BuiltinProp { name: "border-radius", kind: PropKind::Float, default: "0", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
+            BuiltinProp { name: "box-shadow", kind: PropKind::String, default: "", flags: flags::PAINT, doc: "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it." },
             BuiltinProp { name: "opacity", kind: PropKind::Float, default: "1", flags: flags::PAINT | flags::ANIMATABLE, doc: "" },
             BuiltinProp { name: "color", kind: PropKind::Color, default: "#e6e6e6", flags: flags::PAINT | flags::INHERITED | flags::ANIMATABLE, doc: "Text color." },
             BuiltinProp { name: "font-size", kind: PropKind::Float, default: "13", flags: flags::LAYOUT | flags::INHERITED | flags::ANIMATABLE, doc: "Pixels." },

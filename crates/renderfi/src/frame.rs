@@ -712,6 +712,10 @@ impl FrameState {
                     continue;
                 }
                 let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
+                if let Some(sh) = ps.shadow {
+                    let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
+                    dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
+                }
                 let fill = if ps.gradient_to >> 24 != 0 {
                     Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))
                 } else {

@@ -163,10 +163,13 @@ impl From<Color> for Value {
     }
 }
 
-/// "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", "transparent", a few named colors.
-/// Returns straight alpha 0xAARRGGBB.
+/// "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", "rgb()", "rgba()", "transparent",
+/// a few named colors. Returns straight alpha 0xAARRGGBB.
 pub fn parse_color(s: &str) -> Option<u32> {
     let s = s.trim();
+    if let Some(c) = parse_rgb_function(s) {
+        return Some(c);
+    }
     if let Some(h) = s.strip_prefix('#') {
         if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
@@ -194,6 +197,40 @@ pub fn parse_color(s: &str) -> Option<u32> {
         "yellow" => 0xFFFF_FF00,
         _ => return None,
     })
+}
+
+/// `rgb(255, 0, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 0 0 / 40%)`, channels as
+/// 0..255 or percentages, alpha as 0..1 or a percentage.
+fn parse_rgb_function(s: &str) -> Option<u32> {
+    let lower = s.to_ascii_lowercase();
+    let inner = lower.strip_prefix("rgba(").or_else(|| lower.strip_prefix("rgb("))?.strip_suffix(')')?;
+    let (channels, alpha) = match inner.split_once('/') {
+        Some((c, a)) => (c, Some(a.trim())),
+        None => (inner, None),
+    };
+    let mut parts: Vec<&str> = channels.split([',', ' ']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    let alpha = match (alpha, parts.len()) {
+        (Some(a), 3) => a,
+        (None, 4) => parts.pop().unwrap(),
+        (None, 3) => "1",
+        _ => return None,
+    };
+    let channel = |p: &str| -> Option<u32> {
+        let v = match p.strip_suffix('%') {
+            Some(pc) => pc.parse::<f32>().ok()? * 2.55,
+            None => p.parse::<f32>().ok()?,
+        };
+        v.is_finite().then(|| v.round().clamp(0.0, 255.0) as u32)
+    };
+    let a = match alpha.strip_suffix('%') {
+        Some(pc) => pc.parse::<f32>().ok()? / 100.0,
+        None => alpha.parse::<f32>().ok()?,
+    };
+    if !a.is_finite() {
+        return None;
+    }
+    let a = (a.clamp(0.0, 1.0) * 255.0).round() as u32;
+    Some((a << 24) | (channel(parts[0])? << 16) | (channel(parts[1])? << 8) | channel(parts[2])?)
 }
 
 /// CSS shorthand: "4", "4 8", "4 8 2", "4 8 2 1" (pixels; "px" suffix optional).
@@ -227,6 +264,11 @@ mod tests {
         assert_eq!(parse_color("#12"), None);
         assert_eq!(parse_color("#zzz"), None);
         assert_eq!(parse_color("transparent"), Some(0));
+        assert_eq!(parse_color("rgb(255, 0, 0)"), Some(0xFFFF_0000));
+        assert_eq!(parse_color("rgba(0, 0, 0, 0.4)"), Some(0x6600_0000));
+        assert_eq!(parse_color("rgb(0 128 255 / 50%)"), Some(0x8000_80FF));
+        assert_eq!(parse_color("rgb(100%, 0%, 0%)"), Some(0xFFFF_0000));
+        assert_eq!(parse_color("rgb(1, 2)"), None);
     }
 
     #[test]
