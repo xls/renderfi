@@ -109,7 +109,7 @@ impl Ui {
     }
 
     fn has_handler(&self, node: NodeId, prop: Atom) -> bool {
-        matches!(self.ctx.get_set(node, prop), Some(Value::String(s)) if !s.is_empty())
+        self.handler_of(node, prop).is_some()
     }
 
     /// The accessible node for `node`, or None if it means nothing on its own.

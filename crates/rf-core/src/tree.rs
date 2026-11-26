@@ -196,6 +196,12 @@ impl Tree {
     }
 
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
+        self.insert_child(parent, usize::MAX, child)
+    }
+
+    /// Move `child` to position `index` among `parent`'s children (clamped:
+    /// a large index appends). Index counts the children without `child`.
+    pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
         if !self.contains(parent) || !self.contains(child) {
             return Err(Error::InvalidHandle);
         }
@@ -205,7 +211,8 @@ impl Tree {
         self.detach(child)?;
         self.get_mut(child).unwrap().parent = Some(parent);
         let p = self.get_mut(parent).unwrap();
-        p.children.push(child);
+        let at = index.min(p.children.len());
+        p.children.insert(at, child);
         p.dirty |= dirty::LAYOUT;
         Ok(())
     }

@@ -108,6 +108,8 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_DRAG 6 "on-drag: the pointer moved during a drag"
   RF_ACTION_DRAG_END 7 "on-drag: the button was released; target is the drop target"
   RF_ACTION_DISMISS 8 "on-dismiss: a press outside the node, or Escape"
+  RF_ACTION_DOUBLE_CLICK 9 "on-double-click"
+  RF_ACTION_DRAG_CANCEL 10 "on-drag: Escape was pressed during the drag"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -312,6 +314,13 @@ fn rfAppendChild -> RfResult thread=any "Move `child` to the end of `parent`'s c
   in RfNode child ""
 end
 
+fn rfInsertChild -> RfResult thread=any "Move `child` to position `index` among `parent`'s children (a large index appends)."
+  in RfContext context ""
+  in RfNode parent ""
+  in uint32_t index ""
+  in RfNode child ""
+end
+
 fn rfDetachNode -> RfResult thread=any "Remove a node from its parent (it stays alive)."
   in RfContext context ""
   in RfNode node ""
@@ -512,6 +521,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop on-click string "" flags= "Action name sent when the node (or a child without its own handler) is clicked."
   prop on-press string "" flags= "Action name sent when a pointer button goes down on the node."
   prop on-release string "" flags= "Action name sent when a pointer button goes up on the node."
+  prop on-double-click string "" flags= "Action name sent on a second click on the same node within 0.4 s."
   prop on-dismiss string "" flags= "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."
   prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
 end

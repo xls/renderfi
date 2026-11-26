@@ -74,7 +74,9 @@
       {"name": "RF_ACTION_DRAG_START", "value": 5, "doc": "on-drag: the pointer moved 4 px while pressed"},
       {"name": "RF_ACTION_DRAG", "value": 6, "doc": "on-drag: the pointer moved during a drag"},
       {"name": "RF_ACTION_DRAG_END", "value": 7, "doc": "on-drag: the button was released; target is the drop target"},
-      {"name": "RF_ACTION_DISMISS", "value": 8, "doc": "on-dismiss: a press outside the node, or Escape"}
+      {"name": "RF_ACTION_DISMISS", "value": 8, "doc": "on-dismiss: a press outside the node, or Escape"},
+      {"name": "RF_ACTION_DOUBLE_CLICK", "value": 9, "doc": "on-double-click"},
+      {"name": "RF_ACTION_DRAG_CANCEL", "value": 10, "doc": "on-drag: Escape was pressed during the drag"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -249,6 +251,12 @@
       {"name": "parent", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfInsertChild", "returns": "RfResult", "thread": "any", "doc": "Move `child` to position `index` among `parent`'s children (a large index appends).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "parent", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfDetachNode", "returns": "RfResult", "thread": "any", "doc": "Remove a node from its parent (it stays alive).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -421,6 +429,7 @@
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
       {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."},
+      {"name": "on-double-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent on a second click on the same node within 0.4 s."},
       {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
       {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."}
     ]},

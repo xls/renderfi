@@ -16,7 +16,7 @@ pub use builtin::atoms;
 pub use context::{Context, IntoAtom, Op, OpError, Remote, Transaction};
 pub use error::Error;
 pub use tree::{Node, NodeId};
-pub use types::{Kind, PropDesc, PropertyInfo, Registry, TypeDesc, TypeId, TypeInfo};
+pub use types::{Kind, PropDesc, PropertyInfo, Registry, TypeDesc, TypeId, TypeInfo, flags};
 pub use value::{Color, Length, LengthUnit, Value};
 
 #[cfg(test)]

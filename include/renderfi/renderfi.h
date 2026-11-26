@@ -132,6 +132,8 @@ typedef enum RfActionEvent {
     RF_ACTION_DRAG = 6, /* on-drag: the pointer moved during a drag */
     RF_ACTION_DRAG_END = 7, /* on-drag: the button was released; target is the drop target */
     RF_ACTION_DISMISS = 8, /* on-dismiss: a press outside the node, or Escape */
+    RF_ACTION_DOUBLE_CLICK = 9, /* on-double-click */
+    RF_ACTION_DRAG_CANCEL = 10, /* on-drag: Escape was pressed during the drag */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -290,6 +292,7 @@ typedef RfResult (RF_CALL *PFN_rfCommitTransaction)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfCreateNode)(RfContext context, RfAtom typeName, RfNode* pNode);
 typedef RfResult (RF_CALL *PFN_rfDestroyNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfAppendChild)(RfContext context, RfNode parent, RfNode child);
+typedef RfResult (RF_CALL *PFN_rfInsertChild)(RfContext context, RfNode parent, uint32_t index, RfNode child);
 typedef RfResult (RF_CALL *PFN_rfDetachNode)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetRoot)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfSetProperty)(RfContext context, RfNode node, RfAtom property, const RfValue* pValue);
@@ -377,6 +380,9 @@ RF_API RfResult RF_CALL rfDestroyNode(RfContext context, RfNode node);
 
 /* Move `child` to the end of `parent`'s children. [thread: any] */
 RF_API RfResult RF_CALL rfAppendChild(RfContext context, RfNode parent, RfNode child);
+
+/* Move `child` to position `index` among `parent`'s children (a large index appends). [thread: any] */
+RF_API RfResult RF_CALL rfInsertChild(RfContext context, RfNode parent, uint32_t index, RfNode child);
 
 /* Remove a node from its parent (it stays alive). [thread: any] */
 RF_API RfResult RF_CALL rfDetachNode(RfContext context, RfNode node);

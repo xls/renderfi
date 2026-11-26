@@ -32,7 +32,7 @@ pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
-    Transaction, TypeDesc, TypeId, Value, atoms, style,
+    Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Rect, Surface};
@@ -191,6 +191,11 @@ impl Ui {
 
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
         self.ctx.append_child(parent, child)
+    }
+
+    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
+        self.ctx.insert_child(parent, index, child)
     }
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {

@@ -928,3 +928,41 @@ fn targeted_restyle_matches_full_restyle() {
     assert_eq!(a.layout(a.find("q").unwrap()).unwrap().rect.width, 60.0);
     assert_eq!(a.dump_tree(), b.dump_tree());
 }
+
+#[test]
+fn insert_derive_type_defaults_double_click_and_drag_cancel() {
+    let mut ui = Ui::with_threads(1);
+    // a widget type that handles clicks and drags by default
+    ui.context_mut()
+        .derive_type("chip", "box", "A clickable chip", &[("on-click", Value::from("chip-click")), ("on-drag", Value::from("chip-drag")), ("on-double-click", Value::from("chip-open"))])
+        .unwrap();
+    let root = ui.load_markup(r#"<box style="flex-direction: row"><chip id="a" style="width: 50; height: 30"/><chip id="c" style="width: 50; height: 30"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    // insert_child: put a new chip between a and c
+    let b = ui.add(None, "chip", "width: 50; height: 30").unwrap();
+    ui.set(b, "id", "b").unwrap();
+    ui.insert_child(root, 1, b).unwrap();
+    let ids: Vec<NodeId> = ui.context().node(root).unwrap().children.clone();
+    assert_eq!(ids, [ui.find("a").unwrap(), b, ui.find("c").unwrap()]);
+    ui.set_time(1.0);
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    // type-default handler: the click works without setting on-click
+    let a = click(&mut ui, 60.0, 10.0);
+    assert!(a.iter().any(|x| x.event == "click" && &*x.name == "chip-click" && x.node == b));
+    // a second click soon after is a double-click
+    ui.set_time(1.2);
+    let a = click(&mut ui, 61.0, 11.0);
+    assert!(a.iter().any(|x| x.event == "double-click" && &*x.name == "chip-open"), "{a:?}");
+    // too late: no double-click
+    ui.set_time(3.0);
+    assert!(click(&mut ui, 61.0, 11.0).iter().all(|x| x.event != "double-click"));
+    // Escape cancels a drag; the release then does nothing
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    assert_eq!(ui.input(Input::PointerMove { x: 30.0, y: 10.0 })[0].event, "drag-start");
+    let a = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: none });
+    assert_eq!(a[0].event, "drag-cancel");
+    assert_eq!(ui.dragging(), None);
+    let a = ui.input(Input::PointerUp { x: 30.0, y: 10.0, button: PointerButton::Primary });
+    assert!(a.iter().all(|x| x.event != "drag-end"));
+}

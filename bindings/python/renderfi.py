@@ -85,6 +85,8 @@ RF_ACTION_DRAG_START = 5
 RF_ACTION_DRAG = 6
 RF_ACTION_DRAG_END = 7
 RF_ACTION_DISMISS = 8
+RF_ACTION_DOUBLE_CLICK = 9
+RF_ACTION_DRAG_CANCEL = 10
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -251,6 +253,7 @@ _SIGNATURES = {
     "rfCreateNode": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfNode)]),
     "rfDestroyNode": (RfResult, [RfContext, RfNode]),
     "rfAppendChild": (RfResult, [RfContext, RfNode, RfNode]),
+    "rfInsertChild": (RfResult, [RfContext, RfNode, ctypes.c_uint32, RfNode]),
     "rfDetachNode": (RfResult, [RfContext, RfNode]),
     "rfSetRoot": (RfResult, [RfContext, RfNode]),
     "rfSetProperty": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(RfValue)]),

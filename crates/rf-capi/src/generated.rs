@@ -132,6 +132,10 @@ pub const RF_ACTION_DRAG: RfActionEvent = 6;
 pub const RF_ACTION_DRAG_END: RfActionEvent = 7;
 /// on-dismiss: a press outside the node, or Escape
 pub const RF_ACTION_DISMISS: RfActionEvent = 8;
+/// on-double-click
+pub const RF_ACTION_DOUBLE_CLICK: RfActionEvent = 9;
+/// on-drag: Escape was pressed during the drag
+pub const RF_ACTION_DRAG_CANCEL: RfActionEvent = 10;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -347,6 +351,7 @@ pub type PFN_rfCommitTransaction = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfCreateNode = unsafe extern "C" fn(RfContext, RfAtom, *mut RfNode) -> RfResult;
 pub type PFN_rfDestroyNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAppendChild = unsafe extern "C" fn(RfContext, RfNode, RfNode) -> RfResult;
+pub type PFN_rfInsertChild = unsafe extern "C" fn(RfContext, RfNode, u32, RfNode) -> RfResult;
 pub type PFN_rfDetachNode = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetRoot = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const RfValue) -> RfResult;
@@ -389,6 +394,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCreateNode = rfCreateNode;
         const _: $crate::generated::PFN_rfDestroyNode = rfDestroyNode;
         const _: $crate::generated::PFN_rfAppendChild = rfAppendChild;
+        const _: $crate::generated::PFN_rfInsertChild = rfInsertChild;
         const _: $crate::generated::PFN_rfDetachNode = rfDetachNode;
         const _: $crate::generated::PFN_rfSetRoot = rfSetRoot;
         const _: $crate::generated::PFN_rfSetProperty = rfSetProperty;
@@ -430,6 +436,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCreateNode", "any"),
     ("rfDestroyNode", "any"),
     ("rfAppendChild", "any"),
+    ("rfInsertChild", "any"),
     ("rfDetachNode", "any"),
     ("rfSetRoot", "any"),
     ("rfSetProperty", "any"),

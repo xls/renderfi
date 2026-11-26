@@ -126,6 +126,7 @@ pub const ATOMS: &[&str] = &[
     "on-click",
     "on-press",
     "on-release",
+    "on-double-click",
     "on-dismiss",
     "on-drag",
     "box",
@@ -271,27 +272,28 @@ pub mod atoms {
     pub const ON_CLICK: Atom = Atom(117);
     pub const ON_PRESS: Atom = Atom(118);
     pub const ON_RELEASE: Atom = Atom(119);
-    pub const ON_DISMISS: Atom = Atom(120);
-    pub const ON_DRAG: Atom = Atom(121);
-    pub const BOX: Atom = Atom(122);
-    pub const TEXT_KEY: Atom = Atom(123);
-    pub const TEXT_ARGS: Atom = Atom(124);
-    pub const SVG: Atom = Atom(125);
-    pub const SRC: Atom = Atom(126);
-    pub const INPUT: Atom = Atom(127);
-    pub const PLACEHOLDER: Atom = Atom(128);
-    pub const ON_CHANGE: Atom = Atom(129);
-    pub const ON_SUBMIT: Atom = Atom(130);
-    pub const RESIZES: Atom = Atom(131);
-    pub const AXIS: Atom = Atom(132);
-    pub const HORIZONTAL: Atom = Atom(133);
-    pub const VERTICAL: Atom = Atom(134);
-    pub const INVERT: Atom = Atom(135);
-    pub const SPAN: Atom = Atom(136);
-    pub const B: Atom = Atom(137);
-    pub const CODE: Atom = Atom(138);
-    pub const REPEAT: Atom = Atom(139);
-    pub const ROW_HEIGHT: Atom = Atom(140);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(120);
+    pub const ON_DISMISS: Atom = Atom(121);
+    pub const ON_DRAG: Atom = Atom(122);
+    pub const BOX: Atom = Atom(123);
+    pub const TEXT_KEY: Atom = Atom(124);
+    pub const TEXT_ARGS: Atom = Atom(125);
+    pub const SVG: Atom = Atom(126);
+    pub const SRC: Atom = Atom(127);
+    pub const INPUT: Atom = Atom(128);
+    pub const PLACEHOLDER: Atom = Atom(129);
+    pub const ON_CHANGE: Atom = Atom(130);
+    pub const ON_SUBMIT: Atom = Atom(131);
+    pub const RESIZES: Atom = Atom(132);
+    pub const AXIS: Atom = Atom(133);
+    pub const HORIZONTAL: Atom = Atom(134);
+    pub const VERTICAL: Atom = Atom(135);
+    pub const INVERT: Atom = Atom(136);
+    pub const SPAN: Atom = Atom(137);
+    pub const B: Atom = Atom(138);
+    pub const CODE: Atom = Atom(139);
+    pub const REPEAT: Atom = Atom(140);
+    pub const ROW_HEIGHT: Atom = Atom(141);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -359,6 +361,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },
             BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes up on the node." },
+            BuiltinProp { name: "on-double-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent on a second click on the same node within 0.4 s." },
             BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
         ],

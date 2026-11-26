@@ -101,10 +101,14 @@ pub(crate) struct InputState {
     pub press_pos: Option<(f32, f32)>,
     /// A running `on-drag` drag: the handler node and its action name.
     pub drag: Option<(NodeId, Arc<str>)>,
+    /// The last click: (node, time, position), for double-clicks.
+    pub last_click: Option<(NodeId, f64, (f32, f32))>,
 }
 
 /// Distance the pointer must move while pressed before a drag starts.
 const DRAG_THRESHOLD: f32 = 4.0;
+/// Most time between the two clicks of a double-click (seconds).
+const DOUBLE_CLICK_TIME: f64 = 0.4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SplitDrag {
@@ -174,6 +178,16 @@ impl Ui {
                     {
                         // a click: released over the pressed node or one of its children
                         self.bubble(p, atoms::ON_CLICK, "click", (x, y), &mut actions);
+                        let now = self.now();
+                        let double = self.input.last_click.is_some_and(|(n, at, (lx, ly))| {
+                            n == p && now - at <= DOUBLE_CLICK_TIME && (x - lx).hypot(y - ly) <= DRAG_THRESHOLD
+                        });
+                        if double {
+                            self.bubble(p, atoms::ON_DOUBLE_CLICK, "double-click", (x, y), &mut actions);
+                            self.input.last_click = None;
+                        } else {
+                            self.input.last_click = Some((p, now, (x, y)));
+                        }
                     }
                 }
             }
@@ -182,6 +196,13 @@ impl Ui {
                     && let Some(t) = self.hit_test_any(x, y) {
                         self.scroll_from(t, dx, dy);
                     }
+            }
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.input.drag.is_some() => {
+                // Escape cancels a running drag
+                let (node, name) = self.input.drag.take().unwrap();
+                let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
+                self.input.press_pos = None;
+                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0 });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             Input::Key { key, pressed: true, mods } => actions.extend(self.edit_key(&key, mods)),
@@ -356,10 +377,8 @@ impl Ui {
         let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
-            if let Some(Value::String(name)) = node.get_set(atoms::ON_DISMISS)
-                && !name.is_empty()
-            {
-                out.push((n, name.clone()));
+            if let Some(name) = self.handler_of(n, atoms::ON_DISMISS) {
+                out.push((n, name));
             }
             stack.extend(node.children.iter().rev());
         }
@@ -411,17 +430,27 @@ impl Ui {
         self.input.drag.as_ref().map(|(n, _)| *n)
     }
 
-    /// The first node at or above `node` with a non-empty handler `prop`.
+    /// The handler `prop` of `node`: set on the node, else its type's default
+    /// (so a widget type can handle clicks without setting it on every node).
+    pub(crate) fn handler_of(&self, node: NodeId, prop: Atom) -> Option<Arc<str>> {
+        let v = match self.ctx.get_set(node, prop) {
+            Some(v) => v.clone(),
+            None => self.ctx.type_info(node)?.property(prop)?.default.clone(),
+        };
+        match v {
+            Value::String(name) if !name.is_empty() => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The first node at or above `node` with a handler `prop`.
     pub(crate) fn find_handler(&self, node: NodeId, prop: Atom) -> Option<(NodeId, Arc<str>)> {
         let mut cur = Some(node);
         while let Some(n) = cur {
-            let nd = self.ctx.node(n);
-            if let Some(Value::String(name)) = nd.and_then(|x| x.get_set(prop))
-                && !name.is_empty()
-            {
-                return Some((n, name.clone()));
+            if let Some(name) = self.handler_of(n, prop) {
+                return Some((n, name));
             }
-            cur = nd.and_then(|x| x.parent);
+            cur = self.ctx.node(n).and_then(|x| x.parent);
         }
         None
     }

@@ -22,6 +22,7 @@ pub enum Op {
     Create { id: NodeId, ty: Atom },
     Destroy(NodeId),
     Append { parent: NodeId, child: NodeId },
+    Insert { parent: NodeId, index: usize, child: NodeId },
     Detach(NodeId),
     SetRoot(NodeId),
     Set { node: NodeId, prop: Atom, value: Value },
@@ -196,6 +197,34 @@ impl Context {
         Ok(())
     }
 
+    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
+        self.tree.insert_child(parent, index, child)?;
+        self.layout_version += 1;
+        self.paint_version += 1;
+        Ok(())
+    }
+
+    /// Register a type derived from `base` that changes only some property
+    /// defaults (kinds, flags and docs are copied from the base).
+    pub fn derive_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)]) -> Result<TypeId, Error> {
+        let base_atom = self.intern(base);
+        let base_ty = self.registry.find(base_atom).ok_or(Error::UnknownType)?;
+        let info = self.registry.get(base_ty).ok_or(Error::UnknownType)?.clone();
+        let mut props = Vec::with_capacity(defaults.len());
+        for (prop, value) in defaults {
+            let p = info.property(self.intern(prop)).ok_or(Error::UnknownProperty)?;
+            props.push(crate::types::PropDesc {
+                name: prop.to_string(),
+                kind: p.kind.clone(),
+                default: value.clone(),
+                flags: p.flags,
+                doc: p.doc.to_string(),
+            });
+        }
+        self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
+    }
+
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
         self.tree.append_child(parent, child)?;
         self.layout_version += 1;
@@ -335,6 +364,7 @@ impl Context {
                 },
                 Op::Destroy(id) => self.destroy(*id),
                 Op::Append { parent, child } => self.append_child(*parent, *child),
+                Op::Insert { parent, index, child } => self.insert_child(*parent, *index, *child),
                 Op::Detach(id) => self.detach(*id),
                 Op::SetRoot(id) => self.set_root(*id),
                 Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
@@ -412,6 +442,9 @@ impl Transaction {
     }
     pub fn destroy(&mut self, id: NodeId) {
         self.ops.push(Op::Destroy(id));
+    }
+    pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) {
+        self.ops.push(Op::Insert { parent, index, child });
     }
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
         self.ops.push(Op::Append { parent, child });

@@ -537,6 +537,14 @@ pub unsafe extern "C" fn rfAppendChild(context: RfContext, parent: RfNode, child
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInsertChild(context: RfContext, parent: RfNode, index: u32, child: RfNode) -> RfResult {
+    guard(|| match unsafe { ctx_ref(context) } {
+        Some(c) => submit(c, Op::Insert { parent: NodeId(parent), index: index as usize, child: NodeId(child) }),
+        None => RF_ERROR_INVALID_HANDLE,
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfDetachNode(context: RfContext, node: RfNode) -> RfResult {
     guard(|| match unsafe { ctx_ref(context) } {
         Some(c) => submit(c, Op::Detach(NodeId(node))),
@@ -937,6 +945,8 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "drag" => RF_ACTION_DRAG,
             "drag-end" => RF_ACTION_DRAG_END,
             "dismiss" => RF_ACTION_DISMISS,
+            "double-click" => RF_ACTION_DOUBLE_CLICK,
+            "drag-cancel" => RF_ACTION_DRAG_CANCEL,
             _ => RF_ACTION_CLICK,
         };
         unsafe {
