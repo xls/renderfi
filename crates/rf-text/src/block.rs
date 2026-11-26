@@ -168,7 +168,7 @@ impl TextBlock {
         let i = lines.partition_point(|ln| ln.top + ln.height <= local_y).min(lines.len().saturating_sub(1));
         if let Some(ln) = lines.get(i)
             && lines.get(i + 1).is_some_and(|n| n.start == ln.end)
-            && x > ln.width
+            && x >= ln.width
         {
             return (p.start + ln.end, true);
         }

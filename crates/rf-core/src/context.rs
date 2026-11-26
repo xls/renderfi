@@ -345,6 +345,11 @@ impl Context {
         (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()
     }
 
+    /// The atom of a property name (created if new).
+    pub fn atom_of(&self, prop: impl IntoAtom) -> Atom {
+        prop.into_atom(&self.shared.interner)
+    }
+
     /// Look up an atom without creating it.
     pub fn lookup_atom(&self, s: &str) -> Option<Atom> {
         self.shared.interner.read().unwrap().lookup(s)

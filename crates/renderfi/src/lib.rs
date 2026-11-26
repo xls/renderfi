@@ -24,6 +24,7 @@ mod builder;
 mod data;
 mod edit;
 mod textfield;
+mod richtext;
 mod frame;
 mod input;
 mod images;
@@ -46,7 +47,8 @@ pub use rf_core::{
 pub use rf_markup::Diagnostic;
 pub use native::{NativeWidget, WidgetCx};
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface};
-pub use rf_text::{Font, FontCollection, FontId, TextBlock};
+pub use richtext::{Clip, FieldStyle};
+pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
 pub use rf_image;
@@ -221,7 +223,16 @@ impl Ui {
         self.ctx.set(node, prop, value)
     }
 
+    /// A property's value. The `text` of a field is its current text even
+    /// while a long text is not yet written to the property (see
+    /// [`Ui::sync_field_text`]).
     pub fn get(&self, node: NodeId, prop: impl IntoAtom) -> Result<Value, Error> {
+        let prop = self.ctx.atom_of(prop);
+        if prop == atoms::TEXT
+            && let Some(t) = self.frame.fields.newer_text(&self.ctx, node)
+        {
+            return Ok(Value::String(t));
+        }
         self.ctx.get(node, prop)
     }
 

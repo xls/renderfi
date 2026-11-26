@@ -218,8 +218,9 @@ impl Ui {
             actions.push("edit");
         }
         let field_text = || {
-            let t = self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
-            if self.is_password(node) { crate::frame::mask_text(t) } else { t.to_string() }
+            // (Ui::get: a long text may not be in the property yet)
+            let t = self.get(node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            if self.is_password(node) { crate::frame::mask_text(&t) } else { t }
         };
         let value = if is_input { Some(field_text()) } else { self.own_string(node, atoms::VALUE_TEXT) };
         // label-key (translated) or label first. A node with a value is not

@@ -1882,16 +1882,16 @@ fn textarea_wraps_keeps_line_breaks_and_follows_white_space() {
     let l = ui.layout(a).unwrap();
     assert!(l.text.is_none(), "a textarea is laid out by paragraph");
     let b = l.field.clone().unwrap();
-    assert_eq!(b.paragraphs.len(), 4, "one per line break, the empty one too");
-    assert_eq!(b.paragraphs[1].layout.text_len, 0);
-    assert!(b.paragraphs[2].layout.lines.len() >= 3, "the long line wraps to the width");
+    assert_eq!(b.len(), 4, "one per line break, the empty one too");
+    assert_eq!(b.paragraph(1).unwrap().layout.text_len, 0);
+    assert!(b.paragraph(2).unwrap().layout.lines.len() >= 3, "the long line wraps to the width");
     assert!(b.width <= l.content.width + 0.5);
     assert_eq!(ui.layout(a).unwrap().rect.height, 90.0, "it does not grow with its text");
     for ws in ["nowrap", "pre"] {
         ui.set(a, "white-space", ws).unwrap();
         ui.update(400.0, 300.0);
         let b = ui.layout(a).unwrap().field.clone().unwrap();
-        assert!(b.paragraphs.iter().all(|p| p.layout.lines.len() == 1), "{ws}: one line per paragraph");
+        assert!(b.paragraphs().all(|p| p.layout.lines.len() == 1), "{ws}: one line per paragraph");
         assert!(b.width > 200.0, "{ws}: the long line is wider than the field");
     }
 }
@@ -1923,7 +1923,7 @@ fn textarea_up_down_keep_the_x_and_follow_wrapped_lines() {
     let mut ui = Ui::with_threads(1);
     let a = textarea(&mut ui, &"abcd ".repeat(30), "");
     let b = ui.layout(a).unwrap().field.clone().unwrap();
-    let second = b.paragraphs[0].layout.lines[1].start;
+    let second = b.paragraph(0).unwrap().layout.lines[1].start;
     key(&mut ui, Key::Right, NONE);
     key(&mut ui, Key::Down, NONE);
     assert_eq!(caret(&ui), second + 1);
@@ -1937,14 +1937,23 @@ fn textarea_home_end_and_ctrl_home_end() {
     let text = format!("{}\nend line", "abcd ".repeat(30));
     let a = textarea(&mut ui, &text, "");
     let b = ui.layout(a).unwrap().field.clone().unwrap();
-    let lines = b.paragraphs[0].layout.lines.clone();
+    let lines = b.paragraph(0).unwrap().layout.lines.clone();
     key(&mut ui, Key::Down, NONE); // second visual line, x = 0
     assert_eq!(caret(&ui), lines[1].start);
     key(&mut ui, Key::Right, NONE);
     key(&mut ui, Key::End, NONE);
-    assert_eq!(caret(&ui), lines[1].end - 1, "End on a wrapped line: before the space it wraps at");
+    assert_eq!(caret(&ui), lines[1].end, "End on a wrapped line: its end (after the space it wraps at)");
+    assert!(ui.input.edit.unwrap().upstream, "the caret stays at the end of the wrapped line");
+    let (x, top, _) = b.caret_at(lines[1].end, true);
+    assert_eq!((x, top), (lines[1].width, lines[1].top), "drawn at the end of the line, not at the start of the next");
+    assert_eq!(ui.ime_area().unwrap().y, ui.layout(a).unwrap().content.y + lines[1].top, "the IME follows it");
     key(&mut ui, Key::Home, NONE);
-    assert_eq!(caret(&ui), lines[1].start);
+    assert_eq!(caret(&ui), lines[1].start, "Home from there: the start of the same line");
+    key(&mut ui, Key::End, NONE);
+    key(&mut ui, Key::Down, NONE);
+    key(&mut ui, Key::Up, NONE);
+    assert_eq!((caret(&ui), ui.input.edit.unwrap().upstream), (lines[1].end, true), "up again: the end of the wrapped line");
+    key(&mut ui, Key::Home, NONE);
     key(&mut ui, Key::End, CTRL);
     assert_eq!(caret(&ui), text.len());
     key(&mut ui, Key::Home, NONE);
@@ -2214,8 +2223,8 @@ fn textarea_preedit_sits_at_the_caret_on_any_line() {
     assert_eq!(text_of(&ui, a), "one\ntwo\nthree", "not typed yet");
     let l = ui.layout(a).unwrap();
     let b = l.field.clone().unwrap();
-    assert_eq!(b.paragraphs.len(), 3);
-    assert_eq!(b.paragraphs[2].layout.text_len, "tabhree".len(), "shown on the caret's line");
+    assert_eq!(b.len(), 3);
+    assert_eq!(b.paragraph(2).unwrap().layout.text_len, "tabhree".len(), "shown on the caret's line");
     let ime = ui.ime_area().unwrap();
     assert_eq!(ime.y, l.content.y + 30.0, "the candidate window goes to the third line");
     assert!(ime.x > l.content.x + b.caret(10).0, "after the composition");
@@ -2271,12 +2280,12 @@ fn textarea_edit_lays_out_only_the_changed_paragraph() {
     ui.input(Input::Text("new\nlines ".into()));
     ui.update(400.0, 300.0);
     let after = ui.layout(a).unwrap().field.clone().unwrap();
-    assert_eq!(after.paragraphs.len(), 101);
-    let same = |i: usize, j: usize| std::sync::Arc::ptr_eq(&before.paragraphs[i].layout, &after.paragraphs[j].layout);
+    assert_eq!(after.len(), 101);
+    let same = |i: usize, j: usize| std::sync::Arc::ptr_eq(&before.paragraph(i).unwrap().layout, &after.paragraph(j).unwrap().layout);
     assert!((0..50).all(|i| same(i, i)), "before the edit: kept");
     assert!((51..100).all(|i| same(i, i + 1)), "after the edit: kept, moved down");
     assert!(!same(50, 50) && !same(50, 51));
-    assert_eq!(after.paragraphs[52].start, before.paragraphs[51].start + "new\nlines ".len());
+    assert_eq!(after.paragraph(52).unwrap().start, before.paragraph(51).unwrap().start + "new\nlines ".len());
     assert_eq!(after.text_len, text_of(&ui, a).len());
     let full: Vec<String> = text_of(&ui, a).split('\n').map(String::from).collect();
     assert_eq!(full[50], "new");

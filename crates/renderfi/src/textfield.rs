@@ -168,11 +168,11 @@ impl FieldCache {
         ctx.mark_layout_dirty(node);
     }
 
-    /// The text of `node` when its buffer is newer than `current`, the
-    /// property value (for `Ui::get`).
-    pub(crate) fn newer_text(&self, node: NodeId, current: &Arc<str>) -> Option<Arc<str>> {
+    /// The text of `node` when its buffer is newer than its property (for
+    /// `Ui::get`).
+    pub(crate) fn newer_text(&self, ctx: &Context, node: NodeId) -> Option<Arc<str>> {
         let f = self.map.get(&node).filter(|f| f.dirty)?;
-        f.synced.as_ref().is_some_and(|s| Arc::ptr_eq(s, current)).then(|| Arc::from(f.doc.text()))
+        same(&f.synced, &prop_text(ctx, node)).then(|| Arc::from(f.doc.text()))
     }
 
     /// Write the buffer of `node` to its property if it has newer text.
@@ -228,18 +228,22 @@ impl FieldCache {
             return (Arc::new(TextBlock::single(lay(&RichText::plain(piece.text.as_ref())))), true);
         }
         let f = self.field(ctx, node);
-        if f.key != Some(key) || f.block.is_none() {
-            let all: Vec<&RichText> = f.doc.paragraphs_from(0).map(|(_, p)| p).collect();
-            f.block = Some(Arc::new(TextBlock::new(lay_all(&all, &lay))));
-            f.key = Some(key);
-            f.pending = None;
-        } else if let Some(ch) = f.pending.take() {
-            let new: Vec<&RichText> = f.doc.paragraphs_from(ch.first).take(ch.inserted).map(|(_, p)| p).collect();
-            let layouts = lay_all(&new, &lay);
-            Arc::make_mut(f.block.as_mut().unwrap()).splice(ch.first..ch.first + ch.removed, layouts);
+        match (&mut f.block, f.pending.take()) {
+            (Some(block), Some(ch)) if f.key == Some(key) => {
+                let new: Vec<&RichText> = f.doc.paragraphs_from(ch.first).take(ch.inserted).map(|(_, p)| p).collect();
+                let layouts = lay_all(&new, &|t: &&RichText| lay(t));
+                Arc::make_mut(block).splice(ch.first..ch.first + ch.removed, layouts);
+            }
+            (Some(_), None) if f.key == Some(key) => {}
+            _ => {
+                // all of it: a new field, font or width
+                let all: Vec<&RichText> = f.doc.paragraphs_from(0).map(|(_, p)| p).collect();
+                f.block = Some(Arc::new(TextBlock::new(lay_all(&all, &|t: &&RichText| lay(t)))));
+                f.key = Some(key);
+            }
         }
         let rich = f.doc.is_rich();
-        let block = f.block.as_mut().unwrap();
+        let block = f.block.get_or_insert_default();
         if block.colored != rich {
             Arc::make_mut(block).colored = rich;
         }
