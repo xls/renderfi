@@ -9,9 +9,11 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-bundle",
+ "rf-lsp",
  "rf-platform",
  "rf-syntax",
  "rf-testkit",
+ "rf-util",
  "rf-widgets",
 ]
 

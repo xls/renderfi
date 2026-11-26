@@ -15,6 +15,8 @@ rf-widgets = { path = "../../crates/rf-widgets" }
 rf-syntax = { path = "../../crates/rf-syntax" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }
+rf-lsp = { path = "../../crates/rf-lsp" }
+rf-util = { path = "../../crates/rf-util" }
 
 [dev-dependencies]
 rf-testkit = { path = "../../crates/rf-testkit" }

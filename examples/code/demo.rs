@@ -4,13 +4,25 @@
 //!
 //! Files come from the Ui's asset source with `Ui::load_file`: they are
 //! read on a thread and arrive at a later update, so a big file never
-//! blocks a frame. A small "language service" made of plain word lists
-//! shows the editor services: completions, hover text, go to definition,
-//! signature help and diagnostics.
+//! blocks a frame.
+//!
+//! With a folder on disk ([`load_folder`]) the editors get language
+//! servers (`rf-lsp`): live diagnostics, completion, hover, signature
+//! help, go to definition (in another file too: it opens in a tab),
+//! references, rename, format and fixes, with the server's state in the
+//! status bar. The sample project in the binary ([`load`]) has no files on
+//! disk for a server, so a small "language service" made of plain word
+//! lists shows the editor services there: completions, hover text, go to
+//! definition, signature help and diagnostics. It also answers when no
+//! server takes a file.
 #![allow(dead_code)]
 
-use renderfi::{Action, AssetEvent, NodeId, Ui};
+use renderfi::{Action, AssetEvent, AssetSink, AssetSource, NodeId, Ui};
+use rf_lsp::{Config, Goto, Location, Lsp, LspEvent};
 use rf_widgets::code::{self, CodeEvent, CompletionItem, CompletionKind, Completions, Diagnostic, FindOptions, Marker, MarkerKind, Pos, Severity, SignatureHelp};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 /// The folder of the files shown in the tree.
 pub const PROJECT: &str = "project";
@@ -32,6 +44,15 @@ struct Tab {
     loaded: bool,
 }
 
+/// Something in the pick bar: a place (a reference) or a fix.
+enum Pick {
+    Place(Location),
+    Fix(usize),
+}
+
+/// The callback that wakes the window's event loop.
+pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
+
 pub struct Demo {
     tabs: Vec<Tab>,
     current: Option<usize>,
@@ -40,7 +61,27 @@ pub struct Demo {
     find: FindOptions,
     /// File rows of the tree by path.
     rows: Vec<(String, NodeId)>,
+    /// Where the tree's files are in the asset source ("project", or ""
+    /// for a folder).
+    prefix: String,
+    /// The folder on disk (None: the sample project in the binary).
+    root: Option<PathBuf>,
+    lsp: Option<Lsp>,
+    /// Places to show once their file is in: (tab path, place).
+    reveal: Vec<(String, Location)>,
+    picks: Vec<Pick>,
+    pick_nodes: Vec<NodeId>,
+    /// The editor and place of the rename being typed.
+    renaming: Option<(NodeId, usize)>,
+    /// The file list of a folder, made on a thread.
+    listing: Option<Receiver<Vec<String>>>,
+    wake: Option<WakeFn>,
 }
+
+/// Folders the tree leaves out (build output, dependencies).
+const SKIP: &[&str] = &["target", "node_modules", "build", "out", "dist", "__pycache__"];
+/// Most files the tree lists.
+const MAX_FILES: usize = 5000;
 
 const UI_DARK: &str = ":root { --bg: #1d1f23; --panel: #25272c; --fg: #d8dbe0; --muted: #8a909a; --line: #34373e; --button: #33363d; --button-hover: #3d4048; --field: #1b1d21; --accent: #3c74d6; --accent-fg: #ffffff }\n";
 const UI_LIGHT: &str = ":root { --bg: #f4f5f7; --panel: #e9ebef; --fg: #24292f; --muted: #6a717c; --line: #d0d4da; --button: #dcdfe4; --button-hover: #cfd3d9; --field: #ffffff; --accent: #2f6fd6; --accent-fg: #ffffff }\n";
@@ -54,6 +95,84 @@ fn theme(dark: bool) -> String {
 /// Register the widgets, load the markup, make it the root and fill the
 /// file tree from the asset folder `project`.
 pub fn load(ui: &mut Ui) -> Demo {
+    let mut demo = build(ui, PROJECT);
+    let files = ui.asset_list(PROJECT);
+    demo.fill_tree(ui, files);
+    demo
+}
+
+/// Show the files of `folder` on disk, with language servers from
+/// `config` (`Config::load` reads the user's and the folder's settings).
+/// The file list is made on a thread; it shows at a later update.
+pub fn load_folder(ui: &mut Ui, folder: &Path, config: Config) -> Demo {
+    let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    ui.set_assets(renderfi::DirAssets::new(&folder));
+    ui.set_url_source(FileUrls);
+    let mut demo = build(ui, "");
+    let mut lsp = Lsp::new(config);
+    lsp.add_folder(&folder);
+    demo.lsp = Some(lsp);
+    if let Some(b) = ui.find("lsp-buttons") {
+        let _ = ui.set(b, "display", "flex");
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = folder.clone();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        list_files(&dir, &dir, &mut out);
+        out.sort();
+        let _ = tx.send(out);
+    });
+    demo.listing = Some(rx);
+    demo.root = Some(folder);
+    demo
+}
+
+/// The files under `dir` (paths from `root`), without hidden files and
+/// build folders, up to [`MAX_FILES`].
+fn list_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if out.len() >= MAX_FILES || name.starts_with('.') {
+            continue;
+        }
+        match e.file_type() {
+            Ok(t) if t.is_dir() && !SKIP.contains(&name.as_str()) => list_files(root, &e.path(), out),
+            Ok(t) if t.is_file() => {
+                if let Ok(rel) = e.path().strip_prefix(root) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `file://` URLs for files outside the folder (a definition in a
+/// library): read on a thread, like the folder's own files.
+struct FileUrls;
+
+impl AssetSource for FileUrls {
+    fn read(&self, _path: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        None
+    }
+    fn is_async(&self) -> bool {
+        true
+    }
+    fn request(&self, path: &str, sink: AssetSink) {
+        let file = rf_util::uri::file_uri_to_path(path);
+        std::thread::spawn(move || {
+            let r = file.ok_or_else(|| "not a file URL".to_string()).and_then(|p| std::fs::read(p).map_err(|e| e.to_string()));
+            sink.finish(r);
+        });
+    }
+}
+
+/// The markup, the theme and an empty demo.
+fn build(ui: &mut Ui, prefix: &str) -> Demo {
     rf_widgets::register(ui).expect("widget types");
     let markup = match ui.read_asset("code.rfml") {
         Some(bytes) => String::from_utf8(bytes).expect("code.rfml is UTF-8"),
@@ -62,28 +181,168 @@ pub fn load(ui: &mut Ui) -> Demo {
     let root = ui.load_markup(&markup).unwrap_or_else(|e| panic!("code.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     ui.set_stylesheet("theme", &theme(true)).expect("theme");
-    let mut demo = Demo { tabs: Vec::new(), current: None, dark: true, minimap: false, find: FindOptions::default(), rows: Vec::new() };
-    let files = ui.find("files").unwrap();
-    let mut folder = String::new();
-    for path in ui.asset_list(PROJECT) {
-        let rel = path.strip_prefix(PROJECT).unwrap_or(&path).trim_start_matches('/').to_string();
-        let (dir, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
-        if dir != folder {
-            folder = dir.to_string();
-            let f = ui.add(Some(files), "text", "").unwrap();
-            ui.set_class(f, "folder", true).unwrap();
-            ui.set(f, "text", format!("{dir}/")).unwrap();
-        }
-        let row = ui.add(Some(files), "text", "").unwrap();
-        ui.set_class(row, "file", true).unwrap();
-        ui.set(row, "text", if dir.is_empty() { name.to_string() } else { format!("  {name}") }).unwrap();
-        ui.set(row, "on-click", format!("open:{path}")).unwrap();
-        demo.rows.push((path, row));
+    Demo {
+        tabs: Vec::new(),
+        current: None,
+        dark: true,
+        minimap: false,
+        find: FindOptions::default(),
+        rows: Vec::new(),
+        prefix: prefix.to_string(),
+        root: None,
+        lsp: None,
+        reveal: Vec::new(),
+        picks: Vec::new(),
+        pick_nodes: Vec::new(),
+        renaming: None,
+        listing: None,
+        wake: None,
     }
-    demo
 }
 
 impl Demo {
+    /// Rows in the file tree for these asset paths (sorted).
+    fn fill_tree(&mut self, ui: &mut Ui, paths: Vec<String>) {
+        let files = ui.find("files").unwrap();
+        let mut folder = String::new();
+        for path in paths {
+            let rel = path.strip_prefix(self.prefix.as_str()).unwrap_or(&path).trim_start_matches('/').to_string();
+            let (dir, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
+            if dir != folder {
+                folder = dir.to_string();
+                let f = ui.add(Some(files), "text", "").unwrap();
+                ui.set_class(f, "folder", true).unwrap();
+                ui.set(f, "text", format!("{dir}/")).unwrap();
+            }
+            let row = ui.add(Some(files), "text", "").unwrap();
+            ui.set_class(row, "file", true).unwrap();
+            ui.set(row, "text", if dir.is_empty() { name.to_string() } else { format!("  {name}") }).unwrap();
+            ui.set(row, "on-click", format!("open:{path}")).unwrap();
+            self.rows.push((path, row));
+        }
+    }
+
+    /// The callback that wakes the event loop when a server sent something
+    /// or the file list is ready.
+    pub fn set_wake_callback(&mut self, f: WakeFn) {
+        if let Some(l) = &mut self.lsp {
+            let w = f.clone();
+            l.set_wake_callback(move || w());
+        }
+        self.wake = Some(f);
+    }
+
+    /// When the demo has timed work (a server restart, a refresh).
+    pub fn timeout(&self) -> Option<std::time::Duration> {
+        self.lsp.as_ref().and_then(|l| l.timeout())
+    }
+
+    /// The language servers (None for the sample project).
+    pub fn lsp(&mut self) -> Option<&mut Lsp> {
+        self.lsp.as_mut()
+    }
+
+    /// The file of a tab on disk.
+    fn disk_path(&self, path: &str) -> Option<PathBuf> {
+        if path.starts_with("file://") {
+            return rf_util::uri::file_uri_to_path(path);
+        }
+        Some(self.root.as_ref()?.join(path))
+    }
+
+    /// The tab path of a file on disk: from the folder, or a `file://` URL.
+    fn tab_path(&self, file: &Path) -> String {
+        match self.root.as_ref().and_then(|r| file.strip_prefix(r).ok()) {
+            Some(rel) => rel.to_string_lossy().replace('\\', "/"),
+            None => rf_util::uri::path_to_file_uri(file),
+        }
+    }
+
+    /// True when a language server takes care of this editor.
+    fn served(&self, ed: NodeId) -> bool {
+        self.lsp.as_ref().is_some_and(|l| l.serves(ed))
+    }
+
+    /// Show a place: switch to its tab, or open the file in a new tab and
+    /// show the place when it is in.
+    pub fn show_location(&mut self, ui: &mut Ui, at: &Location) {
+        let path = self.tab_path(&at.path);
+        match self.tabs.iter().position(|t| t.path == path) {
+            Some(i) if self.tabs[i].loaded => {
+                self.show(ui, i);
+                select_location(ui, self.tabs[i].editor, at);
+            }
+            _ => {
+                self.reveal.retain(|r| r.0 != path);
+                self.reveal.push((path.clone(), at.clone()));
+                self.open(ui, &path);
+            }
+        }
+    }
+
+    fn show_picks(&mut self, ui: &mut Ui, title: &str, labels: Vec<String>, picks: Vec<Pick>) {
+        for n in self.pick_nodes.drain(..) {
+            let _ = ui.destroy(n);
+        }
+        let (Some(bar), Some(list)) = (ui.find("pickbar"), ui.find("picks")) else { return };
+        let _ = ui.set(bar, "display", "flex");
+        if let Some(t) = ui.find("pick-title") {
+            let _ = ui.set(t, "text", title);
+        }
+        for (i, label) in labels.into_iter().enumerate().take(12) {
+            let b = ui.add(Some(list), "box", "").unwrap();
+            ui.set_class(b, "btn", true).unwrap();
+            ui.set(b, "on-click", format!("pick:{i}")).unwrap();
+            let t = ui.add(Some(b), "text", "").unwrap();
+            ui.set(t, "text", label).unwrap();
+            self.pick_nodes.push(b);
+        }
+        self.picks = picks;
+    }
+
+    fn hide(&self, ui: &mut Ui, id: &str) {
+        if let Some(n) = ui.find(id) {
+            let _ = ui.set(n, "display", "none");
+        }
+    }
+
+    /// What the language servers want done.
+    fn lsp_events(&mut self, ui: &mut Ui) {
+        let Some(l) = &mut self.lsp else { return };
+        for e in l.take_events() {
+            match e {
+                LspEvent::Show(at) => self.show_location(ui, &at),
+                LspEvent::Locations { title, list } => {
+                    let labels = list.iter().map(|l| format!("{}:{}", l.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), l.start.0 + 1)).collect();
+                    self.show_picks(ui, &title, labels, list.into_iter().map(Pick::Place).collect());
+                }
+                LspEvent::CodeActions { titles, .. } if titles.is_empty() => self.message(ui, "no fixes here"),
+                LspEvent::CodeActions { titles, .. } => {
+                    let picks = (0..titles.len()).map(Pick::Fix).collect();
+                    self.show_picks(ui, "Fixes", titles, picks);
+                }
+                LspEvent::RenameReady { node, offset, placeholder } => {
+                    self.renaming = Some((node, offset));
+                    if let (Some(bar), Some(input)) = (ui.find("renamebar"), ui.find("rename")) {
+                        let _ = ui.set(bar, "display", "flex");
+                        let _ = ui.set(input, "text", placeholder);
+                        ui.focus(Some(input));
+                    }
+                }
+                LspEvent::Message { text, .. } => self.message(ui, &text),
+                LspEvent::Edited { files, not_open } if not_open.is_empty() => self.message(ui, &format!("changed {files} open file(s)")),
+                LspEvent::Edited { files, not_open } => self.message(ui, &format!("changed {files} open file(s); {} more need opening", not_open.len())),
+                LspEvent::Status => self.status(ui),
+            }
+        }
+    }
+
+    /// The caret of the current editor.
+    fn caret(&self, ui: &mut Ui) -> Option<(NodeId, usize)> {
+        let ed = self.editor()?;
+        Some((ed, code::selections(ui, ed).first().map_or(0, |s| s.1)))
+    }
+
     /// The editor of the current tab.
     pub fn editor(&self) -> Option<NodeId> {
         self.current.map(|i| self.tabs[i].editor)
@@ -152,6 +411,9 @@ impl Demo {
     fn close(&mut self, ui: &mut Ui, path: &str) {
         let Some(i) = self.tabs.iter().position(|t| t.path == path) else { return };
         let t = self.tabs.remove(i);
+        if let Some(l) = &mut self.lsp {
+            l.close(t.editor);
+        }
         let _ = ui.destroy(t.tab);
         let _ = ui.destroy(t.editor);
         if self.tabs.is_empty() {
@@ -180,7 +442,8 @@ impl Demo {
         let (pos, carets, lang, problems) = code::with_doc(ui, ed, |d| (d.pos(head), d.sels.len(), d.grammar().map_or("Plain text".to_string(), |g| g.name.clone()), d.diagnostics.len())).unwrap();
         let col = code::with_doc(ui, ed, |d| d.line(pos.line)[..pos.col].chars().count()).unwrap_or(0);
         let place = if carets > 1 { format!("Ln {}, Col {} ({carets} carets)", pos.line + 1, col + 1) } else { format!("Ln {}, Col {}", pos.line + 1, col + 1) };
-        for (id, text) in [("status-pos", place), ("status-lang", lang), ("status-problems", format!("{problems} problem{}", if problems == 1 { "" } else { "s" }))] {
+        let server = self.lsp.as_ref().map_or(String::new(), |l| l.status_text(ed));
+        for (id, text) in [("status-pos", place), ("status-lang", lang), ("status-problems", format!("{problems} problem{}", if problems == 1 { "" } else { "s" })), ("status-lsp", server)] {
             if let Some(n) = ui.find(id) {
                 let _ = ui.set(n, "text", text);
             }
@@ -191,17 +454,34 @@ impl Demo {
     /// True when one arrived (the UI changed).
     pub fn after_update(&mut self, ui: &mut Ui) -> bool {
         let mut any = false;
+        if let Some(files) = self.listing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.listing = None;
+            self.fill_tree(ui, files);
+            any = true;
+        }
         for e in ui.asset_events() {
             let AssetEvent::File { path, data } = e else { continue };
-            let Some(t) = self.tabs.iter_mut().find(|t| t.path == path) else { continue };
+            let Some(i) = self.tabs.iter().position(|t| t.path == path) else { continue };
             match data {
                 Ok(bytes) => {
+                    let ed = self.tabs[i].editor;
                     let text = String::from_utf8_lossy(&bytes);
-                    code::set_text(ui, t.editor, &text);
-                    let _ = ui.set(t.editor, "read-only", false);
-                    t.loaded = true;
-                    let ed = t.editor;
-                    lint(ui, ed);
+                    code::set_text(ui, ed, &text);
+                    let _ = ui.set(ed, "read-only", false);
+                    self.tabs[i].loaded = true;
+                    code::take_events(ui, ed);
+                    let file = self.disk_path(&path);
+                    let served = match (&mut self.lsp, file) {
+                        (Some(l), Some(file)) => l.open(ui, ed, &file),
+                        _ => false,
+                    };
+                    if !served {
+                        lint(ui, ed);
+                    }
+                    if let Some(k) = self.reveal.iter().position(|r| r.0 == path) {
+                        let (_, at) = self.reveal.remove(k);
+                        select_location(ui, ed, &at);
+                    }
                     let lines = code::with_doc(ui, ed, |d| d.line_count()).unwrap_or(0);
                     self.message(ui, &format!("{path}: {lines} lines"));
                 }
@@ -209,6 +489,10 @@ impl Demo {
             }
             any = true;
             self.status(ui);
+        }
+        if let Some(l) = &mut self.lsp {
+            any |= l.update(ui);
+            self.lsp_events(ui);
         }
         any
     }
@@ -332,9 +616,74 @@ impl Demo {
             (_, "emit") if name.starts_with("ed.") => {
                 let ed = a.node;
                 for ev in code::take_events(ui, ed) {
-                    self.editor_event(ui, ed, ev, &mut out);
+                    // the server answers requests it takes; the word lists
+                    // the rest
+                    let took = self.lsp.as_mut().is_some_and(|l| l.handle(ui, ed, &ev));
+                    if !took {
+                        self.editor_event(ui, ed, ev, &mut out);
+                    }
                 }
                 self.status(ui);
+            }
+            ("lsp.format", "click") => {
+                if let Some((ed, _)) = self.caret(ui)
+                    && !self.lsp.as_mut().is_some_and(|l| l.format(ui, ed))
+                {
+                    self.message(ui, "no formatter for this file");
+                }
+            }
+            ("lsp.rename", "click") => {
+                if let Some((ed, at)) = self.caret(ui)
+                    && !self.lsp.as_mut().is_some_and(|l| l.prepare_rename(ui, ed, at))
+                {
+                    self.message(ui, "no rename for this file");
+                }
+            }
+            ("lsp.references", "click") => {
+                if let Some((ed, at)) = self.caret(ui)
+                    && !self.lsp.as_mut().is_some_and(|l| l.goto(ui, ed, at, Goto::References))
+                {
+                    self.message(ui, "no references for this file");
+                }
+            }
+            ("lsp.actions", "click") => {
+                if let Some((ed, _)) = self.caret(ui)
+                    && !self.lsp.as_mut().is_some_and(|l| l.code_actions(ui, ed))
+                {
+                    self.message(ui, "no fixes for this file");
+                }
+            }
+            ("rename.go", "click" | "submit") => {
+                let to = ui.find("rename").and_then(|r| ui.get(r, "text").ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                self.hide(ui, "renamebar");
+                if let (Some((ed, at)), Some(l)) = (self.renaming.take(), &mut self.lsp)
+                    && !to.is_empty()
+                {
+                    l.rename(ui, ed, at, &to);
+                    ui.focus(Some(ed));
+                }
+            }
+            ("rename.close", "click") => {
+                self.renaming = None;
+                self.hide(ui, "renamebar");
+            }
+            ("pick.close", "click") => self.hide(ui, "pickbar"),
+            (_, "click") if name.starts_with("pick:") => {
+                let i: usize = name["pick:".len()..].parse().unwrap_or(usize::MAX);
+                self.hide(ui, "pickbar");
+                match self.picks.get(i) {
+                    Some(Pick::Place(at)) => {
+                        let at = at.clone();
+                        self.show_location(ui, &at);
+                    }
+                    Some(Pick::Fix(k)) => {
+                        let k = *k;
+                        if let Some(l) = &mut self.lsp {
+                            l.apply_code_action(ui, k);
+                        }
+                    }
+                    None => {}
+                }
             }
             _ => {}
         }
@@ -362,7 +711,9 @@ impl Demo {
             CodeEvent::Copy(text) | CodeEvent::Cut(text) => out.push(Effect::Copy(text)),
             CodeEvent::Paste => out.push(Effect::Paste),
             CodeEvent::Save => {
-                lint(ui, ed);
+                if !self.served(ed) {
+                    lint(ui, ed);
+                }
                 self.message(ui, "saved (the demo keeps files in memory)");
             }
             CodeEvent::Find { .. } => self.open_find(ui),
@@ -389,6 +740,14 @@ impl Demo {
             }
             _ => {}
         }
+    }
+}
+
+/// Select a place in an editor that shows its file.
+fn select_location(ui: &mut Ui, ed: NodeId, at: &Location) {
+    if let Some((a, b)) = code::with_doc(ui, ed, |d| at.range_in(d)) {
+        code::set_selections(ui, ed, &[(a, b)]);
+        ui.focus(Some(ed));
     }
 }
 
