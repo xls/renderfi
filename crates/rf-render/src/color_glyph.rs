@@ -64,7 +64,7 @@ pub fn rasterize(fonts: &FontCollection, key: &ColorGlyphKey, max_size: u32) -> 
     let alpha = key.color >> 24;
     if alpha < 255 {
         for p in &mut mask.pixels {
-            let ch = |shift: u32| (((*p >> shift) & 0xFF) * alpha + 127) / 255 << shift;
+            let ch = |shift: u32| ((((*p >> shift) & 0xFF) * alpha + 127) / 255) << shift;
             *p = ch(24) | ch(16) | ch(8) | ch(0);
         }
     }

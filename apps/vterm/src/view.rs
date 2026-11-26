@@ -120,12 +120,12 @@ pub struct Metrics {
     pub font_size: f32,
 }
 
-/// One piece of a row's text.
+/// One piece of a row's text, with the face its text node shows now.
 #[derive(Clone, Copy, PartialEq)]
 enum Piece {
-    Span(NodeId),
+    Span(NodeId, Face),
     /// An inline box with a text node inside, for one odd character.
-    Boxed(NodeId, NodeId),
+    Boxed(NodeId, NodeId, Face),
 }
 
 /// What a row wants to show (built from the cells).
@@ -139,10 +139,10 @@ struct RowPlan {
     lines: Vec<(usize, usize, u32, bool)>,
 }
 
-/// The face of a run: `BOLD`, `ITALIC` or both.
-type Face = u8;
-const BOLD: Face = 1;
-const ITALIC: Face = 2;
+/// The face of a run: the `BOLD` and `ITALIC` flags of its cells.
+type Face = u16;
+const BOLD: Face = flags::BOLD;
+const ITALIC: Face = flags::ITALIC;
 
 enum PlanPiece {
     /// Text, color, face.
@@ -446,7 +446,7 @@ fn plan_row(plan: &mut RowPlan, line: &Row, cols: usize, sel: Option<(usize, usi
             }
         }
         let ch = if a.has(flags::HIDDEN) { ' ' } else { cell.ch };
-        let look = (fg, if a.has(flags::BOLD) { BOLD } else { 0 } | if a.has(flags::ITALIC) { ITALIC } else { 0 });
+        let look = (fg, a.flags & (BOLD | ITALIC));
         if ch == ' ' {
             // spaces join any run: their color does not show
             run.push(' ');
@@ -476,7 +476,7 @@ fn apply_row(ui: &mut Ui, rv: &mut RowView, plan: &RowPlan, m: Metrics) {
     for (i, p) in plan.pieces.iter().enumerate() {
         let want_box = matches!(p, PlanPiece::Boxed(..));
         let fits = match rv.pieces.get(i) {
-            Some(Piece::Span(_)) => !want_box,
+            Some(Piece::Span(..)) => !want_box,
             Some(Piece::Boxed(..)) => want_box,
             None => false,
         };
@@ -484,41 +484,45 @@ fn apply_row(ui: &mut Ui, rv: &mut RowView, plan: &RowPlan, m: Metrics) {
             if i < rv.pieces.len() {
                 let old = rv.pieces.remove(i);
                 let _ = ui.destroy(match old {
-                    Piece::Span(n) | Piece::Boxed(n, _) => n,
+                    Piece::Span(n, _) | Piece::Boxed(n, _, _) => n,
                 });
             }
             let piece = if want_box {
                 let b = ui.add(None, "box", "").expect("box");
                 let t = ui.add(Some(b), "text", "").expect("text");
                 let _ = ui.set(b, atoms::HEIGHT, Length::px(m.cell_h));
-                Piece::Boxed(b, t)
+                Piece::Boxed(b, t, 0)
             } else {
-                Piece::Span(ui.add(None, "span", "").expect("span"))
+                Piece::Span(ui.add(None, "span", "").expect("span"), 0)
             };
             let node = match piece {
-                Piece::Span(n) | Piece::Boxed(n, _) => n,
+                Piece::Span(n, _) | Piece::Boxed(n, _, _) => n,
             };
             let _ = ui.insert_child(rv.text, i, node);
             rv.pieces.insert(i, piece);
         }
-        let look = |ui: &mut Ui, n: NodeId, text: &str, color: u32, face: Face| {
+        // text and color, and the face when it is not the one the node has
+        let look = |ui: &mut Ui, n: NodeId, text: &str, color: u32, face: Face, shown: &mut Face| {
             let _ = ui.set(n, atoms::TEXT, text);
             let _ = ui.set(n, atoms::COLOR, Value::Color(color));
-            let _ = ui.set(n, atoms::FONT_WEIGHT, if face & BOLD != 0 { "bold" } else { "normal" });
-            let _ = ui.set(n, atoms::FONT_STYLE, if face & ITALIC != 0 { "italic" } else { "normal" });
+            if face != *shown {
+                let _ = ui.set(n, atoms::FONT_WEIGHT, if face & BOLD != 0 { "bold" } else { "normal" });
+                let _ = ui.set(n, atoms::FONT_STYLE, if face & ITALIC != 0 { "italic" } else { "normal" });
+                *shown = face;
+            }
         };
-        match (p, rv.pieces[i]) {
-            (PlanPiece::Run(text, color, face), Piece::Span(n)) => look(ui, n, text, *color, *face),
-            (PlanPiece::Boxed(text, color, face, cells), Piece::Boxed(b, t)) => {
-                let _ = ui.set(b, atoms::WIDTH, Length::px(*cells as f32 * m.cell_w));
-                look(ui, t, text, *color, *face);
+        match (p, &mut rv.pieces[i]) {
+            (PlanPiece::Run(text, color, face), Piece::Span(n, shown)) => look(ui, *n, text, *color, *face, shown),
+            (PlanPiece::Boxed(text, color, face, cells), Piece::Boxed(b, t, shown)) => {
+                let _ = ui.set(*b, atoms::WIDTH, Length::px(*cells as f32 * m.cell_w));
+                look(ui, *t, text, *color, *face, shown);
             }
             _ => unreachable!(),
         }
     }
     for p in rv.pieces.drain(plan.pieces.len()..) {
         let _ = ui.destroy(match p {
-            Piece::Span(n) | Piece::Boxed(n, _) => n,
+            Piece::Span(n, _) | Piece::Boxed(n, _, _) => n,
         });
     }
     // backgrounds and lines
