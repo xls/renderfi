@@ -185,6 +185,11 @@ pub const ATOMS: &[&str] = &[
     "on-drag",
     "on-drop",
     "drop-accept",
+    "validity",
+    "valid",
+    "invalid",
+    "user-invalid",
+    "described-by",
     "box",
     "text-key",
     "text-args",
@@ -198,6 +203,13 @@ pub const ATOMS: &[&str] = &[
     "on-change",
     "on-submit",
     "password",
+    "required",
+    "min-length",
+    "max-length",
+    "pattern",
+    "min",
+    "max",
+    "validate",
     "textarea",
     "tab-inserts",
     "resizes",
@@ -399,37 +411,49 @@ pub mod atoms {
     pub const ON_DRAG: Atom = Atom(176);
     pub const ON_DROP: Atom = Atom(177);
     pub const DROP_ACCEPT: Atom = Atom(178);
-    pub const BOX: Atom = Atom(179);
-    pub const TEXT_KEY: Atom = Atom(180);
-    pub const TEXT_ARGS: Atom = Atom(181);
-    pub const SVG: Atom = Atom(182);
-    pub const SRC: Atom = Atom(183);
-    pub const PLACEHOLDER: Atom = Atom(184);
-    pub const ON_LOAD: Atom = Atom(185);
-    pub const ON_ERROR: Atom = Atom(186);
-    pub const INPUT: Atom = Atom(187);
-    pub const PLACEHOLDER_KEY: Atom = Atom(188);
-    pub const ON_CHANGE: Atom = Atom(189);
-    pub const ON_SUBMIT: Atom = Atom(190);
-    pub const PASSWORD: Atom = Atom(191);
-    pub const TEXTAREA: Atom = Atom(192);
-    pub const TAB_INSERTS: Atom = Atom(193);
-    pub const RESIZES: Atom = Atom(194);
-    pub const AXIS: Atom = Atom(195);
-    pub const HORIZONTAL: Atom = Atom(196);
-    pub const VERTICAL: Atom = Atom(197);
-    pub const INVERT: Atom = Atom(198);
-    pub const SPAN: Atom = Atom(199);
-    pub const B: Atom = Atom(200);
-    pub const CODE: Atom = Atom(201);
-    pub const REPEAT: Atom = Atom(202);
-    pub const ROW_HEIGHT: Atom = Atom(203);
-    pub const FIT: Atom = Atom(204);
-    pub const CONTAIN: Atom = Atom(205);
-    pub const COVER: Atom = Atom(206);
-    pub const FILL: Atom = Atom(207);
-    pub const INCLUDE: Atom = Atom(208);
-    pub const CANVAS: Atom = Atom(209);
+    pub const VALIDITY: Atom = Atom(179);
+    pub const VALID: Atom = Atom(180);
+    pub const INVALID: Atom = Atom(181);
+    pub const USER_INVALID: Atom = Atom(182);
+    pub const DESCRIBED_BY: Atom = Atom(183);
+    pub const BOX: Atom = Atom(184);
+    pub const TEXT_KEY: Atom = Atom(185);
+    pub const TEXT_ARGS: Atom = Atom(186);
+    pub const SVG: Atom = Atom(187);
+    pub const SRC: Atom = Atom(188);
+    pub const PLACEHOLDER: Atom = Atom(189);
+    pub const ON_LOAD: Atom = Atom(190);
+    pub const ON_ERROR: Atom = Atom(191);
+    pub const INPUT: Atom = Atom(192);
+    pub const PLACEHOLDER_KEY: Atom = Atom(193);
+    pub const ON_CHANGE: Atom = Atom(194);
+    pub const ON_SUBMIT: Atom = Atom(195);
+    pub const PASSWORD: Atom = Atom(196);
+    pub const REQUIRED: Atom = Atom(197);
+    pub const MIN_LENGTH: Atom = Atom(198);
+    pub const MAX_LENGTH: Atom = Atom(199);
+    pub const PATTERN: Atom = Atom(200);
+    pub const MIN: Atom = Atom(201);
+    pub const MAX: Atom = Atom(202);
+    pub const VALIDATE: Atom = Atom(203);
+    pub const TEXTAREA: Atom = Atom(204);
+    pub const TAB_INSERTS: Atom = Atom(205);
+    pub const RESIZES: Atom = Atom(206);
+    pub const AXIS: Atom = Atom(207);
+    pub const HORIZONTAL: Atom = Atom(208);
+    pub const VERTICAL: Atom = Atom(209);
+    pub const INVERT: Atom = Atom(210);
+    pub const SPAN: Atom = Atom(211);
+    pub const B: Atom = Atom(212);
+    pub const CODE: Atom = Atom(213);
+    pub const REPEAT: Atom = Atom(214);
+    pub const ROW_HEIGHT: Atom = Atom(215);
+    pub const FIT: Atom = Atom(216);
+    pub const CONTAIN: Atom = Atom(217);
+    pub const COVER: Atom = Atom(218);
+    pub const FILL: Atom = Atom(219);
+    pub const INCLUDE: Atom = Atom(220);
+    pub const CANVAS: Atom = Atom(221);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -522,6 +546,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
             BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text." },
             BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
+            BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
+            BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
         ],
     },
     BuiltinType {
@@ -562,6 +588,13 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent after each edit." },
             BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)." },
             BuiltinProp { name: "password", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too." },
+            BuiltinProp { name: "required", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Form validation: the text must not be empty." },
+            BuiltinProp { name: "min-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at least this many characters (when not empty)." },
+            BuiltinProp { name: "max-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at most this many characters. 0: no limit. Typing more is not blocked." },
+            BuiltinProp { name: "pattern", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the whole text must match this pattern (a small regex subset, see the guide)." },
+            BuiltinProp { name: "min", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at least this one. Empty: no limit." },
+            BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
+            BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: names of validators the app registered, separated by spaces." },
         ],
     },
     BuiltinType {

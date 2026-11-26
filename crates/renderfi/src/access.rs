@@ -21,6 +21,9 @@ pub struct AccessNode {
     /// Accessible name: `label`, a label next to it, or (leaf-like roles
     /// only) the text inside.
     pub name: String,
+    /// Read after the name: the text of the node named by `described-by`
+    /// (an error message, a hint). Empty when there is none.
+    pub description: String,
     /// For text fields: the current text.
     pub value: Option<String>,
     /// A text field with more than one line (a textarea).
@@ -61,6 +64,7 @@ impl Ui {
                 virtual_id: 0,
                 role: "group".into(),
                 name: String::new(),
+                description: String::new(),
                 value: None,
                 multiline: false,
                 bounds: self.layout(root).map_or_else(Rect::default, |l| l.rect),
@@ -77,6 +81,13 @@ impl Ui {
     }
 
     /// One line per node, indented: `button "Save" [x y w h] (click)`.
+    /// The accessible name of one node, as in [`Ui::accessibility_tree`]
+    /// (call `update` first). Empty when it has none.
+    pub fn accessible_name(&self, node: NodeId) -> String {
+        let role = self.access_role(node).unwrap_or_else(|| "group".into());
+        self.access_node(node, role, None).map(|n| n.name).unwrap_or_default()
+    }
+
     pub fn dump_accessibility(&self) -> String {
         fn walk(n: &AccessNode, depth: usize, out: &mut String) {
             let _ = write!(out, "{}{}", "  ".repeat(depth), n.role);
@@ -85,6 +96,9 @@ impl Ui {
             }
             if let Some(v) = &n.value {
                 let _ = write!(out, " value={v:?}");
+            }
+            if !n.description.is_empty() {
+                let _ = write!(out, " description={:?}", n.description);
             }
             if n.multiline {
                 out.push_str(" multiline");
@@ -248,11 +262,19 @@ impl Ui {
             Some(Value::Int(i)) => (*i).clamp(0, u32::MAX as i64) as u32,
             _ => 0,
         };
+        // described-by names a node (an error message) by id; a hidden one says nothing
+        let description = self
+            .own_string(node, atoms::DESCRIBED_BY)
+            .and_then(|id| self.find(&id))
+            .filter(|&d| self.layout(d).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))
+            .map(|d| self.text_content(d))
+            .unwrap_or_default();
         Some(AccessNode {
             node,
             virtual_id: 0,
             role,
             name,
+            description,
             value,
             multiline: self.is_textarea(node),
             bounds: l.rect,

@@ -12,6 +12,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-app-kit",
  "rf-bundle",
  "rf-platform",
  "rf-profiler",
@@ -46,6 +47,7 @@ name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-app",
+ "rf-app-kit",
  "rf-bundle",
  "rf-core",
  "rf-http",
@@ -79,10 +81,19 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-metal",
  "rf-platform",
  "rf-profiler",
  "rf-trace",
  "rf-vulkan",
+]
+
+[[package]]
+name = "rf-app-kit"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -135,6 +146,18 @@ name = "rf-markup"
 version = "0.1.0"
 dependencies = [
  "rf-util",
+]
+
+[[package]]
+name = "rf-metal"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
 ]
 
 [[package]]

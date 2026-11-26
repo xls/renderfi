@@ -247,7 +247,7 @@ const EDITOR: &str = r##"
     </menu>
     <menu title="Edit">
       <menu-item on-click="edit.undo" shortcut="Ctrl+Z">Undo</menu-item>
-      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z">Redo</menu-item>
+      <menu-item on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y">Redo</menu-item>
     </menu>
   </menu-bar>
   <box class="card grow"><text id="log" class="muted">Press Ctrl+S</text></box>

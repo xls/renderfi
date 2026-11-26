@@ -332,6 +332,14 @@ impl Property {
         before - self.keys.len()
     }
 
+    /// Put back keys taken from [`Property::keys`] (undo). They keep their
+    /// ids, and new keys get ids none of them has.
+    pub fn set_keys(&mut self, keys: Vec<Keyframe>) {
+        self.next_id = self.next_id.max(keys.iter().map(|k| k.id + 1).max().unwrap_or(1));
+        self.keys = keys;
+        self.sort_keys();
+    }
+
     /// Remove every key; the property keeps `value`.
     pub fn clear_keys(&mut self, value: Vector) {
         self.keys.clear();

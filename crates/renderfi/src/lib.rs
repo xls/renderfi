@@ -27,6 +27,7 @@ mod textfield;
 mod frame;
 mod input;
 mod images;
+pub mod locale;
 mod markup;
 pub mod native;
 mod query;
@@ -456,6 +457,24 @@ impl Ui {
 
     pub fn language(&self) -> Option<&str> {
         self.language.as_ref().map(|(c, _)| c.as_str())
+    }
+
+    /// The text of `key` in the active language. None when no language is
+    /// set or the table has no such key.
+    pub fn translate(&self, key: &str) -> Option<&str> {
+        self.language.as_ref()?.1.get(key).map(String::as_str)
+    }
+
+    /// How the active language writes numbers and dates (its `locale.*`
+    /// keys; English without a language). See [`locale`].
+    pub fn locale(&self) -> locale::Locale<'_> {
+        self.language.as_ref().map(|(_, t)| locale::Locale::from_table(t)).unwrap_or_default()
+    }
+
+    /// The text a node shows: its `text-key` translated (else its `text`),
+    /// with the `text-args` placeholders filled in.
+    pub fn shown_text(&self, node: NodeId) -> String {
+        frame::resolve_text(&self.ctx, node, self.language.as_ref().map(|(_, t)| t)).into_owned()
     }
 
     // ---- frames -----------------------------------------------------------
