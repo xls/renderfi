@@ -20,7 +20,7 @@
 
 use crate::gpu::{Gpu, check, enumerate};
 use crate::vk::*;
-use rf_render::gpu::timing::{GpuZones, QUERIES};
+use rf_render::gpu::{GPU_QUERIES as QUERIES, GpuZones};
 use rf_trace::Site;
 use std::ptr::null;
 

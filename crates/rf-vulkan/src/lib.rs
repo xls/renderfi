@@ -40,8 +40,10 @@ pub use swapchain::SwapchainTarget;
 pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
-use rf_render::gpu::backend::{self, FRAMES_IN_FLIGHT, FrameRing, MAX_PAGE_TEXTURES, PageRef, PageUpload};
-use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, MAX_TARGETS, PageFormat, PipelineKind, as_bytes};
+use rf_render::gpu::{
+    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat, PageRef, PageUpload,
+    PipelineKind, as_bytes, draws, plan_uploads, premultiplied_rgba, read_back,
+};
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -164,6 +166,17 @@ impl VulkanRenderer {
     pub fn new(options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
         let gpu = Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?);
+        Self::with_gpu(gpu, options)
+    }
+
+    /// Another renderer on the same device, for another window: it has its
+    /// own glyph atlas, frames and render targets, and shares the device,
+    /// its queue and the loaded driver. Use it from the same thread.
+    pub fn share_device(&self, options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
+        Self::with_gpu(self.gpu.clone(), options)
+    }
+
+    fn with_gpu(gpu: Arc<Gpu>, options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         // Start with null handles: if a step fails, `Drop` frees what exists.
         let mut r = VulkanRenderer {
             gpu,
@@ -343,7 +356,7 @@ impl VulkanRenderer {
         let t0 = Instant::now();
         let bytes = width as usize * height as usize * 4;
         let source = &self.offscreen.as_ref().expect("made by draw_offscreen").readback.bytes()[..bytes];
-        backend::read_back(&mut surface, source, width as usize * 4);
+        read_back(&mut surface, source, width as usize * 4);
         self.stats.readback_micros = t0.elapsed().as_micros();
         Ok(surface)
     }
@@ -440,9 +453,9 @@ impl VulkanRenderer {
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines = [VK_NULL_HANDLE; 3];
-        for kind in PipelineKind::ALL {
-            if kind.needed(self.builder.frame().batches) {
+        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain)?, VK_NULL_HANDLE, VK_NULL_HANDLE];
+        for kind in PipelineKind::LAZY {
+            if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
                 pipelines[kind as usize] = self.pipeline(target.format, kind)?;
             }
         }
@@ -484,7 +497,7 @@ impl VulkanRenderer {
             imageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             loadOp: VK_ATTACHMENT_LOAD_OP_CLEAR,
             storeOp: VK_ATTACHMENT_STORE_OP_STORE,
-            clearValue: VkClearValue { color: backend::clear_color(clear) },
+            clearValue: VkClearValue { color: premultiplied_rgba(clear) },
             ..Default::default()
         };
         let rendering =
@@ -504,7 +517,7 @@ impl VulkanRenderer {
             (f.vkCmdSetScissor)(cmd, 0, 1, &area);
             (f.vkCmdPushConstants)(cmd, self.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, size.as_ptr() as *const c_void);
             (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &s.instances.buffer, &0);
-            for draw in backend::draws(frame.batches) {
+            for draw in draws(frame.batches) {
                 if draw.bind_pipeline {
                     (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[draw.pipeline as usize]);
                 }
@@ -562,7 +575,7 @@ impl VulkanRenderer {
     fn upload_atlas(&mut self, slot: usize) -> Result<usize, Error> {
         let gpu = self.gpu.clone();
         // offsets of copies must be multiples of 4 (the texel size of BGRA8)
-        let total = backend::plan_uploads(self.builder.atlas(), 1, 4, &mut self.uploads);
+        let total = plan_uploads(self.builder.atlas(), 1, 4, &mut self.uploads);
         let stale_dummies = self.dummies.iter().any(|d| !d.ready);
         if total == 0 && !stale_dummies {
             return Ok(0);

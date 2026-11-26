@@ -28,9 +28,12 @@ cargo run --release -p vterm --example headless         # PNGs of canned termina
 cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
 ```
 
-In vterm: drag to select, **Ctrl+Shift+C** / **Ctrl+Shift+V** copy and
-paste, the wheel and **Shift+PageUp/PageDown** scroll the history. The theme
-(palette included) is `apps/vterm/theme.css`.
+In vterm: drag to select (double click: a word, triple click: a line,
+Alt+drag: a rectangle, Shift+click: extend), **Ctrl+Shift+C** /
+**Ctrl+Shift+V** copy and paste, **Ctrl+click** opens a link, the wheel and
+**Shift+PageUp/PageDown** scroll the history. `vterm --install-terminfo`
+installs its terminfo entry (`TERM=rf-term`). The theme (palette included)
+is `apps/vterm/theme.css`; more in the [guide](docs/guide/app-loop.md#terminal-features).
 
 In the modeler:
 - Hover and click buttons, tools, outliner rows and keyframes.
@@ -149,3 +152,7 @@ about 55 ms (progressive: about 170 ms).
 ## License
 
 MIT. Bundled Noto fonts: SIL OFL 1.1 (`assets/fonts/OFL.txt`).
+
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the backlog and [docs/scripting.md](docs/scripting.md) for the scripting plan.

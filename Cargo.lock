@@ -12,6 +12,8 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-app-kit",
+ "rf-bundle",
  "rf-platform",
  "rf-profiler",
  "rf-render",
@@ -20,11 +22,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "multiwindow"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "nodegraph"
 version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-bundle",
  "rf-platform",
  "rf-widgets",
 ]
@@ -34,7 +46,10 @@ name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-app",
+ "rf-app-kit",
+ "rf-bundle",
  "rf-core",
+ "rf-http",
  "rf-image",
  "rf-layout",
  "rf-markup",
@@ -64,10 +79,26 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-metal",
  "rf-platform",
  "rf-profiler",
  "rf-trace",
  "rf-vulkan",
+]
+
+[[package]]
+name = "rf-app-kit"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
+]
+
+[[package]]
+name = "rf-bundle"
+version = "0.1.0"
+dependencies = [
+ "rf-image",
 ]
 
 [[package]]
@@ -86,12 +117,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-d3d12"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-syslib",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-dbus"
 version = "0.1.0"
 
 [[package]]
 name = "rf-gen"
 version = "0.1.0"
+
+[[package]]
+name = "rf-http"
+version = "0.1.0"
+dependencies = [
+ "rf-syslib",
+]
 
 [[package]]
 name = "rf-image"
@@ -109,8 +160,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-metal"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-platform"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-profiler"
@@ -135,6 +201,10 @@ dependencies = [
 
 [[package]]
 name = "rf-svg"
+version = "0.1.0"
+
+[[package]]
+name = "rf-syslib"
 version = "0.1.0"
 
 [[package]]

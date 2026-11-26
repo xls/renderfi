@@ -33,6 +33,29 @@
 //! Wayland and X11 another app has to send it. Waiting never blocks the
 //! event loop.
 //!
+//! [`Window::set_clipboard_data`] and [`Window::request_clipboard_data`]
+//! move other formats ([`MimeData`]: HTML, PNG images, file lists) and use
+//! the primary selection too ([`Selection::Primary`], the middle-click
+//! paste of Linux).
+//!
+//! # Drag and drop
+//!
+//! Into a window: [`Event::DragEnter`], [`Event::DragMove`] and
+//! [`Event::DragLeave`] follow a drag from another app (or another of our
+//! windows). Answer each enter and move with [`Window::accept_drop`]: the
+//! format you take, and copy or move. When the user drops, the data of
+//! that format arrives as [`Event::Drop`].
+//!
+//! Out of a window: [`Window::start_drag`] while a mouse button is held
+//! (usually when a drag inside the app leaves the window). The system owns
+//! the pointer until the drop; [`Event::DragEnded`] says what the target did.
+//!
+//! # Several windows
+//!
+//! A platform serves any number of windows. Every event names its window
+//! ([`Event::window`]). [`WindowDesc::popup`] makes a popup (a menu that may
+//! reach out of its parent window).
+//!
 //! Input methods (for Chinese, Japanese, Korean and more) are off until a
 //! text field has focus: call [`Window::set_ime_allowed`] then, and
 //! [`Window::set_ime_cursor_area`] whenever the caret moves, so the
@@ -47,8 +70,12 @@ use std::fmt;
 use std::sync::Arc;
 
 mod backend;
+mod data;
 mod keysym;
 
+pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
+
+use backend::clipboard::Want;
 use backend::{BackendImpl, WakeImpl, WindowImpl};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -63,12 +90,34 @@ pub struct WindowDesc {
     pub resizable: bool,
     /// Wayland app_id / X11 WM_CLASS.
     pub app_id: String,
+    /// Makes a popup of another window instead of a normal window.
+    pub popup: Option<Popup>,
 }
 
 impl Default for WindowDesc {
     fn default() -> Self {
-        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into() }
+        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into(), popup: None }
     }
+}
+
+/// A popup: a window without a frame, placed next to a rectangle of its
+/// parent (a menu below its button, a context menu at the pointer). It
+/// may reach out of the parent, and the window system moves it (flips it
+/// above or to the left, or slides it) to keep it on the screen.
+///
+/// `width` and `height` of the [`WindowDesc`] are its size. With `grab`
+/// the backend closes it (sends [`Event::CloseRequested`]) when the user
+/// clicks elsewhere; the app then drops the window. Open popups with
+/// `grab` right after a click or key press: Wayland refuses the grab
+/// otherwise. A popup whose parent is a popup is a sub-menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Popup {
+    pub parent: WindowId,
+    /// Logical rectangle in the parent: x, y, width, height. The popup's
+    /// top-left corner goes to the rectangle's bottom-left corner.
+    pub anchor: (i32, i32, u32, u32),
+    /// Take the keyboard and the pointer while open (menus).
+    pub grab: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +244,62 @@ pub enum Event {
     /// The answer to [`Window::request_clipboard`]. `None` when the
     /// clipboard is empty, holds no text, or the other app did not answer.
     Clipboard { window: WindowId, text: Option<String> },
+    /// The answer to [`Window::request_clipboard_data`]: the first wanted
+    /// format that was offered, `None` when none was or the transfer failed.
+    ClipboardData { window: WindowId, selection: Selection, data: Option<DataItem> },
+    /// A drag from another app (or another of our windows) entered the
+    /// window. `mimes` are the formats it offers. Answer with
+    /// [`Window::accept_drop`]; until then a drop is refused.
+    DragEnter { window: WindowId, x: f32, y: f32, mimes: Vec<String> },
+    /// The drag moved over the window. Answer with `accept_drop` again when
+    /// the place under the pointer takes other formats.
+    DragMove { window: WindowId, x: f32, y: f32 },
+    /// The drag left the window, or was cancelled.
+    DragLeave { window: WindowId },
+    /// The user dropped on the window and the data of the accepted format
+    /// arrived (`None`: the source did not send it). No `DragLeave` follows.
+    Drop { window: WindowId, x: f32, y: f32, action: DragAction, data: Option<DataItem> },
+    /// A drag started with [`Window::start_drag`] is over. `action` is what
+    /// the target did: after `Move` delete the data. `None`: cancelled, or
+    /// dropped where nobody took it.
+    DragEnded { window: WindowId, action: Option<DragAction> },
+}
+
+impl Event {
+    /// The window the event is for.
+    pub fn window(&self) -> WindowId {
+        match self {
+            Event::Resized { window, .. }
+            | Event::CloseRequested { window }
+            | Event::RedrawRequested { window }
+            | Event::Focused { window, .. }
+            | Event::PointerMoved { window, .. }
+            | Event::PointerLeft { window }
+            | Event::PointerButton { window, .. }
+            | Event::Wheel { window, .. }
+            | Event::Key { window, .. }
+            | Event::Text { window, .. }
+            | Event::ImePreedit { window, .. }
+            | Event::Clipboard { window, .. }
+            | Event::ClipboardData { window, .. }
+            | Event::DragEnter { window, .. }
+            | Event::DragMove { window, .. }
+            | Event::DragLeave { window }
+            | Event::Drop { window, .. }
+            | Event::DragEnded { window, .. } => *window,
+        }
+    }
+}
+
+/// Drag and drop calls of a window, recorded by the headless backend. See
+/// [`Window::drag_state`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DragState {
+    /// The last [`Window::accept_drop`]: the format and the action, `None`
+    /// when refused.
+    pub accepted: Option<(String, DragAction)>,
+    /// The last [`Window::start_drag`]: the data and the allowed actions.
+    pub started: Option<(MimeData, Vec<DragAction>)>,
 }
 
 /// What a window asked of the input method. See [`Window::ime_state`].
@@ -221,6 +326,10 @@ impl std::error::Error for Error {}
 pub enum RawHandle {
     Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
     Xlib { display: *mut std::ffi::c_void, window: u64 },
+    /// macOS: the window's content view (`NSView*`) and the `NSWindow*`.
+    AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
+    /// iOS: the `UIView*` the app draws into.
+    UiKit { ui_view: *mut std::ffi::c_void },
     Headless,
 }
 
@@ -315,6 +424,13 @@ impl Platform {
     pub fn inject(&mut self, event: Event) {
         self.backend.inject(event);
     }
+    /// Headless only: the user drops `data` on `window` at (x, y). Queues
+    /// `Event::Drop` with the item of the format the window accepted (see
+    /// [`Window::accept_drop`]), or `DragLeave` when it refused. Real
+    /// backends queue a `Drop` with the first item.
+    pub fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
+        self.backend.inject_drop(window, x, y, data);
+    }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
         Waker { imp: self.backend.waker() }
@@ -378,13 +494,48 @@ impl Window {
     /// Wayland only accepts this right after user input (a key press or a
     /// click on one of our windows); otherwise the compositor ignores it.
     pub fn set_clipboard(&mut self, text: &str) {
-        self.imp.set_clipboard(text);
+        self.imp.set_selection(Selection::Clipboard, MimeData::from_text(text));
     }
     /// Asks for the clipboard text. The answer comes later from
     /// [`Platform::wait_events`] as [`Event::Clipboard`] for this window.
     /// Each call gets exactly one answer.
     pub fn request_clipboard(&mut self) {
-        self.imp.request_clipboard();
+        self.imp.request_selection(Selection::Clipboard, Want::Text);
+    }
+    /// Puts `data` on a clipboard, in all its formats. Other apps pick the
+    /// format they like best; text is also offered under the old text
+    /// names. The same Wayland rule as for [`Window::set_clipboard`]
+    /// applies (the primary selection may also be set after a drag
+    /// selection).
+    pub fn set_clipboard_data(&mut self, selection: Selection, data: MimeData) {
+        self.imp.set_selection(selection, data);
+    }
+    /// Asks for clipboard data in the first of `mimes` that the clipboard
+    /// offers ([`mime::TEXT`] finds any text and gives UTF-8). The answer
+    /// comes later as [`Event::ClipboardData`]; each call gets exactly one.
+    pub fn request_clipboard_data(&mut self, selection: Selection, mimes: &[&str]) {
+        self.imp.request_selection(selection, Want::Mimes(mimes.iter().map(|m| m.to_string()).collect()));
+    }
+    /// Answers a [`Event::DragEnter`] or [`Event::DragMove`]: take the drop
+    /// in format `mime` (one of the offered ones) with `action`, or refuse
+    /// it (`None`). When the source does not allow `Move`, it is a copy.
+    /// Cheap to call on every move: nothing is sent when nothing changed.
+    pub fn accept_drop(&mut self, mime: Option<&str>, action: DragAction) {
+        self.imp.accept_drop(mime, action);
+    }
+    /// Starts dragging `data` out of the window while a mouse button is
+    /// held (call it from a pointer move). `actions` are what the target
+    /// may do (`Copy` when empty). `icon` is shown under the pointer. The
+    /// window gets no pointer events until [`Event::DragEnded`]; tell the
+    /// UI that its pointer is gone (`renderfi::Input::PointerCancel`).
+    pub fn start_drag(&mut self, data: MimeData, actions: &[DragAction], icon: Option<&DragIcon>) {
+        let actions = if actions.is_empty() { &[DragAction::Copy][..] } else { actions };
+        self.imp.start_drag(data, actions, icon);
+    }
+    /// Headless only: the drag and drop calls of this window. `None` on
+    /// real backends.
+    pub fn drag_state(&self) -> Option<DragState> {
+        self.imp.drag_state()
     }
     /// Turns the input method on or off for this window. Turn it on while
     /// a text field has focus, off otherwise (then keys are plain keys,

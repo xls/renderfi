@@ -89,6 +89,11 @@ pub(crate) struct DataStore {
     repeats: HashMap<String, Vec<Repeat>>,
     /// While building a row: what `item` stands for.
     scope: Option<String>,
+    /// Node types whose markup children are kept as a template
+    /// (`Ui::add_template_type`). Empty for most UIs.
+    pub(crate) template_types: Vec<rf_core::TypeId>,
+    /// Template node -> its children as parsed markup.
+    templates: HashMap<NodeId, Arc<Template>>,
 }
 
 impl DataStore {
@@ -156,6 +161,12 @@ impl Ui {
         Ok(())
     }
 
+    /// The data path that `prop` of `node` is bound to, if any (for undo:
+    /// a widget changes its own property, the store still has the old value).
+    pub fn binding_of(&self, node: NodeId, prop: Atom) -> Option<&str> {
+        self.data.bindings.iter().find(|(_, list)| list.contains(&(node, prop))).map(|(p, _)| p.as_str())
+    }
+
     /// Replace a list. Every `<repeat each={path}>` updates: rows are matched
     /// by key, so kept rows keep their nodes (and their state).
     pub fn set_list(&mut self, path: &str, rows: Vec<Row>) -> Vec<(NodeId, Error)> {
@@ -199,6 +210,59 @@ impl Ui {
         let roots: Vec<NodeId> = template.children.iter().filter_map(|&c| self.build_element(&doc, c, errors, &mut created)).collect();
         self.data.scope = previous;
         roots
+    }
+
+    // ---- templates for widgets (a tree-view's rows) ------------------------
+
+    /// Make `ty` a template type: markup keeps the children of such an
+    /// element as a template instead of building them, like the children
+    /// of `<repeat>`. A widget builds them later, once per row it shows,
+    /// with [`Ui::instantiate_template`].
+    pub fn add_template_type(&mut self, ty: rf_core::TypeId) {
+        if !self.data.template_types.contains(&ty) {
+            self.data.template_types.push(ty);
+        }
+    }
+
+    pub(crate) fn add_template(&mut self, node: NodeId, template: Arc<Template>) {
+        let ctx = &self.ctx;
+        self.data.templates.retain(|n, _| ctx.node(*n).is_some());
+        self.data.templates.insert(node, template);
+    }
+
+    /// Does `node` (of a template type) hold a template from markup?
+    pub fn has_template(&self, node: NodeId) -> bool {
+        self.data.templates.contains_key(&node)
+    }
+
+    /// Build the template kept by `node` once. `{item.x}` inside it is
+    /// bound to the data path `<scope>.x`: show another row in the same
+    /// nodes with `set_data("<scope>.x", ...)`. Returns the new nodes
+    /// (not attached to a parent). Problems become warnings.
+    pub fn instantiate_template(&mut self, node: NodeId, scope: &str) -> Vec<NodeId> {
+        let Some(template) = self.data.templates.get(&node).cloned() else { return Vec::new() };
+        if !valid_path(scope) {
+            self.frame.warn(format!("template scope '{scope}' is not a data path"));
+            return Vec::new();
+        }
+        let mut errs = Vec::new();
+        let nodes = self.instantiate(&template, scope, &mut errs);
+        for e in errs {
+            self.frame.warn(format!("template: {}:{}: {}", e.pos.line, e.pos.col, e.message));
+        }
+        nodes
+    }
+
+    /// The bindings whose data path is below `scope`: (the rest of the
+    /// path, node, property). For widgets that write edits back.
+    pub fn bindings_under(&self, scope: &str) -> Vec<(String, NodeId, Atom)> {
+        let mut out = Vec::new();
+        for (path, list) in &self.data.bindings {
+            if let Some(rest) = path.strip_prefix(scope).and_then(|r| r.strip_prefix('.')) {
+                out.extend(list.iter().filter(|(n, _)| self.ctx.node(*n).is_some()).map(|&(n, a)| (rest.to_string(), n, a)));
+            }
+        }
+        out
     }
 
     fn sync_repeats(&mut self, path: &str) {

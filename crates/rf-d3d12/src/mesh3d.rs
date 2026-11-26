@@ -14,7 +14,7 @@
 //! - Per draw call only root constants change: no per-frame buffers.
 //!
 //! The data of a draw call and the mesh cache are shared code
-//! (`rf_render::gpu::mesh3d`). The shaders are `shaders/hlsl/mesh3d.vs.hlsl`
+//! (`rf_render::gpu::MeshPush`, `MeshCache`). The shaders are `shaders/hlsl/mesh3d.vs.hlsl`
 //! and `shaders/hlsl/mesh3d.ps.hlsl`.
 
 use crate::device::{DescriptorHeap, Error, Gpu, HostBuffer, blend_state, full_area, rasterizer_state, root_constants};
@@ -22,22 +22,17 @@ use crate::renderer::{TARGET_FORMAT, bytecode};
 use crate::shaders;
 use crate::sys::*;
 use crate::targets::TargetPass;
-use rf_render::gpu::backend::clear_color;
-use rf_render::gpu::mesh3d::{MESH_SAMPLES, MESH_VERTEX_SIZE, MeshCache, MeshConstants, grown_size, mesh_draws, view_projection};
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MeshCache, MeshPush, premultiplied_rgba};
 use rf_render::scene3d::Scene3d;
+use rf_render::soft3d::mat_mul;
 use std::ffi::c_void;
 use std::ptr::null;
 
+/// Samples per pixel.
+const SAMPLES: u32 = 4;
 const DEPTH_FORMAT: i32 = DXGI_FORMAT_D32_FLOAT;
 /// Depth 1 = far.
 const DEPTH_CLEAR: D3D12_CLEAR_VALUE = D3D12_CLEAR_VALUE { Format: DEPTH_FORMAT, Color: [1.0, 0.0, 0.0, 0.0] };
-
-/// A mesh on the GPU: the vertices, then the indices, in one buffer.
-struct MeshBuffer {
-    buffer: HostBuffer,
-    index_offset: usize,
-    index_bytes: usize,
-}
 
 pub struct Mesh3d {
     root_signature: Com<ID3D12RootSignature>,
@@ -51,13 +46,13 @@ pub struct Mesh3d {
     /// One view each: of `color` to draw into, and of `depth`.
     color_view: DescriptorHeap,
     depth_view: DescriptorHeap,
-    meshes: MeshCache<MeshBuffer>,
+    meshes: MeshCache<HostBuffer>,
 }
 
 impl Mesh3d {
     pub fn new(gpu: &Gpu) -> Result<Mesh3d, Error> {
         // b0: the constants of a draw call (shaders/hlsl/mesh3d.vs.hlsl)
-        let constants = root_constants(size_of::<MeshConstants>() as u32 / 4, D3D12_SHADER_VISIBILITY_VERTEX);
+        let constants = root_constants(size_of::<MeshPush>() as u32 / 4, D3D12_SHADER_VISIBILITY_VERTEX);
         let root_signature = gpu.create_root_signature(&D3D12_ROOT_SIGNATURE_DESC {
             NumParameters: 1,
             pParameters: &constants,
@@ -97,7 +92,7 @@ impl Mesh3d {
                 PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                 NumRenderTargets: 1,
                 DSVFormat: DEPTH_FORMAT,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: MESH_SAMPLES, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC { Count: SAMPLES, Quality: 0 },
                 ..Default::default()
             };
             desc.RTVFormats[0] = TARGET_FORMAT;
@@ -120,14 +115,18 @@ impl Mesh3d {
     /// recorded: makes the shared images at least `width x height` and frees
     /// meshes the app dropped.
     pub fn prepare(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<(), Error> {
-        self.meshes.begin_frame(drop);
-        let Some(size) = grown_size(self.size, width, height) else { return Ok(()) };
+        // a mesh's buffer is released when the cache drops it
+        self.meshes.begin_frame(FRAMES_IN_FLIGHT, |_| {});
+        if width <= self.size.0 && height <= self.size.1 {
+            return Ok(());
+        }
+        let size = (width.max(self.size.0), height.max(self.size.1));
         gpu.wait_idle(); // no frame may still use the old images
         (self.color, self.depth, self.size) = (None, None, (0, 0));
         // The images keep these states between passes: every pass clears them.
-        let color = gpu.create_texture(size.0, size.1, TARGET_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, MESH_SAMPLES, D3D12_RESOURCE_STATE_RENDER_TARGET, None)?;
+        let color = gpu.create_texture(size.0, size.1, TARGET_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, SAMPLES, D3D12_RESOURCE_STATE_RENDER_TARGET, None)?;
         let depth =
-            gpu.create_texture(size.0, size.1, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, MESH_SAMPLES, D3D12_RESOURCE_STATE_DEPTH_WRITE, Some(&DEPTH_CLEAR))?;
+            gpu.create_texture(size.0, size.1, DEPTH_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, SAMPLES, D3D12_RESOURCE_STATE_DEPTH_WRITE, Some(&DEPTH_CLEAR))?;
         gpu.write_rtv(&self.color_view, 0, &color);
         // a null description: the format and size of the texture
         unsafe { gpu.device.CreateDepthStencilView(depth.as_ptr(), null(), self.depth_view.cpu(0)) };
@@ -143,10 +142,10 @@ impl Mesh3d {
         // the part of the shared images this target uses
         let (viewport, area) = full_area(pass.width, pass.height);
         let (color_view, depth_view) = (self.color_view.cpu(0), self.depth_view.cpu(0));
-        let view_projection = view_projection(scene);
+        let view_projection = mat_mul(&scene.projection, &scene.view);
         unsafe {
             cmd.OMSetRenderTargets(1, &color_view, 0, &depth_view);
-            cmd.ClearRenderTargetView(color_view, &clear_color(scene.clear), 1, &area);
+            cmd.ClearRenderTargetView(color_view, &premultiplied_rgba(scene.clear), 1, &area);
             cmd.ClearDepthStencilView(depth_view, D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR.Color[0], 0, 1, &area);
             cmd.RSSetViewports(1, &viewport);
             cmd.RSSetScissorRects(1, &area);
@@ -155,15 +154,16 @@ impl Mesh3d {
         }
         // what is bound now: the mesh and whether back faces are culled
         let (mut bound, mut culled) = (usize::MAX, None);
-        for d in mesh_draws(scene) {
+        for d in scene.draws.iter().filter(|d| !d.mesh.indices.is_empty()) {
+            // the vertices, then the indices, in one buffer
             let index = self.meshes.get(&d.mesh, |vertices, indices| {
                 let mut buffer = gpu.create_host_buffer((vertices.len() + indices.len()).max(4), false)?;
                 buffer.write(0, vertices);
                 buffer.write(vertices.len(), indices);
-                Ok::<MeshBuffer, Error>(MeshBuffer { buffer, index_offset: vertices.len(), index_bytes: indices.len() })
+                Ok::<HostBuffer, Error>(buffer)
             })?;
-            let m = self.meshes.buffer(index);
-            let constants = MeshConstants::new(&view_projection, scene, d);
+            let m = self.meshes.mesh(index);
+            let constants = MeshPush::new(&view_projection, d, scene.light);
             unsafe {
                 if culled != Some(d.lit) {
                     cmd.SetPipelineState(self.pipelines[d.lit as usize].as_ptr());
@@ -173,12 +173,12 @@ impl Mesh3d {
                     let vertices =
                         D3D12_VERTEX_BUFFER_VIEW { BufferLocation: m.buffer.address, SizeInBytes: m.index_offset as u32, StrideInBytes: MESH_VERTEX_SIZE as u32 };
                     let indices =
-                        D3D12_INDEX_BUFFER_VIEW { BufferLocation: m.buffer.address + m.index_offset as u64, SizeInBytes: m.index_bytes as u32, Format: DXGI_FORMAT_R32_UINT };
+                        D3D12_INDEX_BUFFER_VIEW { BufferLocation: m.buffer.address + m.index_offset as u64, SizeInBytes: (d.mesh.indices.len() * 4) as u32, Format: DXGI_FORMAT_R32_UINT };
                     cmd.IASetVertexBuffers(0, 1, &vertices);
                     cmd.IASetIndexBuffer(&indices);
                     bound = index;
                 }
-                cmd.SetGraphicsRoot32BitConstants(0, size_of::<MeshConstants>() as u32 / 4, &constants as *const MeshConstants as *const c_void, 0);
+                cmd.SetGraphicsRoot32BitConstants(0, size_of::<MeshPush>() as u32 / 4, &constants as *const MeshPush as *const c_void, 0);
                 cmd.DrawIndexedInstanced(d.mesh.indices.len() as u32, 1, 0, 0, 0);
             }
         }

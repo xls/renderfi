@@ -878,15 +878,8 @@ com_interface!(IDXGISwapChain3(0x94d99bdb_f1f8_4ab0_b236_7da0170edab1) {
 
 // ---- kernel32 ----------------------------------------------------------------
 
-pub const INFINITE: u32 = 0xFFFF_FFFF;
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    pub fn CreateEventW(attributes: *const c_void, manual_reset: BOOL, initial_state: BOOL, name: *const u16) -> HANDLE;
-    pub fn WaitForSingleObject(handle: HANDLE, milliseconds: u32) -> u32;
-    pub fn CloseHandle(handle: HANDLE) -> BOOL;
-    pub fn LoadLibraryW(name: *const u16) -> *mut c_void;
-    pub fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
     pub fn QueryPerformanceCounter(count: *mut i64) -> BOOL;
     pub fn QueryPerformanceFrequency(frequency: *mut i64) -> BOOL;
 }

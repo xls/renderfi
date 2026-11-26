@@ -336,3 +336,84 @@ fn transforms_make_local_instances_and_a_clip_entry() {
     assert_eq!(f.instances[0], f.instances[1]);
     assert!(f.batches.iter().all(|b| !b.transformed));
 }
+
+/// A list with every kind of command, and a frame that shows it nested:
+/// at an offset, under a clip, twice in a list that is nested itself, and
+/// inside transforms.
+pub(crate) fn nested_lists(fonts: &FontCollection, font: FontId) -> DisplayList {
+    let mut inner = DisplayList::new();
+    inner.shadow(Rect::new(4.0, 4.0, 40.0, 24.0), 4.0, 6.0, 0x8000_0000);
+    inner.rect(Rect::new(4.0, 4.0, 40.0, 24.0), 4.0, Fill::VerticalGradient(0xFF30_60C0, 0xFF10_2040));
+    inner.border(Rect::new(4.0, 4.0, 40.0, 24.0), 4.0, 1.0, 0xFFFF_FFFF);
+    inner.push_clip(Rect::new(8.0, 0.0, 30.0, 20.0), 5.0);
+    inner.glyphs(0xFFFF_FFFF, text(fonts, font, "Nested", 6.5, 20.25, 13.0));
+    inner.pop_clip();
+    inner.path(triangle(), [1.0, 0.0, 0.0, 1.0, 50.0, 6.0], Some((Paint::Solid(0xFFFF_C040), FillRule::NonZero)), Some((Paint::Solid(0xFF00_0000), stroke(1.5))));
+    inner.push_transform([0.8, 0.6, -0.6, 0.8, 30.0, 40.0], false);
+    inner.rect(Rect::new(0.0, 0.0, 30.0, 10.0), 2.0, Fill::Solid(0xFF40_C060));
+    inner.glyphs(0xFF00_0000, text(fonts, font, "turn", 2.0, 8.0, 9.0));
+    inner.pop_transform();
+    let inner = Arc::new(inner);
+
+    let mut middle = DisplayList::new();
+    middle.rect(Rect::new(0.0, 0.0, 150.0, 70.0), 0.0, Fill::Solid(0xFF28_2C34));
+    middle.list(inner.clone(), (2.0, 3.0));
+    middle.list(inner.clone(), (75.5, 3.25));
+    let middle = Arc::new(middle);
+
+    let mut dl = DisplayList::new();
+    dl.list(inner.clone(), (10.0, 5.0));
+    dl.push_clip(Rect::new(100.0, 10.0, 120.0, 50.0), 8.0);
+    dl.list(middle.clone(), (90.0, 0.0));
+    dl.pop_clip();
+    // inside transforms an offset is in the transform's coordinates
+    dl.push_transform([1.5, 0.0, 0.0, 1.5, 10.0, 90.0], false);
+    dl.list(inner.clone(), (20.0, 4.0));
+    dl.push_transform([0.0, 1.0, -1.0, 0.0, 200.0, 0.0], true);
+    dl.list(middle, (5.0, 10.0));
+    dl.pop_transform();
+    dl.pop_transform();
+    // a transform that only moves, then a nested list in it
+    dl.push_transform([1.0, 0.0, 0.0, 1.0, 0.0, 180.0], false);
+    dl.list(inner, (240.0, 0.0));
+    dl.pop_transform();
+    dl
+}
+
+#[test]
+fn nested_lists_build_the_same_frame_as_their_commands_copied_and_moved() {
+    let (fonts, font) = fonts();
+    let dl = nested_lists(&fonts, font);
+    let flat = dl.flatten();
+    assert!(dl.cmds.iter().any(|c| matches!(c, Cmd::List { .. })) && !flat.cmds.iter().any(|c| matches!(c, Cmd::List { .. })));
+    for scale in [1.0, 1.5] {
+        let mut a = Builder::new(BuilderOptions::default());
+        let mut b = Builder::new(BuilderOptions::default());
+        a.set_lcd(true);
+        b.set_lcd(true);
+        let nested = a.build(&dl, &fonts, 400, 300, scale);
+        let copied = b.build(&flat, &fonts, 400, 300, scale);
+        assert!(nested.instances.len() > 60);
+        assert_eq!(nested.instances, copied.instances, "scale {scale}");
+        assert_eq!(nested.clips, copied.clips);
+        assert_eq!(nested.batches, copied.batches);
+    }
+}
+
+#[test]
+fn a_nested_list_is_not_copied_and_an_offset_moves_everything() {
+    let mut inner = DisplayList::new();
+    inner.push_clip(Rect::new(0.0, 0.0, 50.0, 50.0), 0.0);
+    inner.rect(Rect::new(10.0, 20.0, 30.0, 40.0), 0.0, Fill::Solid(0xFF11_2233));
+    inner.pop_clip();
+    let inner = Arc::new(inner);
+    let mut dl = DisplayList::new();
+    dl.list(inner.clone(), (100.0, 200.0));
+    dl.list(Arc::new(DisplayList::new()), (1.0, 1.0)); // nothing to draw: no command
+    assert_eq!((dl.len(), dl.total_len(), Arc::strong_count(&inner)), (1, 3, 2));
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 600, 600, 2.0);
+    assert_eq!(f.instances.len(), 1);
+    assert_eq!(f.instances[0].rect, [220.0, 440.0, 280.0, 520.0]);
+    assert_eq!(f.clips[f.instances[0].clip as usize].bounds, [200.0, 400.0, 300.0, 500.0], "the clip moved with it");
+}

@@ -14,13 +14,7 @@
 //! - **atlas** ([`Builder::atlas`]): CPU pixels of the sprite pages and the
 //!   region of each page that changed.
 //!
-//! # What a backend does (Vulkan, D3D12; Metal later)
-//!
-//! Everything a backend does that is not a call of its GPU API is shared:
-//! see [`backend`] (frame pacing, draw calls, atlas upload layout, stats),
-//! [`TargetTable`] (render targets), [`mesh3d`] (the 3D pipeline's data) and
-//! [`timing`] (GPU zones for the profiler). A new backend uses those and
-//! adds only API calls.
+//! # What a backend does (rf-vulkan, rf-metal; D3D12 later)
 //!
 //! Per frame:
 //! 1. `let frame = builder.build(list, fonts, width, height, scale);`
@@ -30,7 +24,7 @@
 //!    Then call `builder.uploads_done()`.
 //! 3. Copy `as_bytes(frame.instances)` into a vertex buffer stepped per
 //!    instance and `as_bytes(frame.clips)` into a buffer the vertex shader reads.
-//! 4. For each batch ([`backend::draws`]): bind its mask page and its color page (or any dummy
+//! 4. For each batch: bind its mask page and its color page (or any dummy
 //!    texture for [`NO_PAGE`]) and draw 4 vertices (triangle strip) times
 //!    `batch.count` instances, starting at instance `batch.first`. A batch
 //!    with `transformed` set needs the fragment shader built with
@@ -69,6 +63,14 @@
 //!   sprites as `KIND_LOCAL` instances, read with bilinear filtering: no
 //!   new sprites while something turns or grows.
 //!
+//! # Nested lists
+//!
+//! `Cmd::List` (a cached drawing shared by the frame's list) is walked where
+//! it is: the builder calls itself with the list's offset added, and makes
+//! the same instances as for the commands copied and moved
+//! (`DisplayList::flatten`). Nothing is copied. Inside a transform the
+//! offset is a transform of its own (one more clip entry).
+//!
 //! Render targets (textures the backend fills and an image shows) are the
 //! one more thing a backend does: see `target.rs` and [`RenderTargets`].
 //!
@@ -92,17 +94,19 @@
 //!   the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
-pub mod backend;
-pub mod mesh3d;
+mod backend;
 mod sprites;
 mod target;
-mod target_table;
-pub mod timing;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
-pub use backend::{FRAMES_IN_FLIGHT, FrameStats, PipelineKind};
+pub use backend::{
+    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, plan_uploads, read_back,
+};
+pub use backend::{
+    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, mesh_vertices, premultiplied_rgba,
+    straight_rgba,
+};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
-pub use target_table::{FillJob, MAX_TARGETS, Target, TargetFill, TargetTable};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
@@ -265,6 +269,17 @@ impl Default for BuilderOptions {
     }
 }
 
+/// Glyphs in a list, with the lists nested in it.
+fn glyph_count(cmds: &[Cmd]) -> usize {
+    cmds.iter()
+        .map(|c| match c {
+            Cmd::Glyphs { glyphs, .. } => glyphs.len(),
+            Cmd::List { list, .. } => glyph_count(&list.cmds),
+            _ => 0,
+        })
+        .sum()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BuildStats {
     pub instances: usize,
@@ -296,6 +311,8 @@ pub struct Builder {
     lcd: bool,
     /// The render targets this frame shows (see `target.rs`).
     targets: Vec<std::sync::Arc<crate::Image>>,
+    /// How many `PushTransform` are open.
+    transform_depth: u32,
     stats: BuildStats,
 }
 
@@ -313,6 +330,7 @@ impl Builder {
             path_sprites: Vec::new(),
             lcd: false,
             targets: Vec::new(),
+            transform_depth: 0,
             stats: BuildStats::default(),
         }
     }
@@ -377,17 +395,44 @@ impl Builder {
         self.clip_stack.push((0, Space::Device));
         self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
 
+        self.transform_depth = 0;
+        self.walk(&list.cmds, (0.0, 0.0), fonts, scale);
+        rf_trace::counter!("instances", self.instances.len());
+        rf_trace::counter!("glyphs", glyph_count(&list.cmds));
+        let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
+        self.stats = BuildStats {
+            glyphs_drawn,
+            glyph_micros,
+            instances: self.instances.len(),
+            batches: self.batches.len(),
+            clips: self.clips.len(),
+            sprites_drawn: self.sprites.take_drawn(),
+            atlas_resets: self.stats.atlas_resets,
+            micros: t0.elapsed().as_micros(),
+        };
+        rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
+        self.frame()
+    }
+
+    /// Add the instances of `cmds`, moved by `offset` (logical pixels). A
+    /// nested list (`Cmd::List`) is a call of this function with its offset
+    /// added: its commands are read where they are, not copied. The offset
+    /// moves what is outside every transform; inside one, coordinates
+    /// belong to the transform, so an offset there is one more transform.
+    fn walk(&mut self, cmds: &[Cmd], offset: (f32, f32), fonts: &FontCollection, scale: f32) {
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
-        for cmd in &list.cmds {
+        for cmd in cmds {
             let before = last_rect.take();
             let (group, space) = self.top();
+            let off = if self.transform_depth == 0 { offset } else { (0.0, 0.0) };
             // `KIND_LOCAL` for shapes the shader transforms, else nothing
             let local = if space == Space::Device { 0 } else { KIND_LOCAL };
             match cmd {
+                Cmd::List { list, offset: o } => self.walk_nested(list, (off.0 + o.0, off.1 + o.1), fonts, scale),
                 Cmd::PushClip { rect, radius } => {
                     let parent = self.clips[group];
-                    let r = device_rect(rect, scale);
+                    let r = device_rect(rect, off, scale);
                     let mut clip = Clip { bounds: intersect(&parent.bounds, &device_box(&r, &parent)), ..parent };
                     let mut space = space;
                     if space != Space::Device {
@@ -402,12 +447,13 @@ impl Builder {
                     self.clip_stack.push((self.clips.len() as u32, space));
                     self.clips.push(clip);
                 }
-                Cmd::PushTransform { transform, animating } => self.push_transform(transform, *animating, scale),
-                Cmd::PopClip | Cmd::PopTransform => {
+                Cmd::PushTransform { transform: t, animating } => self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], *animating, scale),
+                Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();
                     }
                 }
+                Cmd::PopTransform => self.pop_transform(),
                 _ if space == Space::Hidden => {}
                 Cmd::Rect { rect, radius, fill } => {
                     let (color0, color1) = match *fill {
@@ -416,14 +462,14 @@ impl Builder {
                     };
                     let radius = clamp_radius(rect, *radius) * scale;
                     let kind = KIND_RECT | local;
-                    if self.push(Instance { rect: device_rect(rect, scale), radius, color0, color1, kind, ..Instance::default() }, None) {
+                    if self.push(Instance { rect: device_rect(rect, off, scale), radius, color0, color1, kind, ..Instance::default() }, None) {
                         last_rect = Some(self.instances.len() - 1);
                     }
                 }
                 Cmd::Border { rect, radius, width, color } => {
                     let border_width = width.min(rect.width / 2.0).min(rect.height / 2.0) * scale;
                     let border = Instance {
-                        rect: device_rect(rect, scale),
+                        rect: device_rect(rect, off, scale),
                         radius: clamp_radius(rect, *radius) * scale,
                         border_width,
                         border_color: *color,
@@ -447,7 +493,7 @@ impl Builder {
                     match crate::glyph::moved(glyphs, &[m[0] * scale, m[1], m[2], m[3] * scale, m[4], m[5]], scale) {
                         // only moved: still on the pixel grid, so hinted as usual
                         // (gray: the shader for transforms has no LCD text)
-                        Some(moved) => self.push_glyphs(*color, &moved, render, fonts, scale, false, 0),
+                        Some(moved) => self.push_glyphs(*color, &moved, render, fonts, scale, false, 0, (0.0, 0.0)),
                         None => self.push_fixed_glyphs(*color, glyphs, fonts, scale),
                     }
                 }
@@ -456,12 +502,13 @@ impl Builder {
                 // with the text), and the same sprites every frame.
                 Cmd::Glyphs { color, glyphs, .. } if space == Space::Animating => {
                     let plain = TextRender { smoothing: Smoothing::Gray, hint: false, contrast: 0.0 };
-                    self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL)
+                    self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL, (0.0, 0.0))
                 }
-                Cmd::Glyphs { color, glyphs, render } => self.push_glyphs(*color, glyphs, render, fonts, scale, self.lcd, 0),
+                Cmd::Glyphs { color, glyphs, render } => self.push_glyphs(*color, glyphs, render, fonts, scale, self.lcd, 0, off),
                 Cmd::Path { path, transform, fill, stroke } => {
                     let clip = &self.clips[group];
-                    let mut device = transform.map(|v| v * scale);
+                    let t = transform;
+                    let mut device = [t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1].map(|v| v * scale);
                     let mut visible = clip.bounds;
                     match space {
                         // sharp sprites, drawn for this transform
@@ -495,7 +542,7 @@ impl Builder {
                     // whole pixels: the shader copies texels 1:1. A transform that
                     // only scales and moves is applied here: scaled once, sharp.
                     let clip = &self.clips[group];
-                    let mut r = device_rect(rect, scale);
+                    let mut r = device_rect(rect, off, scale);
                     let mut local = local;
                     if local != 0 && is_axis_aligned(&clip.matrix()) {
                         (r, local) = (device_box(&r, clip), 0);
@@ -517,7 +564,7 @@ impl Builder {
                 Cmd::Shadow { rect, radius, blur, color } => {
                     let sigma = crate::shadow::sigma(*blur * scale);
                     let reach = crate::shadow::reach(sigma);
-                    let r = device_rect(rect, scale);
+                    let r = device_rect(rect, off, scale);
                     self.push(
                         Instance {
                             rect: [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach],
@@ -533,21 +580,18 @@ impl Builder {
                 }
             }
         }
-        rf_trace::counter!("instances", self.instances.len());
-        rf_trace::counter!("glyphs", list.cmds.iter().map(|c| if let Cmd::Glyphs { glyphs, .. } = c { glyphs.len() } else { 0 }).sum::<usize>());
-        let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
-        self.stats = BuildStats {
-            glyphs_drawn,
-            glyph_micros,
-            instances: self.instances.len(),
-            batches: self.batches.len(),
-            clips: self.clips.len(),
-            sprites_drawn: self.sprites.take_drawn(),
-            atlas_resets: self.stats.atlas_resets,
-            micros: t0.elapsed().as_micros(),
-        };
-        rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
-        self.frame()
+    }
+
+    /// A nested list. Kept out of `walk`, so that loop stays small.
+    #[inline(never)]
+    fn walk_nested(&mut self, list: &DisplayList, offset: (f32, f32), fonts: &FontCollection, scale: f32) {
+        if self.transform_depth == 0 {
+            self.walk(&list.cmds, offset, fonts, scale);
+        } else {
+            self.push_transform(&[1.0, 0.0, 0.0, 1.0, offset.0, offset.1], false, scale);
+            self.walk(&list.cmds, (0.0, 0.0), fonts, scale);
+            self.pop_transform();
+        }
     }
 
     /// The frame made by the last `build`.
@@ -566,6 +610,7 @@ impl Builder {
     /// loop stays small and fast.
     #[inline(never)]
     fn push_transform(&mut self, t: &Transform, animating: bool, scale: f32) {
+        self.transform_depth += 1;
         let (group, space) = self.top();
         let parent = self.clips[group];
         let t = [t[0], t[1], t[2], t[3], t[4] * scale, t[5] * scale];
@@ -608,16 +653,23 @@ impl Builder {
         });
     }
 
+    fn pop_transform(&mut self) {
+        self.transform_depth = self.transform_depth.saturating_sub(1);
+        if self.clip_stack.len() > 1 {
+            self.clip_stack.pop();
+        }
+    }
+
     /// Glyphs on the pixel grid (or, with `local` = `KIND_LOCAL`, the same
     /// sprites read through an animating transform). `lcd`: LCD text can
-    /// be drawn as such here.
+    /// be drawn as such here. `offset` moves the run (logical pixels).
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn push_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], render: &TextRender, fonts: &FontCollection, scale: f32, lcd: bool, local: u32) {
+    fn push_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], render: &TextRender, fonts: &FontCollection, scale: f32, lcd: bool, local: u32, offset: (f32, f32)) {
         let gamma = coverage_gamma(color, render.contrast);
         // the shader skips the exponent when it is 0
         let gamma = if gamma == 1.0 { 0.0 } else { gamma };
-        let mut run = GlyphRun::new(render, scale, lcd);
+        let mut run = GlyphRun::new(render, scale, lcd).with_offset(offset);
         let kind = if run.is_lcd() { KIND_LCD } else { KIND_MASK | local };
         for g in glyphs {
             let (key, [x, y]) = run.place(g);
@@ -723,8 +775,11 @@ impl Builder {
     }
 }
 
-fn device_rect(r: &Rect, scale: f32) -> [f32; 4] {
-    [r.x * scale, r.y * scale, (r.x + r.width) * scale, (r.y + r.height) * scale]
+/// `r` moved by `off`, in device pixels.
+#[inline(always)]
+fn device_rect(r: &Rect, off: (f32, f32), scale: f32) -> [f32; 4] {
+    let (x, y) = (r.x + off.0, r.y + off.1);
+    [x * scale, y * scale, (x + r.width) * scale, (y + r.height) * scale]
 }
 
 /// The part two rectangles share (empty at the first one's corner if none).
@@ -785,4 +840,4 @@ pub trait Renderer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

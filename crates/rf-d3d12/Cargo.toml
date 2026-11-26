@@ -14,6 +14,7 @@ precompiled-shaders = []
 rf-render = { path = "../rf-render" }
 rf-text = { path = "../rf-text" }
 rf-trace = { path = "../rf-trace" }
+rf-syslib = { path = "../rf-syslib" }
 
 [dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }

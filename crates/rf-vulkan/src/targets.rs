@@ -12,18 +12,15 @@
 //! - A display list is drawn into a target as a small frame of its own,
 //!   with the same code that draws a window frame.
 //!
-//! The names, sizes and states of the targets are kept by shared code
-//! (`rf_render::gpu::TargetTable`); this file makes the textures and
-//! records the passes.
-//!
 //! A renderer without targets holds an empty map and no Vulkan objects.
 
 use crate::gpu::{Error, Image};
 use crate::mesh3d::Mesh3d;
 use crate::vk::*;
 use crate::{Attachment, VulkanRenderer};
+use rf_render::gpu::FRAMES_IN_FLIGHT;
 use rf_render::DisplayList;
-use rf_render::gpu::{FRAMES_IN_FLIGHT, RenderTargets, TargetFill, TargetTable};
+use rf_render::gpu::{RenderTargets, TargetFill, TargetTable};
 use rf_render::scene3d::Scene3d;
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -73,17 +70,13 @@ pub struct TargetPass {
 /// App code that fills a target. See [`TargetPass`].
 pub type TargetRenderer = rf_render::gpu::TargetRenderer<TargetPass>;
 
-/// The texture of a target and the descriptor set that binds it to the UI
+/// A target's texture and the descriptor set that binds it to the UI
 /// fragment shader.
-#[derive(Clone, Copy)]
-struct TargetTexture {
-    image: Image,
-    set: VkDescriptorSet,
-}
+type Texture = (Image, VkDescriptorSet);
 
 #[derive(Default)]
 pub(crate) struct Targets {
-    table: TargetTable<TargetTexture, TargetPass>,
+    table: TargetTable<Texture, TargetPass>,
     /// Descriptor sets of destroyed targets, to use again.
     free_sets: Vec<VkDescriptorSet>,
     /// Linear filtering. Made with the first target.
@@ -98,8 +91,10 @@ pub(crate) struct Targets {
 impl Targets {
     /// Free everything. The GPU must be idle.
     pub fn destroy(&mut self, gpu: &crate::gpu::Gpu) {
-        for texture in self.table.drain() {
-            gpu.destroy_image(&texture.image);
+        for (_, target) in self.table.map.drain() {
+            if let Some((image, _)) = &target.texture {
+                gpu.destroy_image(image);
+            }
         }
         if let Some(mut mesh3d) = self.mesh3d.take() {
             mesh3d.destroy(gpu);
@@ -113,9 +108,10 @@ impl VulkanRenderer {
     /// (its content is lost and it becomes dirty). The same size again does
     /// nothing. A frame that shows a target calls this by itself.
     pub fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Error> {
-        let Some((width, height)) = self.targets.table.needs_texture(name, width, height).map_err(Error::Unsupported)? else {
+        let (width, height) = (width.max(1), height.max(1));
+        if self.targets.table.has_size(name, width, height) {
             return Ok(());
-        };
+        }
         let gpu = self.gpu.clone();
         if self.targets.sampler == VK_NULL_HANDLE {
             let info = VkSamplerCreateInfo {
@@ -129,23 +125,25 @@ impl VulkanRenderer {
             };
             crate::gpu::check("vkCreateSampler", unsafe { (gpu.fns.vkCreateSampler)(gpu.device, &info, null(), &mut self.targets.sampler) })?;
         }
-        // the set of the old texture, of a destroyed target, or a new one
-        let set = match self.targets.table.take_texture(name) {
-            Some(old) => {
-                gpu.wait_idle(); // no frame may still use the old texture
-                gpu.destroy_image(&old.image);
-                old.set
-            }
-            None => match self.targets.free_sets.pop() {
-                Some(set) => set,
-                None => self.allocate_set(self.page_layout)?,
-            },
+        let table = &self.targets.table;
+        table.room_for(name).map_err(Error::Unsupported)?;
+        // a target keeps its set when its texture changes
+        let old_set = table.map.get(name).and_then(|t| t.texture.as_ref()).map(|(_, set)| *set);
+        if old_set.is_some() {
+            gpu.wait_idle(); // no frame may still use the old texture or its set
+        }
+        let set = match old_set.or_else(|| self.targets.free_sets.pop()) {
+            Some(set) => set,
+            None => self.allocate_set(self.page_layout)?,
         };
         let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         let image = match gpu.create_image(width, height, TARGET_FORMAT, usage) {
             Ok(image) => image,
             Err(e) => {
-                self.targets.free_sets.push(set);
+                // the target keeps its old texture, or the set is free again
+                if old_set.is_none() {
+                    self.targets.free_sets.push(set);
+                }
                 return Err(e);
             }
         };
@@ -158,16 +156,19 @@ impl VulkanRenderer {
             ..Default::default()
         };
         unsafe { (gpu.fns.vkUpdateDescriptorSets)(gpu.device, 1, &write, 0, null()) };
-        self.targets.table.set_texture(name, TargetTexture { image, set }, width, height);
+        if let Some((old, _)) = self.targets.table.set_texture(name, (image, set), width, height) {
+            gpu.destroy_image(&old);
+        }
         Ok(())
     }
 
     /// Free the target's texture and forget its scene and renderer.
     pub fn destroy_target(&mut self, name: &str) {
-        if let Some(texture) = self.targets.table.remove(name) {
+        let Some(target) = self.targets.table.map.remove(name) else { return };
+        if let Some((image, set)) = &target.texture {
             self.gpu.wait_idle();
-            self.gpu.destroy_image(&texture.image);
-            self.targets.free_sets.push(texture.set);
+            self.gpu.destroy_image(image);
+            self.targets.free_sets.push(*set);
         }
     }
 
@@ -201,8 +202,8 @@ impl VulkanRenderer {
     /// is straight alpha 0xAARRGGBB. Does not wait for the GPU.
     pub fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Error> {
         let missing = || Error::Unsupported(format!("no render target named '{name}' (make it with create_target)"));
-        let target = self.targets.table.get(name).ok_or_else(missing)?;
-        let image = target.texture.ok_or_else(missing)?.image;
+        let target = self.targets.table.map.get(name).ok_or_else(missing)?;
+        let (image, _) = target.texture.ok_or_else(missing)?;
         let attachment = Attachment {
             image: image.image,
             view: image.view,
@@ -214,7 +215,9 @@ impl VulkanRenderer {
         let slot = self.begin_frame()?;
         self.record(slot, &attachment, list, fonts, scale, clear)?;
         self.submit(slot, &[], &[])?;
-        self.targets.table.filled(name);
+        if let Some(target) = self.targets.table.map.get_mut(name) {
+            target.filled();
+        }
         Ok(())
     }
 
@@ -228,7 +231,9 @@ impl VulkanRenderer {
             }
         }
         // the largest dirty scene of this frame
-        if let Some((width, height)) = self.targets.table.scene_size(self.builder.targets()) {
+        let shown = self.builder.targets().iter().filter_map(|image| image.target_name().map(|name| &**name));
+        let scene_size = self.targets.table.scene_size(shown);
+        if let Some((width, height)) = scene_size {
             let gpu = self.gpu.clone();
             if self.targets.mesh3d.is_none() {
                 self.targets.mesh3d = Some(Mesh3d::new(&gpu)?);
@@ -252,10 +257,10 @@ impl VulkanRenderer {
             self.builder.targets(),
             frame_sets,
             empty,
-            |texture| texture.image.image != attachment,
-            |texture| texture.set,
+            |(image, _)| image.image != attachment,
+            |(_, set)| *set,
             |job| {
-                let image = job.texture.image;
+                let (image, _) = *job.texture;
                 let pass = TargetPass {
                     instance: gpu.instance,
                     physical_device: gpu.physical_device,

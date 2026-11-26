@@ -5,8 +5,10 @@ use crate::device::{DescriptorHeap, Error, Gpu, HostBuffer, blend_state, check, 
 use crate::shaders::{self, Shader};
 use crate::sys::*;
 use crate::{targets, timing};
-use rf_render::gpu::backend::{self, FRAMES_IN_FLIGHT, FrameRing, MAX_PAGE_TEXTURES, PageRef, PageUpload};
-use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, FrameStats, Instance, MAX_TARGETS, PageFormat, PipelineKind, as_bytes};
+use rf_render::gpu::{
+    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, FrameStats, Instance, MAX_PAGE_TEXTURES, MAX_TARGETS, PageFormat, PageRef,
+    PageUpload, PipelineKind, as_bytes, draws, plan_uploads, premultiplied_rgba, read_back,
+};
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -239,7 +241,7 @@ impl D3d12Renderer {
         self.draw_offscreen(list, fonts, width, height, scale, clear, true)?;
         let t0 = Instant::now();
         let source = self.offscreen.as_ref().expect("made by draw_offscreen").readback.bytes();
-        backend::read_back(&mut surface, source, readback_pitch(width));
+        read_back(&mut surface, source, readback_pitch(width));
         self.stats.readback_micros = t0.elapsed().as_micros();
         Ok(surface)
     }
@@ -330,9 +332,9 @@ impl D3d12Renderer {
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
-        let mut pipelines: [*const ID3D12PipelineState; 3] = [null(); 3];
-        for kind in PipelineKind::ALL {
-            if kind.needed(self.builder.frame().batches) {
+        let mut pipelines = [self.pipeline(target.format, PipelineKind::Plain)?, null(), null()];
+        for kind in PipelineKind::LAZY {
+            if self.builder.frame().batches.iter().any(|b| PipelineKind::of(b) == kind) {
                 pipelines[kind as usize] = self.pipeline(target.format, kind)?;
             }
         }
@@ -396,7 +398,7 @@ impl D3d12Renderer {
         unsafe {
             gpu.transition(&cmd, target.texture, target.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
             cmd.OMSetRenderTargets(1, &target.view, 0, null());
-            cmd.ClearRenderTargetView(target.view, &backend::clear_color(clear), 0, null());
+            cmd.ClearRenderTargetView(target.view, &premultiplied_rgba(clear), 0, null());
             cmd.RSSetViewports(1, &viewport);
             cmd.RSSetScissorRects(1, &area);
             // a render target's own renderer may have set other heaps
@@ -408,7 +410,7 @@ impl D3d12Renderer {
             cmd.SetGraphicsRootShaderResourceView(ROOT_CLIPS, s.clips.address);
             // what is bound now: the mask and the color texture
             let mut bound = [D3D12_GPU_DESCRIPTOR_HANDLE { ptr: u64::MAX }; 2];
-            for draw in backend::draws(frame.batches) {
+            for draw in draws(frame.batches) {
                 if draw.bind_pipeline {
                     cmd.SetPipelineState(pipelines[draw.pipeline as usize]);
                 }
@@ -450,7 +452,7 @@ impl D3d12Renderer {
     fn upload_atlas(&mut self, slot: usize) -> Result<usize, Error> {
         let gpu = self.gpu.clone();
         // Direct3D wants rows 256 bytes apart and regions at multiples of 512
-        let total = backend::plan_uploads(self.builder.atlas(), D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, &mut self.uploads);
+        let total = plan_uploads(self.builder.atlas(), D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, &mut self.uploads);
         if total == 0 {
             return Ok(0);
         }

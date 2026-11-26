@@ -16,9 +16,7 @@ fn main() {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    // `RF_CHECK_ONLY=1`: skip the C build and the link lines. For
-    // `cargo check` of a target this machine has no C compiler for.
-    println!("cargo:rerun-if-env-changed=RF_CHECK_ONLY");
+    // `RF_CHECK_ONLY=1` (see below) never runs the C compiler.
     let check_only = env::var("RF_CHECK_ONLY").is_ok_and(|v| v == "1");
     if target_env == "msvc" && !check_only {
         panic!("fatmap-sys: MSVC toolchains are not supported yet; use a GNU/Clang target");
@@ -46,9 +44,12 @@ fn main() {
         .replace("@FM_FEATURE_SHADERS@", "1")
         .replace("@FM_FEATURE_SPIRV@", "0");
     write_if_changed(&cfg_dir.join("fm_config.h"), &cfg);
+
+    // `RF_CHECK_ONLY=1`: skip the C build. For `cargo check` of a target this
+    // machine has no C compiler or SDK for (Apple, Windows). Nothing links.
+    println!("cargo:rerun-if-env-changed=RF_CHECK_ONLY");
     if check_only {
-        println!("cargo:include={}", root.join("include").display());
-        println!("cargo:rerun-if-changed=build.rs");
+        println!("cargo:warning=RF_CHECK_ONLY=1: fatmap is not built; this build can only be checked, not linked");
         return;
     }
 

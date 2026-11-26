@@ -1,27 +1,21 @@
-//! What every GPU backend does the same way, written once.
+//! What every GPU backend needs besides the frame, and that does not touch a
+//! GPU API: the numbers of a frame, frame pacing ([`FrameRing`]), which
+//! pipeline and textures a batch uses and its draw call ([`draws`]), colors,
+//! where changed atlas texels go in a staging buffer ([`plan_uploads`]),
+//! reading pixels back ([`read_back`]), the bookkeeping of render targets,
+//! the data of the built-in 3D pipeline, and the GPU zones of the profiler
+//! ([`GpuZones`]).
 //!
-//! A backend (rf-vulkan, rf-d3d12, Metal later) keeps only the calls of its
-//! API. The rules that are the same everywhere are here:
-//!
-//! - [`FrameStats`]: the numbers of a frame;
-//! - [`FrameRing`]: which frame in flight a new frame uses;
-//! - [`PipelineKind`] and [`draws`]: which pipeline and which textures each
-//!   batch needs, one draw call per batch;
-//! - [`clear_color`] and [`rgba`]: colors as the GPU wants them;
-//! - [`plan_uploads`]: where the changed atlas texels go in a staging buffer;
-//! - [`read_back`]: GPU pixels into a [`Surface`].
-//!
-//! Render target bookkeeping is in `targets.rs`, the 3D pipeline's in
-//! `mesh3d.rs` and GPU timing in `timing.rs`.
+//! A backend (rf-vulkan, rf-metal, rf-d3d12) keeps only the calls into its API.
 
-use super::{Atlas, Batch, BuildStats, Frame, NO_PAGE, Page, TARGET_PAGE};
+use super::{Atlas, Batch, BuildStats, Frame, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
 use crate::Surface;
+use rf_trace::{Lane, LaneKind, Site};
 use std::time::Instant;
-
-/// Frames the CPU can record while the GPU still draws older ones.
-pub const FRAMES_IN_FLIGHT: usize = 2;
-/// Most atlas pages with a texture at one time.
-pub const MAX_PAGE_TEXTURES: u32 = 256;
+use crate::scene3d::{Draw3d, Scene3d};
+use crate::soft3d::{Mat4, Mesh, local_light, mat_mul};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Numbers of the last frame.
 #[derive(Clone, Copy, Debug, Default)]
@@ -48,6 +42,13 @@ pub struct FrameStats {
     /// Offscreen only: time to copy the pixels into the `Surface`.
     pub readback_micros: u128,
 }
+
+/// Frames the CPU can record while the GPU still draws older ones.
+pub const FRAMES_IN_FLIGHT: usize = 2;
+/// Most atlas pages with a texture at one time.
+pub const MAX_PAGE_TEXTURES: u32 = 256;
+/// Most render targets at one time.
+pub const MAX_TARGETS: u32 = 64;
 
 impl FrameStats {
     /// The stats of a frame that was just recorded (since `started`). Also
@@ -94,7 +95,8 @@ pub enum PipelineKind {
 }
 
 impl PipelineKind {
-    pub const ALL: [PipelineKind; 3] = [PipelineKind::Plain, PipelineKind::Transforms, PipelineKind::Lcd];
+    /// The kinds a backend makes only when a frame first needs them.
+    pub const LAZY: [PipelineKind; 2] = [PipelineKind::Transforms, PipelineKind::Lcd];
 
     /// The builder never sets `lcd` and `transformed` on one batch.
     pub fn of(batch: &Batch) -> PipelineKind {
@@ -103,12 +105,6 @@ impl PipelineKind {
             (false, true) => PipelineKind::Transforms,
             (false, false) => PipelineKind::Plain,
         }
-    }
-
-    /// True when a batch of the frame needs this pipeline. The plain one is
-    /// always made; the others only when a frame first needs them.
-    pub fn needed(self, batches: &[Batch]) -> bool {
-        self == PipelineKind::Plain || batches.iter().any(|b| b.count > 0 && PipelineKind::of(b) == self)
     }
 }
 
@@ -161,18 +157,20 @@ pub fn draw_count(batches: &[Batch]) -> usize {
     batches.iter().filter(|b| b.count > 0).count()
 }
 
-/// A straight alpha 0xAARRGGBB color as r, g, b, a in 0..1.
-pub fn rgba(color: u32) -> [f32; 4] {
+/// A straight alpha 0xAARRGGBB color as r g b a in 0..1.
+pub fn straight_rgba(color: u32) -> [f32; 4] {
     let channel = |shift: u32| ((color >> shift) & 0xFF) as f32 / 255.0;
     [channel(16), channel(8), channel(0), channel(24)]
 }
 
-/// A straight alpha 0xAARRGGBB color as the premultiplied r, g, b, a a
-/// target is cleared to.
-pub fn clear_color(clear: u32) -> [f32; 4] {
-    let [r, g, b, a] = rgba(clear);
+/// A straight alpha 0xAARRGGBB color as premultiplied r g b a in 0..1: what
+/// a target is cleared to.
+pub fn premultiplied_rgba(color: u32) -> [f32; 4] {
+    let [r, g, b, a] = straight_rgba(color);
     [r * a, g * a, b * a, a]
 }
+
+// ---- atlas uploads and read-back ----------------------------------------------
 
 /// The changed region of one atlas page and its place in a staging buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +235,457 @@ pub fn read_back(surface: &mut Surface, bytes: &[u8], row_pitch: usize) {
     }
 }
 
+// ---- render targets -----------------------------------------------------------
+
+/// How a render target gets its content when it is dirty. `P` is the
+/// backend's pass type (see `RenderTargets::Pass`).
+#[derive(Default)]
+pub enum TargetFill<P> {
+    /// Only by `render_to_target`.
+    #[default]
+    None,
+    Scene(Scene3d),
+    Custom(TargetRenderer<P>),
+}
+
+/// One render target. `T` is what the backend keeps for its texture.
+pub struct TargetState<T, P> {
+    /// `None` until a size is known.
+    pub texture: Option<T>,
+    pub width: u32,
+    pub height: u32,
+    /// The texture has content the UI can show.
+    pub ready: bool,
+    pub dirty: bool,
+    pub fill: TargetFill<P>,
+}
+
+impl<T, P> Default for TargetState<T, P> {
+    fn default() -> Self {
+        TargetState { texture: None, width: 0, height: 0, ready: false, dirty: false, fill: TargetFill::None }
+    }
+}
+
+impl<T, P> TargetState<T, P> {
+    /// A scene or a custom renderer must draw before the target is shown.
+    pub fn needs_fill(&self) -> bool {
+        self.dirty && !matches!(self.fill, TargetFill::None)
+    }
+
+    /// The target was drawn.
+    pub fn filled(&mut self) {
+        (self.ready, self.dirty) = (true, false);
+    }
+}
+
+/// What a dirty target needs in this frame: given to the backend's closure
+/// by [`TargetTable::fill_shown`].
+pub struct FillJob<'a, T, P> {
+    pub texture: &'a T,
+    pub width: u32,
+    pub height: u32,
+    /// False the first time and after a resize: the texture has no content.
+    pub ready: bool,
+    /// Never `TargetFill::None`.
+    pub fill: &'a mut TargetFill<P>,
+}
+
+/// The render targets of a backend by name, with the rules of
+/// `RenderTargets` that are the same for every API.
+pub struct TargetTable<T, P> {
+    pub map: HashMap<String, TargetState<T, P>>,
+}
+
+impl<T, P> Default for TargetTable<T, P> {
+    fn default() -> Self {
+        TargetTable { map: HashMap::new() }
+    }
+}
+
+impl<T, P> TargetTable<T, P> {
+    /// The target has a texture of this size: `create_target` has nothing to do.
+    pub fn has_size(&self, name: &str, width: u32, height: u32) -> bool {
+        self.map.get(name).is_some_and(|t| t.texture.is_some() && (t.width, t.height) == (width, height))
+    }
+
+    /// An error when `name` would be one target too many ([`MAX_TARGETS`]).
+    pub fn room_for(&self, name: &str) -> Result<(), String> {
+        if !self.map.contains_key(name) && self.map.len() as u32 >= MAX_TARGETS {
+            return Err(format!("more than {MAX_TARGETS} render targets"));
+        }
+        Ok(())
+    }
+
+    /// Inside a frame, before the UI pass: run the scenes and custom
+    /// renderers of the dirty targets the frame shows.
+    ///
+    /// - `shown` is `Builder::targets`. `bindings` gets, for each of them,
+    ///   what the UI pass binds to show it: `binding(texture)`, or `empty`
+    ///   (a transparent texture) for a target without content.
+    /// - `usable(texture)` is false for the texture the frame itself draws
+    ///   into: a target cannot show itself.
+    /// - `fill(job)` records the pass that fills one target. An error stops
+    ///   the frame; the target still counts as drawn, so a failing scene is
+    ///   not tried again in every frame.
+    ///
+    /// Returns how many targets were filled.
+    pub fn fill_shown<B: Copy, E>(
+        &mut self,
+        shown: &[Arc<crate::Image>],
+        bindings: &mut Vec<B>,
+        empty: B,
+        usable: impl Fn(&T) -> bool,
+        binding: impl Fn(&T) -> B,
+        mut fill: impl FnMut(FillJob<T, P>) -> Result<(), E>,
+    ) -> Result<usize, E> {
+        bindings.clear();
+        let mut filled = 0;
+        for image in shown {
+            let target = image.target_name().and_then(|name| self.map.get_mut(&**name));
+            let Some(target) = target else {
+                bindings.push(empty);
+                continue;
+            };
+            let Some(texture) = target.texture.as_ref().filter(|t| usable(t)) else {
+                bindings.push(empty);
+                continue;
+            };
+            if target.dirty && !matches!(target.fill, TargetFill::None) {
+                let job = FillJob { texture, width: target.width, height: target.height, ready: target.ready, fill: &mut target.fill };
+                let drawn = fill(job);
+                (target.ready, target.dirty) = (true, false);
+                drawn?;
+                filled += 1;
+            }
+            bindings.push(if target.ready { binding(texture) } else { empty });
+        }
+        Ok(filled)
+    }
+
+    /// The target `name`, made empty when it is new.
+    pub fn entry(&mut self, name: &str) -> &mut TargetState<T, P> {
+        if !self.map.contains_key(name) {
+            self.map.insert(name.to_string(), TargetState::default());
+        }
+        self.map.get_mut(name).expect("just added")
+    }
+
+    /// Give the target a new texture: its content is lost and it is dirty.
+    /// Returns the old texture for the backend to free.
+    pub fn set_texture(&mut self, name: &str, texture: T, width: u32, height: u32) -> Option<T> {
+        let target = self.entry(name);
+        let old = target.texture.replace(texture);
+        (target.width, target.height, target.ready, target.dirty) = (width, height, false, true);
+        old
+    }
+
+    pub fn size(&self, name: &str) -> Option<(u32, u32)> {
+        self.map.get(name).filter(|t| t.texture.is_some()).map(|t| (t.width, t.height))
+    }
+
+    pub fn mark_dirty(&mut self, name: &str) {
+        if let Some(target) = self.map.get_mut(name) {
+            target.dirty = true;
+        }
+    }
+
+    /// Set how the target is filled (the target may get its texture later).
+    pub fn set_fill(&mut self, name: &str, fill: TargetFill<P>) {
+        let target = self.entry(name);
+        (target.fill, target.dirty) = (fill, true);
+    }
+
+    /// The size the shared 3D images need for this frame: the largest of
+    /// the dirty scene targets among `shown`, if there is one.
+    pub fn scene_size<'a>(&self, shown: impl Iterator<Item = &'a str>) -> Option<(u32, u32)> {
+        let mut size = None::<(u32, u32)>;
+        for target in shown.filter_map(|name| self.map.get(name)) {
+            if target.dirty && matches!(target.fill, TargetFill::Scene(_)) {
+                let (w, h) = size.unwrap_or((0, 0));
+                size = Some((w.max(target.width), h.max(target.height)));
+            }
+        }
+        size
+    }
+}
+
+// ---- the built-in 3D pipeline ---------------------------------------------------
+
+/// Bytes of one vertex of the 3D pipeline: position and normal, three floats each.
+pub const MESH_VERTEX_SIZE: usize = 24;
+
+/// The vertices of `mesh` as the 3D shaders read them: position then normal.
+pub fn mesh_vertices(mesh: &Mesh) -> Vec<f32> {
+    let mut vertices = Vec::with_capacity(mesh.positions.len() * 6);
+    for (i, p) in mesh.positions.iter().enumerate() {
+        vertices.extend_from_slice(p);
+        vertices.extend_from_slice(mesh.normals.get(i).unwrap_or(&[0.0; 3]));
+    }
+    vertices
+}
+
+/// What changes per draw call of the 3D pipeline (the push constants of
+/// shaders/mesh3d.vert, the uniforms of the other shader languages).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MeshPush {
+    /// Model to clip space: y up, depth 0..1.
+    pub mvp: Mat4,
+    /// Straight alpha r g b a.
+    pub color: [f32; 4],
+    /// xyz: the light's direction in model space; w: 1 = lit, 0 = unlit.
+    pub light: [f32; 4],
+}
+
+impl MeshPush {
+    pub fn new(view_projection: &Mat4, draw: &Draw3d, light: [f32; 3]) -> MeshPush {
+        let [x, y, z] = local_light(&draw.model, light);
+        MeshPush { mvp: mat_mul(view_projection, &draw.model), color: straight_rgba(draw.color), light: [x, y, z, if draw.lit { 1.0 } else { 0.0 }] }
+    }
+}
+
+/// A mesh on the GPU: `buffer` holds the vertices, then the indices.
+pub struct CachedMesh<B> {
+    mesh: Arc<Mesh>,
+    pub buffer: B,
+    /// Where the indices start in the buffer, in bytes.
+    pub index_offset: usize,
+    /// The frame (of the cache) that drew it last.
+    last_used: u64,
+}
+
+/// The meshes a backend has uploaded. A mesh is uploaded once and found
+/// again by its `Arc` pointer; it is freed some frames after the app
+/// dropped it.
+pub struct MeshCache<B> {
+    meshes: Vec<CachedMesh<B>>,
+    /// Counts the frames that draw scenes.
+    frame: u64,
+}
+
+impl<B> Default for MeshCache<B> {
+    fn default() -> Self {
+        MeshCache { meshes: Vec::new(), frame: 0 }
+    }
+}
+
+impl<B> MeshCache<B> {
+    /// Call once per frame that draws scenes. Frees (with `free`) every mesh
+    /// that only this cache holds and that was not drawn for more than
+    /// `in_flight + 1` frames: the GPU is done with it.
+    pub fn begin_frame(&mut self, in_flight: usize, mut free: impl FnMut(&mut B)) {
+        self.frame += 1;
+        let frame = self.frame;
+        self.meshes.retain_mut(|m| {
+            let keep = Arc::strong_count(&m.mesh) > 1 || frame - m.last_used <= in_flight as u64 + 1;
+            if !keep {
+                free(&mut m.buffer);
+            }
+            keep
+        });
+    }
+
+    /// Index of the GPU copy of `mesh`. A new mesh is uploaded with
+    /// `upload(vertices, indices)`, which makes one buffer with both.
+    pub fn get<E>(&mut self, mesh: &Arc<Mesh>, upload: impl FnOnce(&[u8], &[u8]) -> Result<B, E>) -> Result<usize, E> {
+        if let Some(i) = self.meshes.iter().position(|m| Arc::ptr_eq(&m.mesh, mesh)) {
+            self.meshes[i].last_used = self.frame;
+            return Ok(i);
+        }
+        let vertices = mesh_vertices(mesh);
+        let (vertices, indices) = (super::as_bytes(&vertices), super::as_bytes(&mesh.indices));
+        let buffer = upload(vertices, indices)?;
+        self.meshes.push(CachedMesh { mesh: mesh.clone(), buffer, index_offset: vertices.len(), last_used: self.frame });
+        Ok(self.meshes.len() - 1)
+    }
+
+    pub fn mesh(&self, index: usize) -> &CachedMesh<B> {
+        &self.meshes[index]
+    }
+
+    /// Take every mesh out, for the backend to free.
+    pub fn drain(&mut self) -> impl Iterator<Item = B> + '_ {
+        self.meshes.drain(..).map(|m| m.buffer)
+    }
+}
+
+// ---- GPU zones for the profiler --------------------------------------------------
+//
+// GPU timing for the profiler (rf-trace), the part every backend shares:
+// which zones a frame has, which timestamp query belongs to which zone,
+// and how GPU ticks become times on the CPU clock of the trace.
+//
+// A backend owns the timestamp queries. It asks `GpuZones` where to write
+// a timestamp, writes it with its API, reads the results back when the
+// frame is done and gives them to `GpuZones::emit`.
+//
+// - While tracing is on, a frame writes a timestamp before and after each
+//   part (uploads, each render target fill, the UI pass). Each frame in
+//   flight has its own `GPU_QUERIES` queries: frame `slot` uses the queries
+//   from `slot * QUERIES`.
+// - GPU ticks are mapped to the CPU clock with a pair of readings of both
+//   clocks at the same moment (`GpuZones::set_sync`). The backend reads
+//   one for every traced frame: a GPU's tick rate is only known to about
+//   0.01 %, which would be 50 us after half a second. Without a pair, each
+//   frame's first timestamp is put at the moment the frame was submitted.
+// - The zones go to a lane called "GPU" (`rf_trace::LaneKind::Gpu`).
+//
+// While tracing is off nothing here runs: no queries are written or read.
+
+
+/// Timestamps per frame: 63 zones and one spare.
+pub const GPU_QUERIES: u32 = 128;
+
+/// A zone of one frame: its name, its two queries, how deep it is nested.
+struct GpuZone {
+    site: &'static Site,
+    begin: u32,
+    end: Option<u32>,
+    depth: u16,
+}
+
+#[derive(Default)]
+struct FrameZones {
+    zones: Vec<GpuZone>,
+    /// Indices into `zones` of the open ones.
+    open: Vec<usize>,
+    used: u32,
+    /// Timestamps are written into this frame.
+    active: bool,
+    /// The frame was submitted and its results were not read yet.
+    pending: bool,
+    submit_ns: u64,
+    /// The same moment on both clocks, read when the frame was recorded:
+    /// (GPU ticks, CPU ns).
+    sync: Option<(u64, u64)>,
+}
+
+/// The GPU zones of the frames in flight.
+pub struct GpuZones {
+    /// Nanoseconds per GPU tick.
+    period: f64,
+    /// The bits of a timestamp that count.
+    mask: u64,
+    lane: Lane,
+    frames: Vec<FrameZones>,
+}
+
+impl GpuZones {
+    /// `frames` slots. `period` is nanoseconds per GPU tick and `valid_bits`
+    /// how many bits of a timestamp count (64 for all).
+    pub fn new(frames: usize, period: f64, valid_bits: u32) -> GpuZones {
+        GpuZones {
+            period,
+            mask: if valid_bits >= 64 { u64::MAX } else { (1u64 << valid_bits) - 1 },
+            lane: Lane::new("GPU", LaneKind::Gpu),
+            frames: (0..frames).map(|_| FrameZones::default()).collect(),
+        }
+    }
+
+    /// The bits of a timestamp that count.
+    pub fn mask(&self) -> u64 {
+        self.mask
+    }
+
+    /// Start the frame in `slot`. True when tracing is on: the backend then
+    /// resets the slot's queries, reads the clocks ([`set_sync`](Self::set_sync))
+    /// and opens the frame's zone with [`begin`](Self::begin).
+    pub fn begin_frame(&mut self, slot: usize) -> bool {
+        let frame = &mut self.frames[slot];
+        // results that were not read by now are dropped: the queries are used again
+        *frame = FrameZones { zones: std::mem::take(&mut frame.zones), open: std::mem::take(&mut frame.open), ..FrameZones::default() };
+        frame.zones.clear();
+        frame.open.clear();
+        frame.active = rf_trace::enabled();
+        frame.active
+    }
+
+    /// The same moment on both clocks: (GPU ticks, CPU ns of the trace).
+    pub fn set_sync(&mut self, slot: usize, sync: Option<(u64, u64)>) {
+        self.frames[slot].sync = sync.map(|(gpu, cpu)| (gpu & self.mask, cpu));
+    }
+
+    /// Open a zone: the GPU work recorded from here to the matching
+    /// [`end`](Self::end). Returns the query (counted from the slot's first
+    /// one) to write a timestamp into now, or `None` (tracing is off, or
+    /// the frame has no query left).
+    pub fn begin(&mut self, slot: usize, site: &'static Site) -> Option<u32> {
+        let frame = &mut self.frames[slot];
+        // room for this zone's two timestamps and the ends of the open ones
+        if !frame.active || frame.used + 2 + frame.open.len() as u32 > GPU_QUERIES {
+            return None;
+        }
+        frame.open.push(frame.zones.len());
+        frame.zones.push(GpuZone { site, begin: frame.used, end: None, depth: frame.open.len() as u16 - 1 });
+        frame.used += 1;
+        Some(frame.used - 1)
+    }
+
+    /// Close the zone opened last. Returns the query to write a timestamp
+    /// into now, or `None` when no zone is open.
+    pub fn end(&mut self, slot: usize) -> Option<u32> {
+        let frame = &mut self.frames[slot];
+        let zone = frame.open.pop()?;
+        frame.zones[zone].end = Some(frame.used);
+        frame.used += 1;
+        Some(frame.used - 1)
+    }
+
+    /// Queries the frame in `slot` wrote so far.
+    pub fn used(&self, slot: usize) -> u32 {
+        self.frames[slot].used
+    }
+
+    /// The frame in `slot` was given to the GPU.
+    pub fn submitted(&mut self, slot: usize) {
+        let frame = &mut self.frames[slot];
+        frame.pending = frame.active && frame.used > 0;
+        frame.active = false;
+        frame.submit_ns = rf_trace::now_ns();
+    }
+
+    /// How many results of the frame in `slot` wait to be read (`None`:
+    /// nothing to read).
+    pub fn pending(&self, slot: usize) -> Option<u32> {
+        let frame = &self.frames[slot];
+        frame.pending.then_some(frame.used)
+    }
+
+    /// Slots, to loop over in a `collect`.
+    pub fn slots(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// The results of the frame in `slot` are lost: do not wait for them.
+    pub fn discard(&mut self, slot: usize) {
+        self.frames[slot].pending = false;
+    }
+
+    /// Add the zones of the frame in `slot` to the GPU lane. `results` are
+    /// the timestamps of its queries, in GPU ticks.
+    pub fn emit(&mut self, slot: usize, results: &[u64]) {
+        let frame = &mut self.frames[slot];
+        frame.pending = false;
+        let (mask, period) = (self.mask, self.period);
+        let ticks = |query: u32| results.get(query as usize).copied().unwrap_or(0) & mask;
+        // GPU ticks to CPU ns: from the clock comparison, or with the first
+        // timestamp at the submit
+        let (gpu0, cpu0) = frame.sync.unwrap_or((ticks(0), frame.submit_ns));
+        let to_cpu = |t: u64| {
+            let delta = (t.wrapping_sub(gpu0) & mask) as i64;
+            // a timestamp before the comparison wraps to a huge value
+            let delta = if delta as u64 > mask / 2 { -(((gpu0.wrapping_sub(t)) & mask) as i64) } else { delta };
+            (cpu0 as f64 + delta as f64 * period).max(0.0) as u64
+        };
+        for zone in &frame.zones {
+            if let Some(end) = zone.end {
+                let (start, end) = (to_cpu(ticks(zone.begin)), to_cpu(ticks(end)));
+                self.lane.zone(zone.site, start, end.max(start), zone.depth);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,8 +709,42 @@ mod tests {
         assert_eq!(all.iter().map(|d| d.pipeline).collect::<Vec<_>>(), [PipelineKind::Plain, PipelineKind::Plain, PipelineKind::Transforms, PipelineKind::Lcd]);
         assert_eq!((all[0].mask, all[0].color), (PageRef::None, PageRef::None));
         assert_eq!((all[1].mask, all[1].color, all[1].first, all[1].count), (PageRef::Page(1), PageRef::Target(2), 3, 2));
-        assert!(PipelineKind::Lcd.needed(&batches) && PipelineKind::Transforms.needed(&batches));
-        assert!(PipelineKind::Plain.needed(&[]) && !PipelineKind::Lcd.needed(&batches[..3]));
+    }
+
+    #[test]
+    fn only_dirty_targets_with_a_fill_are_filled() {
+        use crate::Image;
+        use crate::scene3d::Scene3d;
+        let mut t = TargetTable::<u32, ()>::default();
+        t.set_texture("scene", 1, 30, 20);
+        t.set_fill("scene", TargetFill::Scene(Scene3d::default()));
+        t.set_texture("plain", 2, 10, 10); // dirty, but nothing fills it
+        t.set_texture("self", 3, 10, 10);
+        t.set_fill("self", TargetFill::Scene(Scene3d::default()));
+        let frame: Vec<Arc<Image>> = ["scene", "plain", "missing", "self"].iter().map(|n| Arc::new(Image::target(n, 8, 8))).collect();
+        let mut bindings = Vec::new();
+        let mut calls = Vec::new();
+        let run = |t: &mut TargetTable<u32, ()>, bindings: &mut Vec<u32>, calls: &mut Vec<(u32, bool)>| {
+            t.fill_shown(&frame, bindings, 0, |tex| *tex != 3, |tex| *tex * 10, |job| {
+                calls.push((*job.texture, job.ready));
+                Ok::<(), ()>(())
+            })
+        };
+        assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(1));
+        // "plain" has no content yet, "self" is the frame's own texture
+        assert_eq!((bindings.clone(), calls.clone()), (vec![10, 0, 0, 0], vec![(1, false)]));
+        // not dirty: nothing runs
+        assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(0));
+        assert_eq!(calls.len(), 1);
+        t.map.get_mut("plain").unwrap().filled();
+        t.mark_dirty("scene");
+        assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(1));
+        assert_eq!((bindings, calls), (vec![10, 20, 0, 0], vec![(1, false), (1, true)]));
+        t.mark_dirty("scene");
+        let failed = t.fill_shown(&frame, &mut Vec::new(), 0, |_| true, |tex| *tex, |_| Err("no"));
+        assert_eq!(failed, Err("no"));
+        assert!(!t.map["scene"].dirty, "a failed fill is not tried again");
+        assert!(t.room_for("new").is_ok());
     }
 
     #[test]
@@ -270,13 +753,6 @@ mod tests {
         let slots: Vec<usize> = (0..FRAMES_IN_FLIGHT * 2).map(|_| ring.advance()).collect();
         assert_eq!(slots[..FRAMES_IN_FLIGHT], slots[FRAMES_IN_FLIGHT..]);
         assert_eq!(slots[0], 0);
-    }
-
-    #[test]
-    fn colors() {
-        assert_eq!(rgba(0xFF00_FF00), [0.0, 1.0, 0.0, 1.0]);
-        assert_eq!(clear_color(0x0000_FF00), [0.0; 4]);
-        assert_eq!(clear_color(0xFFFF_0000), [1.0, 0.0, 0.0, 1.0]);
     }
 
     #[test]

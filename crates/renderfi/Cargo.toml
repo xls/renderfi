@@ -9,6 +9,10 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 default = ["default-fonts"]
 # Embed Noto Sans (OFL, ~1.8 MB) so text works with zero setup.
 default-fonts = []
+# HTTPS for HttpAssets on Linux (see crates/rf-http): libcurl loaded at run
+# time is the default; curl-static links it; no-curl leaves it out.
+curl-static = ["rf-http/curl-static"]
+no-curl = ["rf-http/no-curl"]
 
 [dependencies]
 rf-util = { path = "../rf-util" }
@@ -20,6 +24,8 @@ rf-render = { path = "../rf-render" }
 rf-markup = { path = "../rf-markup" }
 rf-svg = { path = "../rf-svg" }
 rf-image = { path = "../rf-image" }
+rf-bundle = { path = "../rf-bundle" }
+rf-http = { path = "../rf-http" }
 
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
@@ -29,4 +35,6 @@ rf-timeline = { path = "../rf-timeline" }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }
+# The guide: undo, form validation (rf-app-kit).
+rf-app-kit = { path = "../rf-app-kit" }
 rf-vulkan = { path = "../rf-vulkan" }

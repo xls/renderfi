@@ -2,7 +2,7 @@
 //! textures and descriptor heaps. Shared (by `Arc`) between the renderer and
 //! its window targets, so the device lives until the last of them is dropped.
 
-use crate::loader::Direct3D;
+use crate::loader::{D3d12Dll, DxgiDll};
 use crate::sys::*;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -162,7 +162,8 @@ impl Gpu {
     /// Load Direct3D 12, pick an adapter and make a device and a queue.
     /// `debug` turns on the debug layer when it is installed.
     pub fn new(debug: bool) -> Result<Gpu, Error> {
-        let d3d = Direct3D::get().map_err(Error::NoLibrary)?;
+        let d3d = D3d12Dll::get().map_err(Error::NoLibrary)?;
+        let dxgi = DxgiDll::get().map_err(Error::NoLibrary)?;
         // The debug layer must be turned on before the device is made. It is
         // an optional part of Windows ("Graphics Tools").
         let mut debug_on = false;
@@ -177,7 +178,7 @@ impl Gpu {
                 Err(e) => eprintln!("[d3d12] the debug layer is not installed ({e}); add the Windows feature \"Graphics Tools\""),
             }
         }
-        let factory = Self::factory(d3d, debug_on).or_else(|_| Self::factory(d3d, false))?;
+        let factory = Self::factory(dxgi, debug_on).or_else(|_| Self::factory(dxgi, false))?;
         let (device, device_name) = Self::device(d3d, &factory)?;
 
         let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
@@ -201,17 +202,17 @@ impl Gpu {
         })
     }
 
-    fn factory(d3d: &Direct3D, debug: bool) -> Result<Com<IDXGIFactory4>, Error> {
+    fn factory(dxgi: &DxgiDll, debug: bool) -> Result<Com<IDXGIFactory4>, Error> {
         let mut ptr = null_mut();
         let flags = if debug { DXGI_CREATE_FACTORY_DEBUG } else { 0 };
-        let hr = unsafe { (d3d.CreateDXGIFactory2)(flags, &IDXGIFactory4::IID, &mut ptr) };
+        let hr = unsafe { (dxgi.CreateDXGIFactory2)(flags, &IDXGIFactory4::IID, &mut ptr) };
         unsafe { created("CreateDXGIFactory2", hr, ptr) }
     }
 
     /// The device of the best adapter: the fastest GPU first, the software
     /// adapter (WARP) last. `RF_D3D12_WARP=1` picks WARP at once (for tests
     /// on machines without a GPU, and to tell driver bugs from ours).
-    fn device(d3d: &Direct3D, factory: &Com<IDXGIFactory4>) -> Result<(Com<ID3D12Device>, String), Error> {
+    fn device(d3d: &D3d12Dll, factory: &Com<IDXGIFactory4>) -> Result<(Com<ID3D12Device>, String), Error> {
         let try_adapter = |adapter: &Com<IDXGIAdapter1>| -> Option<(Com<ID3D12Device>, String, bool)> {
             // SAFETY: all zeros is a valid value of this plain struct.
             let mut desc: DXGI_ADAPTER_DESC1 = unsafe { std::mem::zeroed() };
@@ -468,7 +469,7 @@ impl Gpu {
 
     /// A root signature (version 1.0) from its description.
     pub fn create_root_signature(&self, desc: &D3D12_ROOT_SIGNATURE_DESC) -> Result<Com<ID3D12RootSignature>, Error> {
-        let d3d = Direct3D::get().map_err(Error::NoLibrary)?;
+        let d3d = D3d12Dll::get().map_err(Error::NoLibrary)?;
         let (mut blob, mut errors) = (null_mut(), null_mut());
         let hr = unsafe { (d3d.D3D12SerializeRootSignature)(desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &mut blob, &mut errors) };
         // the error text, if any, is only freed here: the HRESULT says enough

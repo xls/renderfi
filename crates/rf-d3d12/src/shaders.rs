@@ -11,11 +11,12 @@
 //!    into the cache.
 //!
 //! What this costs: the first start of a program on a machine compiles the
-//! UI vertex shader and the plain UI pixel shader, about 50 to 150 ms
-//! together (most of it loading the compiler). Every later start reads
-//! them from the cache in well under a millisecond. The variants for
-//! transforms and LCD text and the two 3D shaders are compiled (or read)
-//! only when a frame first needs them.
+//! UI vertex shader and the plain UI pixel shader. Expect some tens of
+//! milliseconds, most of it loading the compiler (not measured yet: the
+//! zone `d3d12.shader` shows it in the profiler). Every later start reads
+//! them from the cache: two small files. The variants for transforms and
+//! LCD text and the two 3D shaders are compiled (or read) only when a
+//! frame first needs them.
 //!
 //! `RF_D3D12_SHADER_CACHE=0` turns the cache off (every start compiles).
 //!
@@ -97,7 +98,7 @@ impl Shader {
 mod compile {
     use super::Shader;
     use crate::device::Error;
-    use crate::loader::Compiler;
+    use crate::loader::CompilerDll;
     use crate::sys::*;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
@@ -112,7 +113,7 @@ mod compile {
     }
 
     pub fn compile(shader: &Shader, verbose: bool) -> Result<Vec<u8>, Error> {
-        let compiler = Compiler::get().map_err(Error::NoLibrary)?;
+        let compiler = CompilerDll::get().map_err(Error::NoLibrary)?;
         // the list of defines ends with a null entry
         let mut defines: Vec<D3D_SHADER_MACRO> = shader.defines.iter().map(|d| D3D_SHADER_MACRO { Name: d.as_ptr(), Definition: c"1".as_ptr() }).collect();
         defines.push(D3D_SHADER_MACRO { Name: null(), Definition: null() });

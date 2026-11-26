@@ -19,13 +19,20 @@ members = [
     "crates/rf-svg",
     "crates/rf-image",
     "crates/rf-vulkan",
+    "crates/rf-metal",
+    "crates/rf-d3d12",
     "crates/rf-term",
     "crates/rf-dbus",
     "crates/rf-access",
     "crates/rf-app",
+    "crates/rf-app-kit",
+    "crates/rf-bundle",
+    "crates/rf-syslib",
+    "crates/rf-http",
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
+    "apps/multiwindow",
 ]
 
 [workspace.package]

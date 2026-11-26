@@ -12,9 +12,9 @@
 //! - A display list is drawn into a target as a small frame of its own,
 //!   with the same code that draws a window frame.
 //!
-//! The names, sizes and states of the targets are kept by shared code
-//! (`rf_render::gpu::TargetTable`); this file makes the textures and
-//! records the passes.
+//! The names, sizes and states of the targets, and which of them a frame
+//! must fill, are shared code (`rf_render::gpu::TargetTable`); this file
+//! makes the textures and records the passes.
 //!
 //! A renderer without targets holds an empty map and no Direct3D objects.
 
@@ -93,15 +93,18 @@ impl D3d12Renderer {
     /// (its content is lost and it becomes dirty). The same size again does
     /// nothing. A frame that shows a target calls this by itself.
     pub fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Error> {
-        let Some((width, height)) = self.targets.table.needs_texture(name, width, height).map_err(Error::Unsupported)? else {
+        let (width, height) = (width.max(1), height.max(1));
+        if self.targets.table.has_size(name, width, height) {
             return Ok(());
-        };
+        }
+        self.targets.table.room_for(name).map_err(Error::Unsupported)?;
         let gpu = self.gpu.clone();
-        // the view slots of the old texture, or new ones
-        let (shader_view, target_view) = match self.targets.table.take_texture(name) {
-            Some(old) => {
-                gpu.wait_idle(); // no frame may still use the old texture
-                (old.shader_view, old.target_view)
+        // a target keeps its view slots when its texture changes
+        let old = self.targets.table.map.get(name).and_then(|t| t.texture.as_ref()).map(|t| (t.shader_view, t.target_view));
+        let (shader_view, target_view) = match old {
+            Some(views) => {
+                gpu.wait_idle(); // no frame may still use the old texture or its views
+                views
             }
             None => {
                 let shader_view = self.texture_views.allocate()?;
@@ -119,20 +122,24 @@ impl D3d12Renderer {
         let texture = match gpu.create_texture(width, height, TARGET_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1, state, None) {
             Ok(texture) => texture,
             Err(e) => {
-                self.texture_views.release(shader_view);
-                self.target_views.release(target_view);
+                // the target keeps its old texture, or the slots are free again
+                if old.is_none() {
+                    self.texture_views.release(shader_view);
+                    self.target_views.release(target_view);
+                }
                 return Err(e);
             }
         };
         gpu.write_srv(&self.texture_views, shader_view, Some(&texture), TARGET_FORMAT);
         gpu.write_rtv(&self.target_views, target_view, &texture);
+        // the old texture is released here: the GPU is idle (see above)
         self.targets.table.set_texture(name, TargetTexture { texture, shader_view, target_view }, width, height);
         Ok(())
     }
 
     /// Free the target's texture and forget its scene and renderer.
     pub fn destroy_target(&mut self, name: &str) {
-        if let Some(texture) = self.targets.table.remove(name) {
+        if let Some(texture) = self.targets.table.map.remove(name).and_then(|t| t.texture) {
             self.gpu.wait_idle();
             self.texture_views.release(texture.shader_view);
             self.target_views.release(texture.target_view);
@@ -169,7 +176,7 @@ impl D3d12Renderer {
     /// is straight alpha 0xAARRGGBB. Does not wait for the GPU.
     pub fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Error> {
         let missing = || Error::Unsupported(format!("no render target named '{name}' (make it with create_target)"));
-        let target = self.targets.table.get(name).ok_or_else(missing)?;
+        let target = self.targets.table.map.get(name).ok_or_else(missing)?;
         let texture = target.texture.as_ref().ok_or_else(missing)?;
         let attachment = Attachment {
             texture: texture.texture.as_ptr(),
@@ -182,7 +189,9 @@ impl D3d12Renderer {
         let slot = self.begin_frame()?;
         self.record(slot, &attachment, list, fonts, scale, clear)?;
         self.submit(slot)?;
-        self.targets.table.filled(name);
+        if let Some(target) = self.targets.table.map.get_mut(name) {
+            target.filled();
+        }
         Ok(())
     }
 
@@ -196,7 +205,9 @@ impl D3d12Renderer {
             }
         }
         // the largest dirty scene of this frame
-        if let Some((width, height)) = self.targets.table.scene_size(self.builder.targets()) {
+        let shown = self.builder.targets().iter().filter_map(|image| image.target_name().map(|name| &**name));
+        let scene_size = self.targets.table.scene_size(shown);
+        if let Some((width, height)) = scene_size {
             let gpu = self.gpu.clone();
             if self.targets.mesh3d.is_none() {
                 self.targets.mesh3d = Some(Mesh3d::new(&gpu)?);

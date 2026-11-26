@@ -40,7 +40,7 @@ fn fixture() -> Fixture {
     let b2 = t.add(Some(main), "button", None, "btn danger");
     t.nodes[b2].state = state::DISABLED | state::CHECKED;
     let side = t.add(Some(root), "box", None, "side");
-    t.nodes[side].state = state::FOCUS | state::ACTIVE;
+    t.nodes[side].state = state::FOCUS | state::ACTIVE | state::DROP_TARGET;
     Fixture { t, root, main, title, b1, b2, side }
 }
 
@@ -82,6 +82,9 @@ fn pseudo_classes() {
     assert!(m(":focus", t, f.side));
     assert!(m(":active", t, f.side));
     assert!(!m(":active", t, f.b1));
+    assert!(m(".side:drop-target", t, f.side));
+    assert!(!m(":drop-target", t, f.b1));
+    assert!(m("box:focus:drop-target", t, f.side));
     assert!(m(":first-child", t, f.title));
     assert!(!m(":first-child", t, f.b1));
     assert!(m(":last-child", t, f.b2));

@@ -12,16 +12,14 @@
 //!   freed some frames after the app dropped it.
 //! - Per draw call only push constants change: no per-frame buffers.
 //!
-//! The data of a draw call and the mesh cache are shared code
-//! (`rf_render::gpu::mesh3d`). The shaders are `shaders/mesh3d.vert` and
-//! `shaders/mesh3d.frag`.
+//! The shaders are `shaders/mesh3d.vert` and `shaders/mesh3d.frag`.
 
 use crate::gpu::{Error, Gpu, HostBuffer, Image, check};
 use crate::targets::{TARGET_FORMAT, TargetPass};
 use crate::vk::*;
-use rf_render::gpu::backend::clear_color;
-use rf_render::gpu::mesh3d::{MESH_VERTEX_SIZE, MeshCache, MeshConstants, grown_size, mesh_draws, view_projection};
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MeshCache, MeshPush, premultiplied_rgba};
 use rf_render::scene3d::Scene3d;
+use rf_render::soft3d::mat_mul;
 use std::ffi::c_void;
 use std::ptr::null;
 
@@ -30,14 +28,6 @@ static FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.frag.spv"
 
 /// Samples per pixel.
 const SAMPLES: VkFlags = VK_SAMPLE_COUNT_4_BIT;
-const _: () = assert!(rf_render::gpu::mesh3d::MESH_SAMPLES == 4);
-
-/// A mesh on the GPU: the vertices, then the indices, in one buffer.
-struct MeshBuffer {
-    buffer: HostBuffer,
-    index_offset: usize,
-}
-
 pub struct Mesh3d {
     shaders: [VkShaderModule; 2],
     layout: VkPipelineLayout,
@@ -49,7 +39,7 @@ pub struct Mesh3d {
     size: (u32, u32),
     /// The images are new: they have no layout yet.
     fresh: bool,
-    meshes: MeshCache<MeshBuffer>,
+    meshes: MeshCache<HostBuffer>,
 }
 
 impl Mesh3d {
@@ -84,7 +74,7 @@ impl Mesh3d {
                 let info = VkShaderModuleCreateInfo { codeSize: code.len(), pCode: code.as_ptr() as *const u32, ..Default::default() };
                 check("vkCreateShaderModule", (f.vkCreateShaderModule)(device, &info, null(), module))?;
             }
-            let push = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_VERTEX_BIT, offset: 0, size: size_of::<MeshConstants>() as u32 };
+            let push = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_VERTEX_BIT, offset: 0, size: size_of::<MeshPush>() as u32 };
             let info = VkPipelineLayoutCreateInfo { pushConstantRangeCount: 1, pPushConstantRanges: &push, ..Default::default() };
             check("vkCreatePipelineLayout", (f.vkCreatePipelineLayout)(device, &info, null(), &mut self.layout))?;
         }
@@ -168,8 +158,11 @@ impl Mesh3d {
     /// begun: makes the shared images at least `width x height` and frees
     /// meshes the app dropped.
     pub fn prepare(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<(), Error> {
-        self.meshes.begin_frame(|mut m| gpu.destroy_host_buffer(&mut m.buffer));
-        let Some(size) = grown_size(self.size, width, height) else { return Ok(()) };
+        self.meshes.begin_frame(FRAMES_IN_FLIGHT, |buffer| gpu.destroy_host_buffer(buffer));
+        if width <= self.size.0 && height <= self.size.1 {
+            return Ok(());
+        }
+        let size = (width.max(self.size.0), height.max(self.size.1));
         gpu.wait_idle(); // no frame may still use the old images
         self.destroy_images(gpu);
         let color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
@@ -205,7 +198,7 @@ impl Mesh3d {
             resolveImageLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             loadOp: VK_ATTACHMENT_LOAD_OP_CLEAR,
             storeOp: VK_ATTACHMENT_STORE_OP_DONT_CARE,
-            clearValue: VkClearValue { color: clear_color(scene.clear) },
+            clearValue: VkClearValue { color: premultiplied_rgba(scene.clear) },
             ..Default::default()
         };
         let depth_attachment = VkRenderingAttachmentInfo {
@@ -225,7 +218,7 @@ impl Mesh3d {
             ..Default::default()
         };
         let viewport = VkViewport { x: 0.0, y: 0.0, width: pass.width as f32, height: pass.height as f32, minDepth: 0.0, maxDepth: 1.0 };
-        let view_projection = view_projection(scene);
+        let view_projection = mat_mul(&scene.projection, &scene.view);
         unsafe {
             (f.vkCmdBeginRendering)(cmd, &rendering);
             (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline);
@@ -234,13 +227,14 @@ impl Mesh3d {
         }
         // what is bound now: the mesh and whether back faces are culled
         let (mut bound, mut culled) = (usize::MAX, None);
-        for d in mesh_draws(scene) {
+        for d in scene.draws.iter().filter(|d| !d.mesh.indices.is_empty()) {
+            // the vertices, then the indices, in one buffer
             let uploaded = self.meshes.get(&d.mesh, |vertices, indices| {
                 let usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
                 let mut buffer = gpu.create_host_buffer((vertices.len() + indices.len()).max(4), usage, false)?;
                 buffer.write(0, vertices);
                 buffer.write(vertices.len(), indices);
-                Ok(MeshBuffer { buffer, index_offset: vertices.len() })
+                Ok(buffer)
             });
             let index = match uploaded {
                 Ok(i) => i,
@@ -249,8 +243,8 @@ impl Mesh3d {
                     return Err(e);
                 }
             };
-            let m = self.meshes.buffer(index);
-            let push = MeshConstants::new(&view_projection, scene, d);
+            let m = self.meshes.mesh(index);
+            let push = MeshPush::new(&view_projection, d, scene.light);
             unsafe {
                 if culled != Some(d.lit) {
                     (f.vkCmdSetCullMode)(cmd, if d.lit { VK_CULL_MODE_BACK_BIT } else { VK_CULL_MODE_NONE });
@@ -261,7 +255,7 @@ impl Mesh3d {
                     (f.vkCmdBindIndexBuffer)(cmd, m.buffer.buffer, m.index_offset as u64, VK_INDEX_TYPE_UINT32);
                     bound = index;
                 }
-                (f.vkCmdPushConstants)(cmd, self.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, size_of::<MeshConstants>() as u32, &push as *const MeshConstants as *const c_void);
+                (f.vkCmdPushConstants)(cmd, self.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, size_of::<MeshPush>() as u32, &push as *const MeshPush as *const c_void);
                 (f.vkCmdDrawIndexed)(cmd, d.mesh.indices.len() as u32, 1, 0, 0, 0);
             }
         }
@@ -279,8 +273,8 @@ impl Mesh3d {
     /// Free everything. The GPU must be idle.
     pub fn destroy(&mut self, gpu: &Gpu) {
         self.destroy_images(gpu);
-        for mut m in self.meshes.drain() {
-            gpu.destroy_host_buffer(&mut m.buffer);
+        for mut buffer in self.meshes.drain() {
+            gpu.destroy_host_buffer(&mut buffer);
         }
         // destroying a null handle is allowed
         unsafe {
