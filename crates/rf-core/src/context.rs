@@ -308,6 +308,14 @@ impl Context {
         Ok(n.get_set(prop).cloned().unwrap_or_else(|| pinfo.default.clone()))
     }
 
+    /// The default a derived type gives `prop` (like `b` making font-weight
+    /// bold), or None when the property keeps the base `node` default. Used
+    /// where "not set" must not mean "use the base default".
+    pub fn type_default(&self, node: NodeId, prop: Atom) -> Option<Value> {
+        let info = self.type_info(node)?.property(prop)?;
+        (Some(info.declared_by) != self.registry.find(crate::builtin::atoms::NODE)).then(|| info.default.clone())
+    }
+
     /// Explicitly set value only (no default).
     pub fn get_set(&self, node: NodeId, prop: Atom) -> Option<&Value> {
         self.tree.get(node)?.get_set(prop)

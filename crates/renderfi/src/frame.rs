@@ -412,7 +412,7 @@ impl L::LayoutTree for Adapter<'_> {
         let style_of = |n: NodeId| self.styles.get(n.index()?)?.as_ref().map(|c| c.text);
         let (pieces, _) = pieces(self.ctx, node, self.ime, self.language, self.types, &style_of);
         let ts = &self.styles[node.index().unwrap()].as_ref().unwrap().text;
-        let one_line = is_kind(self.ctx, node, self.types.input);
+        let one_line = is_kind(self.ctx, node, self.types.input) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
             (Some(w), _) => Some(w),
@@ -641,7 +641,8 @@ impl FrameState {
                     cs.layout.size.height = L::Dimension::Px(height);
                 }
             }
-            let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a));
+            // set on the node, else CSS, else the node type's own default
+            let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
             match explicit(atoms::TRANSITION) {
                 Some(Value::String(t)) if !t.is_empty() => {
                     let specs = self.animator.specs(&t, &mut new_warnings);
@@ -764,7 +765,7 @@ impl FrameState {
                         spans.push((end, p.node));
                     }
                     // inputs are one line; other text wraps to its box
-                    let wrap = (!is_kind(ctx, id, types.input)).then_some(content.width + 0.5);
+                    let wrap = (!is_kind(ctx, id, types.input) && !cs.text.nowrap).then_some(content.width + 0.5);
                     Some(self.text_cache.borrow_mut().layout(fonts, &set, &ps, &cs.text, wrap))
                 }
                 _ => None,
@@ -863,7 +864,7 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start };
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start, nowrap: true };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &style, None);
         // above the node, or below it when there is no room
@@ -1077,11 +1078,15 @@ impl FrameState {
                 let r = l.rect;
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
-            for (a, v) in &n.props {
-                if *a == atoms::ID || *a == atoms::CLASS {
-                    continue;
-                }
-                let name = ctx.atom_name(*a).unwrap_or_default();
+            // sorted by name, so the dump does not change when atom ids do
+            let mut props: Vec<(Arc<str>, &Value)> = n
+                .props
+                .iter()
+                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS)
+                .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), v))
+                .collect();
+            props.sort_by(|x, y| x.0.cmp(&y.0));
+            for (name, v) in props {
                 let _ = write!(out, " {name}={}", fmt_value(ctx, v));
             }
             if n.get_set(atoms::TEXT_KEY).is_some() {

@@ -112,6 +112,8 @@ public:
     std::string_view dumpAccessibility() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpAccessibility(ctx_, &pText, &pTextLength), "rfDumpAccessibility"); return std::string_view(pText, pTextLength); }
     /// Outline and label the hovered node (type, id, classes, size).
     RfResult setDebugOverlay(RfBool32 enabled) { return check(ctx_, rfSetDebugOverlay(ctx_, enabled), "rfSetDebugOverlay"); }
+    /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
+    RfResult focus(RfNode node) { return check(ctx_, rfFocus(ctx_, node), "rfFocus"); }
     /// Take the next queued action, or RF_EMPTY.
     RfAction nextAction() { RfAction pAction{}; check(ctx_, rfNextAction(ctx_, &pAction), "rfNextAction"); return pAction; }
     /// Update and render the root headlessly (CPU backend) into a PNG.

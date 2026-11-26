@@ -136,6 +136,12 @@ pub const RF_ACTION_DISMISS: RfActionEvent = 8;
 pub const RF_ACTION_DOUBLE_CLICK: RfActionEvent = 9;
 /// on-drag: Escape was pressed during the drag
 pub const RF_ACTION_DRAG_CANCEL: RfActionEvent = 10;
+/// on-key: key and character say which key
+pub const RF_ACTION_KEY: RfActionEvent = 11;
+/// on-hover: the pointer entered the node
+pub const RF_ACTION_ENTER: RfActionEvent = 12;
+/// on-hover: the pointer left the node
+pub const RF_ACTION_LEAVE: RfActionEvent = 13;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -250,6 +256,12 @@ pub struct RfAction {
     pub dy: f32,
     /// Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle.
     pub button: u32,
+    /// RF_ACTION_KEY: the key.
+    pub key: RfKey,
+    /// RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point.
+    pub character: u32,
+    /// Modifier keys held (key and pointer actions).
+    pub modifiers: RfModifierFlags,
 }
 
 /// One named value of a data list row.
@@ -373,6 +385,7 @@ pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfRe
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDumpAccessibility = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
+pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
 
@@ -416,6 +429,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
         const _: $crate::generated::PFN_rfDumpAccessibility = rfDumpAccessibility;
         const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
+        const _: $crate::generated::PFN_rfFocus = rfFocus;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
     };
@@ -458,6 +472,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfDumpTree", "owner"),
     ("rfDumpAccessibility", "owner"),
     ("rfSetDebugOverlay", "owner"),
+    ("rfFocus", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),
 ];

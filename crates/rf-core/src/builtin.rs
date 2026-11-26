@@ -86,6 +86,7 @@ pub const ATOMS: &[&str] = &[
     "text-align",
     "start",
     "end",
+    "white-space",
     "id",
     "class",
     "cursor",
@@ -109,25 +110,37 @@ pub const ATOMS: &[&str] = &[
     "heading",
     "textbox",
     "checkbox",
+    "switch",
     "slider",
+    "spinbutton",
+    "combobox",
+    "listbox",
+    "option",
     "list",
     "listitem",
     "tab",
     "tablist",
     "tabpanel",
+    "menubar",
     "menu",
     "menuitem",
     "dialog",
+    "tooltip",
     "image",
     "group",
     "toolbar",
     "statusbar",
     "splitter",
     "label",
+    "label-key",
+    "value-text",
+    "focusable",
     "on-click",
     "on-press",
     "on-release",
     "on-double-click",
+    "on-key",
+    "on-hover",
     "on-dismiss",
     "on-drag",
     "box",
@@ -233,69 +246,82 @@ pub mod atoms {
     pub const TEXT_ALIGN: Atom = Atom(77);
     pub const START: Atom = Atom(78);
     pub const END: Atom = Atom(79);
-    pub const ID: Atom = Atom(80);
-    pub const CLASS: Atom = Atom(81);
-    pub const CURSOR: Atom = Atom(82);
-    pub const DEFAULT: Atom = Atom(83);
-    pub const POINTER: Atom = Atom(84);
-    pub const TEXT: Atom = Atom(85);
-    pub const MOVE: Atom = Atom(86);
-    pub const EW_RESIZE: Atom = Atom(87);
-    pub const NS_RESIZE: Atom = Atom(88);
-    pub const GRAB: Atom = Atom(89);
-    pub const GRABBING: Atom = Atom(90);
-    pub const NOT_ALLOWED: Atom = Atom(91);
-    pub const CROSSHAIR: Atom = Atom(92);
-    pub const POINTER_EVENTS: Atom = Atom(93);
-    pub const DISABLED: Atom = Atom(94);
-    pub const CHECKED: Atom = Atom(95);
-    pub const ANIMATION: Atom = Atom(96);
-    pub const TRANSITION: Atom = Atom(97);
-    pub const ROLE: Atom = Atom(98);
-    pub const BUTTON: Atom = Atom(99);
-    pub const HEADING: Atom = Atom(100);
-    pub const TEXTBOX: Atom = Atom(101);
-    pub const CHECKBOX: Atom = Atom(102);
-    pub const SLIDER: Atom = Atom(103);
-    pub const LIST: Atom = Atom(104);
-    pub const LISTITEM: Atom = Atom(105);
-    pub const TAB: Atom = Atom(106);
-    pub const TABLIST: Atom = Atom(107);
-    pub const TABPANEL: Atom = Atom(108);
-    pub const MENU: Atom = Atom(109);
-    pub const MENUITEM: Atom = Atom(110);
-    pub const DIALOG: Atom = Atom(111);
-    pub const IMAGE: Atom = Atom(112);
-    pub const GROUP: Atom = Atom(113);
-    pub const TOOLBAR: Atom = Atom(114);
-    pub const STATUSBAR: Atom = Atom(115);
-    pub const SPLITTER: Atom = Atom(116);
-    pub const LABEL: Atom = Atom(117);
-    pub const ON_CLICK: Atom = Atom(118);
-    pub const ON_PRESS: Atom = Atom(119);
-    pub const ON_RELEASE: Atom = Atom(120);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(121);
-    pub const ON_DISMISS: Atom = Atom(122);
-    pub const ON_DRAG: Atom = Atom(123);
-    pub const BOX: Atom = Atom(124);
-    pub const TEXT_KEY: Atom = Atom(125);
-    pub const TEXT_ARGS: Atom = Atom(126);
-    pub const SVG: Atom = Atom(127);
-    pub const SRC: Atom = Atom(128);
-    pub const INPUT: Atom = Atom(129);
-    pub const PLACEHOLDER: Atom = Atom(130);
-    pub const ON_CHANGE: Atom = Atom(131);
-    pub const ON_SUBMIT: Atom = Atom(132);
-    pub const RESIZES: Atom = Atom(133);
-    pub const AXIS: Atom = Atom(134);
-    pub const HORIZONTAL: Atom = Atom(135);
-    pub const VERTICAL: Atom = Atom(136);
-    pub const INVERT: Atom = Atom(137);
-    pub const SPAN: Atom = Atom(138);
-    pub const B: Atom = Atom(139);
-    pub const CODE: Atom = Atom(140);
-    pub const REPEAT: Atom = Atom(141);
-    pub const ROW_HEIGHT: Atom = Atom(142);
+    pub const WHITE_SPACE: Atom = Atom(80);
+    pub const ID: Atom = Atom(81);
+    pub const CLASS: Atom = Atom(82);
+    pub const CURSOR: Atom = Atom(83);
+    pub const DEFAULT: Atom = Atom(84);
+    pub const POINTER: Atom = Atom(85);
+    pub const TEXT: Atom = Atom(86);
+    pub const MOVE: Atom = Atom(87);
+    pub const EW_RESIZE: Atom = Atom(88);
+    pub const NS_RESIZE: Atom = Atom(89);
+    pub const GRAB: Atom = Atom(90);
+    pub const GRABBING: Atom = Atom(91);
+    pub const NOT_ALLOWED: Atom = Atom(92);
+    pub const CROSSHAIR: Atom = Atom(93);
+    pub const POINTER_EVENTS: Atom = Atom(94);
+    pub const DISABLED: Atom = Atom(95);
+    pub const CHECKED: Atom = Atom(96);
+    pub const ANIMATION: Atom = Atom(97);
+    pub const TRANSITION: Atom = Atom(98);
+    pub const ROLE: Atom = Atom(99);
+    pub const BUTTON: Atom = Atom(100);
+    pub const HEADING: Atom = Atom(101);
+    pub const TEXTBOX: Atom = Atom(102);
+    pub const CHECKBOX: Atom = Atom(103);
+    pub const SWITCH: Atom = Atom(104);
+    pub const SLIDER: Atom = Atom(105);
+    pub const SPINBUTTON: Atom = Atom(106);
+    pub const COMBOBOX: Atom = Atom(107);
+    pub const LISTBOX: Atom = Atom(108);
+    pub const OPTION: Atom = Atom(109);
+    pub const LIST: Atom = Atom(110);
+    pub const LISTITEM: Atom = Atom(111);
+    pub const TAB: Atom = Atom(112);
+    pub const TABLIST: Atom = Atom(113);
+    pub const TABPANEL: Atom = Atom(114);
+    pub const MENUBAR: Atom = Atom(115);
+    pub const MENU: Atom = Atom(116);
+    pub const MENUITEM: Atom = Atom(117);
+    pub const DIALOG: Atom = Atom(118);
+    pub const TOOLTIP: Atom = Atom(119);
+    pub const IMAGE: Atom = Atom(120);
+    pub const GROUP: Atom = Atom(121);
+    pub const TOOLBAR: Atom = Atom(122);
+    pub const STATUSBAR: Atom = Atom(123);
+    pub const SPLITTER: Atom = Atom(124);
+    pub const LABEL: Atom = Atom(125);
+    pub const LABEL_KEY: Atom = Atom(126);
+    pub const VALUE_TEXT: Atom = Atom(127);
+    pub const FOCUSABLE: Atom = Atom(128);
+    pub const ON_CLICK: Atom = Atom(129);
+    pub const ON_PRESS: Atom = Atom(130);
+    pub const ON_RELEASE: Atom = Atom(131);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(132);
+    pub const ON_KEY: Atom = Atom(133);
+    pub const ON_HOVER: Atom = Atom(134);
+    pub const ON_DISMISS: Atom = Atom(135);
+    pub const ON_DRAG: Atom = Atom(136);
+    pub const BOX: Atom = Atom(137);
+    pub const TEXT_KEY: Atom = Atom(138);
+    pub const TEXT_ARGS: Atom = Atom(139);
+    pub const SVG: Atom = Atom(140);
+    pub const SRC: Atom = Atom(141);
+    pub const INPUT: Atom = Atom(142);
+    pub const PLACEHOLDER: Atom = Atom(143);
+    pub const ON_CHANGE: Atom = Atom(144);
+    pub const ON_SUBMIT: Atom = Atom(145);
+    pub const RESIZES: Atom = Atom(146);
+    pub const AXIS: Atom = Atom(147);
+    pub const HORIZONTAL: Atom = Atom(148);
+    pub const VERTICAL: Atom = Atom(149);
+    pub const INVERT: Atom = Atom(150);
+    pub const SPAN: Atom = Atom(151);
+    pub const B: Atom = Atom(152);
+    pub const CODE: Atom = Atom(153);
+    pub const REPEAT: Atom = Atom(154);
+    pub const ROW_HEIGHT: Atom = Atom(155);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -351,6 +377,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "sans", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
             BuiltinProp { name: "line-height", kind: PropKind::Float, default: "1.25", flags: flags::LAYOUT | flags::INHERITED, doc: "Multiple of font-size." },
             BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
+            BuiltinProp { name: "white-space", kind: PropKind::Enum(&["normal", "nowrap"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, doc: "nowrap keeps text on one line." },
             BuiltinProp { name: "id", kind: PropKind::String, default: "", flags: 0, doc: "Name used by markup, scripts and tests to find the node." },
             BuiltinProp { name: "class", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Space-separated class names for CSS selectors." },
             BuiltinProp { name: "cursor", kind: PropKind::Enum(&["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"]), default: "default", flags: flags::INHERITED, doc: "Mouse cursor shown over the node." },
@@ -359,12 +386,17 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
             BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
             BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
-            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "slider", "list", "listitem", "tab", "tablist", "tabpanel", "menu", "menuitem", "dialog", "image", "group", "toolbar", "statusbar", "splitter"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
+            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
             BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, doc: "Accessible name. Default: the text inside the node." },
+            BuiltinProp { name: "label-key", kind: PropKind::String, default: "", flags: 0, doc: "Like label, from the active language table." },
+            BuiltinProp { name: "value-text", kind: PropKind::String, default: "", flags: 0, doc: "Accessible value of sliders, spin buttons and similar (e.g. '0.35')." },
+            BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable anyway." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },
             BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes up on the node." },
             BuiltinProp { name: "on-double-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent on a second click on the same node within 0.4 s." },
+            BuiltinProp { name: "on-key", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent for key presses while the node (or a child) has the focus." },
+            BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
             BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
         ],

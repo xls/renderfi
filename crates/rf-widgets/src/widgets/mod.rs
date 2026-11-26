@@ -509,7 +509,7 @@ impl Widgets {
             _ => return,
         };
         let (x, y) = ui.layout(node).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
-        self.out.push(Action { name, event, node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0 });
+        self.out.push(Action { name, event, node, target: node, x, y, ..Default::default() });
     }
 
     // ---- frames -----------------------------------------------------------

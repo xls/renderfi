@@ -23,6 +23,8 @@ pub struct AccessNode {
     pub bounds: Rect,
     pub focused: bool,
     pub disabled: bool,
+    /// Checkboxes, switches, checkable menu items: on or off.
+    pub checked: Option<bool>,
     /// Actions the node supports: "click", "drag", "dismiss", "edit".
     pub actions: Vec<&'static str>,
     pub children: Vec<AccessNode>,
@@ -47,6 +49,7 @@ impl Ui {
                 bounds: self.layout(root).map_or_else(Rect::default, |l| l.rect),
                 focused: false,
                 disabled: false,
+                checked: None,
                 actions: Vec::new(),
                 children: std::mem::take(&mut kids),
             }),
@@ -70,6 +73,9 @@ impl Ui {
             }
             if n.disabled {
                 out.push_str(" disabled");
+            }
+            if let Some(c) = n.checked {
+                out.push_str(if c { " checked" } else { " unchecked" });
             }
             if !n.actions.is_empty() {
                 let _ = write!(out, " ({})", n.actions.join(", "));
@@ -115,7 +121,7 @@ impl Ui {
     /// The accessible node for `node`, or None if it means nothing on its own.
     fn access_node(&self, node: NodeId) -> Option<AccessNode> {
         let l = self.layout(node)?;
-        let explicit = match self.ctx.get_set(node, atoms::ROLE) {
+        let explicit = match self.ctx.get_set(node, atoms::ROLE).cloned().or_else(|| self.ctx.type_default(node, atoms::ROLE)).as_ref() {
             Some(Value::Atom(a)) if *a != atoms::AUTO => self.ctx.atom_name(*a).map(|s| s.to_string()),
             _ => None,
         };
@@ -144,11 +150,19 @@ impl Ui {
             None if self.is_type(node, atoms::TEXT) => "text".into(),
             None => return None,
         };
-        let label = match self.ctx.get_set(node, atoms::LABEL) {
-            Some(Value::String(s)) if !s.is_empty() => s.to_string(),
-            _ => self.text_inside(node),
+        let own = |p: Atom| match self.ctx.get_set(node, p).cloned().or_else(|| self.ctx.type_default(node, p)) {
+            Some(Value::String(s)) if !s.is_empty() => Some(s.to_string()),
+            _ => None,
         };
-        let value = is_input.then(|| self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string());
+        // label-key (translated), else label, else the text inside
+        let translated = own(atoms::LABEL_KEY).and_then(|k| self.language.as_ref().and_then(|(_, t)| t.get(&k).cloned()));
+        let label = translated.or_else(|| own(atoms::LABEL)).unwrap_or_else(|| self.text_inside(node));
+        let value = if is_input { Some(self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string()) } else { own(atoms::VALUE_TEXT) };
+        let checked = match self.ctx.get_set(node, atoms::CHECKED).cloned().or_else(|| self.ctx.type_default(node, atoms::CHECKED)) {
+            Some(Value::Bool(b)) => Some(b),
+            _ if matches!(role.as_str(), "checkbox" | "switch") => Some(false),
+            _ => None,
+        };
         Some(AccessNode {
             node,
             role,
@@ -157,6 +171,7 @@ impl Ui {
             bounds: l.rect,
             focused: self.focused() == Some(node) || self.editing() == Some(node),
             disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),
+            checked,
             actions,
             children: Vec::new(),
         })

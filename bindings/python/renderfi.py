@@ -87,6 +87,9 @@ RF_ACTION_DRAG_END = 7
 RF_ACTION_DISMISS = 8
 RF_ACTION_DOUBLE_CLICK = 9
 RF_ACTION_DRAG_CANCEL = 10
+RF_ACTION_KEY = 11
+RF_ACTION_ENTER = 12
+RF_ACTION_LEAVE = 13
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -165,6 +168,9 @@ class RfAction(ctypes.Structure):
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
         ("button", ctypes.c_uint32),
+        ("key", RfKey),
+        ("character", ctypes.c_uint32),
+        ("modifiers", RfModifierFlags),
     ]
 
 
@@ -274,6 +280,7 @@ _SIGNATURES = {
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
+    "rfFocus": (RfResult, [RfContext, RfNode]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToPng": (RfResult, [RfContext, ctypes.POINTER(RfRenderToPngInfo)]),
 }

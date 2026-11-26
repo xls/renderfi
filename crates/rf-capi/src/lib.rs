@@ -924,6 +924,37 @@ pub unsafe extern "C" fn rfSetDebugOverlay(context: RfContext, enabled: RfBool32
     })
 }
 
+fn key_to_c(k: &Key) -> RfKey {
+    match k {
+        Key::Char(_) => RF_KEY_CHARACTER,
+        Key::Enter => RF_KEY_ENTER,
+        Key::Tab => RF_KEY_TAB,
+        Key::Backspace => RF_KEY_BACKSPACE,
+        Key::Delete => RF_KEY_DELETE,
+        Key::Escape => RF_KEY_ESCAPE,
+        Key::Left => RF_KEY_LEFT,
+        Key::Right => RF_KEY_RIGHT,
+        Key::Up => RF_KEY_UP,
+        Key::Down => RF_KEY_DOWN,
+        Key::Home => RF_KEY_HOME,
+        Key::End => RF_KEY_END,
+        Key::PageUp => RF_KEY_PAGE_UP,
+        Key::PageDown => RF_KEY_PAGE_DOWN,
+        Key::Other(_) => RF_KEY_UNKNOWN,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFocus(context: RfContext, node: RfNode) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.focus((node != 0).then_some(NodeId(node)));
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction) -> RfResult {
     guard(|| {
@@ -947,6 +978,9 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "dismiss" => RF_ACTION_DISMISS,
             "double-click" => RF_ACTION_DOUBLE_CLICK,
             "drag-cancel" => RF_ACTION_DRAG_CANCEL,
+            "key" => RF_ACTION_KEY,
+            "enter" => RF_ACTION_ENTER,
+            "leave" => RF_ACTION_LEAVE,
             _ => RF_ACTION_CLICK,
         };
         unsafe {
@@ -961,6 +995,15 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 dx: a.dx,
                 dy: a.dy,
                 button: a.button,
+                key: a.key.as_ref().map_or(RF_KEY_UNKNOWN, key_to_c),
+                character: match a.key {
+                    Some(Key::Char(c)) => c as u32,
+                    _ => 0,
+                },
+                modifiers: (a.mods.shift as u32 * RF_MODIFIER_SHIFT_BIT)
+                    | (a.mods.ctrl as u32 * RF_MODIFIER_CTRL_BIT)
+                    | (a.mods.alt as u32 * RF_MODIFIER_ALT_BIT)
+                    | (a.mods.logo as u32 * RF_MODIFIER_LOGO_BIT),
             };
         }
         q.1 = Some(a); // keep the name alive for the caller

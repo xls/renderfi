@@ -110,6 +110,9 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_DISMISS 8 "on-dismiss: a press outside the node, or Escape"
   RF_ACTION_DOUBLE_CLICK 9 "on-double-click"
   RF_ACTION_DRAG_CANCEL 10 "on-drag: Escape was pressed during the drag"
+  RF_ACTION_KEY 11 "on-key: key and character say which key"
+  RF_ACTION_ENTER 12 "on-hover: the pointer entered the node"
+  RF_ACTION_LEAVE 13 "on-hover: the pointer left the node"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -180,6 +183,9 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   float dx "Offset from where the drag started (drag events), else 0."
   float dy ""
   uint32_t button "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."
+  RfKey key "RF_ACTION_KEY: the key."
+  uint32_t character "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."
+  RfModifierFlags modifiers "Modifier keys held (key and pointer actions)."
 end
 
 struct RfField "One named value of a data list row."
@@ -445,6 +451,11 @@ fn rfSetDebugOverlay -> RfResult thread=owner "Outline and label the hovered nod
   in RfBool32 enabled ""
 end
 
+fn rfFocus -> RfResult thread=owner "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."
+  in RfContext context ""
+  in RfNode node ""
+end
+
 fn rfNextAction -> RfResult thread=owner "Take the next queued action, or RF_EMPTY."
   in RfContext context ""
   out RfAction* pAction ""
@@ -510,6 +521,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop font-family enum(sans|mono) sans flags=layout,inherited ""
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop text-align enum(start|center|end) start flags=layout,inherited ""
+  prop white-space enum(normal|nowrap) normal flags=layout,inherited "nowrap keeps text on one line."
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
@@ -518,12 +530,17 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|slider|list|listitem|tab|tablist|tabpanel|menu|menuitem|dialog|image|group|toolbar|statusbar|splitter) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|tooltip|image|group|toolbar|statusbar|splitter) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: the text inside the node."
+  prop label-key string "" flags= "Like label, from the active language table."
+  prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."
+  prop focusable bool false flags= "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable anyway."
   prop on-click string "" flags= "Action name sent when the node (or a child without its own handler) is clicked."
   prop on-press string "" flags= "Action name sent when a pointer button goes down on the node."
   prop on-release string "" flags= "Action name sent when a pointer button goes up on the node."
   prop on-double-click string "" flags= "Action name sent on a second click on the same node within 0.4 s."
+  prop on-key string "" flags= "Action name sent for key presses while the node (or a child) has the focus."
+  prop on-hover string "" flags= "Action name sent as enter and leave when the pointer enters or leaves the node."
   prop on-dismiss string "" flags= "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."
   prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
 end

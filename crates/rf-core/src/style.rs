@@ -31,6 +31,8 @@ pub struct TextStyle {
     pub family: FontFamily,
     pub line_height: f32,
     pub align: TextAlign,
+    /// white-space: nowrap
+    pub nowrap: bool,
 }
 
 /// One CSS box shadow.
@@ -152,6 +154,7 @@ impl TextStyle {
         family: FontFamily::Sans,
         line_height: 1.25,
         align: TextAlign::Start,
+        nowrap: false,
     };
 }
 
@@ -173,12 +176,7 @@ pub fn compute_layered(
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
-    let base_type = ctx.registry().find(a::NODE);
-    let type_default = |p| {
-        let info = ctx.type_info(node)?.property(p)?;
-        (Some(info.declared_by) != base_type).then(|| info.default.clone())
-    };
-    let set = |p| ctx.get_set(node, p).cloned().or_else(|| sheet(p)).or_else(|| type_default(p));
+    let set = |p| ctx.get_set(node, p).cloned().or_else(|| sheet(p)).or_else(|| ctx.type_default(node, p));
     let g = |p| set(p).unwrap_or_else(|| ctx.get(node, p).unwrap_or(Value::Null));
 
     let mut s = L::Style {
@@ -311,6 +309,7 @@ pub fn compute_layered(
                 _ => TextAlign::Start,
             })
             .unwrap_or(parent_text.align),
+        nowrap: set(a::WHITE_SPACE).map(|v| atom(v) == a::NOWRAP).unwrap_or(parent_text.nowrap),
     };
 
     ComputedStyle { layout: s, paint, text }

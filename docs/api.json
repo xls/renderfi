@@ -76,7 +76,10 @@
       {"name": "RF_ACTION_DRAG_END", "value": 7, "doc": "on-drag: the button was released; target is the drop target"},
       {"name": "RF_ACTION_DISMISS", "value": 8, "doc": "on-dismiss: a press outside the node, or Escape"},
       {"name": "RF_ACTION_DOUBLE_CLICK", "value": 9, "doc": "on-double-click"},
-      {"name": "RF_ACTION_DRAG_CANCEL", "value": 10, "doc": "on-drag: Escape was pressed during the drag"}
+      {"name": "RF_ACTION_DRAG_CANCEL", "value": 10, "doc": "on-drag: Escape was pressed during the drag"},
+      {"name": "RF_ACTION_KEY", "value": 11, "doc": "on-key: key and character say which key"},
+      {"name": "RF_ACTION_ENTER", "value": 12, "doc": "on-hover: the pointer entered the node"},
+      {"name": "RF_ACTION_LEAVE", "value": 13, "doc": "on-hover: the pointer left the node"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -139,7 +142,10 @@
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dx", "type": "float", "array": null, "len": null, "doc": "Offset from where the drag started (drag events), else 0."},
       {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""},
-      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."}
+      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."},
+      {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": "RF_ACTION_KEY: the key."},
+      {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."},
+      {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": "Modifier keys held (key and pointer actions)."}
     ]},
     {"kind": "struct", "name": "RfField", "sType": null, "doc": "One named value of a data list row.", "fields": [
       {"name": "name", "type": "const char*", "array": null, "len": null, "doc": ""},
@@ -362,6 +368,10 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "enabled", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfFocus", "returns": "RfResult", "thread": "owner", "doc": "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfNextAction", "returns": "RfResult", "thread": "owner", "doc": "Take the next queued action, or RF_EMPTY.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "doc": ""}
@@ -418,6 +428,7 @@
       {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "doc": ""},
       {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "doc": "Multiple of font-size."},
       {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "doc": ""},
+      {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap"], "default": "normal", "flags": ["layout", "inherited"], "doc": "nowrap keeps text on one line."},
       {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Name used by markup, scripts and tests to find the node."},
       {"name": "class", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Space-separated class names for CSS selectors."},
       {"name": "cursor", "kind": "enum", "values": ["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"], "default": "default", "flags": ["inherited"], "doc": "Mouse cursor shown over the node."},
@@ -426,12 +437,17 @@
       {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
       {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
-      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "slider", "list", "listitem", "tab", "tablist", "tabpanel", "menu", "menuitem", "dialog", "image", "group", "toolbar", "statusbar", "splitter"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
+      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
       {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible name. Default: the text inside the node."},
+      {"name": "label-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Like label, from the active language table."},
+      {"name": "value-text", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."},
+      {"name": "focusable", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable anyway."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
       {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."},
       {"name": "on-double-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent on a second click on the same node within 0.4 s."},
+      {"name": "on-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent for key presses while the node (or a child) has the focus."},
+      {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
       {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
       {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."}
     ]},

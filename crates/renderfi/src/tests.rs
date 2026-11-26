@@ -133,7 +133,8 @@ fn clicks_bubble_to_the_nearest_handler() {
     assert_eq!(clicks.len(), 1);
     assert_eq!(&*clicks[0].name, "save");
     assert_eq!(clicks[0].node, button);
-    assert_eq!(ui.focused(), Some(label));
+    assert_eq!(ui.focused(), Some(button), "the nearest focusable node gets the focus, not the label inside");
+    let _ = label;
     // outside: nothing
     assert!(click(&mut ui, 250.0, 150.0).iter().all(|a| a.event != "click"));
     // pressed on the button, released outside: no click
@@ -1045,4 +1046,53 @@ fn random_trees_never_panic() {
     }
     // the test must really build and draw things
     assert!(stats.0 > 2000 && stats.1 > 500, "nodes laid out {}, draw commands {}", stats.0, stats.1);
+}
+
+#[test]
+fn focus_tab_keys_hover_nowrap_and_access_state() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: column; width: 300">
+                 <box id="a" on-click="a" on-key="keys" on-hover="hover" style="height: 20"><text>A</text></box>
+                 <input id="f" text="hello" style="height: 20"/>
+                 <box id="c" focusable role="checkbox" checked label-key="opt.label" style="height: 20"/>
+                 <box id="s" role="slider" value-text="0.35" label="Roughness" focusable style="height: 20"/>
+                 <text id="long" style="white-space: nowrap; width: 40">a long line that does not wrap</text>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_language_text("en", "opt.label = Show grid");
+    ui.update(300.0, 200.0);
+    let (a, f, c) = (ui.find("a").unwrap(), ui.find("f").unwrap(), ui.find("c").unwrap());
+    let none = Modifiers::default();
+    // Tab walks the focusable nodes in tree order; an input starts editing with all selected
+    ui.input(Input::Key { key: Key::Tab, pressed: true, mods: none });
+    assert_eq!(ui.focused(), Some(a));
+    ui.input(Input::Key { key: Key::Tab, pressed: true, mods: none });
+    assert_eq!((ui.focused(), ui.editing()), (Some(f), Some(f)));
+    assert_eq!(ui.selected_text().as_deref(), Some("hello"));
+    ui.input(Input::Key { key: Key::Tab, pressed: true, mods: Modifiers { shift: true, ..none } });
+    assert_eq!((ui.focused(), ui.editing()), (Some(a), None), "Shift+Tab goes back and stops editing");
+    // on-key: keys go to the focused node's handler
+    let acts = ui.input(Input::Key { key: Key::Char('x'), pressed: true, mods: Modifiers { ctrl: true, ..none } });
+    assert_eq!((acts[0].event, acts[0].key.clone(), acts[0].mods.ctrl), ("key", Some(Key::Char('x')), true));
+    // on-hover: enter and leave
+    let acts = ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    assert_eq!(acts.iter().map(|x| x.event).collect::<Vec<_>>(), ["enter"]);
+    assert_eq!(ui.pointer(), Some((10.0, 10.0)));
+    let acts = ui.input(Input::PointerMove { x: 10.0, y: 190.0 });
+    assert_eq!(acts.iter().map(|x| x.event).collect::<Vec<_>>(), ["leave"]);
+    // focus() from code
+    ui.focus(Some(c));
+    assert_eq!(ui.focused(), Some(c));
+    // nowrap: one line
+    let long = ui.layout(ui.find("long").unwrap()).unwrap().text.clone().unwrap();
+    assert_eq!(long.lines.len(), 1);
+    // accessibility: checked, value, translated label
+    let d = ui.dump_accessibility();
+    assert!(d.contains("checkbox \"Show grid\""), "{d}");
+    assert!(d.contains(" checked"), "{d}");
+    assert!(d.contains("slider \"Roughness\" value=\"0.35\""), "{d}");
 }

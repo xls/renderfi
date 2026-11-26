@@ -160,6 +160,13 @@ A scriptable editor is one use case, not the product. The core supports it with:
   `insert_text`).
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
+- Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
+  (inputs, nodes with `on-click` or `on-key`, or `focusable`). `on-key`
+  sends key actions from the focused node. `on-hover` sends enter and leave.
+  `Ui::focus`, `start_edit`, `stop_edit` and `pointer` are for widgets and
+  apps.
+- Type defaults count everywhere (cursor, transitions, roles, labels,
+  handlers), so a widget type sets them once.
 - Input never calls app code. It returns named actions (`on-click="save"`),
   the same in every language.
 - Paint-only changes (hover colors, color transitions, theme colors) keep the

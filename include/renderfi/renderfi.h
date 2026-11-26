@@ -134,6 +134,9 @@ typedef enum RfActionEvent {
     RF_ACTION_DISMISS = 8, /* on-dismiss: a press outside the node, or Escape */
     RF_ACTION_DOUBLE_CLICK = 9, /* on-double-click */
     RF_ACTION_DRAG_CANCEL = 10, /* on-drag: Escape was pressed during the drag */
+    RF_ACTION_KEY = 11, /* on-key: key and character say which key */
+    RF_ACTION_ENTER = 12, /* on-hover: the pointer entered the node */
+    RF_ACTION_LEAVE = 13, /* on-hover: the pointer left the node */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -216,6 +219,9 @@ typedef struct RfAction {
     float dx; /* Offset from where the drag started (drag events), else 0. */
     float dy;
     uint32_t button; /* Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle. */
+    RfKey key; /* RF_ACTION_KEY: the key. */
+    uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
+    RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
 } RfAction;
 
 /* One named value of a data list row. */
@@ -313,6 +319,7 @@ typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
+typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
 
@@ -475,6 +482,9 @@ RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pTex
 
 /* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
 RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);
+
+/* Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. [thread: owner] */
+RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
 
 /* Take the next queued action, or RF_EMPTY. [thread: owner]
  * pAction (out)

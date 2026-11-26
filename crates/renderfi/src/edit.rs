@@ -157,6 +157,25 @@ impl Ui {
         Some(crate::Rect::new(l.content.x + x - e.scroll_x, l.content.y + top, 2.0, h))
     }
 
+    /// Start editing an input with its whole text selected.
+    pub fn start_edit(&mut self, node: NodeId) {
+        if !self.is_input(node) {
+            return;
+        }
+        let len = self.text_of(node).len();
+        self.input.edit = Some(EditState { node, caret: len, anchor: 0, scroll_x: 0.0, dragging: false });
+        self.input.preedit.clear();
+        self.frame.invalidate_paint();
+    }
+
+    /// Stop editing (the text stays as it is).
+    pub fn stop_edit(&mut self) {
+        if self.input.edit.take().is_some() {
+            self.input.preedit.clear();
+            self.frame.invalidate_paint();
+        }
+    }
+
     /// The node being edited, if any.
     pub fn editing(&self) -> Option<NodeId> {
         self.input.edit.map(|e| e.node)
@@ -276,7 +295,7 @@ impl Ui {
     /// The action for handler property `prop` on `node` itself (no bubbling).
     fn handler(&self, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
         let name = self.handler_of(node, prop)?;
-        Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0 })
+        Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() })
     }
 }
 
