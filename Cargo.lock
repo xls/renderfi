@@ -13,6 +13,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-profiler",
  "rf-render",
  "rf-timeline",
  "rf-widgets",
@@ -54,6 +55,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-platform",
+ "rf-profiler",
  "rf-trace",
  "rf-vulkan",
 ]
@@ -95,6 +97,17 @@ dependencies = [
 [[package]]
 name = "rf-platform"
 version = "0.1.0"
+
+[[package]]
+name = "rf-profiler"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-timeline",
+ "rf-trace",
+ "rf-vulkan",
+ "rf-widgets",
+]
 
 [[package]]
 name = "rf-render"
@@ -166,6 +179,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-profiler",
  "rf-term",
  "rf-trace",
 ]

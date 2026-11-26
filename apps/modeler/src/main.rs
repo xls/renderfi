@@ -5,7 +5,9 @@
 //! Keys: menu shortcuts (Ctrl+N/O/S/Q, Ctrl+Z, X in a view...) as shown in
 //! the menus; T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
-//! R = back to the first panel layout.
+//! R = back to the first panel layout, Ctrl+Shift+P = the profiler
+//! (frame times, a flame chart of every frame, counters; `RF_PROFILE=1`
+//! records from the start).
 //! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
 //! select, F2 or a double-click renames, drag rows to move them, type to
 //! jump to an item, right-click for its menu; it holds a "Big collection"
@@ -71,6 +73,9 @@ fn main() {
         eprintln!("RF_LAYOUT: {e}");
     }
 
+    // the profiler: Ctrl+Shift+P opens it over the app
+    let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
+
     let mut dirty = true;
     let mut force = true;
     let mut last_cursor = pf::CursorIcon::Default;
@@ -91,6 +96,9 @@ fn main() {
         let events = platform.wait_events(timeout);
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
+            if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
+                continue;
+            }
             // the timeline takes the wheel over it and its own actions; the
             // rest goes through the widgets as before
             let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| timeline.input(ui, widgets, &mut scene, event);
@@ -177,13 +185,14 @@ fn main() {
         let scale = window.scale();
         // 3D views that changed (size, frame, camera) are drawn again
         let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
+        let profiler_changed = profiler.frame(&mut ui);
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
         let timeline_changed = timeline.frame(&mut ui, &scene);
-        dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || force;
+        dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
         if !dirty {
             continue;
         }

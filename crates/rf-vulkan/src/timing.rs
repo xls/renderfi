@@ -8,10 +8,13 @@
 //!   later frame starts ([`Timing::collect`]). A slot's results are always
 //!   ready before the slot is used again, because its fence was waited for.
 //! - GPU ticks are mapped to the CPU clock of the trace. With
-//!   `VK_EXT_calibrated_timestamps` the driver reads its clock for us and
-//!   we note the CPU clock around that call (again every half second, so
-//!   the two clocks cannot drift apart). Without it, each frame's first
-//!   timestamp is put at the moment the frame was submitted.
+//!   `VK_EXT_calibrated_timestamps` the driver reads its clock and the
+//!   system's monotonic clock at the same moment (Linux), or we note the
+//!   CPU clock around the driver's call (elsewhere). This is done for
+//!   every traced frame (it takes a few microseconds): the GPU's tick rate
+//!   is only known to about 0.01 %, which would be 50 us after half a
+//!   second. Without the extension, each frame's first timestamp is put at
+//!   the moment the frame was submitted.
 //! - The zones go to a lane called "GPU" (`rf_trace::LaneKind::Gpu`).
 //!
 //! While tracing is off nothing here runs: no queries are written or read.
@@ -23,8 +26,6 @@ use std::ptr::null;
 
 /// Timestamps per frame: 63 zones and one spare.
 const QUERIES: u32 = 128;
-/// The GPU clock is compared with the CPU clock again after this long.
-const SYNC_NS: u64 = 500_000_000;
 
 /// A zone of one frame: its name, its two queries, how deep it is nested.
 struct GpuZone {
@@ -45,6 +46,9 @@ struct FrameQueries {
     /// The frame was submitted and its results were not read yet.
     pending: bool,
     submit_ns: u64,
+    /// The same moment on both clocks, read when the frame was recorded:
+    /// (GPU ticks, CPU ns).
+    sync: Option<(u64, u64)>,
 }
 
 struct GpuTiming {
@@ -57,8 +61,8 @@ struct GpuTiming {
     frames: Vec<FrameQueries>,
     /// `VK_EXT_calibrated_timestamps` can read the device clock.
     calibrated: bool,
-    /// The same moment on both clocks: (GPU ticks, CPU ns).
-    sync: Option<(u64, u64)>,
+    /// It can read the system's monotonic clock at the same moment too.
+    monotonic: bool,
     results: Vec<u64>,
 }
 
@@ -87,12 +91,15 @@ impl Timing {
             return Timing::NONE;
         }
         // the device clock must be one the driver can read for us
-        let calibrated = gpu.calibrated_fns.as_ref().is_some_and(|c| {
+        let domains = gpu.calibrated_fns.as_ref().and_then(|c| {
             enumerate("vkGetPhysicalDeviceCalibrateableTimeDomainsEXT", |n, p: *mut VkTimeDomainEXT| unsafe {
                 (c.vkGetPhysicalDeviceCalibrateableTimeDomainsEXT)(gpu.physical_device, n, p)
             })
-            .is_ok_and(|domains| domains.contains(&VK_TIME_DOMAIN_DEVICE_EXT))
+            .ok()
         });
+        let has = |domain| domains.as_ref().is_some_and(|d| d.contains(&domain));
+        let calibrated = has(VK_TIME_DOMAIN_DEVICE_EXT);
+        let monotonic = calibrated && has(VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT) && monotonic_ns().is_some();
         Timing(Some(GpuTiming {
             pool,
             period: props.limits.timestampPeriod as f64,
@@ -100,7 +107,7 @@ impl Timing {
             lane: Lane::new("GPU", LaneKind::Gpu),
             frames: (0..frames).map(|_| FrameQueries::default()).collect(),
             calibrated,
-            sync: None,
+            monotonic,
             results: Vec::new(),
         }))
     }
@@ -131,9 +138,8 @@ impl Timing {
         }
         frame.active = true;
         unsafe { (gpu.fns.vkCmdResetQueryPool)(cmd, t.pool, slot as u32 * QUERIES, QUERIES) };
-        let now = rf_trace::now_ns();
-        if t.calibrated && t.sync.is_none_or(|(_, cpu)| now.saturating_sub(cpu) > SYNC_NS) {
-            t.sync = t.read_clocks(gpu).or(t.sync);
+        if t.calibrated {
+            t.frames[slot].sync = t.read_clocks(gpu);
         }
         self.begin(gpu, slot, cmd, site);
     }
@@ -212,11 +218,24 @@ impl GpuTiming {
         frame.used += 1;
     }
 
-    /// The GPU clock and the CPU clock at the same moment: the tightest of
-    /// a few tries.
+    /// The GPU clock and the CPU clock of the trace at the same moment.
     fn read_clocks(&self, gpu: &Gpu) -> Option<(u64, u64)> {
         let fns = gpu.calibrated_fns.as_ref()?;
         let info = VkCalibratedTimestampInfoEXT { timeDomain: VK_TIME_DOMAIN_DEVICE_EXT, ..Default::default() };
+        if self.monotonic {
+            // the driver reads both clocks together; then the monotonic
+            // clock is compared with the trace's clock (both are cheap to read)
+            let infos = [info, VkCalibratedTimestampInfoEXT { timeDomain: VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT, ..Default::default() }];
+            let (mut stamps, mut deviation) = ([0u64; 2], 0u64);
+            let result = unsafe { (fns.vkGetCalibratedTimestampsEXT)(gpu.device, 2, infos.as_ptr(), stamps.as_mut_ptr(), &mut deviation) };
+            let (before, trace, after) = (monotonic_ns()?, rf_trace::now_ns(), monotonic_ns()?);
+            if result == VK_SUCCESS {
+                let since = (before + (after - before) / 2).saturating_sub(stamps[1]);
+                return Some((stamps[0] & self.mask, trace.saturating_sub(since)));
+            }
+        }
+        // the device clock alone, with the trace's clock read around the
+        // call: the tightest of a few tries
         let mut best: Option<(u64, u64, u64)> = None;
         for _ in 0..3 {
             let (mut ticks, mut deviation) = (0u64, 0u64);
@@ -237,10 +256,7 @@ impl GpuTiming {
         let first = ticks(0);
         // GPU ticks to CPU ns: from the clock comparison, or with the first
         // timestamp at the submit
-        let (gpu0, cpu0) = match self.sync {
-            Some(sync) => sync,
-            None => (first, frame.submit_ns),
-        };
+        let (gpu0, cpu0) = frame.sync.unwrap_or((first, frame.submit_ns));
         let to_cpu = |t: u64| {
             let delta = (t.wrapping_sub(gpu0) & self.mask) as i64;
             // a timestamp before the comparison wraps to a huge value
@@ -254,4 +270,28 @@ impl GpuTiming {
             }
         }
     }
+}
+
+/// The system's monotonic clock in nanoseconds (the clock of
+/// `VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT`), where we know how to read it.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+fn monotonic_ns() -> Option<u64> {
+    #[repr(C)]
+    struct Timespec {
+        seconds: i64,
+        nanoseconds: i64,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+    }
+    const CLOCK_MONOTONIC: i32 = 1;
+    let mut t = Timespec { seconds: 0, nanoseconds: 0 };
+    // SAFETY: the C library's clock_gettime with a valid pointer; the
+    // struct has the layout of `timespec` on 64 bit Linux.
+    (unsafe { clock_gettime(CLOCK_MONOTONIC, &mut t) } == 0).then(|| t.seconds as u64 * 1_000_000_000 + t.nanoseconds as u64)
+}
+
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+fn monotonic_ns() -> Option<u64> {
+    None
 }

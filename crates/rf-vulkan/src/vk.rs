@@ -254,6 +254,7 @@ pub const VK_QUERY_TYPE_TIMESTAMP: i32 = 2;
 pub const VK_QUERY_RESULT_64_BIT: VkFlags = 0x1;
 pub type VkTimeDomainEXT = i32;
 pub const VK_TIME_DOMAIN_DEVICE_EXT: VkTimeDomainEXT = 0;
+pub const VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT: VkTimeDomainEXT = 1;
 
 // ---- structs -----------------------------------------------------------------
 
