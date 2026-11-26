@@ -15,11 +15,14 @@ pub(crate) struct List {
     pub highlight: Option<usize>,
 }
 
-/// How to build a popup list.
-pub(crate) struct ListSpec<'a> {
-    /// `option`s or `menu-item`s / `menu-separator`s.
+/// How to build a popup list ([`Widgets::open_list`]).
+pub struct ListSpec<'a> {
+    /// The nodes the rows are made from: `option`s, `menu-item`s and
+    /// `menu-separator`s. A row shows the text of its source node.
     pub sources: &'a [NodeId],
+    /// Class of the popup node, for CSS.
     pub class: &'a str,
+    /// Accessibility roles of the popup ("listbox", "menu") and of its rows.
     pub role: &'a str,
     pub item_role: &'a str,
     /// Index into `sources` of the row to mark and highlight (a select's value).
@@ -27,8 +30,11 @@ pub(crate) struct ListSpec<'a> {
 }
 
 impl Widgets {
-    /// Open a popup list for `owner`.
-    pub(crate) fn open_list(&mut self, ui: &mut Ui, owner: NodeId, anchor: Anchor, spec: ListSpec) -> Result<(), Error> {
+    /// Open a popup list for `owner` (a select, a menu, or a composite
+    /// widget). When the user chooses a row, a select gets the value, a
+    /// composite widget gets [`super::Composite::picked`] with the row's
+    /// source node, and any other owner makes the source's `on-click` action.
+    pub fn open_list(&mut self, ui: &mut Ui, owner: NodeId, anchor: Anchor, spec: ListSpec) -> Result<(), Error> {
         let popup = self.new_popup(ui, owner, spec.class, spec.role, anchor)?;
         if let Anchor::Below(r) = anchor {
             // a list is at least as wide as what opened it
@@ -93,6 +99,8 @@ impl Widgets {
         if is(ui, owner, self.n.select) {
             let value = super::select::option_value(ui, src);
             self.set_select(ui, owner, &value)
+        } else if let Some(super::WidgetKind::Custom(i)) = crate::tree::type_of(ui, owner).and_then(|ty| self.custom.kind(ty)) {
+            self.composite_call(ui, i, owner, |w, cx| w.picked(cx, src)).unwrap_or(Ok(()))
         } else {
             self.emit(ui, src, atoms::ON_CLICK, "click");
             Ok(())
@@ -101,10 +109,14 @@ impl Widgets {
 
     /// Keys for the open popup. Escape is left to the core (it sends the
     /// popup's on-dismiss).
-    pub(crate) fn popup_key(&mut self, ui: &mut Ui, key: &Key) -> bool {
+    pub(crate) fn popup_key(&mut self, ui: &mut Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let Some(p) = &mut self.popup else { return false };
         let owner = p.owner;
-        let PopupBody::List(list) = &mut p.body else { return false };
+        let list = match &mut p.body {
+            PopupBody::List(list) => list,
+            PopupBody::Custom => return self.composite_key(ui, owner, key, mods),
+            PopupBody::Color(_) => return false,
+        };
         let n = list.rows.len();
         // the next row in a direction that is not disabled
         let step = |from: Option<usize>, back: bool| -> Option<usize> {

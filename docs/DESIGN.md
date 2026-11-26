@@ -487,6 +487,28 @@ plus 0.1 ms for the new drawings. A layout always walks the whole tree
 (about 0.3 us per node); a layout that only visits what changed is the
 next step for the core.
 
+### 2.8 Three ways to make a widget
+
+- **Markup and CSS**, with a node type for defaults (`add_type`): boxes
+  and text; the app or CSS does the rest. No code runs for the widget.
+- **A composite widget** (`rf_widgets::Composite`, registered with
+  `Widgets::register_composite`): a control made of a few child nodes
+  (parts) plus code. It has the life of the built-in widgets of
+  rf-widgets: parts built once per node (a `parts-built` property on the
+  node marks it, so the state is in the tree), `sync` after every change
+  and from `Widgets::sync`, `widget:` actions and keys of the node, its
+  parts and its popup, popups that take and give back the focus,
+  tooltips, `on-change`, and a per-frame hook per type. One object serves
+  all nodes of a type; a widget's state is its node's properties.
+  rf-widgets' own widgets stay plain functions over one enum (they share
+  popups, lists and name tables, and need no object per type); composite
+  types are one more variant of that enum, so both go through the same
+  dispatch. A UI without composite widgets pays one test per frame.
+- **A native widget** (§2.4.4): one node that measures, paints and
+  handles input itself, for content too large or too free for nodes.
+
+Guide: `docs/guide/widgets.md`, "Composite widgets".
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -934,8 +956,18 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | Idle | zero work |
 
 `tree-view` with 100,000 items ten levels deep, all open (a 400x800
-view, 49 row nodes; `cargo run --release -p rf-widgets --example
+view, 50 row nodes; `cargo run --release -p rf-widgets --example
 tree_bench`; each step includes the update and a new display list):
+
+Rows can come from a template (`tree-template`: any markup and widgets
+with `{item.field}` bindings, under resizable, sortable `tree-columns`).
+A row node is built once and has its own data scope; showing another item
+in it is `set_data` for the fields that differ, the same binding as
+`repeat`. Edits of bound properties are written back to the item's fields
+(the view compares the properties with what it set) and reported with
+`on-edit`. With four widgets per row (1350 nodes in all) a wheel step
+takes about 0.8 ms, a jump 1.2 ms; almost all of it is the engine's style
+and layout pass over the row nodes, which incremental layout will cut.
 
 | Operation | Time |
 |---|---|

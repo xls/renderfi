@@ -32,6 +32,9 @@ mod guide_api;
 #[path = "../examples/guide_app.rs"]
 mod guide_app;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_composite.rs"]
+mod guide_composite;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
@@ -92,6 +95,10 @@ fn example_draw() {
 #[test]
 fn example_widgets() {
     guide_widgets::main();
+}
+#[test]
+fn example_composite() {
+    guide_composite::main();
 }
 #[test]
 fn example_native() {
