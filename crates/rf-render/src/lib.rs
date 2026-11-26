@@ -16,6 +16,15 @@ pub mod soft3d;
 pub use fatmap::{FatmapRenderer, Surface};
 pub use glyph::{Smoothing, SubpixelOrder, TextRender};
 
+/// A tool's picture drawn over a frame (the profiler's overlay), from a UI
+/// of its own. The backends draw it after the frame's list and do its work
+/// on the tool's trace lane, so it does not count as the app's.
+pub struct Overlay<'a> {
+    pub list: &'a DisplayList,
+    /// Where the CPU work of drawing it is recorded (`rf_trace::Lane::enter`).
+    pub lane: &'a mut rf_trace::Lane,
+}
+
 use rf_text::{FontId, GlyphId};
 use std::sync::Arc;
 

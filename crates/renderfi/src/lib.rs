@@ -482,6 +482,11 @@ impl Ui {
         stats
     }
 
+    /// The size (logical pixels) of the last [`Ui::update`].
+    pub fn viewport(&self) -> (f32, f32) {
+        self.viewport
+    }
+
     /// Seconds since the UI was created, or the time given to `set_time`.
     pub fn now(&self) -> f64 {
         self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64())
@@ -585,6 +590,17 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        self.render_with(target, scale, Some(0xFF00_0000))
+    }
+
+    /// Like [`Ui::render_into`], drawn on top of what `target` shows: an
+    /// overlay UI (a tool over an app) is drawn after the app's.
+    pub fn render_over(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        self.render_with(target, scale, None)
+    }
+
+    /// `clear`: the color to start from, `None` to draw over the target.
+    fn render_with(&mut self, target: &mut Surface, scale: f32, clear: Option<u32>) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
@@ -594,7 +610,10 @@ impl Ui {
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);
-        renderer.render(dl, fonts, target, scale, 0xFF00_0000);
+        match clear {
+            Some(clear) => renderer.render(dl, fonts, target, scale, clear),
+            None => renderer.render_over(dl, fonts, target, scale),
+        }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.renderer = Some(renderer);

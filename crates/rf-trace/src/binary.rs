@@ -10,10 +10,14 @@
 //! u32 counter count, then per track:  u32 name, u32 sample count, samples (u64 time, f64 value)
 //! u32 event count,   then events (u64 time, u32 thread, u32 name, f64 value)
 //! u64 lost
+//! u32 work count,    then work (u64 frame, u32 thread, u64 start, u64 end)
 //! ```
+//!
+//! Files written before the work section existed end after `lost`; they
+//! load with no work.
 
 use crate::buffer::LaneKind;
-use crate::collect::{Capture, Event, Frame, Thread, Track, ZoneRec};
+use crate::collect::{Capture, Event, Frame, FrameWork, Thread, Track, ZoneRec};
 use std::collections::VecDeque;
 use std::io;
 
@@ -121,6 +125,13 @@ impl Capture {
             put_u64(&mut out, e.value.to_bits());
         }
         put_u64(&mut out, self.lost);
+        put_u32(&mut out, self.work.len());
+        for w in &self.work {
+            put_u64(&mut out, w.frame);
+            put_u32(&mut out, w.thread as usize);
+            put_u64(&mut out, w.start);
+            put_u64(&mut out, w.end);
+        }
         out
     }
 
@@ -168,6 +179,15 @@ impl Capture {
             c.events.push_back(e);
         }
         c.lost = r.u64()?;
+        if !r.bytes.is_empty() {
+            for _ in 0..r.count(28)? {
+                let w = FrameWork { frame: r.u64()?, thread: r.u32()?, start: r.u64()?, end: r.u64()? };
+                if w.thread >= threads {
+                    return Err(bad("frame work names a thread that is not there"));
+                }
+                c.work.push_back(FrameWork { end: w.end.max(w.start), ..w });
+            }
+        }
         Ok(c)
     }
 

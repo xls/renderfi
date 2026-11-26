@@ -9,8 +9,9 @@
 //!   pixels cost. A box gets its label when it is wide enough.
 //! - [`hit`] finds the box at a point.
 //! - [`wheel_zoom`] and [`drag_pan`] are the navigation of the time axis.
+//! - [`fit_text`] cuts a label to a width, measured with the real fonts.
 
-use renderfi::native::{Painter, Rect};
+use renderfi::native::{Painter, Rect, TextLayout};
 use renderfi::style::{FontFamily, TextStyle};
 use rf_timeline::TimeAxis;
 
@@ -42,8 +43,29 @@ const LANE_GAP: f32 = 6.0;
 /// A box narrower than this gets no label.
 const LABEL_MIN: f32 = 28.0;
 const FONT_SIZE: f32 = 11.0;
-/// The width of a letter of the mono font, as a part of the font size.
-const LETTER: f32 = 0.6;
+/// Between a label and its detail.
+const DETAIL_GAP: f32 = 12.0;
+
+/// `text` as it fits in `width` pixels, measured with the painter's fonts:
+/// whole, or cut with "…" after the last letter that fits. `None` when not
+/// even one letter fits. Text layouts are cached by the engine, so labels
+/// that stay the same cost little.
+pub fn fit_text(p: &Painter, text: &str, style: &TextStyle, width: f32) -> Option<TextLayout> {
+    let whole = p.text_layout(text, style, None);
+    if whole.width() <= width {
+        return Some(whole);
+    }
+    let room = width - p.text_layout("…", style, None).width();
+    if room <= 0.0 {
+        return None;
+    }
+    // the nearest character boundary, moved back until it fits
+    let mut cut = whole.hit_test(room, 0.0).min(text.len());
+    while cut > 0 && (!text.is_char_boundary(cut) || whole.caret(cut).0 > room) {
+        cut -= 1;
+    }
+    (cut > 0).then(|| p.text_layout(&format!("{}…", &text[..cut]), style, None))
+}
 
 /// Where one lane is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,7 +139,6 @@ pub fn paint(p: &mut Painter, source: &dyn FlameSource, lanes: &[LaneLayout], ax
     (name.font_size, name.family, name.color, name.bold) = (FONT_SIZE, FontFamily::Mono, colors.muted, false);
     let mut label = name;
     label.color = BOX_TEXT;
-    let letter = FONT_SIZE * LETTER;
     for l in lanes {
         let top = l.y - scroll;
         let bottom = top + HEADER_HEIGHT + l.rows as f32 * ROW_HEIGHT;
@@ -155,20 +176,18 @@ pub fn paint(p: &mut Painter, source: &dyn FlameSource, lanes: &[LaneLayout], ax
                     p.border(rect, 2.0, 1.0, colors.accent);
                 }
                 if w >= LABEL_MIN && !dim {
-                    // as many letters as fit, then the detail if there is room
-                    let room = ((w - 8.0) / letter) as usize;
-                    let text = source.label(b.id);
-                    let count = text.chars().count();
-                    if count <= room {
+                    // as much of the name as fits, then the detail if there is room
+                    let room = w - 8.0;
+                    if let Some(text) = fit_text(p, source.label(b.id), &label, room) {
+                        p.draw_text(&text, x0 + 4.0, y + 1.0, BOX_TEXT);
+                        let after = text.width() + DETAIL_GAP;
                         let detail = source.detail(&b);
-                        if !detail.is_empty() && count + 2 + detail.chars().count() <= room {
-                            p.text(&format!("{text}  {detail}"), &label, x0 + 4.0, y + 1.0);
-                        } else {
-                            p.text(text, &label, x0 + 4.0, y + 1.0);
+                        if !detail.is_empty() && after < room {
+                            let detail = p.text_layout(&detail, &label, None);
+                            if after + detail.width() <= room {
+                                p.draw_text(&detail, x0 + 4.0 + after, y + 1.0, BOX_TEXT);
+                            }
                         }
-                    } else if room >= 3 {
-                        let cut: String = text.chars().take(room - 1).collect();
-                        p.text(&format!("{cut}…"), &label, x0 + 4.0, y + 1.0);
                     }
                 }
             });

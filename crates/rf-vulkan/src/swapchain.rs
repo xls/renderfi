@@ -7,7 +7,7 @@
 use crate::gpu::{Error, Gpu, check, enumerate};
 use crate::vk::*;
 use crate::{Attachment, VulkanRenderer};
-use rf_render::DisplayList;
+use rf_render::{DisplayList, Overlay};
 use rf_text::FontCollection;
 use std::ffi::{c_ulong, c_void};
 use std::ptr::null;
@@ -121,6 +121,25 @@ impl VulkanRenderer {
         scale: f32,
         clear: u32,
     ) -> Result<(), Error> {
+        self.present_with_overlay(target, list, None, fonts, width, height, scale, clear)
+    }
+
+    /// [`VulkanRenderer::present`] with a tool's picture on top (the
+    /// profiler's overlay, from a UI of its own that shares `fonts`). Its
+    /// CPU work is recorded on the overlay's lane and its GPU time on the
+    /// lane "GPU tools", so neither counts as the app's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_with_overlay(
+        &mut self,
+        target: &mut SwapchainTarget,
+        list: &DisplayList,
+        overlay: Option<Overlay>,
+        fonts: &FontCollection,
+        width: u32,
+        height: u32,
+        scale: f32,
+        clear: u32,
+    ) -> Result<(), Error> {
         if width == 0 || height == 0 {
             return Ok(()); // a minimized window: nothing to draw
         }
@@ -154,7 +173,7 @@ impl VulkanRenderer {
             height: target.height,
             final_layout: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         };
-        self.record(slot, &attachment, list, fonts, scale, clear)?;
+        self.record(slot, &attachment, list, overlay, fonts, scale, clear)?;
         self.submit(slot, &[target.acquired[slot]], &[target.drawn[image]])?;
         let info = VkPresentInfoKHR {
             waitSemaphoreCount: 1,

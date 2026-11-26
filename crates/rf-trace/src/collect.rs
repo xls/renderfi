@@ -1,7 +1,7 @@
 //! The collector: reads the ring buffers and keeps the last N seconds as a
 //! [`Capture`].
 
-use crate::buffer::{self, Buf, KIND_COUNTER, KIND_EVENT, KIND_FRAME, KIND_ZONE, LaneKind};
+use crate::buffer::{self, Buf, KIND_COUNTER, KIND_EVENT, KIND_FRAME, KIND_WORK, KIND_ZONE, LaneKind};
 use crate::clock;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -59,6 +59,19 @@ pub struct Frame {
     pub end: u64,
 }
 
+/// A zone of depth 0 on another lane (the GPU) that is the work of a
+/// frame, whenever it ran: with vsync the GPU draws a frame while the CPU
+/// already builds the next one. Made by `Lane::frame_zone`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameWork {
+    /// [`Frame::index`].
+    pub frame: u64,
+    /// Index into [`Capture::threads`].
+    pub thread: u32,
+    pub start: u64,
+    pub end: u64,
+}
+
 /// The values of one counter over time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
@@ -90,6 +103,8 @@ pub struct Capture {
     pub frame_thread: Option<u32>,
     pub counters: Vec<Track>,
     pub events: VecDeque<Event>,
+    /// Work of frames on other lanes, in the order it was read.
+    pub work: VecDeque<FrameWork>,
     /// Records that were overwritten before the collector read them.
     pub lost: u64,
 }
@@ -159,6 +174,17 @@ impl Capture {
         self.frames.push_back(Frame { index, start, end: time.max(start) });
     }
 
+    /// Tie the zone of `thread` that runs from `start` to `end` (at depth 0)
+    /// to the frame with index `frame`.
+    pub fn push_work(&mut self, thread: u32, frame: u64, start: u64, end: u64) {
+        self.work.push_back(FrameWork { frame, thread, start, end: end.max(start) });
+    }
+
+    /// The work of frame `index` on lanes of `kind`.
+    pub fn work_of(&self, index: u64, kind: LaneKind) -> impl Iterator<Item = &FrameWork> {
+        self.work.iter().filter(move |w| w.frame == index && self.threads.get(w.thread as usize).is_some_and(|t| t.kind == kind))
+    }
+
     /// The first and last time of anything in the capture.
     pub fn time_range(&self) -> Option<(u64, u64)> {
         let zones = self.threads.iter().flat_map(|t| &t.rows).filter_map(|r| Some((r.front()?.start, r.back()?.end)));
@@ -190,6 +216,7 @@ impl Capture {
         while self.events.front().is_some_and(|e| e.time < cutoff) {
             self.events.pop_front();
         }
+        self.work.retain(|w| w.end >= cutoff);
     }
 }
 
@@ -198,7 +225,13 @@ struct Cursor {
     tail: u64,
     /// Index into `Capture::threads`.
     thread: u32,
+    /// The last zone of depth 0 read: (start ticks, start ns, end ns). A
+    /// work record that follows it ties it to a frame.
+    last_top: (u64, u64, u64),
 }
+
+/// Frame numbers (`frame_number`) kept to find the frame of work records.
+const NUMBERS: usize = 4096;
 
 /// Gathers the records of all threads into a [`Capture`] of the last
 /// `keep` seconds. Call [`Collector::collect`] regularly (once per frame):
@@ -215,13 +248,27 @@ pub struct Collector {
     /// has no cursor was dropped by `forget_ended`.
     newest_buf: u32,
     scratch: Vec<[u64; 3]>,
+    /// (frame number, `Frame::index`) of the recent frames.
+    numbers: VecDeque<(u64, u64)>,
+    /// Work whose frame was not seen yet: (frame number, work).
+    pending: Vec<(u64, FrameWork)>,
 }
 
 impl Collector {
     /// A collector that keeps the last `keep_seconds`. It sees records made
     /// from now on.
     pub fn new(keep_seconds: f64) -> Collector {
-        let mut c = Collector { capture: Capture::new(), cursors: Vec::new(), keep_ns: 0, mark: None, frames: 0, newest_buf: 0, scratch: Vec::new() };
+        let mut c = Collector {
+            capture: Capture::new(),
+            cursors: Vec::new(),
+            keep_ns: 0,
+            mark: None,
+            frames: 0,
+            newest_buf: 0,
+            scratch: Vec::new(),
+            numbers: VecDeque::new(),
+            pending: Vec::new(),
+        };
         c.set_keep(keep_seconds);
         c.skip();
         c
@@ -244,8 +291,10 @@ impl Collector {
     pub fn clear(&mut self) {
         let c = &mut self.capture;
         c.threads.iter_mut().for_each(|t| t.rows.clear());
-        (c.frames, c.counters, c.events, c.lost) = Default::default();
+        (c.frames, c.counters, c.events, c.work, c.lost) = Default::default();
         self.mark = None;
+        self.numbers.clear();
+        self.pending.clear();
         self.skip();
     }
 
@@ -274,7 +323,7 @@ impl Collector {
             if buf.id > self.newest_buf {
                 self.newest_buf = buf.id;
                 capture.threads.push(Thread { name: String::new(), kind: buf.kind, rows: Vec::new() });
-                self.cursors.push(Cursor { buf: buf.clone(), tail: 0, thread: capture.threads.len() as u32 - 1 });
+                self.cursors.push(Cursor { buf: buf.clone(), tail: 0, thread: capture.threads.len() as u32 - 1, last_top: (u64::MAX, 0, 0) });
             }
         }
     }
@@ -303,26 +352,64 @@ impl Collector {
                 let (name, depth, kind) = (meta as u32, (meta >> 32) as u16, meta >> 56);
                 let time = clock::ticks_to_ns(a);
                 match kind {
-                    KIND_ZONE => capture.push_zone(cursor.thread, name, time, clock::ticks_to_ns(b), depth),
+                    KIND_ZONE => {
+                        let end = clock::ticks_to_ns(b);
+                        if depth == 0 {
+                            cursor.last_top = (a, time, end);
+                        }
+                        capture.push_zone(cursor.thread, name, time, end, depth);
+                    }
                     KIND_COUNTER => capture.push_counter(name, time, f64::from_bits(b)),
                     KIND_EVENT => capture.events.push_back(Event { time, thread: cursor.thread, name, value: f64::from_bits(b) }),
                     KIND_FRAME if capture.frame_thread.is_none_or(|t| t == cursor.thread) => {
                         capture.frame_thread = Some(cursor.thread);
                         if let Some(start) = self.mark.replace(time) {
                             capture.frames.push_back(Frame { index: self.frames, start, end: time.max(start) });
+                            if self.numbers.len() == NUMBERS {
+                                self.numbers.pop_front();
+                            }
+                            self.numbers.push_back((b, self.frames));
                             self.frames += 1;
                         }
+                    }
+                    KIND_WORK if cursor.last_top.0 == a => {
+                        let (_, start, end) = cursor.last_top;
+                        self.pending.push((b, FrameWork { frame: 0, thread: cursor.thread, start, end }));
                     }
                     _ => {}
                 }
             }
         }
         self.scratch = scratch;
+        self.resolve_work();
+        let capture = &mut self.capture;
         if let Some((_, end)) = capture.time_range() {
             capture.trim(end.saturating_sub(self.keep_ns));
         }
         self.forget_ended();
         total
+    }
+
+    /// Find the frames of the work records read so far. Work of a frame
+    /// whose mark was not read yet waits (the lanes are read one by one).
+    fn resolve_work(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let newest = self.numbers.back().map(|n| n.0);
+        let (numbers, capture) = (&self.numbers, &mut self.capture);
+        self.pending.retain(|(number, work)| {
+            match numbers.binary_search_by_key(number, |n| n.0) {
+                Ok(i) => capture.work.push_back(FrameWork { frame: numbers[i].1, ..*work }),
+                // a frame still to come waits; an older one was not seen
+                Err(_) => return newest.is_none_or(|n| *number > n),
+            }
+            false
+        });
+        // work of frames that never get a mark (no frame thread) is not kept forever
+        if self.pending.len() > NUMBERS {
+            self.pending.drain(..self.pending.len() - NUMBERS);
+        }
     }
 
     /// Drop the lanes of ended threads once nothing of them is left.
@@ -347,6 +434,10 @@ impl Collector {
         let new_index = |t: u32| t - left.iter().filter(|&&l| l < t).count() as u32;
         capture.events.retain(|e| !left.contains(&e.thread));
         capture.events.iter_mut().for_each(|e| e.thread = new_index(e.thread));
+        capture.work.retain(|w| !left.contains(&w.thread));
+        capture.work.iter_mut().for_each(|w| w.thread = new_index(w.thread));
+        self.pending.retain(|(_, w)| !left.contains(&w.thread));
+        self.pending.iter_mut().for_each(|(_, w)| w.thread = new_index(w.thread));
         capture.frame_thread = capture.frame_thread.map(new_index);
         self.cursors.iter_mut().for_each(|c| c.thread = new_index(c.thread));
         let mut i = 0;

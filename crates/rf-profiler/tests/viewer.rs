@@ -1,6 +1,8 @@
 //! The viewer, driven like a user would: input goes to `Profiler::event`,
 //! and the tests look at what the viewer then shows. Most tests use a
-//! capture made by hand, so every number is known.
+//! capture made by hand, so every number is known. Over the app the viewer
+//! is a UI of its own (`Profiler::ui`); most tests make it modal, so that
+//! it covers the whole window.
 
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Rect, Ui};
 use rf_profiler::flame::{HEADER_HEIGHT, ROW_HEIGHT};
@@ -31,15 +33,18 @@ static TURN: Mutex<()> = Mutex::new(());
 /// render   5.0 .. 6.0   (after update)
 /// ```
 ///
-/// On "GPU": pass, 0.5 ms, right after render. On "worker": one job of 3 ms
-/// in every second frame. On "profiler" (a tool): 0.4 ms inside render.
+/// On "GPU": pass, 0.5 ms, right after render, tied to its frame; inside it
+/// 0.1 ms of the viewer's own GPU work ("draw", on "GPU tools"). On "worker": one
+/// job of 3 ms in every second frame. On "profiler" (a tool): 0.4 ms
+/// inside render.
 fn capture() -> Capture {
     let mut c = Capture::new();
     let main = c.add_thread("main", LaneKind::Thread);
     let worker = c.add_thread("worker", LaneKind::Thread);
     let gpu = c.add_thread("GPU", LaneKind::Gpu);
     let tool = c.add_thread("profiler", LaneKind::Tool);
-    let [update, style, layout, text, render, pass, job, paint, nodes] = ["update", "style", "layout", "text", "render", "pass", "job", "paint", "nodes"].map(|n| c.name_id(n));
+    let gpu_tool = c.add_thread("GPU tools", LaneKind::GpuTool);
+    let [update, style, layout, text, render, pass, job, paint, draw, nodes] = ["update", "style", "layout", "text", "render", "pass", "job", "paint", "draw", "nodes"].map(|n| c.name_id(n));
     for f in 0..FRAMES {
         let t = f * 16 * MS;
         let end = if f == SLOW { 14 * MS } else { 5 * MS };
@@ -50,6 +55,9 @@ fn capture() -> Capture {
         c.push_zone(main, render, t + end, t + end + MS, 0);
         c.push_zone(tool, paint, t + end + 100_000, t + end + 500_000, 0);
         c.push_zone(gpu, pass, t + end + MS, t + end + MS + 500_000, 0);
+        c.push_work(gpu, f, t + end + MS, t + end + MS + 500_000);
+        c.push_zone(gpu_tool, draw, t + end + MS + 300_000, t + end + MS + 400_000, 0);
+        c.push_work(gpu_tool, f, t + end + MS + 300_000, t + end + MS + 400_000);
         if f.is_multiple_of(2) {
             c.push_zone(worker, job, t + 4 * MS, t + 7 * MS, 0);
         }
@@ -82,7 +90,7 @@ impl Harness {
         let root = ui.load_markup(r#"<box id="app"><box id="button" on-click="app.click" style="width: 200; height: 100"/></box>"#).unwrap();
         ui.set_root(root).unwrap();
         ui.update(W, H);
-        let options = Options { background: false, open_at_start: false, ..Options::default() };
+        let options = Options { background: false, open_at_start: false, modal: true, ..Options::default() };
         let profiler = Profiler::with_options(&mut ui, options).unwrap();
         let mut h = Harness { ui, profiler, _turn: turn };
         h.key(Key::Char('P'), Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
@@ -109,8 +117,18 @@ impl Harness {
         self.input(Input::Key { key, pressed: true, mods })
     }
 
+    /// The viewer's own UI.
+    fn viewer(&self) -> &Ui {
+        self.profiler.ui().expect("open over the app")
+    }
+
     fn rect(&self, part: &str) -> Rect {
-        self.ui.layout(self.profiler.node(part).unwrap()).unwrap().rect
+        self.viewer().layout(self.profiler.node(part).unwrap()).unwrap().rect
+    }
+
+    /// Draw the app and the viewer over it, as rf-app does.
+    fn render(&mut self) {
+        draw(&mut self.ui, &mut self.profiler);
     }
 
     fn move_to(&mut self, (x, y): (f32, f32)) {
@@ -171,6 +189,18 @@ impl Harness {
     }
 }
 
+/// Draw the app and the viewer over it into one picture, as rf-app's CPU
+/// renderer does: the viewer's drawing on the profiler's lane.
+fn draw(ui: &mut Ui, profiler: &mut Profiler) -> renderfi::Surface {
+    let mut surface = renderfi::Surface::new(W as u32, H as u32);
+    ui.render_into(&mut surface, 1.0);
+    if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = profiler.overlay() {
+        let _lane = lane.enter();
+        viewer.render_over(&mut surface, 1.0);
+    }
+    surface
+}
+
 const CTRL: Modifiers = Modifiers { ctrl: true, shift: false, alt: false, logo: false };
 
 #[test]
@@ -208,7 +238,8 @@ fn frame_bars_show_cpu_and_gpu_time_without_the_viewers_own_work() {
     assert_eq!((f.index, f.start, f.end), (3, 48 * MS, 64 * MS));
     // update 3 ms + render 1 ms, less the 0.4 ms the viewer painted inside render
     assert_eq!(f.cpu, 4 * MS - 400_000);
-    assert_eq!(f.gpu, 500_000);
+    // the GPU pass, less the viewer's own GPU work in it
+    assert_eq!(f.gpu, 400_000);
     assert_eq!(bars[SLOW as usize].cpu, 13 * MS - 400_000);
     // nothing selected: the flame chart shows the newest frame, where it works
     assert_eq!(h.profiler.selection(), None);
@@ -278,7 +309,7 @@ fn ctrl_wheel_zooms_at_the_pointer_and_a_drag_pans() {
         other => panic!("{name} is {other:?}"),
     };
     let origin = (160 * MS + 2 * MS) as f64;
-    assert!((number(&h.ui, "start") - (zoomed.0 - origin)).abs() < 1.0 && (number(&h.ui, "end") - (zoomed.1 - origin)).abs() < 1.0);
+    assert!((number(h.viewer(), "start") - (zoomed.0 - origin)).abs() < 1.0 && (number(h.viewer(), "end") - (zoomed.1 - origin)).abs() < 1.0);
 
     // the wheel without Ctrl does not zoom
     h.wheel(at, -200.0, Modifiers::default());
@@ -352,7 +383,7 @@ fn the_table_sorts_by_the_clicked_column() {
     // no selection: the zones of all frames, the largest total first
     assert_eq!(h.profiler.sort(), (Column::Total, true));
     // (the same total: by name)
-    assert_eq!(h.row_names(), ["update", "job", "layout", "render", "style", "pass", "text", "paint"]);
+    assert_eq!(h.row_names(), ["update", "job", "layout", "render", "style", "pass", "text", "paint", "draw"]);
     let rows = h.profiler.rows();
     let update = &rows[0];
     // 39 frames of 3 ms and the slow one of 12 ms
@@ -368,7 +399,7 @@ fn the_table_sorts_by_the_clicked_column() {
     // the same title again: the smallest first
     h.click(h.column_title(0));
     assert_eq!(h.profiler.sort(), (Column::SelfTime, false));
-    assert_eq!(h.row_names()[0], "paint");
+    assert_eq!(h.row_names()[0], "draw");
     // Max
     h.click(h.column_title(1));
     assert_eq!(h.profiler.sort(), (Column::Max, true));
@@ -381,7 +412,7 @@ fn the_table_sorts_by_the_clicked_column() {
     let t = h.rect("table");
     h.click((t.x + 40.0, t.y + 11.0));
     assert_eq!(h.profiler.sort(), (Column::Name, false));
-    assert_eq!(h.row_names(), ["job", "layout", "paint", "pass", "render", "style", "text", "update"]);
+    assert_eq!(h.row_names(), ["draw", "job", "layout", "paint", "pass", "render", "style", "text", "update"]);
     h.click((t.x + 40.0, t.y + 11.0));
     assert_eq!(h.row_names()[0], "update");
 }
@@ -390,10 +421,10 @@ fn the_table_sorts_by_the_clicked_column() {
 fn the_filter_narrows_the_table_and_a_row_click_marks_the_zones() {
     let mut h = Harness::new();
     let window = h.profiler.node("window").unwrap();
-    let filter = rf_widgets::tree::find_class(&h.ui, window, "pf-filter").unwrap();
-    let r = h.ui.layout(filter).unwrap().rect;
+    let filter = rf_widgets::tree::find_class(h.viewer(), window, "pf-filter").unwrap();
+    let r = h.viewer().layout(filter).unwrap().rect;
     h.click((r.x + r.width / 2.0, r.y + r.height / 2.0));
-    assert_eq!(h.ui.editing(), Some(filter), "a click starts typing in the filter box");
+    assert_eq!(h.viewer().editing(), Some(filter), "a click starts typing in the filter box");
     h.input(Input::Text("AT".into()));
     // "update" has the letters, in any case
     assert_eq!(h.row_names(), ["update"]);
@@ -415,36 +446,37 @@ fn the_filter_narrows_the_table_and_a_row_click_marks_the_zones() {
     // no text again: all rows
     h.click((r.x + r.width / 2.0, r.y + r.height / 2.0));
     h.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
-    assert_eq!(h.row_names().len(), 8);
+    assert_eq!(h.row_names().len(), 9);
 }
 
 #[test]
 fn the_widgets_paint_only_when_something_changed() {
     let mut h = Harness::new();
-    h.ui.render(W as u32, H as u32, 1.0);
-    let paints = |h: &Harness| ["bars", "flame", "table", "counters"].map(|p| h.ui.native_stats(h.profiler.node(p).unwrap()).unwrap().paints);
+    h.render();
+    let paints = |h: &Harness| ["bars", "flame", "table", "counters"].map(|p| h.viewer().native_stats(h.profiler.node(p).unwrap()).unwrap().paints);
     let before = paints(&h);
     assert!(before.iter().all(|&n| n >= 1));
     // idle frames: nothing is painted again
     for _ in 0..3 {
         assert!(!h.profiler.frame(&mut h.ui));
-        h.ui.render(W as u32, H as u32, 1.0);
+        h.render();
     }
     assert_eq!(paints(&h), before);
     // a pointer move over the flame chart's empty part: still nothing
     let r = h.rect("flame");
     h.move_to((r.x + 50.0, r.y + r.height - 10.0));
-    h.ui.render(W as u32, H as u32, 1.0);
+    h.render();
     h.move_to((r.x + 60.0, r.y + r.height - 10.0));
-    h.ui.render(W as u32, H as u32, 1.0);
+    h.render();
     let moved = paints(&h);
     assert_eq!([moved[0], moved[2], moved[3]], [before[0], before[2], before[3]]);
     // a selection: every part shows it
     h.click(h.bar(10));
-    h.ui.render(W as u32, H as u32, 1.0);
+    h.render();
     let after = paints(&h);
     assert!(after.iter().zip(&moved).all(|(a, b)| a > b), "{moved:?} -> {after:?}");
     assert!(h.ui.take_warnings().is_empty());
+    assert!(h.profiler.overlay().unwrap().ui.take_warnings().is_empty());
 }
 
 /// The real thing: an app that records, with the viewer open and live.
@@ -458,7 +490,7 @@ fn a_live_viewer_gathers_frames_and_keeps_its_own_work_on_its_own_lane() {
     let root = ui.load_markup(r#"<box id="app"><text id="t">frame</text></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.update(W, H);
-    let options = Options { background: false, open_at_start: false, path: path.to_string_lossy().into_owned(), ..Options::default() };
+    let options = Options { background: false, open_at_start: false, path: path.to_string_lossy().into_owned(), modal: true, ..Options::default() };
     let mut profiler = Profiler::with_options(&mut ui, options).unwrap();
     rf_trace::set_thread_name("live-main");
     // closed: nothing is recorded, frame() does nothing
@@ -478,7 +510,7 @@ fn a_live_viewer_gathers_frames_and_keeps_its_own_work_on_its_own_lane() {
         clock += 0.2; // the viewer refreshes ten times a second
         ui.set_time(clock);
         profiler.frame(ui);
-        ui.render(W as u32, H as u32, 1.0);
+        draw(ui, profiler);
         rf_trace::frame_mark();
     };
     for i in 0..12 {
@@ -500,6 +532,14 @@ fn a_live_viewer_gathers_frames_and_keeps_its_own_work_on_its_own_lane() {
     assert!(own(tool) >= 12, "profiler.frame and the widgets' paints: {}", own(tool));
     assert_eq!(own(&c.threads[main]), 0);
     assert!(tool.rows.iter().flatten().any(|z| c.name(z.name) == "profiler.paint.flame"));
+    // the viewer's UI (style, layout, display list, drawing) runs on its
+    // lane too: the app's lane has one display list and one render per frame
+    let count = |t: &rf_trace::Thread, name: &str| t.rows.iter().flatten().filter(|z| c.name(z.name) == name).count();
+    for name in ["ui.update", "ui.layout", "ui.display_list", "cpu.render"] {
+        assert!(count(tool, name) > 0, "the viewer's {name} is on its lane");
+    }
+    let frames = c.frames.len();
+    assert!(count(&c.threads[main], "cpu.render") <= frames + 1 && count(&c.threads[main], "ui.display_list") <= frames + 1, "only the app's own UI work is on its lane");
     // the bars leave the viewer's painting out of the app's time
     let f = c.frames.iter().find(|f| f.index == bars[bars.len() - 2].index).unwrap();
     let all: u64 = c.threads[main].zones_in(0, f.start, f.end).map(|z| z.duration()).sum();

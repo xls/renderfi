@@ -9,42 +9,62 @@
 //! // in the event loop, before the app looks at an input event:
 //! # let input = Input::PointerLeave;
 //! if profiler.event(&mut ui, &input) {
-//!     // the profiler used it (its shortcut, or it is open over the app)
+//!     // the profiler used it (its shortcut, or input over the viewer)
 //! }
 //! // once per loop turn, before `ui.needs_render`:
 //! let redraw = profiler.frame(&mut ui);
+//! // draw the frame with the viewer on top: `rf_app::Renderer::draw_profiled`,
+//! // or by hand with `Profiler::overlay`
 //! ```
 //!
 //! Ctrl+Shift+P opens it over the app ([`Options::hotkey`]). With
 //! [`Profiler::mount`] it is a panel inside a node of the app instead (a
 //! dock panel); then give it the app's actions with [`Profiler::handle`].
 //!
+//! # Over the app
+//!
+//! Over the app the viewer is a UI of its own: its nodes, its styles, its
+//! layout and its drawing are not the app's, and its work is recorded on
+//! the profiler's own trace lanes. The renderer draws the app's display
+//! list and then the viewer's into the same frame ([`Profiler::overlay`]).
+//! So the app's numbers are exactly the app's.
+//!
+//! The viewer covers the lower part of the window and the app keeps
+//! working above it: the viewer takes the pointer only over its own area,
+//! and the keys after a click into it (a click into the app gives them
+//! back). With [`Options::modal`] it covers the whole window and takes all
+//! input instead.
+//!
 //! # What it shows
 //!
 //! - **Frame bars**: the last frames as bars of CPU time (colored by the
 //!   120 and 60 fps budgets) and GPU time. A click selects a frame, a drag
 //!   a range. A click on the one selected frame follows the newest again.
+//!   GPU time is the GPU work each frame submitted, also when it ran during
+//!   a later frame (vsync).
 //! - **Flame chart** of the selected frames: one lane per thread, the GPU
-//!   lane, and the viewer's own lane. Ctrl+wheel zooms at the pointer, a
+//!   lane, and the viewer's own lanes. Ctrl+wheel zooms at the pointer, a
 //!   drag pans, the wheel scrolls the lanes, Shift+wheel pans. Hover shows
 //!   name, duration, self time and thread. A click makes all zones of that
 //!   name stand out.
 //! - **Zone table**: count, total, average, max and self time per zone
 //!   name. A click on a title sorts, the filter box narrows, a click on a
 //!   row makes its zones stand out in the flame chart.
-//! - **Counters**: one small graph per counter.
+//! - **Counters**: one small graph per counter; hover shows the value and
+//!   the time.
 //! - **Pause**, **Capture** (freeze the last seconds), **Save** and
 //!   **Load** (binary captures), **Export JSON** (Chrome trace events, for
-//!   Perfetto).
+//!   Perfetto). Records the collector could not read in time are counted
+//!   in the toolbar.
 //!
 //! # Cost
 //!
 //! Tracing is on only while the viewer is open (or always, with
 //! [`Options::background`]); closed, the profiler costs one branch per
-//! call. The viewer's own work (gathering records, painting its widgets,
-//! its input) runs on a trace lane called "profiler" of kind
-//! `LaneKind::Tool`: it shows in the flame chart, and the frame bars leave
-//! it out of the app's CPU time.
+//! call. The viewer's own work (gathering records, its layout and paint,
+//! its input, drawing it) runs on a trace lane called "profiler" of kind
+//! `LaneKind::Tool`, its GPU time on "GPU tools" (`LaneKind::GpuTool`): the
+//! frame bars leave both out of the app's time.
 //!
 //! # Parts
 //!
@@ -71,7 +91,9 @@ use renderfi::{Action, Error, Input, Key, Modifiers, NodeId, Ui, atoms};
 use rf_trace::{Capture, Lane, LaneKind};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{find_class, show};
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 use widgets::{Shared, tool_scope};
 
 /// The default look: `ui.set_stylesheet("rf-profiler", STYLE)` (done by
@@ -85,6 +107,11 @@ pub const ACTION_PREFIX: &str = "rf-profiler:";
 /// refreshed with every frame, so that watching costs the app little.
 const REFRESH: f64 = 0.1;
 
+/// The theme variables the viewer uses. Over the app (a UI of its own) it
+/// takes their values from the app's root node.
+const THEME_VARS: [&str; 15] =
+    ["--panel", "--header", "--line", "--fg", "--muted", "--accent", "--accent-fg", "--button", "--button-hover", "--field", "--ok", "--warn", "--danger", "--profiler-gpu", "--bg"];
+
 const MARKUP: &str = r##"
 <box class="pf-outer">
   <box class="pf-window">
@@ -92,6 +119,7 @@ const MARKUP: &str = r##"
       <text class="pf-title">Profiler</text>
       <box class="pf-dot"/>
       <text class="pf-state">live</text>
+      <text class="pf-lost"></text>
       <button class="pf-btn pf-pause" on-click="rf-profiler:pause"><text class="pf-pause-text">Pause</text></button>
       <button class="pf-btn" on-click="rf-profiler:capture"><text>Capture</text></button>
       <box class="pf-sep"/>
@@ -117,7 +145,7 @@ const MARKUP: &str = r##"
       </box>
       <box class="pf-divider"/>
       <box class="pf-pane pf-graphs">
-        <box class="pf-label"><text class="pf-name">Counters</text><text>over the frames above</text></box>
+        <box class="pf-label"><text class="pf-name">Counters</text><text>over the frames above; hover for a value</text></box>
         <profiler-counters class="pf-counters"/>
       </box>
     </box>
@@ -147,6 +175,15 @@ pub struct Options {
     /// Open the viewer at the first [`Profiler::frame`]. Default: when
     /// `RF_PROFILE` is `open` (which also records from the start).
     pub open_at_start: bool,
+    /// Over the app: cover the whole window and take all input (the app
+    /// gets none while the viewer is open). Default: false, the viewer
+    /// covers the lower part and the app keeps working.
+    pub modal: bool,
+    /// Ask the app for file names (a file dialog) instead of showing a
+    /// path field: Save, Load and Export then make a [`FileRequest`]
+    /// ([`Profiler::take_file_request`]), and the app answers with
+    /// [`Profiler::file_chosen`].
+    pub ask_for_files: bool,
 }
 
 impl Default for Options {
@@ -157,8 +194,39 @@ impl Default for Options {
             background: std::env::var("RF_PROFILE").is_ok_and(|v| v == "1" || v == "open"),
             path: "capture.rftrace".into(),
             open_at_start: std::env::var("RF_PROFILE").is_ok_and(|v| v == "open"),
+            modal: false,
+            ask_for_files: false,
         }
     }
+}
+
+/// What a file is for: the toolbar's Save, Load and Export JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAction {
+    /// Write the capture on show (binary).
+    Save,
+    /// Read a capture file.
+    Load,
+    /// Write the capture as Chrome trace event JSON.
+    Export,
+}
+
+/// The viewer wants a file name ([`Options::ask_for_files`]): show a file
+/// dialog and pass the answer to [`Profiler::file_chosen`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRequest {
+    pub action: FileAction,
+    /// A name to offer (`capture.rftrace`, `capture.json`).
+    pub suggested: String,
+}
+
+/// The viewer's own UI over the app, ready to draw: draw the app's display
+/// list, then `ui`'s, into the same frame. Do the drawing of `ui` inside
+/// `lane.enter()`, so it counts as the viewer's work
+/// (`rf_vulkan::Overlay` takes the lane).
+pub struct OverlayFrame<'a> {
+    pub ui: &'a mut Ui,
+    pub lane: MutexGuard<'a, Lane>,
 }
 
 /// The nodes of the viewer.
@@ -172,28 +240,58 @@ struct Nodes {
     ruler: NodeId,
     dot: NodeId,
     state: NodeId,
+    lost: NodeId,
     pause_text: NodeId,
     status: NodeId,
     path: NodeId,
 }
 
+/// Who gets the pointer while a button is held (over the app).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    None,
+    App,
+    Viewer,
+}
+
 /// The profiler of one `Ui`. See the crate text.
 pub struct Profiler {
+    /// The viewer's own UI over the app (made when it is first opened).
+    own: Option<Ui>,
+    view: View,
+}
+
+/// Everything but the viewer's own UI, so that it can be borrowed next to
+/// the UI the nodes are in.
+struct View {
     shared: Arc<Shared>,
     options: Options,
     nodes: Option<Nodes>,
-    /// The node the viewer is a panel of. `None`: an overlay over the app.
+    /// The node of the app the viewer is a panel of. `None`: over the app.
     parent: Option<NodeId>,
     open: bool,
     paused: bool,
     /// The model version the nodes show.
     seen: u64,
-    /// `Ui::now` of the last refresh of the live view.
+    /// `Ui::now` of the last refresh of the live view, and of the last
+    /// look for new records.
     refreshed: f64,
+    checked: f64,
     status: String,
-    /// Only to keep the ruler's ticks in line (`Widgets::sync`); the
-    /// app's own `Widgets`, if it has one, is not needed.
-    ruler_sync: Widgets,
+    /// The lost-record count on show.
+    lost: u64,
+    /// Keeps the ruler's ticks in line (`Widgets::sync`), for the UI the
+    /// nodes are in.
+    ruler_sync: Option<Widgets>,
+    /// Over the app: who has the pointer, whether it is over the viewer,
+    /// and whether the keys go to the viewer.
+    owner: Owner,
+    pointer_in: bool,
+    pointer: (f32, f32),
+    keys: bool,
+    /// The app's theme values given to the viewer's own UI.
+    theme: Vec<Option<String>>,
+    file_request: Option<FileRequest>,
 }
 
 impl Profiler {
@@ -203,53 +301,427 @@ impl Profiler {
         Profiler::with_options(ui, Options::default())
     }
 
-    pub fn with_options(ui: &mut Ui, options: Options) -> Result<Profiler, Error> {
-        if rf_widgets::tree::type_id(ui, "time-ruler").is_err() {
-            rf_widgets::register(ui)?;
-        }
+    pub fn with_options(_ui: &mut Ui, options: Options) -> Result<Profiler, Error> {
         let shared = Arc::new(Shared { model: Mutex::new(Model::new(options.keep_seconds)), lane: Mutex::new(Lane::new("profiler", LaneKind::Tool)) });
-        widgets::register(ui, &shared)?;
-        ui.set_stylesheet("rf-profiler", STYLE).map_err(|_| Error::InvalidArgument("the profiler stylesheet does not parse"))?;
         if options.background {
             rf_trace::set_enabled(true);
         }
-        let ruler_sync = Widgets::new(ui)?;
-        Ok(Profiler { shared, options, nodes: None, parent: None, open: false, paused: false, seen: u64::MAX, refreshed: f64::MIN, status: String::new(), ruler_sync })
+        let view = View {
+            shared,
+            options,
+            nodes: None,
+            parent: None,
+            open: false,
+            paused: false,
+            seen: u64::MAX,
+            refreshed: f64::MIN,
+            checked: f64::MIN,
+            status: String::new(),
+            lost: u64::MAX,
+            ruler_sync: None,
+            owner: Owner::None,
+            pointer_in: false,
+            pointer: (0.0, 0.0),
+            keys: false,
+            theme: Vec::new(),
+            file_request: None,
+        };
+        Ok(Profiler { own: None, view })
+    }
+
+    /// The UI the viewer's nodes are in: the app's when docked, else its own.
+    fn parts<'a>(&'a mut self, app: &'a mut Ui) -> (&'a mut Ui, &'a mut View) {
+        match (self.view.parent, &mut self.own) {
+            (None, Some(own)) => (own, &mut self.view),
+            _ => (app, &mut self.view),
+        }
     }
 
     /// Show the viewer as a panel inside `parent` (a dock panel, a side
     /// bar) instead of over the whole app. It fills `parent`. The app's
     /// input then reaches it through the `Ui` as usual; pass the actions
-    /// to [`Profiler::handle`].
+    /// to [`Profiler::handle`]. The panel is part of the app's UI, so its
+    /// layout and drawing count as the app's (its paint and the profiler's
+    /// own work do not).
     pub fn mount(&mut self, ui: &mut Ui, parent: NodeId) -> Result<(), Error> {
-        if let Some(n) = self.nodes.take() {
-            ui.destroy(n.outer)?;
-        }
-        self.parent = Some(parent);
+        self.forget_nodes(ui);
+        self.view.parent = Some(parent);
         self.open(ui)
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
+    /// Back from a panel to the overlay (the panel was closed or its node
+    /// destroyed). The viewer is closed; the next [`Profiler::open`] shows
+    /// it over the app.
+    pub fn unmount(&mut self, ui: &mut Ui) {
+        if self.view.parent.is_none() {
+            return;
+        }
+        self.close(ui);
+        self.forget_nodes(ui);
+        self.view.parent = None;
     }
 
-    /// True when the viewer lies over the app and takes all input.
+    /// Destroy the nodes where they are.
+    fn forget_nodes(&mut self, app: &mut Ui) {
+        let (ui, view) = self.parts(app);
+        if let Some(n) = view.nodes.take()
+            && ui.context().node(n.outer).is_some()
+        {
+            let _ = ui.destroy(n.outer);
+        }
+        view.ruler_sync = None;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.view.open
+    }
+
+    /// True when the viewer is a panel of the app ([`Profiler::mount`]).
+    pub fn is_docked(&self) -> bool {
+        self.view.parent.is_some()
+    }
+
+    /// True when the viewer lies over the app and takes all input
+    /// ([`Options::modal`]).
     pub fn is_modal(&self) -> bool {
-        self.open && self.parent.is_none()
+        self.view.open && self.view.parent.is_none() && self.view.options.modal
+    }
+
+    /// Over the app: make the viewer cover the window and take all input
+    /// (`true`), or only its own area (`false`, the default).
+    pub fn set_modal(&mut self, modal: bool) {
+        if self.view.options.modal != modal {
+            self.view.options.modal = modal;
+            if let (Some(own), Some(n)) = (&mut self.own, self.view.nodes) {
+                let _ = own.set_class(n.outer, "pf-modal", modal);
+            }
+        }
     }
 
     pub fn is_paused(&self) -> bool {
-        self.paused
+        self.view.paused
     }
 
+    /// The viewer's own UI while it is over the app (`None` when docked or
+    /// never opened). Its nodes are found with [`Profiler::node`].
+    pub fn ui(&self) -> Option<&Ui> {
+        self.own.as_ref().filter(|_| self.view.parent.is_none())
+    }
+
+    /// Show the viewer and start recording.
+    pub fn open(&mut self, app: &mut Ui) -> Result<(), Error> {
+        if self.view.parent.is_none() && self.own.is_none() {
+            self.own = Some(View::make_own_ui(app)?);
+        }
+        let (ui, view) = self.parts(app);
+        let nodes = view.build(ui)?;
+        show(ui, nodes.outer, true)?;
+        if !view.open {
+            view.open = true;
+            if !rf_trace::enabled() {
+                // nothing was recorded while closed: start a new picture
+                view.shared.model().collector.clear();
+                rf_trace::set_enabled(true);
+            }
+            view.seen = u64::MAX;
+            view.refreshed = f64::MIN;
+            view.lost = u64::MAX;
+        }
+        Ok(())
+    }
+
+    /// Hide the viewer. Recording stops unless [`Options::background`] is set.
+    pub fn close(&mut self, app: &mut Ui) {
+        let (ui, view) = self.parts(app);
+        view.close(ui);
+    }
+
+    pub fn toggle(&mut self, ui: &mut Ui) -> Result<(), Error> {
+        if self.view.open {
+            self.close(ui);
+            Ok(())
+        } else {
+            self.open(ui)
+        }
+    }
+
+    /// Give the profiler an input event before the app uses it. Returns
+    /// true when the profiler used it: its shortcut, or input for the
+    /// viewer over the app (over its area, keys after a click into it, all
+    /// of it when modal). Docked, only the shortcut is the profiler's.
+    ///
+    /// When the pointer moves from the app onto the viewer, the app's UI
+    /// is told that the pointer left it (hover states end).
+    pub fn event(&mut self, app: &mut Ui, input: &Input) -> bool {
+        if let (Input::Key { key, pressed: true, mods }, Some(hotkey)) = (input, &self.view.options.hotkey)
+            && *mods == hotkey.mods
+            && same_key(key, &hotkey.key)
+            && self.view.parent.is_none()
+        {
+            let toggled = self.toggle(app);
+            debug_assert!(toggled.is_ok(), "profiler: {toggled:?}");
+            return true;
+        }
+        if !self.view.open || self.view.parent.is_some() {
+            return false;
+        }
+        let Some(own) = &mut self.own else { return false };
+        let view = &mut self.view;
+        let shared = view.shared.clone();
+        tool_scope!(shared, "profiler.input");
+        if !view.wants(own, app, input) {
+            return false;
+        }
+        if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && own.editing().is_none() {
+            view.close(own);
+            return true;
+        }
+        own.set_modifiers(app.modifiers());
+        for action in own.input(input.clone()) {
+            view.handle(own, &action);
+        }
+        true
+    }
+
+    /// True when keys and typed text go to the viewer over the app: it is
+    /// modal, or it was clicked last, or its filter box is being edited.
+    pub fn takes_keys(&self) -> bool {
+        let editing = self.own.as_ref().is_some_and(|own| own.editing().is_some());
+        self.view.open && self.view.parent.is_none() && (self.view.options.modal || self.view.keys || editing)
+    }
+
+    /// Pasted text for the viewer's text field (when [`Profiler::takes_keys`]).
+    pub fn insert_text(&mut self, text: &str) {
+        if let (true, Some(own)) = (self.takes_keys(), &mut self.own) {
+            for action in own.insert_text(text) {
+                self.view.handle(own, &action);
+            }
+        }
+    }
+
+    /// Run one of the viewer's own actions (names that start with
+    /// [`ACTION_PREFIX`]). Returns false for other actions. Only needed
+    /// when the viewer is mounted as a panel: over the app it gets its
+    /// actions itself.
+    pub fn handle(&mut self, app: &mut Ui, a: &Action) -> bool {
+        let (ui, view) = self.parts(app);
+        view.handle(ui, a)
+    }
+
+    /// The file request of the last Save, Load or Export, when
+    /// [`Options::ask_for_files`] is set. Taken once.
+    pub fn take_file_request(&mut self) -> Option<FileRequest> {
+        self.view.file_request.take()
+    }
+
+    /// The answer to a [`FileRequest`]: the file chosen, or `None` when
+    /// the user canceled. Saves, loads or exports.
+    pub fn file_chosen(&mut self, app: &mut Ui, action: FileAction, path: Option<&Path>) {
+        let (_, view) = self.parts(app);
+        match path {
+            Some(path) => view.file(action, path),
+            None => view.status = "canceled".into(),
+        }
+        view.shared.model().touch();
+    }
+
+    /// Once per turn of the app's loop, before `Ui::needs_render`: gather
+    /// what was recorded and bring the viewer up to date. Returns true
+    /// when the picture changed (over the app: the viewer's own UI needs
+    /// to be drawn again). Costs one branch while the viewer is closed
+    /// (and nothing is recorded in the background).
+    pub fn frame(&mut self, app: &mut Ui) -> bool {
+        if !self.view.open && !self.view.options.background {
+            return false;
+        }
+        if std::mem::take(&mut self.view.options.open_at_start) {
+            let opened = self.open(app);
+            debug_assert!(opened.is_ok(), "profiler: {opened:?}");
+        }
+        let shared = self.view.shared.clone();
+        tool_scope!(shared, "profiler.frame");
+        let now = app.now();
+        self.view.gather(now);
+        if !self.view.open {
+            return false;
+        }
+        let (viewport, docked) = (app.viewport(), self.view.parent.is_some());
+        if !docked && let Some(own) = &mut self.own {
+            self.view.follow_app(own, app);
+        }
+        let (ui, view) = self.parts(app);
+        let changed = view.sync(ui);
+        if docked {
+            return changed;
+        }
+        let own = self.own.as_mut().expect("open over the app");
+        own.needs_render(viewport.0, viewport.1) || changed
+    }
+
+    /// How long the app's loop may sleep before the live view wants to
+    /// look for new records again (ten times a second). `None` while the
+    /// viewer is closed or paused. Add it to the loop's timeout so that the
+    /// view stays live while the app is idle; a turn that finds nothing
+    /// new draws nothing.
+    pub fn timeout(&self, ui: &Ui) -> Option<Duration> {
+        if !self.view.open || self.view.paused {
+            return None;
+        }
+        let left = REFRESH - (ui.now() - self.view.checked);
+        Some(Duration::from_secs_f64(left.clamp(0.0, REFRESH)))
+    }
+
+    /// The viewer's picture over the app for a frame of `width x height`
+    /// logical pixels: its own UI, laid out, and the lane to record its
+    /// drawing on. `None` when the viewer is closed or docked. The renderer
+    /// draws it after the app's display list: `rf_app::Renderer::draw_profiled`
+    /// does all of it.
+    pub fn overlay(&mut self) -> Option<OverlayFrame<'_>> {
+        if !self.view.open || self.view.parent.is_some() {
+            return None;
+        }
+        let ui = self.own.as_mut()?;
+        let lane = self.view.shared.lane.lock().unwrap_or_else(|e| e.into_inner());
+        Some(OverlayFrame { ui, lane })
+    }
+
+    /// Pause: the viewer keeps what it has and recording stops. Resume
+    /// starts a new live picture.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.view.set_paused(paused);
+    }
+
+    /// Show a capture (a loaded file, a capture made by hand). The viewer is paused.
+    pub fn load_capture(&mut self, capture: Capture) {
+        self.view.load_capture(capture);
+    }
+
+    /// A copy of the capture on show.
+    pub fn capture(&self) -> Capture {
+        self.view.shared.model().capture().clone()
+    }
+
+    // ---- what the viewer shows (for apps and tests) -------------------------------
+
+    /// The frames of the bar graph, oldest first.
+    pub fn bars(&self) -> Vec<FrameStat> {
+        self.view.shared.model().bars.clone()
+    }
+
+    /// The selected frames: the first and last frame index.
+    pub fn selection(&self) -> Option<(u64, u64)> {
+        self.view.shared.model().selection
+    }
+
+    /// Select the frames from index `first` to `last`; `None` follows the newest frame.
+    pub fn select(&mut self, frames: Option<(u64, u64)>) {
+        let mut m = self.view.shared.model();
+        match frames {
+            Some((a, b)) => m.select(a, b),
+            None => m.clear_selection(),
+        }
+    }
+
+    /// The time the flame chart shows, in nanoseconds of the capture.
+    pub fn view(&self) -> (f64, f64) {
+        self.view.shared.model().axis.view()
+    }
+
+    /// The table rows as shown: filtered and sorted.
+    pub fn rows(&self) -> Vec<ZoneStat> {
+        self.view.shared.model().rows.clone()
+    }
+
+    /// The table's sort column, and whether the largest value comes first.
+    pub fn sort(&self) -> (Column, bool) {
+        self.view.shared.model().sort
+    }
+
+    /// The zone under the pointer in the flame chart.
+    pub fn hovered(&self) -> Option<Hit> {
+        self.view.shared.model().hover
+    }
+
+    /// The counter value under the pointer: name, time (ns of the capture) and value.
+    pub fn counter_hovered(&self) -> Option<(String, u64, f64)> {
+        let m = self.view.shared.model();
+        m.counter_hover.map(|(name, time, value)| (m.capture().name(name).to_string(), time, value))
+    }
+
+    /// The zone name that stands out (chosen in the table or the flame chart).
+    pub fn highlighted(&self) -> Option<String> {
+        let m = self.view.shared.model();
+        m.highlight.map(|id| m.capture().name(id).to_string())
+    }
+
+    /// The text of the toolbar's state and lost-record labels.
+    pub fn state_text(&self, ui: &Ui) -> (String, String) {
+        let ui = self.ui().unwrap_or(ui);
+        let text = |n: NodeId| ui.get(n, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        self.view.nodes.map(|n| (text(n.state), text(n.lost))).unwrap_or_default()
+    }
+
+    /// A part of the viewer, once it was opened: `"bars"`, `"flame"`,
+    /// `"table"`, `"counters"`, `"ruler"`, `"path"`, or `"window"` for all
+    /// of it. Over the app the node is in [`Profiler::ui`], docked in the app's UI.
+    pub fn node(&self, part: &str) -> Option<NodeId> {
+        let n = self.view.nodes?;
+        Some(match part {
+            "bars" => n.bars,
+            "flame" => n.flame,
+            "table" => n.table,
+            "counters" => n.counters,
+            "ruler" => n.ruler,
+            "path" => n.path,
+            "window" => n.outer,
+            _ => return None,
+        })
+    }
+}
+
+impl View {
+    /// The viewer's own UI: the widget types, the stylesheet and the
+    /// app's fonts (glyphs of both UIs are drawn with the app's fonts).
+    fn make_own_ui(app: &Ui) -> Result<Ui, Error> {
+        let mut own = Ui::with_threads(1);
+        View::share_fonts(&mut own, app);
+        Ok(own)
+    }
+
+    fn share_fonts(own: &mut Ui, app: &Ui) {
+        own.fonts_mut().clone_from(app.fonts());
+        if let Some(set) = app.font_set() {
+            own.set_font_set(set);
+        }
+    }
+
+    /// The nodes, made in `ui` if they are not there yet. Registers the
+    /// node types and the stylesheet in `ui` first.
     fn build(&mut self, ui: &mut Ui) -> Result<Nodes, Error> {
         if let Some(n) = self.nodes.filter(|n| ui.context().node(n.outer).is_some()) {
             return Ok(n);
         }
+        if rf_widgets::tree::type_id(ui, "time-ruler").is_err() {
+            rf_widgets::register(ui)?;
+        }
+        if rf_widgets::tree::type_id(ui, widgets::BARS).is_err() {
+            widgets::register(ui, &self.shared)?;
+        }
+        if !ui.stylesheet_names().any(|n| n == "rf-profiler") {
+            ui.set_stylesheet("rf-profiler", STYLE).map_err(|_| Error::InvalidArgument("the profiler stylesheet does not parse"))?;
+        }
         let outer = ui.load_markup(MARKUP).map_err(|_| Error::InvalidArgument("the profiler markup does not load"))?;
-        let parent = self.parent.or(ui.context().root()).ok_or(Error::InvalidArgument("the UI has no root node to show the profiler in"))?;
-        ui.add_class(outer, if self.parent.is_some() { "pf-docked" } else { "pf-backdrop" })?;
-        ui.append_child(parent, outer)?;
+        match self.parent {
+            Some(parent) => {
+                ui.add_class(outer, "pf-docked")?;
+                ui.append_child(parent, outer)?;
+            }
+            None => {
+                ui.add_class(outer, "pf-overlay")?;
+                ui.set_class(outer, "pf-modal", self.options.modal)?;
+                ui.set_root(outer)?;
+            }
+        }
         let part = |class: &str| find_class(ui, outer, class).ok_or(Error::InvalidArgument("a part of the profiler is missing"));
         let nodes = Nodes {
             outer,
@@ -260,39 +732,27 @@ impl Profiler {
             ruler: part("pf-ruler")?,
             dot: part("pf-dot")?,
             state: part("pf-state")?,
+            lost: part("pf-lost")?,
             pause_text: part("pf-pause-text")?,
             status: part("pf-status")?,
             path: part("pf-path")?,
         };
         ui.set(nodes.path, atoms::TEXT, self.options.path.as_str())?;
-        self.ruler_sync.sync(ui, nodes.ruler)?;
+        show(ui, nodes.path, !self.options.ask_for_files)?;
+        let ruler_sync = Widgets::new(ui)?;
+        ruler_sync.sync(ui, nodes.ruler)?;
+        self.ruler_sync = Some(ruler_sync);
         self.nodes = Some(nodes);
+        self.seen = u64::MAX;
         Ok(nodes)
     }
 
-    /// Show the viewer and start recording.
-    pub fn open(&mut self, ui: &mut Ui) -> Result<(), Error> {
-        let nodes = self.build(ui)?;
-        show(ui, nodes.outer, true)?;
-        if !self.open {
-            self.open = true;
-            if !rf_trace::enabled() {
-                // nothing was recorded while closed: start a new picture
-                self.shared.model().collector.clear();
-                rf_trace::set_enabled(true);
-            }
-            self.seen = u64::MAX;
-            self.refreshed = f64::MIN;
-        }
-        Ok(())
-    }
-
-    /// Hide the viewer. Recording stops unless [`Options::background`] is set.
-    pub fn close(&mut self, ui: &mut Ui) {
+    fn close(&mut self, ui: &mut Ui) {
         if !self.open {
             return;
         }
         self.open = false;
+        (self.owner, self.pointer_in, self.keys) = (Owner::None, false, false);
         if let Some(n) = self.nodes {
             let _ = show(ui, n.outer, false);
         }
@@ -305,52 +765,97 @@ impl Profiler {
         }
     }
 
-    pub fn toggle(&mut self, ui: &mut Ui) -> Result<(), Error> {
-        if self.open {
-            self.close(ui);
-            Ok(())
-        } else {
-            self.open(ui)
+    /// Over the app (not modal): does `input` belong to the viewer? Keeps
+    /// track of who has the pointer and the keys.
+    fn wants(&mut self, own: &mut Ui, app: &mut Ui, input: &Input) -> bool {
+        if self.options.modal {
+            return true;
+        }
+        let root = own.context().root();
+        let over = |own: &Ui, x: f32, y: f32| own.hit_test(x, y).is_some_and(|n| Some(n) != root);
+        match *input {
+            Input::PointerMove { x, y } => {
+                self.pointer = (x, y);
+                let inside = match self.owner {
+                    Owner::Viewer => true,
+                    Owner::App => false,
+                    Owner::None => over(own, x, y),
+                };
+                if inside != self.pointer_in {
+                    self.pointer_in = inside;
+                    // the side the pointer left sees it leave
+                    let left = if inside { &mut *app } else { &mut *own };
+                    drop(left.input(Input::PointerLeave));
+                }
+                inside
+            }
+            Input::PointerDown { x, y, .. } => {
+                let inside = over(own, x, y);
+                self.owner = if inside { Owner::Viewer } else { Owner::App };
+                self.keys = inside;
+                if !inside && own.editing().is_some() {
+                    own.focus(None);
+                }
+                inside
+            }
+            Input::PointerUp { .. } => std::mem::replace(&mut self.owner, Owner::None) == Owner::Viewer,
+            Input::PointerCancel => {
+                drop(own.input(Input::PointerCancel));
+                std::mem::replace(&mut self.owner, Owner::None) == Owner::Viewer
+            }
+            Input::Wheel { .. } => self.pointer_in,
+            Input::PointerLeave => {
+                self.pointer_in = false;
+                drop(own.input(Input::PointerLeave));
+                false
+            }
+            Input::Key { .. } | Input::Text(_) | Input::ImePreedit(_) => self.keys || own.editing().is_some(),
+            _ => false,
         }
     }
 
-    /// Give the profiler an input event before the app uses it. Returns
-    /// true when the profiler used it: its shortcut, or any input while it
-    /// lies over the app.
-    pub fn event(&mut self, ui: &mut Ui, input: &Input) -> bool {
-        if let (Input::Key { key, pressed: true, mods }, Some(hotkey)) = (input, &self.options.hotkey)
-            && *mods == hotkey.mods
-            && same_key(key, &hotkey.key)
-        {
-            let toggled = self.toggle(ui);
-            debug_assert!(toggled.is_ok(), "profiler: {toggled:?}");
-            return true;
+    /// Look for new records and refresh the live view (at most ten times a second).
+    fn gather(&mut self, now: f64) {
+        if self.paused {
+            return;
         }
-        if !self.is_modal() {
-            return false;
+        self.checked = now;
+        let mut m = self.shared.model();
+        let new = m.collector.collect() > 0;
+        // (a clock set back by a test counts as time passed)
+        if self.open && new && (now - self.refreshed >= REFRESH || now < self.refreshed) {
+            rf_trace::zone!("profiler.refresh");
+            self.refreshed = now;
+            m.refresh(false);
         }
-        let shared = self.shared.clone();
-        tool_scope!(shared, "profiler.input");
-        if matches!(input, Input::Key { key: Key::Escape, pressed: true, .. }) && ui.editing().is_none() {
-            self.close(ui);
-            return true;
-        }
-        for action in ui.input(input.clone()) {
-            self.handle(ui, &action);
-        }
-        true
     }
 
-    /// Run one of the viewer's own actions (names that start with
-    /// [`ACTION_PREFIX`]). Returns false for other actions. Only needed
-    /// when the viewer is mounted as a panel: over the app it gets its
-    /// actions itself.
-    pub fn handle(&mut self, ui: &mut Ui, a: &Action) -> bool {
+    /// Over the app: the viewer's own UI takes the app's theme values and fonts.
+    fn follow_app(&mut self, own: &mut Ui, app: &Ui) {
+        if own.fonts().len() != app.fonts().len() {
+            View::share_fonts(own, app);
+        }
+        let Some(root) = app.context().root() else { return };
+        let theme: Vec<Option<String>> = THEME_VARS.iter().map(|v| app.css_var(root, v).map(str::to_string)).collect();
+        if theme != self.theme {
+            let vars: String = THEME_VARS.iter().zip(&theme).filter_map(|(name, value)| Some(format!("{name}: {}; ", value.as_ref()?))).collect();
+            let _ = own.set_stylesheet("rf-profiler-theme", &format!(":root {{ {vars}}}"));
+            self.theme = theme;
+        }
+    }
+
+    /// Run one of the viewer's own actions.
+    fn handle(&mut self, ui: &mut Ui, a: &Action) -> bool {
         let Some(name) = a.name.strip_prefix(ACTION_PREFIX) else { return false };
         let shared = self.shared.clone();
         tool_scope!(shared, "profiler.action");
         let text = |ui: &Ui, node: NodeId| ui.get(node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         let path = self.nodes.map(|n| text(ui, n.path)).unwrap_or_default();
+        let file = |action| match (action, self.options.ask_for_files) {
+            (_, false) => None,
+            (FileAction::Export, true) => Some(FileRequest { action, suggested: json_name(&self.options.path).display().to_string() }),
+            (_, true) => Some(FileRequest { action, suggested: self.options.path.clone() }),
+        };
         match (name, a.event) {
             ("pause", "click") => self.set_paused(!self.paused),
             ("capture", "click") => {
@@ -359,27 +864,17 @@ impl Profiler {
                 let (zones, range) = (m.capture().zone_count(), m.capture().time_range().unwrap_or((0, 0)));
                 self.status = format!("captured {} with {zones} zones", model::duration_text(range.1 - range.0));
             }
-            ("save", "click") => {
-                let saved = self.shared.model().capture().save(&path);
-                self.status = match saved {
-                    Ok(()) => format!("saved {path}"),
-                    Err(e) => format!("cannot save {path}: {e}"),
+            (action @ ("save" | "load" | "export"), "click") => {
+                let action = match action {
+                    "save" => FileAction::Save,
+                    "load" => FileAction::Load,
+                    _ => FileAction::Export,
                 };
-            }
-            ("load", "click") => match Capture::load(&path) {
-                Ok(capture) => {
-                    self.load_capture(capture);
-                    self.status = format!("loaded {path}");
+                match file(action) {
+                    Some(request) => self.file_request = Some(request),
+                    None if action == FileAction::Export => self.file(action, &json_name(&path)),
+                    None => self.file(action, Path::new(&path)),
                 }
-                Err(e) => self.status = format!("cannot load {path}: {e}"),
-            },
-            ("export", "click") => {
-                let json = std::path::Path::new(&path).with_extension("json");
-                let saved = self.shared.model().capture().export_chrome_json(&json);
-                self.status = match saved {
-                    Ok(()) => format!("exported {} (open it in ui.perfetto.dev)", json.display()),
-                    Err(e) => format!("cannot write {}: {e}", json.display()),
-                };
             }
             ("filter", _) => self.shared.model().set_filter(&text(ui, a.node)),
             ("close", "click") => self.close(ui),
@@ -389,32 +884,26 @@ impl Profiler {
         true
     }
 
-    /// Once per turn of the app's loop, before `Ui::needs_render`: gather
-    /// what was recorded and bring the viewer up to date. Returns true
-    /// when the picture changed. Costs one branch while the viewer is
-    /// closed (and nothing is recorded in the background).
-    pub fn frame(&mut self, ui: &mut Ui) -> bool {
-        if !self.open && !self.options.background {
-            return false;
-        }
-        if std::mem::take(&mut self.options.open_at_start) {
-            let opened = self.open(ui);
-            debug_assert!(opened.is_ok(), "profiler: {opened:?}");
-        }
-        let shared = self.shared.clone();
-        tool_scope!(shared, "profiler.frame");
-        if !self.paused {
-            let mut m = self.shared.model();
-            let new = m.collector.collect() > 0;
-            let now = ui.now();
-            // (a clock set back by a test counts as time passed)
-            if self.open && new && (now - self.refreshed >= REFRESH || now < self.refreshed) {
-                rf_trace::zone!("profiler.refresh");
-                self.refreshed = now;
-                m.refresh(false);
-            }
-        }
-        self.open && self.sync(ui)
+    /// Save, load or export with this file.
+    fn file(&mut self, action: FileAction, path: &Path) {
+        let shown = path.display();
+        self.status = match action {
+            FileAction::Save => match self.shared.model().capture().save(path) {
+                Ok(()) => format!("saved {shown}"),
+                Err(e) => format!("cannot save {shown}: {e}"),
+            },
+            FileAction::Load => match Capture::load(path) {
+                Ok(capture) => {
+                    self.load_capture(capture);
+                    format!("loaded {shown}")
+                }
+                Err(e) => format!("cannot load {shown}: {e}"),
+            },
+            FileAction::Export => match self.shared.model().capture().export_chrome_json(path) {
+                Ok(()) => format!("exported {shown} (open it in ui.perfetto.dev)"),
+                Err(e) => format!("cannot write {shown}: {e}"),
+            },
+        };
     }
 
     /// Make the nodes show the model. True if something changed.
@@ -428,10 +917,12 @@ impl Profiler {
             m.grid = grid;
             m.touch();
         }
-        if m.version == self.seen {
+        let lost = m.capture().lost;
+        if m.version == self.seen && lost == self.lost {
             return false;
         }
         self.seen = m.version;
+        self.lost = lost;
         let (start, end) = m.axis.view();
         let origin = m.origin;
         let state = if !self.paused {
@@ -441,12 +932,21 @@ impl Profiler {
             format!("paused · {}", model::duration_text(range.1 - range.0))
         };
         drop(m);
+        // records overwritten before they were gathered: the picture has holes
+        let lost_text = match lost {
+            0 => String::new(),
+            1 => "1 record lost".to_string(),
+            n => format!("{n} records lost"),
+        };
         let set = (|| {
             ui.set(n.ruler, "start", start - origin)?;
             ui.set(n.ruler, "end", end - origin)?;
-            self.ruler_sync.sync(ui, n.ruler)?;
+            if let Some(sync) = &self.ruler_sync {
+                sync.sync(ui, n.ruler)?;
+            }
             ui.set_class(n.dot, "paused", self.paused)?;
             ui.set(n.state, atoms::TEXT, state)?;
+            ui.set(n.lost, atoms::TEXT, lost_text)?;
             ui.set(n.pause_text, atoms::TEXT, if self.paused { "Resume" } else { "Pause" })?;
             ui.set(n.status, atoms::TEXT, self.status.as_str())
         })();
@@ -462,9 +962,7 @@ impl Profiler {
         true
     }
 
-    /// Pause: the viewer keeps what it has and recording stops. Resume
-    /// starts a new live picture.
-    pub fn set_paused(&mut self, paused: bool) {
+    fn set_paused(&mut self, paused: bool) {
         if paused == self.paused {
             return;
         }
@@ -481,78 +979,15 @@ impl Profiler {
         }
     }
 
-    /// Show a capture (a loaded file, a capture made by hand). The viewer is paused.
-    pub fn load_capture(&mut self, capture: Capture) {
+    fn load_capture(&mut self, capture: Capture) {
         self.paused = true;
         self.shared.model().freeze(capture);
     }
+}
 
-    /// A copy of the capture on show.
-    pub fn capture(&self) -> Capture {
-        self.shared.model().capture().clone()
-    }
-
-    // ---- what the viewer shows (for apps and tests) -------------------------------
-
-    /// The frames of the bar graph, oldest first.
-    pub fn bars(&self) -> Vec<FrameStat> {
-        self.shared.model().bars.clone()
-    }
-
-    /// The selected frames: the first and last frame index.
-    pub fn selection(&self) -> Option<(u64, u64)> {
-        self.shared.model().selection
-    }
-
-    /// Select the frames from index `first` to `last`; `None` follows the newest frame.
-    pub fn select(&mut self, frames: Option<(u64, u64)>) {
-        let mut m = self.shared.model();
-        match frames {
-            Some((a, b)) => m.select(a, b),
-            None => m.clear_selection(),
-        }
-    }
-
-    /// The time the flame chart shows, in nanoseconds of the capture.
-    pub fn view(&self) -> (f64, f64) {
-        self.shared.model().axis.view()
-    }
-
-    /// The table rows as shown: filtered and sorted.
-    pub fn rows(&self) -> Vec<ZoneStat> {
-        self.shared.model().rows.clone()
-    }
-
-    /// The table's sort column, and whether the largest value comes first.
-    pub fn sort(&self) -> (Column, bool) {
-        self.shared.model().sort
-    }
-
-    /// The zone under the pointer in the flame chart.
-    pub fn hovered(&self) -> Option<Hit> {
-        self.shared.model().hover
-    }
-
-    /// The zone name that stands out (chosen in the table or the flame chart).
-    pub fn highlighted(&self) -> Option<String> {
-        let m = self.shared.model();
-        m.highlight.map(|id| m.capture().name(id).to_string())
-    }
-
-    /// A part of the viewer, once it was opened: `"bars"`, `"flame"`,
-    /// `"table"`, `"counters"`, `"ruler"`, or `"window"` for all of it.
-    pub fn node(&self, part: &str) -> Option<NodeId> {
-        let n = self.nodes?;
-        Some(match part {
-            "bars" => n.bars,
-            "flame" => n.flame,
-            "table" => n.table,
-            "counters" => n.counters,
-            "ruler" => n.ruler,
-            "window" => n.outer,
-            _ => return None,
-        })
-    }
+/// The JSON file next to a capture file.
+fn json_name(path: &str) -> PathBuf {
+    Path::new(path).with_extension("json")
 }
 
 /// Letters match in both cases: with Shift held the key may arrive as `P`.

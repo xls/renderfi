@@ -16,6 +16,8 @@
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`profiler_event`] and [`Renderer::draw_profiled`]: the profiler
+//!   (rf-profiler) over the app.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
@@ -202,20 +204,41 @@ impl Renderer {
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     /// For the profiler (rf-trace) this is the end of a frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, window, pw, ph, scale);
+        let drawn = self.draw_frame(ui, None, window, pw, ph, scale);
         rf_trace::frame_mark();
         drawn
     }
 
-    fn draw_frame(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// [`Renderer::draw`] with the profiler's viewer on top while it is
+    /// open over the app. The viewer is a UI of its own: its layout and
+    /// drawing are recorded as the profiler's work, not the app's.
+    pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        let drawn = self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale);
+        rf_trace::frame_mark();
+        drawn
+    }
+
+    fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         rf_trace::zone!("app.draw");
         // the screen's color stripes, for LCD text (they can change with the screen)
         ui.set_subpixel_order(subpixel_order(window.subpixel()));
+        let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
-                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+                let (list, fonts) = ui.prepare_frame(w, h);
+                let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = overlay else {
+                    return gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string());
+                };
+                // the viewer's layout and its share of the drawing are the profiler's work
+                let over = {
+                    let _lane = lane.enter();
+                    rf_trace::zone!("profiler.prepare");
+                    viewer.set_pixel_scale(scale);
+                    viewer.prepare_frame(w, h).0
+                };
+                let overlay = rf_vulkan::Overlay { list: over, lane: &mut lane };
+                gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
             }
             Renderer::Cpu { surface } => {
                 if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
@@ -223,6 +246,11 @@ impl Renderer {
                 }
                 let s = surface.as_mut().unwrap();
                 ui.render_into(s, scale);
+                if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = overlay {
+                    let _lane = lane.enter();
+                    rf_trace::zone!("profiler.draw");
+                    viewer.render_over(s, scale);
+                }
                 let (pixels, stride) = s.pixels();
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
@@ -347,19 +375,25 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
 /// Give a window event to the profiler before the app uses it: one line at
 /// the top of the event loop,
 /// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
-/// True when the profiler used the event: its shortcut (Ctrl+Shift+P), or
-/// any input while it lies over the app.
+/// True when the profiler used the event: its shortcut (Ctrl+Shift+P),
+/// pointer input over the viewer, keys after a click into the viewer, or
+/// all input while it is modal. Draw with [`Renderer::draw_profiled`], and
+/// add [`rf_profiler::Profiler::timeout`] to the loop's timeout so that the
+/// live view refreshes while the app is idle.
 pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
     // the wheel has no modifiers of its own in the UI: Ctrl+wheel zooms the flame chart
     if let pf::Event::Wheel { mods, .. } = event {
         ui.set_modifiers(map_mods(*mods));
     }
-    match map_event(event) {
-        // typed text is only for a text field (the viewer's filter box)
-        Some(Input::Text(_)) if ui.editing().is_none() => profiler.is_modal(),
-        Some(input) => profiler.event(ui, &input),
-        // while the viewer lies over the app, the app gets no keys at all
-        None => profiler.is_modal() && matches!(event, pf::Event::Key { .. } | pf::Event::Clipboard { .. }),
+    match (map_event(event), event) {
+        (Some(input), _) => profiler.event(ui, &input),
+        (None, pf::Event::Clipboard { text: Some(text), .. }) if profiler.takes_keys() => {
+            profiler.insert_text(text);
+            true
+        }
+        // keys the UI has no name for (Shift alone) are the viewer's too while it has the keys
+        (None, pf::Event::Key { .. } | pf::Event::Clipboard { .. }) => profiler.takes_keys(),
+        (None, _) => false,
     }
 }
 

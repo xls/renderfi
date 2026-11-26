@@ -40,6 +40,7 @@ pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
 use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, TARGET_PAGE, as_bytes};
+pub use rf_render::Overlay;
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -84,6 +85,11 @@ pub struct VulkanOptions {
     /// LCD text (a blend per color channel). `None`: on when the GPU has
     /// dual-source blending. `Some(false)`: LCD text is drawn gray.
     pub lcd_text: Option<bool>,
+    /// Map GPU times to the CPU clock with `VK_EXT_calibrated_timestamps`
+    /// (for the profiler). `None`: when the GPU has it. `Some(false)`: never;
+    /// GPU times are then placed by the submit times, as on GPUs without
+    /// the extension (tests use this to check that path).
+    pub calibrated_timestamps: Option<bool>,
 }
 
 /// Numbers of the last frame.
@@ -178,6 +184,8 @@ pub struct VulkanRenderer {
     targets: targets::Targets,
     /// GPU timestamps for the profiler (off unless tracing is on).
     timing: timing::Timing,
+    /// `VulkanOptions::calibrated_timestamps` is not `Some(false)`.
+    calibrate: bool,
     stats: FrameStats,
 }
 
@@ -220,6 +228,7 @@ impl VulkanRenderer {
             offscreen: None,
             targets: targets::Targets::default(),
             timing: timing::Timing::NONE,
+            calibrate: options.calibrated_timestamps != Some(false),
             stats: FrameStats::default(),
         };
         r.init()?;
@@ -315,7 +324,7 @@ impl VulkanRenderer {
                 self.slots.push(slot);
             }
         }
-        self.timing = timing::Timing::new(&gpu, FRAMES_IN_FLIGHT);
+        self.timing = timing::Timing::new(&gpu, FRAMES_IN_FLIGHT, self.calibrate);
         for format in [PageFormat::A8, PageFormat::Bgra8] {
             let dummy = self.create_page_texture(format, 1, None)?;
             self.dummies.push(dummy);
@@ -404,6 +413,23 @@ impl VulkanRenderer {
         clear: u32,
         read_back: bool,
     ) -> Result<(), Error> {
+        self.draw_offscreen_with_overlay(list, None, fonts, width, height, scale, clear, read_back)
+    }
+
+    /// [`VulkanRenderer::draw_offscreen`] with a tool's picture on top (see
+    /// [`VulkanRenderer::present_with_overlay`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_offscreen_with_overlay(
+        &mut self,
+        list: &DisplayList,
+        overlay: Option<Overlay>,
+        fonts: &FontCollection,
+        width: u32,
+        height: u32,
+        scale: f32,
+        clear: u32,
+        read_back: bool,
+    ) -> Result<(), Error> {
         let slot = self.begin_frame()?;
         let gpu = self.gpu.clone();
         if self.offscreen.as_ref().is_none_or(|o| (o.width, o.height) != (width, height)) {
@@ -429,7 +455,7 @@ impl VulkanRenderer {
             height,
             final_layout: VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         };
-        let cmd = self.record(slot, &target, list, fonts, scale, clear)?;
+        let cmd = self.record(slot, &target, list, overlay, fonts, scale, clear)?;
         if read_back {
             let copy =
                 VkBufferImageCopy { imageSubresource: COLOR_LAYERS, imageExtent: VkExtent3D { width, height, depth: 1 }, ..Default::default() };
@@ -445,10 +471,17 @@ impl VulkanRenderer {
     // ---- frame steps, shared by offscreen and window rendering ------------------
 
     /// Wait until the GPU finished the frame that used `slot`.
-    fn wait(&self, slot: usize) -> Result<(), Error> {
+    fn wait(&mut self, slot: usize) -> Result<(), Error> {
         rf_trace::zone!("vk.wait_gpu");
-        let fence = self.slots[slot].fence;
-        check("vkWaitForFences", unsafe { (self.gpu.fns.vkWaitForFences)(self.gpu.device, 1, &fence, 1, u64::MAX) }).map(drop)
+        let (f, device, fence) = (&self.gpu.fns, self.gpu.device, self.slots[slot].fence);
+        // a timed frame that is still running: the end of the wait tells
+        // when it ended (for GPU times without calibrated timestamps)
+        let blocks = self.timing.pending(slot) && unsafe { (f.vkWaitForFences)(device, 1, &fence, 1, 0) } == VK_TIMEOUT;
+        check("vkWaitForFences", unsafe { (f.vkWaitForFences)(device, 1, &fence, 1, u64::MAX) })?;
+        if blocks {
+            self.timing.seen_done(slot, rf_trace::now_ns());
+        }
+        Ok(())
     }
 
     /// Pick the slot for a new frame. Its buffers are free to reuse after this.
@@ -463,11 +496,13 @@ impl VulkanRenderer {
     /// Build the frame and record all of it into the slot's command buffer:
     /// uploads, then the draw calls into `target`. The command buffer is
     /// left open so the caller can add its own commands before `submit`.
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &mut self,
         slot: usize,
         target: &Attachment,
         list: &DisplayList,
+        mut overlay: Option<Overlay>,
         fonts: &FontCollection,
         scale: f32,
         clear: u32,
@@ -479,7 +514,7 @@ impl VulkanRenderer {
 
         // LCD text needs a blend per channel and an opaque target
         self.builder.set_lcd(gpu.dual_source && clear >> 24 == 0xFF);
-        self.builder.build(list, fonts, target.width, target.height, scale);
+        self.builder.build_with_overlay(list, overlay.as_mut(), fonts, target.width, target.height, scale);
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or
         // with LCD text. Those are only made when a frame first needs them.
@@ -550,7 +585,14 @@ impl VulkanRenderer {
             (f.vkCmdPushConstants)(cmd, self.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, size.as_ptr() as *const c_void);
             (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &s.instances.buffer, &0);
             let mut bound = VK_NULL_HANDLE;
-            for batch in frame.batches.iter().filter(|b| b.count > 0) {
+            for (index, batch) in frame.batches.iter().enumerate() {
+                if Some(index) == frame.overlay {
+                    // the overlay's draws: a tool's GPU time (timing.rs)
+                    self.timing.begin_tool(&gpu, slot, cmd, rf_trace::site!("gpu.overlay"));
+                }
+                if batch.count == 0 {
+                    continue;
+                }
                 let pipeline = pipelines[Pipeline::of(batch) as usize];
                 if pipeline != bound {
                     (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -560,6 +602,9 @@ impl VulkanRenderer {
                 let sets = [s.clip_set, page_set(batch.mask_page, 0), page_set(batch.color_page, 1)];
                 (f.vkCmdBindDescriptorSets)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline_layout, 0, 3, sets.as_ptr(), 0, null());
                 (f.vkCmdDraw)(cmd, 4, batch.count, 0, batch.first);
+            }
+            if frame.overlay.is_some() {
+                self.timing.end(&gpu, slot, cmd);
             }
             (f.vkCmdEndRendering)(cmd);
             gpu.transition(cmd, target.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, target.final_layout);
@@ -603,6 +648,10 @@ impl VulkanRenderer {
         unsafe {
             check("vkEndCommandBuffer", (f.vkEndCommandBuffer)(cmd))?;
             check("vkResetFences", (f.vkResetFences)(self.gpu.device, 1, &fence))?;
+        }
+        // the GPU cannot start the frame before this
+        let submit_ns = self.timing.submit_time(slot);
+        unsafe {
             let submitted = check("vkQueueSubmit", (f.vkQueueSubmit)(self.gpu.queue, 1, &info, fence));
             if submitted.is_err() {
                 // Nothing will signal the fence now. Make a signaled one so the slot stays usable.
@@ -612,7 +661,7 @@ impl VulkanRenderer {
             }
             submitted?;
         }
-        self.timing.submitted(slot);
+        self.timing.submitted(slot, submit_ns);
         self.stats.submit_micros = t0.elapsed().as_micros();
         Ok(())
     }

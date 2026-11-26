@@ -20,7 +20,8 @@ pub struct FrameStat {
     pub end: u64,
     /// Time the frame's thread spent in zones, without the viewer's own work.
     pub cpu: u64,
-    /// Time the GPU worked on the frame.
+    /// Time the GPU worked on the frame: the GPU work the frame submitted
+    /// (whenever it ran), without the viewer's own GPU work.
     pub gpu: u64,
 }
 
@@ -81,6 +82,8 @@ pub struct Model {
     /// label), for the grid lines of the flame chart.
     pub grid: (f64, u32),
     pub hover: Option<Hit>,
+    /// The counter value under the pointer: name, time, value.
+    pub counter_hover: Option<(u32, u64, f64)>,
     /// The zone name chosen in the table or the flame chart: its zones
     /// stand out.
     pub highlight: Option<u32>,
@@ -103,6 +106,7 @@ impl Model {
             origin: 0.0,
             grid: (1.0, 1),
             hover: None,
+            counter_hover: None,
             highlight: None,
             sort: (Column::Total, true),
             filter: String::new(),
@@ -143,7 +147,8 @@ impl Model {
     pub fn refresh(&mut self, fit: bool) {
         let c = self.capture();
         let skip = c.frames.len().saturating_sub(MAX_BARS);
-        let bars: Vec<FrameStat> = c.frames.iter().skip(skip).map(|f| frame_stat(c, f)).collect();
+        let gpu = GpuTimes::of(c);
+        let bars: Vec<FrameStat> = c.frames.iter().skip(skip).map(|f| frame_stat(c, f, &gpu)).collect();
         self.bars = bars;
         // a selection that scrolled out of the capture is gone
         if let Some((a, b)) = self.selection {
@@ -172,7 +177,15 @@ impl Model {
             (None, Some(last)) => (last.start, last.end),
             (None, None) => return c.time_range().unwrap_or((0, 1)),
         };
-        active_range(c, start, end)
+        let (lo, hi) = active_range(c, start, end);
+        // the GPU work the frames submitted, also when it ran later
+        let (first, last) = match (self.selection, self.bars.last()) {
+            (Some(s), _) => s,
+            (None, Some(f)) => (f.index, f.index),
+            (None, None) => (1, 0),
+        };
+        let work = c.work.iter().filter(|w| w.frame >= first && w.frame <= last).map(|w| w.end).max().unwrap_or(0);
+        (lo, hi.max(work))
     }
 
     /// Make the flame chart show the whole selection.
@@ -303,8 +316,37 @@ impl Model {
     }
 }
 
+/// GPU time per frame from the work tied to frames (`Capture::work`):
+/// frame index to (the app's GPU time, the tools' GPU time).
+struct GpuTimes {
+    by_frame: HashMap<u64, (u64, u64)>,
+    /// The capture ties GPU work to frames (else frames take the GPU work
+    /// that began in them).
+    tied: bool,
+}
+
+impl GpuTimes {
+    fn of(c: &Capture) -> GpuTimes {
+        let mut by_frame: HashMap<u64, (u64, u64)> = HashMap::new();
+        let mut tied = false;
+        for w in &c.work {
+            let kind = c.threads.get(w.thread as usize).map(|t| t.kind);
+            let e = by_frame.entry(w.frame).or_default();
+            match kind {
+                Some(LaneKind::Gpu) => {
+                    e.0 += w.end - w.start;
+                    tied = true;
+                }
+                Some(LaneKind::GpuTool) => e.1 += w.end - w.start,
+                _ => {}
+            }
+        }
+        GpuTimes { by_frame, tied }
+    }
+}
+
 /// The numbers of one frame.
-fn frame_stat(c: &Capture, f: &Frame) -> FrameStat {
+fn frame_stat(c: &Capture, f: &Frame, gpu: &GpuTimes) -> FrameStat {
     let main = c.frame_thread.and_then(|t| c.threads.get(t as usize));
     let mut cpu = 0u64;
     if let Some(main) = main {
@@ -316,8 +358,16 @@ fn frame_stat(c: &Capture, f: &Frame) -> FrameStat {
             cpu = cpu.saturating_sub(inside.map(|z| z.duration()).sum());
         }
     }
-    let gpu = c.threads.iter().filter(|t| t.kind == LaneKind::Gpu).flat_map(|t| t.zones_in(0, f.start, f.end)).filter(|z| z.start >= f.start).map(|z| z.duration()).sum();
-    FrameStat { index: f.index, start: f.start, end: f.end, cpu, gpu }
+    let (app, tools) = gpu.by_frame.get(&f.index).copied().unwrap_or_default();
+    let gpu = if gpu.tied {
+        app
+    } else {
+        // an older capture: the GPU work that began in the frame
+        let began = |kind| c.threads.iter().filter(move |t| t.kind == kind).flat_map(|t| t.zones_in(0, f.start, f.end)).filter(|z| z.start >= f.start).map(|z| z.duration()).sum::<u64>();
+        began(LaneKind::Gpu)
+    };
+    // the viewer's own GPU work (its overlay) is inside the app's frame on the GPU
+    FrameStat { index: f.index, start: f.start, end: f.end, cpu, gpu: gpu.saturating_sub(tools) }
 }
 
 /// The part of `start..end` in which zones run: a frame begins with the
