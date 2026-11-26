@@ -54,11 +54,7 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .view { flex-grow: 1; flex-basis: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: var(--line);
         background-color: var(--view); background-gradient-to: var(--view-bottom) }
 .view.active { border-color: var(--accent) }
-.view-title { position: absolute; left: 8; top: 6; flex-direction: row; gap: 8 }
-.view-title > .name { font-weight: bold }
-.view-title > .mode { color: var(--muted) }
-/* the 3D picture fills the view; the title sits on top */
-.view-3d { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none }
+/* the picture and the title inside a view: components/view-pane.rfml */
 
 /* outliner and properties */
 .outliner { padding: 6 8; gap: 4; overflow: hidden }
