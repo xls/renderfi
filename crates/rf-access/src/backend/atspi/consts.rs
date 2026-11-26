@@ -46,6 +46,7 @@ pub const ROLE_LINK: u32 = 88;
 pub const ROLE_TABLE_ROW: u32 = 90;
 pub const ROLE_TREE_ITEM: u32 = 91;
 pub const ROLE_LIST_BOX: u32 = 98;
+pub const ROLE_MATH: u32 = 113;
 
 /// The AT-SPI role of a renderfi role.
 pub fn role(item: &Item) -> u32 {
@@ -89,6 +90,7 @@ pub fn role(item: &Item) -> u32 {
         "tree" => ROLE_TREE,
         "treeitem" => ROLE_TREE_ITEM,
         "link" => ROLE_LINK,
+        "math" => ROLE_MATH,
         "cell" | "gridcell" => ROLE_TABLE_CELL,
         "terminal" => ROLE_TERMINAL,
         _ => ROLE_UNKNOWN,
@@ -139,6 +141,7 @@ pub fn role_name(role: u32) -> &'static str {
         ROLE_LINK => "link",
         ROLE_TREE_ITEM => "tree item",
         ROLE_LIST_BOX => "list box",
+        ROLE_MATH => "math",
         _ => "unknown",
     }
 }

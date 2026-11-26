@@ -11,10 +11,26 @@ use rf_layout as L;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TextAlign {
+    /// The side text starts at: left, or right with `direction: rtl`.
     #[default]
     Start,
     Center,
     End,
+    Left,
+    Right,
+}
+
+/// `unicode-bidi`: how the text of a text node is ordered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum UnicodeBidi {
+    /// The node's direction is the paragraph direction (also `embed` and
+    /// `isolate`: a text node is a block of its own).
+    #[default]
+    Normal,
+    /// Every character runs in the node's direction.
+    Override,
+    /// Each paragraph takes its direction from its first strong character.
+    Plaintext,
 }
 
 /// `font-family`: the property's text, interned. [`FontFamily::SANS`] and
@@ -83,6 +99,10 @@ pub struct TextStyle {
     /// Pixels added after each character.
     pub letter_spacing: f32,
     pub align: TextAlign,
+    /// direction: rtl
+    pub rtl: bool,
+    /// unicode-bidi. Not inherited: every node starts with `Normal`.
+    pub bidi: UnicodeBidi,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
     pub smooth: FontSmooth,
@@ -575,6 +595,8 @@ impl TextStyle {
         line_height: 1.25,
         letter_spacing: 0.0,
         align: TextAlign::Start,
+        rtl: false,
+        bidi: UnicodeBidi::Normal,
         nowrap: false,
         smooth: FontSmooth::Auto,
         rendering: TextRendering::Auto,
@@ -601,11 +623,12 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     let mut late = Late::default();
     let mut cs = match base {
         Some(base) => {
-            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref() };
+            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref(), ..Late::default() };
             ComputedStyle { text: *parent_text, ..base.style.clone() }
         }
         None => blank(*parent_text),
     };
+    cs.text.bidi = UnicodeBidi::Normal;
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
@@ -640,7 +663,7 @@ impl StyleBase {
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
-                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
+                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::DIRECTION | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -662,6 +685,32 @@ struct Late<'v> {
     transform: Option<&'v Value>,
     /// Only matters with a transform.
     origin: Option<&'v Value>,
+    /// The logical margins and paddings that are set (nearly no node has
+    /// one). Which side they are is known when the direction is.
+    logical: Option<Box<Logical>>,
+}
+
+/// `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and
+/// `padding-inline-end`, where set.
+#[derive(Default)]
+struct Logical {
+    margin: (Option<L::Dimension>, Option<L::Dimension>),
+    padding: (Option<L::Dimension>, Option<L::Dimension>),
+}
+
+impl Logical {
+    /// Put the values on the sides they mean in a style with direction `rtl`.
+    fn apply(&self, s: &mut L::Style) {
+        for (edges, (start, end)) in [(&mut s.margin, self.margin), (&mut s.padding, self.padding)] {
+            let (left, right) = if s.rtl { (end, start) } else { (start, end) };
+            if let Some(d) = left {
+                edges.left = d;
+            }
+            if let Some(d) = right {
+                edges.right = d;
+            }
+        }
+    }
 }
 
 /// A style with nothing declared.
@@ -716,6 +765,19 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
         a::FLEX_BASIS => s.flex_basis = len(v()),
         a::MARGIN => s.margin = px(edges(v())),
         a::PADDING => s.padding = px(edges(v())),
+        a::MARGIN_INLINE_START | a::MARGIN_INLINE_END | a::PADDING_INLINE_START | a::PADDING_INLINE_END => {
+            // (auto: not set; a later value that is auto takes an earlier one back)
+            let d = Some(len(v())).filter(|d| *d != L::Dimension::Auto);
+            if d.is_some() || late.logical.is_some() {
+                let l = late.logical.get_or_insert_default();
+                match name {
+                    a::MARGIN_INLINE_START => l.margin.0 = d,
+                    a::MARGIN_INLINE_END => l.margin.1 = d,
+                    a::PADDING_INLINE_START => l.padding.0 = d,
+                    _ => l.padding.1 = d,
+                }
+            }
+        }
         a::BORDER_WIDTH => {
             let bw = f(v(), 0.0).max(0.0);
             s.border = L::Edges::all(bw);
@@ -820,7 +882,22 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
             cs.text.align = match atom(v()) {
                 x if x == a::CENTER => TextAlign::Center,
                 x if x == a::END => TextAlign::End,
+                x if x == a::LEFT => TextAlign::Left,
+                x if x == a::RIGHT => TextAlign::Right,
                 _ => TextAlign::Start,
+            }
+        }
+        a::DIRECTION => cs.text.rtl = atom(v()) == a::RTL,
+        a::DIR => match atom(v()) {
+            x if x == a::RTL => cs.text.rtl = true,
+            x if x == a::LTR => cs.text.rtl = false,
+            _ => {}
+        },
+        a::UNICODE_BIDI => {
+            cs.text.bidi = match atom(v()) {
+                x if x == a::BIDI_OVERRIDE => UnicodeBidi::Override,
+                x if x == a::PLAINTEXT => UnicodeBidi::Plaintext,
+                _ => UnicodeBidi::Normal,
             }
         }
         a::WHITE_SPACE => cs.text.nowrap = matches!(atom(v()), a::NOWRAP | a::PRE),
@@ -868,6 +945,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
 /// the box clips when it does not show its overflow, and the transform.
 fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
     let s = &mut cs.layout;
+    // the layout mirrors with the text direction, and the logical sides
+    // become real ones
+    s.rtl = cs.text.rtl;
+    if let Some(logical) = &late.logical {
+        logical.apply(s);
+    }
     if s.display != L::Display::Grid {
         s.grid_template_columns = Vec::new();
         s.grid_template_rows = Vec::new();

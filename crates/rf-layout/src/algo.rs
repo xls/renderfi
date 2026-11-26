@@ -1010,7 +1010,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
 
     fn flex(&mut self, node: T::NodeId, style: &Style, inp: Inputs) -> Output {
         let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
-        let rev = matches!(style.flex_direction, FlexDirection::RowReverse | FlexDirection::ColumnReverse);
+        // a row starts at the right when the direction is right to left
+        let rev = matches!(style.flex_direction, FlexDirection::RowReverse | FlexDirection::ColumnReverse) ^ (row && style.rtl);
+        // and a column's cross axis starts at the right
+        let flip_cross = !row && style.rtl;
         let wrap = style.flex_wrap == FlexWrap::Wrap;
         let f = Frame::new(style, &inp);
         if let Some(out) = f.early(&inp) {
@@ -1234,10 +1237,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             for it in items[a..b].iter_mut() {
                 let stretch = it.align == AlignItems::Stretch && it.size_c.is_none() && !it.auto_cs && !it.auto_ce;
                 it.cross = if stretch { clamp(lc - it.margin_c(), it.min_c, it.max_c).max(it.pb_c) } else { it.hypo_c };
-                let (off, extra_s, extra_e) =
-                    align_box(lc - it.cross - it.margin_c(), it.align, it.auto_cs, it.auto_ce);
-                it.cs += extra_s;
-                it.ce += extra_e;
+                let free = lc - it.cross - it.margin_c();
+                let off = if flip_cross {
+                    let (off, extra_e, extra_s) = align_box(free, it.align, it.auto_ce, it.auto_cs);
+                    it.cs += extra_s;
+                    it.ce += extra_e;
+                    off
+                } else {
+                    let (off, extra_s, extra_e) = align_box(free, it.align, it.auto_cs, it.auto_ce);
+                    it.cs += extra_s;
+                    it.ce += extra_e;
+                    off
+                };
                 it.pos_c = line_pos[li] + off;
             }
         }
@@ -1256,10 +1267,11 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         } else {
             (pad.top + bor.top, pad.bottom + bor.bottom, pad.left + bor.left)
         };
+        let pce = pad.right + bor.right;
         let mut ext = Extent::new(bx);
         for it in &items {
             let mpos = if !rev { pms + it.pos_m + it.ms } else { size_main - pme - it.pos_m - it.me - it.target };
-            let cpos = pcs + it.pos_c + it.cs;
+            let cpos = if flip_cross { size_cross - pce - it.pos_c - it.ce - it.cross } else { pcs + it.pos_c + it.cs };
             let out = self.compute(
                 it.node,
                 Inputs {
@@ -1327,9 +1339,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let (w, h) = (w.unwrap_or(0.0), h.unwrap_or(0.0));
         // Unset insets on both sides: static position = parent content-box start.
+        // (right to left: `right` wins over `left`, and the static
+        // position is the right edge of the content box)
+        let rtl = cs.rtl;
         let x = match (l, r) {
-            (Some(l), _) => pbor.left + l + ml,
-            (None, Some(r)) => psize.width - pbor.right - r - mr - w,
+            (Some(l), None) => pbor.left + l + ml,
+            (Some(l), Some(_)) if !rtl => pbor.left + l + ml,
+            (_, Some(r)) => psize.width - pbor.right - r - mr - w,
+            (None, None) if rtl => psize.width - pbor.right - pbx.pad.right - mr - w,
             (None, None) => pbx.left() + ml,
         };
         let y = match (t, b) {

@@ -12,8 +12,19 @@ impl Ui {
     /// #save"`), in tree order. State pseudo-classes (`:hover`, `:focus`,
     /// `:checked`) see the current input state.
     pub fn select(&self, selectors: &str) -> Result<Vec<NodeId>, Diagnostic> {
+        self.select_in(None, selectors, usize::MAX)
+    }
+
+    /// Like `select`, but with a `scope` only its descendants are searched
+    /// (`None`: the whole tree, the root included), and at most `limit`
+    /// nodes are returned (the walk stops there: `limit` 1 finds the first).
+    pub fn select_in(&self, scope: Option<NodeId>, selectors: &str, limit: usize) -> Result<Vec<NodeId>, Diagnostic> {
         let list = rf_markup::parse_selectors(selectors)?;
-        Ok(self.select_parsed(&list))
+        let start: Vec<NodeId> = match scope {
+            Some(s) => self.ctx.node(s).map(|n| n.children.iter().rev().copied().collect()).unwrap_or_default(),
+            None => self.ctx.root().into_iter().collect(),
+        };
+        Ok(self.select_parsed(&list, start, limit))
     }
 
     /// True if `node` matches the CSS selector list.
@@ -23,14 +34,17 @@ impl Ui {
         Ok(self.ctx.node(node).is_some() && self.match_any(&list, node, &types, &names))
     }
 
-    fn select_parsed(&self, list: &[Selector]) -> Vec<NodeId> {
+    /// Walk from `stack` (popped from the end) in tree order.
+    fn select_parsed(&self, list: &[Selector], mut stack: Vec<NodeId>, limit: usize) -> Vec<NodeId> {
         let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
             if self.match_any(list, n, &types, &names) {
                 out.push(n);
+                if out.len() >= limit {
+                    break;
+                }
             }
             stack.extend(node.children.iter().rev());
         }

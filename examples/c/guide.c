@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* region: c-helpers */
@@ -70,6 +71,7 @@ static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
     CHECK(rfGetLayout(ctx, node, &r));
 
     RfInputEvent e; memset(&e, 0, sizeof e);
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; /* every struct with an sType must have it set */
     e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
     e.type = RF_INPUT_POINTER_MOVE; CHECK(rfInput(ctx, &e));
     e.type = RF_INPUT_POINTER_DOWN; e.button = 0; CHECK(rfInput(ctx, &e));
@@ -101,6 +103,7 @@ static int drop_files(RfContext ctx, RfNode root, int* dropped) {
     CHECK(rfGetLayout(ctx, zone, &r));
 
     RfInputEvent e; memset(&e, 0, sizeof e);
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
     e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
     const char* offered = "text/uri-list\ntext/plain"; /* the offered MIME types, one per line */
     e.type = RF_INPUT_DROP_ENTER; e.text = offered; e.textLength = strlen(offered);
@@ -181,6 +184,7 @@ static int load_image_file(RfContext ctx, const char* name, const char* path) {
    base type (size, look, a drag handler) and a role. Its events come back as actions. */
 static int register_knob(RfContext ctx) {
     RfPropertyDesc props[1]; memset(props, 0, sizeof props);
+    props[0].sType = RF_STRUCTURE_TYPE_PROPERTY_DESC;
     props[0].name = "value"; props[0].nameLength = 5;
     props[0].valueType = RF_VALUE_TYPE_FLOAT;
     props[0].flags = RF_PROPERTY_PAINT_BIT;
@@ -233,8 +237,93 @@ static int traced_frames(RfContext ctx, const char* path) {
 }
 /* endregion */
 
+/* region: c-tree */
+/* Read the tree back: walk it, find nodes by id or CSS selector, hit test, and read boxes,
+   computed values and text. A node that is not there is node 0 with RF_EMPTY. */
+static int print_tree(RfContext ctx, RfNode node, int depth) {
+    RfTypeId type;
+    RfTypeInfo info;
+    const char* name; size_t nameLength;
+    CHECK(rfGetNodeType(ctx, node, &type));
+    CHECK(rfGetTypeInfo(ctx, type, &info));
+    CHECK(rfGetAtomName(ctx, info.name, &name, &nameLength));
+    printf("%*s%.*s\n", depth * 2, "", (int)nameLength, name);
+    RfNode child;
+    for (RfResult r = rfGetFirstChild(ctx, node, &child); r == RF_SUCCESS; r = rfGetNextSibling(ctx, child, &child))
+        if (print_tree(ctx, child, depth + 1)) return 1;
+    return 0;
+}
+
+static int read_tree(RfContext ctx, RfNode root, uint32_t* rowCount) {
+    CHECK(rfUpdate(ctx, 480, 300)); /* boxes, hits and computed values come from the last update */
+    if (print_tree(ctx, root, 0)) return 1;
+
+    RfNode rows[8]; uint32_t count = 8;
+    const char* selector = "repeat > text";
+    CHECK(rfQuerySelectorAll(ctx, 0, selector, strlen(selector), &count, rows)); /* RF_INCOMPLETE: the array was too small */
+    for (uint32_t i = 0; i < count; i++) {
+        const char* text; size_t length;
+        CHECK(rfGetText(ctx, rows[i], &text, &length)); /* valid until the next rfGetText */
+        printf("row %u: %.*s\n", (unsigned)i, (int)length, text);
+    }
+    *rowCount = count;
+    if (count == 0) return 1;
+
+    RfNodeBox box; /* output structs come back with sType set */
+    CHECK(rfGetNodeBox(ctx, rows[0], &box));
+    RfNode hit;
+    CHECK(rfHitTest(ctx, box.borderBox.x + 1, box.borderBox.y + 1, &hit));
+    RfValue color;
+    CHECK(rfGetComputedValue(ctx, rows[0], atom(ctx, "color"), &color)); /* inherited from the root's style */
+    printf("row 0 at %.0f,%.0f: hit %s, color %08x\n", box.borderBox.x, box.borderBox.y, hit == rows[0] ? "the row" : "another node", (unsigned)color.integer);
+    return 0;
+}
+/* endregion */
+
+/* region: c-life */
+/* A script host keeps one object per node: it stores a pointer as the node's user data and frees it in
+   the destroy callback, which gets the destroyed nodes in a batch at the end of rfUpdate. */
+static void RF_CALL nodes_destroyed(void* userData, const RfDestroyedNode* nodes, uint32_t count) {
+    int* freed = (int*)userData;
+    for (uint32_t i = 0; i < count; i++) {
+        if (nodes[i].userData) { free(nodes[i].userData); (*freed)++; }
+    }
+    /* here thread=free functions and the user data functions work; owner calls return RF_ERROR_BUSY */
+}
+
+static int life_cycle(RfContext ctx, RfNode parent, int* freed) {
+    CHECK(rfSetNodesDestroyedCallback(ctx, nodes_destroyed, freed)); /* one per context */
+    RfNode node;
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &node));
+    CHECK(rfAppendChild(ctx, parent, node));
+    CHECK(rfSetNodeUserData(ctx, node, malloc(64))); /* your wrapper object */
+    void* wrapper;
+    CHECK(rfGetNodeUserData(ctx, node, &wrapper));
+    CHECK(rfDestroyNode(ctx, parent)); /* the subtree goes, our node with it */
+    CHECK(rfUpdate(ctx, 480, 300)); /* the callback runs here */
+    return wrapper ? 0 : 1;
+}
+/* endregion */
+
+/* region: c-batch */
+/* Many changes in one call: an array of commands, applied as one transaction. A command can name a
+   node made by an earlier CREATE_NODE command of the batch: nodeRef or otherRef = its index + 1. */
+static int add_label(RfContext ctx, RfNode parent, RfNode* label) {
+    RfCommand cmds[3]; memset(cmds, 0, sizeof cmds);
+    for (int i = 0; i < 3; i++) cmds[i].sType = RF_STRUCTURE_TYPE_COMMAND;
+    cmds[0].type = RF_COMMAND_CREATE_NODE; cmds[0].name = atom(ctx, "text");
+    cmds[1].type = RF_COMMAND_SET_PROPERTY; cmds[1].nodeRef = 1; cmds[1].name = atom(ctx, "text");
+    cmds[1].value = string_value("added in a batch");
+    cmds[2].type = RF_COMMAND_APPEND_CHILD; cmds[2].node = parent; cmds[2].otherRef = 1;
+    RfNode made[3];
+    CHECK(rfApplyCommands(ctx, cmds, 3, made)); /* made[0] is the new text node */
+    *label = made[0];
+    return 0;
+}
+/* endregion */
+
 int main(void) {
-    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
+    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_HEADER_VERSION, 0, 1 };
     RfContext ctx;
     CHECK(rfCreateContext(&ci, &ctx));
     RfNode root, button;
@@ -246,6 +335,15 @@ int main(void) {
     int dropped = 0;
     if (drop_files(ctx, root, &dropped)) return 1;
     if (dropped != 1) { fprintf(stderr, "the drop made no action\n"); return 1; }
+    uint32_t rows = 0;
+    if (read_tree(ctx, root, &rows)) return 1;
+    if (rows != 2) { fprintf(stderr, "expected 2 rows, found %u\n", (unsigned)rows); return 1; }
+    RfNode label, panel;
+    if (add_label(ctx, root, &label)) return 1;
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &panel));
+    int freed = 0;
+    if (life_cycle(ctx, panel, &freed)) return 1;
+    if (freed != 1) { fprintf(stderr, "the destroy callback freed %d wrappers\n", freed); return 1; }
 
     pthread_t th;
     Job job = { ctx, root };

@@ -48,7 +48,7 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
 static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     ui.update(480, 300);  // input needs a layout
     RfRect r = ui.getLayout(node);  // out parameters became return values
-    RfInputEvent e{};
+    RfInputEvent e = rf::init<RfInputEvent>();
     e.x = r.x + r.width / 2;
     e.y = r.y + r.height / 2;
     e.type = RF_INPUT_POINTER_MOVE; ui.input(&e);
@@ -77,6 +77,23 @@ static void draw(rf::Context& ui) {
     ui.setDrawing("plot", cmds, 3);
     uint32_t pixels[4] = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF};
     ui.setImage("dots", 2, 2, pixels, 4);
+}
+// endregion
+
+// region: cpp-tree
+// Read the tree back. Lists come back as std::vector, text as std::string_view
+// (valid until the next text call), and "not there" as node 0.
+static size_t read_tree(rf::Context& ui) {
+    ui.update(480, 300);  // boxes and computed values come from the last update
+    std::vector<RfNode> rows = ui.querySelectorAll(0, "repeat > text");  // 0: the whole tree
+    for (RfNode row : rows) {
+        std::string_view text = ui.getText(row);
+        RfNodeBox box = ui.getNodeBox(row);
+        std::printf("%.*s at %.0f,%.0f\n", (int)text.size(), text.data(), box.borderBox.x, box.borderBox.y);
+    }
+    RfNode list = ui.getParent(rows.at(0));
+    std::printf("the list has %u children\n", ui.getChildCount(list));
+    return rows.size();
 }
 // endregion
 
@@ -123,6 +140,7 @@ int main() {
         setup(ui, root, button);
         draw(ui);
         if (click(ui, button, "go") != 1) { std::fprintf(stderr, "the click made no action\n"); return 1; }
+        if (read_tree(ui) != 2) { std::fprintf(stderr, "expected 2 rows\n"); return 1; }
         add_from_thread(ui, root);
         const char* out = "out/guide_cpp.png";
         RfRenderToPngInfo png{RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, nullptr, out, std::strlen(out), 480, 300, 1.0f};

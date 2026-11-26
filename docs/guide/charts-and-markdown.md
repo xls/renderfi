@@ -168,6 +168,8 @@ For a live preview call `md.set_text(&mut ui, node, text)`: it renders at once a
 
 Headings (`#` and underlined), paragraphs, `*emphasis*`, `**strong**`, `` `code` ``, `~~strikethrough~~`, fenced and indented code blocks, block quotes, ordered and unordered lists (nested, loose and tight), task items (`- [x]`), links, autolinks (`<https://...>`), images, GFM tables with column alignment, thematic breaks, hard breaks, backslash escapes and entities. Not supported: raw HTML, reference links (`[a][ref]`), footnotes.
 
+Math (not CommonMark): `$x^2$` is a formula in the line and `$$...$$` one in display style, as TeX. They become `math` nodes of `rf-math` (class `md-math`, and `block` for a formula on its own lines): see [math.md](math.md#in-markdown). The math type and its font load with the first formula of a document.
+
 The parser can be used alone: `rf_markdown::parse(text)` gives the blocks, `rf_markdown::inline::parse(text)` the inline content, `rf_markdown::to_html(&blocks)` HTML in the form of the CommonMark spec (the tests check 121 spec examples).
 
 ### The nodes
@@ -183,6 +185,7 @@ The parser can be used alone: `rf_markdown::parse(text)` gives the blocks, `rf_m
 | `md-list` (class `loose`), `md-item`, `md-marker`, `md-task` (class `done`), `md-item-body` | boxes and text | lists |
 | `md-table`, `md-cell` (classes `th`, `odd`) | a grid of text | a table |
 | `md-hr` | box | a thematic break |
+| `math.md-math` | a formula (`rf-math`), in the text or as a block (class `block`) | `$...$` and `$$...$$` |
 | `md-image` | image, in the text | an image. With an asset source its `src` is the asset path (or the URL) and the node loads it like any `image`. Without one the file on disk is decoded on a worker (`ui.load_image_file_async`) and a 1x1 placeholder shows until then |
 
 ### Looks

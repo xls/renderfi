@@ -64,3 +64,5 @@ md-cell.odd { background-color: var(--md-table-odd, var(--field, #1b1d21)) }
 
 md-hr { height: 1; margin: 4 0; background-color: var(--md-line, var(--line, #3a3d44)) }
 md-image { max-width: 100% }
+/* formulas ($...$ and $$...$$): rf-math nodes */
+math.md-math.block { display: block; margin: 4 0 }

@@ -577,6 +577,7 @@ fn a_property_change_restyles_only_what_it_can_reach() {
         base: Some("box".into()),
         doc: "".into(),
         props: vec![crate::PropDesc::new("axis", crate::Kind::String, "")],
+        events: vec![],
     })
     .unwrap();
     let root = ui.load_markup(r#"<box><pane id="p"><box class="leaf" id="a"/><box class="leaf"/><box class="leaf"/></pane></box>"#).unwrap();

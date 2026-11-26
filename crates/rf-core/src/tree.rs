@@ -46,6 +46,13 @@ impl HandleAllocator {
             NodeId::new(i, 1)
         }
     }
+    /// True while `id` is handed out and not released (its node exists, or
+    /// its creation is still queued).
+    pub fn is_live(&self, id: NodeId) -> bool {
+        // release bumps the generation, so only a handed out id still matches
+        id.index().is_some_and(|i| self.generations.get(i).copied() == Some(id.generation()))
+    }
+
     /// Invalidate `id` and recycle its slot.
     pub fn release(&mut self, id: NodeId) {
         if let Some(i) = id.index()

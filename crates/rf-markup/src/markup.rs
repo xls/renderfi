@@ -17,6 +17,9 @@
 //! 4. The content of a `<textarea>` is kept as written, as in HTML: every
 //!    space and line break stays, tags inside are text, entities are
 //!    decoded, and only a line break right after `<textarea>` is dropped.
+//! 5. The content of a `<math>` is MathML, another language (as in HTML):
+//!    it is kept as written, tags and entities too, as the element's text.
+//!    A widget for `math` reads it (the `rf-math` crate).
 
 use crate::css::{parse_declarations_at, parse_stylesheet_at};
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag, is_ws};
@@ -339,9 +342,15 @@ impl<'a> Parser<'a> {
                 let node = self.add_node(NodeKind::Element { tag: tag.clone(), attrs }, pos);
                 if !self_closing {
                     self.stack.push(Open { node, tag, pos });
-                    if self.stack.last().is_some_and(|o| o.tag == "textarea") {
-                        // its content is text as written (rule 4)
-                        let (text, tpos) = self.rcdata("textarea", pos);
+                    let raw = self.stack.last().map(|o| o.tag == "textarea").filter(|&t| t || self.stack.last().is_some_and(|o| o.tag == "math"));
+                    if let Some(textarea) = raw {
+                        // its content is text as written (rules 4 and 5)
+                        let (text, tpos) = if textarea {
+                            self.rcdata("textarea", pos)
+                        } else {
+                            let (text, tpos) = self.raw_text("math", pos);
+                            (text.trim().to_string(), tpos)
+                        };
                         if !text.is_empty() {
                             self.add_node(NodeKind::Text(text), tpos);
                         }

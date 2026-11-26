@@ -93,6 +93,23 @@ pub fn flag(ui: &Ui, node: NodeId, prop: Atom) -> bool {
     ui.get(node, prop) == Ok(Value::Bool(true))
 }
 
+/// Whether `node` is laid out right to left (CSS `direction: rtl`, set by
+/// `dir="rtl"` on it or on a node above it). Before the first layout only
+/// the `dir` attributes count.
+pub fn is_rtl(ui: &Ui, node: NodeId) -> bool {
+    if let Some(l) = ui.layout(node) {
+        return l.style.text.rtl;
+    }
+    std::iter::once(node)
+        .chain(ancestors(ui, node))
+        .find_map(|n| match ui.get(n, atoms::DIR) {
+            Ok(Value::Atom(a)) if a == atoms::RTL => Some(true),
+            Ok(Value::Atom(a)) if a == atoms::LTR => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
 /// Where `node` is on screen: its box, scrolled and transformed like the
 /// picture (`Ui::screen_rect`). Popups and tooltips are placed next to it.
 /// To see where the pointer is inside a node, use [`local_point`]: a node

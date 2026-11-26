@@ -1,0 +1,6 @@
+// The C API as a Swift module. The header is the generated include/renderfi/renderfi.h;
+// the library (target/release/librenderfi_c.a) is linked by Package.swift.
+module CRenderFi [system] {
+    header "../../../../include/renderfi/renderfi.h"
+    export *
+}

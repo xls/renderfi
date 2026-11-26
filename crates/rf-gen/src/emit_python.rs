@@ -58,7 +58,9 @@ pub fn binding(spec: &Spec) -> String {
     o.push_str("Load the library with load(path). Every function keeps its C name and\nsignature; strings are UTF-8 pointer + length (use the helpers below).\n\"\"\"\n\n");
     o.push_str("import ctypes\n\n");
     let _ = writeln!(o, "RF_HEADER_VERSION = ({ma} << 22) | ({mi} << 12) | {pa}\n");
-    o.push_str("def RF_MAKE_API_VERSION(major, minor, patch):\n    return (major << 22) | (minor << 12) | patch\n\n");
+    o.push_str("def RF_MAKE_VERSION(major, minor, patch):\n    return (major << 22) | (minor << 12) | patch\n\n");
+    o.push_str("RF_MAKE_API_VERSION = RF_MAKE_VERSION\n");
+    let _ = writeln!(o, "RF_EXTENSION_ENUM_BASE = {}  # enum values from here up belong to extensions; accept unknown values\n", crate::spec::EXTENSION_ENUM_BASE);
 
     for item in &spec.items {
         match item {
@@ -94,6 +96,13 @@ pub fn binding(spec: &Spec) -> String {
                     let _ = writeln!(o, "        (\"{}\", {t}),", f.name);
                 }
                 o.push_str("    ]\n\n");
+                // extensible structs are made with their sType set
+                if let Some(st) = &s.stype {
+                    let _ = writeln!(
+                        o,
+                        "    def __init__(self, *args, **kwargs):\n        super().__init__(*args, **kwargs)\n        if not args and \"sType\" not in kwargs:\n            self.sType = {st}\n"
+                    );
+                }
             }
             Item::Callback(f) => {
                 // a C function pointer: wrap a Python function with it and keep the object alive

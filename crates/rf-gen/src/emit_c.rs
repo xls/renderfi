@@ -14,12 +14,18 @@ pub fn header(spec: &Spec) -> String {
         "#ifndef RF_API\n#  if defined(_WIN32) && defined(RF_SHARED)\n#    define RF_API __declspec(dllimport)\n#  else\n#    define RF_API\n#  endif\n#endif\n",
     );
     o.push_str("#ifndef RF_CALL\n#  if defined(_WIN32)\n#    define RF_CALL __cdecl\n#  else\n#    define RF_CALL\n#  endif\n#endif\n\n");
-    o.push_str("#define RF_MAKE_API_VERSION(major, minor, patch) \\\n    ((((uint32_t)(major)) << 22U) | (((uint32_t)(minor)) << 12U) | ((uint32_t)(patch)))\n");
-    o.push_str("#define RF_API_VERSION_MAJOR(version) ((uint32_t)(version) >> 22U)\n");
-    o.push_str("#define RF_API_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)\n");
-    o.push_str("#define RF_API_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)\n");
-    let _ = writeln!(o, "#define RF_API_VERSION_{ma}_{mi} RF_MAKE_API_VERSION({ma}, {mi}, 0)");
-    let _ = writeln!(o, "#define RF_HEADER_VERSION RF_MAKE_API_VERSION({ma}, {mi}, {pa})\n");
+    o.push_str("/* Versions pack major (10 bits), minor (10 bits) and patch (12 bits) like Vulkan. */\n");
+    o.push_str("#define RF_MAKE_VERSION(major, minor, patch) \\\n    ((((uint32_t)(major)) << 22U) | (((uint32_t)(minor)) << 12U) | ((uint32_t)(patch)))\n");
+    o.push_str("#define RF_MAKE_API_VERSION(major, minor, patch) RF_MAKE_VERSION(major, minor, patch)\n");
+    o.push_str("#define RF_VERSION_MAJOR(version) ((uint32_t)(version) >> 22U)\n");
+    o.push_str("#define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)\n");
+    o.push_str("#define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)\n");
+    let _ = writeln!(o, "#define RF_API_VERSION_{ma}_{mi} RF_MAKE_VERSION({ma}, {mi}, 0)");
+    let _ = writeln!(o, "#define RF_HEADER_VERSION RF_MAKE_VERSION({ma}, {mi}, {pa})\n");
+    o.push_str("/* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses\n");
+    o.push_str(" * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the\n");
+    o.push_str(" * library must accept values it does not know (newer versions add them) and skip them. */\n");
+    let _ = writeln!(o, "#define RF_EXTENSION_ENUM_BASE {}\n", crate::spec::EXTENSION_ENUM_BASE);
 
     for item in &spec.items {
         match item {
@@ -90,7 +96,7 @@ pub fn header(spec: &Spec) -> String {
         if !d.is_empty() {
             d.push(' ');
         }
-        let _ = write!(d, "[thread: {}]", f.thread);
+        let _ = write!(d, "[thread: {}{}]", f.thread, if f.read { ", read" } else { "" });
         for p in &f.params {
             if !p.doc.is_empty() || p.len.is_some() || p.optional || p.dir != Dir::In {
                 let dir = match p.dir {

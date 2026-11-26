@@ -102,6 +102,9 @@ pub unsafe extern "C" fn rfCodeEditorSetDiagnostics(context: RfContext, node: Rf
     let items = unsafe { slice(pDiagnostics, diagnosticCount) };
     let mut out = Vec::with_capacity(items.len());
     for d in items {
+        if d.sType != RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorSetDiagnostics: RfCodeDiagnostic.sType must be RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC");
+        }
         let severity = match d.severity {
             RF_CODE_SEVERITY_ERROR => Severity::Error,
             RF_CODE_SEVERITY_WARNING => Severity::Warning,
@@ -123,6 +126,9 @@ pub unsafe extern "C" fn rfCodeEditorSetDiagnostics(context: RfContext, node: Rf
 pub unsafe extern "C" fn rfCodeEditorSetMarkers(context: RfContext, node: RfNode, pMarkers: *const RfCodeMarker, markerCount: u32) -> RfResult {
     let mut out = Vec::new();
     for m in unsafe { slice(pMarkers, markerCount) } {
+        if m.sType != RF_STRUCTURE_TYPE_CODE_MARKER {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfCodeEditorSetMarkers: RfCodeMarker.sType must be RF_STRUCTURE_TYPE_CODE_MARKER");
+        }
         let kind = match m.kind {
             RF_CODE_MARKER_BREAKPOINT => MarkerKind::Breakpoint,
             RF_CODE_MARKER_BREAKPOINT_DISABLED => MarkerKind::BreakpointDisabled,
@@ -192,6 +198,8 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
             e.last = e.events.pop_front();
             let Some(ev) = &e.last else { return RF_EMPTY };
             let mut out = RfCodeEvent {
+                sType: RF_STRUCTURE_TYPE_CODE_EVENT,
+                pNext: std::ptr::null(),
                 r#type: RF_CODE_EVENT_CHANGE,
                 offset: 0,
                 removed: 0,
@@ -289,7 +297,7 @@ mod tests {
             let (mut p, mut n) = (std::ptr::null(), 0);
             assert_eq!(rfCodeEditorGetText(ctx, ed, &mut p, &mut n), RF_SUCCESS);
             assert_eq!(std::slice::from_raw_parts(p as *const u8, n), b"long main() {\n  return 0;\n}");
-            let d = RfCodeDiagnostic { start: RfCodePosition { line: 1, column: 2 }, end: RfCodePosition { line: 1, column: 8 }, severity: RF_CODE_SEVERITY_ERROR, message: "x".as_ptr() as *const c_char, messageLength: 1, source: std::ptr::null(), sourceLength: 0 };
+            let d = RfCodeDiagnostic { sType: RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC, pNext: std::ptr::null(), start: RfCodePosition { line: 1, column: 2 }, end: RfCodePosition { line: 1, column: 8 }, severity: RF_CODE_SEVERITY_ERROR, message: "x".as_ptr() as *const c_char, messageLength: 1, source: std::ptr::null(), sourceLength: 0 };
             assert_eq!(rfCodeEditorSetDiagnostics(ctx, ed, &d, 1), RF_SUCCESS);
             assert_eq!(rfCodeEditorFold(ctx, ed, 0, 1), RF_SUCCESS);
             assert_eq!(code::folded(owner_ui(ctx).unwrap().1, NodeId(ed)), vec![(0, 1)]);

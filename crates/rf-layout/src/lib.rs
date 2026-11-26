@@ -258,6 +258,11 @@ pub struct Style {
     /// width = column gap (between items along a row), height = row gap.
     pub gap: Size<f32>,
     pub overflow: Overflow,
+    /// CSS `direction: rtl`: the inline axis runs from right to left. Flex
+    /// rows and grid columns start at the right, and so do the cross axis
+    /// of a flex column, blocks that do not fill their parent, and
+    /// absolute boxes without `left` and `right`.
+    pub rtl: bool,
     /// width / height
     pub aspect_ratio: Option<f32>,
 
@@ -304,6 +309,7 @@ impl Default for Style {
             border: Edges::all(0.0),
             gap: Size { width: 0.0, height: 0.0 },
             overflow: Overflow::Visible,
+            rtl: false,
             aspect_ratio: None,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
