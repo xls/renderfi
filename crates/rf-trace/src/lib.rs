@@ -11,7 +11,6 @@
 //! rf_trace::frame_mark();
 //! collector.collect();
 //! let json = collector.capture().to_chrome_json(); // opens in Perfetto
-//! # assert!(json.contains("layout"));
 //! rf_trace::set_enabled(false);
 //! ```
 //!

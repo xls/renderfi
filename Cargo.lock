@@ -51,6 +51,7 @@ name = "rf-capi"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-trace",
 ]
 
 [[package]]

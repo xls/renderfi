@@ -200,7 +200,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             f("min", -f64::MAX, "The first frame of the timeline: no ticks and no scrubbing before it."),
             f("max", f64::MAX, "The last frame of the timeline."),
             f("fps", 24.0, "Frames per second, for time codes."),
-            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF) or 'short' (05f, 01:00f)."),
+            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF), 'short' (05f, 01:00f) or 'time' (250 µs, 1.5 ms, 2 s; a frame is 1/fps seconds)."),
             s("ticks-key", "What the ticks were made for. Made by the widget."),
             f("ticks-from", 0.0, "The first frame the ticks box covers. Made by the widget."),
             f("ticks-to", 0.0, "The last frame the ticks box covers. Made by the widget."),
