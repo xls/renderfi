@@ -760,3 +760,32 @@ fn keyframe_animations() {
     assert!(ui.is_animating(), "pulse is infinite");
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
+
+#[test]
+fn ime_preedit_in_text_field() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "padding: 10").unwrap();
+    let field = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    ui.set(field, "on-change", "changed").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerUp { x: 20.0, y: 20.0, button: PointerButton::Primary });
+    ui.input(Input::Text("ab".into()));
+    ui.update(300.0, 100.0);
+    let before = ui.layout(field).unwrap().text.as_ref().unwrap().width;
+    assert!(ui.ime_area().is_some());
+    // a composition shows in the field but is not the field's text yet
+    let acts = ui.input(Input::ImePreedit("xyz".into()));
+    assert!(acts.is_empty(), "no change action for a composition");
+    ui.update(300.0, 100.0);
+    assert!(ui.layout(field).unwrap().text.as_ref().unwrap().width > before);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("ab"));
+    // the IME commits: the text gets it and the composition goes away
+    let acts = ui.input(Input::Text("XYZ".into()));
+    assert_eq!(&*acts[0].name, "changed");
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("abXYZ"));
+    ui.update(300.0, 100.0);
+    ui.render(300, 100, 1.0);
+}

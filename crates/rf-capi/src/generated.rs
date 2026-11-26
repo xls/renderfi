@@ -83,6 +83,8 @@ pub const RF_INPUT_KEY_DOWN: RfInputType = 5;
 pub const RF_INPUT_KEY_UP: RfInputType = 6;
 /// text + textLength: committed text (typing, IME)
 pub const RF_INPUT_TEXT: RfInputType = 7;
+/// text + textLength: an input method's composition, not committed yet (empty clears it)
+pub const RF_INPUT_IME_PREEDIT: RfInputType = 8;
 
 /// Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.
 pub type RfKey = i32;
@@ -358,6 +360,7 @@ pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
+pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
 
@@ -396,6 +399,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetList = rfSetList;
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
+        const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
     };
@@ -433,6 +437,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetList", "owner"),
     ("rfBind", "owner"),
     ("rfInput", "owner"),
+    ("rfGetImeArea", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),
 ];

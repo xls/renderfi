@@ -57,6 +57,8 @@ pub enum Input {
     Wheel { dx: f32, dy: f32 },
     Key { key: Key, pressed: bool, mods: Modifiers },
     Text(String),
+    /// An input method's composition (not committed yet). Empty text clears it.
+    ImePreedit(String),
 }
 
 /// Something the user did that the app may act on.
@@ -91,6 +93,8 @@ pub(crate) struct InputState {
     pub scroll: HashMap<NodeId, (f32, f32)>,
     /// The input being edited.
     pub edit: Option<crate::edit::EditState>,
+    /// IME composition shown in the edited field.
+    pub preedit: String,
     /// A splitter being dragged.
     pub split: Option<SplitDrag>,
     /// Where the primary button went down.
@@ -180,7 +184,11 @@ impl Ui {
             }
             Input::Key { key, pressed: true, mods } => actions.extend(self.edit_key(&key, mods)),
             Input::Key { .. } => {}
-            Input::Text(t) => actions.extend(self.insert_text(&t)),
+            Input::Text(t) => {
+                self.set_preedit(String::new());
+                actions.extend(self.insert_text(&t));
+            }
+            Input::ImePreedit(t) => self.set_preedit(t),
         }
         actions
     }

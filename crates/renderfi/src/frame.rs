@@ -64,6 +64,8 @@ pub(crate) struct EditView {
     pub caret: usize,
     pub anchor: usize,
     pub scroll_x: f32,
+    /// Byte length of an IME composition shown at the caret (0 = none).
+    pub preedit: usize,
 }
 
 /// What styling needs besides the tree.
@@ -78,6 +80,7 @@ pub(crate) struct StyleInputs<'a> {
     pub now: f64,
     /// `@keyframes` by name.
     pub keyframes: &'a HashMap<String, rf_markup::Keyframes>,
+    pub ime: Ime<'a>,
 }
 
 #[derive(Default)]
@@ -156,9 +159,13 @@ impl TextTypes {
 
 /// The pieces of a text node: its span children if it has any (rich text),
 /// else its own text (or an input's placeholder). Also: is it a placeholder?
+/// An IME composition shown inside a text field: (field, caret byte, text).
+pub(crate) type Ime<'a> = Option<(NodeId, usize, &'a str)>;
+
 fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
+    ime: Ime<'_>,
     language: Option<&'a HashMap<String, String>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<TextStyle>,
@@ -173,7 +180,15 @@ fn pieces<'a>(
             .collect();
         return (list, false);
     }
-    let (text, placeholder) = shown_text(ctx, node, language, types.input);
+    let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
+    if let Some((n, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
+        // the composition sits at the caret until the IME commits it
+        let base = if placeholder { "" } else { &text };
+        let at = caret.min(base.len());
+        let _ = n;
+        text = Cow::Owned(format!("{}{pre}{}", &base[..at], &base[at..]));
+        placeholder = false;
+    }
     (vec![Piece { text, style: own, node }], placeholder)
 }
 
@@ -276,6 +291,7 @@ struct Adapter<'a> {
     types: TextTypes,
     svg_type: Option<TypeId>,
     language: Option<&'a HashMap<String, String>>,
+    ime: Ime<'a>,
     vectors: &'a VectorStore,
     out: Vec<Option<L::Layout>>,
     memo: RefCell<HashMap<(NodeId, u32), (f32, f32)>>,
@@ -324,7 +340,7 @@ impl L::LayoutTree for Adapter<'_> {
         }
         let set = self.font_set?;
         let style_of = |n: NodeId| self.styles.get(n.index()?)?.as_ref().map(|c| c.text);
-        let (pieces, _) = pieces(self.ctx, node, self.language, self.types, &style_of);
+        let (pieces, _) = pieces(self.ctx, node, self.ime, self.language, self.types, &style_of);
         let ts = &self.styles[node.index().unwrap()].as_ref().unwrap().text;
         let one_line = is_kind(self.ctx, node, self.types.input);
         let max_width = match (known.width, available.width) {
@@ -564,6 +580,7 @@ impl FrameState {
             types,
             svg_type,
             language: inputs.language,
+            ime: inputs.ime,
             vectors: inputs.vectors,
             out: vec![None; cap],
             memo: RefCell::new(HashMap::new()),
@@ -606,7 +623,7 @@ impl FrameState {
                         }
                         styles.get(n.index()?)?.as_ref().map(|c| c.text)
                     };
-                    let (ps, ph) = pieces(ctx, id, inputs.language, types, &style_of);
+                    let (ps, ph) = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = ph;
                     let mut end = 0;
                     for p in ps.iter().filter(|p| p.node != id) {
@@ -776,7 +793,13 @@ impl FrameState {
                         }
                     }
                     if let Some(e) = editing {
-                        let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret(e.caret.min(t.text_len)) };
+                        if e.preedit > 0 {
+                            // underline the composition
+                            let (x0, top, h) = t.caret(e.caret.min(t.text_len));
+                            let (x1, _, _) = t.caret((e.caret + e.preedit).min(t.text_len));
+                            dl.rect(Rect::new(cx + x0, cy + top + h - 2.0, x1 - x0, 1.0), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
+                        }
+                        let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret((e.caret + e.preedit).min(t.text_len)) };
                         dl.rect(Rect::new((cx + x).round() - 0.5, cy + top, 1.5, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
                         dl.pop_clip();
                     }

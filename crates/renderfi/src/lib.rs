@@ -353,6 +353,7 @@ impl Ui {
             vectors: &self.vectors,
             now: self.now(),
             keyframes: &self.keyframes,
+            ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         // virtual lists follow the scroll position: build what came into view
@@ -402,7 +403,7 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x })
+        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x, preedit: self.input.preedit.len() })
     }
 
     /// Update, then return what to draw: the display list and the fonts it

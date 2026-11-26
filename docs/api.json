@@ -39,7 +39,8 @@
       {"name": "RF_INPUT_WHEEL", "value": 4, "doc": "dx, dy (positive dy scrolls content up)"},
       {"name": "RF_INPUT_KEY_DOWN", "value": 5, "doc": "key, modifiers"},
       {"name": "RF_INPUT_KEY_UP", "value": 6, "doc": "key, modifiers"},
-      {"name": "RF_INPUT_TEXT", "value": 7, "doc": "text + textLength: committed text (typing, IME)"}
+      {"name": "RF_INPUT_TEXT", "value": 7, "doc": "text + textLength: committed text (typing, IME)"},
+      {"name": "RF_INPUT_IME_PREEDIT", "value": 8, "doc": "text + textLength: an input method's composition, not committed yet (empty clears it)"}
     ]},
     {"kind": "enum", "name": "RfKey", "type": "int32_t", "doc": "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.", "values": [
       {"name": "RF_KEY_UNKNOWN", "value": 0, "doc": ""},
@@ -332,6 +333,10 @@
     {"kind": "function", "name": "rfInput", "returns": "RfResult", "thread": "owner", "doc": "Feed an input event. Actions it triggers are read with rfNextAction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pEvent", "type": "const RfInputEvent*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "doc": "The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfNextAction", "returns": "RfResult", "thread": "owner", "doc": "Take the next queued action, or RF_EMPTY.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},

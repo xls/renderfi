@@ -140,6 +140,26 @@ impl Ui {
         }
     }
 
+    /// Show an IME composition at the caret (empty clears it). Needs a relayout:
+    /// the field's text changes size.
+    pub(crate) fn set_preedit(&mut self, text: String) {
+        if self.input.edit.is_none() || text == self.input.preedit {
+            return;
+        }
+        self.input.preedit = text;
+        self.frame.invalidate();
+    }
+
+    /// Where the caret is, in window coordinates (logical): the place for an
+    /// input method's candidate window. None when no field is edited.
+    pub fn ime_area(&self) -> Option<crate::Rect> {
+        let e = self.input.edit?;
+        let l = self.frame.layout(e.node)?;
+        let t = l.text.as_ref()?;
+        let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret(e.caret.min(t.text_len)) };
+        Some(crate::Rect::new(l.content.x + x - e.scroll_x, l.content.y + top, 2.0, h))
+    }
+
     /// The node being edited, if any.
     pub fn editing(&self) -> Option<NodeId> {
         self.input.edit.map(|e| e.node)
@@ -200,6 +220,7 @@ impl Ui {
             Key::Char('a') if mods.ctrl => Some(EditState { caret: text.len(), anchor: 0, ..e }),
             Key::Escape => {
                 self.input.edit = None;
+                self.input.preedit.clear();
                 self.frame.invalidate_paint();
                 return Vec::new();
             }
@@ -232,7 +253,8 @@ impl Ui {
     pub(crate) fn edit_scroll_into_view(&mut self) {
         let Some(e) = self.input.edit else { return };
         let Some(l) = self.frame.layout(e.node) else {
-            self.input.edit = None; // the node is gone
+            self.input.edit = None;
+                self.input.preedit.clear(); // the node is gone
             return;
         };
         let (caret_x, width) = match &l.text {

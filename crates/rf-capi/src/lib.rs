@@ -830,6 +830,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         RF_INPUT_KEY_DOWN => Input::Key { key: key()?, pressed: true, mods },
         RF_INPUT_KEY_UP => Input::Key { key: key()?, pressed: false, mods },
         RF_INPUT_TEXT => Input::Text(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
+        RF_INPUT_IME_PREEDIT => Input::ImePreedit(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
         _ => return None,
     })
 }
@@ -848,6 +849,26 @@ pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent
         let actions = ui.input(input);
         unsafe { (*c.actions.get()).0.extend(actions) };
         RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetImeArea(context: RfContext, pRect: *mut RfRect) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pRect.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        match ui.ime_area() {
+            Some(r) => {
+                unsafe { *pRect = RfRect { x: r.x, y: r.y, width: r.width, height: r.height } };
+                RF_SUCCESS
+            }
+            None => RF_EMPTY,
+        }
     })
 }
 

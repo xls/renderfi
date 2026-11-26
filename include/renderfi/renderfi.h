@@ -87,6 +87,7 @@ typedef enum RfInputType {
     RF_INPUT_KEY_DOWN = 5, /* key, modifiers */
     RF_INPUT_KEY_UP = 6, /* key, modifiers */
     RF_INPUT_TEXT = 7, /* text + textLength: committed text (typing, IME) */
+    RF_INPUT_IME_PREEDIT = 8, /* text + textLength: an input method's composition, not committed yet (empty clears it) */
     RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfInputType;
 
@@ -303,6 +304,7 @@ typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, s
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
 
@@ -442,6 +444,11 @@ RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, 
 
 /* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
 RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
+
+/* The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited. [thread: owner]
+ * pRect (out)
+ */
+RF_API RfResult RF_CALL rfGetImeArea(RfContext context, RfRect* pRect);
 
 /* Take the next queued action, or RF_EMPTY. [thread: owner]
  * pAction (out)
