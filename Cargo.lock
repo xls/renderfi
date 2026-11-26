@@ -146,6 +146,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-testkit"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-layout",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-text"
 version = "0.1.0"
 

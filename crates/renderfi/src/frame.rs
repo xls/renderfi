@@ -487,7 +487,7 @@ fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<S
 }
 
 /// Type names by type id, for selector matching.
-fn type_names(ctx: &Context) -> Vec<Arc<str>> {
+pub(crate) fn type_names(ctx: &Context) -> Vec<Arc<str>> {
     std::iter::once(Arc::<str>::from(""))
         .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
         .collect()
@@ -507,12 +507,12 @@ pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, stat
 
 /// Adapts a node to `rf_markup::Element` for selector matching.
 #[derive(Clone, Copy)]
-struct El<'a> {
-    ctx: &'a Context,
-    id: NodeId,
-    type_names: &'a [Arc<str>],
-    atom_names: &'a [Arc<str>],
-    states: &'a HashMap<NodeId, u32>,
+pub(crate) struct El<'a> {
+    pub ctx: &'a Context,
+    pub id: NodeId,
+    pub type_names: &'a [Arc<str>],
+    pub atom_names: &'a [Arc<str>],
+    pub states: &'a HashMap<NodeId, u32>,
 }
 
 impl<'a> El<'a> {

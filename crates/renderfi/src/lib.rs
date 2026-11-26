@@ -27,6 +27,7 @@ mod input;
 mod images;
 mod markup;
 pub mod native;
+mod query;
 mod targets;
 mod vectors;
 

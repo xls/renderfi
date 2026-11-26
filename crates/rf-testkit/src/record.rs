@@ -1,0 +1,243 @@
+//! Record the input of a live app as a script, and replay it in a test.
+//!
+//! A script has one event per line; numbers are logical pixels and seconds:
+//!
+//! ```text
+//! move 120 40
+//! down 120 40 primary Ctrl
+//! up 120 40 primary
+//! wheel 0 3
+//! leave
+//! key down Ctrl+s
+//! key up Ctrl+s
+//! text "hello"
+//! ime "ni"
+//! wait 0.25
+//! ```
+//!
+//! An app records with [`Recorder::from_env`] (`RF_RECORD=file`) and calls
+//! [`Recorder::record`] for every input event it gives the UI; the script is
+//! written when the recorder is dropped. A test plays it with
+//! [`TestApp::replay`].
+
+use crate::app::{Actions, TestApp};
+use crate::driver::Driver;
+use crate::keys;
+use renderfi::{Input, Modifiers};
+use std::fmt::Write;
+use std::path::PathBuf;
+
+/// Pauses shorter than this are not written.
+const MIN_WAIT: f64 = 0.01;
+
+/// Collects input events with their times.
+#[derive(Default)]
+pub struct Recorder {
+    lines: Vec<String>,
+    last: Option<f64>,
+    path: Option<PathBuf>,
+}
+
+impl Recorder {
+    pub fn new() -> Recorder {
+        Recorder::default()
+    }
+
+    /// A recorder that writes to the file named by `RF_RECORD` when it is
+    /// dropped, or `None` when the variable is not set.
+    pub fn from_env() -> Option<Recorder> {
+        let path = std::env::var_os("RF_RECORD")?;
+        Some(Recorder { lines: Vec::new(), last: None, path: Some(path.into()) })
+    }
+
+    /// Record one event given to the UI at time `now` (`Ui::now`).
+    pub fn record(&mut self, now: f64, event: &Input) {
+        if let Some(last) = self.last
+            && now - last >= MIN_WAIT
+        {
+            self.lines.push(format!("wait {:.3}", now - last));
+        }
+        self.last = Some(now);
+        self.lines.push(line(event));
+    }
+
+    /// The script so far.
+    pub fn script(&self) -> String {
+        let mut out = String::new();
+        for l in &self.lines {
+            let _ = writeln!(out, "{l}");
+        }
+        out
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        if let Some(p) = &self.path {
+            match std::fs::write(p, self.script()) {
+                Ok(()) => eprintln!("recorded {} events to {}", self.lines.len(), p.display()),
+                Err(e) => eprintln!("RF_RECORD: {}: {e}", p.display()),
+            }
+        }
+    }
+}
+
+fn mods_suffix(m: Modifiers) -> String {
+    // "Ctrl+Shift+" without the last '+', or nothing
+    let s = keys::format(&renderfi::Key::Char('x'), m);
+    s.strip_suffix("+x").map(|p| format!(" {p}")).unwrap_or_default()
+}
+
+/// One script line for an event.
+pub fn line(event: &Input) -> String {
+    match event {
+        Input::PointerMove { x, y } => format!("move {x} {y}"),
+        Input::PointerDown { x, y, button, mods } => format!("down {x} {y} {}{}", keys::button_name(*button), mods_suffix(*mods)),
+        Input::PointerUp { x, y, button } => format!("up {x} {y} {}", keys::button_name(*button)),
+        Input::PointerLeave => "leave".into(),
+        Input::Wheel { dx, dy } => format!("wheel {dx} {dy}"),
+        Input::Key { key, pressed, mods } => format!("key {} {}", if *pressed { "down" } else { "up" }, keys::format(key, *mods)),
+        Input::Text(t) => format!("text {t:?}"),
+        Input::ImePreedit(t) => format!("ime {t:?}"),
+    }
+}
+
+/// A step of a script.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScriptStep {
+    Input(Input),
+    Wait(f64),
+}
+
+/// Read a script. Empty lines and lines starting with `#` are skipped.
+pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
+    let mut out = Vec::new();
+    for (i, raw) in script.lines().enumerate() {
+        let l = raw.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let bad = |what: &str| format!("line {}: {what}: {l:?}", i + 1);
+        let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
+        let nums = || -> Result<Vec<f32>, String> { rest.split_whitespace().take(2).map(|n| n.parse().map_err(|_| bad("not a number"))).collect() };
+        let xy = || -> Result<(f32, f32), String> {
+            match nums()?.as_slice() {
+                [x, y] => Ok((*x, *y)),
+                _ => Err(bad("needs two numbers")),
+            }
+        };
+        let quoted = || -> Result<String, String> { unquote(rest).ok_or_else(|| bad("needs a quoted text")) };
+        let step = match word {
+            "move" => {
+                let (x, y) = xy()?;
+                Input::PointerMove { x, y }
+            }
+            "down" | "up" => {
+                let (x, y) = xy()?;
+                let mut more = rest.split_whitespace().skip(2);
+                let button = keys::parse_button(more.next().unwrap_or("primary")).ok_or_else(|| bad("unknown button"))?;
+                if word == "up" {
+                    Input::PointerUp { x, y, button }
+                } else {
+                    let mods = match more.next() {
+                        Some(m) => keys::parse(&format!("{m}+x")).map_err(|e| bad(&e))?.1,
+                        None => Modifiers::default(),
+                    };
+                    Input::PointerDown { x, y, button, mods }
+                }
+            }
+            "leave" => Input::PointerLeave,
+            "wheel" => {
+                let (dx, dy) = xy()?;
+                Input::Wheel { dx, dy }
+            }
+            "key" => {
+                let (dir, combo) = rest.split_once(' ').ok_or_else(|| bad("needs down or up and a key"))?;
+                let (key, mods) = keys::parse(combo).map_err(|e| bad(&e))?;
+                Input::Key { key, pressed: dir == "down", mods }
+            }
+            "text" => Input::Text(quoted()?),
+            "ime" => Input::ImePreedit(quoted()?),
+            "wait" => {
+                out.push(ScriptStep::Wait(rest.trim().parse().map_err(|_| bad("not a number"))?));
+                continue;
+            }
+            _ => return Err(bad("unknown event")),
+        };
+        out.push(ScriptStep::Input(step));
+    }
+    Ok(out)
+}
+
+/// A `"..."` text as Rust's `{:?}` writes it (with `\"`, `\\`, `\n`, `\t`, `\u{..}`).
+fn unquote(s: &str) -> Option<String> {
+    let inner = s.trim().strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            'r' => out.push('\r'),
+            '0' => out.push('\0'),
+            'u' => {
+                let hex: String = chars.by_ref().skip(1).take_while(|&c| c != '}').collect();
+                out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+impl<D: Driver> TestApp<D> {
+    /// Play a recorded script (see [`crate::record`]): each event with a
+    /// frame, each `wait` moves the clock. Returns all actions.
+    #[track_caller]
+    pub fn replay(&mut self, script: &str) -> Actions {
+        let steps = parse(script).unwrap_or_else(|e| panic!("replay: {e}"));
+        let mut all = Vec::new();
+        for s in steps {
+            match s {
+                ScriptStep::Input(e) => all.extend(self.send(e).0),
+                ScriptStep::Wait(t) => self.advance(t),
+            }
+        }
+        Actions(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use renderfi::{Key, PointerButton};
+
+    #[test]
+    fn a_script_reads_back_what_was_recorded() {
+        let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+        let events = [
+            Input::PointerMove { x: 10.5, y: 20.0 },
+            Input::PointerDown { x: 10.5, y: 20.0, button: PointerButton::Secondary, mods: ctrl },
+            Input::PointerUp { x: 10.5, y: 20.0, button: PointerButton::Secondary },
+            Input::Wheel { dx: 0.0, dy: -3.0 },
+            Input::Key { key: Key::Char('s'), pressed: true, mods: ctrl },
+            Input::Key { key: Key::F(2), pressed: false, mods: Modifiers::default() },
+            Input::Text("a \"b\"\n\u{1F600}".into()),
+            Input::ImePreedit("ni".into()),
+            Input::PointerLeave,
+        ];
+        let mut r = Recorder::new();
+        for (i, e) in events.iter().enumerate() {
+            r.record(i as f64 * 0.5, e);
+        }
+        let steps = parse(&r.script()).unwrap();
+        let inputs: Vec<Input> = steps.iter().filter_map(|s| if let ScriptStep::Input(e) = s { Some(e.clone()) } else { None }).collect();
+        assert_eq!(inputs, events);
+        assert_eq!(steps[1], ScriptStep::Wait(0.5));
+        assert!(parse("jump 1 2").unwrap_err().contains("line 1"));
+    }
+}

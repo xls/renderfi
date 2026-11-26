@@ -23,6 +23,7 @@ members = [
     "crates/rf-dbus",
     "crates/rf-access",
     "crates/rf-app",
+    "crates/rf-testkit",
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
