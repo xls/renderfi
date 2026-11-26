@@ -177,6 +177,8 @@ Keys are set with `-key` attributes:
 **Placeholders.** `{name}` in a translation is replaced from `text-args`, written as `name=value; other=value`. Bind it to data to update it: `text-args={library.args}` and `ui.set_data("library.args", "count=1204; shelves=18")`.
 Word order can differ per language: `{count} books on {shelves} shelves` and `{shelves} Regale mit {count} Buechern` use the same arguments.
 
+**Numbers and dates.** A placeholder can say how to write its value: `{total:currency}`, `{n:number:2}`, `{part:percent}`, `{when:date}`, `{when:time}`. The `locale.*` lines of the table say how the language writes them (`locale.decimal = ,`, `locale.date = dd.MM.yyyy`, month and day names), so `total=1234.5` shows `$1,234.50` in English and `1.234,50 €` in German. See [App kit](app-kit.md#numbers-and-dates). `ui.locale()` gives the same formats to code, `ui.translate(key)` one text of the table, and `ui.shown_text(node)` what a text node shows.
+
 **Plural forms** are not built in. Use two keys (`books.one`, `books.many`) and pick the key in the app, or write the number into the text.
 
 **Files.** A good layout is the one of `examples/modeler/`:

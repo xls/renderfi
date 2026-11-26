@@ -32,7 +32,14 @@ rf-http = { path = "../rf-http" }
 rf-widgets = { path = "../rf-widgets" }
 # The modeler's timeline panel.
 rf-timeline = { path = "../rf-timeline" }
+# The guide checks the chart and markdown snippets.
+rf-charts = { path = "../rf-charts" }
+rf-markdown = { path = "../rf-markdown" }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }
+# The guide: undo, form validation (rf-app-kit).
+rf-app-kit = { path = "../rf-app-kit" }
 rf-vulkan = { path = "../rf-vulkan" }
+# The UI test driver (golden and modeler tests).
+rf-testkit = { path = "../rf-testkit" }

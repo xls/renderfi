@@ -3,7 +3,8 @@
 //! - [`Renderer`]: the GPU renderer of the OS when available, else the CPU
 //!   reference renderer (fatmap). [`RendererKind`] lists them and says
 //!   which ones are tried on which window system; `RF_RENDERER` (`cpu`,
-//!   `vulkan`, `d3d12`) picks one.
+//!   `vulkan`, `metal`, `d3d12`) picks one. [`GpuRenderer`] is the GPU
+//!   backend this build has: Metal on macOS and iOS, Vulkan elsewhere.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -20,13 +21,28 @@
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`services`], [`wake_services`], [`parent_window`]: desktop services
+//!   (rf-services: file dialogs, notifications, single instance, opening
+//!   URLs) whose answers wake the event loop.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
+pub use rf_services;
 use rf_platform as pf;
-use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// The GPU backend of this system: Metal on macOS and iOS, Vulkan elsewhere.
+/// Both have the same methods (`rf_render::gpu::Renderer`, `RenderTargets`).
+#[cfg(target_vendor = "apple")]
+pub use rf_metal::{LayerTarget as GpuTarget, MetalOptions as GpuOptions, MetalRenderer as GpuRenderer};
+#[cfg(not(target_vendor = "apple"))]
+pub use rf_vulkan::{SwapchainTarget as GpuTarget, VulkanOptions as GpuOptions, VulkanRenderer as GpuRenderer};
+
+/// Name of the GPU API behind [`GpuRenderer`].
+pub const GPU_API: &str = if cfg!(target_vendor = "apple") { "Metal" } else { "Vulkan" };
+/// The kind of renderer that [`GpuRenderer`] is.
+pub const GPU_KIND: RendererKind = if cfg!(target_vendor = "apple") { RendererKind::Metal } else { RendererKind::Vulkan };
 
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
@@ -138,6 +154,8 @@ impl AppWindow {
 pub enum RendererKind {
     /// `rf-vulkan`: Linux (Wayland, X11), and Windows until D3D12 runs.
     Vulkan,
+    /// `rf-metal`: macOS and iOS.
+    Metal,
     /// `rf-d3d12`: Windows. The crate is being written; until
     /// [`Renderer`] has it, this kind is skipped.
     D3d12,
@@ -150,6 +168,7 @@ impl RendererKind {
     pub fn parse(name: &str) -> Option<RendererKind> {
         Some(match name.trim().to_ascii_lowercase().as_str() {
             "vulkan" => RendererKind::Vulkan,
+            "metal" => RendererKind::Metal,
             "d3d12" => RendererKind::D3d12,
             "cpu" => RendererKind::Cpu,
             _ => return None,
@@ -163,30 +182,36 @@ impl RendererKind {
     /// |---|---|
     /// | Wayland, X11 | Vulkan, CPU |
     /// | Windows | D3D12, Vulkan, CPU |
+    /// | macOS, iOS | Metal, CPU |
     /// | headless | CPU |
     ///
     /// `forced` (the value of `RF_RENDERER`) puts one kind first and
-    /// leaves only the CPU renderer behind it.
+    /// leaves only the CPU renderer behind it. A kind that this build
+    /// does not have (Metal on Linux) is skipped when it is tried.
     pub fn order(handle: &pf::RawHandle, forced: Option<RendererKind>) -> &'static [RendererKind] {
         use RendererKind::*;
         match (forced, handle) {
             (_, pf::RawHandle::Headless) | (Some(Cpu), _) => &[Cpu],
             (Some(Vulkan), _) => &[Vulkan, Cpu],
+            (Some(Metal), _) => &[Metal, Cpu],
             (Some(D3d12), _) => &[D3d12, Cpu],
             (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. }) => &[Vulkan, Cpu],
             (None, pf::RawHandle::Win32 { .. }) => &[D3d12, Vulkan, Cpu],
+            (None, pf::RawHandle::AppKit { .. } | pf::RawHandle::UiKit { .. }) => &[Metal, Cpu],
         }
     }
 }
 
 /// A GPU renderer, or the CPU one as a fallback.
 ///
-/// A new GPU backend (D3D12, Metal) adds a variant here, its arm in
-/// [`Renderer::try_new`] and in the `match`es below; the choice itself is
-/// [`RendererKind::order`].
+/// Vulkan and Metal have the same methods and share the `Gpu` variant
+/// ([`GpuRenderer`] is one or the other, by OS). A GPU backend that runs
+/// next to Vulkan on the same OS (D3D12 on Windows) adds a variant here,
+/// its arm in [`Renderer::try_new`] and in the `match`es below. The choice
+/// itself is [`RendererKind::order`].
 pub enum Renderer {
-    /// Vulkan.
-    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
+    /// [`GpuRenderer`]: Vulkan or Metal.
+    Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
     Cpu { surface: Option<Surface> },
 }
 
@@ -205,29 +230,34 @@ impl Renderer {
     /// One kind of renderer for the window. `None`: it cannot run here.
     fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
         match kind {
-            RendererKind::Vulkan => match VulkanRenderer::new(&VulkanOptions::default()) {
+            RendererKind::Cpu => Some(Renderer::Cpu { surface: None }),
+            // Vulkan or Metal: the one this build has.
+            kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
+                // `on_window` gives the CPU renderer when it has no surface:
+                // that is "cannot run here" for this kind.
                 Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu { .. })),
                 Err(e) => {
-                    eprintln!("Vulkan not available ({e}); trying the next renderer");
+                    eprintln!("{GPU_API} not available ({e}); trying the next renderer");
                     None
                 }
             },
             // rf-d3d12 plugs in here: make its renderer for the window's
             // `RawHandle::Win32` and return the new `Renderer` variant.
             RendererKind::D3d12 => None,
-            RendererKind::Cpu => Some(Renderer::Cpu { surface: None }),
+            // a GPU API of another OS
+            RendererKind::Vulkan | RendererKind::Metal => None,
         }
     }
 
-    /// A renderer for another window. With Vulkan it shares this one's
-    /// device (one GPU device for all windows, a swapchain per window);
+    /// A renderer for another window. On the GPU it shares this one's
+    /// device (one GPU device for all windows, a swapchain or layer per window);
     /// otherwise it is a CPU renderer too. Declare it after its window.
     pub fn for_window(&self, window: &pf::Window) -> Renderer {
         match self {
-            Renderer::Gpu { gpu, .. } => match gpu.share_device(&VulkanOptions::default()) {
+            Renderer::Gpu { gpu, .. } => match gpu.share_device(&GpuOptions::default()) {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
-                    eprintln!("no second Vulkan renderer ({e}); using the CPU renderer");
+                    eprintln!("no second {GPU_API} renderer ({e}); using the CPU renderer");
                     Renderer::Cpu { surface: None }
                 }
             },
@@ -236,26 +266,35 @@ impl Renderer {
     }
 
     /// `gpu` drawing into `window`, or the CPU renderer when the window
-    /// has no Vulkan surface.
-    fn on_window(mut gpu: Box<VulkanRenderer>, window: &pf::Window) -> Renderer {
+    /// has nothing the GPU can draw to.
+    fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Win32 { hwnd, hinstance } => gpu.create_win32_target(hinstance, hwnd),
-            pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+            // SAFETY: the platform gives its live view, and windows are made
+            // and drawn on the main thread.
+            #[cfg(target_os = "macos")]
+            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
+            #[cfg(target_os = "ios")]
+            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
+            _ => return Renderer::Cpu { surface: None },
         };
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
             Err(e) => {
-                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
+                eprintln!("no {GPU_API} surface ({e}); using the CPU renderer");
                 Renderer::Cpu { surface: None }
             }
         }
     }
 
-    /// The GPU renderer, when Vulkan runs (for render targets: 3D views,
+    /// The GPU renderer, when one runs (for render targets: 3D views,
     /// custom renderers).
-    pub fn gpu(&mut self) -> Option<&mut VulkanRenderer> {
+    pub fn gpu(&mut self) -> Option<&mut GpuRenderer> {
         match self {
             Renderer::Gpu { gpu, .. } => Some(gpu),
             Renderer::Cpu { .. } => None,
@@ -264,7 +303,7 @@ impl Renderer {
 
     pub fn name(&self) -> String {
         match self {
-            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
+            Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
             Renderer::Cpu { .. } => "CPU (fatmap)".into(),
         }
     }
@@ -491,6 +530,35 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
 }
 
+/// Desktop services (see `rf_services`) whose answers wake
+/// `platform.wait_events`. Nothing runs until a service is used. In the
+/// event loop, handle `services.take_events()` after the window events.
+pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_services::Services {
+    let mut s = rf_services::Services::new(options);
+    wake_services(&mut s, platform);
+    s
+}
+
+/// Makes `services` wake `platform.wait_events`, for services made before
+/// the platform (single instance is checked first thing in `main`).
+pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
+    let waker = platform.waker();
+    services.set_waker(move || waker.wake());
+}
+
+/// The window as a dialog parent. X11 windows give the portal
+/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
+/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
+/// not do yet, so the dialog opens without a parent.
+pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
+    match window.raw_handle() {
+        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
+        // macOS: the dialog opens as a sheet on the window
+        pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
+        _ => rf_services::ParentWindow::None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,6 +576,10 @@ mod tests {
         // Windows: D3D12 first, Vulkan while it is missing
         assert_eq!(RendererKind::order(&win32, None), [D3d12, Vulkan, Cpu]);
         assert_eq!(RendererKind::order(&pf::RawHandle::Headless, None), [Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::AppKit { ns_view: null, ns_window: null }, None), [Metal, Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::UiKit { ui_view: null }, None), [Metal, Cpu]);
+        // the GPU renderer of this build is one of them
+        assert_eq!(GPU_KIND, if cfg!(target_vendor = "apple") { Metal } else { Vulkan });
         // RF_RENDERER
         assert_eq!(RendererKind::order(&win32, Some(Vulkan)), [Vulkan, Cpu]);
         assert_eq!(RendererKind::order(&wayland, Some(Cpu)), [Cpu]);
@@ -515,7 +587,8 @@ mod tests {
         assert_eq!(RendererKind::order(&pf::RawHandle::Headless, Some(Vulkan)), [Cpu]);
         assert_eq!(RendererKind::parse("CPU"), Some(Cpu));
         assert_eq!(RendererKind::parse("d3d12"), Some(D3d12));
-        assert_eq!(RendererKind::parse("metal"), None);
+        assert_eq!(RendererKind::parse("metal"), Some(Metal));
+        assert_eq!(RendererKind::parse("opengl"), None);
     }
 
     #[test]

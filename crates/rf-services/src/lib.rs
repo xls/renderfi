@@ -1,0 +1,444 @@
+//! rf-services: desktop services for renderfi apps.
+//!
+//! - **File dialogs**: open (one or many files, with filters), save (with a
+//!   suggested name) and choose a folder: [`Services::open_files`],
+//!   [`Services::save_file`], [`Services::choose_folder`].
+//! - **Notifications** with a title, body, icon and buttons, and events
+//!   when the user clicks them: [`Services::notify`].
+//! - **Single instance**: a second launch gives its arguments and working
+//!   folder to the first one and exits: [`Services::single_instance`].
+//! - **URL schemes and file types** (`myapp://...`, `.myfile`): an install
+//!   helper, [`register`], and the URLs as [`Launch`] events.
+//! - **Open a URL or a file** with the default app: [`Services::open_url`],
+//!   [`Services::open_path`]. Only the schemes in
+//!   [`Options::allowed_schemes`] are opened.
+//!
+//! # One async API
+//!
+//! Nothing blocks the UI thread. A call starts the work and returns a
+//! [`RequestId`]; the answer comes later as an [`Event`] in the queue
+//! ([`Services::take_events`]), and the waker given to
+//! [`Services::set_waker`] runs, so a sleeping event loop wakes up. With
+//! rf-platform, `rf_app::services` connects the waker for you.
+//!
+//! Nothing runs until it is used: creating [`Services`] makes one channel.
+//! The first call that needs the OS starts the backend (on Linux: one
+//! D-Bus connection and two threads).
+//!
+//! # Backends
+//!
+//! | | Linux | Windows | macOS |
+//! |---|---|---|---|
+//! | dialogs | xdg-desktop-portal `FileChooser` | `IFileOpenDialog` / `IFileSaveDialog` on a worker thread | `NSOpenPanel` / `NSSavePanel` as a sheet |
+//! | notifications | `org.freedesktop.Notifications` (portal `Notification` in a sandbox) | tray balloon (`Shell_NotifyIcon`) | `UNUserNotificationCenter` (needs an app bundle) |
+//! | single instance | unix socket in `$XDG_RUNTIME_DIR` | named mutex and named pipe | unix socket; the bundle also does it |
+//! | URL schemes | `.desktop` file and `mimeapps.list` | registry under `HKCU\Software\Classes` | `Info.plist` (see [`register`]) |
+//! | open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
+//!
+//! ```no_run
+//! use rf_services::{Event, FileDialog, Options, Services};
+//! let mut services = Services::new(Options::new("org.example.Notes", "Notes"));
+//! // services.set_waker(move || waker.wake());
+//! let open = services.open_files(&FileDialog::new("Open a note").filter("Notes", &["*.txt", "*.md"]));
+//! // later, in the event loop:
+//! for e in services.take_events() {
+//!     if let Event::Files { request, paths } = e
+//!         && request == open
+//!     {
+//!         println!("chosen: {paths:?}");
+//!     }
+//! }
+//! ```
+
+mod backend;
+mod instance;
+mod register;
+mod uri;
+
+pub use instance::{Claim, Launch};
+pub use register::{FileType, Registration, register, unregister};
+pub use uri::{file_url, path_from_file_url, scheme};
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock, mpsc};
+
+/// Names one request; its answer carries the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RequestId(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Error {
+        Error(e.to_string())
+    }
+}
+
+/// The window a dialog belongs to. All variants exist on every OS; each
+/// backend uses its own and ignores the others (the dialog then has no
+/// parent).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ParentWindow {
+    #[default]
+    None,
+    /// Linux: the xdg-desktop-portal window identifier, `x11:<hex id>` or
+    /// `wayland:<exported handle>`.
+    Portal(String),
+    /// Windows: the `HWND`.
+    Win32(isize),
+    /// macOS: the `NSWindow*`. The dialog opens as a sheet on it.
+    AppKit(usize),
+}
+
+/// A file type filter in a dialog: a name and patterns like `*.png`. A
+/// pattern with a `/` is a MIME type (`image/png`; Linux only, other OSes
+/// skip it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub name: String,
+    pub patterns: Vec<String>,
+}
+
+/// What a file dialog shows. Build it with the methods:
+/// `FileDialog::new("Open").filter("Images", &["*.png", "*.jpg"]).multiple()`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileDialog {
+    pub title: String,
+    /// The folder it starts in.
+    pub folder: Option<PathBuf>,
+    /// Save dialogs: the suggested file name.
+    pub name: String,
+    pub filters: Vec<Filter>,
+    /// Open dialogs: more than one file may be chosen.
+    pub multiple: bool,
+    /// The text of the OK button (empty: the system's).
+    pub accept_label: String,
+    pub parent: ParentWindow,
+}
+
+impl FileDialog {
+    pub fn new(title: &str) -> FileDialog {
+        FileDialog { title: title.into(), ..Default::default() }
+    }
+    pub fn filter(mut self, name: &str, patterns: &[&str]) -> FileDialog {
+        self.filters.push(Filter { name: name.into(), patterns: patterns.iter().map(|p| p.to_string()).collect() });
+        self
+    }
+    pub fn folder(mut self, folder: impl Into<PathBuf>) -> FileDialog {
+        self.folder = Some(folder.into());
+        self
+    }
+    pub fn name(mut self, name: &str) -> FileDialog {
+        self.name = name.into();
+        self
+    }
+    pub fn multiple(mut self) -> FileDialog {
+        self.multiple = true;
+        self
+    }
+    pub fn accept_label(mut self, label: &str) -> FileDialog {
+        self.accept_label = label.into();
+        self
+    }
+    pub fn parent(mut self, parent: ParentWindow) -> FileDialog {
+        self.parent = parent;
+        self
+    }
+}
+
+/// A notification. Build it with the methods:
+/// `Notification::new("Saved", "scene.rf").action("show", "Show")`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notification {
+    pub title: String,
+    pub body: String,
+    /// An icon name from the icon theme (Linux) or an absolute file path.
+    /// Empty: the app's icon.
+    pub icon: String,
+    /// Buttons: (action id, label). A click on one gives
+    /// [`Event::NotificationAction`] with its id. A click on the
+    /// notification itself gives the action `"default"`.
+    pub actions: Vec<(String, String)>,
+}
+
+impl Notification {
+    pub fn new(title: &str, body: &str) -> Notification {
+        Notification { title: title.into(), body: body.into(), ..Default::default() }
+    }
+    pub fn icon(mut self, icon: &str) -> Notification {
+        self.icon = icon.into();
+        self
+    }
+    pub fn action(mut self, id: &str, label: &str) -> Notification {
+        self.actions.push((id.into(), label.into()));
+        self
+    }
+}
+
+/// What comes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A file dialog closed. `paths` is empty when it was cancelled.
+    Files { request: RequestId, paths: Vec<PathBuf> },
+    /// A URL or file was handed to its default app.
+    Opened { request: RequestId },
+    /// The user clicked the notification (`action` is `"default"`) or one
+    /// of its buttons (the button's id).
+    NotificationAction { request: RequestId, action: String },
+    /// The notification went away (closed by the user, timed out, or
+    /// [`Services::close_notification`]). Not every system says so.
+    NotificationClosed { request: RequestId },
+    /// A request failed.
+    Failed { request: RequestId, error: String },
+    /// The app was launched again (single instance), or the OS asked it to
+    /// open URLs or files (deep links, file types).
+    Launch(Launch),
+    /// macOS: the dock icon was clicked while the app runs.
+    Reopen,
+}
+
+/// How the services behave. `Options::new(app_id, name)` gives the
+/// defaults.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// A reverse-DNS id like `org.example.Notes`. It names the single
+    /// instance, the `.desktop` file (`desktop-entry` of notifications) and
+    /// the registry entries.
+    pub app_id: String,
+    /// The app's name, as notifications show it.
+    pub app_name: String,
+    /// The URL schemes [`Services::open_url`] may open. Default: `http`,
+    /// `https`, `mailto` and `file`.
+    pub allowed_schemes: Vec<String>,
+    /// The app's own URL schemes (`myapp` for `myapp://...`), so
+    /// [`Launch::urls`] finds them in the arguments.
+    pub url_schemes: Vec<String>,
+    /// Linux: use the portal for notifications. None: when running in a
+    /// Flatpak sandbox (`/.flatpak-info` exists).
+    pub sandboxed: Option<bool>,
+    /// Linux: the session bus address (default: `DBUS_SESSION_BUS_ADDRESS`).
+    /// Tests give a private bus here.
+    pub session_address: Option<String>,
+    /// Linux: the program that opens URLs when the portal cannot (default
+    /// `xdg-open`). It is run without a shell, with the URL as its only
+    /// argument.
+    pub opener: Option<PathBuf>,
+    /// Unix: where the single-instance socket lives (default:
+    /// `$XDG_RUNTIME_DIR`, else a private folder in the temp folder).
+    pub runtime_dir: Option<PathBuf>,
+}
+
+impl Options {
+    pub fn new(app_id: &str, app_name: &str) -> Options {
+        Options { app_id: app_id.into(), app_name: app_name.into(), allowed_schemes: ["http", "https", "mailto", "file"].map(String::from).to_vec(), ..Default::default() }
+    }
+}
+
+type WakeFn = Arc<dyn Fn() + Send + Sync>;
+
+/// Sends events to a [`Services`] queue from any thread, and wakes the
+/// event loop. Backends use it; so can the platform layer, for what the OS
+/// sends the app (macOS `application:openURLs:` becomes
+/// `handle.send(Event::Launch(..))`).
+#[derive(Clone)]
+pub struct Handle {
+    tx: mpsc::Sender<Event>,
+    wake: Arc<RwLock<Option<WakeFn>>>,
+}
+
+impl Handle {
+    pub fn send(&self, e: Event) {
+        if self.tx.send(e).is_ok() {
+            let wake = self.wake.read().ok().and_then(|w| w.clone());
+            if let Some(w) = wake {
+                w();
+            }
+        }
+    }
+
+    pub(crate) fn failed(&self, request: RequestId, error: impl Into<String>) {
+        self.send(Event::Failed { request, error: error.into() });
+    }
+}
+
+impl fmt::Debug for Handle {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Handle")
+    }
+}
+
+/// The desktop services of one app. Keep it on the UI thread.
+pub struct Services {
+    options: Options,
+    handle: Handle,
+    events: mpsc::Receiver<Event>,
+    backend: Option<Box<dyn backend::Backend>>,
+    next: u64,
+    /// The first instance listens for later launches while this lives.
+    instance: Option<instance::Listener>,
+}
+
+impl Services {
+    /// Creates the queue. Nothing else runs until a service is used.
+    pub fn new(options: Options) -> Services {
+        let (tx, events) = mpsc::channel();
+        Services { options, handle: Handle { tx, wake: Arc::new(RwLock::new(None)) }, events, backend: None, next: 1, instance: None }
+    }
+
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// Runs `wake` (on any thread) after each event is queued. With
+    /// rf-platform: `move || waker.wake()`.
+    pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        if let Ok(mut w) = self.handle.wake.write() {
+            *w = Some(Arc::new(wake));
+        }
+    }
+
+    /// A sender into this queue, for other threads and the platform layer.
+    pub fn handle(&self) -> Handle {
+        self.handle.clone()
+    }
+
+    /// All events that came in since the last call. Never blocks.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        self.events.try_iter().collect()
+    }
+
+    fn next_id(&mut self) -> RequestId {
+        self.next += 1;
+        RequestId(self.next - 1)
+    }
+
+    fn backend(&mut self) -> &mut dyn backend::Backend {
+        let (options, handle) = (&self.options, &self.handle);
+        self.backend.get_or_insert_with(|| backend::new(options, handle.clone())).as_mut()
+    }
+
+    fn dialog(&mut self, kind: backend::DialogKind, d: &FileDialog) -> RequestId {
+        let id = self.next_id();
+        self.backend().dialog(id, kind, d);
+        id
+    }
+
+    /// Shows an open dialog. The answer is [`Event::Files`].
+    pub fn open_files(&mut self, d: &FileDialog) -> RequestId {
+        self.dialog(backend::DialogKind::Open, d)
+    }
+
+    /// Shows a save dialog. The answer is [`Event::Files`] with one path.
+    /// The dialog asks before a file is replaced.
+    pub fn save_file(&mut self, d: &FileDialog) -> RequestId {
+        self.dialog(backend::DialogKind::Save, d)
+    }
+
+    /// Shows a folder chooser. The answer is [`Event::Files`].
+    pub fn choose_folder(&mut self, d: &FileDialog) -> RequestId {
+        self.dialog(backend::DialogKind::Folder, d)
+    }
+
+    /// Shows a notification. Clicks come back as
+    /// [`Event::NotificationAction`] with this id.
+    pub fn notify(&mut self, n: &Notification) -> RequestId {
+        let id = self.next_id();
+        self.backend().notify(id, n);
+        id
+    }
+
+    /// Takes a notification away.
+    pub fn close_notification(&mut self, id: RequestId) {
+        self.backend().close_notification(id);
+    }
+
+    /// Opens a URL with its default app. Its scheme must be in
+    /// [`Options::allowed_schemes`], else this fails at once. The answer is
+    /// [`Event::Opened`] or [`Event::Failed`].
+    pub fn open_url(&mut self, url: &str) -> Result<RequestId, Error> {
+        let s = scheme(url).ok_or_else(|| Error(format!("not a URL: {url:?}")))?;
+        if !self.options.allowed_schemes.iter().any(|a| a.eq_ignore_ascii_case(s)) {
+            return Err(Error(format!("the scheme {s:?} is not allowed")));
+        }
+        let id = self.next_id();
+        self.backend().open(id, url);
+        Ok(id)
+    }
+
+    /// Opens a file or folder with its default app (as a `file://` URL, so
+    /// `file` must be allowed). A relative path is taken from the working
+    /// folder.
+    pub fn open_path(&mut self, path: &Path) -> Result<RequestId, Error> {
+        let abs = std::path::absolute(path)?;
+        self.open_url(&file_url(&abs))
+    }
+
+    /// Makes this the only running instance of the app (by
+    /// [`Options::app_id`]). Call it at the start, before opening a window.
+    ///
+    /// - [`Claim::Primary`]: this is the first instance. Later launches come
+    ///   as [`Event::Launch`] while this `Services` lives. The `Launch` is
+    ///   this run's own arguments.
+    /// - [`Claim::Forwarded`]: another instance runs and got our arguments
+    ///   and working folder. Exit now.
+    pub fn single_instance(&mut self) -> Result<Claim, Error> {
+        let launch = Launch::current(&self.options.url_schemes);
+        self.claim_instance(launch)
+    }
+
+    /// [`Services::single_instance`] with given arguments (for tests and
+    /// for apps that change their arguments first).
+    pub fn claim_instance(&mut self, launch: Launch) -> Result<Claim, Error> {
+        if self.instance.is_some() {
+            return Ok(Claim::Primary(launch));
+        }
+        match backend::claim_instance(&self.options, &launch, self.handle.clone())? {
+            Some(l) => {
+                self.instance = Some(l);
+                Ok(Claim::Primary(launch))
+            }
+            None => Ok(Claim::Forwarded),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_url_checks_the_scheme_first() {
+        let mut s = Services::new(Options::new("org.example.Test", "Test"));
+        assert!(s.open_url("javascript:alert(1)").is_err());
+        assert!(s.open_url("no scheme").is_err());
+        assert!(s.open_url("ftp://example.org").is_err());
+        // nothing was started
+        assert!(s.backend.is_none());
+    }
+
+    #[test]
+    fn the_waker_runs_for_each_event() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let mut s = Services::new(Options::default());
+        let count = Arc::new(AtomicU32::new(0));
+        let c = count.clone();
+        s.set_waker(move || {
+            c.fetch_add(1, Ordering::Relaxed);
+        });
+        let h = s.handle();
+        std::thread::spawn(move || h.send(Event::Reopen)).join().unwrap();
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert_eq!(s.take_events(), [Event::Reopen]);
+        assert!(s.take_events().is_empty());
+    }
+}

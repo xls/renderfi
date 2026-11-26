@@ -346,6 +346,10 @@ pub enum RawHandle {
     Xlib { display: *mut std::ffi::c_void, window: u64 },
     /// Windows: the window (`HWND`) and the module that made it (`HINSTANCE`).
     Win32 { hwnd: *mut std::ffi::c_void, hinstance: *mut std::ffi::c_void },
+    /// macOS: the window's content view (`NSView*`) and the `NSWindow*`.
+    AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
+    /// iOS: the `UIView*` the app draws into.
+    UiKit { ui_view: *mut std::ffi::c_void },
     Headless,
 }
 
