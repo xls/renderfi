@@ -61,7 +61,7 @@ impl FontId {
     pub const BOLD: u32 = 1 << 30;
     pub const OBLIQUE: u32 = 1 << 29;
     pub const COLOR: u32 = 1 << 28;
-    const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR;
+    pub(crate) const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR;
 
     /// The font without the drawing flags.
     #[inline]

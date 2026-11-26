@@ -276,7 +276,10 @@ impl Gsub {
     /// (glyph, number of source characters). A ligature replaces several
     /// entries with one entry whose count is the sum of theirs.
     pub(crate) fn apply(&self, g: &[u8], gdef: &[u8], mask: u8, buf: &mut Vec<(u16, u16)>) {
-        let cover = if mask & FEAT_CCMP != 0 { &self.cover_all } else { &self.cover };
+        // only clusters of several characters are shaped with `ccmp`, and
+        // only they can hold entries a ligature may skip
+        let skip = mask & FEAT_CCMP != 0;
+        let cover = if skip { &self.cover_all } else { &self.cover };
         for lk in &self.lookups {
             if lk.mask & mask == 0 {
                 continue;
@@ -301,7 +304,7 @@ impl Gsub {
                             break;
                         }
                     } else if kind == KIND_LIGATURE
-                        && let Some((lig, n)) = self.ligature(g, gdef, lk.flag, st, buf, i)
+                        && let Some((lig, n)) = self.ligature(g, gdef, lk.flag, st, buf, i, skip)
                     {
                         let count = buf[i..i + n].iter().fold(0u16, |s, e| s.saturating_add(e.1 & !IGNORABLE));
                         buf[i] = (lig, count.min(IGNORABLE - 1));
@@ -317,7 +320,9 @@ impl Gsub {
     /// Match a ligature starting at `buf[i]`: (ligature glyph, number of
     /// buffer entries it takes in). Entries marked `IGNORABLE` that are not
     /// the wanted component are skipped and taken in.
-    fn ligature(&self, g: &[u8], gdef: &[u8], flag: u16, st: usize, buf: &[(u16, u16)], i: usize) -> Option<(u16, usize)> {
+    /// `skip`: the buffer may hold such entries.
+    #[allow(clippy::too_many_arguments)]
+    fn ligature(&self, g: &[u8], gdef: &[u8], flag: u16, st: usize, buf: &[(u16, u16)], i: usize, skip: bool) -> Option<(u16, usize)> {
         let ci = coverage(g, st + u16_at(g, st + 2)? as usize, buf[i].0)?;
         if ci >= u16_at(g, st + 4)? as usize || self.ignored(gdef, flag, buf[i].0) {
             return None;
@@ -332,19 +337,27 @@ impl Gsub {
             if !(2..=MAX_COMPONENTS).contains(&comps) || i + comps > buf.len() {
                 continue;
             }
-            let mut j = i + 1;
-            for c in 1..comps {
-                let want = u16_at(g, lig + 4 + 2 * (c - 1));
-                loop {
-                    let Some(&(have, count)) = buf.get(j) else { continue 'lig };
-                    j += 1;
-                    if want == Some(have) && !self.ignored(gdef, flag, have) {
-                        break;
-                    }
-                    if count & IGNORABLE == 0 {
+            if !skip {
+                // the usual case: the components are the next entries
+                for c in 1..comps {
+                    let want = u16_at(g, lig + 4 + 2 * (c - 1));
+                    let have = buf[i + c].0;
+                    if want != Some(have) || self.ignored(gdef, flag, have) {
                         continue 'lig;
                     }
                 }
+                return Some((glyph, comps));
+            }
+            let mut j = i + 1;
+            for c in 1..comps {
+                let want = u16_at(g, lig + 4 + 2 * (c - 1));
+                while j < buf.len() && want != Some(buf[j].0) && buf[j].1 & IGNORABLE != 0 {
+                    j += 1;
+                }
+                if j >= buf.len() || want != Some(buf[j].0) || self.ignored(gdef, flag, buf[j].0) {
+                    continue 'lig;
+                }
+                j += 1;
             }
             return Some((glyph, j - i));
         }
@@ -476,7 +489,8 @@ mod tests {
         // An ignorable entry between components is skipped and taken in;
         // one that is not ignorable stops the match.
         let mut buf = vec![(1, 1), (77, 1 | IGNORABLE), (2, 1), (3, 1), (1, 1), (77, 1), (2, 1)];
-        gs.apply(&g, &[], FEAT_LIGA, &mut buf);
+        // (entries are only skipped together with glyph composition)
+        gs.apply(&g, &[], FEAT_LIGA | FEAT_CCMP, &mut buf);
         assert_eq!(buf, [(20, 4), (1, 1), (77, 1), (2, 1)]);
         // Disabled feature: nothing changes.
         let mut buf = vec![(5, 1), (1, 1), (2, 1)];

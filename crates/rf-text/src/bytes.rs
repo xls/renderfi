@@ -13,15 +13,14 @@ use std::path::Path;
 /// installers replace files (a new file under the old name) and do not cut
 /// them, so this is rare. Use `FontBytes::from(std::fs::read(path)?)` when
 /// the file can not be trusted to stay whole.
-pub struct FontBytes(Inner);
-
-enum Inner {
-    Owned(Vec<u8>),
-    #[cfg(unix)]
-    Mapped {
-        ptr: *const u8,
-        len: usize,
-    },
+pub struct FontBytes {
+    /// The bytes: the heap block of `owned`, or the mapping. Kept here so
+    /// that reading them needs no look at which of the two it is (fonts
+    /// are read in the hot loops of text layout).
+    ptr: *const u8,
+    len: usize,
+    /// `Some`: the bytes are owned. `None`: a mapping that `drop` unmaps.
+    owned: Option<Vec<u8>>,
 }
 
 // The mapped pages are read-only and never change owner: sharing is safe.
@@ -66,24 +65,25 @@ impl FontBytes {
                     sys::mmap(std::ptr::null_mut(), len, sys::PROT_READ, sys::MAP_PRIVATE, file.as_raw_fd(), 0)
                 };
                 if ptr != sys::MAP_FAILED && !ptr.is_null() {
-                    return Ok(FontBytes(Inner::Mapped { ptr: ptr as *const u8, len }));
+                    return Ok(FontBytes { ptr: ptr as *const u8, len, owned: None });
                 }
             }
         }
         let mut data = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut data)?;
-        Ok(FontBytes(Inner::Owned(data)))
+        Ok(data.into())
     }
 
     /// True when the bytes are a memory map of the file.
     pub fn is_mapped(&self) -> bool {
-        !matches!(self.0, Inner::Owned(_))
+        self.owned.is_none()
     }
 }
 
 impl From<Vec<u8>> for FontBytes {
     fn from(data: Vec<u8>) -> Self {
-        FontBytes(Inner::Owned(data))
+        // the heap block of a Vec does not move when the Vec does
+        FontBytes { ptr: data.as_ptr(), len: data.len(), owned: Some(data) }
     }
 }
 
@@ -91,12 +91,9 @@ impl Deref for FontBytes {
     type Target = [u8];
     #[inline]
     fn deref(&self) -> &[u8] {
-        match &self.0 {
-            Inner::Owned(v) => v,
-            // SAFETY: `ptr..ptr + len` is the live mapping made in `open`.
-            #[cfg(unix)]
-            Inner::Mapped { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
-        }
+        // SAFETY: `ptr..ptr + len` is the block of `owned` (never changed
+        // after `from`), or the live mapping made in `open`.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 }
 
@@ -109,9 +106,9 @@ impl AsRef<[u8]> for FontBytes {
 impl Drop for FontBytes {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if let Inner::Mapped { ptr, len } = self.0 {
+        if self.owned.is_none() {
             // SAFETY: the mapping made in `open`, unmapped once.
-            unsafe { sys::munmap(ptr as *mut _, len) };
+            unsafe { sys::munmap(self.ptr as *mut _, self.len) };
         }
     }
 }

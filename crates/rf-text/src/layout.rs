@@ -49,6 +49,8 @@ const F_NOSUB: u16 = 256;
 /// item is the n-th box.
 const F_INLINE: u16 = 512;
 /// Items that end a substitution run.
+/// Most system fonts one layout call can use.
+const MAX_SYSTEM_FONTS: usize = 32;
 const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB;
 /// A later character of a grapheme cluster that is not a combining mark
 /// (part of an emoji sequence, a Hangul jamo, a spacing mark).
@@ -74,7 +76,6 @@ struct Item {
     flags: u16,
 }
 
-#[derive(Clone, Copy)]
 struct FontData<'a> {
     font: Option<&'a Font>,
     /// 1 / unitsPerEm.
@@ -161,8 +162,8 @@ struct Ctx<'a> {
     spans: &'a [Span<'a>],
     inlines: &'a [InlineBox],
     fdata: Vec<FontData<'a>>,
-    /// System fonts seen in this layout: (face, data).
-    system: std::cell::RefCell<Vec<(u32, FontData<'a>)>>,
+    /// System fonts seen in this layout: (face, data), filled in order.
+    system: [std::cell::OnceCell<(u32, FontData<'a>)>; MAX_SYSTEM_FONTS],
     gsub_mask: u8,
     missing: FontData<'a>,
     default_style: TextStyle,
@@ -175,22 +176,22 @@ impl<'a> Ctx<'a> {
     }
     /// The data of a font id (its drawing flags do not matter).
     #[inline]
-    fn fd(&self, id: u32) -> FontData<'a> {
-        let face = FontId(id).face().0;
+    fn fd(&self, id: u32) -> &FontData<'a> {
+        let face = id & !FontId::STYLE;
         if face & FontId::SYSTEM != 0 {
             return self.system_fd(face);
         }
-        *self.fdata.get(face as usize).unwrap_or(&self.missing)
+        self.fdata.get(face as usize).unwrap_or(&self.missing)
     }
     #[cold]
-    fn system_fd(&self, face: u32) -> FontData<'a> {
-        let mut seen = self.system.borrow_mut();
-        if let Some((_, fd)) = seen.iter().find(|(f, _)| *f == face) {
-            return *fd;
+    fn system_fd(&self, face: u32) -> &FontData<'a> {
+        for slot in &self.system {
+            let (f, fd) = slot.get_or_init(|| (face, FontData::new(self.fonts.get(FontId(face)), self.gsub_mask)));
+            if *f == face {
+                return fd;
+            }
         }
-        let fd = FontData::new(self.fonts.get(FontId(face)), self.gsub_mask);
-        seen.push((face, fd));
-        fd
+        &self.missing // more system fonts than slots: draws nothing
     }
     #[inline]
     fn advance_px(&self, font: u32, glyph: u16, size: f32) -> f32 {
@@ -296,6 +297,8 @@ pub(crate) fn layout(
     let mut clusters = false;
     // The first character of the cluster being read.
     let mut base_ch = ' ';
+    // The character before was ASCII (then it is `base_ch`).
+    let mut prev_ascii = true;
     for (si, span) in spans.iter().enumerate() {
         let si = si as u32;
         let st = span.style;
@@ -317,40 +320,33 @@ pub(crate) fn layout(
                 para_ends.push(items.len());
                 para_start = items.len();
                 skip_lf = ch == '\r';
-                breaker.reset();
+                (base_ch, prev_ascii) = (' ', true);
                 continue;
             }
 
-            let inner = !breaker.push(ch) && items.len() > para_start;
-            // (the keycap mark joins its digit through the emoji font's GSUB)
-            let mark = is_mark(ch) && ch != '\u{20E3}' && items.len() > para_start;
-            let (font, glyph, mut advance, flags);
-            if inner && !mark {
-                // a later character of a cluster: same cluster, same font if it can be
-                let n = items.len() - 1;
-                restyle_base(&ctx, &mut items[n], base_ch, ch);
-                let prev = items[n];
-                let ignorable = is_ignorable(ch);
-                match fonts.get(FontId(prev.font)).and_then(|f| f.glyph_id(ch)) {
-                    Some(g) => (font, glyph) = (prev.font, g.0),
-                    // not in the font: a ligature can still skip it
-                    None if ignorable => (font, glyph) = (prev.font, NO_GLYPH),
-                    None => {
-                        let (f, g) = fonts.glyph_for(ch, st.font);
-                        (font, glyph) = (f.0, g.0);
-                    }
+            // Cluster edges. Between two ASCII characters there is always
+            // one (CR LF never gets here), so the breaker only sees text
+            // around other characters.
+            let ascii = (ch as u32) < 128;
+            let inner = if ascii && prev_ascii {
+                false
+            } else {
+                if prev_ascii {
+                    breaker.reset();
+                    breaker.push(base_ch);
                 }
-                advance = if ignorable { 0.0 } else { ctx.advance_px(font, glyph, st.size) };
-                let hidden = match ch {
-                    _ if !ignorable => 0,
-                    '\u{200C}' => F_IGNORABLE,
-                    _ => F_IGNORABLE | F_SKIP,
-                };
-                flags = F_CONT | hidden | (prev.flags & (F_BREAK_AFTER | F_CJK));
-                items.push(Item { cluster: prev.cluster, advance, kern: 0.0, font, style: si, glyph, flags });
+                !breaker.push(ch) && items.len() > para_start
+            };
+            prev_ascii = ascii;
+            // (the keycap mark joins its digit through the emoji font's GSUB)
+            let mark = !ascii && is_mark(ch) && ch != '\u{20E3}' && items.len() > para_start;
+            if inner && !mark {
+                let item = cluster_item(&ctx, &mut items, base_ch, ch, si);
+                items.push(item);
                 clusters = true;
                 continue;
             }
+            let (font, glyph, mut advance, flags);
             base_ch = ch;
             if mark {
                 let prev = items[items.len() - 1];
@@ -419,7 +415,7 @@ pub(crate) fn layout(
     push_term(&mut items, text_len, end_style, &ctx);
     para_ends.push(items.len());
 
-    if clusters || ctx.fdata.iter().any(|fd| fd.gsub) || !ctx.system.borrow().is_empty() {
+    if clusters || ctx.fdata.iter().any(|fd| fd.gsub) || ctx.system[0].get().is_some() {
         substitute(&ctx, &mut items, gsub_mask);
     }
     apply_kerning(&ctx, &mut items, &mut kern_cache);
@@ -465,6 +461,35 @@ pub(crate) fn layout(
         }
     }
     out
+}
+
+/// The item of a later character of a cluster: it shares the cluster of the
+/// item before it, and its font when that font has the character. Kept out
+/// of the character loop: plain text never gets here.
+#[inline(never)]
+fn cluster_item(ctx: &Ctx, items: &mut [Item], base_ch: char, ch: char, style: u32) -> Item {
+    let n = items.len() - 1;
+    restyle_base(ctx, &mut items[n], base_ch, ch);
+    let prev = items[n];
+    let st = ctx.style(style);
+    let ignorable = is_ignorable(ch);
+    let (font, glyph) = match ctx.fonts.get(FontId(prev.font)).and_then(|f| f.glyph_id(ch)) {
+        Some(g) => (prev.font, g.0),
+        // not in the font: a ligature can still skip it
+        None if ignorable => (prev.font, NO_GLYPH),
+        None => {
+            let (f, g) = ctx.fonts.glyph_for(ch, st.font);
+            (f.0, g.0)
+        }
+    };
+    let advance = if ignorable { 0.0 } else { ctx.advance_px(font, glyph, st.size) };
+    let hidden = match ch {
+        _ if !ignorable => 0,
+        '\u{200C}' => F_IGNORABLE,
+        _ => F_IGNORABLE | F_SKIP,
+    };
+    let flags = F_CONT | hidden | (prev.flags & (F_BREAK_AFTER | F_CJK));
+    Item { cluster: prev.cluster, advance, kern: 0.0, font, style, glyph, flags }
 }
 
 /// The glyph of a character its font has no glyph for, when that does not
@@ -536,10 +561,10 @@ fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
             e += 1;
         }
         if cluster {
-            substitute_run(ctx, font, &mut items[s..e], mask | gsub::FEAT_CCMP, &mut buf);
+            substitute_run(ctx, font, &mut items[s..e], mask | gsub::FEAT_CCMP, true, &mut buf);
             items[s..e].iter_mut().for_each(|it| hide_ignorable(ctx, it));
         } else if hit && mask != 0 {
-            substitute_run(ctx, font, &mut items[s..e], mask, &mut buf);
+            substitute_run(ctx, font, &mut items[s..e], mask, false, &mut buf);
         }
         s = e;
     }
@@ -556,13 +581,18 @@ fn hide_ignorable(ctx: &Ctx, it: &mut Item) {
     }
 }
 
-fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, buf: &mut Vec<(u16, u16)>) {
+/// `clusters`: some cluster of the run has several characters.
+fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, clusters: bool, buf: &mut Vec<(u16, u16)>) {
     let st = *ctx.style(run[0].style);
     // Like browsers: no ligatures with letter spacing (single substitutions
     // still apply). The characters of one cluster always join.
     let lig_ok = st.letter_spacing == 0.0;
     buf.clear();
-    buf.extend(run.iter().map(|it| (it.glyph, if it.flags & F_SKIP != 0 { 1 | gsub::IGNORABLE } else { 1 })));
+    if clusters {
+        buf.extend(run.iter().map(|it| (it.glyph, if it.flags & F_SKIP != 0 { 1 | gsub::IGNORABLE } else { 1 })));
+    } else {
+        buf.extend(run.iter().map(|it| (it.glyph, 1u16)));
+    }
     font.gsub_apply(mask, buf);
     let fid = run[0].font;
     let mut p = 0usize;
@@ -580,20 +610,17 @@ fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, buf: &mut 
             continue;
         }
         // caret places inside the ligature: one per cluster it joins
-        let places = 1 + run[p + 1..p + count].iter().filter(|it| it.cluster != run[p].cluster).count();
+        let places = if clusters { 1 + run[p..p + count].windows(2).filter(|w| w[0].cluster != w[1].cluster).count() } else { count };
         if places > 1 && !lig_ok {
             break;
         }
         let part = ctx.advance_px(fid, g, st.size) / places as f32;
         let (sf, sg) = ctx.space_glyph(st.font);
         // a colour glyph is marked as such by its font id
-        let face = FontId(fid).face();
-        let lig_font = match font.has_color() {
-            true if font.glyph_kind(GlyphId(g)) != GlyphKind::Outline => face.0 | FontId::COLOR,
-            true => face.0,
-            false => fid,
-        };
-        run[p].font = lig_font;
+        if font.has_color() {
+            let face = FontId(fid).face().0;
+            run[p].font = if font.glyph_kind(GlyphId(g)) != GlyphKind::Outline { face | FontId::COLOR } else { face };
+        }
         run[p].glyph = g;
         run[p].advance = part;
         let mut cluster = run[p].cluster;
