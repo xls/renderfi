@@ -1,0 +1,58 @@
+name JavaScript
+aliases javascript js mjs cjs jsx typescript ts mts cts tsx
+comment // /* */
+brackets () [] {}
+pairs () [] {} "" '' ``
+indent { ( [
+fold brackets
+keyword abstract as async await break case catch class const continue debugger declare default delete do else enum export extends finally for from function get if implements import in instanceof interface keyof let namespace new of private protected public readonly return satisfies set static super switch throw try type typeof var void while with yield
+type any boolean never number object string symbol unknown bigint Array Map Set Promise Record Partial
+constant true false null undefined this NaN Infinity
+call function
+
+state main
+  //.*                          comment
+  /\*                           comment push block
+  "                             string push dq
+  '                             string push sq
+  `                             string push tpl
+  0[xX][0-9a-fA-F_]+n?          number
+  0[bB][01_]+n?                 number
+  ([0-9][0-9_]*\.?[0-9_]*|\.[0-9]+)([eE][+-]?[0-9]+)?n?  number
+  @[A-Za-z_]\w*                 attribute
+  [A-Z][A-Za-z0-9_$]*           word=type
+  [A-Za-z_$][\w$]*              word
+  [{}()\[\]]                    punctuation
+  [;,.]                         punctuation
+  =>                            keyword
+  [-+*/%=<>!&|^?:~]+            operator
+
+state block comment
+  \*/                           comment pop
+  [^*]+                         comment
+
+state dq string line
+  \\.                           escape
+  "                             string pop
+  [^"\\]+                       string
+
+state sq string line
+  \\.                           escape
+  '                             string pop
+  [^'\\]+                       string
+
+state tpl string
+  \\.                           escape
+  `                             string pop
+  \$\{                          punctuation push interp
+  [^`\\$]+                      string
+  \$                            string
+
+state interp
+  \}                            punctuation pop
+  \{                            punctuation push interp
+  "(\\.|[^"\\])*"               string
+  '(\\.|[^'\\])*'               string
+  [0-9]+(\.[0-9]+)?             number
+  [A-Za-z_$][\w$]*              word
+  [-+*/%=<>!&|^?:~.,()\[\]]+    operator

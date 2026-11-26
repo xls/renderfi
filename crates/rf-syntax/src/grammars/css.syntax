@@ -1,0 +1,56 @@
+name CSS
+aliases css rcss scss less
+comment - /* */
+brackets () [] {}
+pairs () [] {} "" ''
+indent { (
+fold brackets
+keyword important inherit initial unset auto none
+
+state main
+  /\*                           comment push block
+  @[A-Za-z-]+                   keyword
+  #[A-Za-z_][\w-]*              tag
+  \.[A-Za-z_][\w-]*             tag
+  ::?[A-Za-z-]+(\([^)]*\))?     attribute
+  [A-Za-z_][\w-]*               tag
+  \[                            punctuation push attr
+  \{                            punctuation push block_body
+  [,>+~*]                       operator
+  "(\\.|[^"\\])*"               string
+  '(\\.|[^'\\])*'               string
+
+state attr
+  \]                            punctuation pop
+  [A-Za-z_-]+                   attribute
+  "(\\.|[^"\\])*"               string
+  [=~|^$*]+                     operator
+
+state block_body
+  /\*                           comment push block
+  \}                            punctuation pop
+  \{                            punctuation push block_body
+  --[\w-]+                      variable
+  [A-Za-z-]+(?=\s*:)             property push value
+  [A-Za-z_][\w-]*               tag
+  [.#&:][A-Za-z_][\w-]*         tag
+
+state value
+  /\*                           comment push block
+  ;                             punctuation pop
+  :                             punctuation
+  \}                            punctuation pop 2
+  !important                    keyword
+  #[0-9a-fA-F]{3,8}             number
+  -?([0-9]+\.?[0-9]*|\.[0-9]+)(%|[a-zA-Z]+)?  number
+  "(\\.|[^"\\])*"               string
+  '(\\.|[^'\\])*'               string
+  var|calc|rgba?|hsla?|url|min|max|clamp|repeat|minmax|linear-gradient|radial-gradient  function
+  --[\w-]+                      variable
+  [A-Za-z_][\w-]*               word=constant
+  [(),/]                        punctuation
+
+
+state block comment
+  \*/                           comment pop
+  [^*]+                         comment
