@@ -450,6 +450,8 @@ impl Ui {
             return self.update(width, height);
         }
         self.edit_autoscroll();
+        self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
+        self.input.focus_seen = self.input.focused;
         stats
     }
 

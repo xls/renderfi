@@ -53,8 +53,13 @@ pub struct NodeLayout {
     pub text: Option<Arc<TextLayout>>,
     /// The `cursor` property (inherited).
     pub cursor: Atom,
-    /// `pointer-events: none` or `disabled` (inherited down the tree).
+    /// `pointer-events: none`, `disabled` or `inert` (inherited down the tree).
     pub ignores_pointer: bool,
+    /// `inert` here or above: no pointer, no keys, no focus, not in the
+    /// accessibility tree.
+    pub inert: bool,
+    /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
+    pub modal: bool,
     /// The image of an `svg` node.
     pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
@@ -123,10 +128,23 @@ pub(crate) struct StyleInputs<'a> {
     pub focused: Option<NodeId>,
 }
 
+/// Per node flags found while styling: the inherited ones go down the tree.
+#[derive(Clone, Copy, Default)]
+struct Flags {
+    /// Ignores the pointer (inherited).
+    ignores: bool,
+    /// Inert (inherited).
+    inert: bool,
+    /// A focus scope (this node only).
+    modal: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     layouts: Vec<Option<NodeLayout>>,
     order: Vec<NodeId>,
+    /// The nodes with `modal`, in tree order (see `Ui::modal_scope`).
+    pub(crate) modals: Vec<NodeId>,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -894,9 +912,9 @@ impl FrameState {
         //    variables flow from parent to child.
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
-        // (node, cursor, ignores the pointer, transform is animating)
-        let mut extra: Vec<(NodeId, Atom, bool, bool)> = Vec::new();
-        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
+        // (node, cursor, flags, transform is animating)
+        let mut extra: Vec<(NodeId, Atom, Flags, bool)> = Vec::new();
+        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, Flags::default(), !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
         let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
@@ -916,7 +934,8 @@ impl FrameState {
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
             {
-                let (text, cursor, ignores, vars) = (prev.style.text, prev.cursor, prev.ignores_pointer, vars.clone());
+                let ignores = Flags { ignores: prev.ignores_pointer, inert: prev.inert, modal: prev.modal };
+                let (text, cursor, vars) = (prev.style.text, prev.cursor, vars.clone());
                 styles[i] = Some(prev.style.clone());
                 extra.push((id, cursor, ignores, false));
                 self.order.push(id);
@@ -1015,9 +1034,15 @@ impl FrameState {
                 Some(Value::Atom(c)) => c,
                 _ => parent_cursor,
             };
-            let ignores = parent_ignores
-                || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
-                || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
+            let inert = parent_ignores.inert || matches!(explicit(atoms::INERT), Some(Value::Bool(true)));
+            let ignores = Flags {
+                ignores: parent_ignores.ignores
+                    || inert
+                    || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
+                    || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true))),
+                inert,
+                modal: matches!(explicit(atoms::MODAL), Some(Value::Bool(true))),
+            };
             extra.push((id, cursor, ignores, transform_animating));
             let text = cs.text;
             styles[i] = Some(cs);
@@ -1054,10 +1079,13 @@ impl FrameState {
                     l.style = cs;
                 }
             }
-            for (id, cursor, ignores, transform_animating) in extra {
+            self.modals = extra.iter().filter(|e| e.2.modal).map(|e| e.0).collect();
+            for (id, cursor, flags, transform_animating) in extra {
                 if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()) {
                     l.cursor = cursor;
-                    l.ignores_pointer = ignores;
+                    l.ignores_pointer = flags.ignores;
+                    l.inert = flags.inert;
+                    l.modal = flags.modal;
                     l.transform_animating = transform_animating;
                 }
             }
@@ -1076,7 +1104,8 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
-        let mut extra_by_index: Vec<(Atom, bool, bool)> = vec![(atoms::DEFAULT, false, false); cap];
+        self.modals = extra.iter().filter(|e| e.2.modal).map(|e| e.0).collect();
+        let mut extra_by_index: Vec<(Atom, Flags, bool)> = vec![(atoms::DEFAULT, Flags::default(), false); cap];
         for (id, c, ig, moving) in extra {
             extra_by_index[id.index().unwrap()] = (c, ig, moving);
         }
@@ -1140,6 +1169,8 @@ impl FrameState {
                             text: None,
                             cursor: extra_by_index[si].0,
                             ignores_pointer: true,
+                            inert: extra_by_index[si].1.inert,
+                            modal: false,
                             image: None,
                             placeholder: false,
                             field: None,
@@ -1154,7 +1185,7 @@ impl FrameState {
                     stack.push((c, rect.x, rect.y));
                 }
             }
-            let (cursor, ignores_pointer, transform_animating) = extra_by_index[i];
+            let (cursor, flags, transform_animating) = extra_by_index[i];
             let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(e)) => {
@@ -1176,7 +1207,9 @@ impl FrameState {
                 style: cs,
                 text,
                 cursor,
-                ignores_pointer,
+                ignores_pointer: flags.ignores,
+                inert: flags.inert,
+                modal: flags.modal,
                 image,
                 placeholder,
                 field,
