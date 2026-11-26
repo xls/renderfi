@@ -225,6 +225,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, or `Headless`) |
+| `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
 | `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
 
 Environment variables: `RF_PLATFORM` (backend), `RF_SCALE` (scale for X11, overrides `Xft.dpi`), `RF_PLATFORM_LOG=1` (log backend activity).
@@ -470,6 +471,10 @@ pub fn drop_files() -> Vec<String> {
 
 **Out of the window.** A drag that leaves the window can become a drag to other apps (or to another window of yours): when the pointer of a UI drag (`ui.dragging()`) is outside the window (`rf_app::outside`), call `rf_app::start_drag_out(&mut ui, &mut window, data, &[DragAction::Copy], icon)`. It starts the system drag with the `MimeData` and an optional `DragIcon`, and tells the UI that the system has the pointer now (`Input::PointerCancel`, which ends the UI drag with `drag-cancel`). `Event::DragEnded { action }` says what the target did: after `Move`, delete the data; `None` means cancelled. `apps/multiwindow` drags color swatches this way, and the modeler drags outliner rows out as text.
 
+- **The icon** is in device pixels: draw it at `window.scale()` (a 24 px icon is 48 x 48 at scale 2), with the `hotspot` under the pointer. Wayland shows it at its logical size; on X11 it is a small window that follows the pointer.
+- **Copy or move**: with several `actions` the user picks with the keys: Shift moves, Ctrl copies, both link (on Wayland the compositor decides the same way). Without a key it is the first action in the list.
+- **Large data** (big images) is fine: X11 sends and receives it in steps (INCR), Wayland through a pipe.
+
 The headless backend records these calls for tests: `window.drag_state()` has the last `accept_drop` and `start_drag`, and `platform.inject_drop(window, x, y, &data)` drops data in the format the window accepted.
 
 ## Several windows and popups
@@ -520,7 +525,11 @@ pub fn two_windows(platform: &mut pf::Platform) -> Result<(), pf::Error> {
 }
 ```
 
-A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab }), .. }`: no frame, placed below the `anchor` rectangle of its parent, and moved by the window system to stay on the screen (Wayland `xdg_popup`, X11 an override-redirect window). With `grab` it takes the input, and a click elsewhere sends `CloseRequested`: drop the window then. Open it right after the click or key press that asked for it, and drop popups before their parent. `apps/multiwindow` (`cargo run --release -p multiwindow`) has a canvas, a tool palette and a right-click popup menu, and moves data between them.
+A popup is a window with `WindowDesc { popup: Some(Popup { parent, anchor, grab }), .. }`: no frame, placed below the `anchor` rectangle of its parent, and flipped or moved by the window system to stay on the monitor under the anchor (Wayland `xdg_popup`, X11 an override-redirect window placed with the RandR monitor list). `apps/multiwindow` (`cargo run --release -p multiwindow`) has a canvas, a tool palette and a right-click popup menu, and moves data between them.
+
+- **Closing.** A press in another of your windows sends `CloseRequested` for the popup (before the press): drop the window then. A press in a sub-menu keeps the menus it came from open. With `grab` the popup takes the keyboard and pointer, and presses in other apps close it too; sub-menus of a grabbing menu grab as well.
+- **When to open.** Open a grabbing popup right after the click or key press that asked for it: Wayland refuses a grab later (the popup then works without one). You may open a popup before its parent has drawn: on Wayland it waits for the parent's first frame (`window.is_ready()` is false and `AppWindow::draw` skips it), then `Resized` comes and it draws.
+- **Order.** Drop popups before their parent, the newest first (Wayland requires it).
 
 ## Input methods (IME)
 

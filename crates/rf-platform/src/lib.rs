@@ -105,11 +105,18 @@ impl Default for WindowDesc {
 /// may reach out of the parent, and the window system moves it (flips it
 /// above or to the left, or slides it) to keep it on the screen.
 ///
-/// `width` and `height` of the [`WindowDesc`] are its size. With `grab`
-/// the backend closes it (sends [`Event::CloseRequested`]) when the user
-/// clicks elsewhere; the app then drops the window. Open popups with
-/// `grab` right after a click or key press: Wayland refuses the grab
-/// otherwise. A popup whose parent is a popup is a sub-menu.
+/// `width` and `height` of the [`WindowDesc`] are its size. A press in
+/// another window of the app closes it (the backend sends
+/// [`Event::CloseRequested`] before the press; the app then drops the
+/// window). A press in a sub-menu keeps the menus it came from open. With
+/// `grab` presses in other apps close it too. Open popups with `grab`
+/// right after a click or key press: Wayland refuses the grab otherwise. A
+/// popup whose parent is a popup is a sub-menu; sub-menus of a grabbing
+/// menu grab too. Drop popups before their parent, newest first.
+///
+/// On Wayland a popup opens only after its parent showed a frame: until
+/// then [`Window::is_ready`] is false (do not draw; `rf_app::AppWindow`
+/// waits by itself), and `Resized` comes when it opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Popup {
     pub parent: WindowId,
@@ -477,6 +484,20 @@ impl Window {
     }
     pub fn raw_handle(&self) -> RawHandle {
         self.imp.raw_handle()
+    }
+    /// False while the window cannot show frames yet: on Wayland a popup
+    /// waits until its parent showed its first frame. Do not draw until
+    /// then (`present` drops frames meanwhile); a `Resized` event comes
+    /// when it is ready. True on other backends.
+    pub fn is_ready(&self) -> bool {
+        self.imp.ready()
+    }
+    /// Tells the window that a frame was shown without [`Window::present`]
+    /// (a GPU swapchain on [`Window::raw_handle`]). Call it after the GPU
+    /// presents (`rf_app::Renderer` does): popups of this window that wait
+    /// for its first frame open then. Cheap; does nothing on most backends.
+    pub fn frame_presented(&mut self) {
+        self.imp.presented();
     }
     /// Headless only: the last presented frame as tightly packed rows
     /// (`pixels`, `width`, `height`). `None` before the first present and on

@@ -95,8 +95,13 @@ impl AppWindow {
 
     /// Updates the UI and draws when the picture changed (or `force` is
     /// set). Then the cursor and the input method follow the UI. Returns
-    /// true when it drew. An idle window costs nothing.
+    /// true when it drew. An idle window costs nothing. A window that is
+    /// not ready yet (a Wayland popup waiting for its parent's first frame,
+    /// `Window::is_ready`) does not draw; its `Resized` comes later.
     pub fn draw(&mut self) -> bool {
+        if !self.window.is_ready() {
+            return false;
+        }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
         if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
@@ -215,7 +220,10 @@ impl Renderer {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
                 let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())?;
+                // the swapchain committed a frame: popups waiting for it open
+                window.frame_presented();
+                Ok(())
             }
             Renderer::Cpu { surface } => {
                 if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {

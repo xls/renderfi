@@ -869,12 +869,25 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   `:drop-target` state for feedback. Wayland: `wl_data_device` enter,
   motion, leave and drop, `wl_data_offer` accept, set_actions, receive and
   finish. X11: XDND version 5 (status after every position, finished
-  after the data is read).
+  after the data is read). A dropped image (`image/png` and the like)
+  is decoded by rf-image on a worker into a named image (`drop:N`), and
+  the `drop` action's payload names it, so `<image src>` shows it.
+- **Large data on X11.** Data bigger than one request (capped at 1 MiB)
+  moves in INCR steps, both ways, for the clipboards and XDND: the
+  property holds the size, and each delete by the reader asks for the
+  next chunk; an empty chunk ends it.
 - **Drag and drop out.** A UI drag that leaves the window becomes a system
   drag (`start_drag` with the data and an icon) while the button is still
   held; the UI gets `PointerCancel`, the app gets `DragEnded` with the
-  action. Wayland: `wl_data_device.start_drag` with a `wl_data_source` and
-  an icon surface; X11: an XDND source with a pointer grab.
+  action. The icon is in device pixels at the window's scale. Wayland:
+  `wl_data_device.start_drag` with a `wl_data_source` and an icon surface
+  (a viewport, or the buffer scale, shows it at its logical size; the
+  compositor picks the action from the keys). X11: an XDND source with a
+  pointer grab; it follows `XdndProxy`, Shift moves and Ctrl copies
+  (resent when the keys change), and the icon is an override-redirect
+  ARGB window with an empty input shape (SHAPE) that follows the pointer.
+  Calls on other apps' windows catch X errors for a moment, since such a
+  window can go away at any time.
 - **Several windows.** One `Platform`, any number of windows, one `Ui` per
   window (simple: each window has its own layout, focus and hover). Every
   event names its window. The GPU renderers of all windows share one
@@ -882,11 +895,21 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   swapchain and glyph atlas. `rf_app::AppWindow` is the per-window glue.
 - **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
   `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
-  window placed and flipped by us, with a pointer and keyboard grab.
+  window placed and flipped by us inside the monitor under the anchor
+  (RandR 1.5 `XRRGetMonitors`, libXrandr loaded at run time), with a
+  pointer and keyboard grab. One shared rule (`backend/popup.rs`): a press
+  closes every popup it is not in, except the parents of the pressed
+  sub-menu. Wayland queues a popup until its parent shows a frame
+  (`Window::is_ready`, `Window::frame_presented` for GPU frames), makes
+  sub-menus of grabbing menus grab, never grabs on a popup without a
+  grab, and without a grab closes popups by the pointer focus. The rules
+  of the compositors are listed in `backend/wayland/mod.rs`.
 - Tests use the headless backend only: it keeps its own clipboards, records
   `accept_drop` and `start_drag`, and `inject_drop` delivers what the
-  window accepted. The protocol parsing (Wayland events, XDND messages) is
-  pure code with unit tests. No test touches the desktop or its clipboard.
+  window accepted; popups wait for their parent's first frame and close on
+  injected presses, as on the real backends. The protocol parsing
+  (Wayland events, XDND messages, INCR chunks, popup placement) is pure
+  code with unit tests. No test touches the desktop or its clipboard.
 
 ### 6.2 Image files
 
