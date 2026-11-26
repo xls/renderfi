@@ -114,7 +114,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 
 ### textarea
 
-A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` (markup content is not read: write `text`). Lines are separated by `\n`.
+A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` or write it between the tags: like HTML, the content keeps its spaces and line breaks (a line break right after `<textarea>` is dropped). Lines are separated by `\n`.
 
 ```html
 <textarea id="notes" placeholder="Write something" tab-inserts on-change="notes.edit" on-submit="notes.save" style="height: 120; padding: 8"/>
@@ -128,7 +128,11 @@ A multi-line field. It shares the editing core of `input`: caret, selection, und
 - Undo: Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y. Typing at one place merges into one step. Setting the text from code drops the history.
 - `tab-inserts` makes Tab type a tab character. Escape, then Tab, still leaves the field. Without it Tab moves the focus.
 - Pasted `\r\n` becomes `\n`. The accessibility role is `textbox` and it is marked multi-line.
-- Not yet: rich text or boxes inside it, and raw text between the tags.
+- End on a wrapped line goes to the end of that line, and the caret stays there.
+- Long texts stay fast: typing costs the same in a million lines. A text over 64 KB is written to `text` when you read it with `ui.get`, at the end of the edit, or on `ui.sync_field_text()`; call that before reading it through `ui.context()`.
+- A drag selection scrolls the field when the pointer leaves it; `ui.set_drag_scroll_speed(60.0, 10.0)` sets how fast (pixels per second, plus per pixel outside).
+- Rich text: `ui.set_rich_text(node, true)` turns on Ctrl+B, Ctrl+I, Ctrl+U and HTML paste. From code: `ui.field_toggle_style(node, FieldStyle::Bold)`, `field_set_color`, `field_set_link`, `field_html`, `set_field_html`. For the clipboard, `ui.copy_selection()` gives text and HTML, and `ui.paste(text, html)` takes them.
+- Not yet: boxes inside it.
 
 ```rust
 // from: crates/renderfi/examples/guide_forms.rs#notes-editor

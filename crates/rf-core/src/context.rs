@@ -209,6 +209,17 @@ impl Context {
         self.tree.clear_dirty();
     }
 
+    /// The content of `node` changed outside its properties (a text
+    /// field's text buffer): lay it out and paint it again, like a changed
+    /// layout property would.
+    pub fn mark_layout_dirty(&mut self, node: NodeId) {
+        if self.tree.get(node).is_some() {
+            self.tree.mark(node, dirty::LAYOUT | dirty::PAINT);
+            self.layout_version += 1;
+            self.paint_version += 1;
+        }
+    }
+
     // ---- mutation (owner thread) ----------------------------------------
 
     pub fn create(&mut self, ty: impl IntoAtom) -> Result<NodeId, Error> {
@@ -345,6 +356,11 @@ impl Context {
     pub fn atom_names(&self) -> Vec<Arc<str>> {
         let it = self.shared.interner.read().unwrap();
         (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()
+    }
+
+    /// The atom of a property name (created if new).
+    pub fn atom_of(&self, prop: impl IntoAtom) -> Atom {
+        prop.into_atom(&self.shared.interner)
     }
 
     /// Look up an atom without creating it.

@@ -186,8 +186,11 @@ A scriptable editor is one use case, not the product. The core supports it with:
     wheel.
   - Keys: Enter makes a new line (Ctrl+Enter sends `on-submit`; in an
     input Enter submits). Up/Down move by visual line and keep the x.
-    Home/End go to the visual line's ends (End on a wrapped line stops
-    before the space it wraps at), Ctrl+Home/End to the text's ends.
+    Home/End go to the visual line's ends, Ctrl+Home/End to the text's
+    ends. End on a wrapped line goes to its end, and the caret remembers
+    that it is there (upstream) and not at the start of the next line,
+    which is the same offset; a click right of a wrapped line does the
+    same, and Up/Down keep it.
     PageUp/PageDown move and scroll by a view. Ctrl+Left/Right and
     Ctrl+Backspace/Delete work by word (runs of letters, of punctuation,
     and spaces). Shift extends every move. Tab types a tab when
@@ -196,7 +199,10 @@ A scriptable editor is one use case, not the product. The core supports it with:
   - Mouse: a double click selects a word, a triple click a line, and a
     drag after them extends by words or lines. A drag selection outside
     the field scrolls it, faster the further out the pointer is
-    (`is_animating` stays true meanwhile).
+    (`is_animating` stays true meanwhile; the speed is
+    `Ui::set_drag_scroll_speed`, 60 px/s plus 10 per pixel out). Clicks,
+    drags and the IME area see the scrolling and transforms of all the
+    containers around the field.
   - Undo: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Typing at one place (and
     Backspace or Delete runs) merge into one step; a caret move, Enter or a
     paste starts a new one. A step stores only the replaced and inserted
@@ -206,20 +212,50 @@ A scriptable editor is one use case, not the product. The core supports it with:
     reaches to the right edge (like code editors). The IME composition sits
     at the caret on any line, underlined; `ime_area` follows it.
   - Accessibility: role `textbox` with `multiline` set.
-  - Speed: the text is laid out per paragraph (`rf_text::TextBlock`).
-    After an edit the old and new text are compared from both ends, and only
-    the paragraphs in between are laid out again; the others are shared
-    (those after the change just move). The last two layouts are kept, so
-    undoing a big change is fast too. Only the lines in view are drawn.
-    Many paragraphs to lay out (a new text, a new width) are shared out
-    over threads. 10,000 lines (500 KB, Ryzen, release, `--example notes`):
-    first layout or a width change about 6 ms (35 ms on one thread),
-    typing about 0.2 ms per key (edit, layout and display list), a caret
-    move or a wheel step about 0.003 ms, select all about 0.03 ms, undo of
-    replacing everything about 0.25 ms.
-  - Not yet: rich text and boxes inside text fields, raw text inside
-    `<textarea>` in markup (set `text`), a caret that remembers which side
-    of a wrap it is on, bidirectional text.
+  - Text: each field keeps its text in an `rf_text::TextBuffer`: the
+    paragraphs (text between `\n`) in chunks of at most 128, with Fenwick
+    trees over the chunks for counts, bytes and heights. The paragraph at
+    an offset or a height is found in O(log n), and an edit rebuilds only
+    the paragraphs it touches and reports them (`Change`). Character and
+    word moves look at the paragraphs near the caret only. The `text`
+    property follows: at once for an input or a text up to 64 KB, else
+    only when asked (`Ui::get`, `Ui::sync_field_text`, the end of the
+    edit), so typing never copies a big text. When the app sets `text`,
+    the buffer takes over the difference (common start and end).
+  - Speed: the layout is a `TextBlock` on the same chunked list: one
+    `TextLayout` per paragraph. After an edit only the changed paragraphs
+    are laid out and spliced in; the others are shared. A big edit keeps
+    the layouts it removed, so its undo does not lay them out again. Only
+    the lines in view are drawn. Many paragraphs to lay out (a new text, a
+    new width) are shared out over threads. Ryzen, release, `--example
+    notes -- --all` (ms):
+
+    | lines (size)    | first layout | typing | caret down | wheel step | select all | replace all | undo of it | key + undo |
+    |-----------------|------------:|-------:|-----------:|-----------:|-----------:|------------:|-----------:|-----------:|
+    | 10,000 (0.5 MB) | 15  | 0.023 | 0.004 | 0.003 | 0.02 | 2.6 | 2.5 | 0.022 |
+    | 100,000 (5 MB)  | 44  | 0.023 | 0.004 | 0.003 | 0.03 | 30  | 8   | 0.022 |
+    | 1,000,000 (52 MB) | 456 | 0.023 | 0.004 | 0.004 | 0.02 | 395 | 74 | 0.022 |
+
+    (Before the buffer, typing at 10,000 lines cost 0.2 ms and grew with
+    the text.)
+  - Rich text (the ground for a rich text editor): the buffer holds styled
+    runs per paragraph (`rf_text::Attrs`: bold, italic, underline, colour,
+    link). Edits keep and split them, typed text takes the style before it
+    (or one chosen at the caret), and each run is a text piece in the
+    layout (glyphs carry their colour; colour 0 still follows the node's
+    colour). Links and underlines are drawn as lines. API:
+    `Ui::field_toggle_style(node, FieldStyle::Bold)`, `field_set_color`,
+    `field_set_link`, `field_style`, `field_rich_text`, `field_html`,
+    `set_field_html`; `set_rich_text` turns on Ctrl+B/I/U and HTML paste.
+    `copy_selection` gives text and HTML, `paste(text, html)` takes them
+    (the app moves them to and from the clipboard as `text/plain` and
+    `text/html`). Style changes are undo steps. A plain field has no runs
+    and pays nothing.
+  - Markup: the content of `<textarea>` is its text, kept as written (as
+    in HTML: spaces and line breaks stay, one line break after the tag is
+    dropped).
+  - Not yet: boxes inside text fields, bidirectional text, paragraph
+    styles (lists, headings) in rich text.
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes

@@ -111,6 +111,8 @@ pub(crate) struct EditView {
     pub anchor: usize,
     /// Byte length of an IME composition shown at the caret (0 = none).
     pub preedit: usize,
+    /// The caret is at the end of a wrapped line, not at the start of the next.
+    pub upstream: bool,
 }
 
 /// What styling needs besides the tree.
@@ -203,7 +205,7 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
-    fields: crate::textfield::FieldCache,
+    pub(crate) fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
@@ -640,8 +642,9 @@ fn pieces<'a>(
         if hidden {
             text = Cow::Owned(mask_text(&text));
         }
-        // a password field shows no composition (input methods are off there, as in browsers)
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden) {
+        // a password field shows no composition (input methods are off there,
+        // as in browsers); a textarea shows it in its own layout (textfield.rs)
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden && !is_kind(ctx, node, types.textarea)) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
             let at = caret.min(base.len());
@@ -1919,7 +1922,14 @@ impl FrameState {
                     }
                     let w = final_widths(ctx, id, types, &own, content.width);
                     if is_kind(ctx, id, types.textarea) {
-                        field = p.list.first().map(|piece| self.fields.layout(ctx, fonts, &set, id, piece, &own, w));
+                        let ime = inputs.ime.filter(|i| i.0 == id).map(|i| (i.1, i.2));
+                        // drop the old block first: the field then changes it in place
+                        nl.field = None;
+                        if let Some(piece) = p.list.first() {
+                            let (block, shows_placeholder) = self.fields.layout(ctx, fonts, &set, id, piece, p.placeholder, &own, w, ime);
+                            field = Some(block);
+                            placeholder = shows_placeholder;
+                        }
                         None
                     } else {
                         let boxes = boxes_at(&p.inlines, |c| self.inline.get(&c).map(|b| b.bx));
