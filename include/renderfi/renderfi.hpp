@@ -159,6 +159,28 @@ public:
     RfAction nextAction() { RfAction pAction{}; check(ctx_, rfNextAction(ctx_, &pAction), "rfNextAction"); return pAction; }
     /// Update and render the root headlessly (CPU backend) into a PNG.
     RfResult renderToPng(const RfRenderToPngInfo* pInfo) { return check(ctx_, rfRenderToPng(ctx_, pInfo), "rfRenderToPng"); }
+    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
+    RfResult codeEditorRegister() { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
+    /// Give a code editor a new text (undo, folds and diagnostics start over).
+    RfResult codeEditorSetText(RfNode node, std::string_view text) { return check(ctx_, rfCodeEditorSetText(ctx_, node, text.data(), text.size()), "rfCodeEditorSetText"); }
+    /// The whole text of a code editor. Valid until the next call of this function or a dump call.
+    std::string_view codeEditorGetText(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetText(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetText"); return std::string_view(pText, pTextLength); }
+    /// Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.
+    RfResult codeEditorSetLanguage(RfNode node, std::string_view language) { return check(ctx_, rfCodeEditorSetLanguage(ctx_, node, language.data(), language.size()), "rfCodeEditorSetLanguage"); }
+    /// Set the diagnostics of a code editor (they replace the ones before).
+    RfResult codeEditorSetDiagnostics(RfNode node, const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount) { return check(ctx_, rfCodeEditorSetDiagnostics(ctx_, node, pDiagnostics, diagnosticCount), "rfCodeEditorSetDiagnostics"); }
+    /// Set the gutter markers of a code editor (they replace the ones before).
+    RfResult codeEditorSetMarkers(RfNode node, const RfCodeMarker* pMarkers, uint32_t markerCount) { return check(ctx_, rfCodeEditorSetMarkers(ctx_, node, pMarkers, markerCount), "rfCodeEditorSetMarkers"); }
+    /// Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).
+    RfResult codeEditorSetFoldRanges(RfNode node, const RfCodeFoldRange* pRanges, uint32_t rangeCount) { return check(ctx_, rfCodeEditorSetFoldRanges(ctx_, node, pRanges, rangeCount), "rfCodeEditorSetFoldRanges"); }
+    /// Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.
+    RfResult codeEditorFold(RfNode node, uint32_t line, RfBool32 fold) { return check(ctx_, rfCodeEditorFold(ctx_, node, line, fold), "rfCodeEditorFold"); }
+    /// Paste text at every caret (one line per caret when the counts match).
+    RfResult codeEditorPaste(RfNode node, std::string_view text) { return check(ctx_, rfCodeEditorPaste(ctx_, node, text.data(), text.size()), "rfCodeEditorPaste"); }
+    /// Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.
+    RfResult codeEditorApplyEdits(RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount) { return check(ctx_, rfCodeEditorApplyEdits(ctx_, node, pEdits, editCount), "rfCodeEditorApplyEdits"); }
+    /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.
+    RfCodeEvent codeEditorNextEvent(RfNode node) { RfCodeEvent pEvent{}; check(ctx_, rfCodeEditorNextEvent(ctx_, node, &pEvent), "rfCodeEditorNextEvent"); return pEvent; }
 
 private:
     RfContext ctx_ = nullptr;

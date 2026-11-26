@@ -12,6 +12,7 @@
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
 pub mod generated;
+mod code;
 mod native;
 mod schema;
 
@@ -1612,6 +1613,7 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
 }
 
 // The compiler rejects the build if any function differs from the spec.
+pub use code::*;
 pub use native::*;
 pub use schema::*;
 crate::rf_check_signatures!();
