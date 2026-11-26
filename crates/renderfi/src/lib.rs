@@ -23,6 +23,7 @@ mod input;
 mod markup;
 mod vectors;
 
+pub use data::Row;
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{

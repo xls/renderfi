@@ -242,6 +242,25 @@ pub struct RfAction {
     pub dy: f32,
 }
 
+/// One named value of a data list row.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfField {
+    pub name: *const c_char,
+    pub nameLength: usize,
+    pub value: RfValue,
+}
+
+/// One row of a data list: a key unique in the list, and its fields.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfRow {
+    pub key: *const c_char,
+    pub keyLength: usize,
+    pub pFields: *const RfField,
+    pub fieldCount: u32,
+}
+
 /// Parameters for rfCreateContext.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -336,6 +355,7 @@ pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, us
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
+pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
@@ -373,6 +393,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
+        const _: $crate::generated::PFN_rfSetList = rfSetList;
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
@@ -409,6 +430,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetLanguageText", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetData", "owner"),
+    ("rfSetList", "owner"),
     ("rfBind", "owner"),
     ("rfInput", "owner"),
     ("rfNextAction", "owner"),

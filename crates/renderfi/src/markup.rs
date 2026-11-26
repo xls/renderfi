@@ -4,15 +4,17 @@
 //! `Context::create`, every attribute `Context::set` (or `Ui::set_style` for
 //! `style`). There is no markup-only behaviour to keep in sync.
 
+use crate::data::Template;
 use crate::{Diagnostic, Error, NodeId, Ui, atoms};
 use rf_markup::{AttrValue, Document, NodeKind, Pos};
+use std::sync::Arc;
 
 impl Ui {
     /// Parse markup and build its single root element (not attached anywhere).
     /// `<style>` blocks become a stylesheet named after the new root.
     /// On any error nothing is created and all problems are returned.
     pub fn load_markup(&mut self, src: &str) -> Result<NodeId, Vec<Diagnostic>> {
-        let doc = rf_markup::parse_document(src)?;
+        let doc = Arc::new(rf_markup::parse_document(src)?);
         let roots: Vec<usize> = doc.roots.iter().copied().filter(|&i| matches!(doc.nodes[i].kind, NodeKind::Element { .. })).collect();
         if roots.len() != 1 {
             let pos = roots.get(1).map_or(Pos { line: 1, col: 1 }, |&i| doc.nodes[i].pos);
@@ -25,8 +27,8 @@ impl Ui {
             Some(root) if errors.is_empty() => {
                 if !doc.stylesheets.is_empty() {
                     let mut merged = rf_markup::Stylesheet::default();
-                    for s in doc.stylesheets {
-                        merged.rules.extend(s.rules);
+                    for s in &doc.stylesheets {
+                        merged.rules.extend(s.rules.iter().cloned());
                     }
                     self.put_stylesheet(&sheet_name(root), merged);
                 }
@@ -65,7 +67,7 @@ impl Ui {
         Ok(new)
     }
 
-    fn build_element(&mut self, doc: &Document, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+    pub(crate) fn build_element(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let mnode = &doc.nodes[i];
         let NodeKind::Element { tag, attrs } = &mnode.kind else { return None };
         let node = match self.ctx.create(tag.as_str()) {
@@ -77,9 +79,15 @@ impl Ui {
             }
         };
         created.push(node);
+        let is_repeat = self.is_type(node, atoms::REPEAT);
+        let mut each = None;
 
         for a in attrs {
             let r = match &a.value {
+                AttrValue::Binding(expr) if is_repeat && a.name == "each" => {
+                    each = Some((self.data.scoped(expr.trim()), a.pos));
+                    continue;
+                }
                 AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
                 AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
                 AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
@@ -89,12 +97,35 @@ impl Ui {
                         errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
                         continue;
                     }
-                    self.bind(node, &a.name, path)
+                    let Some(path) = self.data.scoped(path) else {
+                        errors.push(diag(a.pos, format!("{{{path}}}: item.* only works inside <repeat each={{...}}>")));
+                        continue;
+                    };
+                    self.bind(node, &a.name, &path)
                 }
             };
             if let Err(e) = r {
                 errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e)));
             }
+        }
+
+        if is_repeat {
+            // the children are a template, built once per row of the list
+            let Some((Some(path), _)) = each else {
+                let pos = each.map_or(mnode.pos, |e| e.1);
+                errors.push(diag(pos, "<repeat> needs each={list.path} (a data path)".into()));
+                return Some(node);
+            };
+            let children: Vec<usize> = mnode.children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
+            let template = Arc::new(Template { doc: doc.clone(), children });
+            // build one row now to report template errors at load time
+            let mut check = Vec::new();
+            for n in self.instantiate(&template, "item.check", &mut check) {
+                let _ = self.ctx.destroy(n);
+            }
+            errors.extend(check);
+            self.add_repeat(node, &path, template);
+            return Some(node);
         }
 
         let has_text = self.ctx.type_info(node).is_some_and(|t| t.property(atoms::TEXT).is_some());

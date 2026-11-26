@@ -213,6 +213,21 @@ typedef struct RfAction {
     float dy;
 } RfAction;
 
+/* One named value of a data list row. */
+typedef struct RfField {
+    const char* name;
+    size_t nameLength;
+    RfValue value;
+} RfField;
+
+/* One row of a data list: a key unique in the list, and its fields. */
+typedef struct RfRow {
+    const char* key;
+    size_t keyLength;
+    const RfField* pFields;
+    uint32_t fieldCount;
+} RfRow;
+
 /* Parameters for rfCreateContext. */
 typedef struct RfContextCreateInfo {
     RfStructureType sType;
@@ -285,6 +300,7 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* n
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
@@ -412,6 +428,12 @@ RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nam
  * path (in, len=pathLength)
  */
 RF_API RfResult RF_CALL rfSetData(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
+
+/* Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes). [thread: owner]
+ * path (in, len=pathLength)
+ * pRows (in, len=rowCount, optional)
+ */
+RF_API RfResult RF_CALL rfSetList(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 
 /* Bind a node property to a data path. [thread: owner]
  * path (in, len=pathLength)

@@ -41,6 +41,8 @@ pub struct Field {
     pub ty: CType,
     pub name: String,
     pub array: Option<u32>,
+    /// For pointer fields: the field holding the element count.
+    pub len: Option<String>,
     pub doc: String,
 }
 
@@ -226,8 +228,13 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 }
                 Item::Struct(s) => {
                     let doc = take_doc(&mut t, 2);
+                    let mut len = None;
+                    if let Some(l) = t.last().and_then(|x| x.strip_prefix("len=")) {
+                        len = Some(l.to_string());
+                        t.pop();
+                    }
                     let (ty, name, array) = split_type_name(&t).map_err(err)?;
-                    s.fields.push(Field { ty, name, array, doc });
+                    s.fields.push(Field { ty, name, array, len, doc });
                 }
                 Item::Fn(f) => {
                     let doc = take_doc(&mut t, 3);
@@ -417,6 +424,13 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                     }
                     if f.ty.base == "void" && f.ty.ptr == 0 {
                         return Err(format!(" {}.{}: void field", s.name, f.name));
+                    }
+                }
+                for f in &s.fields {
+                    if let Some(l) = &f.len {
+                        if f.ty.ptr == 0 || !s.fields.iter().any(|g| &g.name == l) {
+                            return Err(format!(" {}.{}: len= needs a pointer field and an existing count field", s.name, f.name));
+                        }
                     }
                 }
                 if let Some(st) = &s.stype {

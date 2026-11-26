@@ -64,10 +64,11 @@ pub fn schema(spec: &Spec) -> String {
                     .iter()
                     .map(|f| {
                         format!(
-                            "{{\"name\": {}, \"type\": {}, \"array\": {}, \"doc\": {}}}",
+                            "{{\"name\": {}, \"type\": {}, \"array\": {}, \"len\": {}, \"doc\": {}}}",
                             q(&f.name),
                             q(&f.ty.c()),
                             f.array.map(|n| n.to_string()).unwrap_or("null".into()),
+                            f.len.as_deref().map(q).unwrap_or("null".into()),
                             q(&f.doc)
                         )
                     })

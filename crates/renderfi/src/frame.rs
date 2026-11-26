@@ -405,7 +405,7 @@ impl FrameState {
         std::mem::take(&mut self.warnings)
     }
 
-    fn warn(&mut self, w: String) {
+    pub(crate) fn warn(&mut self, w: String) {
         if self.warned.insert(w.clone()) {
             self.warnings.push(w);
         }

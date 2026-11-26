@@ -99,77 +99,88 @@
       {"name": "RF_PROPERTY_READ_ONLY_BIT", "value": 16, "doc": "Computed by the engine; cannot be set."}
     ]},
     {"kind": "struct", "name": "RfValue", "sType": null, "doc": "A tagged value. Deliberately not a union so every FFI can bind it.", "fields": [
-      {"name": "type", "type": "RfValueType", "array": null, "doc": "Which fields are meaningful."},
-      {"name": "unit", "type": "RfLengthUnit", "array": null, "doc": "RF_VALUE_TYPE_LENGTH only."},
-      {"name": "integer", "type": "int64_t", "array": null, "doc": "BOOL, INT, COLOR, ATOM, NODE."},
-      {"name": "number", "type": "double", "array": 4, "doc": "FLOAT, LENGTH (number[0]), EDGES (all four)."},
-      {"name": "string", "type": "const char*", "array": null, "doc": "STRING: UTF-8, not necessarily NUL terminated."},
-      {"name": "stringLength", "type": "size_t", "array": null, "doc": "STRING: length in bytes."}
+      {"name": "type", "type": "RfValueType", "array": null, "len": null, "doc": "Which fields are meaningful."},
+      {"name": "unit", "type": "RfLengthUnit", "array": null, "len": null, "doc": "RF_VALUE_TYPE_LENGTH only."},
+      {"name": "integer", "type": "int64_t", "array": null, "len": null, "doc": "BOOL, INT, COLOR, ATOM, NODE."},
+      {"name": "number", "type": "double", "array": 4, "len": null, "doc": "FLOAT, LENGTH (number[0]), EDGES (all four)."},
+      {"name": "string", "type": "const char*", "array": null, "len": null, "doc": "STRING: UTF-8, not necessarily NUL terminated."},
+      {"name": "stringLength", "type": "size_t", "array": null, "len": null, "doc": "STRING: length in bytes."}
     ]},
     {"kind": "struct", "name": "RfRect", "sType": null, "doc": "Axis aligned rectangle in logical pixels.", "fields": [
-      {"name": "x", "type": "float", "array": null, "doc": ""},
-      {"name": "y", "type": "float", "array": null, "doc": ""},
-      {"name": "width", "type": "float", "array": null, "doc": ""},
-      {"name": "height", "type": "float", "array": null, "doc": ""}
+      {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfInputEvent", "sType": null, "doc": "One input event in logical pixels. Fields not used by the type are ignored.", "fields": [
-      {"name": "type", "type": "RfInputType", "array": null, "doc": ""},
-      {"name": "x", "type": "float", "array": null, "doc": ""},
-      {"name": "y", "type": "float", "array": null, "doc": ""},
-      {"name": "dx", "type": "float", "array": null, "doc": ""},
-      {"name": "dy", "type": "float", "array": null, "doc": ""},
-      {"name": "button", "type": "uint32_t", "array": null, "doc": "0 = primary, 1 = secondary, 2 = middle."},
-      {"name": "key", "type": "RfKey", "array": null, "doc": ""},
-      {"name": "character", "type": "uint32_t", "array": null, "doc": "Unicode code point for RF_KEY_CHARACTER."},
-      {"name": "modifiers", "type": "RfModifierFlags", "array": null, "doc": ""},
-      {"name": "text", "type": "const char*", "array": null, "doc": "RF_INPUT_TEXT: UTF-8."},
-      {"name": "textLength", "type": "size_t", "array": null, "doc": ""}
+      {"name": "type", "type": "RfInputType", "array": null, "len": null, "doc": ""},
+      {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "dx", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "0 = primary, 1 = secondary, 2 = middle."},
+      {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": ""},
+      {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "Unicode code point for RF_KEY_CHARACTER."},
+      {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "doc": "RF_INPUT_TEXT: UTF-8."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfAction", "sType": null, "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
-      {"name": "event", "type": "RfActionEvent", "array": null, "doc": ""},
-      {"name": "name", "type": "const char*", "array": null, "doc": "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."},
-      {"name": "nameLength", "type": "size_t", "array": null, "doc": ""},
-      {"name": "node", "type": "RfNode", "array": null, "doc": "The node with the handler."},
-      {"name": "target", "type": "RfNode", "array": null, "doc": "The deepest node under the pointer (the drop target for drag-end)."},
-      {"name": "x", "type": "float", "array": null, "doc": "Pointer position, logical pixels."},
-      {"name": "y", "type": "float", "array": null, "doc": ""},
-      {"name": "dx", "type": "float", "array": null, "doc": "Offset from where the drag started (drag events), else 0."},
-      {"name": "dy", "type": "float", "array": null, "doc": ""}
+      {"name": "event", "type": "RfActionEvent", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": "The node with the handler."},
+      {"name": "target", "type": "RfNode", "array": null, "len": null, "doc": "The deepest node under the pointer (the drop target for drag-end)."},
+      {"name": "x", "type": "float", "array": null, "len": null, "doc": "Pointer position, logical pixels."},
+      {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "dx", "type": "float", "array": null, "len": null, "doc": "Offset from where the drag started (drag events), else 0."},
+      {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfField", "sType": null, "doc": "One named value of a data list row.", "fields": [
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfRow", "sType": null, "doc": "One row of a data list: a key unique in the list, and its fields.", "fields": [
+      {"name": "key", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "keyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "pFields", "type": "const RfField*", "array": null, "len": "fieldCount", "doc": ""},
+      {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
-      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
-      {"name": "pNext", "type": "const void*", "array": null, "doc": "Extension chain, NULL for now."},
-      {"name": "apiVersion", "type": "uint32_t", "array": null, "doc": "RF_MAKE_API_VERSION of the API the caller was written against."},
-      {"name": "workerThreads", "type": "uint32_t", "array": null, "doc": "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
-      {"name": "loadDefaultFonts", "type": "RfBool32", "array": null, "doc": "Load the bundled Noto Sans fonts."}
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": "Extension chain, NULL for now."},
+      {"name": "apiVersion", "type": "uint32_t", "array": null, "len": null, "doc": "RF_MAKE_API_VERSION of the API the caller was written against."},
+      {"name": "workerThreads", "type": "uint32_t", "array": null, "len": null, "doc": "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
+      {"name": "loadDefaultFonts", "type": "RfBool32", "array": null, "len": null, "doc": "Load the bundled Noto Sans fonts."}
     ]},
     {"kind": "struct", "name": "RfTypeInfo", "sType": "RF_STRUCTURE_TYPE_TYPE_INFO", "doc": "Reflection data of a node type.", "fields": [
-      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
-      {"name": "pNext", "type": "const void*", "array": null, "doc": ""},
-      {"name": "name", "type": "RfAtom", "array": null, "doc": "e.g. 'box'"},
-      {"name": "base", "type": "RfTypeId", "array": null, "doc": "Base type or 0."},
-      {"name": "propertyCount", "type": "uint32_t", "array": null, "doc": "Properties including inherited ones (index them with rfGetPropertyInfo)."},
-      {"name": "doc", "type": "const char*", "array": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "RfAtom", "array": null, "len": null, "doc": "e.g. 'box'"},
+      {"name": "base", "type": "RfTypeId", "array": null, "len": null, "doc": "Base type or 0."},
+      {"name": "propertyCount", "type": "uint32_t", "array": null, "len": null, "doc": "Properties including inherited ones (index them with rfGetPropertyInfo)."},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
     ]},
     {"kind": "struct", "name": "RfPropertyInfo", "sType": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "doc": "Reflection data of a property.", "fields": [
-      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
-      {"name": "pNext", "type": "const void*", "array": null, "doc": ""},
-      {"name": "name", "type": "RfAtom", "array": null, "doc": "e.g. 'flex-direction'"},
-      {"name": "valueType", "type": "RfValueType", "array": null, "doc": ""},
-      {"name": "flags", "type": "RfPropertyFlags", "array": null, "doc": ""},
-      {"name": "defaultValue", "type": "RfValue", "array": null, "doc": "String data valid for the context's lifetime."},
-      {"name": "pEnumValues", "type": "const RfAtom*", "array": null, "doc": "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."},
-      {"name": "enumValueCount", "type": "uint32_t", "array": null, "doc": ""},
-      {"name": "doc", "type": "const char*", "array": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "RfAtom", "array": null, "len": null, "doc": "e.g. 'flex-direction'"},
+      {"name": "valueType", "type": "RfValueType", "array": null, "len": null, "doc": ""},
+      {"name": "flags", "type": "RfPropertyFlags", "array": null, "len": null, "doc": ""},
+      {"name": "defaultValue", "type": "RfValue", "array": null, "len": null, "doc": "String data valid for the context's lifetime."},
+      {"name": "pEnumValues", "type": "const RfAtom*", "array": null, "len": null, "doc": "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."},
+      {"name": "enumValueCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
     ]},
     {"kind": "struct", "name": "RfRenderToPngInfo", "sType": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "doc": "Headless rendering into a PNG file.", "fields": [
-      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
-      {"name": "pNext", "type": "const void*", "array": null, "doc": ""},
-      {"name": "path", "type": "const char*", "array": null, "doc": "UTF-8 file path."},
-      {"name": "pathLength", "type": "size_t", "array": null, "doc": ""},
-      {"name": "width", "type": "uint32_t", "array": null, "doc": "Logical width."},
-      {"name": "height", "type": "uint32_t", "array": null, "doc": "Logical height."},
-      {"name": "scale", "type": "float", "array": null, "doc": "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."}
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "len": null, "doc": "UTF-8 file path."},
+      {"name": "pathLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": "Logical width."},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": "Logical height."},
+      {"name": "scale", "type": "float", "array": null, "len": null, "doc": "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."}
     ]},
     {"kind": "function", "name": "rfGetApiVersion", "returns": "uint32_t", "thread": "free", "doc": "Version of the implementation, as RF_MAKE_API_VERSION.", "params": []},
     {"kind": "function", "name": "rfCreateContext", "returns": "RfResult", "thread": "free", "doc": "Create a context. The calling thread becomes its owner.", "params": [
@@ -304,6 +315,13 @@
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetList", "returns": "RfResult", "thread": "owner", "doc": "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRows", "type": "const RfRow*", "dir": "in", "len": "rowCount", "optional": true, "doc": ""},
+      {"name": "rowCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfBind", "returns": "RfResult", "thread": "owner", "doc": "Bind a node property to a data path.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -408,6 +426,7 @@
     ]},
     {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
       {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "doc": "Mono by default."}
-    ]}
+    ]},
+    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": []}
   ]
 }

@@ -77,12 +77,35 @@ int main(void) {
     RfResult bad = set(ctx, root, "flex-direction", "diagonal");
     printf("bad value -> %d (RF_ERROR_TYPE_MISMATCH = %d)\n", bad, RF_ERROR_TYPE_MISMATCH);
 
+    /* markup with a data list: rows are built from the template by key */
+    const char* list_markup =
+        "<box style=\"flex-direction: column; gap: 4\">"
+        "  <repeat each={files} style=\"flex-direction: column\">"
+        "    <text text={item.name} color={item.color}/>"
+        "  </repeat>"
+        "</box>";
+    RfNode list;
+    CHECK(rfLoadMarkup(ctx, list_markup, strlen(list_markup), &list));
+    CHECK(rfAppendChild(ctx, root, list));
+    RfField f1[2] = { { "name", 4, str("main.c") }, { "color", 5, str("#8ec5ff") } };
+    RfField f2[2] = { { "name", 4, str("renderfi.h") }, { "color", 5, str("#ffa040") } };
+    RfRow rows[2] = { { "a", 1, f1, 2 }, { "b", 1, f2, 2 } };
+    CHECK(rfSetList(ctx, "files", 5, rows, 2));
+
+    /* errors carry readable diagnostics */
+    RfNode bad_node;
+    if (rfLoadMarkup(ctx, "<box><nope/></box>", 18, &bad_node) == RF_ERROR_PARSE) {
+        const char* msg; size_t len;
+        rfGetLastError(ctx, &msg, &len);
+        printf("markup error: %.*s\n", (int)len, msg);
+    }
+
     pthread_t th;
     Job job = { ctx, root };
     pthread_create(&th, NULL, worker, &job);
     pthread_join(th, NULL);
 
-    CHECK(rfUpdate(ctx, 640, 240));
+    CHECK(rfUpdate(ctx, 640, 300));
     RfRect r;
     CHECK(rfGetLayout(ctx, body, &r));
     printf("body text at %.0f,%.0f size %.0fx%.0f\n", r.x, r.y, r.width, r.height);
@@ -92,7 +115,7 @@ int main(void) {
     printf("title font-size = %.0f\n", got.number[0]);
 
     const char* out = "out/hello_c.png";
-    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 240, 1.0f };
+    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 300, 1.0f };
     CHECK(rfRenderToPng(ctx, &ri));
     printf("wrote %s\n", out);
     rfDestroyContext(ctx);

@@ -134,8 +134,13 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - There is no virtual tree and no diffing. The tree is retained, so a
   change goes straight to the properties that use it, like SolidJS signals.
   This is the fastest model and needs no framework on top.
-- Next: lists bound to data (`each={scene.nodes}` with a template and keys),
-  computed values, and setting data from other threads through `Remote`.
+- Lists: `<repeat each={scene.objects}>` builds its children once per row
+  of `Ui::set_list(path, rows)` (C: `rfSetList`). Inside, `{item.name}` is
+  the ordinary data path `scene.objects.<key>.name`. Rows are keyed: new
+  rows are built, removed rows destroyed, moved rows moved, and kept rows
+  keep their nodes and state.
+- Next: virtualized repeats (build only visible rows), computed values,
+  and setting data from other threads through `Remote`.
 
 ### 2.4.2 Built-in behaviour
 

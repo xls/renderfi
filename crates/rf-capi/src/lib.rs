@@ -14,7 +14,7 @@
 pub mod generated;
 
 use generated::*;
-use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
 use std::collections::VecDeque;
 use renderfi::{LengthUnit, Registry};
 use std::cell::{RefCell, UnsafeCell};
@@ -736,6 +736,39 @@ pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, path
         match ui.set_data(p, v).first() {
             None => RF_SUCCESS,
             Some((_, e)) => fail(err(e), format!("a property bound to '{p}' rejected the value: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetList(context: RfContext, path: *const c_char, pathLength: usize, pRows: *const RfRow, rowCount: u32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if pRows.is_null() && rowCount > 0 {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let rows_c = if rowCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pRows, rowCount as usize) } };
+        let mut rows = Vec::with_capacity(rows_c.len());
+        for r in rows_c {
+            let Some(key) = (unsafe { str_arg(r.key, r.keyLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+            if r.pFields.is_null() && r.fieldCount > 0 {
+                return RF_ERROR_INVALID_ARGUMENT;
+            }
+            let fields = if r.fieldCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(r.pFields, r.fieldCount as usize) } };
+            let mut row = Row::new(key);
+            for f in fields {
+                let (Some(name), Some(v)) = (unsafe { str_arg(f.name, f.nameLength) }, value_from_c(&f.value)) else { return RF_ERROR_INVALID_ARGUMENT };
+                row = row.with(name, v);
+            }
+            rows.push(row);
+        }
+        match ui.set_list(p, rows).first() {
+            None => RF_SUCCESS,
+            Some((_, e)) => fail(err(e), format!("a property bound to a row of '{p}' rejected a value: {e}")),
         }
     })
 }

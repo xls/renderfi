@@ -553,3 +553,54 @@ fn rich_text_spans() {
     let e = ui.load_markup(r#"<text>a <b>x <code>y</code></b></text>"#).unwrap_err();
     assert!(e[0].message.contains("cannot be inside"), "{e:?}");
 }
+
+#[test]
+fn repeat_builds_rows_by_key() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box id="list" style="flex-direction: column">
+                 <repeat each={scene.objects} style="flex-direction: column">
+                   <box class="row" on-click="select"><text text={item.name}/></box>
+                 </repeat>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let rep = ui.context().node(root).unwrap().children[0];
+    assert!(ui.context().node(rep).unwrap().children.is_empty(), "no rows yet");
+    let names = |ui: &Ui| -> Vec<String> {
+        ui.find_by_class("row")
+            .iter()
+            .map(|&r| {
+                let t = ui.context().node(r).unwrap().children[0];
+                ui.get(t, "text").unwrap().as_str().unwrap().to_string()
+            })
+            .collect()
+    };
+    ui.set_list("scene.objects", vec![Row::new("cam").with("name", "Camera"), Row::new("cube").with("name", "Cube")]);
+    assert_eq!(names(&ui), ["Camera", "Cube"]);
+    let cube_row = ui.find_by_class("row")[1];
+
+    // rename + reorder + add: the cube keeps its node
+    ui.set_list(
+        "scene.objects",
+        vec![Row::new("cube").with("name", "Cube.001"), Row::new("light").with("name", "Light"), Row::new("cam").with("name", "Camera")],
+    );
+    assert_eq!(names(&ui), ["Cube.001", "Light", "Camera"]);
+    assert_eq!(ui.find_by_class("row")[0], cube_row, "kept rows keep their nodes");
+
+    // remove
+    ui.set_list("scene.objects", vec![Row::new("light").with("name", "Light")]);
+    assert_eq!(names(&ui), ["Light"]);
+    assert!(ui.context().node(cube_row).is_none(), "removed rows are destroyed");
+    assert_eq!(ui.data("scene.objects.cube.name"), None, "and their data forgotten");
+    ui.set_list("scene.objects", vec![]);
+    assert!(names(&ui).is_empty());
+    ui.update(200.0, 200.0);
+    assert!(ui.take_warnings().is_empty());
+
+    // item.* outside a repeat is an error
+    let e = ui.load_markup(r#"<text text={item.name}/>"#).unwrap_err();
+    assert!(e[0].message.contains("inside <repeat"), "{e:?}");
+}

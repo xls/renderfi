@@ -177,6 +177,19 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   float dy ""
 end
 
+struct RfField "One named value of a data list row."
+  const char* name ""
+  size_t nameLength ""
+  RfValue value ""
+end
+
+struct RfRow "One row of a data list: a key unique in the list, and its fields."
+  const char* key ""
+  size_t keyLength ""
+  const RfField* pFields len=fieldCount ""
+  uint32_t fieldCount ""
+end
+
 struct RfContextCreateInfo stype=RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO "Parameters for rfCreateContext."
   RfStructureType sType ""
   const void* pNext "Extension chain, NULL for now."
@@ -377,6 +390,14 @@ fn rfSetData -> RfResult thread=owner "Set a data value; every property bound to
   in const RfValue* pValue ""
 end
 
+fn rfSetList -> RfResult thread=owner "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes)."
+  in RfContext context ""
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+  in const RfRow* pRows len=rowCount optional ""
+  in uint32_t rowCount ""
+end
+
 fn rfBind -> RfResult thread=owner "Bind a node property to a data path."
   in RfContext context ""
   in RfNode node ""
@@ -501,4 +522,7 @@ end
 
 type code : span "Monospace rich text."
   prop font-family enum(sans|mono) mono flags=layout,inherited "Mono by default."
+end
+
+type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed."
 end
