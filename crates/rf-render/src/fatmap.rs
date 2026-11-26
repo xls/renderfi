@@ -302,7 +302,10 @@ impl FatmapRenderer {
                                 // only moved: still on the pixel grid (gray: the GPU's
                                 // shader for transforms has no LCD text)
                                 Some(moved) => self.text.draw(ctx, fonts, *color, &moved, render, scale, false, pass.size, (0.0, 0.0), &mut pass.keep_images),
-                                None => pass.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t)),
+                                None => {
+                                    pass.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t));
+                                    self.text.draw_color_transformed(ctx, fonts, *color, glyphs, t, scale, &mut pass.keep_images);
+                                }
                             },
                         }
                         pass.glyphs += glyphs.len();

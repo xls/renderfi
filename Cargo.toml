@@ -23,6 +23,7 @@ members = [
     "crates/rf-image",
     "crates/rf-vulkan",
     "crates/rf-metal",
+    "crates/rf-d3d12",
     "crates/rf-term",
     "crates/rf-dbus",
     "crates/rf-access",

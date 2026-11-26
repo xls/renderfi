@@ -1,6 +1,6 @@
 //! Vector images: SVG parsed once into display-list paths, then reused.
 
-use rf_render::{DisplayList, Rect, FillRule, LineCap, LineJoin, Paint, Path, PathVerb, Spread, StrokeStyle, Transform, mul, with_opacity};
+use rf_render::{DisplayList, FillRule, Paint, Path, Rect, StrokeStyle, Transform, mul, svg, with_opacity};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,32 +32,15 @@ pub struct VectorImage {
 impl VectorImage {
     pub fn parse(src: &str) -> Result<VectorImage, rf_svg::Error> {
         let svg = rf_svg::parse(src)?;
+        let src = |p: &rf_svg::Paint| svg::paint(p).map_or(Src::Current, Src::Paint);
         let items = svg
             .items
             .into_iter()
             .map(|it| Item {
-                path: Arc::new(Path::new(it.path.iter().map(verb).collect())),
+                path: Arc::new(Path::new(svg::verbs(&it.path))),
                 transform: it.transform,
-                fill: it.fill.map(|p| (src_paint(p), rule(it.fill_rule), it.fill_opacity)),
-                stroke: it.stroke.map(|s| {
-                    let style = StrokeStyle {
-                        width: s.width,
-                        cap: match s.cap {
-                            rf_svg::LineCap::Butt => LineCap::Butt,
-                            rf_svg::LineCap::Round => LineCap::Round,
-                            rf_svg::LineCap::Square => LineCap::Square,
-                        },
-                        join: match s.join {
-                            rf_svg::LineJoin::Miter => LineJoin::Miter,
-                            rf_svg::LineJoin::Round => LineJoin::Round,
-                            rf_svg::LineJoin::Bevel => LineJoin::Bevel,
-                        },
-                        miter_limit: s.miter_limit,
-                        dash: s.dash.into(),
-                        dash_offset: s.dash_offset,
-                    };
-                    (src_paint(s.paint), style, s.opacity)
-                }),
+                fill: it.fill.map(|p| (src(&p), svg::fill_rule(it.fill_rule), it.fill_opacity)),
+                stroke: it.stroke.map(|s| (src(&s.paint), svg::stroke_style(&s), s.opacity)),
                 opacity: it.opacity,
             })
             .collect();
@@ -77,67 +60,11 @@ impl VectorImage {
             let op = opacity * it.opacity;
             let resolve = |p: &Src, extra: f32| match p {
                 Src::Current => Paint::Solid(with_opacity(current_color, op * extra)),
-                Src::Paint(p) => fade(p, op * extra),
+                Src::Paint(p) => svg::fade(p, op * extra),
             };
             let fill = it.fill.as_ref().map(|(p, r, o)| (resolve(p, *o), *r));
             let stroke = it.stroke.as_ref().map(|(p, st, o)| (resolve(p, *o), st.clone()));
             dl.path(it.path.clone(), mul(&place, &it.transform), fill, stroke);
-        }
-    }
-}
-
-fn verb(c: &rf_svg::PathCmd) -> PathVerb {
-    match *c {
-        rf_svg::PathCmd::MoveTo(x, y) => PathVerb::MoveTo(x, y),
-        rf_svg::PathCmd::LineTo(x, y) => PathVerb::LineTo(x, y),
-        rf_svg::PathCmd::QuadTo(a, b, x, y) => PathVerb::QuadTo(a, b, x, y),
-        rf_svg::PathCmd::CubicTo(a, b, c, d, x, y) => PathVerb::CubicTo(a, b, c, d, x, y),
-        rf_svg::PathCmd::Close => PathVerb::Close,
-    }
-}
-
-fn rule(r: rf_svg::FillRule) -> FillRule {
-    match r {
-        rf_svg::FillRule::NonZero => FillRule::NonZero,
-        rf_svg::FillRule::EvenOdd => FillRule::EvenOdd,
-    }
-}
-
-fn spread(s: rf_svg::Spread) -> Spread {
-    match s {
-        rf_svg::Spread::Pad => Spread::Pad,
-        rf_svg::Spread::Reflect => Spread::Reflect,
-        rf_svg::Spread::Repeat => Spread::Repeat,
-    }
-}
-
-fn src_paint(p: rf_svg::Paint) -> Src {
-    let stops = |s: &[rf_svg::Stop]| -> Arc<[(f32, u32)]> { s.iter().map(|s| (s.offset, s.color)).collect() };
-    match p {
-        rf_svg::Paint::Color(c) => Src::Paint(Paint::Solid(c)),
-        rf_svg::Paint::CurrentColor => Src::Current,
-        rf_svg::Paint::Linear { x1, y1, x2, y2, stops: st, spread: sp, transform } => {
-            Src::Paint(Paint::Linear { x1, y1, x2, y2, stops: stops(&st), spread: spread(sp), transform })
-        }
-        rf_svg::Paint::Radial { cx, cy, r, fx, fy, stops: st, spread: sp, transform } => {
-            Src::Paint(Paint::Radial { cx, cy, r, fx, fy, stops: stops(&st), spread: spread(sp), transform })
-        }
-    }
-}
-
-/// Apply opacity to a paint.
-fn fade(p: &Paint, op: f32) -> Paint {
-    if op >= 1.0 {
-        return p.clone();
-    }
-    let f = |s: &Arc<[(f32, u32)]>| -> Arc<[(f32, u32)]> { s.iter().map(|&(o, c)| (o, with_opacity(c, op))).collect() };
-    match p {
-        Paint::Solid(c) => Paint::Solid(with_opacity(*c, op)),
-        Paint::Linear { x1, y1, x2, y2, stops, spread, transform } => {
-            Paint::Linear { x1: *x1, y1: *y1, x2: *x2, y2: *y2, stops: f(stops), spread: *spread, transform: *transform }
-        }
-        Paint::Radial { cx, cy, r, fx, fy, stops, spread, transform } => {
-            Paint::Radial { cx: *cx, cy: *cy, r: *r, fx: *fx, fy: *fy, stops: f(stops), spread: *spread, transform: *transform }
         }
     }
 }

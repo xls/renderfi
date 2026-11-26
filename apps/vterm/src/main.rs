@@ -78,11 +78,9 @@ fn main() {
     let mut ui = Ui::new();
     // theme.css is in the binary; RF_ASSETS_DIR=apps/vterm edits it live
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(vterm::view::ASSETS));
-    for f in vterm::add_fallback_fonts(&mut ui) {
-        if verbose {
-            println!("fallback font: {f}");
-        }
-    }
+    // emoji in colour and other scripts come from the fonts of the system
+    // (read when first needed)
+    ui.enable_system_fonts();
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     vt.set_settings(vterm::Settings::from_env());

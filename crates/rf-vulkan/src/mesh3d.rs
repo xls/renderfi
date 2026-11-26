@@ -17,8 +17,7 @@
 use crate::gpu::{Error, Gpu, HostBuffer, Image, check};
 use crate::targets::{TARGET_FORMAT, TargetPass};
 use crate::vk::*;
-use crate::FRAMES_IN_FLIGHT;
-use rf_render::gpu::{MESH_VERTEX_SIZE, MeshCache, MeshPush, premultiplied_rgba};
+use rf_render::gpu::{FRAMES_IN_FLIGHT, MESH_VERTEX_SIZE, MeshCache, MeshPush, premultiplied_rgba};
 use rf_render::scene3d::Scene3d;
 use rf_render::soft3d::mat_mul;
 use std::ffi::c_void;

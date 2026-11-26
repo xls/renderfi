@@ -15,11 +15,22 @@ pub enum TextAlign {
     End,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum FontFamily {
-    #[default]
-    Sans,
-    Mono,
+/// `font-family`: the property's text, interned. [`FontFamily::SANS`] and
+/// [`FontFamily::MONO`] are the two built-in families; for any other value
+/// (a family name, a list) the UI layer finds the font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontFamily(pub crate::atom::Atom);
+
+impl FontFamily {
+    // (two values no interned string has)
+    pub const SANS: FontFamily = FontFamily(crate::atom::Atom::NONE);
+    pub const MONO: FontFamily = FontFamily(crate::atom::Atom(u32::MAX));
+}
+
+impl Default for FontFamily {
+    fn default() -> Self {
+        FontFamily::SANS
+    }
 }
 
 /// `vertical-align`: where a box inside a text node sits on its line.
@@ -63,6 +74,7 @@ pub struct TextStyle {
     pub color: u32,
     pub font_size: f32,
     pub bold: bool,
+    /// font-style: italic or oblique
     pub italic: bool,
     pub family: FontFamily,
     pub line_height: f32,
@@ -473,7 +485,7 @@ impl TextStyle {
         font_size: 13.0,
         bold: false,
         italic: false,
-        family: FontFamily::Sans,
+        family: FontFamily::SANS,
         line_height: 1.25,
         letter_spacing: 0.0,
         align: TextAlign::Start,
@@ -633,9 +645,13 @@ pub fn compute_layered(
         color: set(a::COLOR).map(color).unwrap_or(parent_text.color),
         font_size: set(a::FONT_SIZE).and_then(|v| v.as_f32()).map(|v| v.max(1.0)).unwrap_or(parent_text.font_size),
         bold: set(a::FONT_WEIGHT).map(|v| atom(v) == a::BOLD).unwrap_or(parent_text.bold),
-        italic: set(a::FONT_STYLE).map(|v| atom(v) == a::ITALIC).unwrap_or(parent_text.italic),
+        italic: set(a::FONT_STYLE).map(|v| atom(v) != a::NORMAL).unwrap_or(parent_text.italic),
         family: set(a::FONT_FAMILY)
-            .map(|v| if atom(v) == a::MONO { FontFamily::Mono } else { FontFamily::Sans })
+            .map(|v| match v.as_str().map(str::trim) {
+                Some("mono") => FontFamily::MONO,
+                Some("sans") | Some("") | None => FontFamily::SANS,
+                Some(list) => FontFamily(ctx.intern(list)),
+            })
             .unwrap_or(parent_text.family),
         line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
         letter_spacing: set(a::LETTER_SPACING).and_then(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(parent_text.letter_spacing),
