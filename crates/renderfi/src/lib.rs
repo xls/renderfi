@@ -38,7 +38,7 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, SubpixelOrder, Surface};
 pub use rf_text::{Font, FontCollection, FontId, TextBlock};
 pub use rf_render::gpu::TargetJob;
 pub use vectors::VectorImage;
@@ -476,6 +476,28 @@ impl Ui {
     pub fn set_pixel_scale(&mut self, scale: f32) {
         if scale > 0.0 && scale != self.frame.pixel_scale {
             self.frame.pixel_scale = scale;
+            self.frame.invalidate_paint();
+        }
+    }
+
+    /// How the color stripes of the screen's pixels are laid out; `None`
+    /// when unknown or when there are none (the default). With an order,
+    /// `font-smooth: auto` draws LCD (subpixel) text at scales below 2. A
+    /// window host passes on what the platform reports.
+    pub fn set_subpixel_order(&mut self, order: Option<SubpixelOrder>) {
+        if order != self.frame.subpixel_order {
+            self.frame.subpixel_order = order;
+            self.frame.invalidate_paint();
+        }
+    }
+
+    /// How much light text is strengthened and the stems of small text are
+    /// widened: 0 (plain coverage) to 1. The default is
+    /// 0.5; a value that is not a number sets the default.
+    pub fn set_text_contrast(&mut self, contrast: f32) {
+        let contrast = contrast.is_finite().then(|| contrast.clamp(0.0, 1.0));
+        if contrast != self.frame.text_contrast {
+            self.frame.text_contrast = contrast;
             self.frame.invalidate_paint();
         }
     }

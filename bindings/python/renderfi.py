@@ -111,6 +111,14 @@ RF_LENGTH_UNIT_PERCENT = 1
 RF_LENGTH_UNIT_AUTO = 2
 RF_LENGTH_UNIT_CALC = 3
 
+RfSubpixelOrder = ctypes.c_int32
+RF_SUBPIXEL_ORDER_UNKNOWN = 0
+RF_SUBPIXEL_ORDER_NONE = 1
+RF_SUBPIXEL_ORDER_RGB = 2
+RF_SUBPIXEL_ORDER_BGR = 3
+RF_SUBPIXEL_ORDER_VERTICAL_RGB = 4
+RF_SUBPIXEL_ORDER_VERTICAL_BGR = 5
+
 RfPropertyFlags = ctypes.c_uint32
 RF_PROPERTY_LAYOUT_BIT = 1
 RF_PROPERTY_PAINT_BIT = 2
@@ -341,6 +349,8 @@ _SIGNATURES = {
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
+    "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
+    "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToPng": (RfResult, [RfContext, ctypes.POINTER(RfRenderToPngInfo)]),

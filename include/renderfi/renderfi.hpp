@@ -126,6 +126,10 @@ public:
     std::string_view dumpAccessibility() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpAccessibility(ctx_, &pText, &pTextLength), "rfDumpAccessibility"); return std::string_view(pText, pTextLength); }
     /// Outline and label the hovered node (type, id, classes, size).
     RfResult setDebugOverlay(RfBool32 enabled) { return check(ctx_, rfSetDebugOverlay(ctx_, enabled), "rfSetDebugOverlay"); }
+    /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
+    RfResult setSubpixelOrder(RfSubpixelOrder order) { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
+    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
+    RfResult setTextContrast(float contrast) { return check(ctx_, rfSetTextContrast(ctx_, contrast), "rfSetTextContrast"); }
     /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
     RfResult focus(RfNode node) { return check(ctx_, rfFocus(ctx_, node), "rfFocus"); }
     /// Take the next queued action, or RF_EMPTY.

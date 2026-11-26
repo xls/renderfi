@@ -91,6 +91,13 @@ pub const ATOMS: &[&str] = &[
     "end",
     "white-space",
     "pre",
+    "font-smooth",
+    "subpixel",
+    "grayscale",
+    "text-rendering",
+    "optimizeLegibility",
+    "geometricPrecision",
+    "optimizeSpeed",
     "vertical-align",
     "baseline",
     "middle",
@@ -273,99 +280,106 @@ pub mod atoms {
     pub const END: Atom = Atom(82);
     pub const WHITE_SPACE: Atom = Atom(83);
     pub const PRE: Atom = Atom(84);
-    pub const VERTICAL_ALIGN: Atom = Atom(85);
-    pub const BASELINE: Atom = Atom(86);
-    pub const MIDDLE: Atom = Atom(87);
-    pub const ID: Atom = Atom(88);
-    pub const CLASS: Atom = Atom(89);
-    pub const CURSOR: Atom = Atom(90);
-    pub const DEFAULT: Atom = Atom(91);
-    pub const POINTER: Atom = Atom(92);
-    pub const TEXT: Atom = Atom(93);
-    pub const MOVE: Atom = Atom(94);
-    pub const EW_RESIZE: Atom = Atom(95);
-    pub const NS_RESIZE: Atom = Atom(96);
-    pub const GRAB: Atom = Atom(97);
-    pub const GRABBING: Atom = Atom(98);
-    pub const NOT_ALLOWED: Atom = Atom(99);
-    pub const CROSSHAIR: Atom = Atom(100);
-    pub const POINTER_EVENTS: Atom = Atom(101);
-    pub const DISABLED: Atom = Atom(102);
-    pub const CHECKED: Atom = Atom(103);
-    pub const ANIMATION: Atom = Atom(104);
-    pub const TRANSITION: Atom = Atom(105);
-    pub const ROLE: Atom = Atom(106);
-    pub const BUTTON: Atom = Atom(107);
-    pub const HEADING: Atom = Atom(108);
-    pub const TEXTBOX: Atom = Atom(109);
-    pub const CHECKBOX: Atom = Atom(110);
-    pub const SWITCH: Atom = Atom(111);
-    pub const SLIDER: Atom = Atom(112);
-    pub const SPINBUTTON: Atom = Atom(113);
-    pub const COMBOBOX: Atom = Atom(114);
-    pub const LISTBOX: Atom = Atom(115);
-    pub const OPTION: Atom = Atom(116);
-    pub const LIST: Atom = Atom(117);
-    pub const LISTITEM: Atom = Atom(118);
-    pub const TAB: Atom = Atom(119);
-    pub const TABLIST: Atom = Atom(120);
-    pub const TABPANEL: Atom = Atom(121);
-    pub const MENUBAR: Atom = Atom(122);
-    pub const MENU: Atom = Atom(123);
-    pub const MENUITEM: Atom = Atom(124);
-    pub const DIALOG: Atom = Atom(125);
-    pub const TOOLTIP: Atom = Atom(126);
-    pub const IMAGE: Atom = Atom(127);
-    pub const GROUP: Atom = Atom(128);
-    pub const TOOLBAR: Atom = Atom(129);
-    pub const STATUSBAR: Atom = Atom(130);
-    pub const SPLITTER: Atom = Atom(131);
-    pub const TREE: Atom = Atom(132);
-    pub const TREEITEM: Atom = Atom(133);
-    pub const LABEL: Atom = Atom(134);
-    pub const LABEL_KEY: Atom = Atom(135);
-    pub const VALUE_TEXT: Atom = Atom(136);
-    pub const LEVEL: Atom = Atom(137);
-    pub const EXPANDED: Atom = Atom(138);
-    pub const TRUE: Atom = Atom(139);
-    pub const FALSE: Atom = Atom(140);
-    pub const SELECTED: Atom = Atom(141);
-    pub const FOCUSABLE: Atom = Atom(142);
-    pub const ON_CLICK: Atom = Atom(143);
-    pub const ON_PRESS: Atom = Atom(144);
-    pub const ON_RELEASE: Atom = Atom(145);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(146);
-    pub const ON_KEY: Atom = Atom(147);
-    pub const ON_HOVER: Atom = Atom(148);
-    pub const ON_DISMISS: Atom = Atom(149);
-    pub const ON_DRAG: Atom = Atom(150);
-    pub const BOX: Atom = Atom(151);
-    pub const TEXT_KEY: Atom = Atom(152);
-    pub const TEXT_ARGS: Atom = Atom(153);
-    pub const SVG: Atom = Atom(154);
-    pub const SRC: Atom = Atom(155);
-    pub const INPUT: Atom = Atom(156);
-    pub const PLACEHOLDER: Atom = Atom(157);
-    pub const PLACEHOLDER_KEY: Atom = Atom(158);
-    pub const ON_CHANGE: Atom = Atom(159);
-    pub const ON_SUBMIT: Atom = Atom(160);
-    pub const TEXTAREA: Atom = Atom(161);
-    pub const TAB_INSERTS: Atom = Atom(162);
-    pub const RESIZES: Atom = Atom(163);
-    pub const AXIS: Atom = Atom(164);
-    pub const HORIZONTAL: Atom = Atom(165);
-    pub const VERTICAL: Atom = Atom(166);
-    pub const INVERT: Atom = Atom(167);
-    pub const SPAN: Atom = Atom(168);
-    pub const B: Atom = Atom(169);
-    pub const CODE: Atom = Atom(170);
-    pub const REPEAT: Atom = Atom(171);
-    pub const ROW_HEIGHT: Atom = Atom(172);
-    pub const FIT: Atom = Atom(173);
-    pub const CONTAIN: Atom = Atom(174);
-    pub const COVER: Atom = Atom(175);
-    pub const FILL: Atom = Atom(176);
-    pub const CANVAS: Atom = Atom(177);
+    pub const FONT_SMOOTH: Atom = Atom(85);
+    pub const SUBPIXEL: Atom = Atom(86);
+    pub const GRAYSCALE: Atom = Atom(87);
+    pub const TEXT_RENDERING: Atom = Atom(88);
+    pub const OPTIMIZELEGIBILITY: Atom = Atom(89);
+    pub const GEOMETRICPRECISION: Atom = Atom(90);
+    pub const OPTIMIZESPEED: Atom = Atom(91);
+    pub const VERTICAL_ALIGN: Atom = Atom(92);
+    pub const BASELINE: Atom = Atom(93);
+    pub const MIDDLE: Atom = Atom(94);
+    pub const ID: Atom = Atom(95);
+    pub const CLASS: Atom = Atom(96);
+    pub const CURSOR: Atom = Atom(97);
+    pub const DEFAULT: Atom = Atom(98);
+    pub const POINTER: Atom = Atom(99);
+    pub const TEXT: Atom = Atom(100);
+    pub const MOVE: Atom = Atom(101);
+    pub const EW_RESIZE: Atom = Atom(102);
+    pub const NS_RESIZE: Atom = Atom(103);
+    pub const GRAB: Atom = Atom(104);
+    pub const GRABBING: Atom = Atom(105);
+    pub const NOT_ALLOWED: Atom = Atom(106);
+    pub const CROSSHAIR: Atom = Atom(107);
+    pub const POINTER_EVENTS: Atom = Atom(108);
+    pub const DISABLED: Atom = Atom(109);
+    pub const CHECKED: Atom = Atom(110);
+    pub const ANIMATION: Atom = Atom(111);
+    pub const TRANSITION: Atom = Atom(112);
+    pub const ROLE: Atom = Atom(113);
+    pub const BUTTON: Atom = Atom(114);
+    pub const HEADING: Atom = Atom(115);
+    pub const TEXTBOX: Atom = Atom(116);
+    pub const CHECKBOX: Atom = Atom(117);
+    pub const SWITCH: Atom = Atom(118);
+    pub const SLIDER: Atom = Atom(119);
+    pub const SPINBUTTON: Atom = Atom(120);
+    pub const COMBOBOX: Atom = Atom(121);
+    pub const LISTBOX: Atom = Atom(122);
+    pub const OPTION: Atom = Atom(123);
+    pub const LIST: Atom = Atom(124);
+    pub const LISTITEM: Atom = Atom(125);
+    pub const TAB: Atom = Atom(126);
+    pub const TABLIST: Atom = Atom(127);
+    pub const TABPANEL: Atom = Atom(128);
+    pub const MENUBAR: Atom = Atom(129);
+    pub const MENU: Atom = Atom(130);
+    pub const MENUITEM: Atom = Atom(131);
+    pub const DIALOG: Atom = Atom(132);
+    pub const TOOLTIP: Atom = Atom(133);
+    pub const IMAGE: Atom = Atom(134);
+    pub const GROUP: Atom = Atom(135);
+    pub const TOOLBAR: Atom = Atom(136);
+    pub const STATUSBAR: Atom = Atom(137);
+    pub const SPLITTER: Atom = Atom(138);
+    pub const TREE: Atom = Atom(139);
+    pub const TREEITEM: Atom = Atom(140);
+    pub const LABEL: Atom = Atom(141);
+    pub const LABEL_KEY: Atom = Atom(142);
+    pub const VALUE_TEXT: Atom = Atom(143);
+    pub const LEVEL: Atom = Atom(144);
+    pub const EXPANDED: Atom = Atom(145);
+    pub const TRUE: Atom = Atom(146);
+    pub const FALSE: Atom = Atom(147);
+    pub const SELECTED: Atom = Atom(148);
+    pub const FOCUSABLE: Atom = Atom(149);
+    pub const ON_CLICK: Atom = Atom(150);
+    pub const ON_PRESS: Atom = Atom(151);
+    pub const ON_RELEASE: Atom = Atom(152);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(153);
+    pub const ON_KEY: Atom = Atom(154);
+    pub const ON_HOVER: Atom = Atom(155);
+    pub const ON_DISMISS: Atom = Atom(156);
+    pub const ON_DRAG: Atom = Atom(157);
+    pub const BOX: Atom = Atom(158);
+    pub const TEXT_KEY: Atom = Atom(159);
+    pub const TEXT_ARGS: Atom = Atom(160);
+    pub const SVG: Atom = Atom(161);
+    pub const SRC: Atom = Atom(162);
+    pub const INPUT: Atom = Atom(163);
+    pub const PLACEHOLDER: Atom = Atom(164);
+    pub const PLACEHOLDER_KEY: Atom = Atom(165);
+    pub const ON_CHANGE: Atom = Atom(166);
+    pub const ON_SUBMIT: Atom = Atom(167);
+    pub const TEXTAREA: Atom = Atom(168);
+    pub const TAB_INSERTS: Atom = Atom(169);
+    pub const RESIZES: Atom = Atom(170);
+    pub const AXIS: Atom = Atom(171);
+    pub const HORIZONTAL: Atom = Atom(172);
+    pub const VERTICAL: Atom = Atom(173);
+    pub const INVERT: Atom = Atom(174);
+    pub const SPAN: Atom = Atom(175);
+    pub const B: Atom = Atom(176);
+    pub const CODE: Atom = Atom(177);
+    pub const REPEAT: Atom = Atom(178);
+    pub const ROW_HEIGHT: Atom = Atom(179);
+    pub const FIT: Atom = Atom(180);
+    pub const CONTAIN: Atom = Atom(181);
+    pub const COVER: Atom = Atom(182);
+    pub const FILL: Atom = Atom(183);
+    pub const CANVAS: Atom = Atom(184);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -422,6 +436,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "line-height", kind: PropKind::Float, default: "1.25", flags: flags::LAYOUT | flags::INHERITED, doc: "Multiple of font-size." },
             BuiltinProp { name: "text-align", kind: PropKind::Enum(&["start", "center", "end"]), default: "start", flags: flags::LAYOUT | flags::INHERITED, doc: "" },
             BuiltinProp { name: "white-space", kind: PropKind::Enum(&["normal", "nowrap", "pre"]), default: "normal", flags: flags::LAYOUT | flags::INHERITED, doc: "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)." },
+            BuiltinProp { name: "font-smooth", kind: PropKind::Enum(&["auto", "subpixel", "grayscale", "none"]), default: "auto", flags: flags::PAINT | flags::INHERITED, doc: "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque." },
+            BuiltinProp { name: "text-rendering", kind: PropKind::Enum(&["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"]), default: "auto", flags: flags::PAINT | flags::INHERITED, doc: "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD." },
             BuiltinProp { name: "vertical-align", kind: PropKind::Enum(&["baseline", "middle", "top", "bottom"]), default: "baseline", flags: flags::LAYOUT, doc: "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line." },
             BuiltinProp { name: "id", kind: PropKind::String, default: "", flags: 0, doc: "Name used by markup, scripts and tests to find the node." },
             BuiltinProp { name: "class", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Space-separated class names for CSS selectors." },

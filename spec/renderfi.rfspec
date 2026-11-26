@@ -137,6 +137,15 @@ enum RfLengthUnit int32_t "Unit of a RF_VALUE_TYPE_LENGTH value."
   RF_LENGTH_UNIT_CALC 3 "calc(): number[0] percent plus number[1] px."
 end
 
+enum RfSubpixelOrder int32_t "How the color stripes of the screen's pixels are laid out (for LCD text)."
+  RF_SUBPIXEL_ORDER_UNKNOWN 0 "Not known: text uses gray smoothing."
+  RF_SUBPIXEL_ORDER_NONE 1 "No stripes (OLED, e-paper, a projector): gray smoothing."
+  RF_SUBPIXEL_ORDER_RGB 2 "Red, green, blue from left to right (most LCD screens)."
+  RF_SUBPIXEL_ORDER_BGR 3 "Blue, green, red from left to right."
+  RF_SUBPIXEL_ORDER_VERTICAL_RGB 4 "Red, green, blue from top to bottom (a rotated screen)."
+  RF_SUBPIXEL_ORDER_VERTICAL_BGR 5 "Blue, green, red from top to bottom."
+end
+
 flags RfPropertyFlags uint32_t "What a property affects and how it behaves."
   RF_PROPERTY_LAYOUT_BIT 1 "Changing it invalidates layout."
   RF_PROPERTY_PAINT_BIT 2 "Changing it invalidates painting only."
@@ -554,6 +563,16 @@ fn rfSetDebugOverlay -> RfResult thread=owner "Outline and label the hovered nod
   in RfBool32 enabled ""
 end
 
+fn rfSetSubpixelOrder -> RfResult thread=owner "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba)."
+  in RfContext context ""
+  in RfSubpixelOrder order ""
+end
+
+fn rfSetTextContrast -> RfResult thread=owner "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5."
+  in RfContext context ""
+  in float contrast ""
+end
+
 fn rfFocus -> RfResult thread=owner "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus."
   in RfContext context ""
   in RfNode node ""
@@ -625,6 +644,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop text-align enum(start|center|end) start flags=layout,inherited ""
   prop white-space enum(normal|nowrap|pre) normal flags=layout,inherited "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."
+  prop font-smooth enum(auto|subpixel|grayscale|none) auto flags=paint,inherited "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."
+  prop text-rendering enum(auto|optimizeLegibility|geometricPrecision|optimizeSpeed) auto flags=paint,inherited "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."
   prop vertical-align enum(baseline|middle|top|bottom) baseline flags=layout "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."

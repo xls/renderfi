@@ -31,6 +31,11 @@
 //! are used. Blending is premultiplied source-over on a UNORM target (not an
 //! sRGB format), so colors blend as encoded values, like fatmap and CSS.
 //!
+//! LCD text ([`KIND_LCD`]) has one coverage per color channel. A backend
+//! that can blend that way (dual-source blending: the shader's second
+//! output is what each channel of the target loses) calls
+//! [`Builder::set_lcd`] for opaque targets. Without it LCD text is gray.
+//!
 //! In a steady frame nothing in the atlas changes and only step 3 uploads data.
 //!
 //! Render targets (textures the backend fills and an image shows) are the

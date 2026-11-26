@@ -1124,6 +1124,37 @@ pub unsafe extern "C" fn rfSetDebugOverlay(context: RfContext, enabled: RfBool32
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSubpixelOrder(context: RfContext, order: RfSubpixelOrder) -> RfResult {
+    use renderfi::SubpixelOrder;
+    let order = match order {
+        RF_SUBPIXEL_ORDER_UNKNOWN | RF_SUBPIXEL_ORDER_NONE => None,
+        RF_SUBPIXEL_ORDER_RGB => Some(SubpixelOrder::Rgb),
+        RF_SUBPIXEL_ORDER_BGR => Some(SubpixelOrder::Bgr),
+        RF_SUBPIXEL_ORDER_VERTICAL_RGB => Some(SubpixelOrder::VRgb),
+        RF_SUBPIXEL_ORDER_VERTICAL_BGR => Some(SubpixelOrder::VBgr),
+        _ => return RF_ERROR_INVALID_ARGUMENT,
+    };
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_subpixel_order(order);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetTextContrast(context: RfContext, contrast: f32) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_text_contrast(contrast);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
 fn key_to_c(k: &Key) -> RfKey {
     match k {
         Key::Char(_) => RF_KEY_CHARACTER,

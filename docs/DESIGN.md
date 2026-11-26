@@ -488,6 +488,49 @@ Complex scripts (Arabic, Indic) will use `harfrust` behind an optional
 generated offline from Unicode data and checked in. Fonts are parsed and laid out
 in Rust; fatmap only rasterizes outlines.
 
+### 5.1 How glyphs are drawn
+
+Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
+
+- **Light hinting** (`rf-text/src/hint.rs`). Like FreeType's "light" mode:
+  only `y` moves, so widths, advances and layout do not change. Per font,
+  once: the shared heights (baseline, x-height, cap height, ascender,
+  descender and their overshoots) are measured from the outlines. Per glyph
+  and device size: the flat parts of the outline are grouped into edges and
+  horizontal stems; edges in a zone go to the zone's pixel row, stems get a
+  whole number of pixels (at least one), and all other points are
+  interpolated. Line baselines are rounded to whole device pixels, so a line
+  shares one grid.
+- **One place for glyph pixels** (`rf-render/src/glyph.rs`), used by the CPU
+  and the GPU backends, so they agree to a level or two. The cache key holds
+  font, glyph, device size, position within the pixel (4 steps on x) and the
+  mode (hinting, smoothing, stem widening).
+- **Smoothing**: gray; LCD (3 samples per pixel across the stripes, FreeType's
+  5-tap filter, RGB / BGR / vertical orders); or on/off pixels.
+- **LCD blending** needs one coverage per color channel. Vulkan uses
+  dual-source blending (`dualSrcBlend`): the fragment shader's second output
+  is what each channel of the target loses. All other shapes output their
+  alpha there, so one pipeline and one draw call still draw everything.
+  fatmap does the same with a multiply and an add. LCD text falls back to
+  gray when the GPU lacks the feature, when the target or the text is not
+  opaque, when the stripe order is unknown, and (for `auto`) at scale 2 and up.
+- **Contrast**: blending is done on encoded colors (§4), which makes light
+  text on dark look thin. The coverage is raised to a power below 1 for light
+  text colors, and stems of small text are widened a little, sideways only
+  (FreeType's and macOS's stem darkening). `Ui::set_text_contrast` (0 to 1)
+  scales both.
+- **CSS** (inherited, so `:root` sets app defaults and a theme can override):
+  `font-smooth: auto | subpixel | grayscale | none` and `text-rendering: auto |
+  optimizeLegibility | geometricPrecision | optimizeSpeed`
+  (`geometricPrecision` turns hinting off for animated or zoomed text).
+- **The screen**: `Ui::set_subpixel_order` (C: `rfSetSubpixelOrder`). The
+  platform layer reports it (`Window::subpixel`: Wayland `wl_output` geometry,
+  X11 `Xft.rgba`, or `RF_SUBPIXEL`).
+
+Gaps: no TrueType bytecode and no horizontal hinting; zones are measured from
+Latin letters only (other scripts get stem fitting but no shared heights);
+transformed text should use `geometricPrecision` and gray smoothing.
+
 Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 `assets/fonts/OFL.txt`), behind the `default-fonts` feature.
 

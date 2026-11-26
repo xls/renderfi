@@ -166,6 +166,17 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
 
+/* How the color stripes of the screen's pixels are laid out (for LCD text). */
+typedef enum RfSubpixelOrder {
+    RF_SUBPIXEL_ORDER_UNKNOWN = 0, /* Not known: text uses gray smoothing. */
+    RF_SUBPIXEL_ORDER_NONE = 1, /* No stripes (OLED, e-paper, a projector): gray smoothing. */
+    RF_SUBPIXEL_ORDER_RGB = 2, /* Red, green, blue from left to right (most LCD screens). */
+    RF_SUBPIXEL_ORDER_BGR = 3, /* Blue, green, red from left to right. */
+    RF_SUBPIXEL_ORDER_VERTICAL_RGB = 4, /* Red, green, blue from top to bottom (a rotated screen). */
+    RF_SUBPIXEL_ORDER_VERTICAL_BGR = 5, /* Blue, green, red from top to bottom. */
+    RF_SUBPIXEL_ORDER_MAX_ENUM = 0x7FFFFFFF
+} RfSubpixelOrder;
+
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
     RF_PROPERTY_LAYOUT_BIT = 0x00000001, /* Changing it invalidates layout. */
@@ -377,6 +388,8 @@ typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
+typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
+typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
@@ -582,6 +595,12 @@ RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pTex
 
 /* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
 RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);
+
+/* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
+RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);
+
+/* How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. [thread: owner] */
+RF_API RfResult RF_CALL rfSetTextContrast(RfContext context, float contrast);
 
 /* Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. [thread: owner] */
 RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);

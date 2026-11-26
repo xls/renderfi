@@ -180,6 +180,21 @@ pub const RF_LENGTH_UNIT_AUTO: RfLengthUnit = 2;
 /// calc(): number[0] percent plus number[1] px.
 pub const RF_LENGTH_UNIT_CALC: RfLengthUnit = 3;
 
+/// How the color stripes of the screen's pixels are laid out (for LCD text).
+pub type RfSubpixelOrder = i32;
+/// Not known: text uses gray smoothing.
+pub const RF_SUBPIXEL_ORDER_UNKNOWN: RfSubpixelOrder = 0;
+/// No stripes (OLED, e-paper, a projector): gray smoothing.
+pub const RF_SUBPIXEL_ORDER_NONE: RfSubpixelOrder = 1;
+/// Red, green, blue from left to right (most LCD screens).
+pub const RF_SUBPIXEL_ORDER_RGB: RfSubpixelOrder = 2;
+/// Blue, green, red from left to right.
+pub const RF_SUBPIXEL_ORDER_BGR: RfSubpixelOrder = 3;
+/// Red, green, blue from top to bottom (a rotated screen).
+pub const RF_SUBPIXEL_ORDER_VERTICAL_RGB: RfSubpixelOrder = 4;
+/// Blue, green, red from top to bottom.
+pub const RF_SUBPIXEL_ORDER_VERTICAL_BGR: RfSubpixelOrder = 5;
+
 /// What a property affects and how it behaves.
 pub type RfPropertyFlags = u32;
 /// Changing it invalidates layout.
@@ -468,6 +483,8 @@ pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfRe
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDumpAccessibility = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
+pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrder) -> RfResult;
+pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
@@ -519,6 +536,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
         const _: $crate::generated::PFN_rfDumpAccessibility = rfDumpAccessibility;
         const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
+        const _: $crate::generated::PFN_rfSetSubpixelOrder = rfSetSubpixelOrder;
+        const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfFocus = rfFocus;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
@@ -569,6 +588,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfDumpTree", "owner"),
     ("rfDumpAccessibility", "owner"),
     ("rfSetDebugOverlay", "owner"),
+    ("rfSetSubpixelOrder", "owner"),
+    ("rfSetTextContrast", "owner"),
     ("rfFocus", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),

@@ -167,6 +167,8 @@ fn main() {
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
+        // the screen's color stripes, for LCD text (it can change with the screen)
+        ui.set_subpixel_order(subpixel_order(window.subpixel()));
         // 3D views that changed (size, frame, camera) are drawn again
         let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
@@ -271,6 +273,17 @@ impl Renderer {
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
         }
+    }
+}
+
+fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
+    use renderfi::SubpixelOrder as Order;
+    match s {
+        pf::Subpixel::Unknown | pf::Subpixel::None => None,
+        pf::Subpixel::Rgb => Some(Order::Rgb),
+        pf::Subpixel::Bgr => Some(Order::Bgr),
+        pf::Subpixel::VerticalRgb => Some(Order::VRgb),
+        pf::Subpixel::VerticalBgr => Some(Order::VBgr),
     }
 }
 

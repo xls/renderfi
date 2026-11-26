@@ -22,6 +22,9 @@
 //!
 //! - `RF_PLATFORM`: `wayland`, `x11` or `headless`. Forces a backend.
 //! - `RF_SCALE`: scale factor for X11 (overrides `Xft.dpi`).
+//! - `RF_SUBPIXEL`: `rgb`, `bgr`, `vrgb`, `vbgr` or `none`. The layout of the
+//!   screen's color stripes, when the window system does not know it or is
+//!   wrong (see [`Window::subpixel`]).
 //!
 //! # Clipboard and input methods
 //!
@@ -112,6 +115,40 @@ pub enum Key {
     Alt,
     Logo,
     Unknown(u32),
+}
+
+/// How the color stripes of the screen's pixels are laid out. Text can be
+/// drawn sharper when this is known (LCD or subpixel text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Subpixel {
+    /// The window system does not say.
+    #[default]
+    Unknown,
+    /// No stripes (OLED, e-paper, a projector).
+    None,
+    /// Red, green, blue from left to right.
+    Rgb,
+    /// Blue, green, red from left to right.
+    Bgr,
+    /// Red, green, blue from top to bottom.
+    VerticalRgb,
+    /// Blue, green, red from top to bottom.
+    VerticalBgr,
+}
+
+impl Subpixel {
+    /// From a name: the values of `Xft.rgba` and of `RF_SUBPIXEL`.
+    pub fn parse(name: &str) -> Option<Subpixel> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "unknown" => Subpixel::Unknown,
+            "none" => Subpixel::None,
+            "rgb" => Subpixel::Rgb,
+            "bgr" => Subpixel::Bgr,
+            "vrgb" => Subpixel::VerticalRgb,
+            "vbgr" => Subpixel::VerticalBgr,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +332,14 @@ impl Window {
     /// Current scale factor (physical pixels per logical pixel).
     pub fn scale(&self) -> f32 {
         self.imp.size().2
+    }
+    /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
+    /// set, else what the window system reports (Wayland: `wl_output`
+    /// geometry; X11: `Xft.rgba`). It can change when the window moves to
+    /// another screen, so ask again when drawing.
+    pub fn subpixel(&self) -> Subpixel {
+        static FORCED: std::sync::OnceLock<Option<Subpixel>> = std::sync::OnceLock::new();
+        FORCED.get_or_init(|| std::env::var("RF_SUBPIXEL").ok().and_then(|v| Subpixel::parse(&v))).unwrap_or_else(|| self.imp.subpixel())
     }
     /// The buffer size to present right now. See [`physical_size`].
     pub fn physical_size(&self) -> (u32, u32) {

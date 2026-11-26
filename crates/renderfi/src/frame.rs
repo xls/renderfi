@@ -130,6 +130,10 @@ pub(crate) struct FrameState {
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
     pub(crate) pixel_scale: f32,
+    /// The screen's color stripes (`None`: unknown or none) and the text
+    /// contrast (`None`: the default): see `text_render`.
+    pub(crate) subpixel_order: Option<rf_render::SubpixelOrder>,
+    pub(crate) text_contrast: Option<f32>,
 }
 
 /// Round a box's edges to the device pixel grid (painting only; layout keeps
@@ -1114,7 +1118,7 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start, nowrap: true };
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::Mono, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node, or below it when there is no room
@@ -1193,6 +1197,28 @@ impl FrameState {
             adapter.final_text(t);
         }
         (adapter.out.into_inner(), adapter.inline.into_inner())
+    }
+
+    /// How text of style `t` in `color` (straight alpha) is drawn: resolves
+    /// `font-smooth` and `text-rendering` for this screen.
+    ///
+    /// LCD smoothing blends each color channel on its own, which is only
+    /// right for opaque text. `auto` also wants a known stripe order and a
+    /// scale below 2 (above that the pixels are too small to gain from it).
+    pub(crate) fn text_render(&self, t: &TextStyle, color: u32) -> rf_render::TextRender {
+        use rf_render::Smoothing;
+        use style::{FontSmooth, TextRendering};
+        let lcd = match t.smooth {
+            FontSmooth::Subpixel => true,
+            FontSmooth::Auto => self.pixel_scale < 2.0 && t.rendering != TextRendering::OptimizeSpeed,
+            FontSmooth::Grayscale | FontSmooth::None => false,
+        };
+        let smoothing = match self.subpixel_order {
+            _ if t.smooth == FontSmooth::None => Smoothing::None,
+            Some(order) if lcd && color >> 24 == 0xFF => Smoothing::Lcd(order),
+            _ => Smoothing::Gray,
+        };
+        rf_render::TextRender { smoothing, hint: t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
     }
 
     pub fn paint_state(&self, ctx: &Context) -> (u64, u64, u64, u32, u32) {
