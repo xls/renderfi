@@ -37,6 +37,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
+| `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
+| `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
@@ -57,6 +59,7 @@ box { padding: 8 }
 .btn:active { opacity: 0.8 }
 input:focus { border-color: #4a8cff }
 checkbox:checked { color: #4a8cff }
+input:user-invalid { border-color: #e5534b }
 .row:first-child, .row:last-child { margin: 0 }
 .toolbar > .btn { height: 24 }
 .panel text, .panel input { color: #d8dbe0 }
@@ -75,7 +78,7 @@ checkbox:checked { color: #4a8cff }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root, :loading; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
 3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped

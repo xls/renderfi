@@ -3,12 +3,19 @@ name = "rf-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Glue for renderfi apps in a native window: Vulkan with a CPU fallback, rf-platform input to renderfi input"
+description = "Glue for renderfi apps in a native window: the GPU (Metal or Vulkan) with a CPU fallback, rf-platform input to renderfi input"
 
 [dependencies]
 renderfi = { path = "../renderfi" }
 rf-trace = { path = "../rf-trace" }
 rf-profiler = { path = "../rf-profiler" }
 rf-access = { path = "../rf-access" }
+rf-services = { path = "../rf-services" }
 rf-platform = { path = "../rf-platform" }
+
+# the GPU backend: Metal on macOS and iOS, Vulkan elsewhere
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rf-metal = { path = "../rf-metal" }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
 rf-vulkan = { path = "../rf-vulkan" }

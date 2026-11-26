@@ -16,4 +16,6 @@ rf-widgets = { path = "../../crates/rf-widgets" }
 rf-timeline = { path = "../../crates/rf-timeline" }
 rf-platform = { path = "../../crates/rf-platform" }
 rf-app = { path = "../../crates/rf-app" }
+rf-services = { path = "../../crates/rf-services" }
+rf-app-kit = { path = "../../crates/rf-app-kit" }
 rf-profiler = { path = "../../crates/rf-profiler" }
