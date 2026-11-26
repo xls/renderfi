@@ -75,6 +75,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::pacer::Pace;
+use super::popup::popups_to_close;
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::utf16::to_wide;
 use crate::{Appearance, Backend, Error, Event, WindowDesc, WindowId};
@@ -271,12 +272,17 @@ impl Shared {
         self.grab_popups().last().map_or(focused, |w| w.id())
     }
 
-    /// A mouse press at a screen position (`None`: somewhere that is
-    /// surely outside, like another program): popups with a grab that do
-    /// not contain it are asked to close.
-    fn close_popups_outside(&self, at: Option<POINT>) {
-        for popup in self.grab_popups() {
-            if !at.is_some_and(|p| popup.contains_screen_point(p)) {
+    /// A mouse press in `pressed` (`None`: outside all our client areas):
+    /// the popups with a grab that the shared rule names are asked to
+    /// close.
+    fn close_popups(&self, pressed: Option<WindowId>) {
+        let open = self.grab_popups();
+        if open.is_empty() {
+            return;
+        }
+        let popups: Vec<(WindowId, WindowId)> = open.iter().filter_map(|w| w.popup_parent().map(|parent| (w.id(), parent))).collect();
+        for id in popups_to_close(&popups, pressed) {
+            if let Some(popup) = open.iter().find(|w| w.id() == id) {
                 popup.request_close();
             }
         }

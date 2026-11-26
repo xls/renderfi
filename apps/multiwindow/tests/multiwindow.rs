@@ -120,3 +120,29 @@ fn data_moves_between_the_windows() {
     let events = p.wait_events(Some(Duration::ZERO));
     assert!(!events.into_iter().all(|e| app.event(&mut p, e)));
 }
+
+#[test]
+fn the_menu_waits_for_the_canvas_and_a_click_outside_closes_it() {
+    let mut p = pf::Platform::headless();
+    let mut app = App::open(&mut p).unwrap();
+    // opened before the canvas showed a frame (as the RF_AUTOCLOSE_MS check
+    // does): like on Wayland it waits, and draws once the canvas has drawn
+    app.open_menu(&mut p, 300.0, 200.0, false);
+    assert!(!app.menu.as_ref().unwrap().window.is_ready());
+    pump(&mut p, &mut app);
+    let menu = app.menu.as_ref().unwrap();
+    assert!(menu.window.is_ready() && menu.window.last_frame().is_some());
+    // a click in the canvas closes it: the platform asks, the app drops it
+    click(&mut p, app.main.id(), 10.0, 10.0, pf::MouseButton::Left);
+    pump(&mut p, &mut app);
+    assert!(app.menu.is_none());
+}
+
+#[test]
+fn drag_icons_are_drawn_at_the_window_scale() {
+    let one = multiwindow::swatch_icon("#ff0000", 1.0);
+    assert_eq!((one.width, one.height, one.hotspot), (24, 24, (12, 12)));
+    let two = multiwindow::swatch_icon("#ff0000", 2.0);
+    assert_eq!((two.width, two.height, two.hotspot), (48, 48, (24, 24)));
+    assert_eq!((two.pixels[0], two.pixels[48 * 24 + 24]), (0xffff_ffff, 0xffff_0000));
+}

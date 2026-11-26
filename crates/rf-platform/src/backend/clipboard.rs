@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use crate::data::{DataItem, MimeData, mime, same_mime};
-use crate::{DragAction, Event, Selection, WindowId};
+use crate::{DragAction, Event, Modifiers, Selection, WindowId};
 
 /// A paste gives up when the other app has not sent everything after this
 /// long. The app then gets `Event::Clipboard { text: None }`.
@@ -208,6 +208,19 @@ impl Answer {
     }
 }
 
+/// The action of a drag we started, from the modifier keys held: Shift
+/// moves, Ctrl copies, both link (as in GTK and Qt). Without them, or when
+/// the drag does not allow that action, the first allowed action.
+pub fn drag_action(mods: Modifiers, allowed: &[DragAction]) -> DragAction {
+    let wanted = match (mods.shift, mods.ctrl) {
+        (true, true) => Some(DragAction::Link),
+        (true, false) => Some(DragAction::Move),
+        (false, true) => Some(DragAction::Copy),
+        (false, false) => None,
+    };
+    wanted.filter(|a| allowed.contains(a)).or_else(|| allowed.first().copied()).unwrap_or(DragAction::Copy)
+}
+
 /// The answer to a request, made from our own data (we own the selection).
 pub fn answer_from(data: &MimeData, window: WindowId, selection: Selection, want: &Want) -> Event {
     let names = offer_targets(data);
@@ -223,6 +236,23 @@ pub fn answer_from(data: &MimeData, window: WindowId, selection: Selection, want
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modifiers_choose_the_drag_action() {
+        use DragAction::*;
+        let mods = |shift, ctrl| Modifiers { shift, ctrl, ..Modifiers::default() };
+        let all = [Copy, Move, Link];
+        assert_eq!(drag_action(mods(false, false), &all), Copy);
+        assert_eq!(drag_action(mods(true, false), &all), Move);
+        assert_eq!(drag_action(mods(false, true), &all), Copy);
+        assert_eq!(drag_action(mods(true, true), &all), Link);
+        // the first allowed action is the default
+        assert_eq!(drag_action(mods(false, false), &[Move, Copy]), Move);
+        assert_eq!(drag_action(mods(false, true), &[Move, Copy]), Copy);
+        // a key for an action the drag does not allow changes nothing
+        assert_eq!(drag_action(mods(true, false), &[Copy]), Copy);
+        assert_eq!(drag_action(mods(false, false), &[]), Copy);
+    }
 
     #[test]
     fn offers_name_every_text_format_once() {

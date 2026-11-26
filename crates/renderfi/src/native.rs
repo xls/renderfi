@@ -1008,6 +1008,11 @@ impl NativeStore {
         self.slots.get_mut(node.index()?)?.as_deref_mut().filter(|s| s.id == node)
     }
 
+    /// Does the widget of `node` place its children itself?
+    pub(crate) fn places(&self, node: NodeId) -> bool {
+        self.placing > 0 && self.slot(node).is_some_and(|s| s.places)
+    }
+
     pub(crate) fn has(&self, node: NodeId) -> bool {
         self.slot(node).is_some()
     }
@@ -1080,7 +1085,7 @@ impl<'a> LayoutHook<'a> {
     /// a leaf for the normal layout.
     #[inline]
     pub(crate) fn places(&self, node: NodeId) -> bool {
-        self.placing && self.store.borrow().slot(node).is_some_and(|s| s.places)
+        self.placing && self.store.borrow().places(node)
     }
 
     /// Run a callback of the widget of `node` with a context. The slot is
@@ -1405,7 +1410,7 @@ impl Ui {
             if let Some(s) = store.slot_mut(node) {
                 s.measured.clear();
             }
-            self.frame.invalidate_layout();
+            self.frame.invalidate_layout_of(node);
         }
         if out.frame && !store.frames.contains(&node) {
             store.frames.push(node);

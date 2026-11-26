@@ -24,9 +24,11 @@
 //!
 //! - key and text events of the focused window are sent under the
 //!   popup's id (`Shared::key_target`), so the menu gets the keys;
-//! - a mouse press outside the popup (on another of our windows, on a
-//!   title bar, or in another program, which we see as the app losing
-//!   the activation) sends `CloseRequested` once.
+//! - a mouse press closes it (`CloseRequested`, once) by the rule all
+//!   backends share (`backend/popup.rs`): a press closes every popup
+//!   except the pressed one and its parents. A press on a title bar or
+//!   in another program (which we see as the app losing the activation)
+//!   closes them all.
 //!
 //! Input methods stay with the focused window: a text field inside a
 //! popup gets typed characters, but no pre-edit.
@@ -55,6 +57,8 @@ pub const CLASS_NAME: &str = "renderfi.window";
 
 /// What makes a popup different from a normal window.
 struct PopupState {
+    /// The window the popup belongs to.
+    parent: WindowId,
     /// Takes the keyboard, and closes on a press elsewhere.
     grab: bool,
     /// `CloseRequested` was sent: once is enough.
@@ -133,12 +137,9 @@ impl WindowState {
         self.hwnd() != 0 && self.popup.as_ref().is_some_and(|p| p.grab)
     }
 
-    /// True when the screen position is inside the window.
-    pub fn contains_screen_point(&self, at: POINT) -> bool {
-        let mut p = at;
-        // SAFETY: `p` is a valid point.
-        unsafe { ScreenToClient(self.hwnd(), &mut p) };
-        self.in_client(p.x, p.y)
+    /// The parent of an open popup.
+    pub fn popup_parent(&self) -> Option<WindowId> {
+        self.popup.as_ref().filter(|_| self.hwnd() != 0).map(|p| p.parent)
     }
 
     /// Sends `CloseRequested` to a popup, once.
@@ -274,13 +275,13 @@ impl WindowState {
             WM_MOUSEACTIVATE if self.popup.is_some() => Some(MA_NOACTIVATE),
             WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN => {
                 // A press on a title bar or border: outside every popup.
-                self.shared.close_popups_outside(None);
+                self.shared.close_popups(None);
                 None
             }
             WM_ACTIVATEAPP if wparam == 0 => {
                 // Another program became active: the user clicked there
                 // or switched with Alt+Tab. Menus close.
-                self.shared.close_popups_outside(None);
+                self.shared.close_popups(None);
                 None
             }
             WM_SETCURSOR if loword(lparam as usize) == HTCLIENT => {
@@ -409,15 +410,16 @@ impl Frame {
         unsafe { ClientToScreen(parent.hwnd(), &mut corner) };
         let work = settings::work_area(corner);
         let (w, h) = physical_size(desc.width.max(1), desc.height.max(1), scale);
-        let anchor = (corner.x - work.left, corner.y - work.top, px(aw as f32), px(ah as f32));
-        let (x, y) = place_popup(anchor, (w as i32, h as i32), (work.right - work.left, work.bottom - work.top));
+        let anchor = (corner.x, corner.y, px(aw as f32), px(ah as f32));
+        let area = (work.left, work.top, work.right - work.left, work.bottom - work.top);
+        let (x, y) = place_popup(anchor, (w as i32, h as i32), area);
         Ok(Frame {
             style: WS_POPUP | WS_CLIPCHILDREN,
             // No taskbar button, and never the active window.
             ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             owner: parent.hwnd(),
-            at: Some((x + work.left, y + work.top)),
-            popup: Some(PopupState { grab: popup.grab, close_sent: Cell::new(false) }),
+            at: Some((x, y)),
+            popup: Some(PopupState { parent: popup.parent, grab: popup.grab, close_sent: Cell::new(false) }),
         })
     }
 }

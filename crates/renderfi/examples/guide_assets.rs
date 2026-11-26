@@ -141,7 +141,7 @@ fn from_the_network() {
     let mut ui = base_ui();
     url_source(&mut ui, Some(MyFetcher { files: HashMap::from([("https://example.com/a.qoi".to_string(), photo())]) }));
     let mut h = Harness::new(ui, GALLERY, (360.0, 90.0));
-    h.png("assets-loading");
+    h.picture("assets-loading"); // the 404 may come in already: it is checked below
     let mut said = Vec::new();
     for _ in 0..500 {
         h.frame();

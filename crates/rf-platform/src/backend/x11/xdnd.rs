@@ -1,5 +1,6 @@
-//! XDND (drag and drop for X11), version 5: the client messages and the
-//! popup placement math. Pure code without X calls, so it can be tested.
+//! XDND (drag and drop for X11), version 5: the client messages, the
+//! proxy rule and the INCR chunks of large data. Pure code without X
+//! calls, so it can be tested.
 //!
 //! Every XDND message is a `ClientMessage` of format 32 with five longs.
 //! `data[0]` is always the window that sends it (the source for enter,
@@ -17,6 +18,11 @@
 //! - `XdndDrop`: `data[2]` = time.
 //! - `XdndFinished`: `data[1]` bit 0 = the drop was taken, `data[2]` = the
 //!   action done (both version 5).
+//!
+//! A window with `XdndProxy` (often the root window of a desktop, or a
+//! toolkit's hidden window) wants the messages sent to the proxy window
+//! instead; `data[0]` and the window field still name the window under
+//! the pointer. See [`proxy_target`].
 
 use std::ffi::{c_long, c_ulong};
 
@@ -45,11 +51,12 @@ pub struct DndAtoms {
     pub copy: Atom,
     pub move_: Atom,
     pub link: Atom,
+    pub proxy: Atom,
 }
 
 impl DndAtoms {
     /// The atom names, in field order (for `XInternAtom`).
-    pub const NAMES: [&'static str; 12] = [
+    pub const NAMES: [&'static str; 13] = [
         "XdndAware",
         "XdndEnter",
         "XdndPosition",
@@ -62,12 +69,13 @@ impl DndAtoms {
         "XdndActionCopy",
         "XdndActionMove",
         "XdndActionLink",
+        "XdndProxy",
     ];
 
     /// Makes the struct from atoms interned in the order of `NAMES`.
-    pub fn from_list(a: [Atom; 12]) -> DndAtoms {
-        let [aware, enter, position, status, leave, drop, finished, selection, type_list, copy, move_, link] = a;
-        DndAtoms { aware, enter, position, status, leave, drop, finished, selection, type_list, copy, move_, link }
+    pub fn from_list(a: [Atom; 13]) -> DndAtoms {
+        let [aware, enter, position, status, leave, drop, finished, selection, type_list, copy, move_, link, proxy] = a;
+        DndAtoms { aware, enter, position, status, leave, drop, finished, selection, type_list, copy, move_, link, proxy }
     }
 
     pub fn action_atom(&self, action: DragAction) -> Atom {
@@ -209,6 +217,56 @@ pub fn parse_finished(d: &Data) -> Finished {
     Finished { target: ulong(d[0]) as Atom, accepted: ulong(d[1]) & 1 != 0, action: ulong(d[2]) as Atom }
 }
 
+/// The window to check for `XdndAware` and to send the messages to, for
+/// `window` under the pointer. `proxy` is its `XdndProxy` property (0:
+/// none), `proxy_of_proxy` the same property on that proxy window. The
+/// proxy counts only when it points to itself; otherwise the property is
+/// left over from a crash and is ignored.
+pub fn proxy_target(window: Atom, proxy: Atom, proxy_of_proxy: Atom) -> Atom {
+    if proxy != 0 && proxy_of_proxy == proxy { proxy } else { window }
+}
+
+/// Where the drag icon window goes for the pointer at root `pointer`.
+/// With an empty input shape (`shaped`) the icon lies under the pointer,
+/// its hotspot there. Without one it must not: it would hide the target
+/// window from `XTranslateCoordinates`. Then it goes just below and right
+/// of the pointer.
+pub fn icon_position(pointer: (i32, i32), hotspot: (i32, i32), shaped: bool) -> (i32, i32) {
+    if shaped { (pointer.0 - hotspot.0, pointer.1 - hotspot.1) } else { (pointer.0 + 8, pointer.1 + 8) }
+}
+
+/// The chunks of data sent with INCR (data larger than one request): the
+/// chunks in order, then one empty chunk that ends the transfer.
+pub struct IncrChunks {
+    bytes: Vec<u8>,
+    pos: usize,
+    chunk: usize,
+    ended: bool,
+}
+
+impl IncrChunks {
+    pub fn new(bytes: Vec<u8>, chunk: usize) -> IncrChunks {
+        IncrChunks { bytes, pos: 0, chunk: chunk.max(1), ended: false }
+    }
+
+    /// All the bytes (the size goes in the first INCR reply).
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// The next chunk; empty for the last one, `None` after it.
+    pub fn next_chunk(&mut self) -> Option<&[u8]> {
+        if self.ended {
+            return None;
+        }
+        let end = (self.pos + self.chunk).min(self.bytes.len());
+        let chunk = &self.bytes[self.pos..end];
+        self.ended = chunk.is_empty();
+        self.pos = end;
+        Some(chunk)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,14 +304,45 @@ mod tests {
 
     #[test]
     fn actions_and_atoms() {
-        let names: Vec<Atom> = (1..=12).collect();
+        let names: Vec<Atom> = (1..=13).collect();
         let a = DndAtoms::from_list(names.try_into().unwrap());
-        assert_eq!((a.aware, a.type_list, a.link), (1, 9, 12));
+        assert_eq!((a.aware, a.type_list, a.link, a.proxy), (1, 9, 12, 13));
         for action in [DragAction::Copy, DragAction::Move, DragAction::Link] {
             assert_eq!(a.action(a.action_atom(action)), action);
         }
         assert_eq!(a.action(999), DragAction::Copy);
         assert!(a.is_target_message(a.position) && !a.is_target_message(a.status));
         assert!(a.is_source_message(a.finished) && !a.is_source_message(a.drop));
+    }
+
+    #[test]
+    fn proxies_count_only_when_they_point_to_themselves() {
+        assert_eq!(proxy_target(10, 0, 0), 10);
+        assert_eq!(proxy_target(10, 20, 20), 20);
+        // a proxy left over from a crashed app
+        assert_eq!(proxy_target(10, 20, 0), 10);
+        assert_eq!(proxy_target(10, 20, 30), 10);
+    }
+
+    #[test]
+    fn the_icon_follows_the_pointer() {
+        assert_eq!(icon_position((100, 50), (12, 12), true), (88, 38));
+        // without SHAPE the icon keeps out from under the pointer
+        assert_eq!(icon_position((100, 50), (12, 12), false), (108, 58));
+    }
+
+    #[test]
+    fn incr_sends_chunks_then_an_empty_one() {
+        let mut c = IncrChunks::new((0..10).collect(), 4);
+        assert_eq!(c.len(), 10);
+        let mut got = Vec::new();
+        while let Some(chunk) = c.next_chunk() {
+            got.push(chunk.to_vec());
+        }
+        assert_eq!(got, [vec![0, 1, 2, 3], vec![4, 5, 6, 7], vec![8, 9], vec![]]);
+        // an exact multiple still ends with an empty chunk
+        let mut c = IncrChunks::new(vec![1; 8], 4);
+        let sizes: Vec<usize> = std::iter::from_fn(|| c.next_chunk().map(<[u8]>::len)).collect();
+        assert_eq!(sizes, [4, 4, 0]);
     }
 }

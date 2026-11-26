@@ -2615,16 +2615,42 @@ fn a_drop_gives_file_paths_or_text() {
     let a = ui.input(Input::Drop { x: 150.0, y: 50.0, mime: "text/plain;charset=utf-8".into(), data: "héllo\0".as_bytes().to_vec() });
     assert_eq!(events(&a), [("drop", "notes.add")]);
     assert_eq!((a[0].node, a[0].payload.clone()), (notes, Value::from("héllo")));
-    // an image: no payload, the bytes are in drop_data
+    // an image: the payload names the image it is decoded into, the bytes are in drop_data
     ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["image/png"]) });
     assert_eq!(ui.drop_data(), None, "a new drag forgets the old drop");
     let a = ui.input(Input::Drop { x: 10.0, y: 10.0, mime: "image/png".into(), data: vec![0x89, b'P'] });
-    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::Null));
+    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::from("drop:1")));
     assert_eq!(ui.drop_data(), Some(("image/png", &[0x89, b'P'][..])));
     // dropped where nothing takes it: a leave for the old target, no drop
     ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
     let a = ui.input(Input::Drop { x: 250.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
     assert_eq!(events(&a), [("drop-leave", "open.files")]);
+}
+
+#[test]
+fn a_dropped_image_is_decoded_into_a_named_image() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="pic" drop-accept="image" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    // a 3 x 2 QOI image, all one gray
+    let mut qoi = b"qoif\0\0\0\x03\0\0\0\x02\x03\0".to_vec();
+    qoi.extend_from_slice(&[0xFE, 40, 40, 40, 0xC4, 0, 0, 0, 0, 0, 0, 0, 1]);
+    for (n, mime) in [(1, "image/png"), (2, "image/x-qoi")] {
+        ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: vec![mime.to_string()] });
+        assert_eq!(ui.drop_accept().as_deref(), Some(mime));
+        let a = ui.input(Input::Drop { x: 5.0, y: 5.0, mime: mime.into(), data: qoi.clone() });
+        let name = format!("drop:{n}");
+        assert_eq!((a[0].event, a[0].payload.clone()), ("drop", Value::from(name.as_str())), "each drop gets a new name");
+        let t = std::time::Instant::now();
+        while ui.images_loading() > 0 {
+            assert!(t.elapsed().as_secs() < 10, "decode did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.update(100.0, 100.0);
+        }
+        let img = &ui.images[name.as_str()];
+        assert_eq!((img.width, img.height, img.pixels[0]), (3, 2, 0xFF28_2828));
+    }
 }
 
 #[test]

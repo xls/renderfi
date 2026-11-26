@@ -373,8 +373,9 @@ and opening URLs and files with the default app.
   all answers). `xdg-open` (no shell) when the portal is missing or
   refuses. Notifications through `org.freedesktop.Notifications`, or
   the portal's `Notification` in a Flatpak. The dialog parent is
-  `x11:<id>`; Wayland needs an `xdg_foreign` handle that rf-platform does
-  not export yet.
+  `Window::export_handle`: `x11:<id>`, or on Wayland `wayland:<handle>`
+  from xdg-foreign (`zxdg_exporter_v2`; exported at the first call, then
+  cached; a popup gives its toplevel's).
 - **Windows.** `IFileOpenDialog`/`IFileSaveDialog` by hand-declared COM
   tables, `ShellExecuteW`, tray balloons (`Shell_NotifyIconW`). Real
   toasts are a TODO: they need an AppUserModelID with a Start menu
@@ -585,12 +586,104 @@ again).
   - A text node's own `text` comes before its boxes when it has no spans.
   - Not handled: boxes in text fields (`input`), and carets or selection
     around a box (boxes are for static text).
-  - Cost: text without boxes pays nothing. A box is laid out once per
-    frame (again only if it is wider than the text). The text cache key
-    holds the box sizes, so a changed box gives a new text layout.
+  - Cost: text without boxes pays nothing. A box is laid out when its
+    text node is measured, got another size or holds a change (again
+    only if it is wider than the text). The text cache key holds the box
+    sizes, so a changed box gives a new text layout.
 - Planned: per-side borders and border styles.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
+
+### 2.5.1 The update follows the change
+
+`Ui::update` keeps every node's style, box and text between frames. A
+frame only touches what changed, so the cost follows the size of the
+change, not the size of the tree. The three passes:
+
+1. **Styles.** rf-core lists the nodes that changed (`Tree::changed`,
+   with their dirty bits) and the ones that left the tree
+   (`Tree::detached`); nothing walks the whole tree. A changed node gets
+   a new style, and its subtree too when the change can reach it (see
+   2.4.2). Two things keep one style cheap:
+   - The style starts as the defaults of the node's type (made once per
+     type) and only the values the stylesheets and the node declare are
+     applied on top (`rf_core::style::compute_layered`).
+   - The cascade's result is kept per node. A change that no selector can
+     see (a `text`, a `color`, a `left`: the dirty bit `SELECTORS` is not
+     set) reuses it: no selector matching, no value conversion. A new
+     window size restyles everything only if it changes what an `@media`
+     rule says (`StyleIndex::media_state`).
+2. **Layout** (`rf_layout::compute_layout_cached`). rf-layout keeps, per
+   node, the sizes it measured and the last layout, each with the exact
+   constraints it was made for (`LayoutCache`). The frame reports the
+   nodes whose layout style or content changed. Their results are dropped,
+   and those of their parents, up to a **relayout boundary**:
+   - a node whose size never came from its content (a set width and
+     height; a stretched item in a container of fixed size): every answer
+     it gave was fixed by its constraints and its own style, so nothing
+     above it can change;
+   - the parent of an absolutely positioned node, which the child never
+     sizes (the playhead of a timeline, a terminal cursor).
+
+   The boundary is laid out again with the constraints it had. Below a
+   node that is laid out again, every child that kept its results and gets
+   the same constraints is skipped with its whole subtree. Boxes are kept
+   relative to the parent, so a subtree that only moves is not looked at.
+   The cache keys are the exact bits of the constraints: a cached result
+   is the same as a new one, and an incremental layout gives the very
+   same numbers as a full one.
+3. **Places and text.** Only nodes with a new box get their place in the
+   window and their text layout made again. A subtree that only moved
+   gets new positions (parent position plus local box, the same sum a
+   full update makes), nothing else.
+
+Some nodes lay out what is inside them on the side: a text node its
+boxes (2.5), a native widget that places its children (2.4.4). The main
+layout sees such a node as a leaf. A change inside goes up to that node;
+only text nodes and widgets that changed, got another size or hold a
+changed node are asked again. Their layouts use scratch caches that share
+measured sizes during one update.
+
+The display list is still built in full when anything it shows changed
+(about 0.1 us per node); frames where nothing changed reuse it.
+
+Checked by tests: `rf-layout` lays out random trees (flex, block with
+collapsing margins, grid, absolute boxes, hidden subtrees) after random
+edits both ways and compares every number bit for bit
+(`tests/incremental.rs`). `renderfi` does the same for whole UIs: random
+changes (new, moved and destroyed nodes, classes, properties, text,
+spans and boxes in text, text fields, native widgets with fixed and
+content sizes and ones that place their children, hover, resizes across
+a media query) go to two UIs, one updating incrementally and one starting
+over before each update; styles, boxes, text and display lists must be
+equal (`src/incremental_tests.rs`).
+
+Measured (release, each number the best of four runs, before and after
+this work; `style_bench`, the rf-timeline `timeline` example, the vterm
+`bench`, `tree_bench` and `notes`):
+
+| Step | Before | After |
+|---|---|---|
+| Modeler (721 nodes): everything again (new fonts) | 1.58 ms | 1.23 ms |
+| Modeler: window one pixel wider | 1.47 ms | 0.05 ms |
+| Modeler: hover move, with display list | 0.032 ms | 0.012 ms |
+| Modeler: click (press and release, two frames) | 0.28 ms | 0.10 ms |
+| Timeline (1592 nodes): hover over keys, layout part | 0.18 ms | 0.006 ms |
+| Timeline: scrub the playhead, layout part | 0.58 ms | 0.07 ms |
+| Timeline: pan | 0.52 ms | 0.05 ms |
+| Timeline: zoom | 0.53 ms | 0.14 ms |
+| Timeline: drag a key | 0.51 ms | 0.007 ms |
+| Terminal 200x60, all rows change, 50 colors per row (3201 nodes) | 3.04 ms | 1.39 ms |
+| Terminal: full plain lines, all rows change | 0.45 ms | 0.33 ms |
+| Terminal: typing, one row changes | 0.83 ms | 0.02 ms |
+| Tree view, template rows (1350 nodes): wheel step | 0.89 ms | 0.24 ms |
+| Tree view, template rows: click to select | 0.75 ms | 0.18 ms |
+| Tree view: expand or collapse 90,000 rows | 0.57 ms | 0.46 ms |
+| Textarea with 10,000 lines: typing | 0.20 ms | 0.20 ms |
+
+Typing in the big textarea is the text field's own work (finding the
+changed paragraphs), not layout. The terminal's typing frame now spends
+most of its 0.28 ms of UI time in the display list (0.25 ms).
 
 ### 2.6 CSS: what we follow
 
@@ -681,12 +774,12 @@ size.
   thumb, the box that stands for the whole range. Other views with a
   time axis can use it.
 
-Measured with 400 keys in 30 rows (1592 nodes, release): hover 0.15 ms
-(no layout), scrub 0.54 ms, pan 0.47 ms, zoom 0.49 ms, dragging a key
-0.46 ms; a zoom step with three waveforms on screen 0.23 ms of layout
-plus 0.1 ms for the new drawings. A layout always walks the whole tree
-(about 0.3 us per node); a layout that only visits what changed is the
-next step for the core.
+Measured with 400 keys in 30 rows (1592 nodes, release), the update
+without the display list (0.06 ms more): hover 0.006 ms (no layout), scrub
+0.07 ms, pan 0.05 ms, zoom 0.14 ms, dragging a key 0.007 ms; a zoom step
+with three waveforms on screen 0.08 ms plus 0.1 ms for the new drawings.
+The update only visits what changed (2.5.1): the playhead is an absolute
+box, so moving it lays out one node.
 
 ### 2.8 Three ways to make a widget
 
@@ -1246,12 +1339,25 @@ example of each step.
   `:drop-target` state for feedback. Wayland: `wl_data_device` enter,
   motion, leave and drop, `wl_data_offer` accept, set_actions, receive and
   finish. X11: XDND version 5 (status after every position, finished
-  after the data is read).
+  after the data is read). A dropped image (`image/png` and the like)
+  is decoded by rf-image on a worker into a named image (`drop:N`), and
+  the `drop` action's payload names it, so `<image src>` shows it.
+- **Large data on X11.** Data bigger than one request (capped at 1 MiB)
+  moves in INCR steps, both ways, for the clipboards and XDND: the
+  property holds the size, and each delete by the reader asks for the
+  next chunk; an empty chunk ends it.
 - **Drag and drop out.** A UI drag that leaves the window becomes a system
   drag (`start_drag` with the data and an icon) while the button is still
   held; the UI gets `PointerCancel`, the app gets `DragEnded` with the
-  action. Wayland: `wl_data_device.start_drag` with a `wl_data_source` and
-  an icon surface; X11: an XDND source with a pointer grab.
+  action. The icon is in device pixels at the window's scale. Wayland:
+  `wl_data_device.start_drag` with a `wl_data_source` and an icon surface
+  (a viewport, or the buffer scale, shows it at its logical size; the
+  compositor picks the action from the keys). X11: an XDND source with a
+  pointer grab; it follows `XdndProxy`, Shift moves and Ctrl copies
+  (resent when the keys change), and the icon is an override-redirect
+  ARGB window with an empty input shape (SHAPE) that follows the pointer.
+  Calls on other apps' windows catch X errors for a moment, since such a
+  window can go away at any time.
 - **Several windows.** One `Platform`, any number of windows, one `Ui` per
   window (simple: each window has its own layout, focus and hover). Every
   event names its window. The GPU renderers of all windows share one
@@ -1259,14 +1365,25 @@ example of each step.
   swapchain and glyph atlas. `rf_app::AppWindow` is the per-window glue.
 - **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
   `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
-  window placed and flipped by us, with a pointer and keyboard grab.
+  window placed and flipped by us inside the monitor under the anchor
+  (RandR 1.5 `XRRGetMonitors`, libXrandr loaded at run time), with a
+  pointer and keyboard grab. One shared rule (`backend/popup.rs`): a press
+  closes every popup it is not in, except the parents of the pressed
+  sub-menu. Wayland queues a popup until its parent shows a frame
+  (`Window::is_ready`, `Window::frame_presented` for GPU frames), makes
+  sub-menus of grabbing menus grab, never grabs on a popup without a
+  grab, and without a grab closes popups by the pointer focus. The rules
+  of the compositors are listed in `backend/wayland/mod.rs`.
   Windows: an owned window that never becomes active, placed with the same
-  code as on X11 inside the monitor's work area; with a grab it gets the
-  parent's key events and closes on a press elsewhere.
+  code inside the work area of the monitor under the anchor; with a grab
+  it gets the parent's key events, and the same press rule closes it (a
+  press in another program counts as a press outside).
 - Tests use the headless backend only: it keeps its own clipboards, records
   `accept_drop` and `start_drag`, and `inject_drop` delivers what the
-  window accepted. The protocol parsing (Wayland events, XDND messages) is
-  pure code with unit tests. No test touches the desktop or its clipboard.
+  window accepted; popups wait for their parent's first frame and close on
+  injected presses, as on the real backends. The protocol parsing
+  (Wayland events, XDND messages, INCR chunks, popup placement) is pure
+  code with unit tests. No test touches the desktop or its clipboard.
 
 ### 6.2 Image files
 
@@ -1376,10 +1493,10 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
 3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
    per visible row with a `span` per color run, absolute boxes for cell
    backgrounds and the cursor; only changed rows are touched.
-   200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
-   (plain lines) to 4.3 ms (a new color every 4 cells); typing (one row
-   changes) about 1 ms, most of it a full relayout of the 3200 nodes, so
-   incremental layout in the core will help most; see
+   200x60 cells, every row changing: about 0.55 ms of UI CPU per frame
+   (plain lines) to 2.5 ms (a new color every 4 cells); typing (one row
+   changes) about 0.3 ms, nearly all of it the display list (the layout
+   of the changed row takes 0.02 ms); see
    `cargo run --release -p vterm --example bench`.
    The font is the system's monospace font at a size in points, and the
    cell comes from its metrics rounded to device pixels, as in ghostty;
@@ -1603,7 +1720,7 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 
 | Operation | Time |
 |---|---|
-| Full restyle + relayout | about 0.23 ms |
+| Full restyle + relayout | about 0.23 ms (the markup modeler with 721 nodes: 1.2 ms; a resize 0.05 ms) |
 | Hover move | about 0.01 ms |
 | Dock tab drag | about 0.1 ms per move |
 | GPU frame | about 0.1 ms (one draw call) |
@@ -1623,18 +1740,17 @@ in it is `set_data` for the fields that differ, the same binding as
 `repeat`. Edits of bound properties are written back to the item's fields
 (the view compares the properties with what it set) and reported with
 `on-edit`. With four widgets per row (1350 nodes in all) a wheel step
-takes about 0.8 ms, a jump 1.2 ms; almost all of it is the engine's style
-and layout pass over the row nodes, which incremental layout will cut.
+takes about 0.24 ms, a jump 0.7 ms, a click to select 0.18 ms.
 
 | Operation | Time |
 |---|---|
 | First frame (flatten 100k items, build rows) | about 1.6 ms |
-| Wheel scroll step (60 px) | about 0.17 ms |
-| Jump to any scroll position | about 0.6 ms |
-| Click to select | about 0.42 ms (a click on a plain box: 0.34 ms) |
-| Up / Down key | about 0.15 ms |
-| Collapse or expand an item with 90,000 rows inside | about 0.7 ms |
-| Filter on or off | about 0.8 ms |
+| Wheel scroll step (60 px) | about 0.06 ms |
+| Jump to any scroll position | about 0.25 ms |
+| Click to select | about 0.06 ms (a click on a plain box: 0.02 ms) |
+| Up / Down key | about 0.05 ms |
+| Collapse or expand an item with 90,000 rows inside | about 0.5 ms |
+| Filter on or off | about 0.5 ms |
 
 ## 10. Build notes
 

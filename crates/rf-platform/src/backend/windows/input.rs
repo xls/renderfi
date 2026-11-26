@@ -266,10 +266,7 @@ impl WindowState {
                 if pressed {
                     // Menus close on a press outside of them. The press
                     // itself still goes to the window under the pointer.
-                    let mut at = POINT { x: px, y: py };
-                    // SAFETY: a valid point and our own window.
-                    unsafe { ClientToScreen(self.hwnd(), &mut at) };
-                    self.shared.close_popups_outside(Some(at));
+                    self.shared.close_popups(Some(id));
                 }
                 input.hovered.set(true);
                 self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() });

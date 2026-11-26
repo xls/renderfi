@@ -112,11 +112,18 @@ impl Default for WindowDesc {
 /// may reach out of the parent, and the window system moves it (flips it
 /// above or to the left, or slides it) to keep it on the screen.
 ///
-/// `width` and `height` of the [`WindowDesc`] are its size. With `grab`
-/// the backend closes it (sends [`Event::CloseRequested`]) when the user
-/// clicks elsewhere; the app then drops the window. Open popups with
-/// `grab` right after a click or key press: Wayland refuses the grab
-/// otherwise. A popup whose parent is a popup is a sub-menu.
+/// `width` and `height` of the [`WindowDesc`] are its size. A press in
+/// another window of the app closes it (the backend sends
+/// [`Event::CloseRequested`] before the press; the app then drops the
+/// window). A press in a sub-menu keeps the menus it came from open. With
+/// `grab` presses in other apps close it too. Open popups with `grab`
+/// right after a click or key press: Wayland refuses the grab otherwise. A
+/// popup whose parent is a popup is a sub-menu; sub-menus of a grabbing
+/// menu grab too. Drop popups before their parent, newest first.
+///
+/// On Wayland a popup opens only after its parent showed a frame: until
+/// then [`Window::is_ready`] is false (do not draw; `rf_app::AppWindow`
+/// waits by itself), and `Resized` comes when it opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Popup {
     pub parent: WindowId,
@@ -464,8 +471,8 @@ pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
 }
 
 /// Device pixels to logical pixels for a window size, for window systems
-/// that count in device pixels (X11, Windows): rounded, at least 1.
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+/// that count in device pixels: rounded, at least 1.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn logical_size(px: u32, scale: f32) -> u32 {
     ((px as f32 / scale).round() as u32).max(1)
 }
@@ -600,6 +607,30 @@ impl Window {
     }
     pub fn raw_handle(&self) -> RawHandle {
         self.imp.raw_handle()
+    }
+    /// False while the window cannot show frames yet: on Wayland a popup
+    /// waits until its parent showed its first frame. Do not draw until
+    /// then (`present` drops frames meanwhile); a `Resized` event comes
+    /// when it is ready. True on other backends.
+    pub fn is_ready(&self) -> bool {
+        self.imp.ready()
+    }
+    /// Tells the window that a frame was shown without [`Window::present`]
+    /// (a GPU swapchain on [`Window::raw_handle`]). Call it after the GPU
+    /// presents (`rf_app::Renderer` does): popups of this window that wait
+    /// for its first frame open then. Cheap; does nothing on most backends.
+    pub fn frame_presented(&mut self) {
+        self.imp.presented();
+    }
+    /// The window's name for other processes, in the form the
+    /// xdg-desktop-portal takes as a parent window: `wayland:<handle>`
+    /// (the toplevel is exported with xdg-foreign, `zxdg_exporter_v2`, at
+    /// the first call, which waits for the compositor once; then it is
+    /// cached; a popup gives its toplevel's) or `x11:<hex window id>`.
+    /// `None` when there is none (other backends, or a compositor without
+    /// xdg-foreign). `rf_app::parent_window` uses it for file dialogs.
+    pub fn export_handle(&self) -> Option<String> {
+        self.imp.export_handle()
     }
     /// Headless only: the last presented frame as tightly packed rows
     /// (`pixels`, `width`, `height`). `None` before the first present and on

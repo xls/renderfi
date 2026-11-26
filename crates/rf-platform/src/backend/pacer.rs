@@ -2,8 +2,9 @@
 //! (X11, Windows): `request_redraw` leads to one `RedrawRequested` per
 //! frame interval, not to a busy loop. No OS code.
 
-// Not every OS has a backend that uses all of this.
-#![cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+// Only the Windows backend uses this so far. X11 has the same rule in
+// its own code and should move here.
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,6 @@ pub const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
 
 /// The frame interval of a screen with `hz` frames per second. Values
 /// that cannot be right (0 and 1 mean "default" on Windows) give 60 Hz.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn frame_interval(hz: u32) -> Duration {
     if (24..=1000).contains(&hz) { Duration::from_nanos(1_000_000_000 / hz as u64) } else { DEFAULT_FRAME_INTERVAL }
 }

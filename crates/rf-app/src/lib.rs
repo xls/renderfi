@@ -130,8 +130,13 @@ impl AppWindow {
 
     /// Updates the UI and draws when the picture changed (or `force` is
     /// set). Then the cursor and the input method follow the UI. Returns
-    /// true when it drew. An idle window costs nothing.
+    /// true when it drew. An idle window costs nothing. A window that is
+    /// not ready yet (a Wayland popup waiting for its parent's first frame,
+    /// `Window::is_ready`) does not draw; its `Resized` comes later.
     pub fn draw(&mut self) -> bool {
+        if !self.window.is_ready() {
+            return false;
+        }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
         if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
@@ -340,7 +345,10 @@ impl Renderer {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
                 let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())?;
+                // the swapchain committed a frame: popups waiting for it open
+                window.frame_presented();
+                Ok(())
             }
             Renderer::Cpu { surface } => {
                 if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
@@ -573,18 +581,16 @@ pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platfo
     });
 }
 
-/// The window as a dialog parent. X11 windows give the portal
-/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
-/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
-/// not do yet, so the dialog opens without a parent.
+/// The window as a dialog parent. On Linux the portal gets
+/// `Window::export_handle`: `x11:<id>`, or on Wayland `wayland:<handle>`
+/// exported with xdg-foreign (without it the dialog has no parent).
 pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
     match window.raw_handle() {
-        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
         // Windows: the dialog is owned by the window
         pf::RawHandle::Win32 { hwnd, .. } => rf_services::ParentWindow::Win32(hwnd as isize),
         // macOS: the dialog opens as a sheet on the window
         pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
-        _ => rf_services::ParentWindow::None,
+        _ => window.export_handle().map_or(rf_services::ParentWindow::None, rf_services::ParentWindow::Portal),
     }
 }
 
@@ -617,6 +623,13 @@ mod tests {
         assert_eq!(RendererKind::parse("d3d12"), Some(D3d12));
         assert_eq!(RendererKind::parse("metal"), Some(Metal));
         assert_eq!(RendererKind::parse("opengl"), None);
+    }
+
+    #[test]
+    fn headless_windows_are_no_dialog_parents() {
+        let mut platform = pf::Platform::headless();
+        let window = platform.create_window(&pf::WindowDesc::default()).unwrap();
+        assert_eq!(parent_window(&window), rf_services::ParentWindow::None);
     }
 
     #[test]

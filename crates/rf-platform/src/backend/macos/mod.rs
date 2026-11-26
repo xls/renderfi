@@ -684,7 +684,7 @@ unsafe fn popup_origin(parent: &WindowState, anchor: (i32, i32, u32, u32), size:
             on_screen.size.width.round() as i32,
             on_screen.size.height.round() as i32,
         );
-        let (x, y) = place_popup(anchor, (size.0.round() as i32, size.1.round() as i32), (area.size.width as i32, area.size.height as i32));
+        let (x, y) = place_popup(anchor, (size.0.round() as i32, size.1.round() as i32), (0, 0, area.size.width as i32, area.size.height as i32));
         NSPoint { x: area.origin.x + x as CGFloat, y: top - y as CGFloat - size.1 }
     }
 }
