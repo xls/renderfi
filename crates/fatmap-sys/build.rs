@@ -12,7 +12,8 @@
 //!   (it finds Visual Studio's headers by itself). Else `cl` from `PATH`
 //!   (a "Native Tools" prompt), else the newest Visual Studio with the C++
 //!   tools is found with `vswhere.exe` and its environment loaded, so a
-//!   plain terminal (Git Bash, PowerShell) works. `cl` needs Visual Studio
+//!   plain terminal (Git Bash, PowerShell) works. A `cl` on `PATH` that
+//!   builds for another CPU (an x86 prompt for an x64 build) is skipped. `cl` needs Visual Studio
 //!   2019 16.8 or newer for C11. gcc cannot build for an MSVC target.
 //!
 //! Environment variables:
@@ -30,8 +31,8 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let root = manifest.join("../../third_party/fatmap").canonicalize().expect(
-        "third_party/fatmap missing: run `git submodule update --init`",
+    let root = strip_verbatim(
+        manifest.join("../../third_party/fatmap").canonicalize().expect("third_party/fatmap missing: run `git submodule update --init`"),
     );
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
@@ -220,14 +221,21 @@ impl Style {
                 Style::Gnu => first_that_runs(&["cc", "gcc", "clang"]).unwrap_or_else(|| {
                     panic!("no C compiler found: tried cc, gcc and clang on PATH. Install one, or set CC")
                 }),
-                Style::Msvc => match first_that_runs(&["clang-cl", r"C:\Program Files\LLVM\bin\clang-cl.exe", "cl"]) {
-                    // clang-cl finds the Visual Studio headers by itself
-                    Some(cc) => cc,
-                    None => {
-                        vars = visual_studio_env().unwrap_or_else(|| panic!("{}", NO_MSVC));
-                        "cl".into()
+                Style::Msvc => {
+                    // clang-cl finds the Visual Studio headers by itself, and
+                    // `--target` (added in main) picks its CPU
+                    let clang = first_that_runs(&["clang-cl", r"C:\Program Files\LLVM\bin\clang-cl.exe"]);
+                    // a `cl` on PATH builds for one CPU only: an x86 prompt
+                    // gives 32 bit objects that an x64 build cannot link
+                    let cl = cl_target("cl").filter(|t| t == msvc_arch()).map(|_| "cl".to_string());
+                    match clang.or(cl) {
+                        Some(cc) => cc,
+                        None => {
+                            vars = visual_studio_env().unwrap_or_else(|| panic!("{}", NO_MSVC));
+                            find_in_path(&vars, "cl.exe").unwrap_or_else(|| "cl".into())
+                        }
                     }
-                },
+                }
             },
         };
         let ar = env::var("AR").unwrap_or_else(|_| match self {
@@ -237,7 +245,7 @@ impl Style {
                 let next_to_cc = Path::new(&cc).with_file_name("llvm-lib.exe").display().to_string();
                 first_that_runs(&["llvm-lib", &next_to_cc]).unwrap_or_else(|| "lib".into())
             }
-            Style::Msvc => "lib".into(),
+            Style::Msvc => find_in_path(&vars, "lib.exe").unwrap_or_else(|| "lib".into()),
         });
         (cc, ar, vars)
     }
@@ -368,9 +376,11 @@ fn visual_studio_env() -> Option<Vec<(String, String)>> {
     if !vcvars.is_file() {
         return None;
     }
-    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-        Ok("x86") => "x86",
-        Ok("aarch64") => "x64_arm64",
+    // vcvarsall's host_target name; the host is x64 (or arm64, which runs
+    // the x64 tools)
+    let arch = match msvc_arch() {
+        "x86" => "x64_x86",
+        "ARM64" => "x64_arm64",
         _ => "x64",
     };
     let out = Command::new("cmd").arg("/s").arg("/c").arg(format!("\"\"{}\" {arch} >nul && set\"", vcvars.display())).output().ok()?;
@@ -385,6 +395,41 @@ fn visual_studio_env() -> Option<Vec<(String, String)>> {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     (!vars.is_empty()).then_some(vars)
+}
+
+/// The target CPU as `cl` names it in its banner ("for x64").
+fn msvc_arch() -> &'static str {
+    match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86") => "x86",
+        Ok("aarch64") => "ARM64",
+        _ => "x64",
+    }
+}
+
+/// The CPU a `cl` builds for, from its banner ("... Compiler Version
+/// 19.44 for x64"). None when it does not run.
+fn cl_target(cl: &str) -> Option<String> {
+    let out = Command::new(cl).output().ok()?;
+    let banner = String::from_utf8_lossy(&out.stderr);
+    // the CPU is the last word, also in other languages ("für x64")
+    Some(banner.lines().next()?.split_whitespace().last()?.to_string())
+}
+
+/// The first `PATH` folder in `vars` that holds `file`, as a full path.
+fn find_in_path(vars: &[(String, String)], file: &str) -> Option<String> {
+    let (_, path) = vars.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))?;
+    path.split(';').map(|dir| Path::new(dir).join(file)).find(|p| p.is_file()).map(|p| p.display().to_string())
+}
+
+/// `canonicalize` on Windows gives `\\?\D:\...`, which `cl` cannot open.
+/// Gives `D:\...` for a drive path, else the path as it is (network paths
+/// and other systems keep theirs).
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
 }
 
 fn write_if_changed(path: &Path, content: &str) {
