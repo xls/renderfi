@@ -6,6 +6,7 @@
 //! Zero dependencies. The spec syntax is documented at the top of the spec file.
 
 mod emit_c;
+mod emit_cpp;
 mod emit_json;
 mod emit_python;
 mod emit_rust;
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
 
     let outputs: Vec<(PathBuf, String)> = vec![
         (root.join("include/renderfi/renderfi.h"), emit_c::header(&spec)),
+        (root.join("include/renderfi/renderfi.hpp"), emit_cpp::header(&spec)),
         (root.join("crates/rf-capi/src/generated.rs"), emit_rust::capi(&spec)),
         (root.join("crates/rf-core/src/builtin.rs"), emit_rust::builtin(&spec)),
         (root.join("docs/api.json"), emit_json::schema(&spec)),
