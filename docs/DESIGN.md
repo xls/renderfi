@@ -674,6 +674,25 @@ later, for example by porting more of pandite.
    - more platform layers
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
+8. **Developer tools** (like a browser's devtools, built with renderfi and
+   opened from any app). Real time: the panels follow the running app
+   live — tree changes, property and style changes, animations and
+   :hover/:active states show as they happen, and edits apply at once.
+   They subscribe to the engine's change tracking (node dirty bits,
+   layout and paint versions), so only what changed is refreshed and
+   inspecting a big tree stays cheap.
+   - **Elements:** the live node tree (tree-view), with hover-to-highlight
+     and pick-an-element, and edits to properties in place (reflection).
+   - **Styles:** the matched CSS rules per node in cascade order, with
+     overridden declarations crossed out, computed values, `var()` values,
+     and live editing of rules and of the stylesheet slots.
+   - **Box model:** margin, border, padding and content, with layout
+     sizes.
+   - **Accessibility:** the accessibility tree.
+   - **Other panels:** animations and transitions (scrub and slow down),
+     data bindings and the data store, a console for warnings, and the
+     profiler (rf-profiler) as one tab.
+   - **Remote:** inspecting an app in another process over a socket.
 
 Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 
