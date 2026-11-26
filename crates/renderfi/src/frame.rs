@@ -353,6 +353,8 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
         && a.line_height == b.line_height
         && a.letter_spacing == b.letter_spacing
         && a.align == b.align
+        && a.rtl == b.rtl
+        && a.bidi == b.bidi
         && a.nowrap == b.nowrap
         && new.vertical_align == old.vertical_align
         && (!whole_text || a == b)
@@ -483,7 +485,8 @@ impl Widths {
 /// other text (textareas too) wraps to its box.
 fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Widths {
     if types.one_line(ctx, node) {
-        Widths::default()
+        // (right-to-left text starts at the right edge of the field)
+        Widths { wrap: None, align: needs_width(text).then_some(width) }
     } else if text.nowrap {
         Widths { wrap: None, align: Some(width) }
     } else {
@@ -510,8 +513,28 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         TextAlign::Start => rf_text::TextAlign::Start,
         TextAlign::Center => rf_text::TextAlign::Center,
         TextAlign::End => rf_text::TextAlign::End,
+        TextAlign::Left => rf_text::TextAlign::Left,
+        TextAlign::Right => rf_text::TextAlign::Right,
     };
-    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align })
+    let (direction, bidi_override) = text_direction(para);
+    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align, direction, bidi_override })
+}
+
+/// Whether one-line text of this style depends on the width it is aligned
+/// in: not when it starts at the left.
+fn needs_width(para: &TextStyle) -> bool {
+    !matches!(para.align, TextAlign::Start | TextAlign::Left) || para.rtl || para.bidi == rf_core::style::UnicodeBidi::Plaintext
+}
+
+/// The paragraph direction of a text node and whether it overrides the
+/// direction of its characters (CSS `direction` and `unicode-bidi`).
+fn text_direction(para: &TextStyle) -> (rf_text::Direction, bool) {
+    use rf_core::style::UnicodeBidi;
+    match (para.bidi, para.rtl) {
+        (UnicodeBidi::Plaintext, _) => (rf_text::Direction::Auto, false),
+        (bidi, true) => (rf_text::Direction::Rtl, bidi == UnicodeBidi::Override),
+        (bidi, false) => (rf_text::Direction::Ltr, bidi == UnicodeBidi::Override),
+    }
 }
 
 /// Text layouts by content: the pieces' text and styles, the sizes of the
@@ -534,7 +557,7 @@ impl TextCache {
         use std::hash::Hasher as _;
         // Start-aligned text does not depend on the width it is aligned
         // in: measuring and the final layout of `nowrap` text share one entry.
-        let w = if matches!(para.align, TextAlign::Start) { Widths { align: None, ..w } } else { w };
+        let w = if needs_width(para) { w } else { Widths { align: None, ..w } };
         // The full key as bytes (numbers as raw bytes: no formatting, as
         // this runs for every text node in every layout); its hash finds
         // the bucket. Each piece has a fixed-size header with its length,
@@ -542,6 +565,7 @@ impl TextCache {
         let mut sig = std::mem::take(&mut self.key);
         sig.clear();
         sig.push(para.align as u8);
+        sig.push(para.rtl as u8 | (para.bidi as u8) << 1);
         sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
@@ -2308,7 +2332,8 @@ impl FrameState {
         let h = l.rect.height;
         let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
-        let x = l.rect.x - off.0 + l.rect.width - 8.0;
+        // at the end of the lines: the left edge in a right-to-left node
+        let x = l.rect.x - off.0 + if l.style.text.rtl { 3.0 } else { l.rect.width - 8.0 };
         dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
     }
 

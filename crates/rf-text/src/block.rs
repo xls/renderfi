@@ -62,6 +62,12 @@ pub struct BlockLine {
     pub end: usize,
     /// The line wraps into the next one (no line break in the text).
     pub soft: bool,
+    /// Its index among the lines of its paragraph's layout.
+    pub index: usize,
+    /// Left edge of its text (see [`LineInfo::x`]).
+    pub x: f32,
+    /// It belongs to a right-to-left paragraph.
+    pub rtl: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -150,7 +156,7 @@ impl TextBlock {
         let Some(p) = self.paragraph_of(offset.min(self.text_len)) else { return (0.0, 0.0, 0.0) };
         let local = offset.min(self.text_len) - p.start;
         if upstream && let Some(ln) = wrapped_before(&p.layout, local) {
-            return (ln.width, p.top + ln.top, ln.height);
+            return (ln.end_x(), p.top + ln.top, ln.height);
         }
         let (x, top, h) = p.layout.caret(local);
         (x, p.top + top, h)
@@ -168,16 +174,8 @@ impl TextBlock {
     /// wrapped line (a point right of its text): see [`TextBlock::caret_at`].
     pub fn hit(&self, x: f32, y: f32) -> (usize, bool) {
         let Some(p) = self.paras.at_height(y as f64).map(Paragraph::of) else { return (0, false) };
-        let local_y = y - p.top;
-        let lines = &p.layout.lines;
-        let i = lines.partition_point(|ln| ln.top + ln.height <= local_y).min(lines.len().saturating_sub(1));
-        if let Some(ln) = lines.get(i)
-            && lines.get(i + 1).is_some_and(|n| n.start == ln.end)
-            && x >= ln.width
-        {
-            return (p.start + ln.end, true);
-        }
-        (p.start + p.layout.hit_test(x, local_y), false)
+        let (at, wrap_end) = p.layout.hit(x, y - p.top);
+        (p.start + at, wrap_end)
     }
 
     /// The visual line the caret at `offset` is on (`upstream`: see
@@ -219,5 +217,5 @@ fn block_line(p: &Paragraph, i: usize) -> BlockLine {
     let ln: &LineInfo = &lines[i];
     // the next line in the same layout starts where this one ends: a wrap
     let soft = lines.get(i + 1).is_some_and(|n| n.start == ln.end);
-    BlockLine { top: p.top + ln.top, height: ln.height, width: ln.width, start: p.start + ln.start, end: p.start + ln.end, soft }
+    BlockLine { top: p.top + ln.top, height: ln.height, width: ln.width, start: p.start + ln.start, end: p.start + ln.end, soft, index: i, x: ln.x, rtl: ln.rtl }
 }

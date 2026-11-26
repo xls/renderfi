@@ -802,3 +802,5 @@ mod incremental_tests;
 mod scroll_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod rtl_tests;

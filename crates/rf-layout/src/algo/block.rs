@@ -5,7 +5,8 @@
 //!
 //! - Children stack from top to bottom. An auto width fills the containing
 //!   block minus the margins; with a set width, auto margins center the box
-//!   (or push it right). Too-wide boxes overflow to the right (LTR).
+//!   (or push it right). Too-wide boxes overflow to the right; with
+//!   `direction: rtl` a box sits at the right and overflows to the left.
 //! - An auto height is the height of the content.
 //! - Vertical margins collapse (CSS 2.1 section 8.3.1) between:
 //!   - adjacent siblings;
@@ -75,7 +76,11 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let s = node_sizes(cs, NONE, cb, pb, 0);
             let room = inner_w - m.v.left - m.v.right;
             let w = s.size.width.unwrap_or_else(|| clamp(room, s.min.width, s.max.width).max(pb.width));
-            let (_, extra_l, extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
+            let (_, mut extra_l, mut extra_r) = align_box(room - w, AlignItems::FlexStart, m.auto.left, m.auto.right);
+            if style.rtl && !m.auto.left && !m.auto.right {
+                // right to left: a box that does not fill the width sits at the right
+                (extra_l, extra_r) = (room - w, 0.0);
+            }
             let out = self.compute(
                 c,
                 Inputs {
