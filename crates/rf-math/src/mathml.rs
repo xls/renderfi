@@ -268,7 +268,8 @@ impl Element<'_> {
                     align: list("columnalign").iter().map(|a| [("left", Align::Left), ("right", Align::Right)].iter().find(|n| n.0 == a).map_or(Align::Center, |n| n.1)).collect(),
                     col_gap: list("columnspacing").iter().filter_map(|g| Len::parse(g)).collect(),
                     row_gap: self.len("rowspacing").unwrap_or_default(),
-                    display: false,
+                    // the cells of a table are in inline style unless it says so
+                    display: style.display.take().unwrap_or(false),
                 })
             }
             "mpadded" => Node::Padded { body: self.body(), width: self.len("width"), height: self.len("height"), depth: self.len("depth"), lspace: self.len("lspace").unwrap_or_default(), voffset: self.len("voffset").unwrap_or_default() },

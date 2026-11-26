@@ -291,11 +291,12 @@ impl<'a> Parser<'a> {
             }
         }
         if primes > 0 {
+            // primes join the base; other scripts go on the primed base
             let mark = Node::op(["′", "″", "‴", "⁗"][primes.min(4) - 1]);
-            sup = Some(match sup {
-                Some(s) => Node::Row(vec![mark, s]),
-                None => mark,
-            });
+            if sup.is_none() && sub.is_none() {
+                return Ok(Node::sup(node, mark));
+            }
+            node = Node::sup(node, mark);
         }
         if sub.is_none() && sup.is_none() {
             return Ok(node);

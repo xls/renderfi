@@ -118,6 +118,7 @@ impl<'a> Build<'a> {
                 Ok(n)
             }
             Block::Rule => self.add(ui, parent, "md-hr", ""),
+            Block::Math(tex) => self.math(ui, parent, tex, true),
         }
     }
 
@@ -126,20 +127,27 @@ impl<'a> Build<'a> {
     pub fn inlines(&mut self, ui: &mut Ui, text: NodeId, list: &[Inline]) -> Result<(), Error> {
         let mut runs: Vec<Run> = Vec::new();
         flatten(list, Style::default(), &mut runs);
-        if runs.iter().all(|r| r.style == Style::default() && r.image.is_none()) {
+        if runs.iter().all(|r| r.style == Style::default() && r.embed.is_none()) {
             let all: String = runs.iter().map(|r| r.text.as_str()).collect();
             ui.set(text, "text", all)?;
             return Ok(());
         }
         let mut links = false;
         for r in runs {
-            if let Some((src, alt)) = r.image {
-                let img = self.add(ui, Some(text), "md-image", "")?;
-                let name = (self.image_name)(&src);
-                ui.set(img, "src", name.as_str())?;
-                ui.set(img, "label", alt)?;
-                self.images.push(name);
-                continue;
+            match r.embed {
+                Some(Embed::Image(src, alt)) => {
+                    let img = self.add(ui, Some(text), "md-image", "")?;
+                    let name = (self.image_name)(&src);
+                    ui.set(img, "src", name.as_str())?;
+                    ui.set(img, "label", alt)?;
+                    self.images.push(name);
+                    continue;
+                }
+                Some(Embed::Math(tex, display)) => {
+                    self.math(ui, Some(text), &tex, display)?;
+                    continue;
+                }
+                None => {}
             }
             let s = self.add(ui, Some(text), "md-span", &r.style.class())?;
             ui.set(s, "text", r.text)?;
@@ -152,6 +160,25 @@ impl<'a> Build<'a> {
             ui.set(text, "on-click", LINK_ACTION)?;
         }
         Ok(())
+    }
+
+    /// A formula: a `math` node of rf-math. The type is registered with
+    /// the first formula, so a document without math never loads the math
+    /// font. Without the `math` feature the TeX source is shown as code.
+    fn math(&mut self, ui: &mut Ui, parent: Option<NodeId>, tex: &str, display: bool) -> Result<NodeId, Error> {
+        #[cfg(feature = "math")]
+        {
+            rf_math::register(ui)?;
+            let n = self.add(ui, parent, "math", if display { "md-math block" } else { "md-math" })?;
+            ui.set(n, "tex", tex)?;
+            Ok(n)
+        }
+        #[cfg(not(feature = "math"))]
+        {
+            let n = self.add(ui, parent, if parent.is_some() { "md-span" } else { "md-p" }, "code")?;
+            ui.set(n, "text", if display { format!("$${tex}$$") } else { format!("${tex}$") })?;
+            Ok(n)
+        }
     }
 
     /// A code block's text, with spans for the highlighter's tokens.
@@ -204,18 +231,25 @@ impl Style {
     }
 }
 
+/// What a run shows instead of text.
+enum Embed {
+    /// (src, alt)
+    Image(String, String),
+    /// (TeX, display style)
+    Math(String, bool),
+}
+
 struct Run {
     text: String,
     style: Style,
-    /// An image (src, alt) instead of text.
-    image: Option<(String, String)>,
+    embed: Option<Embed>,
 }
 
 /// Inline tree to runs of one style each (neighbors with the same style merged).
 fn flatten(list: &[Inline], style: Style, out: &mut Vec<Run>) {
     let push = |text: &str, style: &Style, out: &mut Vec<Run>| match out.last_mut() {
-        Some(r) if r.image.is_none() && r.style == *style => r.text.push_str(text),
-        _ => out.push(Run { text: text.to_string(), style: style.clone(), image: None }),
+        Some(r) if r.embed.is_none() && r.style == *style => r.text.push_str(text),
+        _ => out.push(Run { text: text.to_string(), style: style.clone(), embed: None }),
     };
     for i in list {
         match i {
@@ -225,7 +259,8 @@ fn flatten(list: &[Inline], style: Style, out: &mut Vec<Run>) {
             Inline::Strong(c) => flatten(c, Style { bold: true, ..style.clone() }, out),
             Inline::Strike(c) => flatten(c, Style { strike: true, ..style.clone() }, out),
             Inline::Link { href, children, .. } => flatten(children, Style { href: Some(href.clone()), ..style.clone() }, out),
-            Inline::Image { src, alt, .. } => out.push(Run { text: String::new(), style: style.clone(), image: Some((src.clone(), alt.clone())) }),
+            Inline::Image { src, alt, .. } => out.push(Run { text: String::new(), style: style.clone(), embed: Some(Embed::Image(src.clone(), alt.clone())) }),
+            Inline::Math { tex, display } => out.push(Run { text: String::new(), style: style.clone(), embed: Some(Embed::Math(tex.clone(), *display)) }),
             Inline::Break => push("\n", &style, out),
             Inline::SoftBreak => push(" ", &style, out),
         }

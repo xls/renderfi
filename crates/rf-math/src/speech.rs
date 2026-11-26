@@ -6,7 +6,7 @@
 
 use crate::opdict;
 use crate::symbols;
-use crate::tree::{Form, Len, Node, notation};
+use crate::tree::{Form, Len, Node, Variant, notation};
 
 /// Words for operators and signs. Others use their TeX name, or themselves.
 const WORDS: &[(&str, &str)] = &[
@@ -204,6 +204,8 @@ pub fn speak(node: &Node) -> String {
             }
             format!("matrix with {} rows and {columns} columns, {} end matrix", t.rows.len(), rows.collect::<Vec<_>>().join("; "))
         }
+        // "bold v", "double-struck R": the alphabet is part of the name
+        Node::Style(s, body) if s.variant.is_some_and(|v| !matches!(v, Variant::Normal | Variant::Italic)) && simple(body) => format!("{} {}", s.variant.map_or("", Variant::name), speak(body)),
         Node::Padded { body, .. } | Node::Style(_, body) => speak(body),
         Node::Enclose(bits, body) if bits & (notation::UP_STRIKE | notation::DOWN_STRIKE | notation::H_STRIKE | notation::V_STRIKE) != 0 => format!("crossed out {} end crossed out", speak(body)),
         Node::Enclose(_, body) => format!("boxed {} end box", speak(body)),

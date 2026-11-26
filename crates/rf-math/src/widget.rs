@@ -134,6 +134,11 @@ impl MathWidget {
     pub fn stats(&self) -> MathStats {
         self.stats
     }
+
+    /// How far the baseline of the formula is below the top of its box.
+    pub fn baseline_offset(&self) -> f32 {
+        self.baseline
+    }
 }
 
 impl NativeWidget for MathWidget {

@@ -27,6 +27,8 @@ pub enum Block {
     /// A GFM table: the head row, then the body rows (cells are raw text).
     Table { align: Vec<Align>, head: Vec<String>, rows: Vec<Vec<String>> },
     Rule,
+    /// A formula on its own lines, between `$$` and `$$`: TeX math.
+    Math(String),
 }
 
 /// One item of a list. `task`: `[ ]` (false) or `[x]` (true) at its start.
@@ -235,6 +237,28 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
+    /// A formula block from line `from`: `$$` starts it and the next `$$`
+    /// at the end of a line ends it. Lines inside are TeX, not Markdown
+    /// (a line `- b` is not a list). Returns the TeX and the end line.
+    fn math(&self, from: usize, to: usize) -> Option<(String, usize)> {
+        let first = self.lines[from].trim_start().strip_prefix("$$").filter(|_| indent(self.lines[from]) <= 3)?;
+        let mut tex = String::new();
+        for j in from..to {
+            let line = if j == from { first } else { self.lines[j] };
+            if let Some(last) = line.trim_end().strip_suffix("$$").filter(|_| j > from || !line.trim().is_empty()) {
+                tex.push_str(last);
+                return Some((tex.trim().to_string(), j + 1));
+            }
+            if is_blank(line) && j > from {
+                // a blank line ends a paragraph: this was not a formula
+                return None;
+            }
+            tex.push_str(line);
+            tex.push('\n');
+        }
+        None
+    }
+
     /// Does this line start a block that ends a paragraph?
     fn interrupts(&self, line: &str) -> bool {
         atx(line).is_some()
@@ -295,6 +319,11 @@ impl Parser<'_> {
                 let lang = info.split_whitespace().next().unwrap_or("").to_string();
                 let end = (j + 1).min(to);
                 emit(Block::Code { lang, text }, start, end);
+                i = end;
+                continue;
+            }
+            if let Some((tex, end)) = self.math(i, to) {
+                emit(Block::Math(tex), start, end);
                 i = end;
                 continue;
             }
