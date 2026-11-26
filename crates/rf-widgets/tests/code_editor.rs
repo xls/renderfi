@@ -52,6 +52,14 @@ fn focus(t: &mut Test, ed: NodeId) {
     t.click((r.x + 300.0, r.y + 5.0));
 }
 
+/// One frame as an app makes it: the clock moves and the display list is
+/// built (native widgets get their `Event::Frame` after a shown frame).
+fn idle(t: &mut Test, seconds: f64) {
+    t.ui.set_time(t.ui.now() + seconds);
+    t.ui.prepare_frame(800.0, 600.0);
+    t.frame();
+}
+
 fn text(t: &mut Test, ed: NodeId) -> String {
     code::text(&mut t.ui, ed).unwrap()
 }
@@ -214,4 +222,81 @@ fn golden_dark_and_light() {
         let mut t = styled_editor(light);
         t.expect_screenshot_of(&rf_testkit::id("ed"), &golden(), name, Tolerance::new(8, 40));
     }
+}
+
+#[test]
+fn alt_drag_makes_a_column_and_alt_click_asks_for_the_definition() {
+    let (mut t, ed) = open("abcdef\nabc\nabcdef\nabcdef");
+    focus(&mut t, ed);
+    let r = t.rect_of(ed);
+    // the text starts after the gutter; a row is about 17 pixels
+    let x0 = code::with_doc(&mut t.ui, ed, |_| ()).map(|_| r.x).unwrap() + 80.0;
+    let alt = Modifiers { alt: true, ..Modifiers::default() };
+    t.drag_mods((x0, r.y + 8.0), (x0 + 16.0, r.y + 8.0 + 17.0 * 3.0), alt);
+    let sels = code::selections(&mut t.ui, ed);
+    assert_eq!(sels.len(), 4, "{sels:?}");
+    t.type_text("X");
+    let text = text(&mut t, ed);
+    assert_eq!(text.lines().map(|l| l.matches('X').count()).sum::<usize>(), 4, "{text}");
+    // an Alt+click that does not move is a definition request (later
+    // than a double click)
+    code::take_events(&mut t.ui, ed);
+    idle(&mut t, 1.0);
+    t.click_with((x0, r.y + 8.0), renderfi::PointerButton::Primary, alt);
+    assert!(code::take_events(&mut t.ui, ed).iter().any(|e| matches!(e, CodeEvent::Definition { .. })));
+}
+
+#[test]
+fn hover_shows_the_diagnostic_and_asks_the_app() {
+    let (mut t, ed) = open("let x = 1;\n");
+    code::set_diagnostics(&mut t.ui, ed, vec![Diagnostic { start: Pos::new(0, 4), end: Pos::new(0, 5), severity: Severity::Error, message: "bad x".into(), source: String::new() }]);
+    let r = t.rect_of(ed);
+    let x = code::with_doc(&mut t.ui, ed, |_| ()).map(|_| r.x).unwrap();
+    // find the x of column 4 by moving until the hover names offset 4
+    code::take_events(&mut t.ui, ed);
+    let mut asked = None;
+    for dx in (40..200).step_by(4) {
+        t.move_to((x + dx as f32, r.y + 8.0));
+        idle(&mut t, 0.0);
+        idle(&mut t, 0.6);
+        idle(&mut t, 0.0);
+        if let Some(CodeEvent::Hover { offset }) = code::take_events(&mut t.ui, ed).into_iter().find(|e| matches!(e, CodeEvent::Hover { .. })) {
+            if offset == 4 {
+                asked = Some(dx);
+                break;
+            }
+        }
+    }
+    assert!(asked.is_some(), "a hover request for the x");
+    code::set_hover(&mut t.ui, ed, (4, 5), "x: i32");
+    t.update();
+    let shot = t.screenshot();
+    // the tooltip is drawn: the picture differs from one without it
+    t.move_to((x + 500.0, r.y + 300.0));
+    t.update();
+    assert_ne!(shot.hash(), t.screenshot().hash());
+}
+
+#[test]
+fn a_big_file_tokenizes_what_is_in_view_first() {
+    let text: String = (0..200_000).map(|i| format!("let v{i} = {i}; // line\n")).collect();
+    let (mut t, ed) = open(&text);
+    let valid = code::with_doc(&mut t.ui, ed, |d| d.hl.as_ref().unwrap().valid_lines()).unwrap();
+    assert!(valid < 50_000, "only the first lines at once: {valid}");
+    // the end of the file is colored from a guess; idle frames finish the rest
+    code::go_to_line(&mut t.ui, ed, 199_990);
+    for _ in 0..400 {
+        idle(&mut t, 1.0 / 60.0);
+        if code::with_doc(&mut t.ui, ed, |d| d.hl.as_ref().unwrap().is_done()).unwrap() {
+            break;
+        }
+    }
+    assert!(code::with_doc(&mut t.ui, ed, |d| d.hl.as_ref().unwrap().is_done()).unwrap());
+    // typing there tokenizes one line
+    let before = code::with_doc(&mut t.ui, ed, |d| d.hl.as_ref().unwrap().lines_tokenized).unwrap();
+    focus(&mut t, ed);
+    code::go_to_line(&mut t.ui, ed, 199_990);
+    t.type_text("x");
+    let after = code::with_doc(&mut t.ui, ed, |d| d.hl.as_ref().unwrap().lines_tokenized).unwrap();
+    assert!(after - before <= 2, "{}", after - before);
 }
