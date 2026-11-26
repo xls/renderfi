@@ -51,6 +51,7 @@ name = "rf-app"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-access",
  "rf-platform",
  "rf-vulkan",
 ]

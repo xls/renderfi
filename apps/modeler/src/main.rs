@@ -54,6 +54,8 @@ fn main() {
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+    // screen readers (Orca): off until one runs
+    let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
     let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None };
@@ -155,6 +157,10 @@ fn main() {
                 pf::Event::Text { text, .. } if ui.editing().is_some() => input(&mut ui, &mut widgets, Input::Text(text)),
                 pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
                 pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
+                pf::Event::Focused { focused, .. } => {
+                    access.set_window(&desc.title, focused);
+                    Vec::new()
+                }
                 _ => Vec::new(),
             };
             for a in actions {
@@ -167,6 +173,13 @@ fn main() {
             }
             if app.quit {
                 break 'run;
+            }
+        }
+        // what a screen reader asked for, as if the user did it
+        let asked = access.actions(&mut ui);
+        for a in widgets.handle_all(&mut ui, asked) {
+            if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
+                app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
             }
         }
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
@@ -184,6 +197,7 @@ fn main() {
         // waveforms, film strips and curves are made for the zoom and the size
         let timeline_changed = timeline.frame(&mut ui, &scene);
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || force;
+        access.update(&ui, dirty);
         if !dirty {
             continue;
         }

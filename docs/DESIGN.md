@@ -44,7 +44,8 @@ rf-render       display list → backend
   fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
   vulkan/metal/d3d12   GPU backends (later milestones)
 ───────────────────────────────────────────────────────────────────────────
-rf-platform (optional)  windows, input, IME, accessibility, per OS
+rf-platform (optional)  windows, input, IME, per OS
+rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -257,8 +258,51 @@ OS:
 Plain layout boxes and unlabelled icons are left out.
 
 Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
-tree; the bridges come with the platform work. `dump_accessibility()` gives
-tests and AI agents a semantic view of a UI.
+tree. `dump_accessibility()` gives tests and AI agents a semantic view of a
+UI.
+
+### 2.4.4 Screen reader bridges (`rf-access`)
+
+- **Shape.** `rf_access::Bridge` is the same on every OS. Each OS is one
+  backend module behind one `#[cfg]` with one function, `start`, that runs
+  the backend's own threads (`rf-access/src/backend/`). Linux has AT-SPI2;
+  on other OSes the bridge stays off. UIA and NSAccessibility will be new
+  backends of the same shape.
+- **Snapshots and diffs.** While a screen reader listens, the UI thread
+  builds a flat `Snapshot` of the tree after each drawn frame (one walk;
+  the strings move, nothing is copied) and moves it to the bridge thread.
+  That thread compares it with the last one (`rf_access::diff`) and
+  announces only the changes: children added and removed, names, values,
+  states, focus, text edits and caret moves. Queries are answered from the
+  last snapshot, so the UI thread is never asked anything.
+- **Requests.** What the screen reader asks for (press, toggle, focus,
+  set a field's text) comes back as `Request`s; `rf_access::apply` turns
+  them into normal actions (`Ui::activate` is a click without a pointer),
+  so apps handle them like input.
+- **Opt-in and free.** The Linux backend reads `org.a11y.Status`
+  (`IsEnabled`, `ScreenReaderEnabled`) and watches it; it connects to the
+  accessibility bus only when one of them is on (or when forced with
+  `Options::force` or `RF_ACCESSIBILITY=1`). Until then `Bridge::update` is
+  one atomic load and no tree is built.
+- **Threads.** One worker owns the state and writes to the buses; one
+  reader thread per connection blocks on its socket. The worker waits on
+  one queue that carries both bus messages and UI updates, so nothing
+  polls. It wakes the UI thread (rf-platform `Waker`) for requests.
+- **D-Bus.** `rf-dbus` is our own client, std only: the wire format, SASL
+  EXTERNAL over unix sockets, calls, signals, match rules, and exported
+  objects whose dispatch and introspection come from one interface
+  description.
+- **AT-SPI objects.** The application root (`Application`), a frame for
+  the window, and one object per node with `Accessible`, `Component`, and
+  where they fit `Action`, `Value`, `Text`, `EditableText` and
+  `Selection`. rf-app's `accessibility()` starts the bridge for apps (off
+  on the headless backend); the modeler, vterm and the guide app use it.
+- **Limits.** Extents are window coordinates (Wayland does not tell a
+  window its place on the screen). Character extents are the node's
+  extents, lines are split at `\n`, and the relation set is empty.
+  Setting a slider's value or the caret from the screen reader is not
+  done yet (keys work). Tests run on a private `dbus-daemon`, never on the
+  user's session bus.
 
 ### 2.5 Layout conventions
 
@@ -596,7 +640,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 | tier | allowed |
 |---|---|
 | core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
-| optional features | small pure-Rust crates such as `harfrust` and AccessKit (image decoders are our own: `rf-image`) |
+| optional features | small pure-Rust crates such as `harfrust` (image decoders, D-Bus and the screen reader bridges are our own: `rf-image`, `rf-dbus`, `rf-access`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
 **Platforms**: Windows, macOS, Linux, iOS and Android.
@@ -716,7 +760,8 @@ later, for example by porting more of pandite.
    - input: hover, focus, Tab, keys, drag, double-click, dismiss
    - text fields, rich text, `box-shadow`
    - block flow and Grid, pixel snapping
-   - accessibility tree, debug overlay
+   - accessibility tree, debug overlay, the AT-SPI2 screen reader bridge
+     (Linux, `rf-access` on our own D-Bus client `rf-dbus`)
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
      number field, colour picker, tooltip, time ruler, tree-view)
    - C, Rust, Python and C++ bindings generated from the spec
@@ -732,7 +777,7 @@ later, for example by porting more of pandite.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
-   - accessibility bridges (AT-SPI, UIA, NSAccessibility)
+   - accessibility bridges (UIA, NSAccessibility; AT-SPI is done)
    - more platform layers
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
