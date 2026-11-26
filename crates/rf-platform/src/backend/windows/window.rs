@@ -88,6 +88,14 @@ pub struct WindowState {
     pub(super) input: InputState,
     pub(super) ime: ImeData,
     pub(super) drop: DropState,
+    /// The window style (`WS_*`) and extended style it was made with.
+    style: u32,
+    ex_style: u32,
+    /// The smallest logical client size (`WM_GETMINMAXINFO`).
+    min_size: Cell<Option<(u32, u32)>>,
+    visible: Cell<bool>,
+    /// While fullscreen: the window rectangle to go back to.
+    windowed: Cell<Option<RECT>>,
 }
 
 impl WindowState {
@@ -190,10 +198,29 @@ impl WindowState {
         }
     }
 
+    /// A logical client size as a window size (frame included) at the
+    /// window's DPI.
+    fn frame_size(&self, width: u32, height: u32) -> (i32, i32) {
+        let scale = self.scale.get();
+        let (w, h) = physical_size(width, height, scale);
+        let mut rect = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+        // SAFETY: a valid rectangle.
+        unsafe { AdjustWindowRectExForDpi(&mut rect, self.style, 0, self.ex_style, (scale * USER_DEFAULT_SCREEN_DPI as f32).round() as u32) };
+        (rect.right - rect.left, rect.bottom - rect.top)
+    }
+
     /// One message. `None`: not handled here, `DefWindowProcW` does it.
     fn message(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let hwnd = self.hwnd();
         match msg {
+            WM_GETMINMAXINFO => {
+                let (w, h) = self.min_size.get()?;
+                let (w, h) = self.frame_size(w, h);
+                // SAFETY: for WM_GETMINMAXINFO, lparam points to a MINMAXINFO.
+                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                info.ptMinTrackSize = POINT { x: w, y: h };
+                Some(0)
+            }
             WM_SIZE => {
                 // A minimized window has no client area: keep the last size.
                 self.minimized.set(wparam == SIZE_MINIMIZED);
@@ -389,6 +416,10 @@ impl Frame {
         if desc.resizable {
             style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
         }
+        if !desc.decorations {
+            // no title bar and no border
+            style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        }
         Frame { style, ex_style: 0, owner: 0, at: None, popup: None }
     }
 
@@ -462,6 +493,11 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             input: InputState::default(),
             ime: ImeData::default(),
             drop: DropState::default(),
+            style,
+            ex_style,
+            min_size: Cell::new(desc.min_size.filter(|_| desc.resizable)),
+            visible: Cell::new(true),
+            windowed: Cell::new(None),
         });
         // From here on the window procedure sees the state.
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(state.clone()) as isize);
@@ -546,6 +582,74 @@ impl WindowImpl for WindowsWindow {
         // SAFETY: the string ends with a NUL. A destroyed window (hwnd 0)
         // makes the call fail, nothing else.
         unsafe { SetWindowTextW(self.state.hwnd(), title.as_ptr()) };
+    }
+
+    fn set_size(&mut self, width: u32, height: u32) {
+        if self.state.windowed.get().is_some() {
+            return; // fullscreen keeps the monitor's size
+        }
+        let (w, h) = self.state.frame_size(width, height);
+        // SAFETY: a live window or 0 (then the call fails). WM_SIZE reports the size.
+        unsafe { SetWindowPos(self.state.hwnd(), 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        self.state.min_size.set(size);
+        if let Some((w, h)) = size {
+            let (cw, ch, _) = self.size();
+            if cw < w || ch < h {
+                self.set_size(cw.max(w), ch.max(h));
+            }
+        }
+    }
+
+    fn set_position(&mut self, x: i32, y: i32) {
+        // SAFETY: a live window or 0 (then the call fails).
+        unsafe { SetWindowPos(self.state.hwnd(), 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    fn set_visible(&mut self, visible: bool) {
+        self.state.visible.set(visible);
+        // SAFETY: a live window or 0 (then the call fails).
+        unsafe { ShowWindow(self.state.hwnd(), if visible { SW_SHOW } else { SW_HIDE }) };
+    }
+
+    fn is_visible(&self) -> bool {
+        self.state.visible.get()
+    }
+
+    fn focus(&mut self) {
+        // SAFETY: a live window or 0 (then the call fails). Windows may
+        // refuse (only flash the taskbar button) when another app is active.
+        unsafe { SetForegroundWindow(self.state.hwnd()) };
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        let s = &self.state;
+        let hwnd = s.hwnd();
+        if hwnd == 0 || s.popup.is_some() || fullscreen == s.windowed.get().is_some() {
+            return;
+        }
+        // SAFETY: a live window; valid buffers. SetWindowPos sends WM_SIZE.
+        unsafe {
+            if fullscreen {
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect);
+                s.windowed.set(Some(rect));
+                let mut monitor = MONITORINFOEXW { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() };
+                GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor);
+                let m = monitor.rcMonitor;
+                SetWindowLongPtrW(hwnd, GWL_STYLE, ((s.style & !(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP) as isize);
+                SetWindowPos(hwnd, 0, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+            } else if let Some(r) = s.windowed.take() {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, s.style as isize);
+                SetWindowPos(hwnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+            }
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.state.windowed.get().is_some()
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

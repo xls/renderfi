@@ -99,6 +99,10 @@ pub const STYLE_TITLED: NSUInteger = 1;
 pub const STYLE_CLOSABLE: NSUInteger = 2;
 pub const STYLE_MINIATURIZABLE: NSUInteger = 4;
 pub const STYLE_RESIZABLE: NSUInteger = 8;
+pub const STYLE_FULL_SCREEN: NSUInteger = 1 << 14;
+pub const STYLE_FULL_SIZE_CONTENT_VIEW: NSUInteger = 1 << 15;
+/// `NSWindowTitleHidden`.
+pub const TITLE_HIDDEN: isize = 1;
 
 /// `NSBackingStoreBuffered`.
 pub const BACKING_BUFFERED: NSUInteger = 2;

@@ -104,11 +104,27 @@ pub struct WindowDesc {
     /// system's). `None`: the window system chooses. Wayland always chooses
     /// (a client cannot place its windows there); popups use their anchor.
     pub position: Option<(i32, i32)>,
+    /// The smallest logical size the user can make the window. `None`: no
+    /// limit of our own. See [`Window::set_min_size`].
+    pub min_size: Option<(u32, u32)>,
+    /// A title bar and a frame from the window system. False: none (a
+    /// splash screen, or an app that draws its own). Popups never have one.
+    pub decorations: bool,
 }
 
 impl Default for WindowDesc {
     fn default() -> Self {
-        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into(), popup: None, position: None }
+        WindowDesc {
+            title: "renderfi".into(),
+            width: 1280,
+            height: 800,
+            resizable: true,
+            app_id: "renderfi".into(),
+            popup: None,
+            position: None,
+            min_size: None,
+            decorations: true,
+        }
     }
 }
 
@@ -627,6 +643,49 @@ impl Window {
     }
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
+    }
+    /// Ask for a new logical size. A `Resized` event comes when the window
+    /// system agrees (a tiling window manager may not; a fullscreen window
+    /// keeps the screen's size).
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        self.imp.set_size(width.max(1), height.max(1));
+    }
+    /// The smallest logical size the user can make the window (`None`: no
+    /// limit). A window that is not resizable keeps its size anyway.
+    pub fn set_min_size(&mut self, size: Option<(u32, u32)>) {
+        self.imp.set_min_size(size.map(|(w, h)| (w.max(1), h.max(1))));
+    }
+    /// Move the window to a place in the units of [`Window::position`].
+    /// Wayland does not let a client place its windows: there it does
+    /// nothing.
+    pub fn set_position(&mut self, x: i32, y: i32) {
+        self.imp.set_position(x, y);
+    }
+    /// Show or hide the window. A hidden window gets no input. Wayland
+    /// cannot hide a window: there hiding minimizes it, and showing it
+    /// again is up to the user.
+    pub fn set_visible(&mut self, visible: bool) {
+        self.imp.set_visible(visible);
+    }
+    /// False after `set_visible(false)`.
+    pub fn is_visible(&self) -> bool {
+        self.imp.is_visible()
+    }
+    /// Bring the window to the front and give it the keyboard. Window
+    /// systems may refuse when the app is not active (Wayland always
+    /// does: the user decides there); a `Focused` event says what happened.
+    pub fn focus(&mut self) {
+        self.imp.focus();
+    }
+    /// Fill the screen without a frame, or go back. A `Resized` event
+    /// follows.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.imp.set_fullscreen(fullscreen);
+    }
+    /// True while the window fills the screen (asked for or done by the
+    /// user, when the window system tells).
+    pub fn is_fullscreen(&self) -> bool {
+        self.imp.is_fullscreen()
     }
     /// Where the window's top left corner is on the screen, in device
     /// pixels: X11 only (a round trip to the server). Wayland does not
