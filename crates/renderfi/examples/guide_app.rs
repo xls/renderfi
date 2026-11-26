@@ -10,10 +10,9 @@
 mod common;
 
 use common::base_ui;
-use renderfi::{Action, Input, Row, Surface, Ui, Value, atoms};
-use rf_app::{cursor_icon, map_button, map_key, map_mods};
+use renderfi::{Action, Input, Row, Ui, Value, atoms};
+use rf_app::{Renderer, cursor_icon, map_button, map_key, map_mods};
 use rf_platform as pf;
-use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use rf_widgets::Widgets;
 use std::time::Duration;
 
@@ -34,68 +33,6 @@ const NOTES: &str = r##"
   <checkbox id="shout" on-change="shout">Shout</checkbox>
   <text class="muted" text={status}/>
 </box>"##;
-// endregion
-
-// region: renderer
-/// The GPU renderer, or the CPU one when there is no Vulkan (or `RF_RENDERER=cpu`).
-pub enum Renderer {
-    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
-    Cpu { surface: Surface },
-}
-
-impl Renderer {
-    pub fn new(window: &pf::Window) -> Renderer {
-        let cpu = || Renderer::Cpu { surface: Surface::new(1, 1) };
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") || matches!(window.raw_handle(), pf::RawHandle::Headless) {
-            return cpu();
-        }
-        let mut gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
-            Ok(gpu) => Box::new(gpu),
-            Err(e) => {
-                eprintln!("Vulkan is not available ({e}); using the CPU renderer");
-                return cpu();
-            }
-        };
-        let target = match window.raw_handle() {
-            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
-            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
-            pf::RawHandle::Headless => unreachable!("handled above"),
-        };
-        match target {
-            Ok(target) => Renderer::Gpu { gpu, target },
-            Err(e) => {
-                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
-                cpu()
-            }
-        }
-    }
-
-    pub fn name(&self) -> String {
-        match self {
-            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
-            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
-        }
-    }
-
-    /// Draw one frame of `ui` into the window. `pw`, `ph`: the window's size in device pixels.
-    pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        match self {
-            Renderer::Gpu { gpu, target } => {
-                ui.set_pixel_scale(scale);
-                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
-            }
-            Renderer::Cpu { surface } => {
-                if (surface.width(), surface.height()) != (pw, ph) {
-                    *surface = Surface::new(pw.max(1), ph.max(1));
-                }
-                ui.render_into(surface, scale);
-                let (pixels, stride) = surface.pixels();
-                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
-            }
-        }
-    }
-}
 // endregion
 
 // region: app

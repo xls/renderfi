@@ -51,9 +51,7 @@ impl App {
                 };
                 if !text.is_empty() {
                     self.notes.push(if self.shout { text.to_uppercase() } else { text });
-                    // Clear the field. start_edit puts the caret back to the start of the new text.
-                    self.ui.set(a.node, atoms::TEXT, "").unwrap();
-                    self.ui.start_edit(a.node);
+                    self.ui.set(a.node, atoms::TEXT, "").unwrap(); // clear the field; the caret follows
                     self.show_notes();
                 }
             }
@@ -76,12 +74,7 @@ impl App {
             pf::Event::PointerMoved { x, y, .. } => self.widgets.input(ui, Input::PointerMove { x, y }),
             pf::Event::PointerLeft { .. } => self.widgets.input(ui, Input::PointerLeave),
             pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
-                let button = match button {
-                    pf::MouseButton::Left => PointerButton::Primary,
-                    pf::MouseButton::Right => PointerButton::Secondary,
-                    pf::MouseButton::Middle => PointerButton::Middle,
-                    pf::MouseButton::Other(n) => PointerButton::Other(n),
-                };
+                let button = map_button(button);
                 let event = if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } };
                 self.widgets.input(ui, event)
             }
@@ -236,13 +229,16 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `Resized`, `RedrawRequested` | no input: draw a frame even if nothing changed |
 | `CloseRequested` | quit |
 
-The crate `rf-app` has this mapping, so apps do not copy it (the modeler and the example above use it):
+The crate `rf-app` is the glue every window app needs, so apps do not copy it. The modeler, the terminal and the example above use it.
 
-| `rf_app` function | what it does |
+| `rf_app` item | what it does |
 |---|---|
-| `input_from_event(&Event) -> Option<Input>` | pointer, wheel, key, text and IME events. `None` for the others, and for keys the UI does not know |
-| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | the parts |
+| `Renderer::new(&window)` | Vulkan on the window's surface, else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one |
+| `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
+| `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when Vulkan runs |
+| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know |
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
+| `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
 
 Add `rf-app = { path = "path/to/renderfi/crates/rf-app" }` to your dependencies.
 
@@ -251,7 +247,7 @@ Notes:
 - Coordinates are logical pixels from the top left of the window.
 - A lone modifier key (Shift alone) has no `Key`. Call `ui.set_modifiers(mods)` for it, so a running drag sees it in `Action::mods`.
 - Typed characters come as `Text`, not as `Key`. Shortcuts come as `Key`. Send `Text` only to a text field, or letters typed for a shortcut would be typed twice.
-- Keep app shortcuts out of the way of typing: check `ui.editing().is_none()` and `!widgets.popup_open()` first.
+- Keep app shortcuts out of the way of typing: check `ui.editing().is_none()` and `!widgets.popup_open()` first. `widgets.wants_key(&ui, &key, mods)` says it all in one call: it is true while text is typed, and for plain letters while a tree-view has the focus (type-ahead).
 - `ui.cursor()` is the `cursor` property of the hovered node. Map it to the window cursor after drawing.
 - Escape closes a popup first, then cancels a drag, then dismisses `on-dismiss` nodes. Only after those should it quit.
 
@@ -322,67 +318,11 @@ D3D12 (Windows) and Metal (macOS, iOS) will plug into the same shared GPU code. 
 
 The app picks one when it starts: try Vulkan, and use the CPU renderer if there is none. `RF_RENDERER=cpu` forces the CPU renderer.
 
-```rust
-// from: crates/renderfi/examples/guide_app.rs#renderer
-/// The GPU renderer, or the CPU one when there is no Vulkan (or `RF_RENDERER=cpu`).
-pub enum Renderer {
-    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
-    Cpu { surface: Surface },
-}
-
-impl Renderer {
-    pub fn new(window: &pf::Window) -> Renderer {
-        let cpu = || Renderer::Cpu { surface: Surface::new(1, 1) };
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") || matches!(window.raw_handle(), pf::RawHandle::Headless) {
-            return cpu();
-        }
-        let mut gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
-            Ok(gpu) => Box::new(gpu),
-            Err(e) => {
-                eprintln!("Vulkan is not available ({e}); using the CPU renderer");
-                return cpu();
-            }
-        };
-        let target = match window.raw_handle() {
-            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
-            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
-            pf::RawHandle::Headless => unreachable!("handled above"),
-        };
-        match target {
-            Ok(target) => Renderer::Gpu { gpu, target },
-            Err(e) => {
-                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
-                cpu()
-            }
-        }
-    }
-
-    pub fn name(&self) -> String {
-        match self {
-            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
-            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
-        }
-    }
-
-    /// Draw one frame of `ui` into the window. `pw`, `ph`: the window's size in device pixels.
-    pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        match self {
-            Renderer::Gpu { gpu, target } => {
-                ui.set_pixel_scale(scale);
-                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
-            }
-            Renderer::Cpu { surface } => {
-                if (surface.width(), surface.height()) != (pw, ph) {
-                    *surface = Surface::new(pw.max(1), ph.max(1));
-                }
-                ui.render_into(surface, scale);
-                let (pixels, stride) = surface.pixels();
-                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
-            }
-        }
-    }
-}
+```text
+use rf_app::Renderer;
+let mut renderer = Renderer::new(&window); // after the window: it is dropped first
+println!("renderer: {}", renderer.name());
+renderer.draw(&mut ui, &mut window, pw, ph, scale)?;
 ```
 
 - The GPU path calls `ui.prepare_frame` and hands the display list to `gpu.present`. The CPU path calls `ui.render_into` and `window.present`.
@@ -453,3 +393,8 @@ pub fn spawn_worker(ui: &Ui, log: NodeId, wake: impl Fn() + Send + 'static) -> s
 ```
 
 Inside a frame the work is parallel: after the changes are applied the tree is read-only, so the core can style, shape text and record paint on workers without locks.
+
+## Bigger examples
+
+- `apps/modeler`: a 3D editor with docking, menus, number fields, a timeline and four 3D views (GPU render targets). Its UI is in `examples/modeler`.
+- `apps/vterm` and `crates/rf-term`: a terminal emulator. `rf-term` has no dependencies and knows nothing about drawing (parser, screen, keys, selection, a pty). `vterm` shows its screen with renderfi nodes and a canvas. It is a good example of a custom view with a lot of changing content, of the clipboard and of input methods.

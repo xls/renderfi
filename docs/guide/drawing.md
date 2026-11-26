@@ -145,7 +145,7 @@ pub fn push_sample(ui: &mut Ui, s: &mut Series, value: f32) {
 
 `<image src="name"/>` shows pixels that the app sets with `ui.set_image(name, width, height, pixels)`.
 Pixels are `Vec<u32>` of `width * height` values, rows from the top, premultiplied `0xAARRGGBB`. For opaque pictures that is the same as straight alpha.
-Decode files with the decoder you like (a decoder interface in the core is [coming soon](README.md#coming-soon)).
+To show an image **file**, let renderfi decode it: see [Image files](#image-files).
 
 ```html
 <box style="width: 240; height: 160; overflow: hidden; border-radius: 6">
@@ -184,22 +184,25 @@ const VIEWER: &str = r##"
   </box>
 </box>"##;
 
-/// Pixels are premultiplied 0xAARRGGBB, `width * height` of them, rows from
-/// the top. Decode a file into this form with the decoder you like.
-pub fn test_picture(w: u32, h: u32) -> Vec<u32> {
-    (0..w * h)
-        .map(|i| {
-            let (x, y) = (i % w, i / w);
-            let (r, g, b) = (x * 255 / w, y * 255 / h, 160);
+/// A small PNG file, so this recipe needs no fixture. A real app has its own files.
+pub fn write_test_png(path: &Path) {
+    let (w, h) = (160u32, 90u32);
+    let mut surface = Surface::new(w, h);
+    let (pixels, stride) = surface.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
             let checker = if (x / 8 + y / 8) % 2 == 0 { 0 } else { 24 };
-            0xFF00_0000 | ((r.saturating_sub(checker)) << 16) | ((g.saturating_sub(checker)) << 8) | b
-        })
-        .collect()
+            let (r, g) = ((x * 255 / w).saturating_sub(checker), (y * 255 / h).saturating_sub(checker));
+            pixels[(y * stride + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | 160;
+        }
+    }
+    surface.write_png(path).unwrap();
 }
 
-pub fn show_picture(ui: &mut Ui) {
-    // The same name again with the same size is only a repaint.
-    ui.set_image("photo", 160, 90, test_picture(160, 90));
+/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, BMP, ICO, TGA, QOI, PSD,
+/// HDR and DDS work. On an error the image stays as it was, and you get the reason.
+pub fn show_picture(ui: &mut Ui, path: &Path) -> Result<(), rf_image::Error> {
+    ui.load_image_file("photo", path) // from memory: ui.load_image("photo", &bytes)
 }
 
 pub fn viewer_action(ui: &mut Ui, a: &Action) {
@@ -207,6 +210,174 @@ pub fn viewer_action(ui: &mut Ui, a: &Action) {
         let photo = ui.find("photo").unwrap();
         ui.set(photo, "fit", select::value(ui, a.node)).unwrap();
     }
+}
+```
+
+## Image files
+
+`rf-image` decodes image files with no dependencies: PNG, JPEG (baseline, progressive, lossless), BMP, ICO, TGA, QOI, PSD, HDR and DDS. The output is premultiplied `0xAARRGGBB`, upright (EXIF orientation is applied), and goes to the `image` node without a copy. 16-bit and float formats are reduced to 8 bits.
+
+| function | what it does |
+|---|---|
+| `ui.load_image(name, &bytes)` | decode a file in memory and show it in `<image src="name"/>` |
+| `ui.load_image_file(name, path)` | the same from a file. The extension helps formats without a signature (TGA) |
+| `ui.load_image_async(name, bytes)`, `ui.load_image_file_async(name, path)` | decode on up to 4 worker threads. The image appears at the first `update` after the decode |
+| `ui.images_loading()` | how many async loads are not shown yet |
+| `ui.set_image_loaded_callback(f)` | `f` runs on a worker when a decode ends: wake the event loop (`rf_platform::Waker`) |
+| `ui.decoders()`, `ui.decoders_mut()` | the registry of decoders |
+
+- On failure the image stays as it was, the error is returned (and reported as a warning). A bad file never panics: sizes are limited (65535 per side) and checked against the file size.
+- The latest `load_image*`, `set_image` or `remove_image` of a name wins over an older async load.
+- C: `rfLoadImage(ctx, name, len, bytes, count)` (decodes on the calling thread; `RF_ERROR_PARSE` with the reason in `rfGetLastError`).
+
+A viewer that loads a real file (the recipe first writes a PNG with `Surface::write_png`, so it needs no fixture):
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#image
+const VIEWER: &str = r##"
+<box class="app">
+  <box class="row">
+    <text class="muted">Fit</text>
+    <select id="fit" style="width: 110" value="contain" on-change="fit">
+      <option value="contain">contain</option>
+      <option value="cover">cover</option>
+      <option value="fill">fill</option>
+      <option value="none">none</option>
+    </select>
+  </box>
+  <box class="card grow" style="padding: 0; overflow: hidden">
+    <image id="photo" src="photo" fit="contain" class="grow"/>
+  </box>
+</box>"##;
+
+/// A small PNG file, so this recipe needs no fixture. A real app has its own files.
+pub fn write_test_png(path: &Path) {
+    let (w, h) = (160u32, 90u32);
+    let mut surface = Surface::new(w, h);
+    let (pixels, stride) = surface.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let checker = if (x / 8 + y / 8) % 2 == 0 { 0 } else { 24 };
+            let (r, g) = ((x * 255 / w).saturating_sub(checker), (y * 255 / h).saturating_sub(checker));
+            pixels[(y * stride + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | 160;
+        }
+    }
+    surface.write_png(path).unwrap();
+}
+
+/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, BMP, ICO, TGA, QOI, PSD,
+/// HDR and DDS work. On an error the image stays as it was, and you get the reason.
+pub fn show_picture(ui: &mut Ui, path: &Path) -> Result<(), rf_image::Error> {
+    ui.load_image_file("photo", path) // from memory: ui.load_image("photo", &bytes)
+}
+
+pub fn viewer_action(ui: &mut Ui, a: &Action) {
+    if &*a.name == "fit" {
+        let photo = ui.find("photo").unwrap();
+        ui.set(photo, "fit", select::value(ui, a.node)).unwrap();
+    }
+}
+```
+
+Large files should not stall the window. Decode in the background, and show a placeholder first:
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#image-async
+/// Big files decode on worker threads, so the window does not stall. The image
+/// shows at the first `update` after its decode ends. Put a placeholder first.
+pub fn load_in_background(ui: &mut Ui, path: PathBuf, wake: impl Fn() + Send + Sync + 'static) {
+    ui.set_image("photo", 1, 1, vec![0xFF20_2226]);
+    ui.set_image_loaded_callback(wake); // runs on a worker: wake the event loop (rf_platform::Waker)
+    ui.load_image_file_async("photo", path); // or load_image_async(name, bytes)
+    // ui.images_loading() is the number of loads not shown yet. A later load or set_image of the same name wins.
+}
+```
+
+**Adding a format.** A format is a `DecoderProvider`: an id, a name, extensions, `sniff` (does the header match, from the first 64 bytes), optionally `probe` (the size without decoding) and `decode`. A file is matched by its signature first and its extension second. A provider that answers `Unsupported` lets the next matching one try, so your decoder may handle only some variants. A panic in a provider becomes an error. `add_decoder_first` puts yours before the built-in ones (to replace a format, use the same id).
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#image-decoder
+/// A new file format is a `DecoderProvider`. This one reads "RFPX": the four letters, width and height
+/// as u16 (little endian), then RGB bytes.
+pub struct RfpxDecoder;
+
+impl DecoderProvider for RfpxDecoder {
+    fn id(&self) -> &'static str {
+        "rfpx"
+    }
+    fn name(&self) -> &'static str {
+        "RFPX image"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["rfpx"]
+    }
+    fn sniff(&self, header: &[u8]) -> bool {
+        header.starts_with(b"RFPX") // formats without a signature return false and match by extension
+    }
+    fn decode(&self, source: &Source<'_>, _options: &DecodeOptions) -> rf_image::Result<ImageBuf> {
+        let b = source.bytes();
+        let (w, h) = (u16::from_le_bytes([b[4], b[5]]) as u32, u16::from_le_bytes([b[6], b[7]]) as u32);
+        let pixels = b[8..].chunks(3).filter(|c| c.len() == 3).map(|c| 0xFF00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
+        ImageBuf::new(w, h, pixels) // premultiplied 0xAARRGGBB, rows from the top, upright
+    }
+}
+
+/// Decoders are tried in order: put yours before the built-in ones to replace a format.
+pub fn add_rfpx(ui: &mut Ui) {
+    ui.decoders_mut().add_decoder_first(Arc::new(RfpxDecoder));
+}
+```
+
+## Render targets
+
+A **render target** is a named texture that the renderer owns. `<image src="name"/>` shows it exactly like app pixels (fit, clip, corner radius), so the UI does not care where the pixels come from. Sizes are device pixels.
+
+There are three ways to fill a target:
+
+1. **A node's picture** (UI to texture): `ui.render_node_to_target(name, node, scale, clear)` draws a node and its subtree into the target: thumbnails, cached panels. `ui.render_to_target(name, display_list, ...)` takes any display list. The CPU renderer draws these jobs in `render_into`. A GPU app takes them with `ui.take_target_jobs()` and gives each to its backend (`run_target_job`).
+2. **A 3D scene** with the built-in pipeline. A `rf_render::scene3d::Scene3d` is a camera and a list of draws (mesh, model matrix, color, lit or unlit). The CPU (`Soft3d::render(&scene)`) and the GPU (`set_target_scene(name, scene)`: 4x MSAA, depth, one light) draw the same scene to the same picture, so you write the view code once. The modeler does this (`apps/modeler/src/views.rs`).
+3. **Your own renderer**: `gpu.set_target_renderer(name, Some(callback))`. The callback gets the backend's native handles (on Vulkan a `rf_vulkan::TargetPass`: instance, device, the frame's command buffer, the target's image and view, format, size, frame index) in each frame that shows the target while it is dirty. Rust only: the C API has no GPU backend yet.
+
+`ui.create_target(name, w, h)` makes the image of a target (the same size again does nothing; a new size loses the content). `ui.target_size(name)`, `ui.destroy_target(name)`. A scene or a callback runs only in a frame that shows its target while the target is dirty (`gpu.mark_target_dirty(name)`, a new scene, a new size). A frame without dirty targets does no target work.
+
+C: `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and `rfRenderNodeToTarget`.
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#targets
+/// A render target is a named texture that the renderer fills. `<image src="thumb"/>` shows it
+/// like any image (fit, clip, radius). Sizes are in device pixels.
+pub fn thumbnail(ui: &mut Ui, panel: NodeId) {
+    ui.create_target("thumb", 160, 100); // before the first update that shows it
+    // UI to texture: draw a node and its subtree (a thumbnail, a cached panel).
+    // The CPU renderer does it in render_into; a GPU app gives ui.take_target_jobs() to its backend.
+    ui.render_node_to_target("thumb", panel, 1.0, 0xFF00_0000).unwrap();
+}
+
+/// A 3D view described once as a `Scene3d`. With a GPU renderer the scene goes to a target (4x MSAA, no
+/// pixels copied). Without one, the CPU draws the same scene into image pixels.
+pub fn show_scene<R: RenderTargets>(ui: &mut Ui, name: &str, scene: &Scene3d, size: (u32, u32), gpu: Option<&mut R>, soft: &mut Soft3d) {
+    match gpu {
+        Some(gpu) => {
+            ui.create_target(name, size.0, size.1);
+            gpu.set_target_scene(name, scene.clone());
+        }
+        None => {
+            soft.resize(size.0, size.1);
+            soft.render(scene);
+            ui.set_image(name, size.0, size.1, soft.pixels());
+        }
+    }
+}
+
+/// Bring your own engine: the callback gets the native Vulkan handles (device, the frame's command
+/// buffer, the target's image and view, size, frame index) in each frame that shows the target
+/// while it is dirty. Rust only for now: the C API has no GPU backend yet.
+pub fn custom_renderer(gpu: &mut VulkanRenderer) {
+    gpu.set_target_renderer("engine", Some(Box::new(|pass: &TargetPass| {
+        let _ = (pass.command_buffer, pass.image, pass.view, pass.width, pass.height, pass.frame_index);
+        // record your commands into pass.command_buffer
+    })));
+    gpu.mark_target_dirty("engine"); // draw again in the next frame
 }
 ```
 
@@ -295,4 +466,4 @@ impl View3d {
 }
 ```
 
-A bigger example is the modeler (`apps/modeler/src/views.rs`): four views that follow the timeline.
+`rf_app::Renderer::gpu()` gives the GPU renderer when Vulkan runs, so one function can fill a target on the GPU or draw pixels on the CPU. A bigger example is the modeler (`apps/modeler/src/views.rs`): four views that follow the timeline.

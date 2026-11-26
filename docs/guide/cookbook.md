@@ -213,6 +213,48 @@ pub fn validation_action(ui: &mut Ui, a: &Action) {
 - `disabled` is a property, so `:disabled` styles it and the node gets no input.
 - A class (`hidden`: `display: none`) shows and hides a part. A hidden node costs no layout.
 
+### A multi-line text editor
+
+A `textarea` for notes, and a second one as a code field (`white-space: pre`, `tab-inserts`). Ctrl+Enter submits, Ctrl+Z undoes. Picture: `notes-editor`.
+
+```rust
+// from: crates/renderfi/examples/guide_forms.rs#notes-editor
+const NOTES_EDITOR: &str = r##"
+<box class="app">
+  <style>
+    textarea { padding: 8 10; border-radius: 6; background-color: var(--field); border-width: 1; border-color: var(--line); cursor: text }
+    textarea:focus { border-color: var(--accent) }
+    .code { font-family: mono; font-size: 12; white-space: pre }
+  </style>
+  <text class="title">Notes</text>
+  <textarea id="notes" style="height: 110" placeholder="Write something" on-change="notes.edit" on-submit="notes.save"/>
+  <text class="muted">A code field: Tab types a tab, lines do not wrap.</text>
+  <textarea id="code" class="code" style="height: 70" tab-inserts/>
+  <text class="muted" text={notes.status}/>
+</box>"##;
+
+/// A textarea is an `input` with many lines. Its `text` is the whole text with `\n` line breaks.
+/// Enter makes a new line and Ctrl+Enter sends `on-submit`. Up/Down, Home/End, PageUp/PageDown,
+/// Ctrl+arrows (by word), double and triple click, and Ctrl+Z / Ctrl+Y (undo, redo) work.
+/// It does not grow with its text: give it a height. `tab-inserts` makes Tab type a tab
+/// (Escape, then Tab, still leaves the field). `white-space: pre` keeps each line on one line.
+/// Returns the text when the user pressed Ctrl+Enter.
+pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
+    let text = input_text(ui, a.node);
+    match &*a.name {
+        "notes.edit" => {
+            ui.set_data("notes.status", format!("{} lines, {} characters", text.lines().count().max(1), text.chars().count()));
+            None
+        }
+        "notes.save" => Some(text),
+        _ => None,
+    }
+}
+```
+
+- Set and read the whole text with the `text` property. Setting it while the user types is fine.
+- The field does not grow with its text: give it a height.
+
 ## Lists and data
 
 ### A list with search
@@ -333,6 +375,77 @@ pub fn people_action(ui: &mut Ui, a: &Action) {
     if let Some(i) = a.name.strip_prefix("pick:").and_then(|i| i.parse().ok()) {
         show_people(ui, i);
     }
+}
+```
+
+### An outliner (tree-view)
+
+A tree of items with selection, rename, toggles (eye and lock), drag to move, a filter and a context menu. The model is yours: the view asks (`move`), you apply. Picture: `tree-view`.
+
+```rust
+// from: crates/renderfi/examples/guide_tree.rs#tree-view
+const OUTLINER: &str = r##"
+<box class="app">
+  <input id="filter" class="field" placeholder="Filter..." on-change="tree.filter"/>
+  <tree-view id="outliner" class="card grow" row-height="22" indent="16"
+             on-change="tree.select" on-move="tree.move" on-rename="tree.rename"
+             on-toggle="tree.toggle" on-context-menu="tree.menu"/>
+  <context-menu id="tree-menu">
+    <menu-item on-click="tree.delete">Delete</menu-item>
+  </context-menu>
+  <text class="muted" text={tree.status}/>
+</box>"##;
+
+/// The items live in a model that you own. Rows have labels, icons, an open
+/// state, two toggle icons (the eye and the lock) and a `data` number of
+/// your own, for example an index into your scene.
+pub fn scene_model() -> TreeModel {
+    let mut model = TreeModel::with_toggles(vec![Toggle::visible(), Toggle::lock()]);
+    let scene = model.add(None, "Scene");
+    model.add(Some(scene), "Camera");
+    model.add(Some(scene), "Light");
+    let cube = model.add(Some(scene), "Cube");
+    model.add(Some(cube), "Bevel");
+    model.add(Some(scene), "Suzanne");
+    model.set_expanded(scene, true);
+    model.set_expanded(cube, true);
+    for id in model.preorder() {
+        model.set_flag(id, 0, true); // everything is visible
+    }
+    model
+}
+
+/// Call it for every action. The tree changes its own model for selection,
+/// open state, toggles and renaming. A move it only asks for: you apply it.
+pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action) {
+    match &*a.name {
+        "tree.filter" => {
+            let text = ui.get(a.node, renderfi::atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            ui.set(tree, "filter", text).unwrap(); // only matching items and their parents show
+        }
+        "tree.move" => {
+            if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned() {
+                widgets.tree_model_mut(tree).unwrap().apply_move(&m); // false: not allowed (into itself)
+            }
+        }
+        "tree.menu" => {
+            let menu = ui.find("tree-menu").unwrap();
+            widgets.open_context_menu(ui, menu, a.x, a.y).unwrap();
+        }
+        "tree.delete" => {
+            let model = widgets.tree_model_mut(tree).unwrap();
+            for id in model.selected() {
+                if model.contains(id) {
+                    model.remove(id); // and everything inside it
+                }
+            }
+        }
+        _ => {}
+    }
+    // after any action: show what is selected
+    let model = widgets.tree_model(tree).unwrap();
+    let names: Vec<&str> = model.selected().iter().map(|&i| model.item(i).label.as_str()).collect();
+    ui.set_data("tree.status", format!("selected: {}", names.join(", ")));
 }
 ```
 
@@ -1017,7 +1130,7 @@ pub fn push_sample(ui: &mut Ui, s: &mut Series, value: f32) {
 
 ### An image viewer
 
-An `image` with a `fit` that a drop-down changes. Pixels come from your code (or a decoder). Picture: `image-viewer`.
+Decode an image **file** (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) into an `image` with a `fit` that a drop-down changes. The recipe writes its own PNG first, so it needs no fixture. Picture: `image-viewer`.
 
 ```rust
 // from: crates/renderfi/examples/guide_draw.rs#image
@@ -1037,22 +1150,25 @@ const VIEWER: &str = r##"
   </box>
 </box>"##;
 
-/// Pixels are premultiplied 0xAARRGGBB, `width * height` of them, rows from
-/// the top. Decode a file into this form with the decoder you like.
-pub fn test_picture(w: u32, h: u32) -> Vec<u32> {
-    (0..w * h)
-        .map(|i| {
-            let (x, y) = (i % w, i / w);
-            let (r, g, b) = (x * 255 / w, y * 255 / h, 160);
+/// A small PNG file, so this recipe needs no fixture. A real app has its own files.
+pub fn write_test_png(path: &Path) {
+    let (w, h) = (160u32, 90u32);
+    let mut surface = Surface::new(w, h);
+    let (pixels, stride) = surface.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
             let checker = if (x / 8 + y / 8) % 2 == 0 { 0 } else { 24 };
-            0xFF00_0000 | ((r.saturating_sub(checker)) << 16) | ((g.saturating_sub(checker)) << 8) | b
-        })
-        .collect()
+            let (r, g) = ((x * 255 / w).saturating_sub(checker), (y * 255 / h).saturating_sub(checker));
+            pixels[(y * stride + x) as usize] = 0xFF00_0000 | (r << 16) | (g << 8) | 160;
+        }
+    }
+    surface.write_png(path).unwrap();
 }
 
-pub fn show_picture(ui: &mut Ui) {
-    // The same name again with the same size is only a repaint.
-    ui.set_image("photo", 160, 90, test_picture(160, 90));
+/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, BMP, ICO, TGA, QOI, PSD,
+/// HDR and DDS work. On an error the image stays as it was, and you get the reason.
+pub fn show_picture(ui: &mut Ui, path: &Path) -> Result<(), rf_image::Error> {
+    ui.load_image_file("photo", path) // from memory: ui.load_image("photo", &bytes)
 }
 
 pub fn viewer_action(ui: &mut Ui, a: &Action) {
@@ -1060,6 +1176,98 @@ pub fn viewer_action(ui: &mut Ui, a: &Action) {
         let photo = ui.find("photo").unwrap();
         ui.set(photo, "fit", select::value(ui, a.node)).unwrap();
     }
+}
+```
+
+### Load images in the background, and add a format
+
+Big files decode on worker threads, so the window does not stall. A new file format is a `DecoderProvider`.
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#image-async
+/// Big files decode on worker threads, so the window does not stall. The image
+/// shows at the first `update` after its decode ends. Put a placeholder first.
+pub fn load_in_background(ui: &mut Ui, path: PathBuf, wake: impl Fn() + Send + Sync + 'static) {
+    ui.set_image("photo", 1, 1, vec![0xFF20_2226]);
+    ui.set_image_loaded_callback(wake); // runs on a worker: wake the event loop (rf_platform::Waker)
+    ui.load_image_file_async("photo", path); // or load_image_async(name, bytes)
+    // ui.images_loading() is the number of loads not shown yet. A later load or set_image of the same name wins.
+}
+```
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#image-decoder
+/// A new file format is a `DecoderProvider`. This one reads "RFPX": the four letters, width and height
+/// as u16 (little endian), then RGB bytes.
+pub struct RfpxDecoder;
+
+impl DecoderProvider for RfpxDecoder {
+    fn id(&self) -> &'static str {
+        "rfpx"
+    }
+    fn name(&self) -> &'static str {
+        "RFPX image"
+    }
+    fn extensions(&self) -> &'static [&'static str] {
+        &["rfpx"]
+    }
+    fn sniff(&self, header: &[u8]) -> bool {
+        header.starts_with(b"RFPX") // formats without a signature return false and match by extension
+    }
+    fn decode(&self, source: &Source<'_>, _options: &DecodeOptions) -> rf_image::Result<ImageBuf> {
+        let b = source.bytes();
+        let (w, h) = (u16::from_le_bytes([b[4], b[5]]) as u32, u16::from_le_bytes([b[6], b[7]]) as u32);
+        let pixels = b[8..].chunks(3).filter(|c| c.len() == 3).map(|c| 0xFF00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
+        ImageBuf::new(w, h, pixels) // premultiplied 0xAARRGGBB, rows from the top, upright
+    }
+}
+
+/// Decoders are tried in order: put yours before the built-in ones to replace a format.
+pub fn add_rfpx(ui: &mut Ui) {
+    ui.decoders_mut().add_decoder_first(Arc::new(RfpxDecoder));
+}
+```
+
+### Render targets: a thumbnail and a 3D scene
+
+A panel drawn into a texture and shown by an `image`, and a `Scene3d` that the GPU or the CPU draws. Picture: `targets`.
+
+```rust
+// from: crates/renderfi/examples/guide_draw.rs#targets
+/// A render target is a named texture that the renderer fills. `<image src="thumb"/>` shows it
+/// like any image (fit, clip, radius). Sizes are in device pixels.
+pub fn thumbnail(ui: &mut Ui, panel: NodeId) {
+    ui.create_target("thumb", 160, 100); // before the first update that shows it
+    // UI to texture: draw a node and its subtree (a thumbnail, a cached panel).
+    // The CPU renderer does it in render_into; a GPU app gives ui.take_target_jobs() to its backend.
+    ui.render_node_to_target("thumb", panel, 1.0, 0xFF00_0000).unwrap();
+}
+
+/// A 3D view described once as a `Scene3d`. With a GPU renderer the scene goes to a target (4x MSAA, no
+/// pixels copied). Without one, the CPU draws the same scene into image pixels.
+pub fn show_scene<R: RenderTargets>(ui: &mut Ui, name: &str, scene: &Scene3d, size: (u32, u32), gpu: Option<&mut R>, soft: &mut Soft3d) {
+    match gpu {
+        Some(gpu) => {
+            ui.create_target(name, size.0, size.1);
+            gpu.set_target_scene(name, scene.clone());
+        }
+        None => {
+            soft.resize(size.0, size.1);
+            soft.render(scene);
+            ui.set_image(name, size.0, size.1, soft.pixels());
+        }
+    }
+}
+
+/// Bring your own engine: the callback gets the native Vulkan handles (device, the frame's command
+/// buffer, the target's image and view, size, frame index) in each frame that shows the target
+/// while it is dirty. Rust only for now: the C API has no GPU backend yet.
+pub fn custom_renderer(gpu: &mut VulkanRenderer) {
+    gpu.set_target_renderer("engine", Some(Box::new(|pass: &TargetPass| {
+        let _ = (pass.command_buffer, pass.image, pass.view, pass.width, pass.height, pass.frame_index);
+        // record your commands into pass.command_buffer
+    })));
+    gpu.mark_target_dirty("engine"); // draw again in the next frame
 }
 ```
 
@@ -1124,6 +1332,45 @@ impl View3d {
         self.last = (a.dx, a.dy);
         true
     }
+}
+```
+
+## Your own widgets
+
+### A custom widget type
+
+A `knob`: a node type with a `value` property and default size, look and drag handler, usable in markup by name. The app turns the value from the drag actions. From C: `rfRegisterType`.
+
+```rust
+// from: crates/renderfi/examples/guide_widgets.rs#custom-widget
+/// Your own widget type: a `box` with a `value` property and defaults for its size, look, cursor
+/// and handler. Markup can use it by name, CSS can still change every default, and its events come
+/// back as actions like those of any node. (From C: `rfRegisterType`.)
+pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
+    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let defaults: [(&str, Value); 6] = [
+        ("width", "24px".into()),
+        ("height", "24px".into()),
+        ("border-radius", "12".into()),
+        ("background-color", "#4a8cff".into()),
+        ("on-drag", "knob.turn".into()), // a default handler: every knob sends this action when dragged
+        ("role", "slider".into()),
+    ];
+    ui.context_mut().add_type("knob", "box", "A round knob you drag up and down.", &defaults, vec![value])?;
+    Ok(())
+}
+
+/// The app turns the value. The knob has no code of its own: it is a node type.
+pub fn knob_action(ui: &mut Ui, a: &renderfi::Action, start: &mut f32) {
+    if &*a.name != "knob.turn" {
+        return;
+    }
+    if a.event == "drag-start" {
+        *start = ui.get(a.node, "value").ok().and_then(|v| v.as_f32()).unwrap_or(0.5);
+    }
+    let v = (*start - a.dy * 0.01).clamp(0.0, 1.0);
+    ui.set(a.node, "value", v).unwrap();
+    ui.set(a.node, "opacity", 0.3 + 0.7 * v).unwrap(); // show it
 }
 ```
 

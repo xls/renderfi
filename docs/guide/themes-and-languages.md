@@ -93,6 +93,48 @@ pub fn look_action(ui: &mut Ui, look: &mut Look, a: &Action) {
 }
 ```
 
+### Reading a variable in code
+
+Code that draws with theme colors (a canvas drawing, a chart, a terminal palette) can ask for a variable: `ui.css_var(node, "--accent")` is the text of the custom property in effect at `node` (`Some("#4a8cff")`), as written in the stylesheet, after the last update. `ui.context().convert(...)` turns the text into a typed value.
+Draw again when the theme changes: a new theme changes the answer.
+
+```rust
+// from: crates/renderfi/examples/guide_api.rs#api-style
+/// Classes, stylesheets, themes, icons and languages.
+pub fn classes_and_stylesheets() {
+    let mut ui = Ui::new();
+    let root = ui.load_markup(r#"<box><text id="t" class="item">Hello</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let t = ui.find("t").unwrap();
+
+    ui.add_class(t, "selected").unwrap();
+    assert!(ui.has_class(t, "selected") && ui.has_class(t, "item"));
+    assert!(ui.toggle_class(t, "selected").is_ok_and(|on| !on)); // returns the new state
+    ui.set_class(t, "selected", true).unwrap(); // add or remove by a flag
+    assert_eq!(ui.find_by_class("selected"), [t]); // tree order
+
+    // named stylesheets, in cascade order. The same name again replaces the sheet and keeps its place.
+    ui.set_stylesheet("theme", ":root { --accent: #4a8cff }").unwrap();
+    ui.set_stylesheet("app", ".selected { color: var(--accent) }").unwrap();
+    ui.set_stylesheet("theme", ":root { --accent: #ffa040 }").unwrap(); // a theme switch
+    assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme", "app"]);
+    assert!(ui.set_stylesheet("app", ".a { color: ").is_err()); // nothing changes on errors
+    ui.remove_stylesheet("app");
+    ui.update(200.0, 100.0);
+    // a variable in effect at a node, as text: for code that draws with theme colors
+    assert_eq!(ui.css_var(root, "--accent"), Some("#ffa040"));
+    assert_eq!(ui.css_var(root, "--missing"), None);
+
+    // icons for <svg src="name"/>, and a language for text-key
+    ui.add_svg("dot", r#"<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg>"#).unwrap();
+    ui.set_language_text("de", "# comments start with #\ngreeting = Hallo\n");
+    assert_eq!(ui.language(), Some("de"));
+    ui.clear_language();
+    ui.update(200.0, 100.0);
+    assert!(ui.take_warnings().is_empty());
+}
+```
+
 ## Languages
 
 A language is a table of `key = value` lines.

@@ -179,7 +179,7 @@ impl DecoderProvider for RfpxDecoder {
     fn decode(&self, source: &Source<'_>, _options: &DecodeOptions) -> rf_image::Result<ImageBuf> {
         let b = source.bytes();
         let (w, h) = (u16::from_le_bytes([b[4], b[5]]) as u32, u16::from_le_bytes([b[6], b[7]]) as u32);
-        let pixels = b[8..].chunks_exact(3).map(|c| 0xFF00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
+        let pixels = b[8..].chunks(3).filter(|c| c.len() == 3).map(|c| 0xFF00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
         ImageBuf::new(w, h, pixels) // premultiplied 0xAARRGGBB, rows from the top, upright
     }
 }

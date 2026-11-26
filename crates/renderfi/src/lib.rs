@@ -467,6 +467,14 @@ impl Ui {
         self.frame.layout(node)
     }
 
+    /// The value of the CSS custom property `name` (like `"--accent"`) in
+    /// effect at `node`, as written in the stylesheet, after the last
+    /// update. For code that draws with theme colors (canvas drawings,
+    /// terminal palettes); `Ui::context().convert` turns it into a typed value.
+    pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
+        self.frame.css_var(node, name)
+    }
+
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
         self.sync_debug_overlay();
