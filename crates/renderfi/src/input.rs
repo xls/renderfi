@@ -79,6 +79,18 @@ pub struct Action {
     /// Offset from where the drag started (drag events), else 0.
     pub dx: f32,
     pub dy: f32,
+    /// Pointer button of press, release and click: 0 primary, 1 secondary
+    /// (right-click: context menus), 2 middle.
+    pub button: u32,
+}
+
+fn button_index(b: PointerButton) -> u32 {
+    match b {
+        PointerButton::Primary => 0,
+        PointerButton::Secondary => 1,
+        PointerButton::Middle => 2,
+        PointerButton::Other(n) => 3 + n as u32,
+    }
 }
 
 #[derive(Default)]
@@ -156,12 +168,18 @@ impl Ui {
                 }
                 if let Some(t) = hit {
                     self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
+                    if let Some(a) = actions.last_mut().filter(|a| a.event == "press") {
+                        a.button = button_index(button);
+                    }
                 }
             }
             Input::PointerUp { x, y, button } => {
                 let hit = self.hit_test(x, y);
                 if let Some(t) = hit {
                     self.bubble(t, atoms::ON_RELEASE, "release", (x, y), &mut actions);
+                    if let Some(a) = actions.last_mut().filter(|a| a.event == "release") {
+                        a.button = button_index(button);
+                    }
                 }
                 if button == PointerButton::Primary {
                     self.edit_pointer_up();
@@ -172,7 +190,7 @@ impl Ui {
                     if let Some((node, name)) = self.input.drag.take() {
                         // a drag ends instead of clicking
                         let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
-                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy });
+                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0 });
                     } else if let (Some(p), Some(t)) = (pressed, hit)
                         && self.ctx.tree().is_ancestor(p, t)
                     {
@@ -202,7 +220,7 @@ impl Ui {
                 let (node, name) = self.input.drag.take().unwrap();
                 let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
                 self.input.press_pos = None;
-                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0 });
+                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0 });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             Input::Key { key, pressed: true, mods } => actions.extend(self.edit_key(&key, mods)),
@@ -390,7 +408,7 @@ impl Ui {
         for (n, name) in self.dismissable() {
             let inside = hit.is_some_and(|h| self.ctx.tree().is_ancestor(n, h));
             if !inside {
-                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0 });
+                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0 });
             }
         }
     }
@@ -399,7 +417,7 @@ impl Ui {
     fn dismiss_last(&mut self, out: &mut Vec<Action>) -> bool {
         match self.dismissable().pop() {
             Some((n, name)) => {
-                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 });
+                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0 });
                 true
             }
             None => false,
@@ -411,7 +429,7 @@ impl Ui {
         let Some((sx, sy)) = self.input.press_pos else { return };
         let (dx, dy) = (x - sx, y - sy);
         if let Some((node, name)) = self.input.drag.clone() {
-            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy });
+            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0 });
             return;
         }
         // text selection and splitters own their drags
@@ -421,7 +439,7 @@ impl Ui {
         }
         if let Some((node, name)) = self.input.pressed.and_then(|p| self.find_handler(p, atoms::ON_DRAG)) {
             self.input.drag = Some((node, name.clone()));
-            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy });
+            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0 });
         }
     }
 
@@ -458,7 +476,7 @@ impl Ui {
     /// Send the action of the nearest handler at or above `node`.
     fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
-            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0 });
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0 });
         }
     }
 }

@@ -346,6 +346,9 @@ impl Element for El<'_> {
         if self.node().get_set(atoms::DISABLED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::DISABLED;
         }
+        if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
+            s |= rf_markup::state::CHECKED;
+        }
         s
     }
 }

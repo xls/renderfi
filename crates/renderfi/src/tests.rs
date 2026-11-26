@@ -966,3 +966,16 @@ fn insert_derive_type_defaults_double_click_and_drag_cancel() {
     let a = ui.input(Input::PointerUp { x: 30.0, y: 10.0, button: PointerButton::Primary });
     assert!(a.iter().all(|x| x.event != "drag-end"));
 }
+
+#[test]
+fn checked_state_and_right_click_button() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".c { width: 20; height: 20; background-color: #000000 } .c:checked { background-color: #00ff00 }").unwrap();
+    let root = ui.load_markup(r#"<box><box id="c" class="c" on-press="menu"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let c = ui.find("c").unwrap();
+    ui.set(c, "checked", true).unwrap();
+    assert_eq!(ui.render(50, 50, 1.0).pixel(5, 5), 0xFF00_FF00, ":checked matches the property");
+    let a = ui.input(Input::PointerDown { x: 5.0, y: 5.0, button: PointerButton::Secondary, mods: Modifiers::default() });
+    assert_eq!((a[0].event, a[0].button), ("press", 1), "right-click press carries the button");
+}

@@ -164,6 +164,7 @@ class RfAction(ctypes.Structure):
         ("y", ctypes.c_float),
         ("dx", ctypes.c_float),
         ("dy", ctypes.c_float),
+        ("button", ctypes.c_uint32),
     ]
 
 

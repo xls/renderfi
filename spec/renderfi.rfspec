@@ -179,6 +179,7 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   float y ""
   float dx "Offset from where the drag started (drag events), else 0."
   float dy ""
+  uint32_t button "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."
 end
 
 struct RfField "One named value of a data list row."
@@ -514,6 +515,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
   prop pointer-events enum(auto|none) auto flags= "none: the node and its children ignore the pointer."
   prop disabled bool false flags=paint "Disabled nodes get no input and match :disabled."
+  prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
   prop role enum(auto|none|button|text|heading|textbox|checkbox|slider|list|listitem|tab|tablist|tabpanel|menu|menuitem|dialog|image|group|toolbar|statusbar|splitter) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."

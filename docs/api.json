@@ -138,7 +138,8 @@
       {"name": "x", "type": "float", "array": null, "len": null, "doc": "Pointer position, logical pixels."},
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "dx", "type": "float", "array": null, "len": null, "doc": "Offset from where the drag started (drag events), else 0."},
-      {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""}
+      {"name": "dy", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle."}
     ]},
     {"kind": "struct", "name": "RfField", "sType": null, "doc": "One named value of a data list row.", "fields": [
       {"name": "name", "type": "const char*", "array": null, "len": null, "doc": ""},
@@ -422,6 +423,7 @@
       {"name": "cursor", "kind": "enum", "values": ["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"], "default": "default", "flags": ["inherited"], "doc": "Mouse cursor shown over the node."},
       {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "doc": "none: the node and its children ignore the pointer."},
       {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "Disabled nodes get no input and match :disabled."},
+      {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
       {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
       {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "slider", "list", "listitem", "tab", "tablist", "tabpanel", "menu", "menuitem", "dialog", "image", "group", "toolbar", "statusbar", "splitter"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},

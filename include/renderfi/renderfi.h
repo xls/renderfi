@@ -215,6 +215,7 @@ typedef struct RfAction {
     float y;
     float dx; /* Offset from where the drag started (drag events), else 0. */
     float dy;
+    uint32_t button; /* Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle. */
 } RfAction;
 
 /* One named value of a data list row. */

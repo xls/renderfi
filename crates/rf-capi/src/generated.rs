@@ -248,6 +248,8 @@ pub struct RfAction {
     /// Offset from where the drag started (drag events), else 0.
     pub dx: f32,
     pub dy: f32,
+    /// Pointer button for press/release/click: 0 primary, 1 secondary, 2 middle.
+    pub button: u32,
 }
 
 /// One named value of a data list row.

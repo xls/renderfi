@@ -960,6 +960,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 y: a.y,
                 dx: a.dx,
                 dy: a.dy,
+                button: a.button,
             };
         }
         q.1 = Some(a); // keep the name alive for the caller
