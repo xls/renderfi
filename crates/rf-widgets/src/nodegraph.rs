@@ -261,6 +261,11 @@ impl NodeGraph {
         self.selected
     }
 
+    /// Is the user moving a node, pulling a wire or panning?
+    pub fn is_dragging(&self) -> bool {
+        self.drag != Drag::None
+    }
+
     /// (pan x, pan y, zoom): graph point p is at `p * zoom + pan`.
     pub fn view(&self) -> (f32, f32, f32) {
         (self.pan.0, self.pan.1, self.zoom)

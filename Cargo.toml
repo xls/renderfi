@@ -16,6 +16,7 @@ members = [
     "crates/rf-svg",
     "crates/rf-vulkan",
     "apps/modeler",
+    "apps/nodegraph",
 ]
 
 [workspace.package]

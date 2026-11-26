@@ -1,0 +1,136 @@
+//! Shared by the window apps (apps/modeler, apps/nodegraph): the choice of
+//! renderer and the mapping from rf-platform events to renderfi input.
+//! Included with `#[path]`, so there is one copy of this code.
+#![allow(dead_code)]
+
+use renderfi::{Input, Key, Modifiers, PointerButton, Surface, Ui};
+use rf_platform as pf;
+use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// The GPU renderer, or the CPU one as a fallback.
+pub enum Renderer {
+    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
+    Cpu { surface: Option<Surface> },
+}
+
+impl Renderer {
+    pub fn new(window: &pf::Window) -> Renderer {
+        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
+            return Renderer::Cpu { surface: None };
+        }
+        let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("Vulkan not available ({e}); using the CPU renderer");
+                return Renderer::Cpu { surface: None };
+            }
+        };
+        let mut gpu = Box::new(gpu);
+        let target = match window.raw_handle() {
+            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+        };
+        match target {
+            Ok(target) => Renderer::Gpu { gpu, target },
+            Err(e) => {
+                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
+                Renderer::Cpu { surface: None }
+            }
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
+            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        match self {
+            Renderer::Gpu { gpu, target } => {
+                ui.set_pixel_scale(scale);
+                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
+                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+            }
+            Renderer::Cpu { surface } => {
+                if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
+                    *surface = Some(Surface::new(pw.max(1), ph.max(1)));
+                }
+                let s = surface.as_mut().unwrap();
+                ui.render_into(s, scale);
+                let (pixels, stride) = s.pixels();
+                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+pub fn map_mods(m: pf::Modifiers) -> Modifiers {
+    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+}
+
+pub fn map_key(k: &pf::Key) -> Option<Key> {
+    Some(match k {
+        pf::Key::Char(c) => Key::Char(*c),
+        pf::Key::Space => Key::Char(' '),
+        pf::Key::Enter => Key::Enter,
+        pf::Key::Tab => Key::Tab,
+        pf::Key::Backspace => Key::Backspace,
+        pf::Key::F(n) => Key::F(*n),
+        pf::Key::Delete => Key::Delete,
+        pf::Key::Escape => Key::Escape,
+        pf::Key::Left => Key::Left,
+        pf::Key::Right => Key::Right,
+        pf::Key::Up => Key::Up,
+        pf::Key::Down => Key::Down,
+        pf::Key::Home => Key::Home,
+        pf::Key::End => Key::End,
+        pf::Key::PageUp => Key::PageUp,
+        pf::Key::PageDown => Key::PageDown,
+        _ => return None,
+    })
+}
+
+pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
+    let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
+    match &*name {
+        "pointer" => pf::CursorIcon::Pointer,
+        "text" => pf::CursorIcon::Text,
+        "move" => pf::CursorIcon::Move,
+        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
+        "ns-resize" => pf::CursorIcon::ResizeVertical,
+        "grab" => pf::CursorIcon::Grab,
+        "grabbing" => pf::CursorIcon::Grabbing,
+        "not-allowed" => pf::CursorIcon::NotAllowed,
+        "crosshair" => pf::CursorIcon::Crosshair,
+        _ => pf::CursorIcon::Default,
+    }
+}
+
+pub fn map_button(b: pf::MouseButton) -> PointerButton {
+    match b {
+        pf::MouseButton::Left => PointerButton::Primary,
+        pf::MouseButton::Right => PointerButton::Secondary,
+        pf::MouseButton::Middle => PointerButton::Middle,
+        pf::MouseButton::Other(n) => PointerButton::Other(n),
+    }
+}
+
+/// The renderfi input for a window event (None: not an input event, or a
+/// key renderfi has no name for). Apps with shortcuts look at key events
+/// before they pass them on.
+pub fn map_event(event: &pf::Event) -> Option<Input> {
+    Some(match event {
+        pf::Event::PointerMoved { x, y, .. } => Input::PointerMove { x: *x, y: *y },
+        pf::Event::PointerLeft { .. } => Input::PointerLeave,
+        pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
+        pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
+        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
+        pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
+        pf::Event::Text { text, .. } => Input::Text(text.clone()),
+        pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
+        _ => return None,
+    })
+}

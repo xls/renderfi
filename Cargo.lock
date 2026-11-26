@@ -18,6 +18,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodegraph"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-platform",
+ "rf-vulkan",
+ "rf-widgets",
+]
+
+[[package]]
 name = "renderfi"
 version = "0.1.0"
 dependencies = [
