@@ -443,17 +443,40 @@ Rules to know:
 - Escape during a drag sends `drag-cancel`.
 - A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.
 
+### Focus scopes and inert
+
+| attribute | meaning |
+|---|---|
+| `inert` | The node and everything inside it get no pointer or keyboard input, cannot take the focus and are not in the accessibility tree. It still shows. Like the HTML `inert` attribute. |
+| `modal` | The node is a focus scope, like a modal dialog. While it shows, Tab and Shift+Tab go round inside it, and everything outside it is inert. |
+
+```html
+<box style="flex-direction: column; gap: 8; padding: 8">
+  <box inert style="flex-direction: row; gap: 6"><button on-click="file.save"><text>Save (inert)</text></button></box>
+  <box modal on-key="dialog.key" style="padding: 8; gap: 6; background-color: #26282d">
+    <input id="name" text="Cube"/>
+    <button on-click="dialog.ok"><text>OK</text></button>
+  </box>
+</box>
+```
+
+- When a `modal` node shows (it is added, or `modal` is set), the focus moves to its first focusable node, unless the app has already put it inside. When it goes away (destroyed, hidden, or `modal` unset), the focus goes back to the node that had it before.
+- Only the last showing `modal` node in tree order is active, so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
+- Outside the active scope, presses hit nothing (and keep the focus), Escape dismisses only `on-dismiss` nodes inside it, and keys go to the scope's `on-key` when nothing inside has the focus.
+- `ui.is_inert(node)` and `ui.in_scope(node)` tell if a node takes input. Popups opened from inside a scope must be added inside it ([rf-widgets](widgets.md) does this).
+
 ## Accessibility attributes
 
 | attribute | meaning |
 |---|---|
-| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `none`. Default `auto`: from the type and handlers. |
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `none`. Default `auto`: from the type and handlers. |
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |
 | `level` | The level of a tree item: 1 for a top-level item. 0: not set. |
 | `expanded` | `true` or `false` for an item that can open (tree items, menus). `none`: it cannot open. |
 | `selected` | The item is selected (tree items, list options). |
+| `active-descendant` | The `id` of the item the user is on in a list that keeps the focus elsewhere: a combo box's input sets it to the highlighted suggestion, which a screen reader then reads as focused. |
 
 `ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
 

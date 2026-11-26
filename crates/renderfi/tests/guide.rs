@@ -53,6 +53,9 @@ mod guide_hello;
 #[path = "../examples/guide_native.rs"]
 mod guide_native;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_overlays.rs"]
+mod guide_overlays;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
 #[allow(dead_code, unused)]
@@ -103,6 +106,10 @@ fn example_composite() {
 #[test]
 fn example_native() {
     guide_native::main();
+}
+#[test]
+fn example_overlays() {
+    guide_overlays::main();
 }
 #[test]
 fn example_tree() {

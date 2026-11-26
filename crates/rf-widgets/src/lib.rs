@@ -10,7 +10,10 @@
 //! - [`Widgets`]: form and editor widgets: [`select`], [`menu`]s and
 //!   context menus, [`check`]box and toggle, [`slider`], [`number`] field
 //!   (Blender style), [`color`] picker, tooltips and `button`, and the
-//!   [`tree_view`] outliner (100,000 items stay fast).
+//!   [`tree_view`] outliner (100,000 items stay fast), [`dialog`]s (modal
+//!   or not, with `confirm` and `prompt`), [`toast`] notifications, the
+//!   [`combo`]-box, the [`date_picker`] and [`time_picker`] ([`date`] has
+//!   the calendar math).
 //!   See the [`widgets`] module for how to use them.
 //! - [`Composite`]: write a widget like these in your own crate and
 //!   register it with [`Widgets::register_composite`].
@@ -22,4 +25,7 @@ pub mod nodegraph;
 pub mod tree;
 pub mod widgets;
 
-pub use widgets::{ACTION_PREFIX, Anchor, Composite, CompositeCx, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, ruler, select, shortcut, slider, snap, tree_view};
+pub use widgets::{
+    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, check, color, combo, date, date_picker, dialog,
+    menu, number, register, ruler, select, shortcut, slider, snap, time_picker, toast, tree_view,
+};

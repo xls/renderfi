@@ -241,6 +241,230 @@ A swatch. A click opens a popup with a saturation/value square, a hue strip and 
 
 Colors are `0xAARRGGBB` with straight alpha. Helpers: `color::value(ui, node) -> u32`, `color::set_value(ui, node, argb)`, `color::to_hex`, `color::parse_hex`, `color::hsv_to_argb`, `color::argb_to_hsv`, `color::hsv_to_rgb`, `color::rgb_to_hsv`.
 
+## dialog
+
+A window inside the window: a title bar, content and a row of buttons. A `modal` dialog has a backdrop that fades in, and it is a core focus scope (see [markup](markup.md#focus-scopes-and-inert)): the rest of the UI is inert, Tab and Shift+Tab stay inside, and the focus goes back where it was when it closes. A dialog that is not modal floats over the UI; drag it by its title. Dialogs scale in when they open and fade out when they close.
+
+```html
+<box style="padding: 8">
+  <dialog id="settings" title="Settings" modal open on-close="settings.closed">
+    <checkbox id="autosave" checked>Save every 5 minutes</checkbox>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel text-key="rf.cancel">Cancel</dialog-button>
+      <dialog-button value="apply">Apply</dialog-button>
+      <dialog-button value="ok" default text-key="rf.ok">OK</dialog-button>
+    </dialog-buttons>
+  </dialog>
+</box>
+```
+
+| attribute | meaning |
+|---|---|
+| `title`, `title-key` | the text of the title bar (and the dialog's accessible name) |
+| `open` | the dialog shows. Set it to open the dialog; it is cleared when a button is picked |
+| `modal` | a backdrop, the rest inert, Tab trapped inside |
+| `on-close` | action sent with the event `"close"` when a button is picked; its `payload` is the button's value |
+| `role` | `dialog`, or `alertdialog` for an urgent question |
+| `dialog-button` `value` | the result. Default: its text |
+| `dialog-button` `default` | Enter picks it (also Enter in a one-line input without its own `on-submit`) |
+| `dialog-button` `cancel` | Escape and the close button pick it. Without one, the result is `"cancel"` |
+
+- A dialog in markup is hidden until it opens. Then it moves to the end of the root (in a `dialog-backdrop` when modal), so it paints on top, and it moves back when it closes.
+- Enter or Space on a focused `dialog-button` picks it. Keys no widget inside takes go to the dialog.
+- Dialogs stack: a dialog opened from a dialog is on top, Escape closes only the top one, and the focus goes back to the first one.
+- Popups opened inside a modal dialog (a select's list, a calendar) go inside it, so they still work.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#dialog-markup
+const SETTINGS: &str = r##"
+<box class="app">
+  <button id="open" class="btn" on-click="settings.open"><text>Settings...</text></button>
+  <dialog id="settings" title="Settings" modal on-close="settings.closed">
+    <checkbox id="autosave" checked>Save every 5 minutes</checkbox>
+    <dialog-buttons>
+      <dialog-button value="cancel" cancel text-key="rf.cancel">Cancel</dialog-button>
+      <dialog-button value="ok" default text-key="rf.ok">OK</dialog-button>
+    </dialog-buttons>
+  </dialog>
+</box>"##;
+
+/// A dialog in markup opens when `open` is set, and clears it when it closes.
+pub fn settings_action(ui: &mut Ui, a: &Action) {
+    match &*a.name {
+        "settings.open" => ui.set(ui.find("settings").unwrap(), "open", true).unwrap(),
+        "settings.closed" if dialog::result(a) == &Value::from("ok") => { /* keep the settings */ }
+        _ => {}
+    }
+}
+```
+
+Dialogs from code: `open_dialog` takes a `DialogSpec` (title, message, buttons, default, cancel, modal, alert, content nodes, action name). `DialogSpec::new(title, action)` is a modal OK / Cancel dialog. `confirm` and `prompt` are the usual questions. All return the dialog's node at once and never block: the answer comes later as the "close" action. Dialogs made by code are destroyed when they close.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#dialog-api
+/// What the app keeps about its questions.
+#[derive(Default)]
+pub struct Answers {
+    pub delete: Option<bool>,
+    pub name: Option<String>,
+    pub export: Option<String>,
+}
+
+/// Ask: each call opens a dialog and returns at once. The answer comes
+/// later as a "close" action with the name given here.
+pub fn ask(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), renderfi::Error> {
+    widgets.confirm(ui, "Delete preset?", "This cannot be undone.", "preset.delete")?;
+    widgets.prompt(ui, "Rename", "New name:", "Studio light", "preset.rename")?;
+    let buttons = [("cancel", "Cancel", "rf.cancel"), ("png", "PNG", ""), ("exr", "OpenEXR", "")];
+    let spec = DialogSpec { message: "Export as:", buttons: &buttons, default: "png", ..DialogSpec::new("Export", "export") };
+    widgets.open_dialog(ui, &spec)?;
+    Ok(())
+}
+
+/// Read the answers from the actions.
+pub fn answer(a: &Action, answers: &mut Answers) {
+    if a.event != "close" {
+        return;
+    }
+    match (&*a.name, dialog::result(a)) {
+        ("preset.delete", Value::Bool(yes)) => answers.delete = Some(*yes), // confirm: true or false
+        ("preset.rename", Value::String(s)) => answers.name = Some(s.to_string()), // prompt: the text
+        ("preset.rename", _) => answers.name = None,                               // prompt: null when cancelled
+        ("export", v) => answers.export = v.as_str().map(str::to_string),          // the button's value
+        _ => {}
+    }
+}
+```
+
+| `Widgets` function | what it does |
+|---|---|
+| `open_dialog(&mut ui, &DialogSpec) -> NodeId` | build and open a dialog; payload: the picked button's value |
+| `confirm(&mut ui, title, message, action) -> NodeId` | OK / Cancel, role `alertdialog`; payload: `true` or `false` |
+| `prompt(&mut ui, title, message, text, action) -> NodeId` | a text field; payload: the text, or null when cancelled |
+| `close_dialog(&mut ui, node, value)` | close it as if `value` was picked (sends the action) |
+| `open_dialogs() -> Vec<NodeId>` | the open dialogs, the top one last |
+
+`dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`, `dialog-backdrop`.
+
+## Toasts
+
+Short messages that slide in at the bottom right and go away by themselves. `widgets.toast(&mut ui, text, kind, seconds)` shows one (0 seconds: it stays until closed); `toast_action` gives it a button.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#toast-api
+/// Tell the user something without stopping them.
+pub fn notify(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), renderfi::Error> {
+    widgets.toast(ui, "Saved scene.blend", ToastKind::Success, 4.0)?; // gone after 4 s
+    let t = widgets.toast(ui, "12 objects deleted", ToastKind::Info, 6.0)?;
+    widgets.toast_action(ui, t, "Undo", "edit.undo")?; // a click sends edit.undo
+    widgets.toast(ui, "Render failed: no camera", ToastKind::Error, 0.0)?; // stays until closed
+    Ok(())
+}
+```
+
+- `ToastKind::Info`, `Success`, `Warning`, `Error` set the class (`info`, `success`, `warning`, `error`), the icon and the role: `status` for info and success (read when the screen reader is idle), `alert` for warnings and errors (read at once).
+- The pointer over a toast pauses its timer. Its close button, or its action button, dismisses it; it slides out first (`toast.closing`).
+- At most `toast::MAX_TOASTS` (5) show; a new one dismisses the oldest. The newest is at the bottom.
+- The time comes from `Ui::now`: tests use `ui.set_time`, apps wake up at `widgets.wake_at()`.
+- `dismiss_toast(&mut ui, node)` closes one, `toasts()` lists them. Parts: `toast-stack` (move it with CSS: `toast-stack { left: 0; right: auto }`), `toast`, `.toast-icon`, `toast-text`, `toast-action`, `toast-close`.
+
+## combo-box
+
+A text field with a list of suggestions that follows what you type. The options are `option`s, as in a select.
+
+```html
+<combo-box id="font" value="noto" on-change="font" style="width: 200">
+  <option value="noto">Noto Sans</option><option value="serif">Noto Serif</option><option value="fira">Fira Code</option>
+</combo-box>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the chosen option's value, or the typed text |
+| `filter` | `contains` | which options the text suggests: `contains` or `prefix`. Case is ignored |
+| `restrict` | false | only options are values: other text goes back. The first suggestion is highlighted |
+| `placeholder` | empty | shown while the field is empty |
+| `on-change` | | sent when the value changes (Enter, Tab, a click on a suggestion, leaving the field) |
+| `on-input` | | sent with the event `"input"` when the typed text changes |
+
+Keys while typing: Down and Up open the list and move through it, Enter takes the highlighted suggestion (or the text), Escape closes the list (a second Escape puts the old text back), Tab completes the text to the highlighted or first suggestion (and moves on when there is nothing to complete). The field has the role `combobox`, `expanded` while the list shows, and its `active-descendant` names the highlighted suggestion.
+
+Suggestions the app looks up (a search, a big list): answer `on-input` with `set_combo_options`.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#combo-async
+const FONTS: &str = r##"
+<box class="app">
+  <combo-box id="font" value="Noto Sans" on-change="font" on-input="font.search" style="width: 200">
+    <option>Noto Sans</option><option>Noto Serif</option>
+  </combo-box>
+</box>"##;
+
+/// Suggestions from the app: look them up when the text changes.
+pub fn font_action(ui: &mut Ui, widgets: &mut Widgets, a: &Action, all_fonts: &[&str]) {
+    if &*a.name == "font.search" {
+        let typed = combo::text(ui, a.node).to_lowercase();
+        let found: Vec<(&str, &str)> = all_fonts.iter().filter(|f| f.to_lowercase().contains(&typed)).map(|f| (*f, *f)).collect();
+        widgets.set_combo_options(ui, a.node, &found).unwrap();
+    }
+}
+```
+
+Helpers: `combo::value`, `combo::text` (what is typed now), `combo::set_value`, `combo::matches(option, query, prefix)`. Parts: `combo-input`, `combo-arrow`; the list is a popup with the class `combo-popup`.
+
+## date-picker and time-picker
+
+A date field with a popup calendar, and a time of day in fields. Values are ISO 8601 text: `2026-11-26`, `07:30` or `07:30:15` (24 hours).
+
+```html
+<box style="flex-direction: column; gap: 8; padding: 8">
+  <date-picker id="due" value="2026-11-26" min="2026-01-01" max="2026-12-31" week-start="1" week-numbers on-change="due" style="width: 150"/>
+  <time-picker id="start" value="14:05:30" seconds on-change="start"/>
+  <time-picker id="alarm" value="07:30" hour12 on-change="alarm"/>
+</box>
+```
+
+| date-picker attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the date, `YYYY-MM-DD` |
+| `min`, `max` | empty | the first and last date that can be chosen |
+| `week-start` | 1 | the first day of a week: 1 Monday ... 7 (or 0) Sunday |
+| `week-numbers` | false | ISO week numbers in the calendar |
+| `today` | empty | the day marked as today. Empty: the system date (UTC) |
+| `placeholder` | `YYYY-MM-DD` | shown while the field is empty |
+
+Type a date (Enter or leaving the field keeps it; text that is not a date in range goes back; empty text clears it), or click the calendar button (or press Down in the field). In the calendar: arrows move a day or a week, Page Up / Page Down a month (with Shift a year), Home / End to the start or end of the week, Enter or Space choose, Escape closes. `widgets.calendar_cursor()` is the day the keys are on.
+
+| time-picker attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the time, `HH:MM`, or `HH:MM:SS` with `seconds` |
+| `seconds` | false | a seconds field |
+| `hour12` | false | a 12-hour clock with an AM/PM field (the value stays 24 hours) |
+
+Click a field or Tab to it. Up/Down change it (going round), digits type it (two digits, or one that cannot start two, go on to the next field), Left/Right go to the field before or after, A and P choose on the AM/PM field.
+
+Helpers: `date_picker::value(ui, node) -> Option<Date>`, `date_picker::set_value`, `time_picker::value(ui, node) -> Option<Time>`, `time_picker::set_value`. The calendar math is in `rf_widgets::date`, in plain Rust:
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#date-math
+/// Calendar math without crates: the Gregorian calendar, ISO 8601 text.
+pub fn date_math() {
+    let d = Date::parse("2024-02-28").unwrap();
+    assert_eq!(d.add_days(1).to_string(), "2024-02-29"); // a leap year
+    assert_eq!(d.add_months(1).to_string(), "2024-03-28");
+    assert_eq!(Date::new(2024, 1, 31).unwrap().add_months(1).to_string(), "2024-02-29"); // the last day of a shorter month
+    assert_eq!(d.weekday(), Weekday::Wed);
+    assert_eq!(Date::new(2021, 1, 3).unwrap().iso_week(), (2020, 53)); // ISO week numbers
+    let grid = d.month_grid(Weekday::Mon); // the 42 days a calendar shows
+    assert_eq!(grid[0].to_string(), "2024-01-29");
+    assert_eq!(Time::parse("07:30").unwrap().hour12(), (7, false));
+}
+```
+
+Month and day names, Today, OK and Cancel come from the language keys `rf.month.1` ... `rf.month.12`, `rf.weekday.short.1` (Monday) ... `rf.weekday.short.7`, `rf.week.short`, `rf.today`, `rf.am`, `rf.pm`, `rf.ok`, `rf.cancel`, `rf.close`. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
+
+Parts: `date-input`, `date-button`; the calendar is a popup with the class `calendar-popup`: `.calendar-header` with two `calendar-nav` buttons and a `.calendar-title`, a `.calendar-grid` of `.calendar-weekday`, `.calendar-week` and `calendar-day` cells (classes `outside`, `today`, `selected`, `cursor`, and `:disabled` outside `min` and `max`), and a `calendar-today` button. The time-picker's fields are `time-segment`s (classes `hour`, `minute`, `second`, `ampm`) with `time-separator`s.
+
 ## menu-bar, menu, menu-item, context-menu
 
 A click on a menu opens its items in a popup. While one is open, moving over another menu of the bar opens that one. Keys: Up/Down, Home/End, Enter, Left/Right (the next menu), Escape.
@@ -684,7 +908,7 @@ impl Composite for Stepper {
             }
             ("widget:stepper-presets", "click") => {
                 let sources: Vec<NodeId> = children(cx.ui, node)[3..].to_vec();
-                cx.open_list(ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current: None })
+                cx.open_list(ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current: None, keep_focus: false })
             }
             _ => Ok(()),
         }
@@ -832,9 +1056,14 @@ The widgets set only what they need to work. `STYLE` is the default look. Change
 | number-field | `number-field`, `number-field.editing`, `number-label`, `number-value`, `number-arrow`, `number-editor` |
 | color-picker | `color-picker`, `color-swatch`, `.color-popup`, `color-sv`, `color-hue`, `color-cursor`, `color-hex` |
 | tooltip | `tooltip` |
+| dialog | `dialog` (`.open`, `.closing`, `.modal`), `dialog-backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button` (`[default]`), `.dialog-input` |
+| toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`, `.closing`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` |
+| combo-box | `combo-box`, `combo-box.open`, `combo-input`, `combo-arrow`, `.combo-popup` |
+| date-picker | `date-picker`, `date-input`, `date-button`, `.calendar-popup`, `calendar-nav`, `calendar-day`, `calendar-today` (see above) |
+| time-picker | `time-picker`, `time-segment` (`.hour`, `.minute`, `.second`, `.ampm`), `time-separator` |
 | time-ruler | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` |
 
-Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`.
+Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts).
 When you make a slider thumb wider, set the same width as `right` of `slider-rail`.
 
 Popups are absolutely placed nodes at the end of the root, so they paint on top. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.

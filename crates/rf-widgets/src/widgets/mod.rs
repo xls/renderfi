@@ -1,5 +1,6 @@
 //! Form and editor widgets: select, menus, checkbox, toggle, slider,
-//! number field, color picker, tooltips and plain buttons.
+//! number field, color picker, tooltips and plain buttons; dialogs,
+//! toasts, combo-box, date-picker and time-picker.
 //!
 //! # Use
 //!
@@ -61,13 +62,21 @@
 
 mod color_popup;
 mod composite;
+mod lang;
 mod list;
 mod parts;
 mod tooltip;
 
 pub mod check;
 pub mod color;
+pub mod combo;
+pub mod date;
+pub mod date_picker;
+pub mod dialog;
 pub mod menu;
+pub mod time_picker;
+pub mod toast;
+pub use lang::{LANG_DE, LANG_EN};
 pub mod number;
 pub mod select;
 pub mod ruler;
@@ -107,6 +116,20 @@ pub(crate) mod action {
     pub const KEY: &str = "widget:key";
     /// `on-hover` of the widgets with a tooltip.
     pub const TIP: &str = "widget:tip";
+    pub const DIALOG_BUTTON: &str = "widget:dialog-button";
+    pub const DIALOG_CLOSE: &str = "widget:dialog-close";
+    pub const DIALOG_SUBMIT: &str = "widget:dialog-submit";
+    pub const DIALOG_DRAG: &str = "widget:dialog-drag";
+    pub const TOAST: &str = "widget:toast";
+    pub const TOAST_ACTION: &str = "widget:toast-action";
+    pub const TOAST_CLOSE: &str = "widget:toast-close";
+    pub const COMBO_INPUT: &str = "widget:combo-input";
+    pub const COMBO_ARROW: &str = "widget:combo-arrow";
+    pub const DATE_BUTTON: &str = "widget:date-button";
+    /// Typing and Enter in the field of a date-picker.
+    pub const DATE_INPUT: &str = "widget:date-input";
+    /// Clicks in the calendar of a date-picker.
+    pub const CALENDAR: &str = "widget:calendar";
 }
 
 /// Every action with this prefix belongs to [`Widgets::handle`].
@@ -130,6 +153,12 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-eye-off", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5 C4 11.5 6 12 8 12 C10 12 12 11.5 14 9.5"/><path d="M4 11 L3 12.5 M8 12 L8 13.8 M12 11 L13 12.5"/></svg>"#),
     ("rf-lock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.4 2.3 10.5 3.3 10.5 5 L10.5 7"/></svg>"#),
     ("rf-unlock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.2 2.3 10.1 3 10.4 4.2"/></svg>"#),
+    ("rf-close", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5"/></svg>"#),
+    ("rf-calendar", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5 L13.5 6.5 M5.5 2 L5.5 4.5 M10.5 2 L10.5 4.5"/></svg>"#),
+    ("rf-info", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2 L8 11.2"/><circle cx="8" cy="4.9" r="0.4" fill="currentColor"/></svg>"#),
+    ("rf-ok", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.2 8.3 L7.2 10.3 L10.9 6"/></svg>"#),
+    ("rf-warn", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 L14.2 13.2 L1.8 13.2 Z"/><path d="M8 6.5 L8 9.4"/><circle cx="8" cy="11.3" r="0.4" fill="currentColor"/></svg>"#),
+    ("rf-error", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.8 5.8 L10.2 10.2 M10.2 5.8 L5.8 10.2"/></svg>"#),
 ];
 
 /// Register the widget node types and icons. Call it once, before loading
@@ -262,6 +291,11 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
     tree_view::register(ctx)?;
+    dialog::register(ctx)?;
+    toast::register(ctx)?;
+    combo::register(ctx)?;
+    date_picker::register(ctx)?;
+    time_picker::register(ctx)?;
     // markup keeps the children of a tree-template for the rows
     let template = type_id(ui, "tree-template")?;
     ui.add_template_type(template);
@@ -281,6 +315,10 @@ pub(crate) enum WidgetKind {
     Tree,
     /// A widget from another crate: its index in `Widgets::custom`.
     Custom(u32),
+    Dialog,
+    Combo,
+    Date,
+    Time,
 }
 
 /// Type ids and property atoms, looked up once.
@@ -327,6 +365,10 @@ pub(crate) struct Names {
     pub tooltip_key: Atom,
     pub shortcut: Atom,
     pub tree: tree_view::TreeNames,
+    pub dialog: dialog::DialogNames,
+    pub combo: combo::ComboNames,
+    pub date: date_picker::DateNames,
+    pub time: time_picker::TimeNames,
 }
 
 impl Names {
@@ -375,6 +417,10 @@ impl Names {
             tooltip_key: a("tooltip-key"),
             shortcut: a("shortcut"),
             tree: tree_view::TreeNames::new(ui)?,
+            dialog: dialog::DialogNames::new(ui)?,
+            combo: combo::ComboNames::new(ui)?,
+            date: date_picker::DateNames::new(ui)?,
+            time: time_picker::TimeNames::new(ui)?,
         })
     }
 
@@ -389,6 +435,10 @@ impl Names {
             t if t == self.color => WidgetKind::Color,
             t if t == self.ruler => WidgetKind::Ruler,
             t if t == self.tree.view => WidgetKind::Tree,
+            t if t == self.dialog.dialog => WidgetKind::Dialog,
+            t if t == self.combo.combo => WidgetKind::Combo,
+            t if t == self.date.picker => WidgetKind::Date,
+            t if t == self.time.picker => WidgetKind::Time,
             _ => return None,
         })
     }
@@ -410,6 +460,7 @@ pub(crate) enum PopupBody {
     Color(color_popup::Picker),
     /// Filled by a composite widget: its keys and actions go to the owner.
     Custom,
+    Calendar(date_picker::Calendar),
 }
 
 /// The open popup. Only one is open at a time.
@@ -447,6 +498,14 @@ pub struct Widgets {
     pub(crate) rename: Option<NodeId>,
     /// Composite widgets from other crates (composite.rs). Empty for most UIs.
     pub(crate) custom: composite::Registry,
+    /// Open and closing dialogs, oldest first.
+    pub(crate) dialogs: Vec<dialog::OpenDialog>,
+    pub(crate) toasts: toast::Toasts,
+    /// The combo-box or date-picker whose field is typed in: its text is
+    /// kept when the field loses the focus.
+    pub(crate) field: Option<NodeId>,
+    /// A first digit typed in a time-picker field: (field, digit, time).
+    pub(crate) time_typed: Option<(NodeId, u32, f64)>,
 }
 
 impl Widgets {
@@ -466,6 +525,10 @@ impl Widgets {
             trees: Vec::new(),
             rename: None,
             custom: composite::Registry::default(),
+            dialogs: Vec::new(),
+            toasts: toast::Toasts::default(),
+            field: None,
+            time_typed: None,
         };
         w.sync_all(ui);
         Ok(w)
@@ -498,6 +561,10 @@ impl Widgets {
             Input::Key { key: Key::Tab, pressed: true, mods } if !mods.ctrl && self.tree_tab(ui, !mods.shift) => {
                 return std::mem::take(&mut self.out);
             }
+            // keys of a combo-box, date-picker or dialog field being typed in
+            Input::Key { key, pressed: true, .. } if self.edit.is_none() && self.field_key(ui, key) => {
+                return std::mem::take(&mut self.out);
+            }
             // menu-item shortcuts, while no text is typed, no popup is open
             // and no tree-view takes the letter for its type-ahead
             Input::Key { key, pressed: true, mods }
@@ -518,8 +585,47 @@ impl Widgets {
         // what the user changed in a template row is in the model before
         // the app sees the actions; column headers follow the scrolling
         self.trees_after_input(ui);
+        self.field_ended(ui);
         rest.append(&mut self.out);
         rest
+    }
+
+    /// A key while a field is typed in: for a combo-box, a date-picker, or
+    /// a dialog (Enter, Escape). True if used.
+    fn field_key(&mut self, ui: &mut Ui, key: &Key) -> bool {
+        let Some(input) = ui.editing() else { return false };
+        let used = if is(ui, input, self.n.combo.input) {
+            self.combo_key(ui, input, key)
+        } else if is(ui, input, self.n.date.input) {
+            self.date_key(ui, input, key)
+        } else {
+            false
+        };
+        used || self.dialog_field_key(ui, key)
+    }
+
+    /// The field of a combo-box or date-picker lost the focus: keep its
+    /// text. Not while the focus is in its popup (a click on a row).
+    /// Returns true if it ended.
+    fn field_ended(&mut self, ui: &mut Ui) -> bool {
+        let Some(owner) = self.field else { return false };
+        let input = crate::tree::children(ui, owner).first().copied();
+        if input.is_some() && ui.editing() == input {
+            return false;
+        }
+        let in_popup = self.popup.as_ref().is_some_and(|p| p.owner == owner && ui.focused().is_some_and(|f| inside(ui, f, p.node)));
+        if in_popup || input.is_none() {
+            self.field = input.and(in_popup.then_some(owner));
+            return false;
+        }
+        self.field = None;
+        let r = match self.n.kind(crate::tree::type_of(ui, owner).unwrap_or(TypeId(0))) {
+            Some(WidgetKind::Combo) => self.combo_left(ui, owner),
+            Some(WidgetKind::Date) => self.date_commit(ui, owner),
+            _ => Ok(()),
+        };
+        debug_assert!(r.is_ok(), "field ended: {r:?}");
+        true
     }
 
     /// True if the focused widget takes this key itself, so the app should
@@ -589,6 +695,22 @@ impl Widgets {
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
             (action::TREE_COLUMN, "click") => self.tree_column_sort(ui, a),
             (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
+            (action::DIALOG_BUTTON | action::DIALOG_CLOSE, "click") | (action::DIALOG_SUBMIT, "submit") => self.dialog_action(ui, a),
+            (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
+            (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
+                self.toast_input(ui, a);
+                Ok(())
+            }
+            (action::COMBO_INPUT, "change") => self.combo_typed(ui, a.node),
+            // a press on the arrow or button closed the list: the click must not open it again
+            (action::COMBO_ARROW | action::DATE_BUTTON, "click") if self.suppress.is_some() && self.suppress == crate::tree::parent(ui, a.node) => {
+                self.suppress = None;
+                Ok(())
+            }
+            (action::COMBO_ARROW, "click") => self.combo_arrow(ui, a.node),
+            (action::DATE_BUTTON, "click") => self.date_button(ui, a.node),
+            (action::DATE_INPUT, "submit" | "change") => self.date_typed(ui, a.node, a.event == "submit"),
+            (action::CALENDAR, "click") => self.calendar_click(ui, a.node),
             // any other name: a composite widget's own action
             _ => self.composite_action(ui, a),
         };
@@ -621,6 +743,16 @@ impl Widgets {
             return self.popup_key(ui, key, mods);
         }
         let Some((node, kind)) = self.widget_of(ui, node) else { return false };
+        // a key no widget inside a dialog takes goes to the dialog (Enter, Escape)
+        let used = self.widget_key(ui, node, kind, key, mods);
+        match self.dialog_of(ui, node) {
+            Some(dialog) if !used && kind != WidgetKind::Dialog => self.dialog_key(ui, dialog, key).unwrap_or(false),
+            _ => used,
+        }
+    }
+
+    /// A key for the widget `node` of this kind. Returns true if used.
+    fn widget_key(&mut self, ui: &mut Ui, node: NodeId, kind: WidgetKind, key: &Key, mods: renderfi::Modifiers) -> bool {
         let enter = matches!(key, Key::Enter | Key::Char(' '));
         let r = match kind {
             WidgetKind::Select => self.select_key(ui, node, key),
@@ -632,7 +764,9 @@ impl Widgets {
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Tree => self.tree_key(ui, node, key, mods),
             WidgetKind::Custom(i) => self.composite_call(ui, i, node, |w, cx| w.key(cx, key, mods)).unwrap_or(Ok(false)),
-            WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
+            WidgetKind::Dialog => self.dialog_key(ui, node, key),
+            WidgetKind::Time => self.time_key(ui, node, key),
+            WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color | WidgetKind::Combo | WidgetKind::Date => Ok(false),
         };
         r.unwrap_or(false)
     }
@@ -680,6 +814,9 @@ impl Widgets {
         changed |= self.trees_frame(ui);
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
+        changed |= self.field_ended(ui);
+        changed |= self.dialogs_frame(ui);
+        changed |= self.toasts_frame(ui);
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before
@@ -707,7 +844,7 @@ impl Widgets {
     /// When the next frame must run even without input (a tooltip waiting
     /// to show, a tree-view drag near an edge), as a time of `Ui::now`.
     pub fn wake_at(&self) -> Option<f64> {
-        [self.tip.wake_at(), self.trees_wake_at(), self.custom.wake_at()].into_iter().flatten().reduce(f64::min)
+        [self.tip.wake_at(), self.trees_wake_at(), self.dialogs_wake_at(), self.toasts_wake_at(), self.custom.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// True while a popup (list, menu, color picker) is open.
@@ -727,10 +864,12 @@ impl Widgets {
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
+        let dialogs: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Dialog).map(|w| w.0).collect();
         for (node, kind) in widgets {
             let r = self.sync_kind(ui, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");
         }
+        self.dialogs_sync(ui, &dialogs);
     }
 
     // ---- popups -----------------------------------------------------------
@@ -740,7 +879,8 @@ impl Widgets {
     pub(crate) fn new_popup(&mut self, ui: &mut Ui, owner: NodeId, class: &str, role: &str, anchor: Anchor) -> Result<NodeId, Error> {
         self.close_popup(ui);
         let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
-        let node = ui.add(Some(root), "popup", "")?;
+        // inside an open modal dialog, the popup goes into it (outside is inert)
+        let node = ui.add(Some(ui.modal_scope().unwrap_or(root)), "popup", "")?;
         ui.set(node, atoms::CLASS, class)?;
         ui.set(node, atoms::ROLE, role)?;
         // a first guess; `place_popup` fixes it once the size is known

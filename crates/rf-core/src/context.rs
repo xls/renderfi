@@ -300,7 +300,7 @@ impl Context {
         let pflags = pinfo.flags;
         // can the change reach the styles of the nodes below?
         let subtree = pflags & flags::INHERITED != 0
-            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS)
+            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS | atoms::INERT)
             || self.selector_props.contains(&prop);
         let n = self.tree.get_mut(node).unwrap();
         if n.store(prop, v) {

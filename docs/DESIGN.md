@@ -218,6 +218,17 @@ A scriptable editor is one use case, not the product. The core supports it with:
   sends key actions from the focused node. `on-hover` sends enter and leave.
   `Ui::focus`, `start_edit`, `stop_edit` and `pointer` are for widgets and
   apps.
+- Focus scopes and inert: `inert` (inherited) takes a subtree out of
+  pointer input, focus, keys and the accessibility tree; the styling pass
+  folds it into the same flag as `pointer-events: none`, so hit testing
+  costs nothing more. `modal` makes a node a focus scope. The styling pass
+  collects the `modal` nodes in tree order; after each update the last
+  showing one is the active scope (`Ui::modal_scope`). Outside it,
+  everything is inert, Tab goes round inside it, Escape and `on-dismiss`
+  stay inside it. Scopes form a stack: each remembers the focus from before
+  it opened (the focus at the end of the previous update, so a widget may
+  already have moved it inside) and gives it back when it closes. Dialogs
+  are built on this; popups opened from inside a scope go inside it.
 - Type defaults count everywhere (cursor, transitions, roles, labels,
   handlers), so a widget type sets them once.
 - Input never calls app code. It returns named actions (`on-click="save"`),
@@ -1090,7 +1101,10 @@ also opens the viewer.
    - accessibility tree, debug overlay, the AT-SPI2 screen reader bridge
      (Linux, `rf-access` on our own D-Bus client `rf-dbus`)
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
-     number field, colour picker, tooltip, time ruler, tree-view)
+     number field, colour picker, tooltip, time ruler, tree-view), dialogs
+     (modal on core focus scopes, `confirm`, `prompt`, stacking), toasts,
+     combo-box, date-picker and time-picker (calendar math in plain Rust,
+     English and German language tables)
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**

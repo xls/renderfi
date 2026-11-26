@@ -52,7 +52,7 @@ pub(crate) fn option_value(ui: &Ui, option: NodeId) -> String {
     if v.is_empty() { string(ui, option, atoms::TEXT) } else { v }
 }
 
-fn options_of(ui: &Ui, select: NodeId, option: TypeId) -> Vec<NodeId> {
+pub(crate) fn options_of(ui: &Ui, select: NodeId, option: TypeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = children(ui, select).iter().rev().copied().collect();
     while let Some(n) = stack.pop() {
@@ -87,7 +87,7 @@ impl Widgets {
         let sources = options_of(ui, select, self.n.option);
         let current = index(ui, select);
         let anchor = Anchor::Below(screen_rect(ui, select).ok_or(Error::InvalidHandle)?);
-        self.open_list(ui, select, anchor, ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current })
+        self.open_list(ui, select, anchor, ListSpec { sources: &sources, class: "select-popup", role: "listbox", item_role: "option", current, keep_focus: false })
     }
 
     /// Set the value from the user: show it and send `on-change` if it changed.
