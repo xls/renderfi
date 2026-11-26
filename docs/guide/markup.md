@@ -1,0 +1,444 @@
+# Markup
+
+Markup is the way to write the UI tree. It looks like HTML. It has no scripts and no logic.
+Every element makes one node, and every attribute sets one property of that node.
+Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust API by example](#the-same-tree-in-code)).
+
+- Load it with `Ui::load_markup(src) -> Result<NodeId, Vec<Diagnostic>>`.
+- Make the result the window content with `ui.set_root(root)`.
+- On any error nothing is created, and you get all problems, each as `line:col: message`.
+
+## Shape of a document
+
+- Exactly one root element. Wrap several in a `<box>`.
+- Tag names are node type names. Unknown names are errors with a suggestion.
+- Attribute names are property names. Unknown names are errors with a suggestion.
+- Attribute values are quoted (`"` or `'`), or `{path}` for a data binding, or missing (a flag).
+- A flag is `true`: `<checkbox checked/>`. A string `"false"` is `false`.
+- `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup.
+- `<!-- comments -->`, and the entities `&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;`.
+- No `<script>`, no `<!DOCTYPE>`, no bare `&`, no unquoted values.
+
+```html
+<box id="app" class="panel" style="flex-direction: column; padding: 16; gap: 8">
+  <style>
+    .panel { background-color: #1d1f23 }
+    text { color: #e6e6e6 }
+  </style>
+  <!-- A comment. -->
+  <text>Fish &amp; chips</text>
+  Loose text in a container becomes its own text node.
+</box>
+```
+
+White space follows HTML. Runs of space, tab and newline become one space. Space-only text between elements is dropped, except between two sibling elements.
+Text at the start and the end of a parent is trimmed.
+
+## Node types
+
+The built-in types:
+
+| type | what it is | extra attributes |
+|---|---|---|
+| `box` | A rectangle that lays out its children. Like a `div`. | none |
+| `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args` |
+| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit` |
+| `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
+| `svg` | A vector image (an SVG subset). | `src` |
+| `image` | Pixels the app provides. | `src`, `fit` |
+| `canvas` | A drawing the app makes in code. | `src` |
+| `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
+| `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
+
+[rf-widgets](widgets.md) adds `button`, `select`, `option`, `slider`, `checkbox`, `toggle`, `number-field`, `color-picker`, `menu-bar`, `menu`, `menu-item`, `context-menu`, `time-ruler`, `dock`, `dock-split`, `dock-area` and `dock-panel`.
+Register them before you load markup that uses them (`rf_widgets::register(&mut ui)`).
+
+Every type has the properties of `box` (below). Types are matched by their exact name in CSS: the rule `text { ... }` does not match an `input`.
+
+### box
+
+```html
+<box style="flex-direction: row; gap: 8; padding: 8; background-color: #26282d; border-radius: 6">
+  <box style="width: 40; height: 40; background-color: #4a8cff"/>
+  <box style="flex-grow: 1; height: 40; background-color: #383b42"/>
+</box>
+```
+
+### text and rich text
+
+`text` shows its `text` property. Content in the tag is the same thing.
+Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight` and `font-family`.
+
+```html
+<text style="font-size: 14">Plain, <b>bold</b>, <code>mono</code> and <span style="color: #ffa040">orange</span>.</text>
+```
+
+Any other child of a `text` flows in the text like a word (HTML `inline-block`). It can be a box, an `svg`, an `image` or a widget.
+A line breaks next to it only where the text can break. `vertical-align` (`baseline`, `middle`, `top`, `bottom`) says where it sits on the line.
+
+```html
+<text>Press <box style="padding: 0 5; border-radius: 3; background-color: #383b42; vertical-align: middle">Ctrl+S</box> to save.</text>
+```
+
+Not supported: boxes inside an `input`, and a caret or selection around a box.
+
+Translated text uses `text-key`. See [themes and languages](themes-and-languages.md).
+
+### input
+
+A one-line field. It has a caret, selection, typing, Backspace/Delete, word moves with Ctrl, Home/End, Shift to extend, mouse click and drag.
+The typed text is its `text` property. The app owns the clipboard (`ui.selected_text()`, `ui.insert_text()`). See [the app loop](app-loop.md#clipboard).
+
+```html
+<input id="name" placeholder="Your name" on-change="name.edit" on-submit="name.done" style="height: 24; padding: 0 6; background-color: #1b1d21"/>
+```
+
+- `on-change` sends an action after each edit. `on-submit` sends one on Enter.
+- Clicking or tabbing to an input starts editing with all text selected.
+- To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`, then `ui.start_edit(node)` if the user is typing in it.
+
+### svg, image and canvas
+
+```html
+<box style="flex-direction: row; gap: 12; align-items: center">
+  <svg src="logo" style="width: 24; height: 24; color: #4a8cff"/>
+  <image src="photo" fit="cover" style="width: 120; height: 80"/>
+  <canvas src="plot" style="width: 200; height: 80; background-color: #111317"/>
+</box>
+```
+
+- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
+- `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`.
+- `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
+
+### splitter
+
+A bar that resizes the node named in `resizes` (by `id`). It clamps to that node's `min-*` and `max-*`.
+
+```html
+<box style="flex-direction: row">
+  <box id="side" style="width: 160; flex-shrink: 0; min-width: 80; max-width: 320; background-color: #26282d"/>
+  <splitter resizes="side" axis="horizontal" style="width: 5; background-color: #3a3d44; cursor: ew-resize"/>
+  <box style="flex-grow: 1"/>
+</box>
+```
+
+`axis="horizontal"` changes the width, `axis="vertical"` the height. Add `invert` when the resized node is right of or below the bar.
+For docking with tabs, see [widgets](widgets.md#docking).
+
+## Attributes are properties
+
+Every CSS property is also an attribute, and the other way round. These are the same:
+
+```html
+<box style="flex-direction: column; gap: 8" class="card" id="main"/>
+```
+
+```html
+<box flex-direction="column" gap="8" class="card" id="main"/>
+```
+
+- Values are text and are converted like CSS (`"8"`, `"8px"`, `"#fff"`, `"4 8"`). A value that does not fit is an error with the property name.
+- `style="..."` is CSS declarations. It is the strongest source (like an inline style). It cannot use `var()`: put that in a stylesheet.
+- An unknown name inside `style` is reported as `unknown attribute 'style'`. Look at the names inside it.
+- `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
+
+The list of properties is in [CSS](css.md#properties). `docs/api.json` has the same list as data (also from C: `rfGetSchemaJson`).
+
+## Data binding
+
+`attr={path}` ties a property to a data path. The app sets the value with `Ui::set_data(path, value)`.
+Only the bound properties change. Nothing is diffed or rebuilt.
+
+```html
+<box style="flex-direction: column; gap: 4">
+  <text text={user.name} color={user.color}/>
+  <box style="height: 6; background-color: #4a8cff" width={user.progress}/>
+</box>
+```
+
+- A path is dotted names: letters, digits, `_` and `-` (`user.name`, `scene.objects.3.x`).
+- A binding works on **attributes**. Braces in text content are plain text: `<text>{user.name}</text>` shows the braces.
+- Any property can be bound: `text`, `color`, `width`, `class`, `on-click`, `value` of a widget.
+  The value is converted like the text of an attribute, so `set_data("user.progress", "40%")` is a width.
+- If the value is set before the markup loads, the property gets it at once.
+- A wrong value is returned by `set_data` as a list of `(node, error)`.
+
+```rust
+// from: crates/renderfi/examples/guide_api.rs#api-bindings
+/// Data bindings: markup says where a value shows, code sets the value.
+pub fn data_bindings() {
+    let mut ui = Ui::new();
+    let root = ui
+        .load_markup(
+            r##"<box style="flex-direction: column">
+                  <text text={user.name} color={user.color}/>
+                  <repeat each={tags} style="flex-direction: row; gap: 4">
+                    <text text={item.label}/>
+                  </repeat>
+                </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+
+    // one value: every property bound to the path changes, and nothing else is touched
+    let errors = ui.set_data("user.name", "Ada"); // errors of the bound properties, if any
+    assert!(errors.is_empty());
+    ui.set_data("user.color", "#ffa040");
+    assert_eq!(ui.data("user.name"), Some(&Value::from("Ada")));
+
+    // a list: rows have a key and fields. Rows are matched by key, so a row that stays keeps its nodes.
+    let rows = |labels: &[&str]| labels.iter().map(|l| Row::new(l.to_lowercase()).with("label", *l)).collect::<Vec<_>>();
+    ui.set_list("tags", rows(&["Rust", "GPU", "UI"]));
+    assert_eq!(ui.list_keys("tags"), ["rust", "gpu", "ui"]);
+    ui.set_list("tags", rows(&["UI", "Rust"])); // GPU is removed, UI moves, Rust stays
+    assert_eq!(ui.list_keys("tags"), ["ui", "rust"]);
+
+    // from another thread: the changes wait for the next update
+    let sender = ui.data_sender();
+    std::thread::spawn(move || sender.set("user.name", "Grace")).join().unwrap();
+    ui.update(300.0, 100.0);
+    assert_eq!(ui.data("user.name"), Some(&Value::from("Grace")));
+
+    // bind in code, what `attr={path}` does in markup
+    let first = ui.context().node(root).unwrap().children[0];
+    ui.bind(first, "opacity", "user.opacity").unwrap();
+    ui.set_data("user.opacity", 0.5);
+    assert_eq!(ui.get(first, "opacity"), Ok(Value::Float(0.5)));
+    assert!(ui.binding_count() >= 3);
+    assert!(ui.take_warnings().is_empty());
+}
+```
+
+### Lists with `repeat`
+
+`<repeat each={path}>` builds its children once per row of the list. Inside, `{item.field}` means the field of that row.
+
+```html
+<box style="flex-direction: column; gap: 4">
+  <repeat each={files} style="flex-direction: column; gap: 2">
+    <box style="flex-direction: row; gap: 8" on-click={item.open}>
+      <text text={item.name}/>
+      <text text={item.size} color="#9aa0aa"/>
+    </box>
+  </repeat>
+</box>
+```
+
+- The app sets the rows: `ui.set_list("files", rows)` with `Row::new(key).with("name", ...)`.
+- A row has a **key**, unique in the list. Keys follow the path rules (no spaces). Use ids, not names.
+- Rows are matched by key. New rows are built, removed rows are destroyed, moved rows move, and kept rows keep their nodes and state.
+- `item` works only inside `repeat`. The template is built once at load to find errors early.
+- The action of a row: bind the handler to a field, `on-click={item.open}`, with the field `"open:" + key`. See [actions](#events-and-actions).
+
+A **virtual list** builds only the rows in view. Put `row-height` on the `repeat` and put it inside a scroll container.
+Every row must be exactly that tall. 100 000 rows scroll at full speed.
+
+```html
+<box style="height: 200; overflow: scroll">
+  <repeat each={lines} row-height="22" style="flex-direction: column">
+    <text text={item.name} style="height: 22"/>
+  </repeat>
+</box>
+```
+
+Other threads use `ui.data_sender()` (`Clone + Send`). Its `set` and `set_list` are applied in order at the next `update`.
+
+## Events and actions
+
+**The UI never calls app code.** Input goes into the UI (`ui.input(event)`) and *actions* come out.
+An action is a name you wrote in the markup, plus facts about what happened. The app reads the actions and decides what to do.
+This is the same in every language, so a C or Python app works exactly like a Rust app.
+
+| attribute | event name | sent when |
+|---|---|---|
+| `on-click` | `click` | the node, or a child without its own handler, is clicked (press and release on it) |
+| `on-press` | `press` | a pointer button goes down on it (`button`: 0 left, 1 right, 2 middle) |
+| `on-release` | `release` | a pointer button goes up on it |
+| `on-double-click` | `double-click` | a second click on the same node within 0.4 s (after the `click`) |
+| `on-key` | `key` | a key goes down while the node (or a child) has the focus. `key` and `mods` say which |
+| `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
+| `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
+| `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
+| `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
+| `on-submit` | `submit` | Enter in an `input` |
+
+```html
+<box style="flex-direction: column; gap: 8; padding: 8">
+  <box on-click="file.save" on-press="file.press" on-double-click="file.rename" style="padding: 6; background-color: #383b42">Save</box>
+  <box on-drag="card.drag" style="height: 40; background-color: #26282d"/>
+  <box on-key="grid.key" focusable style="height: 40; background-color: #26282d"/>
+  <input on-change="query.edit" on-submit="query.go" style="height: 24"/>
+</box>
+```
+
+What `ui.input(...)` returns is a `Vec<Action>`:
+
+| field | meaning |
+|---|---|
+| `name` | The value of the handler property, like `"file.save"`. |
+| `event` | `"click"`, `"press"`, `"release"`, `"double-click"`, `"key"`, `"enter"`, `"leave"`, `"dismiss"`, `"drag-start"`, `"drag"`, `"drag-end"`, `"drag-cancel"`, `"change"`, `"submit"`. |
+| `node` | The node that has the handler. |
+| `target` | The deepest node under the pointer. For `drag-end`, the drop target. |
+| `x`, `y` | Pointer position in logical pixels. |
+| `dx`, `dy` | For drag events: the offset from where the drag started. |
+| `button` | 0 primary, 1 secondary (right click), 2 middle. |
+| `key`, `mods` | For `key` actions (and drags: the modifiers held). |
+
+```rust
+// from: crates/renderfi/examples/guide_hello.rs#window
+/// What the app owns: the `Ui` and its own state. The UI holds no app logic.
+pub struct Hello {
+    pub ui: Ui,
+    clicks: u32,
+    surface: Surface,
+    /// The window was exposed or resized: show a frame even if nothing changed.
+    force: bool,
+}
+
+impl Hello {
+    pub fn new() -> Hello {
+        let mut ui = Ui::new();
+        let root = ui.load_markup(HELLO).expect("markup");
+        ui.set_root(root).unwrap();
+        Hello { ui, clicks: 0, surface: Surface::new(1, 1), force: true }
+    }
+
+    /// One window event. Returns false when the app should quit.
+    pub fn event(&mut self, event: pf::Event) -> bool {
+        let actions = match event {
+            pf::Event::CloseRequested { .. } => return false,
+            pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
+                self.force = true;
+                vec![]
+            }
+            pf::Event::PointerMoved { x, y, .. } => self.ui.input(Input::PointerMove { x, y }),
+            pf::Event::PointerLeft { .. } => self.ui.input(Input::PointerLeave),
+            pf::Event::PointerButton { x, y, button: pf::MouseButton::Left, pressed, mods, .. } => {
+                let button = PointerButton::Primary;
+                let mods = Modifiers { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, logo: mods.logo };
+                self.ui.input(if pressed { Input::PointerDown { x, y, button, mods } } else { Input::PointerUp { x, y, button } })
+            }
+            _ => vec![],
+        };
+        // The UI never calls the app. It returns actions, and the app decides.
+        for action in actions {
+            self.action(&action);
+        }
+        true
+    }
+
+    fn action(&mut self, action: &Action) {
+        if &*action.name == "hello" {
+            self.clicks += 1;
+            self.ui.set_data("msg", format!("Hello! You clicked {} time(s).", self.clicks));
+        }
+    }
+
+    /// Draw if the picture changed. `needs_render` also updates the layout.
+    pub fn draw(&mut self, window: &mut pf::Window) -> Result<(), pf::Error> {
+        let (pw, ph) = window.physical_size();
+        let scale = window.scale();
+        let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        if !(changed || self.force) {
+            return Ok(());
+        }
+        self.force = false;
+        if (self.surface.width(), self.surface.height()) != (pw, ph) {
+            self.surface = Surface::new(pw, ph);
+        }
+        self.ui.render_into(&mut self.surface, scale);
+        let (pixels, stride) = self.surface.pixels();
+        window.present(pixels, pw, ph, stride)
+    }
+}
+
+impl Default for Hello {
+    fn default() -> Self {
+        Hello::new()
+    }
+}
+
+pub fn run_window() -> Result<(), pf::Error> {
+    let mut platform = pf::Platform::new()?;
+    let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 480, height: 170, ..Default::default() };
+    let mut window = platform.create_window(&desc)?;
+    let mut app = Hello::new();
+    loop {
+        // Sleep until an event arrives. While a transition runs, wake up every few ms.
+        let timeout = app.ui.is_animating().then(|| std::time::Duration::from_millis(8));
+        for event in platform.wait_events(timeout) {
+            if !app.event(event) {
+                return Ok(());
+            }
+        }
+        app.draw(&mut window)?;
+    }
+}
+```
+
+Rules to know:
+
+- The nearest ancestor with the handler gets it. A click on a text inside a button reaches the button.
+- Name actions like `area.verb` (`file.save`, `tool.move`). Names starting with `widget:` and `dock:` belong to [rf-widgets](widgets.md); `Widgets::input` and `Dock::handle` take them.
+- To tell rows apart, bind the handler to a field of the row (`on-click={item.open}`), or read the `id` of `a.node`.
+- `disabled` nodes and nodes with `pointer-events: none` (and their children) get no input.
+- Tab and Shift+Tab move the focus through nodes with `on-click`, `on-key` or `focusable`, and inputs. `focusable="false"` opts out. The focused node matches `:focus`.
+- Hover, press and focus are CSS states (`:hover`, `:active`, `:focus`). Use them for looks: they cost no app code.
+- Escape during a drag sends `drag-cancel`.
+- A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.
+
+## Accessibility attributes
+
+| attribute | meaning |
+|---|---|
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `none`. Default `auto`: from the type and handlers. |
+| `label`, `label-key` | The accessible name. |
+| `value-text` | The accessible value of a slider or spin button. |
+| `focusable` | Tab can reach it. |
+
+`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels.
+
+## Hot reload
+
+`ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. See [the cookbook](cookbook.md#hot-reload).
+
+## The same tree in code
+
+`Ui::add(parent, type, css)`, `add_text`, `set`, `get`, `set_style`, `append_child`, `insert_child`, `destroy` and `set_root` build the same tree. `ui.build(parent, |b| ...)` describes children with keys and updates only what changed.
+
+```rust
+// from: crates/renderfi/examples/guide_api.rs#api-tree
+/// Build nodes in code. Markup does exactly this: every element is `ui.add`, every attribute is `ui.set`.
+pub fn tree_in_code() {
+    let mut ui = Ui::new();
+    // add(parent, type, css declarations)
+    let root = ui.add(None, "box", "flex-direction: column; padding: 16; gap: 8; background-color: #1d1f23").unwrap();
+    let title = ui.add_text(root, "Hello renderfi", "font-size: 24; font-weight: bold").unwrap();
+    let row = ui.add(Some(root), "box", "flex-direction: row; gap: 8").unwrap();
+    ui.set(row, atoms::ID, "row").unwrap();
+    ui.set_root(root).unwrap();
+
+    // set(node, property, value): a &str is converted like CSS text; numbers, bools,
+    // Color, Length and [f32; 4] edges are typed values
+    ui.set(title, "color", "#ffa040").unwrap();
+    ui.set(title, "opacity", 0.9).unwrap();
+    ui.set(row, "padding", [4.0, 8.0, 4.0, 8.0]).unwrap(); // top right bottom left
+    ui.set(row, "background-color", Color(0xFF2F_3238)).unwrap();
+    ui.set(row, "width", Length::percent(100.0)).unwrap();
+    ui.set(row, "height", Length::px(32.0)).unwrap();
+    assert_eq!(ui.get(row, "height"), Ok(Value::Length(Length::px(32.0))));
+    ui.set(row, "height", Value::Null).unwrap(); // Null: back to the default
+
+    // order and removal
+    let a = ui.add_text(row, "A", "").unwrap();
+    let b = ui.add_text(row, "B", "").unwrap();
+    ui.insert_child(row, 0, b).unwrap(); // B, A
+    ui.append_child(row, b).unwrap(); // moves B to the end: A, B
+    ui.destroy(a).unwrap(); // a node and its subtree; the handle stays invalid
+    assert!(ui.set(a, "text", "x").is_err());
+    assert_eq!(ui.find("row"), Some(row));
+    ui.update(300.0, 200.0);
+    assert!(ui.take_warnings().is_empty());
+}
+```

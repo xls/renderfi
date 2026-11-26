@@ -22,3 +22,6 @@ rf-svg = { path = "../rf-svg" }
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
 rf-widgets = { path = "../rf-widgets" }
+# The guide examples: a window (guide_hello, guide_app).
+rf-platform = { path = "../rf-platform" }
+rf-vulkan = { path = "../rf-vulkan" }
