@@ -15,6 +15,8 @@
 #   flags <Name> <uint-type> "doc" / <BIT> <int> "doc" / end
 #   struct <Name> [stype=<VALUE>] "doc" / <c-type> <name>[N] "doc" / end
 #   fn <name> -> <c-type> thread=free|any|owner "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#   callback <Name> -> <c-type> "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#       a function pointer type the app implements; usable as a struct field after it
 #   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
 #
 # Thread annotations:
@@ -34,6 +36,9 @@ typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
 typedef RfTypeId uint32_t "Reflected node type. 0 means none."
 handle RfContext dispatchable "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."
 handle RfNode u64 "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."
+handle RfWidget dispatchable "A native widget's view of its node during one callback. Valid only until the callback returns."
+handle RfPainter dispatchable "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."
+handle RfAccessBuilder dispatchable "Builds the accessibility nodes inside a native widget. Valid only during the access callback."
 
 enum RfResult int32_t "Result codes. Negative values are errors."
   RF_SUCCESS 0 "The call succeeded."
@@ -52,6 +57,7 @@ enum RfResult int32_t "Result codes. Negative values are errors."
   RF_ERROR_READ_ONLY -10 "The property is computed by the engine and cannot be set."
   RF_ERROR_INTERNAL -11 "An internal error (a bug was caught at the API boundary)."
   RF_ERROR_PARSE -12 "Markup, CSS or SVG could not be parsed; rfGetLastError has the details."
+  RF_ERROR_BUSY -13 "Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback."
 end
 
 enum RfStructureType int32_t "Identifies extensible structs (sType)."
@@ -60,6 +66,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_PROPERTY_INFO 3 ""
   RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4 ""
   RF_STRUCTURE_TYPE_TYPE_CREATE_INFO 5 ""
+  RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO 6 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -115,6 +122,7 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_KEY 11 "on-key: key and character say which key"
   RF_ACTION_ENTER 12 "on-hover: the pointer entered the node"
   RF_ACTION_LEAVE 13 "on-hover: the pointer left the node"
+  RF_ACTION_EMIT 14 "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -205,6 +213,7 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   RfKey key "RF_ACTION_KEY: the key."
   uint32_t character "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."
   RfModifierFlags modifiers "Modifier keys held (key and pointer actions)."
+  RfValue payload "RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name."
 end
 
 struct RfField "One named value of a data list row."
@@ -238,6 +247,126 @@ struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node typ
   uint32_t propertyCount ""
   const RfField* pDefaults len=defaultCount "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."
   uint32_t defaultCount ""
+end
+
+# ---- native widgets: a node type drawn and driven by app code ---------------
+
+enum RfWidgetEventType int32_t "Kind of an RfWidgetEvent."
+  RF_WIDGET_EVENT_POINTER_DOWN 0 "x, y, button, modifiers. Return true to capture the pointer until all buttons are up."
+  RF_WIDGET_EVENT_POINTER_MOVE 1 "x, y, buttons, modifiers"
+  RF_WIDGET_EVENT_POINTER_UP 2 "x, y, button, modifiers"
+  RF_WIDGET_EVENT_POINTER_ENTER 3 ""
+  RF_WIDGET_EVENT_POINTER_LEAVE 4 ""
+  RF_WIDGET_EVENT_WHEEL 5 "x, y, dx, dy, modifiers. Return true to keep the container from scrolling."
+  RF_WIDGET_EVENT_KEY_DOWN 6 "key, character, modifiers (while focused). Return true to keep the key from the engine (Tab, on-key)."
+  RF_WIDGET_EVENT_KEY_UP 7 "key, character, modifiers"
+  RF_WIDGET_EVENT_TEXT 8 "text + textLength: committed text (while focused)"
+  RF_WIDGET_EVENT_IME_PREEDIT 9 "text + textLength: an input method's composition (empty clears it)"
+  RF_WIDGET_EVENT_FOCUS_IN 10 ""
+  RF_WIDGET_EVENT_FOCUS_OUT 11 ""
+  RF_WIDGET_EVENT_FRAME 12 "time: the frame asked for with rfWidgetRequestFrame"
+  RF_WIDGET_EVENT_ACCESS_ACTION 13 "accessId, text + textLength (the action name): an accessibility action on a part of the widget"
+end
+
+struct RfWidgetEvent "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0."
+  RfWidgetEventType type ""
+  float x ""
+  float y ""
+  float dx ""
+  float dy ""
+  uint32_t button "0 = primary, 1 = secondary, 2 = middle."
+  uint32_t buttons "Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle."
+  RfKey key ""
+  uint32_t character "Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION."
+  RfModifierFlags modifiers ""
+  const char* text "UTF-8, valid during the callback."
+  size_t textLength ""
+  double time "Seconds on the UI clock."
+  uint64_t accessId "The id given to rfAccessBegin."
+end
+
+struct RfWidgetState "What a native widget can ask about its node."
+  RfNode node ""
+  float width "Width of the content box from the last layout (0 while measuring)."
+  float height ""
+  float pixelScale "Device pixels per logical pixel."
+  double time "Seconds on the UI clock."
+  RfBool32 focused "The node has the keyboard focus."
+  uint32_t color "Computed CSS color (straight alpha 0xAARRGGBB)."
+  float fontSize "Computed font-size."
+  RfBool32 bold "Computed font-weight is bold."
+  RfBool32 monospace "Computed font-family is monospace."
+end
+
+struct RfTextStyle "How to draw or measure text in a native widget. Start from the RfWidgetState values."
+  uint32_t color "Straight alpha 0xAARRGGBB."
+  float fontSize ""
+  RfBool32 bold ""
+  RfBool32 monospace ""
+end
+
+callback RfWidgetCreateFn -> void* "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks)."
+  in void* userData "RfNativeWidgetInfo.userData"
+  in RfWidget widget "Read the node's properties here."
+end
+
+callback RfWidgetDestroyFn -> void "The node was destroyed: free the instance."
+  in void* userData ""
+  in void* instance ""
+end
+
+callback RfWidgetMeasureFn -> RfBool32 "The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout."
+  in void* instance ""
+  in RfWidget widget ""
+  in float availableWidth "The room offered: infinity for as much as wanted, 0 for as little as possible."
+  in float availableHeight ""
+  out float* pWidth ""
+  out float* pHeight ""
+end
+
+callback RfWidgetPaintFn -> void "Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed."
+  in void* instance ""
+  in RfWidget widget ""
+  in RfPainter painter ""
+end
+
+callback RfWidgetEventFn -> RfBool32 "Input for the widget. Return 1 when the event was used."
+  in void* instance ""
+  in RfWidget widget ""
+  in const RfWidgetEvent* pEvent ""
+end
+
+callback RfWidgetCursorFn -> RfAtom "The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property."
+  in void* instance ""
+  in float x ""
+  in float y ""
+end
+
+callback RfWidgetPropsChangedFn -> void "Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this."
+  in void* instance ""
+  in RfWidget widget ""
+  in const RfAtom* pChanged len=changedCount ""
+  in uint32_t changedCount ""
+end
+
+callback RfWidgetAccessFn -> void "Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions."
+  in void* instance ""
+  in RfWidget widget ""
+  in RfAccessBuilder builder ""
+end
+
+struct RfNativeWidgetInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO "Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL."
+  RfStructureType sType ""
+  const void* pNext ""
+  void* userData "Passed to create and destroy."
+  RfWidgetCreateFn create "NULL: the instance pointer is userData."
+  RfWidgetDestroyFn destroy ""
+  RfWidgetMeasureFn measure ""
+  RfWidgetPaintFn paint ""
+  RfWidgetEventFn event ""
+  RfWidgetCursorFn cursor ""
+  RfWidgetPropsChangedFn propsChanged ""
+  RfWidgetAccessFn access ""
 end
 
 struct RfRow "One row of a data list: a key unique in the list, and its fields."
@@ -323,10 +452,158 @@ fn rfEnumerateTypes -> RfResult thread=free "Two-call idiom: pass NULL to get th
   out RfTypeId* pTypes len=pCount optional ""
 end
 
-fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults."
+fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget."
   in RfContext context ""
   in const RfTypeCreateInfo* pCreateInfo ""
   out RfTypeId* pType ""
+end
+
+fn rfWidgetGetState -> RfResult thread=owner "Size, scale, time, focus and computed text style of the widget's node."
+  in RfWidget widget ""
+  out RfWidgetState* pState ""
+end
+
+fn rfWidgetGetProperty -> RfResult thread=owner "A property of the widget's node (the default when unset). String data is valid until the callback returns."
+  in RfWidget widget ""
+  in RfAtom property ""
+  out RfValue* pValue ""
+end
+
+fn rfWidgetGetVariable -> RfResult thread=owner "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
+  in RfWidget widget ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  out const char** pValue ""
+  out size_t* pLength ""
+end
+
+fn rfWidgetMeasureText -> RfResult thread=owner "The size of text shaped with the engine's fonts."
+  in RfWidget widget ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+  in const RfTextStyle* pStyle optional "NULL: the node's computed style."
+  in float maxWidth "Wrap at this width; 0 or less: one line."
+  out float* pWidth ""
+  out float* pHeight ""
+end
+
+fn rfWidgetRequestRepaint -> RfResult thread=owner "Paint the widget again before the next frame is shown."
+  in RfWidget widget ""
+end
+
+fn rfWidgetRequestLayout -> RfResult thread=owner "Measure and lay out again (the wanted size changed)."
+  in RfWidget widget ""
+end
+
+fn rfWidgetRequestFrame -> RfResult thread=owner "Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going."
+  in RfWidget widget ""
+end
+
+fn rfWidgetFocus -> RfResult thread=owner "Take the keyboard focus."
+  in RfWidget widget ""
+end
+
+fn rfWidgetEmit -> RfResult thread=owner "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload."
+  in RfWidget widget ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const RfValue* pPayload optional ""
+end
+
+fn rfWidgetSetProperty -> RfResult thread=owner "Set a property of the widget's node (applied when the callback returns)."
+  in RfWidget widget ""
+  in RfAtom property ""
+  in const RfValue* pValue ""
+end
+
+fn rfPaintRect -> RfResult thread=owner "A filled rectangle with optional round corners."
+  in RfPainter painter ""
+  in const RfRect* pRect ""
+  in float radius ""
+  in uint32_t color "Straight alpha 0xAARRGGBB."
+end
+
+fn rfPaintGradient -> RfResult thread=owner "A rectangle filled with a gradient from top to bottom."
+  in RfPainter painter ""
+  in const RfRect* pRect ""
+  in float radius ""
+  in uint32_t topColor ""
+  in uint32_t bottomColor ""
+end
+
+fn rfPaintBorder -> RfResult thread=owner "A border drawn inside a rectangle."
+  in RfPainter painter ""
+  in const RfRect* pRect ""
+  in float radius ""
+  in float width ""
+  in uint32_t color ""
+end
+
+fn rfPaintText -> RfResult thread=owner "One line of text with its top left corner at (x, y), shaped with the engine's fonts."
+  in RfPainter painter ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+  in const RfTextStyle* pStyle optional "NULL: the node's computed style."
+  in float x ""
+  in float y ""
+end
+
+fn rfPaintPath -> RfResult thread=owner "Draw canvas commands (paths with fills and strokes, like rfSetDrawing)."
+  in RfPainter painter ""
+  in const RfDrawCommand* pCommands len=commandCount ""
+  in size_t commandCount ""
+end
+
+fn rfPaintImage -> RfResult thread=owner "An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name."
+  in RfPainter painter ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const RfRect* pRect ""
+end
+
+fn rfPaintPushClip -> RfResult thread=owner "Cut what is drawn next to a rectangle, until rfPaintPopClip."
+  in RfPainter painter ""
+  in const RfRect* pRect ""
+  in float radius ""
+end
+
+fn rfPaintPopClip -> RfResult thread=owner ""
+  in RfPainter painter ""
+end
+
+fn rfPaintPushTransform -> RfResult thread=owner "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction."
+  in RfPainter painter ""
+  in const float* pMatrix "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."
+end
+
+fn rfPaintPopTransform -> RfResult thread=owner ""
+  in RfPainter painter ""
+end
+
+fn rfAccessBegin -> RfResult thread=owner "Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children."
+  in RfAccessBuilder builder ""
+  in uint64_t id "Names the node in RF_WIDGET_EVENT_ACCESS_ACTION (not 0)."
+  in const char* role len=roleLength "A role keyword: 'cell', 'button', 'group'..."
+  in size_t roleLength ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const RfRect* pBounds "Local coordinates."
+end
+
+fn rfAccessSetValue -> RfResult thread=owner "The value of the node begun last (a cell's text, a meter's level)."
+  in RfAccessBuilder builder ""
+  in const char* value len=valueLength ""
+  in size_t valueLength ""
+end
+
+fn rfAccessAddAction -> RfResult thread=owner "An action the node begun last supports ('click', 'select'...)."
+  in RfAccessBuilder builder ""
+  in const char* action len=actionLength ""
+  in size_t actionLength ""
+end
+
+fn rfAccessEnd -> RfResult thread=owner "Finish the node begun last."
+  in RfAccessBuilder builder ""
 end
 
 fn rfFindType -> RfResult thread=free "Look a type up by name."

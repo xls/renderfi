@@ -81,7 +81,7 @@ pub fn schema(spec: &Spec) -> String {
                     list(fields, "    ")
                 )
             }
-            Item::Fn(f) => {
+            Item::Fn(f) | Item::Callback(f) => {
                 let params: Vec<String> = f
                     .params
                     .iter()
@@ -102,6 +102,9 @@ pub fn schema(spec: &Spec) -> String {
                         )
                     })
                     .collect();
+                if matches!(item, Item::Callback(_)) {
+                    format!("{{\"kind\": \"callback\", \"name\": {}, \"returns\": {}, \"doc\": {}, \"params\": {}}}", q(&f.name), q(&f.ret.c()), q(&f.doc), list(params, "    "))
+                } else {
                 format!(
                     "{{\"kind\": \"function\", \"name\": {}, \"returns\": {}, \"thread\": {}, \"doc\": {}, \"params\": {}}}",
                     q(&f.name),
@@ -110,6 +113,7 @@ pub fn schema(spec: &Spec) -> String {
                     q(&f.doc),
                     list(params, "    ")
                 )
+                }
             }
             Item::Type(t) => {
                 let props: Vec<String> = t

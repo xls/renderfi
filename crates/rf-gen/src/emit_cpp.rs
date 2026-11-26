@@ -11,16 +11,23 @@
 //!   becomes a returned `std::vector<T>`.
 //! - One remaining out pointer becomes the return value.
 //! - A negative RfResult throws `rf::Error` with the message of rfGetLastError.
+//! - Every other dispatchable handle (`RfWidget`, `RfPainter`, ...) becomes a
+//!   small class around the handle (`rf::Widget`, `rf::Painter`) with the
+//!   functions that take it first as methods, by the same rules. The method
+//!   name drops the prefix those functions share: `rfPaintRect` -> `rect`.
+//! - `rf::NativeWidget` is a base class with virtual methods for the
+//!   callbacks of `RfNativeWidgetInfo`; `rf::registerNativeWidget<T>` fills
+//!   the C callback table with functions that call them.
 
-use crate::spec::{CType, Dir, Func, Param, Spec};
+use crate::spec::{CType, Dir, Func, Item, Param, Spec};
 use std::fmt::Write;
 
 fn is_string_in(p: &Param, next: Option<&Param>) -> bool {
     p.dir == Dir::In && p.ty.base == "char" && p.ty.ptr == 1 && p.len.as_deref().is_some_and(|l| next.is_some_and(|n| n.name == l))
 }
 
-fn method_name(f: &Func) -> String {
-    let n = f.name.strip_prefix("rf").unwrap_or(&f.name);
+fn method_name(f: &Func, prefix: &str) -> String {
+    let n = f.name.strip_prefix(prefix).unwrap_or(&f.name);
     let mut c = n.chars();
     match c.next() {
         Some(first) => first.to_ascii_lowercase().to_string() + c.as_str(),
@@ -54,9 +61,115 @@ pub fn header(spec: &Spec) -> String {
     o.push_str("    ~Context() { if (ctx_) rfDestroyContext(ctx_); }\n    Context(const Context&) = delete;\n    Context& operator=(const Context&) = delete;\n    Context(Context&& o) noexcept : ctx_(std::exchange(o.ctx_, nullptr)) {}\n    Context& operator=(Context&& o) noexcept { std::swap(ctx_, o.ctx_); return *this; }\n    RfContext handle() const { return ctx_; }\n");
     o.push_str("    /// Intern a name (atoms identify types and properties).\n    RfAtom atom(std::string_view s) const { return rfIntern(ctx_, s.data(), s.size()); }\n\n");
 
+    methods(&mut o, spec, "RfContext", "ctx_", "ctx_", "rf");
+    o.push_str("\nprivate:\n    RfContext ctx_ = nullptr;\n};\n\n");
+
+    // a class per other dispatchable handle
+    for item in &spec.items {
+        let Item::Handle { name, dispatchable: true, doc } = item else { continue };
+        if name == "RfContext" {
+            continue;
+        }
+        let class = name.strip_prefix("Rf").unwrap_or(name);
+        let prefix = common_prefix(spec, name);
+        let _ = writeln!(o, "/// {}", doc.replace('\n', " "));
+        let _ = writeln!(o, "class {class} {{\npublic:\n    explicit {class}({name} h) : h_(h) {{}}\n    {name} handle() const {{ return h_; }}\n");
+        methods(&mut o, spec, name, "h_", "nullptr", &prefix);
+        let _ = writeln!(o, "\nprivate:\n    {name} h_;\n}};\n");
+    }
+    if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
+        o.push_str(NATIVE_WIDGET);
+    }
+    o.push_str("} // namespace rf\n");
+    o
+}
+
+/// What the names of all functions taking `handle` first start with, cut
+/// before a capital letter: rfPaintRect, rfPaintText -> "rfPaint".
+fn common_prefix(spec: &Spec, handle: &str) -> String {
+    let names: Vec<&str> = spec.funcs().filter(|f| f.params.first().is_some_and(|p| p.ty.base == handle && p.ty.ptr == 0)).map(|f| f.name.as_str()).collect();
+    let Some(first) = names.first() else { return String::new() };
+    let mut n = first.len();
+    for other in &names[1..] {
+        n = n.min(first.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count());
+    }
+    // a method name must be left, and it starts at a capital letter
+    while n > 0 && (names.iter().any(|x| x.len() <= n) || !names.iter().all(|x| x.as_bytes()[n].is_ascii_uppercase())) {
+        n -= 1;
+    }
+    first[..n].to_string()
+}
+
+/// The C++ side of `RfNativeWidgetInfo`: virtual methods instead of a
+/// table of function pointers.
+const NATIVE_WIDGET: &str = r#"/// A widget written in C++: derive from it, override what the widget needs
+/// (only `paint` is required) and register the class with
+/// `registerNativeWidget<T>`. One object is made per node (the constructor
+/// gets the node's `Widget`) and deleted with the node. All calls come on
+/// the context's owner thread. The `Widget`, `Painter` and `AccessBuilder`
+/// arguments are valid only during the call.
+class NativeWidget {
+public:
+    virtual ~NativeWidget() = default;
+    /// The content size the widget wants for the room offered (infinity:
+    /// as much as wanted). Return false for no size of its own.
+    virtual bool measure(Widget, float /*availableWidth*/, float /*availableHeight*/, float& /*width*/, float& /*height*/) { return false; }
+    /// Draw in local coordinates (the content box). Called only when needed.
+    virtual void paint(Widget widget, Painter painter) = 0;
+    /// Return true when the event was used.
+    virtual bool event(Widget, const RfWidgetEvent&) { return false; }
+    /// The cursor keyword (an atom) at a local position; 0: the node's own.
+    virtual RfAtom cursor(float /*x*/, float /*y*/) { return 0; }
+    virtual void propsChanged(Widget, const RfAtom* /*changed*/, uint32_t /*count*/) {}
+    /// Describe the parts inside the widget to screen readers.
+    virtual void access(Widget, AccessBuilder) {}
+};
+
+/// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
+/// the node type `name`: `<name/>` in markup makes a `T`.
+template <class T>
+RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_view base = "box",
+                              const std::vector<RfPropertyDesc>& properties = {}, const std::vector<RfField>& defaults = {}) {
+    RfNativeWidgetInfo w{};
+    w.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO;
+    // exceptions must not cross into C: a failed call does nothing
+    w.create = [](void*, RfWidget h) -> void* { try { return static_cast<NativeWidget*>(new T(Widget(h))); } catch (...) { return nullptr; } };
+    w.destroy = [](void*, void* p) { delete static_cast<NativeWidget*>(p); };
+    w.measure = [](void* p, RfWidget h, float aw, float ah, float* pw, float* ph) -> RfBool32 {
+        try { return static_cast<NativeWidget*>(p)->measure(Widget(h), aw, ah, *pw, *ph); } catch (...) { return 0; }
+    };
+    w.paint = [](void* p, RfWidget h, RfPainter painter) { try { static_cast<NativeWidget*>(p)->paint(Widget(h), Painter(painter)); } catch (...) {} };
+    w.event = [](void* p, RfWidget h, const RfWidgetEvent* e) -> RfBool32 {
+        try { return static_cast<NativeWidget*>(p)->event(Widget(h), *e); } catch (...) { return 0; }
+    };
+    w.cursor = [](void* p, float x, float y) -> RfAtom { try { return static_cast<NativeWidget*>(p)->cursor(x, y); } catch (...) { return 0; } };
+    w.propsChanged = [](void* p, RfWidget h, const RfAtom* changed, uint32_t count) {
+        try { static_cast<NativeWidget*>(p)->propsChanged(Widget(h), changed, count); } catch (...) {}
+    };
+    w.access = [](void* p, RfWidget h, RfAccessBuilder b) { try { static_cast<NativeWidget*>(p)->access(Widget(h), AccessBuilder(b)); } catch (...) {} };
+    RfTypeCreateInfo ci{};
+    ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    ci.pNext = &w;
+    ci.name = name.data();
+    ci.nameLength = name.size();
+    ci.base = base.data();
+    ci.baseLength = base.size();
+    ci.pProperties = properties.data();
+    ci.propertyCount = static_cast<uint32_t>(properties.size());
+    ci.pDefaults = defaults.data();
+    ci.defaultCount = static_cast<uint32_t>(defaults.size());
+    return ctx.registerType(&ci);
+}
+
+"#;
+
+/// The methods of the class around `handle`: every function that takes it
+/// first. `this` is the member holding the handle, `ctx` the context given
+/// to `check` for error messages, `prefix` what method names drop.
+fn methods(o: &mut String, spec: &Spec, handle: &str, this: &str, ctx: &str, prefix: &str) {
     for f in spec.funcs() {
         let Some(first) = f.params.first() else { continue };
-        if first.ty.base != "RfContext" || first.ty.ptr != 0 || f.name == "rfDestroyContext" || f.name == "rfIntern" {
+        if first.ty.base != handle || first.ty.ptr != 0 || f.name == "rfDestroyContext" || f.name == "rfIntern" {
             continue;
         }
         let ps = &f.params[1..];
@@ -102,7 +215,7 @@ pub fn header(spec: &Spec) -> String {
             let _ = writeln!(o, "    /// {doc}");
         }
         let call_args = |args: &[Arg]| -> String {
-            let mut v = vec!["ctx_".to_string()];
+            let mut v = vec![this.to_string()];
             for a in args {
                 v.push(match a {
                     Arg::In { pass, .. } | Arg::Out { pass, .. } | Arg::StrOut { pass } => pass.clone(),
@@ -111,10 +224,10 @@ pub fn header(spec: &Spec) -> String {
             }
             v.join(", ")
         };
-        let name = method_name(f);
+        let name = method_name(f, prefix);
         match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
             None if returns_result => {
-                let _ = writeln!(o, "    RfResult {name}({}) {{ return check(ctx_, {}({}), \"{}\"); }}", decls.join(", "), f.name, call_args(&args), f.name);
+                let _ = writeln!(o, "    RfResult {name}({}) {{ return check({ctx}, {}({}), \"{}\"); }}", decls.join(", "), f.name, call_args(&args), f.name);
             }
             None => {
                 let _ = writeln!(o, "    {} {name}({}) {{ return {}({}); }}", plain(&f.ret), decls.join(", "), f.name, call_args(&args));
@@ -126,7 +239,7 @@ pub fn header(spec: &Spec) -> String {
                 let init = stype.map(|st| format!(" {var}.sType = {st};")).unwrap_or_default();
                 let _ = writeln!(
                     o,
-                    "    {ty} {name}({}) {{ {ty} {var}{{}};{init} check(ctx_, {}({}), \"{}\"); return {var}; }}",
+                    "    {ty} {name}({}) {{ {ty} {var}{{}};{init} check({ctx}, {}({}), \"{}\"); return {var}; }}",
                     decls.join(", "),
                     f.name,
                     call_args(&args),
@@ -137,7 +250,7 @@ pub fn header(spec: &Spec) -> String {
                 let var = pass.split(',').next().unwrap().trim_start_matches('&').to_string();
                 let _ = writeln!(
                     o,
-                    "    std::string_view {name}({}) {{ const char* {var} = nullptr; size_t {var}Length = 0; check(ctx_, {}({}), \"{}\"); return std::string_view({var}, {var}Length); }}",
+                    "    std::string_view {name}({}) {{ const char* {var} = nullptr; size_t {var}Length = 0; check({ctx}, {}({}), \"{}\"); return std::string_view({var}, {var}Length); }}",
                     decls.join(", "),
                     f.name,
                     call_args(&args),
@@ -148,7 +261,7 @@ pub fn header(spec: &Spec) -> String {
                 let first_call = call_args(&args).replace("out.data()", "nullptr");
                 let _ = writeln!(
                     o,
-                    "    std::vector<{elem}> {name}({}) {{ uint32_t {count} = 0; check(ctx_, {}({}), \"{}\"); std::vector<{elem}> out({count}); check(ctx_, {}({}), \"{}\"); out.resize({count}); return out; }}",
+                    "    std::vector<{elem}> {name}({}) {{ uint32_t {count} = 0; check({ctx}, {}({}), \"{}\"); std::vector<{elem}> out({count}); check({ctx}, {}({}), \"{}\"); out.resize({count}); return out; }}",
                     decls.join(", "),
                     f.name,
                     first_call,
@@ -161,6 +274,5 @@ pub fn header(spec: &Spec) -> String {
             Some(Arg::In { .. }) => unreachable!(),
         }
     }
-    o.push_str("\nprivate:\n    RfContext ctx_ = nullptr;\n};\n\n} // namespace rf\n");
-    o
 }
+

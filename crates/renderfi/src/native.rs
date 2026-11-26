@@ -1113,6 +1113,13 @@ impl Ui {
         factory: impl Fn(&mut WidgetCx) -> Box<dyn NativeWidget> + Send + Sync + 'static,
     ) -> Result<TypeId, Error> {
         let ty = self.ctx.add_type(type_name, base, "A native widget.", defaults, props)?;
+        self.make_native(ty, factory);
+        Ok(ty)
+    }
+
+    /// Make a type that is registered already (`Context::add_type`) a native
+    /// widget: `factory` makes the instance of each of its nodes.
+    pub fn make_native(&mut self, ty: TypeId, factory: impl Fn(&mut WidgetCx) -> Box<dyn NativeWidget> + Send + Sync + 'static) {
         let store = self.native.get_mut();
         let factory: Arc<Factory> = Arc::new(factory);
         match store.types.iter_mut().find(|(t, _)| *t == ty) {
@@ -1121,7 +1128,6 @@ impl Ui {
         }
         store.by_type.clear();
         store.tree_seen = 0;
-        Ok(ty)
     }
 
     /// Is `node` a native widget with a live instance?

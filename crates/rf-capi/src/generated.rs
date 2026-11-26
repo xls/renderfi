@@ -24,6 +24,27 @@ pub type RfContext = *mut RfContext_T;
 /// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever.
 pub type RfNode = u64;
 
+/// A native widget's view of its node during one callback. Valid only until the callback returns.
+#[repr(C)]
+pub struct RfWidget_T {
+    _private: [u8; 0],
+}
+pub type RfWidget = *mut RfWidget_T;
+
+/// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback.
+#[repr(C)]
+pub struct RfPainter_T {
+    _private: [u8; 0],
+}
+pub type RfPainter = *mut RfPainter_T;
+
+/// Builds the accessibility nodes inside a native widget. Valid only during the access callback.
+#[repr(C)]
+pub struct RfAccessBuilder_T {
+    _private: [u8; 0],
+}
+pub type RfAccessBuilder = *mut RfAccessBuilder_T;
+
 /// Result codes. Negative values are errors.
 pub type RfResult = i32;
 /// The call succeeded.
@@ -58,6 +79,8 @@ pub const RF_ERROR_READ_ONLY: RfResult = -10;
 pub const RF_ERROR_INTERNAL: RfResult = -11;
 /// Markup, CSS or SVG could not be parsed; rfGetLastError has the details.
 pub const RF_ERROR_PARSE: RfResult = -12;
+/// Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback.
+pub const RF_ERROR_BUSY: RfResult = -13;
 
 /// Identifies extensible structs (sType).
 pub type RfStructureType = i32;
@@ -66,6 +89,7 @@ pub const RF_STRUCTURE_TYPE_TYPE_INFO: RfStructureType = 2;
 pub const RF_STRUCTURE_TYPE_PROPERTY_INFO: RfStructureType = 3;
 pub const RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO: RfStructureType = 4;
 pub const RF_STRUCTURE_TYPE_TYPE_CREATE_INFO: RfStructureType = 5;
+pub const RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO: RfStructureType = 6;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -145,6 +169,8 @@ pub const RF_ACTION_KEY: RfActionEvent = 11;
 pub const RF_ACTION_ENTER: RfActionEvent = 12;
 /// on-hover: the pointer left the node
 pub const RF_ACTION_LEAVE: RfActionEvent = 13;
+/// Sent by a native widget (rfWidgetEmit): name and payload are the widget's
+pub const RF_ACTION_EMIT: RfActionEvent = 14;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -295,6 +321,8 @@ pub struct RfAction {
     pub character: u32,
     /// Modifier keys held (key and pointer actions).
     pub modifiers: RfModifierFlags,
+    /// RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name.
+    pub payload: RfValue,
 }
 
 /// One named value of a data list row.
@@ -347,6 +375,137 @@ pub struct RfTypeCreateInfo {
     /// New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles.
     pub pDefaults: *const RfField,
     pub defaultCount: u32,
+}
+
+/// Kind of an RfWidgetEvent.
+pub type RfWidgetEventType = i32;
+/// x, y, button, modifiers. Return true to capture the pointer until all buttons are up.
+pub const RF_WIDGET_EVENT_POINTER_DOWN: RfWidgetEventType = 0;
+/// x, y, buttons, modifiers
+pub const RF_WIDGET_EVENT_POINTER_MOVE: RfWidgetEventType = 1;
+/// x, y, button, modifiers
+pub const RF_WIDGET_EVENT_POINTER_UP: RfWidgetEventType = 2;
+pub const RF_WIDGET_EVENT_POINTER_ENTER: RfWidgetEventType = 3;
+pub const RF_WIDGET_EVENT_POINTER_LEAVE: RfWidgetEventType = 4;
+/// x, y, dx, dy, modifiers. Return true to keep the container from scrolling.
+pub const RF_WIDGET_EVENT_WHEEL: RfWidgetEventType = 5;
+/// key, character, modifiers (while focused). Return true to keep the key from the engine (Tab, on-key).
+pub const RF_WIDGET_EVENT_KEY_DOWN: RfWidgetEventType = 6;
+/// key, character, modifiers
+pub const RF_WIDGET_EVENT_KEY_UP: RfWidgetEventType = 7;
+/// text + textLength: committed text (while focused)
+pub const RF_WIDGET_EVENT_TEXT: RfWidgetEventType = 8;
+/// text + textLength: an input method's composition (empty clears it)
+pub const RF_WIDGET_EVENT_IME_PREEDIT: RfWidgetEventType = 9;
+pub const RF_WIDGET_EVENT_FOCUS_IN: RfWidgetEventType = 10;
+pub const RF_WIDGET_EVENT_FOCUS_OUT: RfWidgetEventType = 11;
+/// time: the frame asked for with rfWidgetRequestFrame
+pub const RF_WIDGET_EVENT_FRAME: RfWidgetEventType = 12;
+/// accessId, text + textLength (the action name): an accessibility action on a part of the widget
+pub const RF_WIDGET_EVENT_ACCESS_ACTION: RfWidgetEventType = 13;
+
+/// One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWidgetEvent {
+    pub r#type: RfWidgetEventType,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    /// 0 = primary, 1 = secondary, 2 = middle.
+    pub button: u32,
+    /// Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle.
+    pub buttons: u32,
+    pub key: RfKey,
+    /// Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION.
+    pub character: u32,
+    pub modifiers: RfModifierFlags,
+    /// UTF-8, valid during the callback.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// Seconds on the UI clock.
+    pub time: f64,
+    /// The id given to rfAccessBegin.
+    pub accessId: u64,
+}
+
+/// What a native widget can ask about its node.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfWidgetState {
+    pub node: RfNode,
+    /// Width of the content box from the last layout (0 while measuring).
+    pub width: f32,
+    pub height: f32,
+    /// Device pixels per logical pixel.
+    pub pixelScale: f32,
+    /// Seconds on the UI clock.
+    pub time: f64,
+    /// The node has the keyboard focus.
+    pub focused: RfBool32,
+    /// Computed CSS color (straight alpha 0xAARRGGBB).
+    pub color: u32,
+    /// Computed font-size.
+    pub fontSize: f32,
+    /// Computed font-weight is bold.
+    pub bold: RfBool32,
+    /// Computed font-family is monospace.
+    pub monospace: RfBool32,
+}
+
+/// How to draw or measure text in a native widget. Start from the RfWidgetState values.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextStyle {
+    /// Straight alpha 0xAARRGGBB.
+    pub color: u32,
+    pub fontSize: f32,
+    pub bold: RfBool32,
+    pub monospace: RfBool32,
+}
+
+/// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).
+pub type RfWidgetCreateFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> *mut c_void>;
+
+/// The node was destroyed: free the instance.
+pub type RfWidgetDestroyFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>;
+
+/// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout.
+pub type RfWidgetMeasureFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, *mut f32, *mut f32) -> RfBool32>;
+
+/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed.
+pub type RfWidgetPaintFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfPainter)>;
+
+/// Input for the widget. Return 1 when the event was used.
+pub type RfWidgetEventFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfWidgetEvent) -> RfBool32>;
+
+/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property.
+pub type RfWidgetCursorFn = Option<unsafe extern "C" fn(*mut c_void, f32, f32) -> RfAtom>;
+
+/// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this.
+pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfAtom, u32)>;
+
+/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions.
+pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
+
+/// Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfNativeWidgetInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// Passed to create and destroy.
+    pub userData: *mut c_void,
+    /// NULL: the instance pointer is userData.
+    pub create: RfWidgetCreateFn,
+    pub destroy: RfWidgetDestroyFn,
+    pub measure: RfWidgetMeasureFn,
+    pub paint: RfWidgetPaintFn,
+    pub event: RfWidgetEventFn,
+    pub cursor: RfWidgetCursorFn,
+    pub propsChanged: RfWidgetPropsChangedFn,
+    pub access: RfWidgetAccessFn,
 }
 
 /// One row of a data list: a key unique in the list, and its fields.
@@ -434,6 +593,30 @@ pub type PFN_rfIntern = unsafe extern "C" fn(RfContext, *const c_char, usize) ->
 pub type PFN_rfGetAtomName = unsafe extern "C" fn(RfContext, RfAtom, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfEnumerateTypes = unsafe extern "C" fn(RfContext, *mut u32, *mut RfTypeId) -> RfResult;
 pub type PFN_rfRegisterType = unsafe extern "C" fn(RfContext, *const RfTypeCreateInfo, *mut RfTypeId) -> RfResult;
+pub type PFN_rfWidgetGetState = unsafe extern "C" fn(RfWidget, *mut RfWidgetState) -> RfResult;
+pub type PFN_rfWidgetGetProperty = unsafe extern "C" fn(RfWidget, RfAtom, *mut RfValue) -> RfResult;
+pub type PFN_rfWidgetGetVariable = unsafe extern "C" fn(RfWidget, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfWidgetMeasureText = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfTextStyle, f32, *mut f32, *mut f32) -> RfResult;
+pub type PFN_rfWidgetRequestRepaint = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetRequestLayout = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetRequestFrame = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetFocus = unsafe extern "C" fn(RfWidget) -> RfResult;
+pub type PFN_rfWidgetEmit = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfValue) -> RfResult;
+pub type PFN_rfWidgetSetProperty = unsafe extern "C" fn(RfWidget, RfAtom, *const RfValue) -> RfResult;
+pub type PFN_rfPaintRect = unsafe extern "C" fn(RfPainter, *const RfRect, f32, u32) -> RfResult;
+pub type PFN_rfPaintGradient = unsafe extern "C" fn(RfPainter, *const RfRect, f32, u32, u32) -> RfResult;
+pub type PFN_rfPaintBorder = unsafe extern "C" fn(RfPainter, *const RfRect, f32, f32, u32) -> RfResult;
+pub type PFN_rfPaintText = unsafe extern "C" fn(RfPainter, *const c_char, usize, *const RfTextStyle, f32, f32) -> RfResult;
+pub type PFN_rfPaintPath = unsafe extern "C" fn(RfPainter, *const RfDrawCommand, usize) -> RfResult;
+pub type PFN_rfPaintImage = unsafe extern "C" fn(RfPainter, *const c_char, usize, *const RfRect) -> RfResult;
+pub type PFN_rfPaintPushClip = unsafe extern "C" fn(RfPainter, *const RfRect, f32) -> RfResult;
+pub type PFN_rfPaintPopClip = unsafe extern "C" fn(RfPainter) -> RfResult;
+pub type PFN_rfPaintPushTransform = unsafe extern "C" fn(RfPainter, *const f32) -> RfResult;
+pub type PFN_rfPaintPopTransform = unsafe extern "C" fn(RfPainter) -> RfResult;
+pub type PFN_rfAccessBegin = unsafe extern "C" fn(RfAccessBuilder, u64, *const c_char, usize, *const c_char, usize, *const RfRect) -> RfResult;
+pub type PFN_rfAccessSetValue = unsafe extern "C" fn(RfAccessBuilder, *const c_char, usize) -> RfResult;
+pub type PFN_rfAccessAddAction = unsafe extern "C" fn(RfAccessBuilder, *const c_char, usize) -> RfResult;
+pub type PFN_rfAccessEnd = unsafe extern "C" fn(RfAccessBuilder) -> RfResult;
 pub type PFN_rfFindType = unsafe extern "C" fn(RfContext, RfAtom, *mut RfTypeId) -> RfResult;
 pub type PFN_rfGetTypeInfo = unsafe extern "C" fn(RfContext, RfTypeId, *mut RfTypeInfo) -> RfResult;
 pub type PFN_rfGetPropertyInfo = unsafe extern "C" fn(RfContext, RfTypeId, u32, *mut RfPropertyInfo) -> RfResult;
@@ -481,6 +664,30 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetAtomName = rfGetAtomName;
         const _: $crate::generated::PFN_rfEnumerateTypes = rfEnumerateTypes;
         const _: $crate::generated::PFN_rfRegisterType = rfRegisterType;
+        const _: $crate::generated::PFN_rfWidgetGetState = rfWidgetGetState;
+        const _: $crate::generated::PFN_rfWidgetGetProperty = rfWidgetGetProperty;
+        const _: $crate::generated::PFN_rfWidgetGetVariable = rfWidgetGetVariable;
+        const _: $crate::generated::PFN_rfWidgetMeasureText = rfWidgetMeasureText;
+        const _: $crate::generated::PFN_rfWidgetRequestRepaint = rfWidgetRequestRepaint;
+        const _: $crate::generated::PFN_rfWidgetRequestLayout = rfWidgetRequestLayout;
+        const _: $crate::generated::PFN_rfWidgetRequestFrame = rfWidgetRequestFrame;
+        const _: $crate::generated::PFN_rfWidgetFocus = rfWidgetFocus;
+        const _: $crate::generated::PFN_rfWidgetEmit = rfWidgetEmit;
+        const _: $crate::generated::PFN_rfWidgetSetProperty = rfWidgetSetProperty;
+        const _: $crate::generated::PFN_rfPaintRect = rfPaintRect;
+        const _: $crate::generated::PFN_rfPaintGradient = rfPaintGradient;
+        const _: $crate::generated::PFN_rfPaintBorder = rfPaintBorder;
+        const _: $crate::generated::PFN_rfPaintText = rfPaintText;
+        const _: $crate::generated::PFN_rfPaintPath = rfPaintPath;
+        const _: $crate::generated::PFN_rfPaintImage = rfPaintImage;
+        const _: $crate::generated::PFN_rfPaintPushClip = rfPaintPushClip;
+        const _: $crate::generated::PFN_rfPaintPopClip = rfPaintPopClip;
+        const _: $crate::generated::PFN_rfPaintPushTransform = rfPaintPushTransform;
+        const _: $crate::generated::PFN_rfPaintPopTransform = rfPaintPopTransform;
+        const _: $crate::generated::PFN_rfAccessBegin = rfAccessBegin;
+        const _: $crate::generated::PFN_rfAccessSetValue = rfAccessSetValue;
+        const _: $crate::generated::PFN_rfAccessAddAction = rfAccessAddAction;
+        const _: $crate::generated::PFN_rfAccessEnd = rfAccessEnd;
         const _: $crate::generated::PFN_rfFindType = rfFindType;
         const _: $crate::generated::PFN_rfGetTypeInfo = rfGetTypeInfo;
         const _: $crate::generated::PFN_rfGetPropertyInfo = rfGetPropertyInfo;
@@ -527,6 +734,30 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetAtomName", "free"),
     ("rfEnumerateTypes", "free"),
     ("rfRegisterType", "owner"),
+    ("rfWidgetGetState", "owner"),
+    ("rfWidgetGetProperty", "owner"),
+    ("rfWidgetGetVariable", "owner"),
+    ("rfWidgetMeasureText", "owner"),
+    ("rfWidgetRequestRepaint", "owner"),
+    ("rfWidgetRequestLayout", "owner"),
+    ("rfWidgetRequestFrame", "owner"),
+    ("rfWidgetFocus", "owner"),
+    ("rfWidgetEmit", "owner"),
+    ("rfWidgetSetProperty", "owner"),
+    ("rfPaintRect", "owner"),
+    ("rfPaintGradient", "owner"),
+    ("rfPaintBorder", "owner"),
+    ("rfPaintText", "owner"),
+    ("rfPaintPath", "owner"),
+    ("rfPaintImage", "owner"),
+    ("rfPaintPushClip", "owner"),
+    ("rfPaintPopClip", "owner"),
+    ("rfPaintPushTransform", "owner"),
+    ("rfPaintPopTransform", "owner"),
+    ("rfAccessBegin", "owner"),
+    ("rfAccessSetValue", "owner"),
+    ("rfAccessAddAction", "owner"),
+    ("rfAccessEnd", "owner"),
     ("rfFindType", "free"),
     ("rfGetTypeInfo", "free"),
     ("rfGetPropertyInfo", "free"),
