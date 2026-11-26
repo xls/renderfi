@@ -59,7 +59,8 @@ fn main() {
     }
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
-    vt.set_scale(window.scale());
+    vt.set_scale(&mut ui, window.scale());
+    let _ = vt.resize(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();
     let pty = match Pty::spawn(&Command::shell(), vt.pty_size()) {
         Ok(p) => p,
@@ -194,7 +195,7 @@ fn main() {
         let scale = window.scale();
         let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
         let old_px = vt.pty_size();
-        vt.set_scale(scale);
+        vt.set_scale(&mut ui, scale);
         if vt.resize(&mut ui, lw, lh).is_some() || vt.pty_size() != old_px {
             let _ = pty.resize(vt.pty_size());
         }

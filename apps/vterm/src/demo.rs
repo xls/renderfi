@@ -41,7 +41,21 @@ pub fn shell_session() -> Vec<u8> {
     s += "echo wide\r\n";
     s += "日本語のテキスト | 한국어 | 中文 | emoji 😀👍 | end\r\n";
     s += "1234567890123456789012345678901234567890 (columns line up)\r\n";
+    s += &powerline_prompt();
+    s += "\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m \x1b[1;3mbold italic\x1b[0m  icons: \u{f115} folder \u{e0a0} branch \u{f489} terminal \u{f00c} ok\r\n";
+    s += "╔═══╦═══╗ ┏━━━┳━━━┓ ╭───┬───╮ ▁▂▃▄▅▆▇█ ░▒▓█ ▘▝▀▖▌▞▛ ⣿⡇⠿ ┄┄┅┅ ╱╲╳\r\n";
+    s += "║ a ║ b ║ ┃ c ┃ d ┃ │ e │ f │ █▉▊▋▌▍▎▏ ▙▟▜▛▚\r\n";
+    s += "╚═══╩═══╝ ┗━━━┻━━━┛ ╰───┴───╯\r\n";
     s.into_bytes()
+}
+
+/// A Powerline prompt (agnoster-like): colored segments joined by
+/// U+E0B0 arrows, then a newline.
+pub fn powerline_prompt() -> String {
+    let mut s = String::new();
+    s += "\x1b[30;44m user \x1b[34;42m\u{e0b0}\x1b[30;42m ~/src \x1b[32;43m\u{e0b0}\x1b[30;43m \u{e0a0} main \x1b[33;49m\u{e0b0}\x1b[0m";
+    s += " \x1b[36m\u{e0b6}\x1b[30;46m rust \x1b[36;49m\u{e0b4}\x1b[0m\r\n";
+    s
 }
 
 /// A vim-like program: alternate screen, a status line, a scroll region,

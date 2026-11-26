@@ -401,6 +401,12 @@ Inside a frame the work is parallel: after the changes are applied the tree is r
 - `apps/modeler`: a 3D editor with docking, menus, number fields, a timeline and four 3D views (GPU render targets). Its UI is in `examples/modeler`.
 - `apps/vterm` and `crates/rf-term`: a terminal emulator. `rf-term` has no dependencies and knows nothing about drawing (parser, screen, keys, selection, a pty). `vterm` shows its screen with renderfi nodes and a canvas. It is a good example of a custom view with a lot of changing content, of the clipboard and of input methods.
 
+## Fonts and lines in the terminal
+
+`vterm` uses the system's monospace font, as other terminals do: the family is `RF_TERM_FONT`, else the CSS variable `--term-font-family` (default `monospace`), found with `fc-match` (or by file name in the usual font folders); the bundled Noto Sans Mono is the last fallback. The size is in points, like ghostty: `RF_TERM_FONT_SIZE`, else `--term-font-size` (default 9; px = pt * 96 / 72, times the screen scale). The cell is the advance of `M` and the font's ascent + descent + line gap, each rounded to whole device pixels (JetBrains Mono at 9 pt: 7 x 16 pixels at scale 1). Bold and italic text use the family's bold and italic files (`FontSet::mono_bold`, `mono_italic`, `mono_bold_italic`, picked by `font-weight` and `font-style`).
+
+Box drawing (U+2500..257F), block elements, Powerline separators (U+E0B0..E0BF) and braille are drawn as shapes on a `canvas` per row, snapped to device pixels, so lines join with no gaps between cells and rows at any scale. Icons from Nerd Fonts (private use characters) are one cell wide, or two when a space follows.
+
 ## Images in the terminal
 
 `vterm` shows images that programs print, in all three common protocols, at full device resolution:

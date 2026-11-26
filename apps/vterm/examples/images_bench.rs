@@ -41,7 +41,8 @@ struct Run {
 fn run(bytes: &[u8], setup: impl FnOnce()) -> Run {
     let mut ui = Ui::with_threads(0);
     let mut vt = Vterm::new(&mut ui, W, H);
-    vt.set_scale(2.0);
+    vt.set_scale(&mut ui, 2.0);
+    vt.resize(&mut ui, W, H);
     vt.sync(&mut ui);
     ui.update(W, H);
     setup();

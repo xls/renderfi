@@ -54,14 +54,15 @@ fn one_image_per_protocol() {
     let bg = vt.view.palette().unwrap().bg;
     assert_ne!(s.pixel(x_end, y), bg, "strip shows past the text");
     let row: Vec<u32> = (PAD.0 as u32..x_end).map(|x| s.pixel(x, y)).collect();
-    assert!(row.iter().any(|&p| near(p, 0xFFFFFF, 40)), "white text over the strip");
+    assert!(row.iter().any(|&p| near(p, 0xFFFFFF, 80)), "light text over the strip");
 }
 
 #[test]
 fn natural_size_is_one_to_one_on_hidpi() {
     let mut ui = Ui::with_threads(1);
     let mut vt = Vterm::new(&mut ui, W, H);
-    vt.set_scale(2.0);
+    vt.set_scale(&mut ui, 2.0);
+    vt.resize(&mut ui, W, H);
     // the program sees the cell size in device pixels
     let m = vt.view.metrics().unwrap();
     let answer = vt.feed(b"\x1b[16t");

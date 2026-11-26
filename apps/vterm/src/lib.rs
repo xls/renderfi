@@ -5,7 +5,9 @@
 //! clipboard, so tests and the headless example use it as is; `main.rs`
 //! adds the window, the pty and the clipboard.
 
+pub mod boxdraw;
 pub mod demo;
+pub mod fonts;
 pub mod images;
 pub mod view;
 
@@ -56,9 +58,11 @@ impl Vterm {
 
     /// Device pixels per logical pixel (the window's scale). Image sizes
     /// and the pixel sizes reported to programs are in device pixels.
-    pub fn set_scale(&mut self, scale: f32) {
+    /// The cell size is in whole device pixels, so it changes with the
+    /// scale; call [`Vterm::resize`] after this.
+    pub fn set_scale(&mut self, ui: &mut Ui, scale: f32) {
         if scale > 0.0 && scale != self.view.images.scale {
-            self.view.images.scale = scale;
+            self.view.set_scale(ui, scale);
             self.update_cell_px();
         }
     }

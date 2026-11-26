@@ -794,6 +794,10 @@ later, for example by porting more of pandite.
    200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
    (plain lines) to 4 ms (a new color every 4 cells); see
    `cargo run --release -p vterm --example bench`.
+   The font is the system's monospace font at a size in points, and the
+   cell comes from its metrics rounded to device pixels, as in ghostty;
+   box drawing, blocks, Powerline and braille are shapes on a per-row
+   canvas, snapped to device pixels, so lines have no gaps.
    Images: the kitty graphics protocol (PNG and any rf-image format, raw
    RGB/RGBA, zlib, chunks, files and shared memory, placements, z-index,
    delete), iTerm2 inline images and sixel. rf-term keeps images and
