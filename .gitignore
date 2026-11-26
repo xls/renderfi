@@ -7,3 +7,4 @@
 !docs/*.png
 !crates/rf-image/tests/data/*.png
 __pycache__/
+examples/swift/.build/

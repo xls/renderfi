@@ -10,6 +10,8 @@ Nothing is written by hand twice, so a language binding cannot drift from the li
 | `include/renderfi/renderfi.h` | the C header |
 | `include/renderfi/renderfi.hpp` | a C++17 header-only wrapper |
 | `bindings/python/renderfi.py` | a `ctypes` module with the exact C signatures |
+| `examples/swift/Sources/RenderFi/RenderFi.swift` | a Swift wrapper: enums, `Node`, `throws`, closures for callbacks |
+| `spec/renderfi.abi` | the ABI manifest: every struct size and offset, enum value and signature (checked in CI) |
 | `docs/api.json` | the schema as data, for tools and AI. The library serves the same text: `rfGetSchemaJson` |
 | `crates/rf-capi` | the library (`librenderfi_c.a`, `librenderfi_c.so`). Signatures are checked against the spec at compile time |
 
@@ -851,6 +853,22 @@ def add_from_thread(ctx, parent):
 ```
 
 Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
+
+## Swift
+
+`examples/swift` is a Swift package with three targets:
+
+- `CRenderFi`: the C header as a Swift module (a module map over `include/renderfi/renderfi.h`). Every C function, struct and enum is there with its C name.
+- `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A function that does not fit the rules is left out with a comment: call the C function.
+- `Demo` (`Sources/Demo/main.swift`): markup and CSS, a click and its action, the tree reads, and Swift objects kept as node user data (`Unmanaged.passRetained`) and released in the destroy callback.
+
+How to run it on a Mac:
+
+1. Install Xcode, or the command line tools (`xcode-select --install`), and Rust (`rustup`).
+2. In the renderfi folder: `scripts/build_swift_example.sh`. It builds `librenderfi_c.a` with cargo, asks rustc which system libraries and frameworks the static library needs, builds the package with `swift build` and runs the demo. It prints the rows, `action ok`, a `released the Row of ...` line for each row when the list is destroyed, and writes `out/swift.png`.
+3. To work in Xcode, open `examples/swift/Package.swift` after one `cargo build --release -p rf-capi`. When the link fails on missing symbols (Core Text, Core Foundation...), add the libraries and frameworks that `cargo rustc --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs` lists to the Demo target's linker flags.
+
+On Linux the same script works with Swift from swift.org.
 
 ## Binding rules
 

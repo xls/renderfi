@@ -12,6 +12,7 @@ mod emit_cpp;
 mod emit_json;
 mod emit_python;
 mod emit_rust;
+mod emit_swift;
 mod spec;
 
 use std::path::{Path, PathBuf};
@@ -74,6 +75,7 @@ fn outputs(root: &Path, spec: &spec::Spec) -> Vec<(PathBuf, String)> {
         (root.join("crates/rf-core/src/builtin.rs"), emit_rust::builtin(spec)),
         (root.join("docs/api.json"), emit_json::schema(spec)),
         (root.join("bindings/python/renderfi.py"), emit_python::binding(spec)),
+        (root.join("examples/swift/Sources/RenderFi/RenderFi.swift"), emit_swift::binding(spec)),
         (root.join(ABI_PATH), abi::manifest(spec)),
         (root.join("crates/rf-capi/tests/abi_check.c"), abi::c_check(spec)),
     ]
