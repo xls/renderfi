@@ -84,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-d3d12",
  "rf-metal",
  "rf-platform",
  "rf-profiler",
@@ -128,6 +129,19 @@ name = "rf-core"
 version = "0.1.0"
 dependencies = [
  "rf-layout",
+]
+
+[[package]]
+name = "rf-d3d12"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-syslib",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
 ]
 
 [[package]]

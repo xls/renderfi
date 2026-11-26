@@ -832,12 +832,14 @@ older or equal minor version.
   fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
   checked in), and translated by hand to MSL for Metal (`shaders/msl/`) and
-  to DXIL for D3D12. A translation keeps the functions of the GLSL; the
-  list is at the head of each translated file.
+  to HLSL for D3D12 (`shaders/hlsl/`). A translation keeps the functions of
+  the GLSL; the list is at the head of each translated file.
 
   What does not touch a GPU API is shared too (`rf-render::gpu`): the
-  numbers of a frame, which pipeline a batch uses, the bookkeeping of
-  render targets, the mesh cache and the per-draw data of the 3D pipeline.
+  numbers of a frame, frame pacing, which pipeline and textures a batch
+  uses and its draw call, the layout of atlas uploads, the bookkeeping of
+  render targets and which of them a frame fills, the mesh cache and the
+  per-draw data of the 3D pipeline, and the GPU zones of the profiler.
   The GPU tests are written once (`crates/rf-render/tests/gpu/`) and each
   backend runs them.
 - **Metal (macOS, iOS)**: `crates/rf-metal`, the same API as rf-vulkan.
@@ -848,6 +850,14 @@ older or equal minor version.
   shaders are compiled when the renderer starts, or ahead of time to a
   metallib (`scripts/compile_metal_shaders.sh`). See
   `docs/platforms/macos.md` for the test checklist.
+- **Direct3D 12 (Windows)**: `crates/rf-d3d12`, the same API as rf-vulkan.
+  COM interfaces are declared by hand (no crates) and the DLLs are opened
+  at run time through rf-syslib. The HLSL shaders are compiled with
+  `D3DCompile` when first needed and kept in a cache, or ahead of time
+  (`scripts/compile_shaders_hlsl.ps1`). LCD text always works (dual-source
+  blending is part of Direct3D). `scripts/check_hlsl_on_vulkan.sh --run`
+  tests the HLSL on a Linux machine: it runs the rf-vulkan tests with the
+  HLSL shaders. See `docs/platforms/windows.md` for the test checklist.
 - **Hybrid.** On GPU backends, fatmap rasterizes glyphs, icons and complex paths
   into atlases on worker threads and the GPU composites them. That removes the
   need for a GPU path renderer early on.
@@ -1410,6 +1420,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | text fields, images | `textarea.layout`, `image.decode` (worker threads) | `images decoded` |
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
+| Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
 | CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
