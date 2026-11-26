@@ -4,7 +4,7 @@
 //! Content-Length, chunked encoding, or by reading until the server closes.
 //! Name lookup uses the OS resolver and cannot be cut short by the timeout.
 
-use crate::{Backend, Error, Request, Response, join, parse_url, push_body, remaining, system};
+use crate::{Backend, Error, Hop, Request, Response, join, parse_url, push_body, remaining, system};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -22,6 +22,7 @@ pub fn get(req: &Request, deadline: Instant) -> Result<Response, Error> {
     let mut redirects = 0;
     loop {
         let url = parse_url(&current)?;
+        req.allow(Hop::Url(&current))?;
         if url.scheme == "https" {
             if req.backend == Backend::Builtin {
                 return Err(Error::Unsupported("https with Backend::Builtin (it is http only)".into()));
@@ -82,9 +83,14 @@ impl<'r> Conn<'r> {
     fn open(req: &'r Request<'r>, addr: (&str, u16), deadline: Instant) -> Result<Self, Error> {
         let addrs = addr.to_socket_addrs().map_err(|e| Error::Io(format!("cannot resolve {}: {e}", addr.0)))?;
         let mut last = None;
+        let mut blocked = None;
         for a in addrs {
             if req.cancelled() {
                 return Err(Error::Cancelled);
+            }
+            if let Err(e) = req.allow(Hop::Addr(a.ip())) {
+                blocked = Some(e);
+                continue;
             }
             match TcpStream::connect_timeout(&a, remaining(deadline)?.min(req.connect_timeout)) {
                 Ok(stream) => {
@@ -100,7 +106,7 @@ impl<'r> Conn<'r> {
                 Error::Io(e) => Error::Io(format!("cannot connect to {}:{}: {e}", addr.0, addr.1)),
                 e => e,
             },
-            None => Error::Io(format!("no address for {}", addr.0)),
+            None => blocked.unwrap_or_else(|| Error::Io(format!("no address for {}", addr.0))),
         })
     }
 

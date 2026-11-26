@@ -121,6 +121,10 @@ fn query_string(f: impl FnOnce(*mut c_void, *mut u32) -> Bool) -> Option<String>
 }
 
 pub fn get(req: &Request, url: &str, max_redirects: u32, deadline: Instant) -> Result<Response, Error> {
+    // WinHTTP does not tell where it connects: check before, and follow no
+    // redirect when there is a check (it could not see the new URL)
+    req.allow_before(url)?;
+    let max_redirects = if req.check.is_some() { 0 } else { max_redirects };
     let u = parse_url(url)?;
     let ms = |d: std::time::Duration| d.as_millis().clamp(1, i32::MAX as u128) as i32;
 
