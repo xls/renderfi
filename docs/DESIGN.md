@@ -380,8 +380,9 @@ and opening URLs and files with the default app.
   toasts are a TODO: they need an AppUserModelID with a Start menu
   shortcut and WinRT (`ToastNotificationManager`) by hand.
 - **macOS.** `NSOpenPanel`/`NSSavePanel` as sheets,
-  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through a
-  small Objective-C helper with a hand-made block ABI. Public APIs only;
+  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through
+  `rf-objc` (the one Objective-C helper of the repository; it also has the
+  hand-made block ABI). Public APIs only;
   panels give sandboxed apps access to the chosen files. Security-scoped
   bookmarks (to keep that access after a restart) are documented, not
   wrapped yet.
@@ -391,8 +392,12 @@ and opening URLs and files with the default app.
   sends its arguments and working folder and exits; the first gets
   `Event::Launch` (with the URLs and files found in the arguments). On
   macOS a bundle is single instance already: the platform layer's
-  application delegate passes `application:openURLs:` on with
-  `Handle::send(Event::Launch(..))`.
+  application delegate turns `application:openURLs:` and
+  `applicationShouldHandleReopen:hasVisibleWindows:` into
+  `rf_platform::AppEvent`s (`Platform::set_app_handler`; rf-platform does
+  not know rf-services), and `rf_app::wake_services` passes them on with
+  `Handle::send` as `Event::Launch(..)` and `Event::Reopen`. URLs that
+  arrive while the app still launches are kept until the handler is set.
 - **URL schemes and file types.** `register` is an explicit install
   helper: a `.desktop` file, `mimeapps.list` and a shared-mime-info
   package on Linux, keys under `HKCU\Software\Classes` on Windows, the

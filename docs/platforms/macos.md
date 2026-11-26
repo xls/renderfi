@@ -99,6 +99,7 @@ so no Apple compiler or SDK is needed. This checks types only.
 | Drag and drop | Files, links, text, HTML and images dropped on a window; dragging data out, with an icon |
 | Appearance | `Platform::appearance()`: dark mode, accent colour, reduced motion, more contrast; windows redraw when one changes |
 | Subpixel | `Subpixel::None`: macOS draws text in gray levels |
+| App requests | `Platform::set_app_handler`: files and links the user opens with the running app (`application:openURLs:`) and clicks on the Dock icon; `rf_app::wake_services` hands them to rf-services as `Event::Launch` and `Event::Reopen` |
 | Terminal | `rf-term`'s pty (the same calls as on Linux, with the macOS numbers); the shell is a login shell |
 
 #### Keys and shortcuts
@@ -313,6 +314,15 @@ order tells a platform bug from a renderer bug.
       menu opens next to its button, stays on the screen near the screen
       edge, closes on a click elsewhere and when you switch to another
       app; keys go to the open menu.
+
+**Requests to the app** (needs a `.app` bundle with a URL scheme or a file
+type in its `Info.plist`; see `rf_services::register`)
+
+- [ ] Open a file of the app's type in the Finder while the app runs: the
+      app gets `Event::Launch` with the `file://` URL. The same when the
+      app was not running (the URL comes during the launch).
+- [ ] `open myapp://something` in a terminal: `Event::Launch` with that URL.
+- [ ] Click the Dock icon while the app runs: `Event::Reopen`.
 
 **Other threads**
 
