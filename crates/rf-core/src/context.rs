@@ -469,23 +469,7 @@ impl Context {
     fn apply_ops(&mut self, ops: Vec<Op>, continue_on_error: bool) -> Result<(), OpError> {
         let mut first_err = None;
         for (index, op) in ops.into_iter().enumerate() {
-            let r = match &op {
-                Op::Create { id, ty } => match self.registry.find(*ty) {
-                    Some(tid) => self.tree.insert(*id, tid),
-                    None => {
-                        // the reserved id will never materialize: free it
-                        self.shared.alloc.lock().unwrap().release(*id);
-                        Err(Error::UnknownType)
-                    }
-                },
-                Op::Destroy(id) => self.destroy(*id),
-                Op::Append { parent, child } => self.append_child(*parent, *child),
-                Op::Insert { parent, index, child } => self.insert_child(*parent, *index, *child),
-                Op::Detach(id) => self.detach(*id),
-                Op::SetRoot(id) => self.set_root(*id),
-                Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
-            };
-            if let Err(error) = r {
+            if let Err(error) = self.apply_op(&op) {
                 let e = OpError { op, error, index };
                 if !continue_on_error {
                     return Err(e);
@@ -500,6 +484,27 @@ impl Context {
         match first_err {
             Some(e) => Err(e),
             None => Ok(()),
+        }
+    }
+
+    /// Apply one change now (owner thread), with no transaction around it:
+    /// the cheap path for a single change made on the owner thread.
+    pub fn apply_op(&mut self, op: &Op) -> Result<(), Error> {
+        match op {
+            Op::Create { id, ty } => match self.registry.find(*ty) {
+                Some(tid) => self.tree.insert(*id, tid),
+                None => {
+                    // the reserved id will never materialize: free it
+                    self.shared.alloc.lock().unwrap().release(*id);
+                    Err(Error::UnknownType)
+                }
+            },
+            Op::Destroy(id) => self.destroy(*id),
+            Op::Append { parent, child } => self.append_child(*parent, *child),
+            Op::Insert { parent, index, child } => self.insert_child(*parent, *index, *child),
+            Op::Detach(id) => self.detach(*id),
+            Op::SetRoot(id) => self.set_root(*id),
+            Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
         }
     }
 }

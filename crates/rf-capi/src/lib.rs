@@ -360,10 +360,14 @@ fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResul
     let ops = ops.unwrap();
     // inside a widget callback the tree is in use: queue, like another thread
     if c.is_owner() && !c.is_busy() {
-        let ui = unsafe { c.ui() };
-        let mut tx = ui.context().transaction();
-        ops.into_iter().for_each(|op| tx.push(op));
-        ui.context_mut().commit(tx).map(|()| RF_SUCCESS)
+        // in order, stopping at the first failure, like a committed transaction
+        let ctx = unsafe { c.ui() }.context_mut();
+        for (index, op) in ops.into_iter().enumerate() {
+            if let Err(error) = ctx.apply_op(&op) {
+                return Err(renderfi::OpError { op, error, index });
+            }
+        }
+        Ok(RF_SUCCESS)
     } else {
         let mut tx = c.remote.transaction();
         ops.into_iter().for_each(|op| tx.push(op));
