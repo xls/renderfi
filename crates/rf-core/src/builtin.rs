@@ -173,6 +173,7 @@ pub const ATOMS: &[&str] = &[
     "contain",
     "cover",
     "fill",
+    "canvas",
 ];
 
 /// Atom constants for every built-in name.
@@ -344,6 +345,7 @@ pub mod atoms {
     pub const CONTAIN: Atom = Atom(164);
     pub const COVER: Atom = Atom(165);
     pub const FILL: Atom = Atom(166);
+    pub const CANVAS: Atom = Atom(167);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -509,6 +511,14 @@ pub static TYPES: &[BuiltinType] = &[
         props: &[
             BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Name given to Ui::set_image." },
             BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+        ],
+    },
+    BuiltinType {
+        name: "canvas",
+        base: Some("node"),
+        doc: "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.",
+        props: &[
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::PAINT, doc: "Name given to Ui::set_drawing." },
         ],
     },
 ];

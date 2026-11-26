@@ -364,7 +364,7 @@ impl Sprites {
             return;
         };
         let (w, h) = (b[2] - b[0], b[3] - b[1]);
-        if w <= page && h <= page && w as i64 * h as i64 <= page as i64 * page as i64 / 4 {
+        if w <= page && h <= page && w as i64 * h as i64 <= page as i64 * page as i64 / 4 && !path.is_volatile() {
             let sprite = draw(false, b);
             out.push((sprite.region, [ix + b[0], iy + b[1]]));
             self.paths.insert(key, sprite);

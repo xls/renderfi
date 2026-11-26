@@ -114,6 +114,20 @@
       {"name": "string", "type": "const char*", "array": null, "len": null, "doc": "STRING: UTF-8, not necessarily NUL terminated."},
       {"name": "stringLength", "type": "size_t", "array": null, "len": null, "doc": "STRING: length in bytes."}
     ]},
+    {"kind": "enum", "name": "RfDrawVerb", "type": "int32_t", "doc": "One command of a canvas drawing (see RfDrawCommand).", "values": [
+      {"name": "RF_DRAW_VERB_MOVE_TO", "value": 0, "doc": "Start a subpath at (v[0], v[1])."},
+      {"name": "RF_DRAW_VERB_LINE_TO", "value": 1, "doc": "Line to (v[0], v[1])."},
+      {"name": "RF_DRAW_VERB_QUAD_TO", "value": 2, "doc": "Quadratic curve: control (v[0], v[1]), end (v[2], v[3])."},
+      {"name": "RF_DRAW_VERB_CUBIC_TO", "value": 3, "doc": "Cubic curve: controls (v[0], v[1]) and (v[2], v[3]), end (v[4], v[5])."},
+      {"name": "RF_DRAW_VERB_CLOSE", "value": 4, "doc": "Close the subpath."},
+      {"name": "RF_DRAW_VERB_FILL", "value": 5, "doc": "Fill the path made since the last fill/stroke with color."},
+      {"name": "RF_DRAW_VERB_STROKE", "value": 6, "doc": "Stroke that path with color, v[0] pixels wide (round joins)."}
+    ]},
+    {"kind": "struct", "name": "RfDrawCommand", "sType": null, "doc": "One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box.", "fields": [
+      {"name": "verb", "type": "RfDrawVerb", "array": null, "len": null, "doc": ""},
+      {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "FILL and STROKE: straight alpha 0xAARRGGBB."},
+      {"name": "v", "type": "float", "array": 6, "len": null, "doc": "Coordinates (see RfDrawVerb)."}
+    ]},
     {"kind": "struct", "name": "RfRect", "sType": null, "doc": "Axis aligned rectangle in logical pixels.", "fields": [
       {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
@@ -336,6 +350,13 @@
       {"name": "pPixels", "type": "const uint32_t*", "dir": "in", "len": "pixelCount", "optional": false, "doc": ""},
       {"name": "pixelCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": "Must be width * height."}
     ]},
+    {"kind": "function", "name": "rfSetDrawing", "returns": "RfResult", "thread": "owner", "doc": "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCommands", "type": "const RfDrawCommand*", "dir": "in", "len": "commandCount", "optional": false, "doc": ""},
+      {"name": "commandCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfSetData", "returns": "RfResult", "thread": "owner", "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
@@ -497,6 +518,9 @@
     {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image."},
       {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
+    ]},
+    {"kind": "nodeType", "name": "canvas", "base": "node", "doc": "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.", "properties": [
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Name given to Ui::set_drawing."}
     ]}
   ]
 }

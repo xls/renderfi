@@ -185,6 +185,25 @@ typedef struct RfValue {
     size_t stringLength; /* STRING: length in bytes. */
 } RfValue;
 
+/* One command of a canvas drawing (see RfDrawCommand). */
+typedef enum RfDrawVerb {
+    RF_DRAW_VERB_MOVE_TO = 0, /* Start a subpath at (v[0], v[1]). */
+    RF_DRAW_VERB_LINE_TO = 1, /* Line to (v[0], v[1]). */
+    RF_DRAW_VERB_QUAD_TO = 2, /* Quadratic curve: control (v[0], v[1]), end (v[2], v[3]). */
+    RF_DRAW_VERB_CUBIC_TO = 3, /* Cubic curve: controls (v[0], v[1]) and (v[2], v[3]), end (v[4], v[5]). */
+    RF_DRAW_VERB_CLOSE = 4, /* Close the subpath. */
+    RF_DRAW_VERB_FILL = 5, /* Fill the path made since the last fill/stroke with color. */
+    RF_DRAW_VERB_STROKE = 6, /* Stroke that path with color, v[0] pixels wide (round joins). */
+    RF_DRAW_VERB_MAX_ENUM = 0x7FFFFFFF
+} RfDrawVerb;
+
+/* One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box. */
+typedef struct RfDrawCommand {
+    RfDrawVerb verb;
+    uint32_t color; /* FILL and STROKE: straight alpha 0xAARRGGBB. */
+    float v[6]; /* Coordinates (see RfDrawVerb). */
+} RfDrawCommand;
+
 /* Axis aligned rectangle in logical pixels. */
 typedef struct RfRect {
     float x;
@@ -313,6 +332,7 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* n
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
@@ -452,6 +472,12 @@ RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nam
  * pixelCount (in): Must be width * height.
  */
 RF_API RfResult RF_CALL rfSetImage(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+
+/* Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. [thread: owner]
+ * name (in, len=nameLength)
+ * pCommands (in, len=commandCount)
+ */
+RF_API RfResult RF_CALL rfSetDrawing(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 
 /* Set a data value; every property bound to the path ({path} in markup) updates. [thread: owner]
  * path (in, len=pathLength)

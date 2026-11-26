@@ -74,15 +74,24 @@ pub enum PathVerb {
 pub struct Path {
     id: u64,
     pub verbs: Vec<PathVerb>,
+    volatile: bool,
 }
 
 impl Path {
     pub fn new(verbs: Vec<PathVerb>) -> Path {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        Path { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), verbs }
+        Path { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), verbs, volatile: false }
     }
     pub fn id(&self) -> u64 {
         self.id
+    }
+    /// A path the app replaces often (a live curve, a waveform): backends
+    /// draw it each frame and do not keep it, so it fills no caches.
+    pub fn set_volatile(&mut self, volatile: bool) {
+        self.volatile = volatile;
+    }
+    pub fn is_volatile(&self) -> bool {
+        self.volatile
     }
 }
 

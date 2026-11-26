@@ -128,6 +128,24 @@ class RfValue(ctypes.Structure):
         ("stringLength", ctypes.c_size_t),
     ]
 
+RfDrawVerb = ctypes.c_int32
+RF_DRAW_VERB_MOVE_TO = 0
+RF_DRAW_VERB_LINE_TO = 1
+RF_DRAW_VERB_QUAD_TO = 2
+RF_DRAW_VERB_CUBIC_TO = 3
+RF_DRAW_VERB_CLOSE = 4
+RF_DRAW_VERB_FILL = 5
+RF_DRAW_VERB_STROKE = 6
+
+
+class RfDrawCommand(ctypes.Structure):
+    """One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box."""
+    _fields_ = [
+        ("verb", RfDrawVerb),
+        ("color", ctypes.c_uint32),
+        ("v", ctypes.c_float * 6),
+    ]
+
 
 class RfRect(ctypes.Structure):
     """Axis aligned rectangle in logical pixels."""
@@ -274,6 +292,7 @@ _SIGNATURES = {
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
+    "rfSetDrawing": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfDrawCommand), ctypes.c_size_t]),
     "rfSetData": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfSetList": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRow), ctypes.c_uint32]),
     "rfBind": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),

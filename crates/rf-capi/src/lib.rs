@@ -764,6 +764,38 @@ pub unsafe extern "C" fn rfSetImage(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetDrawing(context: RfContext, name: *const c_char, nameLength: usize, pCommands: *const RfDrawCommand, commandCount: usize) -> RfResult {
+    use renderfi::canvas::{DrawCommand as D, Drawing};
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if pCommands.is_null() && commandCount > 0 {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let cmds = if commandCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pCommands, commandCount) } };
+        let mut out = Vec::with_capacity(cmds.len());
+        for c in cmds {
+            let v = c.v;
+            out.push(match c.verb {
+                RF_DRAW_VERB_MOVE_TO => D::MoveTo(v[0], v[1]),
+                RF_DRAW_VERB_LINE_TO => D::LineTo(v[0], v[1]),
+                RF_DRAW_VERB_QUAD_TO => D::QuadTo(v[0], v[1], v[2], v[3]),
+                RF_DRAW_VERB_CUBIC_TO => D::CubicTo(v[0], v[1], v[2], v[3], v[4], v[5]),
+                RF_DRAW_VERB_CLOSE => D::Close,
+                RF_DRAW_VERB_FILL => D::Fill(c.color),
+                RF_DRAW_VERB_STROKE => D::Stroke(c.color, v[0]),
+                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetDrawing: unknown verb"),
+            });
+        }
+        ui.set_drawing(n, &Drawing::from_commands(out));
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, pathLength: usize, pValue: *const RfValue) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {

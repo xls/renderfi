@@ -208,6 +208,34 @@ pub struct RfValue {
     pub stringLength: usize,
 }
 
+/// One command of a canvas drawing (see RfDrawCommand).
+pub type RfDrawVerb = i32;
+/// Start a subpath at (v[0], v[1]).
+pub const RF_DRAW_VERB_MOVE_TO: RfDrawVerb = 0;
+/// Line to (v[0], v[1]).
+pub const RF_DRAW_VERB_LINE_TO: RfDrawVerb = 1;
+/// Quadratic curve: control (v[0], v[1]), end (v[2], v[3]).
+pub const RF_DRAW_VERB_QUAD_TO: RfDrawVerb = 2;
+/// Cubic curve: controls (v[0], v[1]) and (v[2], v[3]), end (v[4], v[5]).
+pub const RF_DRAW_VERB_CUBIC_TO: RfDrawVerb = 3;
+/// Close the subpath.
+pub const RF_DRAW_VERB_CLOSE: RfDrawVerb = 4;
+/// Fill the path made since the last fill/stroke with color.
+pub const RF_DRAW_VERB_FILL: RfDrawVerb = 5;
+/// Stroke that path with color, v[0] pixels wide (round joins).
+pub const RF_DRAW_VERB_STROKE: RfDrawVerb = 6;
+
+/// One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfDrawCommand {
+    pub verb: RfDrawVerb,
+    /// FILL and STROKE: straight alpha 0xAARRGGBB.
+    pub color: u32,
+    /// Coordinates (see RfDrawVerb).
+    pub v: [f32; 6],
+}
+
 /// Axis aligned rectangle in logical pixels.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -380,6 +408,7 @@ pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, us
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
+pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
@@ -425,6 +454,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
+        const _: $crate::generated::PFN_rfSetDrawing = rfSetDrawing;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
         const _: $crate::generated::PFN_rfSetList = rfSetList;
         const _: $crate::generated::PFN_rfBind = rfBind;
@@ -469,6 +499,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetLanguageText", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
+    ("rfSetDrawing", "owner"),
     ("rfSetData", "owner"),
     ("rfSetList", "owner"),
     ("rfBind", "owner"),

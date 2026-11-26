@@ -1158,6 +1158,7 @@ impl FrameState {
         scroll: &HashMap<NodeId, (f32, f32)>,
         edit: Option<EditView>,
         images: &HashMap<String, Arc<rf_render::Image>>,
+        drawings: &HashMap<String, crate::canvas::Prepared>,
     ) -> &DisplayList {
         let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
@@ -1258,6 +1259,15 @@ impl FrameState {
                         dl.rect(Rect::new((cx + x).round() - 0.5, cy + top, 1.5, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
                         dl.pop_clip();
                     }
+                }
+                // a canvas: the app's drawing, in its content box
+                if !drawings.is_empty()
+                    && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
+                    && let Some(d) = drawings.get(name.as_ref() as &str)
+                    && is_kind(ctx, id, ctx.registry().find(atoms::CANVAS))
+                {
+                    let c = l.content;
+                    d.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), op);
                 }
                 if let Some(img) = &l.image {
                     let c = l.content;

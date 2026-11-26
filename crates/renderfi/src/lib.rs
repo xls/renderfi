@@ -16,6 +16,7 @@
 //! ```
 
 mod access;
+pub mod canvas;
 mod animate;
 mod builder;
 mod data;
@@ -68,6 +69,8 @@ pub struct Ui {
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
     images: HashMap<String, std::sync::Arc<rf_render::Image>>,
+    /// Canvas drawings by name (set_drawing).
+    drawings: HashMap<String, canvas::Prepared>,
     data: data::DataStore,
     built: builder::Built,
     viewport: (f32, f32),
@@ -100,6 +103,7 @@ impl Ui {
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
+            drawings: HashMap::new(),
             data: data::DataStore::default(),
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
@@ -339,6 +343,21 @@ impl Ui {
         }
     }
 
+    /// Set or replace the drawing shown by `<canvas src="name"/>`. Only a
+    /// repaint: no layout. A drawing replaced again and again (a live curve)
+    /// is drawn fresh each frame instead of being kept in caches.
+    pub fn set_drawing(&mut self, name: &str, drawing: &canvas::Drawing) {
+        let volatile = self.drawings.contains_key(name);
+        self.drawings.insert(name.to_string(), canvas::Prepared::new(drawing, volatile));
+        self.frame.invalidate_paint();
+    }
+
+    pub fn remove_drawing(&mut self, name: &str) {
+        if self.drawings.remove(name).is_some() {
+            self.frame.invalidate_paint();
+        }
+    }
+
     pub fn remove_image(&mut self, name: &str) {
         if self.images.remove(name).is_some() {
             self.frame.invalidate();
@@ -437,7 +456,7 @@ impl Ui {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
-        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images)
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings)
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
@@ -462,7 +481,7 @@ impl Ui {
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings);
         (dl, &self.fonts)
     }
 

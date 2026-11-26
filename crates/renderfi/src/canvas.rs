@@ -1,0 +1,182 @@
+//! `canvas` nodes: vector drawings the app makes in code (curves, graphs,
+//! audio waveforms, grids).
+//!
+//! A [`Drawing`] is a list of [`DrawCommand`]s, like a 2D canvas API: path
+//! commands build the current path, `Fill` and `Stroke` draw it and start a
+//! new one. The same list is the C API (`rfSetDrawing`), so every binding
+//! draws the same way. Coordinates are logical pixels from the top left of
+//! the canvas's content box; drawing is clipped to that box.
+//!
+//! ```
+//! # use renderfi::canvas::Drawing;
+//! let mut d = Drawing::new();
+//! d.move_to(0.0, 40.0);
+//! d.cubic_to(30.0, 40.0, 50.0, 0.0, 100.0, 0.0);
+//! d.stroke(0xFF4A8CFF, 2.0);
+//! ```
+
+use rf_render::{DisplayList, FillRule, LineCap, LineJoin, Paint, Path, PathVerb, Rect, StrokeStyle};
+use std::sync::Arc;
+
+/// One command. `Fill` and `Stroke` draw the path made since the last one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrawCommand {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+    /// Fill the path (non-zero rule). Straight alpha 0xAARRGGBB.
+    Fill(u32),
+    /// Stroke the path: color, width (round joins and caps).
+    Stroke(u32, f32),
+}
+
+/// A drawing: commands, and the paths made from them (built once).
+#[derive(Clone, Debug, Default)]
+pub struct Drawing {
+    commands: Vec<DrawCommand>,
+}
+
+impl Drawing {
+    pub fn new() -> Drawing {
+        Drawing::default()
+    }
+
+    pub fn from_commands(commands: Vec<DrawCommand>) -> Drawing {
+        Drawing { commands }
+    }
+
+    pub fn commands(&self) -> &[DrawCommand] {
+        &self.commands
+    }
+
+    pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
+        self.commands.push(DrawCommand::MoveTo(x, y));
+        self
+    }
+    pub fn line_to(&mut self, x: f32, y: f32) -> &mut Self {
+        self.commands.push(DrawCommand::LineTo(x, y));
+        self
+    }
+    pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) -> &mut Self {
+        self.commands.push(DrawCommand::QuadTo(cx, cy, x, y));
+        self
+    }
+    pub fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> &mut Self {
+        self.commands.push(DrawCommand::CubicTo(c1x, c1y, c2x, c2y, x, y));
+        self
+    }
+    pub fn close(&mut self) -> &mut Self {
+        self.commands.push(DrawCommand::Close);
+        self
+    }
+    /// A rectangle as a closed subpath.
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) -> &mut Self {
+        self.move_to(x, y).line_to(x + w, y).line_to(x + w, y + h).line_to(x, y + h).close()
+    }
+    /// A line through the points (an open subpath).
+    pub fn polyline(&mut self, points: &[(f32, f32)]) -> &mut Self {
+        for (i, &(x, y)) in points.iter().enumerate() {
+            if i == 0 { self.move_to(x, y) } else { self.line_to(x, y) };
+        }
+        self
+    }
+    pub fn fill(&mut self, color: u32) -> &mut Self {
+        self.commands.push(DrawCommand::Fill(color));
+        self
+    }
+    pub fn stroke(&mut self, color: u32, width: f32) -> &mut Self {
+        self.commands.push(DrawCommand::Stroke(color, width));
+        self
+    }
+}
+
+/// A drawing turned into display-list paths (done once per `set_drawing`).
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    items: Vec<Item>,
+}
+
+/// A path with its fill color or its stroke (color, width).
+type Item = (Arc<Path>, Option<u32>, Option<(u32, f32)>);
+
+impl Prepared {
+    /// `volatile`: the app updates this drawing often, so backends should
+    /// not keep its shapes (see `Path::set_volatile`).
+    pub(crate) fn new(d: &Drawing, volatile: bool) -> Prepared {
+        let mut items = Vec::new();
+        let mut verbs: Vec<PathVerb> = Vec::new();
+        let mut path: Option<Arc<Path>> = None;
+        for c in &d.commands {
+            let v = match *c {
+                DrawCommand::MoveTo(x, y) => PathVerb::MoveTo(x, y),
+                DrawCommand::LineTo(x, y) => PathVerb::LineTo(x, y),
+                DrawCommand::QuadTo(a, b, x, y) => PathVerb::QuadTo(a, b, x, y),
+                DrawCommand::CubicTo(a, b, c, e, x, y) => PathVerb::CubicTo(a, b, c, e, x, y),
+                DrawCommand::Close => PathVerb::Close,
+                DrawCommand::Fill(_) | DrawCommand::Stroke(..) => {
+                    // the path made since the last fill/stroke; a fill then a
+                    // stroke of the same path share it
+                    if !verbs.is_empty() {
+                        let mut p = Path::new(std::mem::take(&mut verbs));
+                        p.set_volatile(volatile);
+                        path = Some(Arc::new(p));
+                    }
+                    if let Some(p) = &path {
+                        items.push(match *c {
+                            DrawCommand::Fill(color) => (p.clone(), Some(color), None),
+                            DrawCommand::Stroke(color, w) => (p.clone(), None, Some((color, w))),
+                            _ => unreachable!(),
+                        });
+                    }
+                    continue;
+                }
+            };
+            if verbs.is_empty() {
+                path = None; // a new path after drawing the last one
+            }
+            verbs.push(v);
+        }
+        Prepared { items }
+    }
+
+    /// Draw into `dl`, at the top left of `content`, clipped to it.
+    pub(crate) fn draw(&self, dl: &mut DisplayList, content: Rect, opacity: f32) {
+        if self.items.is_empty() || content.width <= 0.0 || content.height <= 0.0 {
+            return;
+        }
+        let fade = |c: u32| {
+            let a = ((c >> 24) as f32 * opacity).round() as u32;
+            (a.min(255) << 24) | (c & 0x00FF_FFFF)
+        };
+        let t = [1.0, 0.0, 0.0, 1.0, content.x, content.y];
+        dl.push_clip(content, 0.0);
+        for (path, fill, stroke) in &self.items {
+            let fill = fill.map(|c| (Paint::Solid(fade(c)), FillRule::NonZero));
+            let stroke = stroke.map(|(c, w)| {
+                let style = StrokeStyle { width: w, cap: LineCap::Round, join: LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 };
+                (Paint::Solid(fade(c)), style)
+            });
+            dl.path(path.clone(), t, fill, stroke);
+        }
+        dl.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_and_stroke_share_a_path_and_new_paths_start_after_drawing() {
+        let mut d = Drawing::new();
+        d.rect(0.0, 0.0, 10.0, 10.0).fill(0xFF00_0000).stroke(0xFFFF_FFFF, 1.0);
+        d.polyline(&[(0.0, 0.0), (5.0, 5.0)]).stroke(0xFFFF_0000, 2.0);
+        let p = Prepared::new(&d, false);
+        assert_eq!(p.items.len(), 3);
+        assert!(Arc::ptr_eq(&p.items[0].0, &p.items[1].0));
+        assert!(!Arc::ptr_eq(&p.items[1].0, &p.items[2].0));
+        assert_eq!(p.items[2].0.verbs.len(), 2);
+    }
+}

@@ -1489,3 +1489,28 @@ fn nowrap_text_keeps_its_alignment() {
     assert!(c.abs_diff(s) <= 1, "nowrap centers like wrapping text: {c} vs {s}");
     assert!(e > c + 10, "end alignment works too: {e} {c}");
 }
+
+#[test]
+fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
+    use crate::canvas::Drawing;
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box style="padding: 10; background-color: #000000"><canvas id="c" src="graph" style="width: 100; height: 50"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let mut d = Drawing::new();
+    d.rect(0.0, 0.0, 40.0, 20.0).fill(0xFFFF_0000);
+    d.rect(80.0, 30.0, 100.0, 100.0).fill(0xFF00_FF00); // runs past the box: clipped
+    ui.set_drawing("graph", &d);
+    let s = ui.render(200, 100, 1.0);
+    assert_eq!(s.pixel(15, 15), 0xFFFF_0000, "at the content box's top left");
+    assert_eq!(s.pixel(100, 50), 0xFF00_FF00);
+    assert_eq!(s.pixel(120, 50), 0xFF00_0000, "clipped to the canvas");
+    // a new drawing: repaint only
+    let mut d = Drawing::new();
+    d.move_to(0.0, 25.0).line_to(100.0, 25.0).stroke(0xFF00_00FF, 4.0);
+    ui.set_drawing("graph", &d);
+    assert!(ui.needs_render(200.0, 100.0));
+    let s = ui.render(200, 100, 1.0);
+    assert!(!ui.stats().relayout);
+    assert_eq!(s.pixel(60, 35), 0xFF00_00FF);
+    assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
+}

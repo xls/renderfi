@@ -306,3 +306,20 @@ fn images_match() {
     dl2.image(Rect::new(10.0, 10.0, 64.0, 48.0), v2);
     compare(&mut gpu, "images-v2", &dl2, &FontCollection::new(), 100, 80, 1.0, EXACT);
 }
+
+#[test]
+fn volatile_paths_match() {
+    // paths the app replaces each frame (canvas drawings) are not cached on the GPU
+    let Some(mut gpu) = renderer() else { return };
+    for frame in 0..3 {
+        let mut verbs = vec![rf_render::PathVerb::MoveTo(10.0, 60.0)];
+        verbs.push(rf_render::PathVerb::CubicTo(60.0, 60.0 - frame as f32 * 10.0, 90.0, 10.0, 190.0, 20.0));
+        let mut p = rf_render::Path::new(verbs);
+        p.set_volatile(true);
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 200.0, 80.0), 0.0, Fill::Solid(0xFF20_2428));
+        let style = rf_render::StrokeStyle { width: 2.0, cap: rf_render::LineCap::Round, join: rf_render::LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 };
+        dl.path(Arc::new(p), rf_render::IDENTITY, None, Some((rf_render::Paint::Solid(0xFF4A_8CFF), style)));
+        compare(&mut gpu, &format!("volatile-{frame}"), &dl, &FontCollection::new(), 200, 80, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 255 });
+    }
+}
