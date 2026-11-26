@@ -8,7 +8,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | source | how | strength |
 |---|---|---|
 | a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
-| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `cursor` come from the parent | |
+| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
 | `ui.set_stylesheet(name, css)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
@@ -135,6 +135,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
 | `text-align` | `start`, `center`, `end` | `start` | yes |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
+| `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
+| `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
 
 ### Identity, input and motion
 
@@ -265,6 +267,36 @@ Not supported: several shadows (comma list), `inset`.
 .glow { box-shadow: 0 0 0 4px rgba(74, 140, 255, 0.3) }
 .flat { box-shadow: none }
 ```
+
+### Crisp text
+
+Text is fitted to the pixel rows (light hinting): the baseline, the height of small and capital letters and thin horizontal strokes land on whole pixels. Only heights move, so widths and the layout stay exactly the same. Light text on a dark background is strengthened a little, and the strokes of small text are made a little wider. Two inherited properties change this:
+
+| `font-smooth` | text edges |
+|---|---|
+| `auto` | LCD (subpixel) smoothing when it works well, else gray |
+| `subpixel` | LCD smoothing at any scale |
+| `grayscale` | gray smoothing, no color fringes |
+| `none` | pixels are on or off |
+
+| `text-rendering` | glyph shapes |
+|---|---|
+| `auto`, `optimizeLegibility` | hinted: crisp |
+| `geometricPrecision` | the exact outlines, no hinting. For text that is animated or zoomed, so it does not jump from row to row |
+| `optimizeSpeed` | hinted, and never LCD smoothing |
+
+LCD smoothing uses the red, green and blue stripes of the screen's pixels as extra resolution. It needs to know their order: the window layer reports it and the app passes it on with `ui.set_subpixel_order` (C: `rfSetSubpixelOrder`; apps that draw with `rf_app::Renderer` get this for free; `RF_SUBPIXEL=rgb` forces an order). Without an order all text is gray. `auto` uses LCD smoothing at a scale below 2. LCD text always falls back to gray where it would be wrong: text that is not opaque (an `opacity` or a color with alpha), a window that is not opaque, text inside a `transform` that turns or scales, and GPUs without dual-source blending. Text inside such a transform is also drawn without hinting.
+
+`ui.set_text_contrast(0.0..=1.0)` (C: `rfSetTextContrast`) sets how much light text is strengthened and small strokes are widened. The default is `0.5`; `0` draws the plain outlines.
+
+```css
+:root { font-smooth: subpixel }
+.photo-caption { font-smooth: grayscale }
+.anim { text-rendering: geometricPrecision }
+.pixel-font { font-smooth: none }
+```
+
+Set them on `:root` for the whole app. A theme can override them like any other rule.
 
 ### Transform
 

@@ -57,7 +57,7 @@ pub fn role(item: &Item) -> u32 {
         "list" => ROLE_LIST,
         "tab" => ROLE_PAGE_TAB,
         "tablist" => ROLE_PAGE_TAB_LIST,
-        "tabpanel" | "group" => ROLE_PANEL,
+        "tabpanel" | "group" | "grid" => ROLE_PANEL,
         "menubar" => ROLE_MENU_BAR,
         "menu" => ROLE_MENU,
         "menuitem" if item.checked.is_some() => ROLE_CHECK_MENU_ITEM,

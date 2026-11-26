@@ -46,7 +46,7 @@ fn rects_make_one_batch_in_painters_order() {
     dl.border(Rect::new(50.0, 50.0, 10.0, 10.0), 100.0, 9.0, 0xFF00_0003);
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &FontCollection::new(), 200, 200, 2.0);
-    assert_eq!(f.batches, &[Batch { first: 0, count: 3, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false }]);
+    assert_eq!(f.batches, &[Batch { first: 0, count: 3, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false }]);
     let i = f.instances;
     assert_eq!((i[0].rect, i[0].radius, i[0].color0, i[0].color1), ([20.0, 40.0, 80.0, 120.0], 8.0, 0xFF11_2233, 0xFF11_2233));
     assert_eq!((i[1].color0, i[1].color1, i[1].kind), (0xFF00_0001, 0xFF00_0002, KIND_RECT));
@@ -111,7 +111,7 @@ fn glyphs_are_cached_and_snapped() {
     let f = b.build(&dl, &fonts, 200, 100, 1.0);
     // the space has no outline: 4 quads
     assert_eq!(f.instances.len(), 4);
-    assert_eq!(f.batches, &[Batch { first: 0, count: 4, mask_page: 0, color_page: NO_PAGE, transformed: false }]);
+    assert_eq!(f.batches, &[Batch { first: 0, count: 4, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false }]);
     for i in f.instances {
         assert_eq!((i.kind, i.color0), (KIND_MASK, 0xFFAA_BBCC));
         assert!(i.rect.iter().all(|v| v.fract() == 0.0), "quads sit on whole pixels: {:?}", i.rect);
@@ -145,10 +145,11 @@ fn glyphs_are_cached_and_snapped() {
 
 #[test]
 fn glyph_pixels_match_fatmap() {
-    // one glyph at a whole-pixel position: the atlas sprite is what fatmap draws
+    // both backends take a glyph's pixels from `crate::glyph`: with no
+    // contrast (plain coverage) the atlas sprite is what fatmap draws
     let (fonts, font) = fonts();
     let mut dl = DisplayList::new();
-    dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "g", 5.0, 20.0, 18.0));
+    dl.glyphs_with(0xFFFF_FFFF, text(&fonts, font, "g", 5.3, 20.0, 18.0), crate::TextRender { contrast: 0.0, ..Default::default() });
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &fonts, 32, 32, 1.0);
     let i = f.instances[0];
@@ -200,7 +201,7 @@ fn solid_paths_use_masks_and_gradients_use_color() {
     assert_eq!(f.instances[0].uv, f.instances[3].uv);
     assert_eq!(f.instances[0].rect, [5.0, 5.0, 25.0, 21.0]);
     assert!(f.instances[1].rect[0] < 5.0 && f.instances[1].rect[2] > 25.0);
-    assert_eq!(f.batches, &[Batch { first: 0, count: 4, mask_page: 0, color_page: 1, transformed: false }]);
+    assert_eq!(f.batches, &[Batch { first: 0, count: 4, mask_page: 0, color_page: 1, transformed: false, lcd: false }]);
     assert_eq!(b.stats().sprites_drawn, 3);
     assert_eq!((b.atlas().pages()[0].format(), b.atlas().pages()[1].format()), (PageFormat::A8, PageFormat::Bgra8));
 
@@ -225,9 +226,9 @@ fn a_page_change_splits_the_batch() {
     assert_eq!(
         f.batches,
         &[
-            Batch { first: 0, count: 3, mask_page: 0, color_page: NO_PAGE, transformed: false },
-            Batch { first: 3, count: 2, mask_page: 1, color_page: NO_PAGE, transformed: false },
-            Batch { first: 5, count: 1, mask_page: 2, color_page: NO_PAGE, transformed: false },
+            Batch { first: 0, count: 3, mask_page: 0, color_page: NO_PAGE, transformed: false, lcd: false },
+            Batch { first: 3, count: 2, mask_page: 1, color_page: NO_PAGE, transformed: false, lcd: false },
+            Batch { first: 5, count: 1, mask_page: 2, color_page: NO_PAGE, transformed: false, lcd: false },
         ]
     );
     assert_eq!(f.batches.iter().map(|b| b.count).sum::<u32>() as usize, f.instances.len());

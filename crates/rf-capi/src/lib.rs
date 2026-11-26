@@ -12,6 +12,7 @@
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
 pub mod generated;
+mod native;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -47,6 +48,9 @@ struct CContext {
     actions: UnsafeCell<(VecDeque<Action>, Option<Action>)>,
     /// Owner thread only: the text returned by the last dump call.
     dump: UnsafeCell<String>,
+    /// Native widget callbacks running now. While it is not 0 the UI is in
+    /// use: owner calls return RF_ERROR_BUSY and tree changes are queued.
+    busy: Arc<std::sync::atomic::AtomicU32>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -56,6 +60,10 @@ unsafe impl Send for CContext {}
 impl CContext {
     fn is_owner(&self) -> bool {
         std::thread::current().id() == self.owner
+    }
+    /// Inside a native widget callback?
+    fn is_busy(&self) -> bool {
+        self.busy.load(std::sync::atomic::Ordering::Relaxed) != 0
     }
     /// Only call after `is_owner()`.
     #[allow(clippy::mut_from_ref)]
@@ -100,6 +108,9 @@ unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui),
     let c = unsafe { ctx_ref(context) }.ok_or(RF_ERROR_INVALID_HANDLE)?;
     if !c.is_owner() {
         return Err(RF_ERROR_WRONG_THREAD);
+    }
+    if c.is_busy() {
+        return Err(fail(RF_ERROR_BUSY, "called from inside a native widget callback: use the rfWidget functions"));
     }
     Ok((c, unsafe { c.ui() }))
 }
@@ -241,7 +252,8 @@ fn submit(c: &CContext, op: Op) -> RfResult {
         return RF_SUCCESS;
     }
     let op = op.unwrap();
-    if c.is_owner() {
+    // inside a widget callback the tree is in use: queue, like another thread
+    if c.is_owner() && !c.is_busy() {
         let ui = unsafe { c.ui() };
         let mut tx = ui.context().transaction();
         tx.push(op);
@@ -311,6 +323,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             types,
             actions: UnsafeCell::new((VecDeque::new(), None)),
             dump: UnsafeCell::new(String::new()),
+            busy: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -323,6 +336,9 @@ pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
         let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
         if !c.is_owner() {
             return RF_ERROR_WRONG_THREAD;
+        }
+        if c.is_busy() {
+            return RF_ERROR_BUSY; // inside a native widget callback
         }
         let p = context as *mut CContext;
         unsafe {
@@ -402,7 +418,7 @@ pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, 
 pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const RfTypeCreateInfo, pType: *mut RfTypeId) -> RfResult {
     use renderfi::{Kind, PropDesc};
     guard(|| {
-        let (_, ui) = match unsafe { owner_ui(context) } {
+        let (c, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
@@ -453,7 +469,11 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
                 if let Some(out) = unsafe { pType.as_mut() } {
                     *out = t.0 as RfTypeId;
                 }
-                RF_SUCCESS
+                // callbacks chained to pNext: a native widget
+                match unsafe { native::find_info(ci.pNext) } {
+                    Some(info) => native::make_native(ui, t, info, c.busy.clone(), context),
+                    None => RF_SUCCESS,
+                }
             }
             Err(e) => fail(err(&e), format!("rfRegisterType '{name}': {e}")),
         }
@@ -554,7 +574,7 @@ pub unsafe extern "C" fn rfCommitTransaction(context: RfContext) -> RfResult {
             Some(t.swap_remove(i).1)
         });
         let Some(tx) = tx else { return RF_ERROR_INVALID_ARGUMENT };
-        if c.is_owner() {
+        if c.is_owner() && !c.is_busy() {
             match unsafe { c.ui() }.context_mut().commit(tx) {
                 Ok(()) => RF_SUCCESS,
                 Err(e) => err(&e.error),
@@ -573,7 +593,10 @@ pub unsafe extern "C" fn rfCreateNode(context: RfContext, typeName: RfAtom, pNod
         if pNode.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        if c.registry.find(Atom(typeName)).is_none() {
+        // built-in types are known on every thread; types registered later
+        // (rfRegisterType) only on the owner thread for now
+        let registered = || c.is_owner() && !c.is_busy() && unsafe { c.ui() }.context().registry().find(Atom(typeName)).is_some();
+        if c.registry.find(Atom(typeName)).is_none() && !registered() {
             return RF_ERROR_UNKNOWN_TYPE;
         }
         // reserve the id now so it is usable immediately, wherever the op goes
@@ -644,6 +667,9 @@ pub unsafe extern "C" fn rfGetProperty(context: RfContext, node: RfNode, propert
         if !c.is_owner() {
             return RF_ERROR_WRONG_THREAD;
         }
+        if c.is_busy() {
+            return RF_ERROR_BUSY; // inside a native widget callback
+        }
         if pValue.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -667,6 +693,9 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
         if !c.is_owner() {
             return RF_ERROR_WRONG_THREAD;
         }
+        if c.is_busy() {
+            return RF_ERROR_BUSY; // inside a native widget callback
+        }
         if !(width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0) {
             return RF_ERROR_INVALID_ARGUMENT;
         }
@@ -681,6 +710,9 @@ pub unsafe extern "C" fn rfGetLayout(context: RfContext, node: RfNode, pRect: *m
         let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
         if !c.is_owner() {
             return RF_ERROR_WRONG_THREAD;
+        }
+        if c.is_busy() {
+            return RF_ERROR_BUSY; // inside a native widget callback
         }
         if pRect.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
@@ -701,6 +733,9 @@ pub unsafe extern "C" fn rfRenderToPng(context: RfContext, pInfo: *const RfRende
         let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
         if !c.is_owner() {
             return RF_ERROR_WRONG_THREAD;
+        }
+        if c.is_busy() {
+            return RF_ERROR_BUSY; // inside a native widget callback
         }
         if pInfo.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
@@ -923,34 +958,40 @@ pub unsafe extern "C" fn rfLoadImage(context: RfContext, name: *const c_char, na
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetDrawing(context: RfContext, name: *const c_char, nameLength: usize, pCommands: *const RfDrawCommand, commandCount: usize) -> RfResult {
-    use renderfi::canvas::{DrawCommand as D, Drawing};
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
             Err(r) => return r,
         };
         let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
-        if pCommands.is_null() && commandCount > 0 {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
-        let cmds = if commandCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pCommands, commandCount) } };
-        let mut out = Vec::with_capacity(cmds.len());
-        for c in cmds {
-            let v = c.v;
-            out.push(match c.verb {
-                RF_DRAW_VERB_MOVE_TO => D::MoveTo(v[0], v[1]),
-                RF_DRAW_VERB_LINE_TO => D::LineTo(v[0], v[1]),
-                RF_DRAW_VERB_QUAD_TO => D::QuadTo(v[0], v[1], v[2], v[3]),
-                RF_DRAW_VERB_CUBIC_TO => D::CubicTo(v[0], v[1], v[2], v[3], v[4], v[5]),
-                RF_DRAW_VERB_CLOSE => D::Close,
-                RF_DRAW_VERB_FILL => D::Fill(c.color),
-                RF_DRAW_VERB_STROKE => D::Stroke(c.color, v[0]),
-                _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetDrawing: unknown verb"),
-            });
-        }
-        ui.set_drawing(n, &Drawing::from_commands(out));
+        let Some(drawing) = (unsafe { drawing_from_c(pCommands, commandCount) }) else { return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetDrawing: bad commands") };
+        ui.set_drawing(n, &drawing);
         RF_SUCCESS
     })
+}
+
+/// Canvas commands from C (rfSetDrawing, rfPaintPath). None: a NULL array or an unknown verb.
+unsafe fn drawing_from_c(pCommands: *const RfDrawCommand, commandCount: usize) -> Option<renderfi::canvas::Drawing> {
+    use renderfi::canvas::{DrawCommand as D, Drawing};
+    if pCommands.is_null() && commandCount > 0 {
+        return None;
+    }
+    let cmds = if commandCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pCommands, commandCount) } };
+    let mut out = Vec::with_capacity(cmds.len());
+    for c in cmds {
+        let v = c.v;
+        out.push(match c.verb {
+            RF_DRAW_VERB_MOVE_TO => D::MoveTo(v[0], v[1]),
+            RF_DRAW_VERB_LINE_TO => D::LineTo(v[0], v[1]),
+            RF_DRAW_VERB_QUAD_TO => D::QuadTo(v[0], v[1], v[2], v[3]),
+            RF_DRAW_VERB_CUBIC_TO => D::CubicTo(v[0], v[1], v[2], v[3], v[4], v[5]),
+            RF_DRAW_VERB_CLOSE => D::Close,
+            RF_DRAW_VERB_FILL => D::Fill(c.color),
+            RF_DRAW_VERB_STROKE => D::Stroke(c.color, v[0]),
+            _ => return None,
+        });
+    }
+    Some(Drawing::from_commands(out))
 }
 
 #[unsafe(no_mangle)]
@@ -1143,6 +1184,41 @@ pub unsafe extern "C" fn rfSetDebugOverlay(context: RfContext, enabled: RfBool32
     })
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSubpixelOrder(context: RfContext, order: RfSubpixelOrder) -> RfResult {
+    use renderfi::SubpixelOrder;
+    let order = match order {
+        RF_SUBPIXEL_ORDER_UNKNOWN | RF_SUBPIXEL_ORDER_NONE => None,
+        RF_SUBPIXEL_ORDER_RGB => Some(SubpixelOrder::Rgb),
+        RF_SUBPIXEL_ORDER_BGR => Some(SubpixelOrder::Bgr),
+        RF_SUBPIXEL_ORDER_VERTICAL_RGB => Some(SubpixelOrder::VRgb),
+        RF_SUBPIXEL_ORDER_VERTICAL_BGR => Some(SubpixelOrder::VBgr),
+        _ => return RF_ERROR_INVALID_ARGUMENT,
+    };
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_subpixel_order(order);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetTextContrast(context: RfContext, contrast: f32) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_text_contrast(contrast);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
+fn mods_to_c(m: &Modifiers) -> RfModifierFlags {
+    (m.shift as u32 * RF_MODIFIER_SHIFT_BIT) | (m.ctrl as u32 * RF_MODIFIER_CTRL_BIT) | (m.alt as u32 * RF_MODIFIER_ALT_BIT) | (m.logo as u32 * RF_MODIFIER_LOGO_BIT)
+}
+
 fn key_to_c(k: &Key) -> RfKey {
     match k {
         Key::Char(_) => RF_KEY_CHARACTER,
@@ -1201,6 +1277,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "key" => RF_ACTION_KEY,
             "enter" => RF_ACTION_ENTER,
             "leave" => RF_ACTION_LEAVE,
+            "emit" => RF_ACTION_EMIT,
             _ => RF_ACTION_CLICK,
         };
         unsafe {
@@ -1221,10 +1298,8 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                     Some(Key::F(n)) => n as u32,
                     _ => 0,
                 },
-                modifiers: (a.mods.shift as u32 * RF_MODIFIER_SHIFT_BIT)
-                    | (a.mods.ctrl as u32 * RF_MODIFIER_CTRL_BIT)
-                    | (a.mods.alt as u32 * RF_MODIFIER_ALT_BIT)
-                    | (a.mods.logo as u32 * RF_MODIFIER_LOGO_BIT),
+                modifiers: mods_to_c(&a.mods),
+                payload: value_to_c(&a.payload),
             };
         }
         q.1 = Some(a); // keep the name alive for the caller
@@ -1232,7 +1307,8 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
     })
 }
 
-// The compiler rejects the build if any function above differs from the spec.
+// The compiler rejects the build if any function differs from the spec.
+pub use native::*;
 crate::rf_check_signatures!();
 
 // Keep `c_void` referenced for the generated module on all configurations.

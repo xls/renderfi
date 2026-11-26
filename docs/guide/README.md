@@ -180,6 +180,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
+| [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [cookbook.md](cookbook.md) | 29 complete recipes: forms, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
@@ -213,7 +214,6 @@ scripts/check_guide.sh                              # build and run the C, C++ a
 
 Other work is in progress. These are **not** in this guide because they do not exist yet:
 
-- Crisp text options (`font-smooth`, `text-rendering`).
 - Native widgets (platform controls behind the same node API).
 - Colour emoji.
 - A timeline crate (tracks, keyframes, curves).

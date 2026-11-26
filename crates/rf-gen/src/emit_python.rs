@@ -93,6 +93,11 @@ pub fn binding(spec: &Spec) -> String {
                 }
                 o.push_str("    ]\n\n");
             }
+            Item::Callback(f) => {
+                // a C function pointer: wrap a Python function with it and keep the object alive
+                let args: Vec<String> = f.params.iter().map(|p| ct(&p.ty, spec)).collect();
+                let _ = writeln!(o, "{} = ctypes.CFUNCTYPE({})", f.name, std::iter::once(ct(&f.ret, spec)).chain(args).collect::<Vec<_>>().join(", "));
+            }
             Item::Fn(_) | Item::Type(_) => {}
         }
     }

@@ -259,7 +259,7 @@ fn modes_and_title() {
 fn device_reports() {
     let mut t = term(10, 3);
     t.feed(b"\x1b[c\x1b[>c\x1b[5n\x1b[2;3H\x1b[6n");
-    assert_eq!(t.screen.take_responses(), b"\x1b[?62;22c\x1b[>1;10;0c\x1b[0n\x1b[2;3R");
+    assert_eq!(t.screen.take_responses(), b"\x1b[?62;4;22c\x1b[>1;10;0c\x1b[0n\x1b[2;3R");
 }
 
 #[test]

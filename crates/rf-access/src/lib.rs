@@ -46,12 +46,12 @@ mod backend;
 pub mod text;
 pub mod tree;
 
-use renderfi::{Action, Input, Key, Modifiers, NodeId, Ui};
+use renderfi::{Action, Input, Key, Modifiers, Ui};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
-pub use tree::{Caret, Change, Item, Range, Snapshot, diff};
+pub use tree::{AccessId, Caret, Change, Item, Range, Snapshot, diff};
 
 /// How to start a bridge.
 #[derive(Clone, Debug, Default)]
@@ -78,11 +78,14 @@ impl Options {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Press or toggle: a click without the pointer.
-    Click(NodeId),
+    Click(AccessId),
     /// Move the keyboard focus there (a field starts editing).
-    Focus(NodeId),
+    Focus(AccessId),
     /// Replace the text of a field.
-    SetText(NodeId, String),
+    SetText(AccessId, String),
+    /// An action of a part inside a native widget, by the widget's own
+    /// name ("select", "increment"...).
+    Part(AccessId, &'static str),
 }
 
 /// What the UI thread sends to a backend.
@@ -214,12 +217,21 @@ impl Drop for Bridge {
 /// to `Widgets::handle` first).
 pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
     match request {
-        Request::Click(n) => ui.activate(n),
-        Request::Focus(n) => {
-            ui.focus(Some(n));
+        // a native widget's part acts through the widget, which may make actions
+        Request::Part(id, action) => {
+            if ui.access_action(id.node, id.part, action) {
+                ui.take_actions()
+            } else {
+                Vec::new()
+            }
+        }
+        Request::Click(id) => ui.activate(id.node),
+        Request::Focus(id) => {
+            ui.focus(Some(id.node));
             Vec::new()
         }
-        Request::SetText(n, text) => {
+        Request::SetText(id, text) => {
+            let n = id.node;
             ui.focus(Some(n));
             if ui.editing() != Some(n) {
                 return Vec::new();

@@ -116,6 +116,9 @@ pub struct Gpu {
     pub device_name: String,
     /// True when validation messages are printed.
     pub validation: bool,
+    /// The `dualSrcBlend` feature is on: a blend factor per color channel,
+    /// which LCD text needs.
+    pub dual_source: bool,
     pub instance_fns: InstanceFunctions,
     pub fns: DeviceFunctions,
     // extension tables: `None` when the extension is not there
@@ -138,7 +141,7 @@ unsafe impl Sync for Gpu {}
 
 impl Gpu {
     /// Load Vulkan, make an instance, pick a GPU and make a device.
-    pub fn new(validation: bool) -> Result<Gpu, Error> {
+    pub fn new(validation: bool, dual_source: bool) -> Result<Gpu, Error> {
         let library = Library::open().map_err(Error::NoLibrary)?;
         let entry = EntryFunctions::load(|name| library.symbol(name)).map_err(Error::MissingFunction)?;
         let global =
@@ -186,6 +189,7 @@ impl Gpu {
             queue_family: 0,
             device_name: String::new(),
             validation,
+            dual_source: false,
             instance_fns,
             // replaced below once the device exists; never called before
             fns: DeviceFunctions::load(load_instance).map_err(Error::MissingFunction)?,
@@ -253,7 +257,14 @@ impl Gpu {
         let priority = 1.0f32;
         let queue_info = VkDeviceQueueCreateInfo { queueFamilyIndex: queue_family, queueCount: 1, pQueuePriorities: &priority, ..Default::default() };
         let features = VkPhysicalDeviceDynamicRenderingFeatures { dynamicRendering: 1, ..Default::default() };
+        // dual-source blending (for LCD text) when the GPU has it
+        let mut supported = VkPhysicalDeviceFeatures::default();
+        unsafe { (f.vkGetPhysicalDeviceFeatures)(physical_device, &mut supported) };
+        gpu.dual_source = dual_source && supported.0[VK_FEATURE_DUAL_SRC_BLEND] != 0;
+        let mut core_features = VkPhysicalDeviceFeatures::default();
+        core_features.0[VK_FEATURE_DUAL_SRC_BLEND] = gpu.dual_source as VkBool32;
         let info = VkDeviceCreateInfo {
+            pEnabledFeatures: &core_features,
             pNext: &features as *const _ as *const c_void,
             queueCreateInfoCount: 1,
             pQueueCreateInfos: &queue_info,

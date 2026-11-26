@@ -47,6 +47,15 @@ typedef struct RfContext_T* RfContext;
 /* Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. */
 typedef uint64_t RfNode;
 
+/* A native widget's view of its node during one callback. Valid only until the callback returns. */
+typedef struct RfWidget_T* RfWidget;
+
+/* Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. */
+typedef struct RfPainter_T* RfPainter;
+
+/* Builds the accessibility nodes inside a native widget. Valid only during the access callback. */
+typedef struct RfAccessBuilder_T* RfAccessBuilder;
+
 /* Result codes. Negative values are errors. */
 typedef enum RfResult {
     RF_SUCCESS = 0, /* The call succeeded. */
@@ -65,6 +74,7 @@ typedef enum RfResult {
     RF_ERROR_READ_ONLY = -10, /* The property is computed by the engine and cannot be set. */
     RF_ERROR_INTERNAL = -11, /* An internal error (a bug was caught at the API boundary). */
     RF_ERROR_PARSE = -12, /* Markup, CSS or SVG could not be parsed; rfGetLastError has the details. */
+    RF_ERROR_BUSY = -13, /* Called from inside a native widget callback: use the rfWidget functions there, or make the change after the callback. */
     RF_RESULT_MAX_ENUM = 0x7FFFFFFF
 } RfResult;
 
@@ -75,6 +85,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_PROPERTY_INFO = 3,
     RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
     RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5,
+    RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO = 6,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -139,6 +150,7 @@ typedef enum RfActionEvent {
     RF_ACTION_KEY = 11, /* on-key: key and character say which key */
     RF_ACTION_ENTER = 12, /* on-hover: the pointer entered the node */
     RF_ACTION_LEAVE = 13, /* on-hover: the pointer left the node */
+    RF_ACTION_EMIT = 14, /* Sent by a native widget (rfWidgetEmit): name and payload are the widget's */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -165,6 +177,17 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_CALC = 3, /* calc(): number[0] percent plus number[1] px. */
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
+
+/* How the color stripes of the screen's pixels are laid out (for LCD text). */
+typedef enum RfSubpixelOrder {
+    RF_SUBPIXEL_ORDER_UNKNOWN = 0, /* Not known: text uses gray smoothing. */
+    RF_SUBPIXEL_ORDER_NONE = 1, /* No stripes (OLED, e-paper, a projector): gray smoothing. */
+    RF_SUBPIXEL_ORDER_RGB = 2, /* Red, green, blue from left to right (most LCD screens). */
+    RF_SUBPIXEL_ORDER_BGR = 3, /* Blue, green, red from left to right. */
+    RF_SUBPIXEL_ORDER_VERTICAL_RGB = 4, /* Red, green, blue from top to bottom (a rotated screen). */
+    RF_SUBPIXEL_ORDER_VERTICAL_BGR = 5, /* Blue, green, red from top to bottom. */
+    RF_SUBPIXEL_ORDER_MAX_ENUM = 0x7FFFFFFF
+} RfSubpixelOrder;
 
 /* What a property affects and how it behaves. */
 typedef enum RfPropertyFlagBits {
@@ -244,6 +267,7 @@ typedef struct RfAction {
     RfKey key; /* RF_ACTION_KEY: the key. */
     uint32_t character; /* RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */
     RfModifierFlags modifiers; /* Modifier keys held (key and pointer actions). */
+    RfValue payload; /* RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name. */
 } RfAction;
 
 /* One named value of a data list row. */
@@ -281,6 +305,105 @@ typedef struct RfTypeCreateInfo {
     const RfField* pDefaults; /* New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles. */
     uint32_t defaultCount;
 } RfTypeCreateInfo;
+
+/* Kind of an RfWidgetEvent. */
+typedef enum RfWidgetEventType {
+    RF_WIDGET_EVENT_POINTER_DOWN = 0, /* x, y, button, modifiers. Return true to capture the pointer until all buttons are up. */
+    RF_WIDGET_EVENT_POINTER_MOVE = 1, /* x, y, buttons, modifiers */
+    RF_WIDGET_EVENT_POINTER_UP = 2, /* x, y, button, modifiers */
+    RF_WIDGET_EVENT_POINTER_ENTER = 3,
+    RF_WIDGET_EVENT_POINTER_LEAVE = 4,
+    RF_WIDGET_EVENT_WHEEL = 5, /* x, y, dx, dy, modifiers. Return true to keep the container from scrolling. */
+    RF_WIDGET_EVENT_KEY_DOWN = 6, /* key, character, modifiers (while focused). Return true to keep the key from the engine (Tab, on-key). */
+    RF_WIDGET_EVENT_KEY_UP = 7, /* key, character, modifiers */
+    RF_WIDGET_EVENT_TEXT = 8, /* text + textLength: committed text (while focused) */
+    RF_WIDGET_EVENT_IME_PREEDIT = 9, /* text + textLength: an input method's composition (empty clears it) */
+    RF_WIDGET_EVENT_FOCUS_IN = 10,
+    RF_WIDGET_EVENT_FOCUS_OUT = 11,
+    RF_WIDGET_EVENT_FRAME = 12, /* time: the frame asked for with rfWidgetRequestFrame */
+    RF_WIDGET_EVENT_ACCESS_ACTION = 13, /* accessId, text + textLength (the action name): an accessibility action on a part of the widget */
+    RF_WIDGET_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfWidgetEventType;
+
+/* One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0. */
+typedef struct RfWidgetEvent {
+    RfWidgetEventType type;
+    float x;
+    float y;
+    float dx;
+    float dy;
+    uint32_t button; /* 0 = primary, 1 = secondary, 2 = middle. */
+    uint32_t buttons; /* Buttons held: bit 0 primary, bit 1 secondary, bit 2 middle. */
+    RfKey key;
+    uint32_t character; /* Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION. */
+    RfModifierFlags modifiers;
+    const char* text; /* UTF-8, valid during the callback. */
+    size_t textLength;
+    double time; /* Seconds on the UI clock. */
+    uint64_t accessId; /* The id given to rfAccessBegin. */
+} RfWidgetEvent;
+
+/* What a native widget can ask about its node. */
+typedef struct RfWidgetState {
+    RfContext context; /* The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback. */
+    RfNode node;
+    float width; /* Width of the content box from the last layout (0 while measuring). */
+    float height;
+    float pixelScale; /* Device pixels per logical pixel. */
+    double time; /* Seconds on the UI clock. */
+    RfBool32 focused; /* The node has the keyboard focus. */
+    uint32_t color; /* Computed CSS color (straight alpha 0xAARRGGBB). */
+    float fontSize; /* Computed font-size. */
+    RfBool32 bold; /* Computed font-weight is bold. */
+    RfBool32 monospace; /* Computed font-family is monospace. */
+} RfWidgetState;
+
+/* How to draw or measure text in a native widget. Start from the RfWidgetState values. */
+typedef struct RfTextStyle {
+    uint32_t color; /* Straight alpha 0xAARRGGBB. */
+    float fontSize;
+    RfBool32 bold;
+    RfBool32 monospace;
+} RfTextStyle;
+
+/* A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks). */
+typedef void* (RF_CALL *RfWidgetCreateFn)(void* userData, RfWidget widget);
+
+/* The node was destroyed: free the instance. */
+typedef void (RF_CALL *RfWidgetDestroyFn)(void* userData, void* instance);
+
+/* The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. */
+typedef RfBool32 (RF_CALL *RfWidgetMeasureFn)(void* instance, RfWidget widget, float availableWidth, float availableHeight, float* pWidth, float* pHeight);
+
+/* Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. */
+typedef void (RF_CALL *RfWidgetPaintFn)(void* instance, RfWidget widget, RfPainter painter);
+
+/* Input for the widget. Return 1 when the event was used. */
+typedef RfBool32 (RF_CALL *RfWidgetEventFn)(void* instance, RfWidget widget, const RfWidgetEvent* pEvent);
+
+/* The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. */
+typedef RfAtom (RF_CALL *RfWidgetCursorFn)(void* instance, float x, float y);
+
+/* Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. */
+typedef void (RF_CALL *RfWidgetPropsChangedFn)(void* instance, RfWidget widget, const RfAtom* pChanged, uint32_t changedCount);
+
+/* Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. */
+typedef void (RF_CALL *RfWidgetAccessFn)(void* instance, RfWidget widget, RfAccessBuilder builder);
+
+/* Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL. */
+typedef struct RfNativeWidgetInfo {
+    RfStructureType sType;
+    const void* pNext;
+    void* userData; /* Passed to create and destroy. */
+    RfWidgetCreateFn create; /* NULL: the instance pointer is userData. */
+    RfWidgetDestroyFn destroy;
+    RfWidgetMeasureFn measure;
+    RfWidgetPaintFn paint;
+    RfWidgetEventFn event;
+    RfWidgetCursorFn cursor;
+    RfWidgetPropsChangedFn propsChanged;
+    RfWidgetAccessFn access;
+} RfNativeWidgetInfo;
 
 /* One row of a data list: a key unique in the list, and its fields. */
 typedef struct RfRow {
@@ -343,6 +466,30 @@ typedef RfAtom (RF_CALL *PFN_rfIntern)(RfContext context, const char* name, size
 typedef RfResult (RF_CALL *PFN_rfGetAtomName)(RfContext context, RfAtom atom, const char** pName, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfEnumerateTypes)(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
 typedef RfResult (RF_CALL *PFN_rfRegisterType)(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
+typedef RfResult (RF_CALL *PFN_rfWidgetGetState)(RfWidget widget, RfWidgetState* pState);
+typedef RfResult (RF_CALL *PFN_rfWidgetGetProperty)(RfWidget widget, RfAtom property, RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfWidgetGetVariable)(RfWidget widget, const char* name, size_t nameLength, const char** pValue, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfWidgetMeasureText)(RfWidget widget, const char* text, size_t textLength, const RfTextStyle* pStyle, float maxWidth, float* pWidth, float* pHeight);
+typedef RfResult (RF_CALL *PFN_rfWidgetRequestRepaint)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetRequestLayout)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetRequestFrame)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetFocus)(RfWidget widget);
+typedef RfResult (RF_CALL *PFN_rfWidgetEmit)(RfWidget widget, const char* name, size_t nameLength, const RfValue* pPayload);
+typedef RfResult (RF_CALL *PFN_rfWidgetSetProperty)(RfWidget widget, RfAtom property, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfPaintRect)(RfPainter painter, const RfRect* pRect, float radius, uint32_t color);
+typedef RfResult (RF_CALL *PFN_rfPaintGradient)(RfPainter painter, const RfRect* pRect, float radius, uint32_t topColor, uint32_t bottomColor);
+typedef RfResult (RF_CALL *PFN_rfPaintBorder)(RfPainter painter, const RfRect* pRect, float radius, float width, uint32_t color);
+typedef RfResult (RF_CALL *PFN_rfPaintText)(RfPainter painter, const char* text, size_t textLength, const RfTextStyle* pStyle, float x, float y);
+typedef RfResult (RF_CALL *PFN_rfPaintPath)(RfPainter painter, const RfDrawCommand* pCommands, size_t commandCount);
+typedef RfResult (RF_CALL *PFN_rfPaintImage)(RfPainter painter, const char* name, size_t nameLength, const RfRect* pRect);
+typedef RfResult (RF_CALL *PFN_rfPaintPushClip)(RfPainter painter, const RfRect* pRect, float radius);
+typedef RfResult (RF_CALL *PFN_rfPaintPopClip)(RfPainter painter);
+typedef RfResult (RF_CALL *PFN_rfPaintPushTransform)(RfPainter painter, const float* pMatrix);
+typedef RfResult (RF_CALL *PFN_rfPaintPopTransform)(RfPainter painter);
+typedef RfResult (RF_CALL *PFN_rfAccessBegin)(RfAccessBuilder builder, uint64_t id, const char* role, size_t roleLength, const char* name, size_t nameLength, const RfRect* pBounds);
+typedef RfResult (RF_CALL *PFN_rfAccessSetValue)(RfAccessBuilder builder, const char* value, size_t valueLength);
+typedef RfResult (RF_CALL *PFN_rfAccessAddAction)(RfAccessBuilder builder, const char* action, size_t actionLength);
+typedef RfResult (RF_CALL *PFN_rfAccessEnd)(RfAccessBuilder builder);
 typedef RfResult (RF_CALL *PFN_rfFindType)(RfContext context, RfAtom name, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, RfTypeInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
@@ -378,6 +525,8 @@ typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
+typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixelOrder order);
+typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
@@ -416,10 +565,119 @@ RF_API RfResult RF_CALL rfGetAtomName(RfContext context, RfAtom atom, const char
  */
 RF_API RfResult RF_CALL rfEnumerateTypes(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
 
-/* Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. [thread: owner]
+/* Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget. [thread: owner]
  * pType (out)
  */
 RF_API RfResult RF_CALL rfRegisterType(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
+
+/* Size, scale, time, focus and computed text style of the widget's node. [thread: owner]
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfWidgetGetState(RfWidget widget, RfWidgetState* pState);
+
+/* A property of the widget's node (the default when unset). String data is valid until the callback returns. [thread: owner]
+ * pValue (out)
+ */
+RF_API RfResult RF_CALL rfWidgetGetProperty(RfWidget widget, RfAtom property, RfValue* pValue);
+
+/* A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [thread: owner]
+ * name (in, len=nameLength)
+ * pValue (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfWidgetGetVariable(RfWidget widget, const char* name, size_t nameLength, const char** pValue, size_t* pLength);
+
+/* The size of text shaped with the engine's fonts. [thread: owner]
+ * text (in, len=textLength)
+ * pStyle (in, optional): NULL: the node's computed style.
+ * maxWidth (in): Wrap at this width; 0 or less: one line.
+ * pWidth (out)
+ * pHeight (out)
+ */
+RF_API RfResult RF_CALL rfWidgetMeasureText(RfWidget widget, const char* text, size_t textLength, const RfTextStyle* pStyle, float maxWidth, float* pWidth, float* pHeight);
+
+/* Paint the widget again before the next frame is shown. [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetRequestRepaint(RfWidget widget);
+
+/* Measure and lay out again (the wanted size changed). [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetRequestLayout(RfWidget widget);
+
+/* Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going. [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetRequestFrame(RfWidget widget);
+
+/* Take the keyboard focus. [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetFocus(RfWidget widget);
+
+/* Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload. [thread: owner]
+ * name (in, len=nameLength)
+ * pPayload (in, optional)
+ */
+RF_API RfResult RF_CALL rfWidgetEmit(RfWidget widget, const char* name, size_t nameLength, const RfValue* pPayload);
+
+/* Set a property of the widget's node (applied when the callback returns). [thread: owner] */
+RF_API RfResult RF_CALL rfWidgetSetProperty(RfWidget widget, RfAtom property, const RfValue* pValue);
+
+/* A filled rectangle with optional round corners. [thread: owner]
+ * color (in): Straight alpha 0xAARRGGBB.
+ */
+RF_API RfResult RF_CALL rfPaintRect(RfPainter painter, const RfRect* pRect, float radius, uint32_t color);
+
+/* A rectangle filled with a gradient from top to bottom. [thread: owner] */
+RF_API RfResult RF_CALL rfPaintGradient(RfPainter painter, const RfRect* pRect, float radius, uint32_t topColor, uint32_t bottomColor);
+
+/* A border drawn inside a rectangle. [thread: owner] */
+RF_API RfResult RF_CALL rfPaintBorder(RfPainter painter, const RfRect* pRect, float radius, float width, uint32_t color);
+
+/* One line of text with its top left corner at (x, y), shaped with the engine's fonts. [thread: owner]
+ * text (in, len=textLength)
+ * pStyle (in, optional): NULL: the node's computed style.
+ */
+RF_API RfResult RF_CALL rfPaintText(RfPainter painter, const char* text, size_t textLength, const RfTextStyle* pStyle, float x, float y);
+
+/* Draw canvas commands (paths with fills and strokes, like rfSetDrawing). [thread: owner]
+ * pCommands (in, len=commandCount)
+ */
+RF_API RfResult RF_CALL rfPaintPath(RfPainter painter, const RfDrawCommand* pCommands, size_t commandCount);
+
+/* An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfPaintImage(RfPainter painter, const char* name, size_t nameLength, const RfRect* pRect);
+
+/* Cut what is drawn next to a rectangle, until rfPaintPopClip. [thread: owner] */
+RF_API RfResult RF_CALL rfPaintPushClip(RfPainter painter, const RfRect* pRect, float radius);
+
+/* [thread: owner] */
+RF_API RfResult RF_CALL rfPaintPopClip(RfPainter painter);
+
+/* Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction. [thread: owner]
+ * pMatrix (in): 6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f.
+ */
+RF_API RfResult RF_CALL rfPaintPushTransform(RfPainter painter, const float* pMatrix);
+
+/* [thread: owner] */
+RF_API RfResult RF_CALL rfPaintPopTransform(RfPainter painter);
+
+/* Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children. [thread: owner]
+ * id (in): Names the node in RF_WIDGET_EVENT_ACCESS_ACTION (not 0).
+ * role (in, len=roleLength): A role keyword: 'cell', 'button', 'group'...
+ * name (in, len=nameLength)
+ * pBounds (in): Local coordinates.
+ */
+RF_API RfResult RF_CALL rfAccessBegin(RfAccessBuilder builder, uint64_t id, const char* role, size_t roleLength, const char* name, size_t nameLength, const RfRect* pBounds);
+
+/* The value of the node begun last (a cell's text, a meter's level). [thread: owner]
+ * value (in, len=valueLength)
+ */
+RF_API RfResult RF_CALL rfAccessSetValue(RfAccessBuilder builder, const char* value, size_t valueLength);
+
+/* An action the node begun last supports ('click', 'select'...). [thread: owner]
+ * action (in, len=actionLength)
+ */
+RF_API RfResult RF_CALL rfAccessAddAction(RfAccessBuilder builder, const char* action, size_t actionLength);
+
+/* Finish the node begun last. [thread: owner] */
+RF_API RfResult RF_CALL rfAccessEnd(RfAccessBuilder builder);
 
 /* Look a type up by name. [thread: free]
  * pType (out)
@@ -589,6 +847,12 @@ RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pTex
 
 /* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
 RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);
+
+/* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
+RF_API RfResult RF_CALL rfSetSubpixelOrder(RfContext context, RfSubpixelOrder order);
+
+/* How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. [thread: owner] */
+RF_API RfResult RF_CALL rfSetTextContrast(RfContext context, float contrast);
 
 /* Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. [thread: owner] */
 RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);

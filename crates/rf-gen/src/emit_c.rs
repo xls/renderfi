@@ -71,6 +71,10 @@ pub fn header(spec: &Spec) -> String {
                 }
                 let _ = writeln!(o, "}} {};\n", s.name);
             }
+            Item::Callback(f) => {
+                doc_line(&mut o, &f.doc, "");
+                let _ = writeln!(o, "typedef {} (RF_CALL *{})({});\n", f.ret.c(), f.name, params_c(f));
+            }
             Item::Fn(_) | Item::Type(_) => {}
         }
     }

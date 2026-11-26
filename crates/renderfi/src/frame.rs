@@ -117,6 +117,10 @@ pub(crate) struct StyleInputs<'a> {
     /// `@keyframes` by name.
     pub keyframes: &'a HashMap<String, rf_markup::Keyframes>,
     pub ime: Ime<'a>,
+    /// Native widgets (native.rs); None when the UI has none.
+    pub native: Option<&'a RefCell<crate::native::NativeStore>>,
+    /// The focused node (native widgets ask for it).
+    pub focused: Option<NodeId>,
 }
 
 #[derive(Default)]
@@ -157,6 +161,10 @@ pub(crate) struct FrameState {
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
     pub(crate) pixel_scale: f32,
+    /// The screen's color stripes (`None`: unknown or none) and the text
+    /// contrast (`None`: the default): see `text_render`.
+    pub(crate) subpixel_order: Option<rf_render::SubpixelOrder>,
+    pub(crate) text_contrast: Option<f32>,
 }
 
 /// Round a box's edges to the device pixel grid (painting only; layout keeps
@@ -176,9 +184,12 @@ pub(crate) struct DebugOverlay {
 }
 
 pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.bold) {
-        (FontFamily::Mono, _) => set.mono,
-        (_, true) => set.sans_bold,
+    match (t.family, t.bold, t.italic) {
+        (FontFamily::Mono, false, false) => set.mono,
+        (FontFamily::Mono, true, false) => set.mono_bold,
+        (FontFamily::Mono, false, true) => set.mono_italic,
+        (FontFamily::Mono, true, true) => set.mono_bold_italic,
+        (_, true, _) => set.sans_bold,
         _ => set.sans,
     }
 }
@@ -271,7 +282,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 font: font_for(set, &p.style),
                 size: p.style.font_size,
                 line_height: p.style.line_height,
-                letter_spacing: 0.0,
+                letter_spacing: p.style.letter_spacing,
                 color: p.style.color,
             },
         })
@@ -319,6 +330,7 @@ impl TextCache {
             sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
+            sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
             sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
             sig.extend_from_slice(p.text.as_bytes());
         }
@@ -354,6 +366,14 @@ impl TextCache {
             self.entries = 0;
         }
         tl
+    }
+}
+
+// Hook for native widgets (native.rs): plain text through the same cache.
+impl TextCache {
+    pub(crate) fn plain(&mut self, fonts: &FontCollection, set: &FontSet, text: &str, style: &TextStyle, wrap: Option<f32>) -> Arc<TextLayout> {
+        let piece = [Piece { text: Cow::Borrowed(text), style: *style, node: NodeId::NULL }];
+        self.layout(fonts, set, &piece, &[], style, Widths::wrap(wrap))
     }
 }
 
@@ -563,6 +583,8 @@ struct Adapter<'a> {
     /// The boxes inside text nodes laid out so far.
     inline: RefCell<FastMap<NodeId, InlineChild>>,
     text_cache: &'a RefCell<TextCache>,
+    /// Native widgets (native.rs) measure themselves.
+    native: Option<crate::native::LayoutHook<'a>>,
 }
 
 impl<'a> Adapter<'a> {
@@ -691,6 +713,12 @@ impl L::LayoutTree for &Adapter<'_> {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
+        // native widgets (native.rs) measure themselves; results are cached
+        if let Some(n) = &self.native
+            && let Some(size) = n.measure(self.ctx, node, self.computed(node), crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }, known, available)
+        {
+            return Some(size);
+        }
         if !is_kind(self.ctx, node, self.types.text) {
             return None;
         }
@@ -756,6 +784,22 @@ impl FrameState {
     /// Recompute the styles of these nodes and their subtrees only.
     pub fn invalidate_style_of(&mut self, nodes: &[NodeId]) {
         self.style_dirty.extend(nodes.iter().copied());
+    }
+
+    // ---- hooks for native widgets (native.rs) ----
+
+    /// Lay out again on the next update (a native widget's wanted size changed).
+    pub(crate) fn invalidate_layout(&mut self) {
+        self.force = true;
+    }
+
+    pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
+        &self.text_cache
+    }
+
+    /// The CSS variables in effect at `node`.
+    pub(crate) fn vars_of(&self, node: NodeId) -> Option<&Arc<Vars>> {
+        self.vars.get(node.index()?)?.as_ref()
     }
 
     /// Force a new display list (for paint-only changes such as scrolling).
@@ -1190,7 +1234,7 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start, nowrap: true };
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::Mono, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node, or below it when there is no room
@@ -1256,6 +1300,7 @@ impl FrameState {
             out: RefCell::new(vec![None; styles.len()]),
             inline: RefCell::default(),
             text_cache: &self.text_cache,
+            native: inputs.native.map(|store| crate::native::LayoutHook { store, vars: &self.vars, scale: self.pixel_scale, now: inputs.now, focused: inputs.focused }),
         };
         L::compute_layout(
             &mut &adapter,
@@ -1271,12 +1316,35 @@ impl FrameState {
         (adapter.out.into_inner(), adapter.inline.into_inner())
     }
 
+    /// How text of style `t` in `color` (straight alpha) is drawn: resolves
+    /// `font-smooth` and `text-rendering` for this screen.
+    ///
+    /// LCD smoothing blends each color channel on its own, which is only
+    /// right for opaque text. `auto` also wants a known stripe order and a
+    /// scale below 2 (above that the pixels are too small to gain from it).
+    pub(crate) fn text_render(&self, t: &TextStyle, color: u32) -> rf_render::TextRender {
+        use rf_render::Smoothing;
+        use style::{FontSmooth, TextRendering};
+        let lcd = match t.smooth {
+            FontSmooth::Subpixel => true,
+            FontSmooth::Auto => self.pixel_scale < 2.0 && t.rendering != TextRendering::OptimizeSpeed,
+            FontSmooth::Grayscale | FontSmooth::None => false,
+        };
+        let smoothing = match self.subpixel_order {
+            _ if t.smooth == FontSmooth::None => Smoothing::None,
+            Some(order) if lcd && color >> 24 == 0xFF => Smoothing::Lcd(order),
+            _ => Smoothing::Gray,
+        };
+        rf_render::TextRender { smoothing, hint: t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
+    }
+
     pub fn paint_state(&self, ctx: &Context) -> (u64, u64, u64, u32, u32) {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }
 
     /// The display list of `node` and its subtree, with the node's top left
     /// corner at 0,0 (for render targets). The frame's own list is kept.
+    #[allow(clippy::too_many_arguments)]
     pub fn subtree_list(
         &mut self,
         node: NodeId,
@@ -1285,11 +1353,12 @@ impl FrameState {
         edit: Option<EditView>,
         images: &HashMap<String, Arc<rf_render::Image>>,
         drawings: &HashMap<String, crate::canvas::Prepared>,
+        native: Option<crate::native::PaintHook>,
     ) -> DisplayList {
         let (frame_list, stats) = (std::mem::take(&mut self.display_list), self.stats);
         self.paint_root = Some(node);
         // the kept list is empty now, so this paints
-        self.display_list(ctx, scroll, edit, images, drawings);
+        self.display_list(ctx, scroll, edit, images, drawings, native);
         self.paint_root = None;
         self.stats = stats;
         std::mem::replace(&mut self.display_list, frame_list)
@@ -1302,7 +1371,11 @@ impl FrameState {
         edit: Option<EditView>,
         images: &HashMap<String, Arc<rf_render::Image>>,
         drawings: &HashMap<String, crate::canvas::Prepared>,
+        native: Option<crate::native::PaintHook>,
     ) -> &DisplayList {
+        if let Some(n) = &native {
+            n.frame_shown();
+        }
         let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
             return &self.display_list;
@@ -1379,6 +1452,10 @@ impl FrameState {
                     let c = l.content;
                     d.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), op);
                 }
+                // a native widget (native.rs): its own drawing, cached per node
+                if let Some(n) = &native {
+                    n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), images });
+                }
                 if let Some(img) = &l.image {
                     let c = l.content;
                     let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
@@ -1450,6 +1527,34 @@ impl FrameState {
     pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0))
+    }
+
+    /// Hook for native widgets (native.rs): the window point (x, y) seen
+    /// from the content box of `node`, with the scrolling and the transforms
+    /// at and above the node undone (the way `hit` walks down).
+    pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        let mut chain = vec![node];
+        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
+            chain.push(p);
+        }
+        let (mut x, mut y, mut off) = (x, y, (0.0, 0.0));
+        for &id in chain.iter().rev() {
+            let Some(l) = self.layout(id) else { continue };
+            match l.placement(off) {
+                None => {}
+                Some(Placement::Offset(moved)) => off = moved,
+                Some(Placement::Matrix(m)) => (x, y) = rf_render::invert(&m).map_or((x, y), |inv| rf_render::map_point(&inv, x, y)),
+            }
+            if id == node {
+                return (x - (l.content.x - off.0), y - (l.content.y - off.1));
+            }
+            if l.style.paint.clip
+                && let Some(s) = scroll.get(&id)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        (x, y)
     }
 
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {

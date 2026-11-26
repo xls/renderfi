@@ -20,7 +20,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{Backend, CursorIcon, Error, Event, ImeState, RawHandle, WindowDesc, WindowId};
+use crate::{Backend, CursorIcon, Error, Event, ImeState, RawHandle, Subpixel, WindowDesc, WindowId};
 
 // Shared by the native backends (pure Rust, no OS calls).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -85,6 +85,10 @@ pub trait WindowImpl {
     fn id(&self) -> WindowId;
     /// Logical width, logical height, scale.
     fn size(&self) -> (u32, u32, f32);
+    /// The stripe layout of the screen the window is on, when known.
+    fn subpixel(&self) -> Subpixel {
+        Subpixel::Unknown
+    }
     fn set_title(&mut self, title: &str);
     fn set_cursor(&mut self, cursor: CursorIcon);
     fn request_redraw(&mut self);

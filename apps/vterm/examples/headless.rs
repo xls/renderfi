@@ -3,7 +3,8 @@
 //!   cargo run --release -p vterm --example headless
 //!
 //! Writes out/vterm-vim.png (a vim-like program on the alternate screen)
-//! and out/vterm.png (the shell session after leaving it, with a selection).
+//! and out/vterm.png (the shell session after leaving it, with a selection),
+//! and out/vterm-images.png (images by the kitty, iTerm2 and sixel protocols).
 
 use renderfi::Ui;
 use rf_term::selection::{Point, Selection};
@@ -35,5 +36,16 @@ fn main() {
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}");
     }
-    println!("wrote out/vterm.png and out/vterm-vim.png");
+
+    // images: one per protocol, next to text
+    let mut ui = Ui::with_threads(0);
+    vterm::add_fallback_fonts(&mut ui);
+    let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
+    vt.feed(&demo::images_session(200, 120));
+    vt.finish_images(&mut ui, w as f32, h as f32);
+    ui.render_to_png("out/vterm-images.png".as_ref(), w, h, scale).expect("write png");
+    for warning in ui.take_warnings() {
+        eprintln!("warning: {warning}");
+    }
+    println!("wrote out/vterm.png, out/vterm-vim.png and out/vterm-images.png");
 }

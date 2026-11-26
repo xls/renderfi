@@ -9,7 +9,7 @@
 #![cfg(target_os = "linux")]
 
 use renderfi::Ui;
-use rf_access::{Bridge, Options};
+use rf_access::{AccessId, Bridge, Options};
 use rf_dbus::{Call, Connection, Fault, Interface, Kind, Message, Method, Object, PrivateBus, Property, Value, dispatch};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -345,10 +345,10 @@ fn snapshots_and_requests_without_a_bus() {
     ui.set_root(root).unwrap();
     ui.update(300.0, 200.0);
     let s = rf_access::Snapshot::capture(&ui).unwrap();
-    let rough = s.get(ui.find("rough").unwrap()).unwrap();
+    let rough = s.get(AccessId::node(ui.find("rough").unwrap())).unwrap();
     assert_eq!(rough.range.map(|r| r.value), Some(0.35));
     let save = ui.find("save").unwrap();
-    let acts = rf_access::apply(&mut ui, rf_access::Request::Click(save));
+    let acts = rf_access::apply(&mut ui, rf_access::Request::Click(AccessId::node(save)));
     assert_eq!(&*acts[0].name, "save");
     assert_eq!(ui.focused(), Some(save));
     // a change shows up in the diff
@@ -471,4 +471,56 @@ fn libatspi_sees_the_app_through_the_real_registry() {
         !actions.is_empty()
     });
     assert_eq!(&*actions[0].name, "save");
+}
+
+/// A native widget that shows two cells and says which one was selected.
+struct Cells;
+
+impl renderfi::NativeWidget for Cells {
+    fn paint(&mut self, _: &mut renderfi::WidgetCx, _: &mut renderfi::native::Painter) {}
+    fn event(&mut self, cx: &mut renderfi::WidgetCx, e: &renderfi::native::Event) -> renderfi::native::Handled {
+        if let renderfi::native::Event::AccessAction { id, action } = e {
+            cx.emit("cell", format!("{action} {id}"));
+        }
+        renderfi::native::Handled::Yes
+    }
+    fn access(&self, _: &renderfi::WidgetCx, b: &mut renderfi::native::AccessBuilder) {
+        for i in 0..2u64 {
+            b.begin(10 + i, "cell", &format!("A{}", i + 1), renderfi::Rect::new(i as f32 * 50.0, 0.0, 50.0, 20.0));
+            b.action("select");
+            b.end();
+        }
+    }
+}
+
+#[test]
+fn parts_of_native_widgets_are_objects_too() {
+    let Some(bus) = PrivateBus::start() else {
+        eprintln!("dbus-daemon not found: skipped");
+        return;
+    };
+    let mut ui = Ui::with_threads(1);
+    ui.register_native("cells", "box", Vec::new(), &[], |_| Box::new(Cells)).unwrap();
+    let root = ui.load_markup(r#"<box style="width: 200"><cells id="c" label="Sheet" style="height: 20"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    let opts = Options { force: true, a11y_address: Some(bus.address().into()), ..Options::new("Test App") };
+    let mut bridge = Bridge::start(opts, || {});
+    wait_for("the bridge to start", || bridge.is_active());
+    bridge.update(&ui, false);
+    // no registry on this bus: the Embed call fails, the objects still answer
+    let mut names = Connection::open(bus.address()).unwrap();
+    let r = names.call(Message::call(Some(rf_dbus::BUS_NAME), rf_dbus::BUS_PATH, rf_dbus::BUS_NAME, "ListNames"), T).unwrap();
+    let app = r.args().unwrap()[0].items().iter().filter_map(Value::as_str).find(|n| n.starts_with(':') && *n != names.unique_name()).unwrap().to_string();
+    let mut sr = Reader { c: names, app, events: Vec::new() };
+    let cell = sr.find(56, "A2");
+    assert!(cell.ends_with("pb"), "{cell}");
+    assert_eq!(sr.call(&cell, "Action", "GetName", &[Value::I32(0)]), [Value::str("select")]);
+    assert_eq!(sr.call(&cell, "Action", "DoAction", &[Value::I32(0)]), [Value::Bool(true)]);
+    let mut actions = Vec::new();
+    wait_for("the widget's action", || {
+        actions.extend(bridge.actions(&mut ui));
+        !actions.is_empty()
+    });
+    assert_eq!((&*actions[0].name, &actions[0].payload), ("cell", &renderfi::Value::from("select 11")));
 }

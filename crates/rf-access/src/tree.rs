@@ -9,13 +9,28 @@
 use renderfi::{AccessNode, NodeId, Rect, Ui, Value};
 use rf_util::FastMap;
 
+/// Names one accessible object: a node, or a part inside a native widget
+/// (`part` is the id the widget gave it; 0 for the node itself).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AccessId {
+    pub node: NodeId,
+    pub part: u64,
+}
+
+impl AccessId {
+    /// The node itself.
+    pub fn node(node: NodeId) -> AccessId {
+        AccessId { node, part: 0 }
+    }
+}
+
 /// One accessible node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
-    pub id: NodeId,
+    pub id: AccessId,
     /// None for the root (its parent is the window).
-    pub parent: Option<NodeId>,
-    pub children: Vec<NodeId>,
+    pub parent: Option<AccessId>,
+    pub children: Vec<AccessId>,
     /// The renderfi role keyword ("button", "textbox", ...).
     pub role: String,
     pub name: String,
@@ -33,7 +48,8 @@ pub struct Item {
     pub multiline: bool,
     /// Tree items and headings: the level (0 when not set).
     pub level: u32,
-    /// The renderfi actions: "click", "drag", "dismiss", "edit".
+    /// The renderfi actions: "click", "drag", "dismiss", "edit"; a native
+    /// widget's part has its own ("select", "increment"...).
     pub actions: Vec<&'static str>,
 }
 
@@ -78,7 +94,7 @@ pub struct Range {
 /// The caret and selection of the field being edited, in characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caret {
-    pub node: NodeId,
+    pub node: AccessId,
     pub offset: usize,
     /// Start and end of the selection (equal when nothing is selected).
     pub selection: (usize, usize),
@@ -88,8 +104,8 @@ pub struct Caret {
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub items: Vec<Item>,
-    index: FastMap<NodeId, usize>,
-    pub focus: Option<NodeId>,
+    index: FastMap<AccessId, usize>,
+    pub focus: Option<AccessId>,
     pub caret: Option<Caret>,
 }
 
@@ -101,6 +117,7 @@ impl Snapshot {
         s.add(ui, tree, None);
         s.focus = s.items.iter().find(|i| i.focused).map(|i| i.id);
         s.caret = ui.selection().and_then(|(node, a, b)| {
+            let node = AccessId::node(node);
             let text = s.get(node)?.value.as_deref()?;
             let chars = |byte: usize| text.get(..byte).map_or(0, |t| t.chars().count());
             let (a, b) = (chars(a), chars(b));
@@ -111,15 +128,17 @@ impl Snapshot {
 
     /// Adds `n` and its subtree. A node id seen before is left out (with
     /// its subtree), so ids stay unique.
-    fn add(&mut self, ui: &Ui, n: AccessNode, parent: Option<NodeId>) {
-        if self.index.contains_key(&n.node) {
+    fn add(&mut self, ui: &Ui, n: AccessNode, parent: Option<AccessId>) {
+        let id = AccessId { node: n.node, part: n.virtual_id };
+        if self.index.contains_key(&id) {
             return;
         }
-        let range = matches!(n.role.as_str(), "slider" | "spinbutton").then(|| range_of(ui, n.node, n.value.as_deref())).flatten();
+        // the number of a native widget's part is only in its value text
+        let range = matches!(n.role.as_str(), "slider" | "spinbutton").then(|| range_of(ui, id, n.value.as_deref())).flatten();
         let at = self.items.len();
-        self.index.insert(n.node, at);
+        self.index.insert(id, at);
         self.items.push(Item {
-            id: n.node,
+            id,
             parent,
             children: Vec::with_capacity(n.children.len()),
             role: n.role,
@@ -137,10 +156,10 @@ impl Snapshot {
             actions: n.actions,
         });
         for c in n.children {
-            let id = c.node;
-            if !self.index.contains_key(&id) {
-                self.items[at].children.push(id);
-                self.add(ui, c, Some(self.items[at].id));
+            let child = AccessId { node: c.node, part: c.virtual_id };
+            if !self.index.contains_key(&child) {
+                self.items[at].children.push(child);
+                self.add(ui, c, Some(id));
             }
         }
     }
@@ -149,12 +168,12 @@ impl Snapshot {
         self.items.first()
     }
 
-    pub fn get(&self, id: NodeId) -> Option<&Item> {
+    pub fn get(&self, id: AccessId) -> Option<&Item> {
         self.index.get(&id).map(|&i| &self.items[i])
     }
 
     /// The position of `id` among its parent's children.
-    pub fn index_in_parent(&self, id: NodeId) -> Option<usize> {
+    pub fn index_in_parent(&self, id: AccessId) -> Option<usize> {
         let parent = self.get(id)?.parent;
         match parent {
             Some(p) => self.get(p)?.children.iter().position(|&c| c == id),
@@ -170,9 +189,9 @@ impl Snapshot {
 
     /// The selected items under a container: its descendants with
     /// `selected`, not looking inside nested containers.
-    pub fn selected_under(&self, id: NodeId) -> Vec<NodeId> {
+    pub fn selected_under(&self, id: AccessId) -> Vec<AccessId> {
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = self.get(id).map(|i| i.children.iter().rev().copied().collect()).unwrap_or_default();
+        let mut stack: Vec<AccessId> = self.get(id).map(|i| i.children.iter().rev().copied().collect()).unwrap_or_default();
         while let Some(c) = stack.pop() {
             let Some(item) = self.get(c) else { continue };
             if item.selected {
@@ -193,10 +212,10 @@ fn contains(r: Rect, x: f32, y: f32) -> bool {
 /// The number of a slider or spin button: its `value`, `min`, `max` and
 /// `step` properties when set (rf-widgets sets them), else the number at
 /// the start of the value text ("0.35", "1.00 m").
-fn range_of(ui: &Ui, node: NodeId, text: Option<&str>) -> Option<Range> {
-    let num = |p: &str| match ui.get(node, p) {
-        Ok(Value::Float(f)) => Some(f),
-        Ok(Value::Int(i)) => Some(i as f64),
+fn range_of(ui: &Ui, id: AccessId, text: Option<&str>) -> Option<Range> {
+    let num = |p: &str| match ui.get(id.node, p) {
+        Ok(Value::Float(f)) if id.part == 0 => Some(f),
+        Ok(Value::Int(i)) if id.part == 0 => Some(i as f64),
         _ => None,
     };
     let from_text = || {
@@ -219,22 +238,22 @@ pub enum Change {
     /// The children of `parent` (None: the window) changed. Apply
     /// `removed` (old positions, highest first) to the old list, then
     /// `added` (new positions, lowest first) to get the new list.
-    Children { parent: Option<NodeId>, removed: Vec<(usize, NodeId)>, added: Vec<(usize, NodeId)> },
-    Name(NodeId),
-    Role(NodeId),
+    Children { parent: Option<AccessId>, removed: Vec<(usize, AccessId)>, added: Vec<(usize, AccessId)> },
+    Name(AccessId),
+    Role(AccessId),
     /// The value text or number changed.
-    Value(NodeId),
+    Value(AccessId),
     /// Checked, expanded, selected, disabled, or the bounds became empty
     /// or not empty (focus has its own change).
-    States(NodeId),
-    Bounds(NodeId),
+    States(AccessId),
+    Bounds(AccessId),
     /// The selected children of this container changed.
-    Selection(NodeId),
-    Focus { old: Option<NodeId>, new: Option<NodeId> },
+    Selection(AccessId),
+    Focus { old: Option<AccessId>, new: Option<AccessId> },
     /// The caret of a field moved.
-    Caret(NodeId),
+    Caret(AccessId),
     /// The selected text of a field changed.
-    TextSelection(NodeId),
+    TextSelection(AccessId),
 }
 
 /// What changed from `old` to `new`, in an order that can be announced:
@@ -293,9 +312,9 @@ pub fn diff(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
 
 /// The removals and additions that turn `old` into `new`. When the kept
 /// children changed order, all old ones are removed and all new ones added.
-fn children_change(parent: NodeId, old: &[NodeId], new: &[NodeId]) -> Change {
-    let removed: Vec<(usize, NodeId)> = old.iter().enumerate().rev().filter(|(_, c)| !new.contains(c)).map(|(i, &c)| (i, c)).collect();
-    let added: Vec<(usize, NodeId)> = new.iter().enumerate().filter(|(_, c)| !old.contains(c)).map(|(i, &c)| (i, c)).collect();
+fn children_change(parent: AccessId, old: &[AccessId], new: &[AccessId]) -> Change {
+    let removed: Vec<(usize, AccessId)> = old.iter().enumerate().rev().filter(|(_, c)| !new.contains(c)).map(|(i, &c)| (i, c)).collect();
+    let added: Vec<(usize, AccessId)> = new.iter().enumerate().filter(|(_, c)| !old.contains(c)).map(|(i, &c)| (i, c)).collect();
     let kept_old = old.iter().filter(|c| new.contains(c));
     let kept_new = new.iter().filter(|c| old.contains(c));
     if kept_old.eq(kept_new) {
@@ -309,11 +328,11 @@ fn children_change(parent: NodeId, old: &[NodeId], new: &[NodeId]) -> Change {
 mod tests {
     use super::*;
 
-    fn ids(v: &[u64]) -> Vec<NodeId> {
-        v.iter().map(|&i| NodeId(i)).collect()
+    fn ids(v: &[u64]) -> Vec<AccessId> {
+        v.iter().map(|&i| AccessId { node: NodeId(1), part: i }).collect()
     }
 
-    fn apply(old: &[NodeId], c: &Change) -> Vec<NodeId> {
+    fn apply(old: &[AccessId], c: &Change) -> Vec<AccessId> {
         let Change::Children { removed, added, .. } = c else { panic!() };
         let mut l = old.to_vec();
         for &(i, id) in removed {
@@ -329,10 +348,11 @@ mod tests {
     fn children_changes_apply_in_order() {
         for (a, b) in [(vec![1, 2, 3], vec![1, 3]), (vec![1, 3], vec![0, 1, 2, 3, 4]), (vec![1, 2, 3], vec![3, 2, 1]), (vec![], vec![5]), (vec![1, 2], vec![2, 9])] {
             let (a, b) = (ids(&a), ids(&b));
-            assert_eq!(apply(&a, &children_change(NodeId(100), &a, &b)), b);
+            assert_eq!(apply(&a, &children_change(AccessId::node(NodeId(100)), &a, &b)), b);
         }
         // no reorder: only the real changes
-        let c = children_change(NodeId(100), &ids(&[1, 2, 3]), &ids(&[1, 3, 4]));
-        assert_eq!(c, Change::Children { parent: Some(NodeId(100)), removed: vec![(1, NodeId(2))], added: vec![(2, NodeId(4))] });
+        let p = AccessId::node(NodeId(100));
+        let c = children_change(p, &ids(&[1, 2, 3]), &ids(&[1, 3, 4]));
+        assert_eq!(c, Change::Children { parent: Some(p), removed: ids(&[2]).into_iter().map(|i| (1, i)).collect(), added: ids(&[4]).into_iter().map(|i| (2, i)).collect() });
     }
 }

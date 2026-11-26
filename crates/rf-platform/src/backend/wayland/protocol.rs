@@ -200,6 +200,14 @@ pub mod wl_output {
     pub const EV_SCALE: u32 = 3; // since 2
     pub const EV_NAME: u32 = 4; // since 4
     pub const EV_DESCRIPTION: u32 = 5; // since 4
+    /// `subpixel` argument of the geometry event.
+    pub const SUBPIXEL_NONE: i32 = 1;
+    pub const SUBPIXEL_HORIZONTAL_RGB: i32 = 2;
+    pub const SUBPIXEL_HORIZONTAL_BGR: i32 = 3;
+    pub const SUBPIXEL_VERTICAL_RGB: i32 = 4;
+    pub const SUBPIXEL_VERTICAL_BGR: i32 = 5;
+    /// `transform` argument of the geometry event: not rotated or flipped.
+    pub const TRANSFORM_NORMAL: i32 = 0;
 }
 
 /// `xdg_wm_base` version 7.

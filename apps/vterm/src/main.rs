@@ -16,7 +16,7 @@ use renderfi::Ui;
 use rf_app::Renderer;
 use rf_platform as pf;
 use rf_term::keys::{Key, Mods, MouseButton};
-use rf_term::pty::{Command, Pty, Size};
+use rf_term::pty::{Command, Pty};
 use std::io::Read;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -63,8 +63,10 @@ fn main() {
     }
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
+    vt.set_scale(&mut ui, window.scale());
+    let _ = vt.resize(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();
-    let pty = match Pty::spawn(&Command::shell(), pty_size(&vt)) {
+    let pty = match Pty::spawn(&Command::shell(), vt.pty_size()) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("cannot start the shell: {e}");
@@ -78,6 +80,9 @@ fn main() {
     // the reader thread
     let (tx, rx) = mpsc::channel();
     let waker = platform.waker();
+    // a decoded image wakes the loop, so it shows at once
+    let image_waker = platform.waker();
+    ui.set_image_loaded_callback(move || image_waker.wake());
     let mut reader = pty.reader().expect("pty reader");
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
@@ -200,8 +205,10 @@ fn main() {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
-        if vt.resize(&mut ui, lw, lh).is_some() {
-            let _ = pty.resize(pty_size(&vt));
+        let old_px = vt.pty_size();
+        vt.set_scale(&mut ui, scale);
+        if vt.resize(&mut ui, lw, lh).is_some() || vt.pty_size() != old_px {
+            let _ = pty.resize(vt.pty_size());
         }
         let t_sync = Instant::now();
         let synced = vt.sync(&mut ui);
@@ -236,12 +243,6 @@ fn main() {
             );
         }
     }
-}
-
-fn pty_size(vt: &Vterm) -> Size {
-    let (cols, rows) = vt.size();
-    let m = vt.view.metrics().unwrap_or(vterm::Metrics { cell_w: 8.0, cell_h: 16.0, font_size: 13.0 });
-    Size { cols: cols as u16, rows: rows as u16, width_px: (cols as f32 * m.cell_w) as u16, height_px: (rows as f32 * m.cell_h) as u16 }
 }
 
 fn map_mods(m: pf::Modifiers) -> Mods {

@@ -5,7 +5,10 @@
 //! clipboard, so tests and the headless example use it as is; `main.rs`
 //! adds the window, the pty and the clipboard.
 
+pub mod boxdraw;
 pub mod demo;
+pub mod fonts;
+pub mod images;
 pub mod view;
 
 use renderfi::Ui;
@@ -48,7 +51,34 @@ impl Vterm {
     pub fn new(ui: &mut Ui, width: f32, height: f32) -> Vterm {
         let mut view = TermView::new(ui);
         let (cols, rows) = view.layout(ui, width, height);
-        Vterm { term: Terminal::new(cols, rows, SCROLLBACK), view, selection: None, selecting: false, focused: true, held: None, wheel_rest: 0.0, size: (cols, rows) }
+        let mut vt = Vterm { term: Terminal::new(cols, rows, SCROLLBACK), view, selection: None, selecting: false, focused: true, held: None, wheel_rest: 0.0, size: (cols, rows) };
+        vt.update_cell_px();
+        vt
+    }
+
+    /// Device pixels per logical pixel (the window's scale). Image sizes
+    /// and the pixel sizes reported to programs are in device pixels.
+    /// The cell size is in whole device pixels, so it changes with the
+    /// scale; call [`Vterm::resize`] after this.
+    pub fn set_scale(&mut self, ui: &mut Ui, scale: f32) {
+        if scale > 0.0 && scale != self.view.images.scale {
+            self.view.set_scale(ui, scale);
+            self.update_cell_px();
+        }
+    }
+
+    fn update_cell_px(&mut self) {
+        if let Some(m) = self.view.metrics() {
+            let s = self.view.images.scale;
+            self.term.screen.set_cell_size_px(m.cell_w * s, m.cell_h * s);
+        }
+    }
+
+    /// The window size for the pty: cells, and pixels on the device.
+    pub fn pty_size(&self) -> rf_term::pty::Size {
+        let (cols, rows) = self.size;
+        let (cw, ch) = self.term.screen.cell_size_px();
+        rf_term::pty::Size { cols: cols as u16, rows: rows as u16, width_px: (cols as f32 * cw).round() as u16, height_px: (rows as f32 * ch).round() as u16 }
     }
 
     /// Columns and rows.
@@ -64,6 +94,7 @@ impl Vterm {
         }
         self.size = size;
         self.term.screen.resize(size.0, size.1);
+        self.update_cell_px();
         Some(size)
     }
 
@@ -75,7 +106,24 @@ impl Vterm {
 
     /// Update the nodes from the screen.
     pub fn sync(&mut self, ui: &mut Ui) -> SyncStats {
+        let events = self.term.screen.take_image_events();
+        if !events.is_empty() {
+            self.view.images.apply_events(ui, events);
+        }
         self.view.sync(ui, &self.term.screen, self.selection.as_ref(), self.focused)
+    }
+
+    /// Wait until the images being decoded are done, then sync (for tests
+    /// and headless use; a window app just syncs again when woken).
+    pub fn finish_images(&mut self, ui: &mut Ui, width: f32, height: f32) {
+        self.sync(ui);
+        let start = std::time::Instant::now();
+        while ui.images_loading() > 0 && start.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+            ui.update(width, height);
+        }
+        ui.update(width, height);
+        self.sync(ui);
     }
 
     pub fn set_focused(&mut self, focused: bool) -> &'static [u8] {

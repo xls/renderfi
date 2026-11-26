@@ -5,6 +5,7 @@
 use super::consts::*;
 use crate::text;
 use crate::{Change, Item, Link, Request, Snapshot};
+use crate::AccessId;
 use renderfi::NodeId;
 use rf_dbus::{Call, Fault, Interface, Message, Method as M, Object, Property as P, Value};
 
@@ -16,8 +17,22 @@ const NULL_PATH: &str = "/org/a11y/atspi/null";
 pub const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
 pub const EVENT_WINDOW: &str = "org.a11y.atspi.Event.Window";
 
-pub fn node_path(id: NodeId) -> String {
-    format!("{NODE_PREFIX}{:x}", id.0)
+/// `n<node>` for a node, `n<node>p<part>` for a part of a native widget (hex).
+fn object_name(id: AccessId) -> String {
+    match id.part {
+        0 => format!("n{:x}", id.node.0),
+        p => format!("n{:x}p{p:x}", id.node.0),
+    }
+}
+
+pub fn node_path(id: AccessId) -> String {
+    format!("/org/a11y/atspi/accessible/{}", object_name(id))
+}
+
+fn parse_path(path: &str) -> Option<AccessId> {
+    let rest = path.strip_prefix(NODE_PREFIX)?;
+    let (node, part) = rest.split_once('p').unwrap_or((rest, "0"));
+    Some(AccessId { node: NodeId(u64::from_str_radix(node, 16).ok()?), part: u64::from_str_radix(part, 16).ok()? })
 }
 
 const fn m(name: &'static str, args: &'static str, reply: &'static str) -> M {
@@ -166,8 +181,12 @@ enum Target<'a> {
     Node(&'a Item),
 }
 
-/// The AT-SPI actions of a node: name and the request it makes.
+/// The AT-SPI actions of a node: name and the request it makes. A native
+/// widget's part keeps its own action names.
 fn actions(item: &Item) -> Vec<(&'static str, Request)> {
+    if item.id.part != 0 {
+        return item.actions.iter().map(|&a| (a, Request::Part(item.id, a))).collect();
+    }
     let mut out = Vec::new();
     for a in &item.actions {
         match *a {
@@ -220,7 +239,7 @@ impl Tree {
         Value::Struct(vec![Value::str(&self.bus_name), Value::Path(path.into())])
     }
 
-    fn node_ref(&self, id: NodeId) -> Value {
+    fn node_ref(&self, id: AccessId) -> Value {
         self.reference(&node_path(id))
     }
 
@@ -233,8 +252,8 @@ impl Tree {
             ROOT_PATH => Some(Target::Root),
             FRAME_PATH => Some(Target::Frame),
             _ => {
-                let id = u64::from_str_radix(path.strip_prefix(NODE_PREFIX)?, 16).ok()?;
-                self.snap.as_ref()?.get(NodeId(id)).map(Target::Node)
+                let id = parse_path(path)?;
+                self.snap.as_ref()?.get(id).map(Target::Node)
             }
         }
     }
@@ -591,7 +610,7 @@ impl Tree {
 }
 
 /// Is `id` inside the subtree of `top`?
-fn is_under(s: &Snapshot, id: NodeId, top: NodeId) -> bool {
+fn is_under(s: &Snapshot, id: AccessId, top: AccessId) -> bool {
     let mut cur = Some(id);
     while let Some(c) = cur {
         if c == top {
@@ -619,7 +638,7 @@ impl Object for Tree {
             "/org/a11y/atspi/accessible" => {
                 let mut v = vec!["root".to_string(), "frame".to_string()];
                 if let Some(s) = &self.snap {
-                    v.extend(s.items.iter().map(|i| format!("n{:x}", i.id.0)));
+                    v.extend(s.items.iter().map(|i| object_name(i.id)));
                 }
                 v
             }
@@ -652,7 +671,7 @@ impl Object for Tree {
             (_, "Parent") => self.parent(&t),
             (_, "ChildCount") => Value::I32(self.kids(&t).len() as i32),
             (_, "AccessibleId") => Value::str(match &t {
-                Target::Node(i) => format!("n{:x}", i.id.0),
+                Target::Node(i) => object_name(i.id),
                 Target::Root => "root".into(),
                 Target::Frame => "frame".into(),
             }),
