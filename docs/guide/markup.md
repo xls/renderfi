@@ -314,7 +314,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
-| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text. See [the app loop](app-loop.md) for the window side |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text; for an image it is the name of the image it is decoded into (`drop:1`, ...), ready for `<image src>`. See [the app loop](app-loop.md) for the window side |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
