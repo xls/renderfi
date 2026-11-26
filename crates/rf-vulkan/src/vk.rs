@@ -192,6 +192,34 @@ pub const VK_DYNAMIC_STATE_SCISSOR: i32 = 1;
 pub const VK_ATTACHMENT_LOAD_OP_CLEAR: i32 = 1;
 pub const VK_ATTACHMENT_STORE_OP_STORE: i32 = 0;
 
+// render targets and the 3D pipeline (targets.rs, mesh3d.rs)
+pub const VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO: VkStructureType = 25;
+pub const VK_FORMAT_R32G32B32_SFLOAT: VkFormat = 106;
+pub const VK_FORMAT_D16_UNORM: VkFormat = 124;
+pub const VK_FORMAT_X8_D24_UNORM_PACK32: VkFormat = 125;
+pub const VK_FORMAT_D32_SFLOAT: VkFormat = 126;
+pub const VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT: VkFlags = 0x200;
+pub const VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL: VkImageLayout = 1000241000;
+pub const VK_BUFFER_USAGE_INDEX_BUFFER_BIT: VkFlags = 0x40;
+pub const VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: VkFlags = 0x20;
+pub const VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT: VkFlags = 0x40;
+pub const VK_IMAGE_ASPECT_DEPTH_BIT: VkFlags = 0x2;
+pub const VK_SAMPLE_COUNT_4_BIT: VkFlags = 0x4;
+pub const VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT: VkFlags = 0x100;
+pub const VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT: VkFlags = 0x200;
+pub const VK_ACCESS_COLOR_ATTACHMENT_READ_BIT: VkFlags = 0x80;
+pub const VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT: VkFlags = 0x200;
+pub const VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: VkFlags = 0x400;
+pub const VK_FILTER_LINEAR: i32 = 1;
+pub const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: i32 = 3;
+pub const VK_CULL_MODE_BACK_BIT: VkFlags = 0x2;
+pub const VK_VERTEX_INPUT_RATE_VERTEX: i32 = 0;
+pub const VK_DYNAMIC_STATE_CULL_MODE: i32 = 1000267000;
+pub const VK_ATTACHMENT_STORE_OP_DONT_CARE: i32 = 1;
+pub const VK_RESOLVE_MODE_AVERAGE_BIT: i32 = 0x2;
+pub const VK_COMPARE_OP_LESS_OR_EQUAL: i32 = 3;
+pub const VK_INDEX_TYPE_UINT32: i32 = 1;
+
 pub const VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT: VkFlags = 0x2;
 pub const VK_COMMAND_BUFFER_LEVEL_PRIMARY: i32 = 0;
 pub const VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT: VkFlags = 0x1;
@@ -771,8 +799,37 @@ vk_struct!(VkPipelineRenderingCreateInfo = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_
     stencilAttachmentFormat: VkFormat,
 });
 
-// The C type is a union. Only the float color is used here.
+// The C type is a union. Only the float color is used here. For a depth
+// attachment `color[0]` is the depth (the union's `depthStencil.depth`).
 vk_struct!(VkClearValue { color: [f32; 4], });
+vk_struct!(VkFormatProperties {
+    linearTilingFeatures: VkFlags,
+    optimalTilingFeatures: VkFlags,
+    bufferFeatures: VkFlags,
+});
+vk_struct!(VkStencilOpState {
+    failOp: i32,
+    passOp: i32,
+    depthFailOp: i32,
+    compareOp: i32,
+    compareMask: u32,
+    writeMask: u32,
+    reference: u32,
+});
+vk_struct!(VkPipelineDepthStencilStateCreateInfo = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO {
+    sType: VkStructureType,
+    pNext: *const c_void,
+    flags: VkFlags,
+    depthTestEnable: VkBool32,
+    depthWriteEnable: VkBool32,
+    depthCompareOp: i32,
+    depthBoundsTestEnable: VkBool32,
+    stencilTestEnable: VkBool32,
+    front: VkStencilOpState,
+    back: VkStencilOpState,
+    minDepthBounds: f32,
+    maxDepthBounds: f32,
+});
 vk_struct!(VkRenderingAttachmentInfo = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO {
     sType: VkStructureType,
     pNext: *const c_void,
@@ -934,6 +991,7 @@ vk_functions!(
         vkGetPhysicalDeviceProperties(physicalDevice: VkPhysicalDevice, pProperties: *mut VkPhysicalDeviceProperties);
         vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice: VkPhysicalDevice, pQueueFamilyPropertyCount: *mut u32, pQueueFamilyProperties: *mut VkQueueFamilyProperties);
         vkGetPhysicalDeviceMemoryProperties(physicalDevice: VkPhysicalDevice, pMemoryProperties: *mut VkPhysicalDeviceMemoryProperties);
+        vkGetPhysicalDeviceFormatProperties(physicalDevice: VkPhysicalDevice, format: VkFormat, pFormatProperties: *mut VkFormatProperties);
         vkEnumerateDeviceExtensionProperties(physicalDevice: VkPhysicalDevice, pLayerName: *const c_char, pPropertyCount: *mut u32, pProperties: *mut VkExtensionProperties) -> VkResult;
         vkCreateDevice(physicalDevice: VkPhysicalDevice, pCreateInfo: *const VkDeviceCreateInfo, pAllocator: *const VkAllocationCallbacks, pDevice: *mut VkDevice) -> VkResult;
         vkGetDeviceProcAddr(device: VkDevice, pName: *const c_char) -> PFN_vkVoidFunction;
@@ -1033,6 +1091,9 @@ vk_functions!(
         vkCmdBindVertexBuffers(commandBuffer: VkCommandBuffer, firstBinding: u32, bindingCount: u32, pBuffers: *const VkBuffer, pOffsets: *const VkDeviceSize);
         vkCmdPushConstants(commandBuffer: VkCommandBuffer, layout: VkPipelineLayout, stageFlags: VkFlags, offset: u32, size: u32, pValues: *const c_void);
         vkCmdDraw(commandBuffer: VkCommandBuffer, vertexCount: u32, instanceCount: u32, firstVertex: u32, firstInstance: u32);
+        vkCmdBindIndexBuffer(commandBuffer: VkCommandBuffer, buffer: VkBuffer, offset: VkDeviceSize, indexType: i32);
+        vkCmdDrawIndexed(commandBuffer: VkCommandBuffer, indexCount: u32, instanceCount: u32, firstIndex: u32, vertexOffset: i32, firstInstance: u32);
+        vkCmdSetCullMode(commandBuffer: VkCommandBuffer, cullMode: VkFlags);
         vkCmdPipelineBarrier(commandBuffer: VkCommandBuffer, srcStageMask: VkFlags, dstStageMask: VkFlags, dependencyFlags: VkFlags, memoryBarrierCount: u32, pMemoryBarriers: *const c_void, bufferMemoryBarrierCount: u32, pBufferMemoryBarriers: *const c_void, imageMemoryBarrierCount: u32, pImageMemoryBarriers: *const VkImageMemoryBarrier);
         vkCmdCopyBufferToImage(commandBuffer: VkCommandBuffer, srcBuffer: VkBuffer, dstImage: VkImage, dstImageLayout: VkImageLayout, regionCount: u32, pRegions: *const VkBufferImageCopy);
         vkCmdClearColorImage(commandBuffer: VkCommandBuffer, image: VkImage, imageLayout: VkImageLayout, pColor: *const VkClearValue, rangeCount: u32, pRanges: *const VkImageSubresourceRange);
