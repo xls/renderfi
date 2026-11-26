@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod common;
-use common::{H, Test, W};
+use common::{H, Test, W, WidgetTest};
 
 /// How often the hooks ran.
 #[derive(Default)]
@@ -125,20 +125,18 @@ fn setup() -> (Test, Arc<Calls>) {
     add_type(ctx, "counter-reset", "box", "", &[("on-click", "widget:counter-reset"), ("width", "60"), ("height", "20")], vec![]).unwrap();
     let root = ui.load_markup(PAGE).unwrap_or_else(|e| panic!("{e:#?}"));
     ui.set_root(root).unwrap();
-    ui.set_time(0.0);
-    let mut t = Test { ui, w };
-    t.update();
+    let mut t = rf_testkit::TestApp::new(ui, w, (W, H));
     let warnings = t.ui.take_warnings();
     assert!(warnings.is_empty(), "{warnings:#?}");
     (t, calls)
 }
 
 fn part_at(t: &Test, id: &str, i: usize) -> (f32, f32) {
-    t.center(part(&t.ui, t.node(id), i).unwrap())
+    t.center_of(part(&t.ui, t.by_id(id), i).unwrap())
 }
 
 fn text(t: &Test, id: &str) -> String {
-    let n = part(&t.ui, t.node(id), 0).unwrap();
+    let n = part(&t.ui, t.by_id(id), 0).unwrap();
     t.ui.get(n, "text").unwrap().as_str().unwrap().to_string()
 }
 
@@ -148,15 +146,15 @@ fn parts_are_built_once_and_follow_the_properties() {
     assert_eq!(calls.build.load(Ordering::Relaxed), 2);
     assert_eq!((text(&t, "a").as_str(), text(&t, "b").as_str()), ("3", "7"));
     // the parts come before the children from markup
-    assert_eq!(children(&t.ui, t.node("a")).len(), 4);
+    assert_eq!(children(&t.ui, t.by_id("a")).len(), 4);
     // a property set from code (or a binding) shows at the next frame
-    let b = t.node("b");
+    let b = t.by_id("b");
     t.ui.set(b, "value", 9.0).unwrap();
     t.update();
     assert_eq!(text(&t, "b"), "9");
     // or at once with Widgets::sync
     t.ui.set(b, "value", 11.0).unwrap();
-    t.w.sync(&mut t.ui, b).unwrap();
+    t.app.sync(&mut t.ui, b).unwrap();
     assert_eq!(text(&t, "b"), "11");
     // nothing was built again, also not by a second Widgets on the same UI
     let mut w2 = Widgets::new(&mut t.ui).unwrap();
@@ -172,7 +170,7 @@ fn idle_frames_do_no_sync() {
     let (syncs, frames) = (calls.sync.load(Ordering::Relaxed), calls.frame.load(Ordering::Relaxed));
     for _ in 0..5 {
         t.ui.update(W, H);
-        assert!(!t.w.frame(&mut t.ui));
+        assert!(!t.app.frame(&mut t.ui));
     }
     assert_eq!(calls.sync.load(Ordering::Relaxed), syncs, "nothing changed: no sync");
     // the frame hook runs once per frame per type, with all nodes
@@ -186,13 +184,13 @@ fn actions_of_parts_reach_the_widget_and_changes_reach_the_app() {
     let at = part_at(&t, "a", 1);
     let actions = t.click(at);
     assert_eq!(Test::names(&actions), ["a.changed/change"], "only the app's action comes out");
-    assert_eq!(actions[0].node, t.node("a"));
-    assert_eq!(value(&t.ui, t.node("a")), 4.0);
+    assert_eq!(actions[0].node, t.by_id("a"));
+    assert_eq!(value(&t.ui, t.by_id("a")), 4.0);
     assert_eq!(text(&t, "a"), "4");
     // b has no on-change: it changes, the app hears nothing
     let at = part_at(&t, "b", 1);
     assert!(t.click(at).is_empty());
-    assert_eq!(value(&t.ui, t.node("b")), 8.0);
+    assert_eq!(value(&t.ui, t.by_id("b")), 8.0);
     // other nodes work as before
     let at = t.at("other");
     assert_eq!(Test::names(&t.click(at)), ["other/click"]);
@@ -201,7 +199,7 @@ fn actions_of_parts_reach_the_widget_and_changes_reach_the_app() {
 #[test]
 fn keys_go_to_the_focused_widget() {
     let (mut t, _) = setup();
-    let a = t.node("a");
+    let a = t.by_id("a");
     t.ui.focus(Some(a));
     assert_eq!(Test::names(&t.key(Key::Up)), ["a.changed/change"]);
     assert_eq!(value(&t.ui, a), 4.0);
@@ -209,27 +207,27 @@ fn keys_go_to_the_focused_widget() {
     assert!(t.key(Key::Left).is_empty());
     assert_eq!(value(&t.ui, a), 4.0);
     // the app asks before it uses a key as a shortcut
-    assert!(t.w.wants_key(&t.ui, &Key::Char('r'), Modifiers::default()));
-    assert!(!t.w.wants_key(&t.ui, &Key::Char('x'), Modifiers::default()));
-    t.ui.focus(Some(t.node("other")));
-    assert!(!t.w.wants_key(&t.ui, &Key::Char('r'), Modifiers::default()));
+    assert!(t.app.wants_key(&t.ui, &Key::Char('r'), Modifiers::default()));
+    assert!(!t.app.wants_key(&t.ui, &Key::Char('x'), Modifiers::default()));
+    t.ui.focus(Some(t.by_id("other")));
+    assert!(!t.app.wants_key(&t.ui, &Key::Char('r'), Modifiers::default()));
 }
 
 #[test]
 fn a_popup_of_its_own_takes_the_focus_and_gives_it_back() {
     let (mut t, _) = setup();
-    let a = t.node("a");
+    let a = t.by_id("a");
     let open = part_at(&t, "a", 0);
     t.click(open);
     let popup = t.popup().expect("the popup is open");
-    assert_eq!(t.w.popup_of(a), Some(popup));
+    assert_eq!(t.app.popup_of(a), Some(popup));
     assert!(t.ui.has_class(a, "open"));
     assert_eq!(t.ui.focused(), Some(popup));
     // placed under the widget
-    assert!(t.rect(popup).y >= t.rect(a).y + t.rect(a).height - 0.5);
+    assert!(t.rect_of(popup).y >= t.rect_of(a).y + t.rect_of(a).height - 0.5);
     // an action of a node in the popup goes to the owner
     let reset = children(&t.ui, popup)[0];
-    let at = t.center(reset);
+    let at = t.center_of(reset);
     assert_eq!(Test::names(&t.click(at)), ["a.changed/change"]);
     assert_eq!(value(&t.ui, a), 0.0);
     assert_eq!(t.popup(), None);
@@ -261,7 +259,7 @@ fn a_popup_of_its_own_takes_the_focus_and_gives_it_back() {
 #[test]
 fn a_popup_list_reports_the_chosen_row() {
     let (mut t, _) = setup();
-    let a = t.node("a");
+    let a = t.by_id("a");
     t.ui.focus(Some(a));
     t.key(Key::Down);
     assert_eq!(t.row_texts(), ["10", "20"]);
@@ -274,7 +272,7 @@ fn a_popup_list_reports_the_chosen_row() {
     // and a click on a row
     t.key(Key::Down);
     let row = t.rows()[0];
-    let at = t.center(row);
+    let at = t.center_of(row);
     t.click(at);
     assert_eq!(value(&t.ui, a), 10.0);
 }
@@ -284,10 +282,10 @@ fn tooltips_work_like_on_built_in_widgets() {
     let (mut t, _) = setup();
     let at = part_at(&t, "a", 1);
     t.input(Input::PointerMove { x: at.0, y: at.1 });
-    assert!(t.w.wake_at().is_some());
+    assert!(t.app.wake_at().is_some());
     t.ui.set_time(rf_widgets::TOOLTIP_DELAY + 0.1);
     t.update();
-    let tip = t.w.tooltip_node().expect("the tooltip shows");
+    let tip = t.app.tooltip_node().expect("the tooltip shows");
     let label = children(&t.ui, tip)[0];
     assert_eq!(t.ui.get(label, "text"), Ok(Value::from("Count")));
 }
@@ -295,7 +293,7 @@ fn tooltips_work_like_on_built_in_widgets() {
 #[test]
 fn destroyed_widgets_are_forgotten() {
     let (mut t, calls) = setup();
-    let a = t.node("a");
+    let a = t.by_id("a");
     let open = part_at(&t, "a", 0);
     t.click(open);
     assert!(t.popup().is_some());
@@ -304,7 +302,7 @@ fn destroyed_widgets_are_forgotten() {
     assert_eq!(t.popup(), None, "the popup of a destroyed widget closes");
     assert_eq!(calls.nodes.load(Ordering::Relaxed), 1);
     // a new widget made later is built at the next frame
-    let root = t.node("root");
+    let root = t.by_id("root");
     let c = t.ui.add(Some(root), "counter", "").unwrap();
     t.ui.set(c, "value", 2.0).unwrap();
     t.update();

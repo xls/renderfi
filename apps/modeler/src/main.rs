@@ -32,6 +32,8 @@
 //! "Show folder" button opens the folder; Open loads a saved layout.
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set.
+//! `RF_RECORD=<file>` writes the input as a script that a test can play
+//! with `rf_testkit::TestApp::replay`.
 //!
 //! Rendering: Vulkan when available, else the CPU reference renderer
 //! (fatmap). `RF_RENDERER=cpu` forces the CPU path. With Vulkan the four 3D
@@ -104,6 +106,8 @@ fn main() {
 
     // the profiler: Ctrl+Shift+P opens it over the app
     let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
+    // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
+    let mut recorder = rf_testkit::Recorder::from_env();
 
     let mut dirty = true;
     let mut force = true;
@@ -130,7 +134,12 @@ fn main() {
             }
             // the timeline takes the wheel over it and its own actions; the
             // rest goes through the widgets as before
-            let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| timeline.input(ui, widgets, &mut scene, event);
+            let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| {
+                if let Some(r) = recorder.as_mut() {
+                    r.record(ui.now(), &event);
+                }
+                timeline.input(ui, widgets, &mut scene, event)
+            };
             let actions = match event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {

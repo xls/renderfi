@@ -1699,7 +1699,7 @@ pub fn counter_test() {
 }
 ```
 
-Also useful in tests: `ui.set_time(0.0)` (a fixed clock), `ui.render_to_png(...)`, and `assert!(ui.take_warnings().is_empty())`.
+Also useful in tests: `ui.set_time(0.0)` (a fixed clock), `ui.render_to_png(...)`, and `assert!(ui.take_warnings().is_empty())`. For whole apps, [rf-testkit](testing.md) finds elements by role, text or selector, clicks and types like a user, waits, and compares screenshots.
 
 ### A window app
 
