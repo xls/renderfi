@@ -560,6 +560,7 @@ end
 
 type input : text "A single-line text field. The typed text is its text property."
   prop placeholder string "" flags=layout "Shown, faded, while the text is empty."
+  prop placeholder-key string "" flags=layout "Like placeholder, from the active language table."
   prop on-change string "" flags= "Action name sent after each edit."
   prop on-submit string "" flags= "Action name sent when Enter is pressed."
 end

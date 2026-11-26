@@ -462,6 +462,7 @@
     ]},
     {"kind": "nodeType", "name": "input", "base": "text", "doc": "A single-line text field. The typed text is its text property.", "properties": [
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Shown, faded, while the text is empty."},
+      {"name": "placeholder-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Like placeholder, from the active language table."},
       {"name": "on-change", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent after each edit."},
       {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed."}
     ]},

@@ -285,10 +285,15 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
 /// Text to lay out for a text or input node, and whether it is a placeholder.
 fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>, input_type: Option<TypeId>) -> (Cow<'a, str>, bool) {
     let t = resolve_text(ctx, node, language);
-    if t.is_empty() && is_kind(ctx, node, input_type)
-        && let Some(Value::String(p)) = ctx.node(node).and_then(|n| n.get_set(atoms::PLACEHOLDER)) {
+    if t.is_empty() && is_kind(ctx, node, input_type) {
+        let n = ctx.node(node);
+        let get = |p| n.and_then(|n| n.get_set(p)).and_then(Value::as_str).filter(|s| !s.is_empty());
+        // placeholder-key (translated), else placeholder
+        let shown = get(atoms::PLACEHOLDER_KEY).and_then(|k| language.and_then(|t| t.get(k)).map(|s| s.as_str())).or_else(|| get(atoms::PLACEHOLDER));
+        if let Some(p) = shown {
             return (Cow::Owned(p.to_string()), true);
         }
+    }
     (t, false)
 }
 

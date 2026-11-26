@@ -67,3 +67,4 @@ mod.bevel = Bevel
 mod.subdivision = Subdivision
 anim.frame.label = Frame
 anim.frame.total = / {total}
+outliner.search = Search…

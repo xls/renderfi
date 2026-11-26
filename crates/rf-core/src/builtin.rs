@@ -150,6 +150,7 @@ pub const ATOMS: &[&str] = &[
     "src",
     "input",
     "placeholder",
+    "placeholder-key",
     "on-change",
     "on-submit",
     "resizes",
@@ -310,18 +311,19 @@ pub mod atoms {
     pub const SRC: Atom = Atom(141);
     pub const INPUT: Atom = Atom(142);
     pub const PLACEHOLDER: Atom = Atom(143);
-    pub const ON_CHANGE: Atom = Atom(144);
-    pub const ON_SUBMIT: Atom = Atom(145);
-    pub const RESIZES: Atom = Atom(146);
-    pub const AXIS: Atom = Atom(147);
-    pub const HORIZONTAL: Atom = Atom(148);
-    pub const VERTICAL: Atom = Atom(149);
-    pub const INVERT: Atom = Atom(150);
-    pub const SPAN: Atom = Atom(151);
-    pub const B: Atom = Atom(152);
-    pub const CODE: Atom = Atom(153);
-    pub const REPEAT: Atom = Atom(154);
-    pub const ROW_HEIGHT: Atom = Atom(155);
+    pub const PLACEHOLDER_KEY: Atom = Atom(144);
+    pub const ON_CHANGE: Atom = Atom(145);
+    pub const ON_SUBMIT: Atom = Atom(146);
+    pub const RESIZES: Atom = Atom(147);
+    pub const AXIS: Atom = Atom(148);
+    pub const HORIZONTAL: Atom = Atom(149);
+    pub const VERTICAL: Atom = Atom(150);
+    pub const INVERT: Atom = Atom(151);
+    pub const SPAN: Atom = Atom(152);
+    pub const B: Atom = Atom(153);
+    pub const CODE: Atom = Atom(154);
+    pub const REPEAT: Atom = Atom(155);
+    pub const ROW_HEIGHT: Atom = Atom(156);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -432,6 +434,7 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "A single-line text field. The typed text is its text property.",
         props: &[
             BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Shown, faded, while the text is empty." },
+            BuiltinProp { name: "placeholder-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Like placeholder, from the active language table." },
             BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent after each edit." },
             BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when Enter is pressed." },
         ],

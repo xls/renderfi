@@ -125,7 +125,7 @@ box #root [0 0 1600x1000]
               box [1350 64 234x22] flex-grow=1
               box .dock-max [1584 70 10x10] on-click="dock:max"
             dock-panel #outliner .outliner [1280 86 320x188] title="Outliner" title-key="panel.outliner"
-              input .search [1288 92 304x22] on-change="outliner.filter" placeholder="Search…"
+              input .search [1288 92 304x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
               box .row [1288 122 304x20] on-click="select"
                 text [1294 124.5 93x15] text="Scene Collection"
               box .row .depth-1 [1288 146 304x20] on-click="select"

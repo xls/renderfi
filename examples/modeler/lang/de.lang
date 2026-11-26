@@ -67,3 +67,4 @@ mod.bevel = Abschrägen
 mod.subdivision = Unterteilung
 anim.frame.label = Bild
 anim.frame.total = / {total}
+outliner.search = Suchen…
