@@ -15,7 +15,7 @@
 //!   the C++ calling convention of Windows for member functions.
 //! - `extern "system"` is the calling convention of the Windows API.
 
-#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::too_many_arguments, clippy::missing_safety_doc)]
+#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::too_many_arguments, clippy::missing_safety_doc, clippy::upper_case_acronyms)]
 
 use std::ffi::{c_char, c_void};
 use std::ptr::{NonNull, null_mut};
@@ -91,7 +91,7 @@ macro_rules! com_interface {
 
 com_interface!(
     /// The base of every COM interface.
-    IUnknown(0x00000000_0000_0000_C000_000000000046) {
+    IUnknown(0x00000000_0000_0000_c000_000000000046) {
         0 QueryInterface(riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
         1 AddRef() -> u32;
         2 Release() -> u32;
@@ -749,7 +749,7 @@ const _: () = {
 
 com_interface!(
     /// `ID3DBlob`: bytes a DLL gives back (shader bytecode, error text).
-    ID3DBlob(0x8BA5FB08_5195_40e2_AC58_0D989C3A0102) {
+    ID3DBlob(0x8ba5fb08_5195_40e2_ac58_0d989c3a0102) {
         3 GetBufferPointer() -> *mut c_void;
         4 GetBufferSize() -> usize;
     }

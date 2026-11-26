@@ -128,7 +128,17 @@ impl D3d12Renderer {
     /// Load Direct3D 12 and make a device. Needs no window.
     pub fn new(options: &D3d12Options) -> Result<D3d12Renderer, Error> {
         let debug = options.debug.unwrap_or_else(|| std::env::var("RF_D3D12_DEBUG").is_ok_and(|v| v == "1"));
-        let gpu = Arc::new(Gpu::new(debug)?);
+        Self::with_gpu(Arc::new(Gpu::new(debug)?), options)
+    }
+
+    /// Another renderer on the same device, for another window: it has its
+    /// own glyph atlas, frames and render targets, and shares the device
+    /// and its queue. Use it from the same thread.
+    pub fn share_device(&self, options: &D3d12Options) -> Result<D3d12Renderer, Error> {
+        Self::with_gpu(self.gpu.clone(), options)
+    }
+
+    fn with_gpu(gpu: Arc<Gpu>, options: &D3d12Options) -> Result<D3d12Renderer, Error> {
         let device = &gpu.device;
 
         let mut slots = Vec::new();

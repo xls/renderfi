@@ -84,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-d3d12",
  "rf-metal",
  "rf-platform",
  "rf-profiler",
