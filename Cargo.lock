@@ -109,6 +109,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-metal"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-platform"
 version = "0.1.0"
 

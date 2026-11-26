@@ -1,0 +1,20 @@
+[package]
+name = "rf-metal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi Metal backend: draws rf-render::gpu frames on macOS and iOS (public Metal API through the Objective-C runtime)"
+
+# The crate is empty on other systems, so the workspace builds everywhere.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rf-render = { path = "../rf-render" }
+rf-text = { path = "../rf-text" }
+rf-trace = { path = "../rf-trace" }
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+rf-widgets = { path = "../rf-widgets" }
+rf-timeline = { path = "../rf-timeline" }
+renderfi = { path = "../renderfi" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rf_metallib)'] }

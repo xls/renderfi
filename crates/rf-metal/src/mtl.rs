@@ -1,0 +1,239 @@
+//! The Metal device, and the few kinds of objects the renderer makes with
+//! it: buffers, textures, command buffers. Also the numbers of the Metal
+//! headers that are used (enum values are part of the public API).
+
+use crate::objc::{Id, Obj, class, error_text, msg, string_of};
+use std::ffi::c_void;
+
+#[link(name = "Metal", kind = "framework")]
+unsafe extern "C" {
+    fn MTLCreateSystemDefaultDevice() -> Id;
+}
+
+// A command line program on macOS only gets a default device when
+// CoreGraphics is linked (see the documentation of
+// MTLCreateSystemDefaultDevice). Apps link it anyway.
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {}
+
+// MTLPixelFormat
+pub const FORMAT_R8: usize = 10;
+pub const FORMAT_BGRA8: usize = 80;
+pub const FORMAT_DEPTH32: usize = 252;
+// MTLTextureUsage
+pub const USAGE_SHADER_READ: usize = 1;
+pub const USAGE_RENDER_TARGET: usize = 4;
+// MTLStorageMode
+pub const STORAGE_MANAGED: usize = 1;
+pub const STORAGE_PRIVATE: usize = 2;
+#[cfg(target_os = "ios")]
+pub const STORAGE_MEMORYLESS: usize = 3;
+// MTLTextureType
+const TEXTURE_2D_MULTISAMPLE: usize = 4;
+// MTLResourceOptions: shared storage, write-combined CPU cache
+const BUFFER_SHARED_WRITE_COMBINED: usize = 1;
+// MTLLoadAction, MTLStoreAction
+pub const LOAD_CLEAR: usize = 2;
+pub const STORE_DONT_CARE: usize = 0;
+pub const STORE_STORE: usize = 1;
+pub const STORE_RESOLVE: usize = 2;
+// MTLPrimitiveType
+pub const TRIANGLES: usize = 3;
+pub const TRIANGLE_STRIP: usize = 4;
+// MTLCommandBufferStatus
+pub const STATUS_COMPLETED: usize = 4;
+
+/// `MTLRegion`: origin and size of a box of texels.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Region {
+    pub x: usize,
+    pub y: usize,
+    pub z: usize,
+    pub width: usize,
+    pub height: usize,
+    pub depth: usize,
+}
+
+impl Region {
+    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Region {
+        Region { x: x as usize, y: y as usize, z: 0, width: width as usize, height: height as usize, depth: 1 }
+    }
+}
+
+/// `MTLClearColor`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ClearColor {
+    pub red: f64,
+    pub green: f64,
+    pub blue: f64,
+    pub alpha: f64,
+}
+
+impl From<[f32; 4]> for ClearColor {
+    fn from([r, g, b, a]: [f32; 4]) -> ClearColor {
+        ClearColor { red: r as f64, green: g as f64, blue: b as f64, alpha: a as f64 }
+    }
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// The system has no Metal device (a virtual machine without a GPU).
+    NoDevice,
+    /// A Metal call failed.
+    Metal { call: &'static str, message: String },
+    Unsupported(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NoDevice => write!(f, "this system has no Metal device"),
+            Error::Metal { call, message } if message.is_empty() => write!(f, "{call} failed"),
+            Error::Metal { call, message } => write!(f, "{call} failed: {message}"),
+            Error::Unsupported(what) => write!(f, "{what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The object a `new...` call returned, or the error when it is nil.
+/// `error` is the `NSError` the call filled in (or nil).
+///
+/// # Safety
+/// `id` is nil or an object the caller owns; `error` is nil or an `NSError`.
+pub unsafe fn made(call: &'static str, id: Id, error: Id) -> Result<Obj, Error> {
+    unsafe { Obj::owned(id).ok_or_else(|| Error::Metal { call, message: error_text(error) }) }
+}
+
+/// A buffer the CPU writes and the GPU reads. Apple GPUs share memory with
+/// the CPU, so this is the memory the GPU reads: there is no second copy.
+pub struct Buffer {
+    buffer: Option<Obj>,
+    /// Where the bytes are.
+    contents: *mut u8,
+    pub size: usize,
+}
+
+// SAFETY: the pointer is the buffer's own memory; used through `&mut` only.
+unsafe impl Send for Buffer {}
+
+impl Buffer {
+    pub const EMPTY: Buffer = Buffer { buffer: None, contents: std::ptr::null_mut(), size: 0 };
+
+    /// The `MTLBuffer` (nil while empty).
+    pub fn id(&self) -> Id {
+        self.buffer.as_ref().map_or(std::ptr::null_mut(), Obj::id)
+    }
+
+    pub fn write(&mut self, offset: usize, data: &[u8]) {
+        assert!(offset + data.len() <= self.size, "write past the end of a Metal buffer");
+        // SAFETY: the range is inside the buffer, checked above.
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.contents.add(offset), data.len()) };
+    }
+}
+
+pub struct Gpu {
+    /// `id<MTLDevice>`
+    pub device: Obj,
+    /// `id<MTLCommandQueue>`
+    pub queue: Obj,
+    pub name: String,
+}
+
+impl Gpu {
+    /// The system's default GPU and a command queue. Needs no window.
+    pub fn new() -> Result<Gpu, Error> {
+        unsafe {
+            let device = Obj::owned(MTLCreateSystemDefaultDevice()).ok_or(Error::NoDevice)?;
+            let queue = made("newCommandQueue", msg![Id: device.id(), "newCommandQueue"], std::ptr::null_mut())?;
+            let name = string_of(msg![Id: device.id(), "name"]);
+            Ok(Gpu { device, queue, name })
+        }
+    }
+
+    /// A buffer of `size` bytes.
+    pub fn buffer(&self, size: usize) -> Result<Buffer, Error> {
+        let size = size.max(4);
+        unsafe {
+            let id = msg![Id: self.device.id(), "newBufferWithLength:options:", size => usize, BUFFER_SHARED_WRITE_COMBINED => usize];
+            let buffer = made("newBufferWithLength", id, std::ptr::null_mut())?;
+            let contents = msg![*mut c_void: buffer.id(), "contents"] as *mut u8;
+            Ok(Buffer { buffer: Some(buffer), contents, size })
+        }
+    }
+
+    /// Make `buffer` hold at least `size` bytes. A new buffer is larger than
+    /// asked for, so growing is rare; its old content is not kept. (A frame
+    /// that still reads the old buffer keeps it alive: command buffers hold
+    /// a reference to what they use.)
+    pub fn grow(&self, buffer: &mut Buffer, size: usize) -> Result<(), Error> {
+        if buffer.size < size.max(1) {
+            *buffer = self.buffer(size.next_power_of_two().max(4096))?;
+        }
+        Ok(())
+    }
+
+    /// A 2D texture. `samples` > 1 makes it multisampled. `storage`: a
+    /// `MTLStorageMode`, or `None` for the system's default (shared with
+    /// the CPU on Apple GPUs, managed on Intel Macs).
+    pub fn texture(&self, format: usize, width: u32, height: u32, usage: usize, samples: usize, storage: Option<usize>) -> Result<Obj, Error> {
+        unsafe {
+            let d = msg![Id: class!("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
+                format => usize, width as usize => usize, height as usize => usize, false => bool];
+            msg![(): d, "setUsage:", usage => usize];
+            if samples > 1 {
+                msg![(): d, "setTextureType:", TEXTURE_2D_MULTISAMPLE => usize];
+                msg![(): d, "setSampleCount:", samples => usize];
+            }
+            if let Some(storage) = storage {
+                msg![(): d, "setStorageMode:", storage => usize];
+            }
+            made("newTextureWithDescriptor", msg![Id: self.device.id(), "newTextureWithDescriptor:", d => Id], std::ptr::null_mut())
+        }
+    }
+
+    /// Copy `bytes` (rows of `bytes_per_row`) into a region of a texture.
+    ///
+    /// # Safety
+    /// `bytes` holds `region.height` rows of the texture's format.
+    pub unsafe fn replace_region(texture: Id, region: Region, bytes: *const u8, bytes_per_row: usize) {
+        unsafe {
+            msg![(): texture, "replaceRegion:mipmapLevel:withBytes:bytesPerRow:",
+                region => Region, 0 => usize, bytes.cast() => *const c_void, bytes_per_row => usize];
+        }
+    }
+
+    /// A new command buffer of the queue.
+    pub fn command_buffer(&self) -> Result<Obj, Error> {
+        unsafe { Obj::retained(msg![Id: self.queue.id(), "commandBuffer"]).ok_or(Error::Metal { call: "commandBuffer", message: String::new() }) }
+    }
+}
+
+/// A render pass descriptor with one color attachment that is cleared.
+/// `resolve`: the texture the samples of a multisampled `texture` are
+/// averaged into (then the samples themselves are not kept).
+///
+/// # Safety
+/// The ids are textures. The result lives until the autorelease pool ends.
+pub unsafe fn color_pass(texture: Id, clear: ClearColor, resolve: Option<Id>) -> Id {
+    unsafe {
+        let pass = msg![Id: class!("MTLRenderPassDescriptor"), "renderPassDescriptor"];
+        let attachments = msg![Id: pass, "colorAttachments"];
+        let color = msg![Id: attachments, "objectAtIndexedSubscript:", 0 => usize];
+        msg![(): color, "setTexture:", texture => Id];
+        msg![(): color, "setLoadAction:", LOAD_CLEAR => usize];
+        msg![(): color, "setClearColor:", clear => ClearColor];
+        match resolve {
+            Some(resolve) => {
+                msg![(): color, "setResolveTexture:", resolve => Id];
+                msg![(): color, "setStoreAction:", STORE_RESOLVE => usize];
+            }
+            None => msg![(): color, "setStoreAction:", STORE_STORE => usize],
+        }
+        pass
+    }
+}
