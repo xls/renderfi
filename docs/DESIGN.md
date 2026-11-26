@@ -260,6 +260,67 @@ Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
 tree; the bridges come with the platform work. `dump_accessibility()` gives
 tests and AI agents a semantic view of a UI.
 
+### 2.4.4 Native widgets
+
+Some widgets are too complex for boxes and CSS: a node-graph editor, a
+spreadsheet with a million cells, a code editor, an oscilloscope. A **native
+widget** is one node whose measuring, painting, input and accessibility are
+native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
+
+- **Still a normal node.** The type is registered like any other
+  (`Ui::register_native`, or `rfRegisterType` with an `RfNativeWidgetInfo`
+  in `pNext`), so markup, CSS, typed properties, data bindings, layout,
+  z-order, clipping, opacity, transforms, hit testing, focus, Tab order,
+  tooltips and accessibility need no special code. The engine keeps one
+  widget instance per node and drops it with the node.
+- **Callbacks:** measure, paint, event, cursor, properties changed, access.
+  Only paint is required. Coordinates are local to the content box.
+- **Requests, not calls.** A callback gets a context (`WidgetCx`,
+  `RfWidget`) to read from. What it asks for (repaint, layout, a frame,
+  focus, a property change, an action) is applied when it returns. So a
+  widget never sees or makes a half-changed tree, and the C API can refuse
+  re-entrant calls (`RF_ERROR_BUSY`) instead of being undefined.
+- **Actions out.** `cx.emit("graph.connect", payload)` is a normal action
+  (event "emit", `Action::payload`): input still never calls app code.
+- **Caching.** The paint output is a piece of display list kept per node. It
+  is reused until the widget asks for a repaint or its size, scale, opacity,
+  text style, CSS variables or properties change; a widget that only moved
+  is shifted. Measure results are kept per (known size, room). Trees without
+  native widgets pay one branch per hook.
+- **Painting is display-list commands** (`Painter`): the same on fatmap and
+  on every GPU backend, with no per-primitive node overhead. Moves and
+  scales are applied while recording; turned drawing uses the list's
+  transform commands.
+- **Threads.** Instances live on the owner thread; all callbacks run there.
+  Other threads reach a widget through properties (`Remote`, `Transaction`,
+  `DataSender`), which land at the frame boundary as "properties changed".
+  Instances are `Send` because a `Ui` can move to another thread.
+- **Children: simple form now.** A native widget may have child nodes. The
+  engine lays them out by the node's `display`, paints them over the
+  widget's drawing and gives them their own input. Letting the widget place
+  its children (a layout callback) comes later, when a widget needs it.
+- **C and C++.** The spec has `callback` blocks (function pointer types).
+  The table of callbacks is a struct chained through `pNext`; the context,
+  painter and access builder are handles valid during one callback. The
+  C++ wrapper makes a base class with virtual methods from the table.
+  Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
+- **Not yet:** a layout callback for children; the caret area of an input
+  method for native text editors; text layout handles in C (C can measure
+  text, not hit test it); a nested display-list command, which would save
+  the copy of a cached drawing into the frame's list (about 12 ns per
+  command; 1.2 ms for 100 000).
+
+Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
+`cargo run --release -p rf-vulkan --example native_stress`):
+
+| Case | Commands | Widget paint | Whole GPU frame |
+|---|---|---|---|
+| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.2 ms | 0.5 ms |
+| 100 000 rectangles, repainted every frame | 100 000 | 1.6 ms | 4.4 ms |
+| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
+| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
+| Idle | | none | none |
+
 ### 2.5 Layout conventions
 
 - Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing
@@ -410,7 +471,7 @@ regenerates:
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
-| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions |
+| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
@@ -587,6 +648,49 @@ Complex scripts (Arabic, Indic) will use `harfrust` behind an optional
 `complex-shaping` feature rather than a shaper of our own. Unicode tables will be
 generated offline from Unicode data and checked in. Fonts are parsed and laid out
 in Rust; fatmap only rasterizes outlines.
+
+### 5.1 How glyphs are drawn
+
+Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
+
+- **Light hinting** (`rf-text/src/hint.rs`). Like FreeType's "light" mode:
+  only `y` moves, so widths, advances and layout do not change. Per font,
+  once: the shared heights (baseline, x-height, cap height, ascender,
+  descender and their overshoots) are measured from the outlines. Per glyph
+  and device size: the flat parts of the outline are grouped into edges and
+  horizontal stems; edges in a zone go to the zone's pixel row, stems get a
+  whole number of pixels (at least one), and all other points are
+  interpolated. Line baselines are rounded to whole device pixels, so a line
+  shares one grid.
+- **One place for glyph pixels** (`rf-render/src/glyph.rs`), used by the CPU
+  and the GPU backends, so they agree to a level or two. The cache key holds
+  font, glyph, device size, position within the pixel (4 steps on x) and the
+  mode (hinting, smoothing, stem widening).
+- **Smoothing**: gray; LCD (3 samples per pixel across the stripes, FreeType's
+  5-tap filter, RGB / BGR / vertical orders); or on/off pixels.
+- **LCD blending** needs one coverage per color channel. Vulkan uses
+  dual-source blending (`dualSrcBlend`): the fragment shader's second output
+  is what each channel of the target loses. All other shapes output their
+  alpha there, so one pipeline and one draw call still draw everything.
+  fatmap does the same with a multiply and an add. LCD text falls back to
+  gray when the GPU lacks the feature, when the target or the text is not
+  opaque, when the stripe order is unknown, and (for `auto`) at scale 2 and up.
+- **Contrast**: blending is done on encoded colors (§4), which makes light
+  text on dark look thin. The coverage is raised to a power below 1 for light
+  text colors, and stems of small text are widened a little, sideways only
+  (FreeType's and macOS's stem darkening). `Ui::set_text_contrast` (0 to 1)
+  scales both.
+- **CSS** (inherited, so `:root` sets app defaults and a theme can override):
+  `font-smooth: auto | subpixel | grayscale | none` and `text-rendering: auto |
+  optimizeLegibility | geometricPrecision | optimizeSpeed`
+  (`geometricPrecision` turns hinting off for animated or zoomed text).
+- **The screen**: `Ui::set_subpixel_order` (C: `rfSetSubpixelOrder`). The
+  platform layer reports it (`Window::subpixel`: Wayland `wl_output` geometry,
+  X11 `Xft.rgba`, or `RF_SUBPIXEL`).
+
+Gaps: no TrueType bytecode and no horizontal hinting; zones are measured from
+Latin letters only (other scripts get stem fitting but no shared heights);
+transformed text should use `geometricPrecision` and gray smoothing.
 
 Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 `assets/fonts/OFL.txt`), behind the `default-fonts` feature.

@@ -2,7 +2,7 @@
 
 use crate::{Cmd, DisplayList, Fill, FillRule, LineCap, LineJoin, Paint, PathVerb, Rect, Spread, StrokeStyle, Transform};
 use fatmap_sys as fm;
-use rf_text::{FontCollection, FontId, GlyphId, OutlineSink};
+use rf_text::{FontCollection, OutlineSink};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::path::Path;
@@ -82,6 +82,9 @@ impl Surface {
     pub(crate) fn raw(&mut self) -> *mut fm::fm_surface {
         self.raw
     }
+    pub(crate) fn raw_const(&self) -> *const fm::fm_surface {
+        self.raw
+    }
 }
 
 impl Drop for Surface {
@@ -94,6 +97,9 @@ pub(crate) struct Path2D(*mut fm::fm2d_path);
 impl Path2D {
     pub(crate) fn new() -> Path2D {
         Path2D(unsafe { fm::fm2d_path_create() })
+    }
+    pub(crate) fn raw(&self) -> *mut fm::fm2d_path {
+        self.0
     }
 }
 impl Drop for Path2D {
@@ -125,8 +131,8 @@ impl OutlineSink for PathSink<'_> {
 /// Renders display lists with fatmap's 2D canvas engine.
 pub struct FatmapRenderer {
     executor: *mut fm::fm_executor,
-    /// Glyph outlines in font units (y up), flattened once by fatmap per use.
-    glyphs: HashMap<(FontId, GlyphId), Option<Path2D>>,
+    /// Glyph masks (see `crate::glyph`).
+    text: crate::fatmap_text::TextCache,
     /// Vector paths by `Path::id`, with the frame they were last used in.
     paths: HashMap<u64, (Path2D, u64)>,
     /// Shadow images, with the frame they were last used in.
@@ -143,7 +149,8 @@ unsafe impl Send for FatmapRenderer {}
 pub struct RenderStats {
     pub commands: usize,
     pub glyphs: usize,
-    pub cached_glyph_outlines: usize,
+    /// Glyph masks kept for the next frames.
+    pub cached_glyphs: usize,
     pub micros: u128,
 }
 
@@ -154,7 +161,7 @@ impl FatmapRenderer {
         let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
         FatmapRenderer {
             executor,
-            glyphs: HashMap::new(),
+            text: Default::default(),
             paths: HashMap::new(),
             shadows: HashMap::new(),
             images: HashMap::new(),
@@ -173,8 +180,13 @@ impl FatmapRenderer {
         rf_trace::zone!("cpu.render");
         self.frame += 1;
         let mut glyph_count = 0;
-        // paths and paints referenced by deferred commands stay alive until the flush
+        self.text.begin_frame();
+        // LCD text needs an opaque target
+        let lcd = clear >> 24 == 0xFF;
+        let size = (target.width(), target.height());
+        // paths, images and paints referenced by deferred commands stay alive until the flush
         let mut keep_paths: Vec<Path2D> = Vec::new();
+        let mut keep_images: Vec<Surface> = Vec::new();
         let mut keep_paints = KeptPaints::new();
         unsafe {
             let ctx = fm::fm2d_create(target.raw());
@@ -224,29 +236,17 @@ impl FatmapRenderer {
                         fm::fm2d_fill_path(ctx, p.0, fm::FM_FILL_EVENODD);
                         keep_paths.push(p);
                     }
-                    Cmd::Glyphs { color, glyphs } => {
-                        let run = Path2D::new();
-                        for g in glyphs {
-                            let Some(font) = fonts.get(g.font) else { continue };
-                            let entry = self.glyphs.entry((g.font, g.glyph)).or_insert_with(|| {
-                                let p = Path2D::new();
-                                font.outline(g.glyph, &mut PathSink(&p)).then_some(p)
-                            });
-                            let Some(gp) = entry else { continue };
-                            let k = g.size / font.metrics().units_per_em.max(1) as f32;
-                            // snap the baseline to the device pixel grid: crisper text
-                            let y = match transforms.last() {
-                                None => (g.y * scale).round() / scale,
-                                Some(t) if crate::is_axis_aligned(t) && t[3] != 0.0 => ((t[3] * g.y + t[5]).round() - t[5]) / t[3],
-                                Some(_) => g.y, // rotated: there is no pixel row to sit on
-                            };
-                            let m = fm::fm_affine { a: k, b: 0.0, c: 0.0, d: -k, e: g.x, f: y };
-                            fm::fm2d_path_add_path(run.0, gp.0, &m);
-                            glyph_count += 1;
+                    Cmd::Glyphs { color, glyphs, render } => {
+                        match transforms.last() {
+                            None => self.text.draw(ctx, fonts, *color, glyphs, render, scale, lcd, size, &mut keep_images),
+                            Some(t) => match crate::glyph::moved(glyphs, t, scale) {
+                                // only moved: still on the pixel grid (gray: the GPU's
+                                // shader for transforms has no LCD text)
+                                Some(moved) => self.text.draw(ctx, fonts, *color, &moved, render, scale, false, size, &mut keep_images),
+                                None => keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t)),
+                            },
                         }
-                        fm::fm2d_set_fill_color(ctx, *color);
-                        fm::fm2d_fill_path(ctx, run.0, fm::FM_FILL_NONZERO);
-                        keep_paths.push(run);
+                        glyph_count += glyphs.len();
                     }
                     Cmd::Path { path, transform, fill, stroke } => {
                         let id = path.id();
@@ -336,6 +336,7 @@ impl FatmapRenderer {
             }
         }
         drop(keep_paths);
+        drop(keep_images);
         // forget paths not drawn for a while (their owners were dropped or hidden)
         if self.paths.len() > 256 {
             let keep_after = self.frame.saturating_sub(120);
@@ -352,20 +353,19 @@ impl FatmapRenderer {
         self.stats = RenderStats {
             commands: list.cmds.len(),
             glyphs: glyph_count,
-            cached_glyph_outlines: self.glyphs.len(),
+            cached_glyphs: self.text.len(),
             micros: t0.elapsed().as_micros(),
         };
     }
 
-    /// Drop cached outlines (e.g. after fonts are unloaded).
+    /// Drop cached glyphs (e.g. after fonts are unloaded).
     pub fn clear_cache(&mut self) {
-        self.glyphs.clear();
+        self.text.clear();
     }
 }
 
 impl Drop for FatmapRenderer {
     fn drop(&mut self) {
-        self.glyphs.clear();
         if !self.executor.is_null() {
             unsafe { fm::fm_executor_destroy(self.executor) }
         }

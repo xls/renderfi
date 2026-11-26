@@ -13,6 +13,9 @@ use std::fmt::Write;
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessNode {
     pub node: NodeId,
+    /// A part inside a native widget: the id the widget gave it (see
+    /// `Ui::access_action`). 0 for a real node.
+    pub virtual_id: u64,
     /// "button", "textbox", "list", ... (the `role` keywords).
     pub role: String,
     /// Accessible name: `label`, a label next to it, or (leaf-like roles
@@ -45,6 +48,7 @@ impl Ui {
         let root = self.ctx.root()?;
         let node = self.access_role(root).and_then(|r| self.access_node(root, r));
         let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)));
+        kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
         match node {
             Some(mut n) => {
                 n.children = kids;
@@ -53,6 +57,7 @@ impl Ui {
             // the root is a plain box: a group around everything
             None => Some(AccessNode {
                 node: root,
+                virtual_id: 0,
                 role: "group".into(),
                 name: String::new(),
                 value: None,
@@ -134,6 +139,7 @@ impl Ui {
                     let leaf = is_leaf(&role);
                     if let Some(mut a) = self.access_node(c, role) {
                         a.children = self.access_children(c, leaf);
+                        a.children.extend(self.native_access(c)); // the parts inside a native widget (native.rs)
                         out.push(a);
                     }
                 }
@@ -162,6 +168,7 @@ impl Ui {
             None if self.is_type(node, atoms::SVG) => None, // decorative unless labelled
             None if self.has_handler(node, atoms::ON_CLICK) => Some("button".into()),
             None if self.is_type(node, atoms::TEXT) => Some("text".into()),
+            None if self.is_native(node) => Some("group".into()), // native.rs: a group around its parts
             None => None,
         }
     }
@@ -227,6 +234,7 @@ impl Ui {
         };
         Some(AccessNode {
             node,
+            virtual_id: 0,
             role,
             name,
             value,

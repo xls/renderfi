@@ -2,8 +2,9 @@
 //!
 //! A sprite is a region of an atlas page plus where it sits relative to a
 //! whole-pixel origin. Sprites are cached by key:
-//! - glyph: font, glyph, size in device pixels, x position within the pixel
-//!   (4 steps). The baseline is snapped to a whole pixel, like fatmap does.
+//! - glyph: see [`GlyphKey`] (font, glyph, size in device pixels, x position
+//!   within the pixel, and how it is hinted and smoothed). The pixels come
+//!   from `crate::glyph`, which the CPU backend uses too.
 //! - path: path id, the 2x2 part of the device transform, the position within
 //!   the pixel (4 steps each way) and what is drawn (fill rule, stroke style,
 //!   or both paints when one is a gradient).
@@ -12,24 +13,11 @@
 //! tiles and put in pages that are reused every frame.
 
 use super::atlas::{Atlas, PageFormat, Region};
-use crate::fatmap::{Path2D, PathSink, build_path, rasterize_path};
-use crate::{Image, FillRule, Paint, Path, PathVerb, StrokeStyle, Transform};
-use rf_text::{FontCollection, FontId, GlyphId, OutlineSink};
+use crate::fatmap::{Path2D, build_path, rasterize_path};
+use crate::glyph::{self, GlyphKey, NO_BOUNDS, Smoothing, device_bounds, grow, split_subpixel, subpixel_offset};
+use crate::{FillRule, Image, Paint, Path, PathVerb, StrokeStyle, Transform};
+use rf_text::{FontCollection, FontId, GlyphId};
 use std::hash::{Hash, Hasher};
-
-/// Positions within a pixel that get their own sprite (per axis).
-pub const SUBPIXEL_STEPS: i32 = 4;
-
-/// Split a device coordinate into a whole pixel and a subpixel step.
-#[inline]
-pub fn split_subpixel(v: f32) -> (i32, u8) {
-    let q = (v * SUBPIXEL_STEPS as f32).round() as i32;
-    (q.div_euclid(SUBPIXEL_STEPS), q.rem_euclid(SUBPIXEL_STEPS) as u8)
-}
-
-fn subpixel_offset(step: u8) -> f32 {
-    step as f32 / SUBPIXEL_STEPS as f32
-}
 
 use rf_util::FastMap;
 
@@ -41,16 +29,9 @@ pub struct Sprite {
     pub offset: [i32; 2],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GlyphKey {
-    pub font: FontId,
-    pub glyph: GlyphId,
-    /// Bits of the size in device pixels per em.
-    pub size: u32,
-    pub sub_x: u8,
-}
-
 /// A glyph drawn for one transform (rotated or scaled text that stays).
+/// Always gray and not hinted: the pixel rows of the text are not those of
+/// the screen.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TransformedGlyphKey {
     pub font: FontId,
@@ -132,44 +113,6 @@ struct Shape {
     bounds: [f32; 4],
 }
 
-const NO_BOUNDS: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-
-fn grow(b: &mut [f32; 4], x: f32, y: f32) {
-    *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-}
-
-/// Builds a fatmap path from a font outline and tracks its bounds. Control
-/// points are included, so the bounds are safe but can be a little large.
-struct ShapeSink<'a> {
-    path: PathSink<'a>,
-    bounds: [f32; 4],
-}
-
-impl OutlineSink for ShapeSink<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        grow(&mut self.bounds, x, y);
-        self.path.move_to(x, y)
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        grow(&mut self.bounds, x, y);
-        self.path.line_to(x, y)
-    }
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        grow(&mut self.bounds, cx, cy);
-        grow(&mut self.bounds, x, y);
-        self.path.quad_to(cx, cy, x, y)
-    }
-    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
-        grow(&mut self.bounds, c1x, c1y);
-        grow(&mut self.bounds, c2x, c2y);
-        grow(&mut self.bounds, x, y);
-        self.path.cubic_to(c1x, c1y, c2x, c2y, x, y)
-    }
-    fn close(&mut self) {
-        self.path.close()
-    }
-}
-
 fn path_bounds(verbs: &[PathVerb]) -> [f32; 4] {
     let mut b = NO_BOUNDS;
     for v in verbs {
@@ -190,18 +133,6 @@ fn path_bounds(verbs: &[PathVerb]) -> [f32; 4] {
     b
 }
 
-/// Whole-pixel bounds (x0, y0, x1, y1) of `bounds` after `t`. `None` when
-/// empty or not finite.
-fn device_bounds(bounds: &[f32; 4], t: &Transform) -> Option<[i32; 4]> {
-    let mut d = NO_BOUNDS;
-    for (x, y) in [(bounds[0], bounds[1]), (bounds[2], bounds[1]), (bounds[0], bounds[3]), (bounds[2], bounds[3])] {
-        grow(&mut d, t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]);
-    }
-    // the limit keeps the sizes far from integer overflow
-    let ok = d.iter().all(|v| v.abs() < 1.0e7) && d[2] > d[0] && d[3] > d[1];
-    ok.then(|| [d[0].floor() as i32, d[1].floor() as i32, d[2].ceil() as i32, d[3].ceil() as i32])
-}
-
 /// (image id, version, device width, device height)
 type ImageKey = (u64, u64, u32, u32);
 
@@ -211,12 +142,12 @@ pub struct Sprites {
     glyphs: FastMap<GlyphKey, Sprite>,
     transformed_glyphs: FastMap<TransformedGlyphKey, Sprite>,
     paths: FastMap<PathKey, Sprite>,
-    /// Font outlines in font units (y up). `None`: the glyph has no outline.
-    outlines: FastMap<(FontId, GlyphId), Option<Shape>>,
     /// Converted vector paths by `Path::id`. Only needed to draw a new sprite.
     shapes: FastMap<u64, Shape>,
     /// Sprites drawn since the last `take_drawn`.
     drawn: usize,
+    /// Glyph sprites drawn since the last `take_glyphs_drawn`, and the time it took.
+    glyphs_drawn: (usize, std::time::Duration),
     /// Images kept in the atlas: (id, version, device width, height) -> tiles.
     images: FastMap<ImageKey, Vec<(Region, [i32; 2])>>,
     /// The version of each image seen in the last frame. An image that did
@@ -232,9 +163,9 @@ impl Sprites {
             glyphs: FastMap::default(),
             transformed_glyphs: FastMap::default(),
             paths: FastMap::default(),
-            outlines: FastMap::default(),
             shapes: FastMap::default(),
             drawn: 0,
+            glyphs_drawn: (0, std::time::Duration::ZERO),
             images: FastMap::default(),
             image_versions: FastMap::default(),
         }
@@ -252,6 +183,12 @@ impl Sprites {
         std::mem::take(&mut self.drawn)
     }
 
+    /// Glyphs drawn since the last call, and the microseconds that took.
+    pub fn take_glyphs_drawn(&mut self) -> (usize, u128) {
+        let (n, time) = std::mem::take(&mut self.glyphs_drawn);
+        (n, time.as_micros())
+    }
+
     /// Start a frame: the pages for uncached sprites are free again.
     pub fn begin_frame(&mut self) {
         self.atlas.recycle_transient();
@@ -260,7 +197,7 @@ impl Sprites {
         }
     }
 
-    /// Forget every sprite and free the atlas. Font outlines are kept.
+    /// Forget every sprite and free the atlas.
     pub fn reset(&mut self) {
         self.glyphs.clear();
         self.transformed_glyphs.clear();
@@ -271,7 +208,6 @@ impl Sprites {
 
     /// Forget everything made from fonts (call after fonts were unloaded).
     pub fn clear_fonts(&mut self) {
-        self.outlines.clear();
         self.reset();
     }
 
@@ -324,8 +260,12 @@ impl Sprites {
         if let Some(s) = self.glyphs.get(&key) {
             return *s;
         }
-        let size = f32::from_bits(key.size);
-        let sprite = self.draw_glyph(key.font, key.glyph, [size, 0.0, 0.0, size], [key.sub_x, 0], fonts).unwrap_or_default();
+        let t0 = std::time::Instant::now();
+        let mask = glyph::rasterize(fonts, &key, self.atlas.page_size());
+        let format = if matches!(key.mode.smoothing(), Smoothing::Lcd(_)) { PageFormat::Bgra8 } else { PageFormat::A8 };
+        let sprite = self.store_glyph(mask, format);
+        self.glyphs_drawn.0 += 1;
+        self.glyphs_drawn.1 += t0.elapsed();
         self.glyphs.insert(key, sprite);
         sprite
     }
@@ -336,32 +276,19 @@ impl Sprites {
         if let Some(s) = self.transformed_glyphs.get(&key) {
             return *s;
         }
-        let sprite = self.draw_glyph(key.font, key.glyph, key.linear.map(f32::from_bits), key.sub, fonts).unwrap_or_default();
+        let mask = glyph::rasterize_transformed(fonts, key.font, key.glyph, key.linear.map(f32::from_bits), key.sub, self.atlas.page_size());
+        let sprite = self.store_glyph(mask, PageFormat::A8);
         self.transformed_glyphs.insert(key, sprite);
         sprite
     }
 
-    /// Draw a glyph. `linear` maps a 1 em square (y down) to device pixels;
-    /// `sub` is the position within the pixel.
-    fn draw_glyph(&mut self, font_id: FontId, glyph: GlyphId, linear: [f32; 4], sub: [u8; 2], fonts: &FontCollection) -> Option<Sprite> {
-        let font = fonts.get(font_id)?;
-        let em = font.metrics().units_per_em.max(1) as f32;
-        let outline = self.outlines.entry((font_id, glyph)).or_insert_with(|| {
-            let path = Path2D::new();
-            let mut sink = ShapeSink { path: PathSink(&path), bounds: NO_BOUNDS };
-            let bounds = font.outline(glyph, &mut sink).then_some(sink.bounds)?;
-            Some(Shape { path, bounds })
-        });
-        let Shape { path, bounds } = outline.as_ref()?;
-        // font units are y up, device pixels are y down
-        let t = [linear[0] / em, linear[1] / em, -linear[2] / em, -linear[3] / em, subpixel_offset(sub[0]), subpixel_offset(sub[1])];
-        let b = device_bounds(bounds, &t)?;
-        let page = self.atlas.page_size() as i32;
-        if b[2] - b[0] > page || b[3] - b[1] > page {
-            return None; // a glyph larger than a page: text that big should be drawn as a path
-        }
+    /// Put the pixels of a glyph into the atlas. No pixels: an empty sprite.
+    fn store_glyph(&mut self, mask: Option<glyph::GlyphMask>, format: PageFormat) -> Sprite {
+        let Some(mask) = mask else { return Sprite::default() };
         self.drawn += 1;
-        Some(store(&mut self.atlas, PageFormat::A8, false, b, path, &t, Some(&(WHITE, FillRule::NonZero)), None))
+        let region = self.atlas.alloc(format, mask.width, mask.height, false);
+        self.atlas.write(region, &mask.pixels, mask.width as usize);
+        Sprite { region, offset: mask.offset }
     }
 
     /// Sprites that draw one part of `path`, added to `out` with the device

@@ -4,6 +4,7 @@ A fast, retained, reflected UI engine in Rust with a stable Vulkan-style C ABI.
 GPU-first; the CPU backend (fatmap) is the deterministic reference renderer.
 Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 Developer guide (markup, CSS, widgets, app loop, cookbook): [docs/guide/README.md](docs/guide/README.md).
+Widgets in native code (node graphs, huge grids, scopes; Rust, C and C++): [docs/guide/native-widgets.md](docs/guide/native-widgets.md).
 
 **Status: milestone 3 in progress.** Markup, CSS (themes through `var()`,
 transitions, flex, block flow, grid), languages, SVG icons, input, text

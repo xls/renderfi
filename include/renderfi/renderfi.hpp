@@ -57,7 +57,7 @@ public:
     std::string_view getAtomName(RfAtom atom) { const char* pName = nullptr; size_t pNameLength = 0; check(ctx_, rfGetAtomName(ctx_, atom, &pName, &pNameLength), "rfGetAtomName"); return std::string_view(pName, pNameLength); }
     /// Two-call idiom: pass NULL to get the count, then an array.
     std::vector<RfTypeId> enumerateTypes() { uint32_t pCount = 0; check(ctx_, rfEnumerateTypes(ctx_, &pCount, nullptr), "rfEnumerateTypes"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateTypes(ctx_, &pCount, out.data()), "rfEnumerateTypes"); out.resize(pCount); return out; }
-    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults.
+    /// Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.
     RfTypeId registerType(const RfTypeCreateInfo* pCreateInfo) { RfTypeId pType{}; check(ctx_, rfRegisterType(ctx_, pCreateInfo, &pType), "rfRegisterType"); return pType; }
     /// Look a type up by name.
     RfTypeId findType(RfAtom name) { RfTypeId pType{}; check(ctx_, rfFindType(ctx_, name, &pType), "rfFindType"); return pType; }
@@ -128,6 +128,10 @@ public:
     std::string_view dumpAccessibility() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpAccessibility(ctx_, &pText, &pTextLength), "rfDumpAccessibility"); return std::string_view(pText, pTextLength); }
     /// Outline and label the hovered node (type, id, classes, size).
     RfResult setDebugOverlay(RfBool32 enabled) { return check(ctx_, rfSetDebugOverlay(ctx_, enabled), "rfSetDebugOverlay"); }
+    /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
+    RfResult setSubpixelOrder(RfSubpixelOrder order) { return check(ctx_, rfSetSubpixelOrder(ctx_, order), "rfSetSubpixelOrder"); }
+    /// How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.
+    RfResult setTextContrast(float contrast) { return check(ctx_, rfSetTextContrast(ctx_, contrast), "rfSetTextContrast"); }
     /// Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.
     RfResult focus(RfNode node) { return check(ctx_, rfFocus(ctx_, node), "rfFocus"); }
     /// Take the next queued action, or RF_EMPTY.
@@ -138,5 +142,141 @@ public:
 private:
     RfContext ctx_ = nullptr;
 };
+
+/// A native widget's view of its node during one callback. Valid only until the callback returns.
+class Widget {
+public:
+    explicit Widget(RfWidget h) : h_(h) {}
+    RfWidget handle() const { return h_; }
+
+    /// Size, scale, time, focus and computed text style of the widget's node.
+    RfWidgetState getState() { RfWidgetState pState{}; check(nullptr, rfWidgetGetState(h_, &pState), "rfWidgetGetState"); return pState; }
+    /// A property of the widget's node (the default when unset). String data is valid until the callback returns.
+    RfValue getProperty(RfAtom property) { RfValue pValue{}; check(nullptr, rfWidgetGetProperty(h_, property, &pValue), "rfWidgetGetProperty"); return pValue; }
+    /// A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns.
+    std::string_view getVariable(std::string_view name) { const char* pValue = nullptr; size_t pValueLength = 0; check(nullptr, rfWidgetGetVariable(h_, name.data(), name.size(), &pValue, &pValueLength), "rfWidgetGetVariable"); return std::string_view(pValue, pValueLength); }
+    /// Paint the widget again before the next frame is shown.
+    RfResult requestRepaint() { return check(nullptr, rfWidgetRequestRepaint(h_), "rfWidgetRequestRepaint"); }
+    /// Measure and lay out again (the wanted size changed).
+    RfResult requestLayout() { return check(nullptr, rfWidgetRequestLayout(h_), "rfWidgetRequestLayout"); }
+    /// Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going.
+    RfResult requestFrame() { return check(nullptr, rfWidgetRequestFrame(h_), "rfWidgetRequestFrame"); }
+    /// Take the keyboard focus.
+    RfResult focus() { return check(nullptr, rfWidgetFocus(h_), "rfWidgetFocus"); }
+    /// Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
+    RfResult emit(std::string_view name, const RfValue* pPayload) { return check(nullptr, rfWidgetEmit(h_, name.data(), name.size(), pPayload), "rfWidgetEmit"); }
+    /// Set a property of the widget's node (applied when the callback returns).
+    RfResult setProperty(RfAtom property, const RfValue* pValue) { return check(nullptr, rfWidgetSetProperty(h_, property, pValue), "rfWidgetSetProperty"); }
+
+private:
+    RfWidget h_;
+};
+
+/// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback.
+class Painter {
+public:
+    explicit Painter(RfPainter h) : h_(h) {}
+    RfPainter handle() const { return h_; }
+
+    /// A filled rectangle with optional round corners.
+    RfResult rect(const RfRect* pRect, float radius, uint32_t color) { return check(nullptr, rfPaintRect(h_, pRect, radius, color), "rfPaintRect"); }
+    /// A rectangle filled with a gradient from top to bottom.
+    RfResult gradient(const RfRect* pRect, float radius, uint32_t topColor, uint32_t bottomColor) { return check(nullptr, rfPaintGradient(h_, pRect, radius, topColor, bottomColor), "rfPaintGradient"); }
+    /// A border drawn inside a rectangle.
+    RfResult border(const RfRect* pRect, float radius, float width, uint32_t color) { return check(nullptr, rfPaintBorder(h_, pRect, radius, width, color), "rfPaintBorder"); }
+    /// One line of text with its top left corner at (x, y), shaped with the engine's fonts.
+    RfResult text(std::string_view text, const RfTextStyle* pStyle, float x, float y) { return check(nullptr, rfPaintText(h_, text.data(), text.size(), pStyle, x, y), "rfPaintText"); }
+    /// Draw canvas commands (paths with fills and strokes, like rfSetDrawing).
+    RfResult path(const RfDrawCommand* pCommands, size_t commandCount) { return check(nullptr, rfPaintPath(h_, pCommands, commandCount), "rfPaintPath"); }
+    /// An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name.
+    RfResult image(std::string_view name, const RfRect* pRect) { return check(nullptr, rfPaintImage(h_, name.data(), name.size(), pRect), "rfPaintImage"); }
+    /// Cut what is drawn next to a rectangle, until rfPaintPopClip.
+    RfResult pushClip(const RfRect* pRect, float radius) { return check(nullptr, rfPaintPushClip(h_, pRect, radius), "rfPaintPushClip"); }
+    RfResult popClip() { return check(nullptr, rfPaintPopClip(h_), "rfPaintPopClip"); }
+    /// Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction.
+    RfResult pushTransform(const float* pMatrix) { return check(nullptr, rfPaintPushTransform(h_, pMatrix), "rfPaintPushTransform"); }
+    RfResult popTransform() { return check(nullptr, rfPaintPopTransform(h_), "rfPaintPopTransform"); }
+
+private:
+    RfPainter h_;
+};
+
+/// Builds the accessibility nodes inside a native widget. Valid only during the access callback.
+class AccessBuilder {
+public:
+    explicit AccessBuilder(RfAccessBuilder h) : h_(h) {}
+    RfAccessBuilder handle() const { return h_; }
+
+    /// Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children.
+    RfResult begin(uint64_t id, std::string_view role, std::string_view name, const RfRect* pBounds) { return check(nullptr, rfAccessBegin(h_, id, role.data(), role.size(), name.data(), name.size(), pBounds), "rfAccessBegin"); }
+    /// The value of the node begun last (a cell's text, a meter's level).
+    RfResult setValue(std::string_view value) { return check(nullptr, rfAccessSetValue(h_, value.data(), value.size()), "rfAccessSetValue"); }
+    /// An action the node begun last supports ('click', 'select'...).
+    RfResult addAction(std::string_view action) { return check(nullptr, rfAccessAddAction(h_, action.data(), action.size()), "rfAccessAddAction"); }
+    /// Finish the node begun last.
+    RfResult end() { return check(nullptr, rfAccessEnd(h_), "rfAccessEnd"); }
+
+private:
+    RfAccessBuilder h_;
+};
+
+/// A widget written in C++: derive from it, override what the widget needs
+/// (only `paint` is required) and register the class with
+/// `registerNativeWidget<T>`. One object is made per node (the constructor
+/// gets the node's `Widget`) and deleted with the node. All calls come on
+/// the context's owner thread. The `Widget`, `Painter` and `AccessBuilder`
+/// arguments are valid only during the call.
+class NativeWidget {
+public:
+    virtual ~NativeWidget() = default;
+    /// The content size the widget wants for the room offered (infinity:
+    /// as much as wanted). Return false for no size of its own.
+    virtual bool measure(Widget, float /*availableWidth*/, float /*availableHeight*/, float& /*width*/, float& /*height*/) { return false; }
+    /// Draw in local coordinates (the content box). Called only when needed.
+    virtual void paint(Widget widget, Painter painter) = 0;
+    /// Return true when the event was used.
+    virtual bool event(Widget, const RfWidgetEvent&) { return false; }
+    /// The cursor keyword (an atom) at a local position; 0: the node's own.
+    virtual RfAtom cursor(float /*x*/, float /*y*/) { return 0; }
+    virtual void propsChanged(Widget, const RfAtom* /*changed*/, uint32_t /*count*/) {}
+    /// Describe the parts inside the widget to screen readers.
+    virtual void access(Widget, AccessBuilder) {}
+};
+
+/// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
+/// the node type `name`: `<name/>` in markup makes a `T`.
+template <class T>
+RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_view base = "box",
+                              const std::vector<RfPropertyDesc>& properties = {}, const std::vector<RfField>& defaults = {}) {
+    RfNativeWidgetInfo w{};
+    w.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO;
+    // exceptions must not cross into C: a failed call does nothing
+    w.create = [](void*, RfWidget h) -> void* { try { return static_cast<NativeWidget*>(new T(Widget(h))); } catch (...) { return nullptr; } };
+    w.destroy = [](void*, void* p) { delete static_cast<NativeWidget*>(p); };
+    w.measure = [](void* p, RfWidget h, float aw, float ah, float* pw, float* ph) -> RfBool32 {
+        try { return static_cast<NativeWidget*>(p)->measure(Widget(h), aw, ah, *pw, *ph); } catch (...) { return 0; }
+    };
+    w.paint = [](void* p, RfWidget h, RfPainter painter) { try { static_cast<NativeWidget*>(p)->paint(Widget(h), Painter(painter)); } catch (...) {} };
+    w.event = [](void* p, RfWidget h, const RfWidgetEvent* e) -> RfBool32 {
+        try { return static_cast<NativeWidget*>(p)->event(Widget(h), *e); } catch (...) { return 0; }
+    };
+    w.cursor = [](void* p, float x, float y) -> RfAtom { try { return static_cast<NativeWidget*>(p)->cursor(x, y); } catch (...) { return 0; } };
+    w.propsChanged = [](void* p, RfWidget h, const RfAtom* changed, uint32_t count) {
+        try { static_cast<NativeWidget*>(p)->propsChanged(Widget(h), changed, count); } catch (...) {}
+    };
+    w.access = [](void* p, RfWidget h, RfAccessBuilder b) { try { static_cast<NativeWidget*>(p)->access(Widget(h), AccessBuilder(b)); } catch (...) {} };
+    RfTypeCreateInfo ci{};
+    ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    ci.pNext = &w;
+    ci.name = name.data();
+    ci.nameLength = name.size();
+    ci.base = base.data();
+    ci.baseLength = base.size();
+    ci.pProperties = properties.data();
+    ci.propertyCount = static_cast<uint32_t>(properties.size());
+    ci.pDefaults = defaults.data();
+    ci.defaultCount = static_cast<uint32_t>(defaults.size());
+    return ctx.registerType(&ci);
+}
 
 } // namespace rf

@@ -33,18 +33,42 @@ layout(std430, set = 0, binding = 0) readonly buffer Clips {
 };
 #endif
 
-layout(location = 0) out vec4 out_color;
+// Dual-source blending: target = out_color + target * (1 - out_blend), per
+// channel. For everything but LCD text out_blend is the alpha in every
+// channel, which is plain premultiplied source-over. Only the pipeline for
+// batches with LCD text blends this way; the others ignore out_blend.
+layout(location = 0, index = 0) out vec4 out_color;
+layout(location = 0, index = 1) out vec4 out_blend;
 
 const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
 const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
 const uint KIND_TARGET = 4u; // a render target: u_color is its texture
+const uint KIND_LCD = 5u;    // LCD text: u_color holds a coverage per channel
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
 
 
+
+// Text coverage with its contrast exponent (see rf-render/src/glyph.rs).
+// `gamma` is 0 for none: path masks, and text whose color needs none.
+float text_coverage(float coverage, float gamma) {
+    return gamma > 0.0 ? pow(coverage, gamma) : coverage;
+}
+
+// LCD text: the color page holds the coverage of each color channel. It is
+// never inside a transform (the stripes of the screen do not turn with it).
+void lcd_text(ivec2 texel, vec4 tint, float gamma, out vec4 color, out vec4 blend) {
+    vec3 coverage = texelFetch(u_color, texel, 0).rgb;
+    if (gamma > 0.0) {
+        coverage = pow(coverage, vec3(gamma));
+    }
+    // the alpha channel of the target follows the green (middle) stripe
+    color = tint * coverage.rgbg;
+    blend = tint.a * coverage.rgbg;
+}
 
 // Part of the pixel at center `p` that is inside the rectangle `r`. Exact.
 float box_coverage(vec2 p, vec4 r) {
@@ -193,7 +217,7 @@ vec4 transformed(vec2 p) {
     if ((v_kind & KIND_LOCAL) == 0u) {
         // a sprite drawn for this transform: device pixels, as without one
         if (kind == KIND_MASK) {
-            color = v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r;
+            color = v_color0 * text_coverage(texelFetch(u_mask, ivec2(p) + v_texel, 0).r, v_shape.x);
         } else if (kind == KIND_TARGET) {
             color = target_color(p);
         } else {
@@ -212,7 +236,7 @@ vec4 transformed(vec2 p) {
         vec4 border = v_border * (outer - inner);
         color = border + fill * (1.0 - border.a);
     } else if (kind == KIND_MASK) {
-        color = v_color0 * filtered(u_mask, q).r;
+        color = v_color0 * text_coverage(filtered(u_mask, q).r, v_shape.x);
     } else if (kind == KIND_SHADOW) {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
@@ -234,10 +258,12 @@ void main() {
 #ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
         out_color = transformed(p);
+        out_blend = out_color.aaaa;
         return;
     }
 #endif
     vec4 color;
+    vec4 blend;
     if (v_kind == KIND_RECT) {
         float radius = v_shape.x;
         float width = v_shape.y;
@@ -252,7 +278,9 @@ void main() {
         vec4 border = v_border * (outer - inner);
         color = border + fill * (1.0 - border.a); // border over fill
     } else if (v_kind == KIND_MASK) {
-        color = v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r;
+        color = v_color0 * text_coverage(texelFetch(u_mask, ivec2(p) + v_texel, 0).r, v_shape.x);
+    } else if (v_kind == KIND_LCD) {
+        lcd_text(ivec2(p) + v_texel, v_color0, v_shape.x, color, blend);
     } else if (v_kind == KIND_SHADOW) {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
@@ -263,5 +291,9 @@ void main() {
         color = texelFetch(u_color, ivec2(p) + v_texel, 0);
     }
     float clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    if (v_kind != KIND_LCD) {
+        blend = color.aaaa;
+    }
     out_color = color * clip;
+    out_blend = blend * clip;
 }

@@ -248,25 +248,27 @@ fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
     if l.spans.is_empty() {
         // one style: its current color (no new layout needed when it changes)
-        dl.glyphs(with_opacity(l.style.text.color, op), glyphs.iter().map(glyph).collect());
+        let color = with_opacity(l.style.text.color, op);
+        dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color));
         return;
     }
     let color_at = |cluster: usize| {
         let i = l.spans.partition_point(|&(end, _)| end <= base + cluster).min(l.spans.len() - 1);
         frame.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
     };
+    let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color));
     let mut run = Vec::new();
     let mut color = None;
     for g in glyphs {
-        let c = color_at(g.cluster);
+        let c = with_opacity(color_at(g.cluster), op);
         if color.is_some_and(|x| x != c) {
-            dl.glyphs(with_opacity(color.unwrap(), op), std::mem::take(&mut run));
+            flush(dl, color.unwrap(), std::mem::take(&mut run));
         }
         color = Some(c);
         run.push(glyph(g));
     }
     if let Some(c) = color {
-        dl.glyphs(with_opacity(c, op), run);
+        flush(dl, c, run);
     }
 }
 

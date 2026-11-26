@@ -59,6 +59,8 @@ pub(crate) struct FontInfo {
     /// GSUB table and its resolved ligature / single substitution lookups.
     pub gsub: Option<(Tab, crate::gsub::Gsub)>,
     pub gdef: Option<Tab>,
+    /// Hinting zones, measured on first use.
+    pub zones: std::sync::OnceLock<crate::Zones>,
 }
 
 const TAG_TTCF: [u8; 4] = *b"ttcf";
@@ -168,6 +170,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         gpos_lookups,
         gsub,
         gdef,
+        zones: Default::default(),
     })
 }
 

@@ -169,17 +169,32 @@ impl Prepared {
         if self.items.is_empty() || content.width <= 0.0 || content.height <= 0.0 {
             return;
         }
+        dl.push_clip(content, 0.0);
+        self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        dl.pop_clip();
+    }
+
+    /// Draw into `dl` through the transform `t` (not clipped).
+    pub(crate) fn draw_with(&self, dl: &mut DisplayList, t: rf_render::Transform, opacity: f32) {
         let fade = |c: u32| {
             let a = ((c >> 24) as f32 * opacity).round() as u32;
             (a.min(255) << 24) | (c & 0x00FF_FFFF)
         };
-        let t = [1.0, 0.0, 0.0, 1.0, content.x, content.y];
-        dl.push_clip(content, 0.0);
         for item in &self.items {
             let (path, fill, stroke) = match item {
                 Item::Path(path, fill, stroke) => (path, fill, stroke),
-                Item::Rect(r, radius, color) => {
-                    dl.rect(Rect::new(content.x + r.x, content.y + r.y, r.width, r.height), *radius, rf_render::Fill::Solid(fade(*color)));
+                // a box stays a box under a move and a scale
+                Item::Rect(r, radius, color) if t[1] == 0.0 && t[2] == 0.0 && t[0] > 0.0 && t[3] > 0.0 => {
+                    let rect = Rect::new(t[4] + r.x * t[0], t[5] + r.y * t[3], r.width * t[0], r.height * t[3]);
+                    dl.rect(rect, *radius * t[0].min(t[3]), rf_render::Fill::Solid(fade(*color)));
+                    continue;
+                }
+                // turned or sheared: draw it as a path
+                Item::Rect(r, _, color) => {
+                    use PathVerb::{Close, LineTo, MoveTo};
+                    let (x1, y1) = (r.x + r.width, r.y + r.height);
+                    let path = Arc::new(Path::new(vec![MoveTo(r.x, r.y), LineTo(x1, r.y), LineTo(x1, y1), LineTo(r.x, y1), Close]));
+                    dl.path(path, t, Some((Paint::Solid(fade(*color)), FillRule::NonZero)), None);
                     continue;
                 }
             };
@@ -190,7 +205,6 @@ impl Prepared {
             });
             dl.path(path.clone(), t, fill, stroke);
         }
-        dl.pop_clip();
     }
 }
 

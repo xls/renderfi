@@ -262,6 +262,8 @@ Notes:
 | `ui.render_into(&mut surface, scale)` | `update` and draw with the CPU renderer into a `Surface` (`surface size / scale` is the viewport) |
 | `ui.render(w, h, scale) -> Surface`, `render_to_png(path, w, h, scale)` | the same into a new surface, headless |
 | `ui.set_pixel_scale(scale)` | box edges snap to this pixel grid. `render_into` sets it. GPU apps set it before `prepare_frame` |
+| `ui.set_subpixel_order(order)` | the color stripes of the screen (`window.subpixel()` knows them), for LCD text: see [Crisp text](css.md#crisp-text). `rf_app::Renderer::draw` sets it |
+| `ui.set_text_contrast(c)` | 0 to 1: how much light text and small strokes are strengthened (default 0.5) |
 | `ui.now()`, `ui.set_time(secs)`, `ui.use_real_time()` | the clock of transitions, animations and tooltips. A fixed clock makes tests and recordings repeatable |
 
 Hover, press and focus changes only restyle. Paint-only changes (colors, opacity, shadows, theme variables) keep the layout. An unchanged frame costs about nothing.

@@ -64,7 +64,7 @@ use super::clipboard::{TextFormat, best_offer};
 use super::ime::Preedit;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
-use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, WindowDesc, WindowId};
+use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, Subpixel, WindowDesc, WindowId};
 
 /// Logical pixels scrolled by one wheel notch.
 const WHEEL_NOTCH_PX: f32 = 48.0;
@@ -375,6 +375,23 @@ struct Output {
     /// Name in the registry, for `global_remove`.
     global: u32,
     scale: i32,
+    subpixel: Subpixel,
+}
+
+/// The stripe layout from a `wl_output` geometry event. The event tells the
+/// layout of the panel itself: on a rotated or flipped output the stripes
+/// run another way, so nothing is claimed there.
+fn output_subpixel(subpixel: i32, transform: i32) -> Subpixel {
+    use p::wl_output as o;
+    match subpixel {
+        _ if transform != o::TRANSFORM_NORMAL => Subpixel::Unknown,
+        o::SUBPIXEL_NONE => Subpixel::None,
+        o::SUBPIXEL_HORIZONTAL_RGB => Subpixel::Rgb,
+        o::SUBPIXEL_HORIZONTAL_BGR => Subpixel::Bgr,
+        o::SUBPIXEL_VERTICAL_RGB => Subpixel::VerticalRgb,
+        o::SUBPIXEL_VERTICAL_BGR => Subpixel::VerticalBgr,
+        _ => Subpixel::Unknown,
+    }
 }
 
 struct ShmBuffer {
@@ -815,6 +832,15 @@ impl Conn {
 
     /// The integer scale: what the compositor prefers, or the largest scale
     /// of the outputs the window is on.
+    /// The stripe layout of the outputs the window is on, when they agree.
+    fn subpixel(&self, w: &Win) -> Subpixel {
+        let mut on = self.outputs.iter().filter(|o| w.outputs.contains(&o.proxy)).map(|o| o.subpixel);
+        match on.next() {
+            Some(first) if on.all(|s| s == first) => first,
+            _ => Subpixel::Unknown,
+        }
+    }
+
     fn integer_scale(&self, w: &Win) -> u32 {
         let s = w.preferred_scale.unwrap_or_else(|| {
             self.outputs.iter().filter(|o| w.outputs.contains(&o.proxy)).map(|o| o.scale).max().unwrap_or(1)
@@ -865,11 +891,21 @@ impl Conn {
             Kind::Pointer => self.on_pointer(raw),
             Kind::Keyboard => self.on_keyboard(raw),
             Kind::Output => {
-                if let (p::wl_output::EV_SCALE, [Arg::Int(scale)]) = (raw.opcode, raw.args.as_slice()) {
-                    if let Some(o) = self.outputs.iter_mut().find(|o| o.proxy == raw.proxy) {
-                        o.scale = *scale;
+                let output = self.outputs.iter_mut().find(|o| o.proxy == raw.proxy);
+                match (raw.opcode, raw.args.as_slice()) {
+                    (p::wl_output::EV_SCALE, [Arg::Int(scale)]) => {
+                        if let Some(o) = output {
+                            o.scale = *scale;
+                        }
+                        self.announce_all();
                     }
-                    self.announce_all();
+                    // x, y, physical width and height, subpixel, make, model, transform
+                    (p::wl_output::EV_GEOMETRY, [_, _, _, _, Arg::Int(subpixel), _, _, Arg::Int(transform)]) => {
+                        if let Some(o) = output {
+                            o.subpixel = output_subpixel(*subpixel, *transform);
+                        }
+                    }
+                    _ => {}
                 }
             }
             Kind::Surface => self.on_surface(raw),
@@ -936,7 +972,7 @@ impl Conn {
                         let proxy = bind(self.core.output, 4);
                         if !proxy.is_null() {
                             self.listen(proxy, Kind::Output);
-                            self.outputs.push(Output { proxy, global: name, scale: 1 });
+                            self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown });
                         }
                     }
                     "wp_viewporter" if self.viewporter.is_null() => {
@@ -1948,6 +1984,11 @@ struct WaylandWindow {
 impl WindowImpl for WaylandWindow {
     fn id(&self) -> WindowId {
         self.id
+    }
+
+    fn subpixel(&self) -> Subpixel {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(Subpixel::Unknown, |i| conn.subpixel(&conn.windows[i]))
     }
 
     fn size(&self) -> (u32, u32, f32) {

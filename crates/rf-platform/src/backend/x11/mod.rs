@@ -33,7 +33,7 @@ use super::ime::Preedit;
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
-use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, WindowDesc, WindowId};
+use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, Subpixel, WindowDesc, WindowId};
 
 /// Logical pixels scrolled by one wheel notch (same as on Wayland).
 const WHEEL_NOTCH_PX: f32 = 48.0;
@@ -44,13 +44,20 @@ const FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
 // Pure helpers (unit tested)
 // ---------------------------------------------------------------------------
 
+/// The value of `name` (like "Xft.dpi") in the X resource database text.
+fn resource<'a>(resources: &'a str, name: &str) -> Option<&'a str> {
+    resources.lines().find_map(|line| line.trim().strip_prefix(name)?.trim_start().strip_prefix(':')).map(str::trim)
+}
+
 /// Finds `Xft.dpi` in the X resource database text.
 fn parse_xft_dpi(resources: &str) -> Option<f32> {
-    resources
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("Xft.dpi:"))
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .filter(|dpi| dpi.is_finite() && *dpi > 0.0)
+    resource(resources, "Xft.dpi").and_then(|v| v.parse::<f32>().ok()).filter(|dpi| dpi.is_finite() && *dpi > 0.0)
+}
+
+/// `Xft.rgba` in the X resource database text: the stripe layout the
+/// desktop draws its text for.
+fn parse_xft_rgba(resources: &str) -> Subpixel {
+    resource(resources, "Xft.rgba").and_then(Subpixel::parse).unwrap_or_default()
 }
 
 /// The scale: `RF_SCALE` wins, then `Xft.dpi`, then 1. Kept in a sane range.
@@ -167,6 +174,8 @@ struct Conn {
     /// Server time of the last input event (0 = CurrentTime).
     last_time: c_ulong,
     scale: f32,
+    /// From `Xft.rgba`.
+    subpixel: Subpixel,
     windows: Vec<XWin>,
     events: Vec<Event>,
     /// Font cursors made so far.
@@ -670,6 +679,7 @@ impl X11Backend {
             let resources = (x.XResourceManagerString)(display);
             let resources = (!resources.is_null()).then(|| CStr::from_ptr(resources).to_string_lossy().into_owned());
             let scale = pick_scale(std::env::var("RF_SCALE").ok().as_deref(), resources.as_deref());
+            let subpixel = resources.as_deref().map(parse_xft_rgba).unwrap_or_default();
             // With this, a held key sends presses only (no fake releases).
             let mut supported: c_int = 0;
             (x.XkbSetDetectableAutoRepeat)(display, 1, &mut supported);
@@ -717,6 +727,7 @@ impl X11Backend {
                 max_property_bytes,
                 last_time: 0,
                 scale,
+                subpixel,
                 windows: Vec::new(),
                 events: Vec::new(),
                 cursors: Vec::new(),
@@ -791,6 +802,10 @@ struct X11Window {
 impl WindowImpl for X11Window {
     fn id(&self) -> WindowId {
         self.id
+    }
+
+    fn subpixel(&self) -> Subpixel {
+        self.conn.borrow().subpixel
     }
 
     fn size(&self) -> (u32, u32, f32) {
@@ -871,6 +886,15 @@ const _: () = assert!(size_of::<c_long>() == size_of::<c_ulong>() && size_of::<X
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xft_rgba_is_found() {
+        assert_eq!(parse_xft_rgba("Xft.dpi:\t144\nXft.rgba:\trgb\nXft.antialias:\t1\n"), Subpixel::Rgb);
+        assert_eq!(parse_xft_rgba("Xft.rgba: vbgr"), Subpixel::VerticalBgr);
+        assert_eq!(parse_xft_rgba("Xft.rgba: none"), Subpixel::None);
+        assert_eq!(parse_xft_rgba("Xft.rgba: stripes"), Subpixel::Unknown);
+        assert_eq!(parse_xft_rgba("Xft.dpi: 96"), Subpixel::Unknown);
+    }
 
     #[test]
     fn xft_dpi_is_found() {

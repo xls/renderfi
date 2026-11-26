@@ -32,6 +32,31 @@ pub enum VerticalAlign {
     Bottom,
 }
 
+/// `font-smooth`: how text edges are smoothed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FontSmooth {
+    /// LCD (subpixel) smoothing where it works well, else gray.
+    #[default]
+    Auto,
+    Subpixel,
+    Grayscale,
+    /// On/off pixels.
+    None,
+}
+
+/// `text-rendering`: what matters most when glyphs are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextRendering {
+    #[default]
+    Auto,
+    /// Glyphs are fitted to the pixel rows (the same as `Auto`).
+    OptimizeLegibility,
+    /// The exact outlines, no hinting: for animated or zoomed text.
+    GeometricPrecision,
+    /// Hinting, and never LCD smoothing.
+    OptimizeSpeed,
+}
+
 /// Inherited text properties.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -43,6 +68,8 @@ pub struct TextStyle {
     pub align: TextAlign,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
+    pub smooth: FontSmooth,
+    pub rendering: TextRendering,
 }
 
 /// One CSS box shadow.
@@ -446,6 +473,8 @@ impl TextStyle {
         line_height: 1.25,
         align: TextAlign::Start,
         nowrap: false,
+        smooth: FontSmooth::Auto,
+        rendering: TextRendering::Auto,
     };
 }
 
@@ -611,6 +640,22 @@ pub fn compute_layered(
             })
             .unwrap_or(parent_text.align),
         nowrap: set(a::WHITE_SPACE).map(|v| matches!(atom(v), a::NOWRAP | a::PRE)).unwrap_or(parent_text.nowrap),
+        smooth: set(a::FONT_SMOOTH)
+            .map(|v| match atom(v) {
+                x if x == a::SUBPIXEL => FontSmooth::Subpixel,
+                x if x == a::GRAYSCALE => FontSmooth::Grayscale,
+                x if x == a::NONE => FontSmooth::None,
+                _ => FontSmooth::Auto,
+            })
+            .unwrap_or(parent_text.smooth),
+        rendering: set(a::TEXT_RENDERING)
+            .map(|v| match atom(v) {
+                x if x == a::OPTIMIZELEGIBILITY => TextRendering::OptimizeLegibility,
+                x if x == a::GEOMETRICPRECISION => TextRendering::GeometricPrecision,
+                x if x == a::OPTIMIZESPEED => TextRendering::OptimizeSpeed,
+                _ => TextRendering::Auto,
+            })
+            .unwrap_or(parent_text.rendering),
     };
 
     let vertical_align = match atom(g(a::VERTICAL_ALIGN)) {

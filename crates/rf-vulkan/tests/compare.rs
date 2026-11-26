@@ -3,8 +3,12 @@
 
 mod common;
 
-use common::{Limits, compare, renderer};
-use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, LineCap, LineJoin, Paint, Path, PathVerb, Rect, Spread, StrokeStyle};
+use common::{Limits, compare, compare_on, renderer};
+use rf_render::{
+    DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, LineCap, LineJoin, Paint, Path, PathVerb, Rect, Smoothing, Spread, StrokeStyle, SubpixelOrder,
+    Surface, TextRender,
+};
+use rf_vulkan::{VulkanOptions, VulkanRenderer};
 use rf_text::{Font, FontCollection, FontId};
 use std::sync::Arc;
 
@@ -150,6 +154,100 @@ fn text_at_whole_pixels_matches_closely() {
         dl.glyphs(0xFFFF_FFFF, vec![g]);
     }
     compare(&mut gpu, "text-whole-pixels", &dl, &fonts, 350, 60, 1.0, Limits { exact: 2, edge_fraction: 0.0, worst: 2 });
+}
+
+/// Small text in every way it can be drawn, on a light and a dark panel.
+fn text_modes(fonts: &FontCollection, font: FontId, smoothing: Smoothing) -> DisplayList {
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 70.0), 0.0, Fill::Solid(0xFFF4_F4F4));
+    dl.rect(Rect::new(0.0, 70.0, 300.0, 70.0), 0.0, Fill::Solid(0xFF1E_1F22));
+    let base = TextRender { smoothing, ..TextRender::default() };
+    let line = |dl: &mut DisplayList, color: u32, s: &str, x: f32, y: f32, size: f32, render: TextRender| {
+        dl.glyphs_with(color, text(fonts, font, s, x, y, size), render);
+    };
+    for (top, color) in [(0.0, 0xFF1A_1A1Au32), (70.0, 0xFFE6_E6E6)] {
+        line(&mut dl, color, "Hinted 11 px: Extrude Bevel Inset 0123", 6.3, top + 14.4, 11.0, base);
+        line(&mut dl, color, "Hinted 13 px: minimum illegal fjord", 6.6, top + 30.0, 13.0, base);
+        line(&mut dl, color, "Not hinted 12 px: geometric precision", 6.0, top + 45.7, 12.0, TextRender { hint: false, ..base });
+        line(&mut dl, color, "No contrast 12 px: plain coverage", 6.25, top + 60.2, 12.0, TextRender { contrast: 0.0, ..base });
+    }
+    // colored text, and text cut by a rounded clip
+    line(&mut dl, 0xFF4A_8CFF, "accent", 250.0, 86.0, 13.0, base);
+    dl.push_clip(Rect::new(236.0, 20.0, 50.0, 30.0), 8.0);
+    line(&mut dl, 0xFFC0_2020, "clipped clip", 230.0, 34.0, 16.0, base);
+    dl.pop_clip();
+    dl
+}
+
+/// Pixels with a color tint (channels far apart): the fringes of LCD text.
+fn tinted_pixels(s: &Surface, rows: std::ops::Range<usize>) -> usize {
+    let tinted = |p: &u32| {
+        let (r, g, b) = ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
+        r.max(g).max(b) - r.min(g).min(b) > 24
+    };
+    s.rows().skip(rows.start).take(rows.len()).map(|row| row.iter().filter(|p| tinted(p)).count()).sum()
+}
+
+/// Rows of `text_modes` that hold only gray text on a gray panel.
+const GRAY_ROWS: std::ops::Range<usize> = 96..140;
+
+#[test]
+fn hinted_gray_text_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let dl = text_modes(&fonts, font, Smoothing::Gray);
+    // both backends blend the same glyph masks: only rounding differs
+    let limits = Limits { exact: 2, edge_fraction: 0.001, worst: 24 };
+    let (_, image) = compare_on(&mut gpu, "text-hinted-gray", &dl, &fonts, 300, 140, 1.0, 0xFF20_2428, limits);
+    assert_eq!(tinted_pixels(&image, GRAY_ROWS), 0, "gray smoothing has no color fringes");
+    compare(&mut gpu, "text-hinted-gray-1.5x", &dl, &fonts, 450, 210, 1.5, limits);
+    assert_eq!(gpu.stats().draws, 1);
+    // on/off pixels
+    let dl = text_modes(&fonts, font, Smoothing::None);
+    compare(&mut gpu, "text-aliased", &dl, &fonts, 300, 140, 1.0, limits);
+}
+
+#[test]
+fn lcd_text_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    if !gpu.lcd_text() {
+        eprintln!("SKIPPED: this GPU has no dual-source blending");
+        return;
+    }
+    let (fonts, font) = fonts();
+    // The CPU blends LCD text with a multiply and an add, the GPU in one
+    // step: a level or two of rounding per channel.
+    let limits = Limits { exact: 3, edge_fraction: 0.001, worst: 24 };
+    for (name, order) in [("rgb", SubpixelOrder::Rgb), ("bgr", SubpixelOrder::Bgr), ("vrgb", SubpixelOrder::VRgb), ("vbgr", SubpixelOrder::VBgr)] {
+        let dl = text_modes(&fonts, font, Smoothing::Lcd(order));
+        let (_, image) = compare_on(&mut gpu, &format!("text-lcd-{name}"), &dl, &fonts, 300, 140, 1.0, 0xFF20_2428, limits);
+        assert!(tinted_pixels(&image, GRAY_ROWS) > 200, "{name}: LCD text has color fringes");
+        // the two large panels are drawn with the plain blend; the text and
+        // the small shapes between it share one batch with the LCD blend
+        assert_eq!(gpu.stats().draws, 2, "{name}");
+    }
+    let dl = text_modes(&fonts, font, Smoothing::Lcd(SubpixelOrder::Rgb));
+    compare(&mut gpu, "text-lcd-1.5x", &dl, &fonts, 450, 210, 1.5, limits);
+
+    // a target that is not opaque: both backends draw LCD text gray
+    let (_, image) = compare_on(&mut gpu, "text-lcd-on-transparent", &dl, &fonts, 300, 140, 1.0, 0x8020_2428, limits);
+    assert_eq!(tinted_pixels(&image, GRAY_ROWS), 0, "no LCD text on a target with alpha");
+}
+
+#[test]
+fn lcd_text_is_gray_without_dual_source_blending() {
+    // what a GPU without the dualSrcBlend feature does
+    let Ok(mut gpu) = VulkanRenderer::new(&VulkanOptions { lcd_text: Some(false), ..Default::default() }) else { return };
+    assert!(!gpu.lcd_text());
+    let (fonts, font) = fonts();
+    let lcd = text_modes(&fonts, font, Smoothing::Lcd(SubpixelOrder::Rgb));
+    let gray = text_modes(&fonts, font, Smoothing::Gray);
+    let image = gpu.render_to_surface(&lcd, &fonts, 300, 140, 1.0, 0xFF20_2428).unwrap();
+    assert_eq!(tinted_pixels(&image, GRAY_ROWS), 0);
+    // the same picture as gray text, and the other shapes still match fatmap
+    let same = gpu.render_to_surface(&gray, &fonts, 300, 140, 1.0, 0xFF20_2428).unwrap();
+    assert_eq!(image.hash(), same.hash());
+    compare(&mut gpu, "text-gray-no-dual-source", &gray, &fonts, 300, 140, 1.0, Limits { exact: 2, edge_fraction: 0.001, worst: 24 });
 }
 
 fn star(cx: f32, cy: f32, r: f32) -> Vec<PathVerb> {

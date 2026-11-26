@@ -16,6 +16,8 @@ pub enum Item {
     Enum(Enum),
     Struct(Struct),
     Fn(Func),
+    /// A function pointer type the app implements (same shape as a function; no thread).
+    Callback(Func),
     Type(NodeType),
 }
 
@@ -236,7 +238,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     let (ty, name, array) = split_type_name(&t).map_err(err)?;
                     s.fields.push(Field { ty, name, array, len, doc });
                 }
-                Item::Fn(f) => {
+                Item::Fn(f) | Item::Callback(f) => {
                     let doc = take_doc(&mut t, 3);
                     let dir = match t[0].as_str() {
                         "in" => Dir::In,
@@ -350,6 +352,15 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                 let thread = t[thread_pos]["thread=".len()..].to_string();
                 open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, doc, params: Vec::new() }));
             }
+            "callback" => {
+                let doc = take_doc(&mut t, 4);
+                // callback <Name> -> <ret...>
+                if t.get(2).map(String::as_str) != Some("->") || t.len() < 4 {
+                    return Err(err("expected callback <Name> -> <c-type>".into()));
+                }
+                let ret = CType::parse(&t[3..].join(" "));
+                open = Some(Item::Callback(Func { name: t[1].clone(), ret, thread: String::new(), doc, params: Vec::new() }));
+            }
             "type" => {
                 let doc = take_doc(&mut t, 2);
                 let base = if t.len() >= 4 && t[2] == ":" { Some(t[3].clone()) } else { None };
@@ -445,9 +456,10 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                 known.insert(s.name.clone());
                 structs.insert(s.name.clone());
             }
-            Item::Fn(f) => {
+            Item::Fn(f) | Item::Callback(f) => {
                 def(&f.name)?;
-                if !["free", "any", "owner"].contains(&f.thread.as_str()) {
+                let callback = matches!(item, Item::Callback(_));
+                if !callback && !["free", "any", "owner"].contains(&f.thread.as_str()) {
                     return Err(format!(" {}: thread must be free|any|owner", f.name));
                 }
                 if !known.contains(&f.ret.base) || (f.ret.ptr == 0 && structs.contains(&f.ret.base)) {
@@ -471,6 +483,10 @@ pub fn validate(spec: &Spec) -> Result<(), String> {
                     if p.ty.base == "char" && p.ty.ptr == 1 && p.dir == Dir::In && p.len.is_none() {
                         return Err(format!(" {}({}): strings are pointer + length (add len=)", f.name, p.name));
                     }
+                }
+                if callback {
+                    // usable as a struct field from here on
+                    known.insert(f.name.clone());
                 }
             }
             Item::Type(t) => {
@@ -512,6 +528,9 @@ impl Spec {
     }
     pub fn funcs(&self) -> impl Iterator<Item = &Func> {
         self.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some(f) } else { None })
+    }
+    pub fn callbacks(&self) -> impl Iterator<Item = &Func> {
+        self.items.iter().filter_map(|i| if let Item::Callback(f) = i { Some(f) } else { None })
     }
     pub fn node_types(&self) -> impl Iterator<Item = &NodeType> {
         self.items.iter().filter_map(|i| if let Item::Type(t) = i { Some(t) } else { None })

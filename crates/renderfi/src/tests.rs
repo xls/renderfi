@@ -2206,7 +2206,8 @@ fn textarea_selection_paints_line_by_line_to_the_edge() {
     assert!(selected(px(c.width - 3.0, 1.0)), "so does the empty line");
     assert!(!selected(px(c.width - 3.0, 2.0)), "the last selected line stops at the caret");
     assert!(!selected(px(c.width - 3.0, 3.0)));
-    assert!(!selected(px(1.0, 0.0)), "before the selection start");
+    // the top row of the line, above the letters
+    assert!(!selected(s.pixel((c.x + 1.0) as u32, (c.y + 1.0) as u32) & 0xFF), "before the selection start");
 }
 
 #[test]
@@ -2258,6 +2259,67 @@ fn state_changes_restyle_only_what_rules_can_affect_but_still_apply() {
     let s = ui.render(100, 100, 1.0);
     assert_eq!(s.pixel(5, 5), 0xFF00_0000);
     assert_ne!(s.pixel(5, 25), 0xFF00_FF00);
+}
+
+#[test]
+fn font_smooth_and_text_rendering_come_from_css_and_the_screen() {
+    use rf_render::{Cmd, Smoothing, SubpixelOrder, TextRender};
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box id="page">
+                 <text id="plain" text="plain"/>
+                 <box class="exact"><text id="exact" text="exact"/></box>
+                 <text id="gray" text="gray" style="font-smooth: grayscale"/>
+                 <text id="mono" text="mono" style="font-smooth: none"/>
+                 <text id="fast" text="fast" style="text-rendering: optimizeSpeed"/>
+                 <text id="forced" text="forced" style="font-smooth: subpixel"/>
+                 <text id="faded" text="faded" style="opacity: 0.5"/>
+                 <text id="alpha" text="alpha" style="color: #ffffff80"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_stylesheet("t", ".exact { text-rendering: geometricPrecision }").unwrap();
+    // the render mode of each text, in document order
+    let modes = |ui: &mut Ui, scale: f32| -> Vec<TextRender> {
+        ui.set_pixel_scale(scale);
+        ui.update(400.0, 300.0);
+        ui.display_list().cmds.iter().filter_map(|c| if let Cmd::Glyphs { render, .. } = c { Some(*render) } else { None }).collect()
+    };
+    let contrast = TextRender::CONTRAST;
+    let gray = TextRender { smoothing: Smoothing::Gray, hint: true, contrast };
+    let lcd = TextRender { smoothing: Smoothing::Lcd(SubpixelOrder::Rgb), ..gray };
+    let off = TextRender { smoothing: Smoothing::None, ..gray };
+
+    // the stripe order is not known: gray, hinted; geometricPrecision is inherited
+    let unhinted = TextRender { hint: false, ..gray };
+    assert_eq!(modes(&mut ui, 1.0), [gray, unhinted, gray, off, gray, gray, gray, gray]);
+
+    // a known order: auto is LCD for opaque text; optimizeSpeed stays gray
+    ui.set_subpixel_order(Some(SubpixelOrder::Rgb));
+    assert!(ui.needs_render(400.0, 300.0), "the setting repaints");
+    assert_eq!(modes(&mut ui, 1.0), [lcd, TextRender { hint: false, ..lcd }, gray, off, gray, lcd, gray, gray]);
+    assert_eq!(modes(&mut ui, 1.75)[0], lcd);
+    // from scale 2 on auto is gray; `subpixel` asks for LCD at any scale
+    assert_eq!(modes(&mut ui, 2.0), [gray, unhinted, gray, off, gray, lcd, gray, gray]);
+
+    // app-wide defaults from :root, and a theme (a later sheet) can change them
+    ui.set_stylesheet("defaults", ":root { font-smooth: grayscale; text-rendering: geometricPrecision }").unwrap();
+    assert_eq!(modes(&mut ui, 1.0), [unhinted, unhinted, unhinted, TextRender { hint: false, ..off }, gray, TextRender { hint: false, ..lcd }, unhinted, unhinted]);
+    ui.set_stylesheet("theme", ":root { font-smooth: auto; text-rendering: auto }").unwrap();
+    assert_eq!(modes(&mut ui, 1.0)[0], lcd);
+
+    // contrast
+    ui.set_text_contrast(0.0);
+    assert_eq!(modes(&mut ui, 1.0)[0], TextRender { contrast: 0.0, ..lcd });
+    ui.set_text_contrast(f32::NAN);
+    assert_eq!(modes(&mut ui, 1.0)[0], lcd);
+    // none of this changes the layout
+    let width = ui.layout(ui.find("plain").unwrap()).unwrap().rect.width;
+    ui.set_subpixel_order(None);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(ui.find("plain").unwrap()).unwrap().rect.width, width);
 }
 
 #[test]

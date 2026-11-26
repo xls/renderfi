@@ -26,6 +26,7 @@ mod frame;
 mod input;
 mod images;
 mod markup;
+pub mod native;
 mod targets;
 mod vectors;
 
@@ -39,7 +40,8 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
+pub use native::{NativeWidget, WidgetCx};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface};
 pub use rf_text::{Font, FontCollection, FontId, TextBlock};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
@@ -89,6 +91,8 @@ pub struct Ui {
     started: std::time::Instant,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
+    /// Native widget types and instances (native.rs).
+    native: std::cell::RefCell<native::NativeStore>,
 }
 
 impl Ui {
@@ -122,6 +126,7 @@ impl Ui {
             fixed_time: None,
             started: std::time::Instant::now(),
             rendered: None,
+            native: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -218,7 +223,9 @@ impl Ui {
     }
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
-        self.ctx.destroy(node)
+        self.ctx.destroy(node)?;
+        self.native_drop_dead(); // native widgets (native.rs) go with their nodes
+        Ok(())
     }
 
     pub fn set_root(&mut self, node: NodeId) -> Result<(), Error> {
@@ -425,6 +432,7 @@ impl Ui {
         self.ctx.apply_pending();
         self.apply_sent_data();
         self.apply_loaded_images();
+        self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
@@ -436,6 +444,8 @@ impl Ui {
             now: self.now(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
+            native: self.native.get_mut().active().then_some(&self.native),
+            focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         rf_trace::counter!("nodes", stats.nodes);
@@ -473,7 +483,7 @@ impl Ui {
 
     /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some()
+        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
@@ -494,7 +504,9 @@ impl Ui {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
-        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings)
+        let now = self.now();
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
@@ -511,6 +523,28 @@ impl Ui {
         }
     }
 
+    /// How the color stripes of the screen's pixels are laid out; `None`
+    /// when unknown or when there are none (the default). With an order,
+    /// `font-smooth: auto` draws LCD (subpixel) text at scales below 2. A
+    /// window host passes on what the platform reports.
+    pub fn set_subpixel_order(&mut self, order: Option<SubpixelOrder>) {
+        if order != self.frame.subpixel_order {
+            self.frame.subpixel_order = order;
+            self.frame.invalidate_paint();
+        }
+    }
+
+    /// How much light text is strengthened and the stems of small text are
+    /// widened: 0 (plain coverage) to 1. The default is
+    /// 0.5; a value that is not a number sets the default.
+    pub fn set_text_contrast(&mut self, contrast: f32) {
+        let contrast = contrast.is_finite().then(|| contrast.clamp(0.0, 1.0));
+        if contrast != self.frame.text_contrast {
+            self.frame.text_contrast = contrast;
+            self.frame.invalidate_paint();
+        }
+    }
+
     /// Update, then return what to draw: the display list and the fonts it
     /// uses. For GPU backends; the frame counts as rendered (see `needs_render`).
     pub fn prepare_frame(&mut self, width: f32, height: f32) -> (&DisplayList, &FontCollection) {
@@ -518,8 +552,10 @@ impl Ui {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
+        let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }
 

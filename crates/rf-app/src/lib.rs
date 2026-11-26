@@ -4,12 +4,14 @@
 //!   (fatmap). `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
+//! - [`map_event`]: a whole window event as renderfi input, for apps that
+//!   have nothing to do between the two.
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
-use renderfi::{Key, Modifiers, PointerButton, Surface, Ui};
+use renderfi::{Input, Key, Modifiers, PointerButton, Surface, Ui};
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 
@@ -65,6 +67,8 @@ impl Renderer {
 
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        // the screen's color stripes, for LCD text (they can change with the screen)
+        ui.set_subpixel_order(subpixel_order(window.subpixel()));
         match self {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
@@ -81,6 +85,18 @@ impl Renderer {
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
         }
+    }
+}
+
+/// The platform's stripe layout as the UI wants it (`None`: gray text).
+pub fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
+    use renderfi::SubpixelOrder as Order;
+    match s {
+        pf::Subpixel::Unknown | pf::Subpixel::None => None,
+        pf::Subpixel::Rgb => Some(Order::Rgb),
+        pf::Subpixel::Bgr => Some(Order::Bgr),
+        pf::Subpixel::VerticalRgb => Some(Order::VRgb),
+        pf::Subpixel::VerticalBgr => Some(Order::VBgr),
     }
 }
 
@@ -115,6 +131,23 @@ pub fn map_key(k: &pf::Key) -> Option<Key> {
         pf::Key::End => Key::End,
         pf::Key::PageUp => Key::PageUp,
         pf::Key::PageDown => Key::PageDown,
+        _ => return None,
+    })
+}
+
+/// The renderfi input for a window event. None: not an input event, or a
+/// key renderfi has no name for. Apps with shortcuts look at key events
+/// before they pass them on.
+pub fn map_event(event: &pf::Event) -> Option<Input> {
+    Some(match event {
+        pf::Event::PointerMoved { x, y, .. } => Input::PointerMove { x: *x, y: *y },
+        pf::Event::PointerLeft { .. } => Input::PointerLeave,
+        pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
+        pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
+        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
+        pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
+        pf::Event::Text { text, .. } => Input::Text(text.clone()),
+        pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
         _ => return None,
     })
 }

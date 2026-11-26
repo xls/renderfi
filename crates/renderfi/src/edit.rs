@@ -705,7 +705,7 @@ impl Ui {
     /// The action for handler property `prop` on `node` itself (no bubbling).
     fn handler(&self, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
         let name = self.handler_of(node, prop)?;
-        Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() })
+        Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null })
     }
 }
 

@@ -28,11 +28,20 @@
 //!    texture for [`NO_PAGE`]) and draw 4 vertices (triangle strip) times
 //!    `batch.count` instances, starting at instance `batch.first`. A batch
 //!    with `transformed` set needs the fragment shader built with
-//!    `TRANSFORMS`; every other batch uses the plain, faster one.
+//!    `TRANSFORMS`; every other batch uses the plain, faster one. A batch
+//!    with `lcd` set is drawn with the blend per color channel (see below).
 //!
 //! The shaders in `shaders/ui.vert` and `shaders/ui.frag` define how the fields
 //! are used. Blending is premultiplied source-over on a UNORM target (not an
 //! sRGB format), so colors blend as encoded values, like fatmap and CSS.
+//!
+//! LCD text ([`KIND_LCD`]) has one coverage per color channel. A backend
+//! that can blend that way (dual-source blending: the shader's second
+//! output is what each channel of the target loses) calls
+//! [`Builder::set_lcd`] for opaque targets. Without it LCD text is gray.
+//! Such batches are marked ([`Batch::lcd`]): the blend can cost more per
+//! pixel (on a Radeon 8060S a frame took 60% longer with it everywhere), so
+//! a frame without LCD text never uses it and large shapes stay out of it.
 //!
 //! In a steady frame nothing in the atlas changes and only step 3 uploads data.
 //!
@@ -71,9 +80,10 @@
 //!   through a later one does not show.
 //! - An image inside a rotation is filtered from its untransformed pixels, and
 //!   the tiles of an image larger than an atlas page show a seam there.
-//! - Glyphs sit at 4 positions per pixel along x, so text edges can differ
-//!   from fatmap by a fraction of a pixel. Overlapping glyphs of one run blend
-//!   twice where fatmap fills them once.
+//! - Text: see `crate::glyph`. LCD text needs `Builder::set_lcd`. Text inside
+//!   a transform is gray, not hinted and has no contrast correction, like
+//!   fatmap's; there glyphs sit at 4 positions per pixel while fatmap uses
+//!   the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
 mod sprites;
@@ -85,7 +95,8 @@ pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRende
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
 use rf_text::FontCollection;
-use sprites::{GlyphKey, PathPart, Sprites, TransformedGlyphKey, split_subpixel};
+use crate::glyph::{GlyphRun, Smoothing, TextRender, coverage_gamma, round_i32, split_subpixel};
+use sprites::{PathPart, Sprites, TransformedGlyphKey};
 
 /// A solid or gradient rectangle with optional round corners and border.
 pub const KIND_RECT: u32 = 0;
@@ -96,6 +107,11 @@ pub const KIND_COLOR: u32 = 2;
 /// A blurred rounded box: `rect` is the box grown by `shadow::reach`,
 /// `radius` its corner radius and `border_width` the Gaussian sigma.
 pub const KIND_SHADOW: u32 = 3;
+
+/// A glyph from a color page that holds the coverage of each color channel
+/// (LCD text), tinted with `color0`. Needs a blend per channel: see
+/// [`Builder::set_lcd`]. Never inside a transform.
+pub const KIND_LCD: u32 = 5;
 
 /// A flag added to a kind: `rect` (and `radius`, `border_width`) are in the
 /// local pixels of the group's transform, not in device pixels.
@@ -113,7 +129,8 @@ pub const NO_PAGE: u32 = u32::MAX;
 pub struct Instance {
     /// x0, y0, x1, y1 in device pixels (local pixels with `KIND_LOCAL`).
     pub rect: [f32; 4],
-    /// Corner radius in device pixels (rectangles only).
+    /// Corner radius in device pixels (rectangles). For glyphs: the exponent
+    /// applied to the coverage (`glyph::coverage_gamma`), 0 = none.
     pub radius: f32,
     /// Border width in device pixels, 0 = no border (rectangles only).
     pub border_width: f32,
@@ -124,7 +141,7 @@ pub struct Instance {
     pub border_color: u32,
     /// Index into [`Frame::clips`].
     pub clip: u32,
-    /// `KIND_RECT`, `KIND_MASK`, `KIND_COLOR` or `KIND_SHADOW`, plus `KIND_LOCAL`.
+    /// One of the `KIND_*` constants, plus `KIND_LOCAL`.
     pub kind: u32,
     /// Top left texel of the sprite in its atlas page. One texel is one pixel.
     pub uv: [u16; 2],
@@ -193,7 +210,17 @@ pub struct Batch {
     /// An instance of the batch is inside a transform: draw the batch with
     /// the fragment shader variant that knows transforms (see `shaders/ui.frag`).
     pub transformed: bool,
+    /// The batch holds LCD text (`KIND_LCD`): draw it with the blend per
+    /// color channel. That blend is right for every kind but can cost more
+    /// per pixel, so only small instances share a batch with LCD text, and
+    /// none that is inside a transform (`lcd` and `transformed` are never
+    /// both set).
+    pub lcd: bool,
 }
+
+/// An instance up to this many pixels may join a batch of LCD text. Larger
+/// ones (panel backgrounds) get their own batch with the plain blend.
+const LCD_BATCH_AREA: f32 = 64.0 * 64.0;
 
 /// Everything a backend draws for one frame.
 #[derive(Clone, Copy, Debug)]
@@ -233,6 +260,9 @@ pub struct BuildStats {
     pub clips: usize,
     /// Sprites drawn by fatmap in this frame (0 in a steady frame).
     pub sprites_drawn: usize,
+    /// Glyphs among `sprites_drawn`, and the time to draw them.
+    pub glyphs_drawn: usize,
+    pub glyph_micros: u128,
     /// Times the atlas was dropped because it was over budget.
     pub atlas_resets: usize,
     pub micros: u128,
@@ -250,6 +280,8 @@ pub struct Builder {
     clip_stack: Vec<(u32, Space)>,
     /// Scratch list for the sprites of one path.
     path_sprites: Vec<(Region, [i32; 2])>,
+    /// The backend can draw `KIND_LCD` into the next target.
+    lcd: bool,
     /// The render targets this frame shows (see `target.rs`).
     targets: Vec<std::sync::Arc<crate::Image>>,
     stats: BuildStats,
@@ -267,6 +299,7 @@ impl Builder {
             batches: Vec::new(),
             clip_stack: Vec::new(),
             path_sprites: Vec::new(),
+            lcd: false,
             targets: Vec::new(),
             stats: BuildStats::default(),
         }
@@ -293,6 +326,14 @@ impl Builder {
     /// Drop sprites made from fonts (call after fonts were unloaded).
     pub fn clear_fonts(&mut self) {
         self.sprites.clear_fonts();
+    }
+
+    /// Allow LCD text (`KIND_LCD`) in the next frames. A backend turns it on
+    /// when it blends each color channel with its own coverage (dual-source
+    /// blending, see shaders/ui.frag) and the target is opaque. Off (the
+    /// default): LCD text is drawn with gray smoothing.
+    pub fn set_lcd(&mut self, on: bool) {
+        self.lcd = on;
     }
 
     /// Build the frame for a `width x height` target in device pixels.
@@ -322,7 +363,7 @@ impl Builder {
             transformed: 0.0,
         });
         self.clip_stack.push((0, Space::Device));
-        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false });
+        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
 
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
@@ -389,17 +430,23 @@ impl Builder {
                         }
                     }
                 }
-                Cmd::Glyphs { color, glyphs } if space == Space::Fixed => self.push_fixed_glyphs(*color, glyphs, fonts, scale),
-                Cmd::Glyphs { color, glyphs } => {
-                    for g in glyphs {
-                        let (x, sub_x) = split_subpixel(g.x * scale);
-                        // the baseline is snapped to the pixel grid, like fatmap does
-                        let y = (g.y * scale).round() as i32;
-                        let key = GlyphKey { font: g.font, glyph: g.glyph, size: (g.size * scale).to_bits(), sub_x };
-                        let s = self.sprites.glyph(key, fonts);
-                        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK | local, *color);
+                Cmd::Glyphs { color, glyphs, render } if space == Space::Fixed => {
+                    let m = self.clips[group].matrix();
+                    match crate::glyph::moved(glyphs, &[m[0] * scale, m[1], m[2], m[3] * scale, m[4], m[5]], scale) {
+                        // only moved: still on the pixel grid, so hinted as usual
+                        // (gray: the shader for transforms has no LCD text)
+                        Some(moved) => self.push_glyphs(*color, &moved, render, fonts, scale, false, 0),
+                        None => self.push_fixed_glyphs(*color, glyphs, fonts, scale),
                     }
                 }
+                // Inside a transform that changes: the plain outlines, gray (the
+                // pixel rows and color stripes of the screen do not turn or grow
+                // with the text), and the same sprites every frame.
+                Cmd::Glyphs { color, glyphs, .. } if space == Space::Animating => {
+                    let plain = TextRender { smoothing: Smoothing::Gray, hint: false, contrast: 0.0 };
+                    self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL)
+                }
+                Cmd::Glyphs { color, glyphs, render } => self.push_glyphs(*color, glyphs, render, fonts, scale, self.lcd, 0),
                 Cmd::Path { path, transform, fill, stroke } => {
                     let clip = &self.clips[group];
                     let mut device = transform.map(|v| v * scale);
@@ -476,7 +523,10 @@ impl Builder {
         }
         rf_trace::counter!("instances", self.instances.len());
         rf_trace::counter!("glyphs", list.cmds.iter().map(|c| if let Cmd::Glyphs { glyphs, .. } = c { glyphs.len() } else { 0 }).sum::<usize>());
+        let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
+            glyphs_drawn,
+            glyph_micros,
             instances: self.instances.len(),
             batches: self.batches.len(),
             clips: self.clips.len(),
@@ -546,6 +596,24 @@ impl Builder {
         });
     }
 
+    /// Glyphs on the pixel grid (or, with `local` = `KIND_LOCAL`, the same
+    /// sprites read through an animating transform). `lcd`: LCD text can
+    /// be drawn as such here.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], render: &TextRender, fonts: &FontCollection, scale: f32, lcd: bool, local: u32) {
+        let gamma = coverage_gamma(color, render.contrast);
+        // the shader skips the exponent when it is 0
+        let gamma = if gamma == 1.0 { 0.0 } else { gamma };
+        let mut run = GlyphRun::new(render, scale, lcd);
+        let kind = if run.is_lcd() { KIND_LCD } else { KIND_MASK | local };
+        for g in glyphs {
+            let (key, [x, y]) = run.place(g);
+            let s = self.sprites.glyph(key, fonts);
+            self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], kind, color, gamma);
+        }
+    }
+
     /// Glyphs inside a transform that stays: sharp sprites drawn for it.
     #[inline(never)]
     fn push_fixed_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], fonts: &FontCollection, scale: f32) {
@@ -556,11 +624,11 @@ impl Builder {
             let (ox, oy) = map_point(&m, g.x * scale, g.y * scale);
             let (x, sub_x) = split_subpixel(ox);
             // an upright baseline is snapped to the pixel grid, like fatmap does
-            let (y, sub_y) = if aligned { (oy.round() as i32, 0) } else { split_subpixel(oy) };
+            let (y, sub_y) = if aligned { (round_i32(oy), 0) } else { split_subpixel(oy) };
             let linear = [m[0] * size, m[1] * size, m[2] * size, m[3] * size].map(f32::to_bits);
             let key = TransformedGlyphKey { font: g.font, glyph: g.glyph, linear, sub: [sub_x, sub_y] };
             let s = self.sprites.transformed_glyph(key, fonts);
-            self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, color);
+            self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, color, 0.0);
         }
     }
 
@@ -586,6 +654,16 @@ impl Builder {
         instance.clip = clip as u32;
         let first = self.instances.len() as u32;
         let mut batch = self.batches.last_mut().expect("there is always a batch");
+        // LCD text needs its blend; large shapes should not pay for it, and
+        // the shader for transforms is never used with it
+        let lcd = if instance.kind == KIND_LCD { true } else { batch.lcd && !transformed && (r[2] - r[0]) * (r[3] - r[1]) <= LCD_BATCH_AREA };
+        let new_batch = Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd };
+        if batch.count == 0 {
+            batch.lcd = lcd;
+        } else if batch.lcd != lcd || (lcd && batch.transformed) {
+            self.batches.push(new_batch);
+            batch = self.batches.last_mut().expect("just pushed");
+        }
         if let Some((format, page)) = page {
             let used = |b: &mut Batch| match format {
                 PageFormat::A8 => b.mask_page,
@@ -593,7 +671,7 @@ impl Builder {
             };
             if used(batch) != NO_PAGE && used(batch) != page {
                 // the batch already uses another page of this format: start a new batch
-                self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false });
+                self.batches.push(new_batch);
                 batch = self.batches.last_mut().expect("just pushed");
             }
             match format {
@@ -607,15 +685,17 @@ impl Builder {
         true
     }
 
+    /// `gamma`: the coverage exponent of a glyph, 0 for none.
     #[inline(always)]
-    fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32) {
+    fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32, gamma: f32) {
         if region.width == 0 {
             return;
         }
         let (x, y) = (at[0] as f32, at[1] as f32);
-        let format = if kind & !KIND_LOCAL == KIND_COLOR { PageFormat::Bgra8 } else { PageFormat::A8 };
+        let format = if kind & !KIND_LOCAL == KIND_MASK { PageFormat::A8 } else { PageFormat::Bgra8 };
         let instance = Instance {
             rect: [x, y, x + region.width as f32, y + region.height as f32],
+            radius: gamma,
             color0: color,
             kind,
             uv: [region.x as u16, region.y as u16],
@@ -626,7 +706,7 @@ impl Builder {
 
     fn push_sprites(&mut self, sprites: &mut Vec<(Region, [i32; 2])>, kind: u32, color: u32) {
         for (region, at) in sprites.drain(..) {
-            self.push_sprite(region, at, kind, color);
+            self.push_sprite(region, at, kind, color, 0.0);
         }
     }
 }
