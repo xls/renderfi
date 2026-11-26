@@ -76,16 +76,35 @@ pub fn header(spec: &Spec) -> String {
     methods(&mut o, spec, Some("RfContext"), "ctx_", "ctx_", "rf");
     o.push_str("\nprivate:\n    RfContext ctx_ = nullptr;\n};\n\n");
 
-    // a class per other dispatchable handle
-    for item in &spec.items {
-        let Item::Handle { name, dispatchable: true, doc } = item else { continue };
-        if name == "RfContext" {
-            continue;
-        }
+    // a class per other dispatchable handle; a class comes after the
+    // classes its methods return
+    let mut todo: Vec<(&String, &String)> = spec.items.iter().filter_map(|i| match i {
+        Item::Handle { name, dispatchable: true, doc } if name != "RfContext" => Some((name, doc)),
+        _ => None,
+    }).collect();
+    let mut done: Vec<String> = Vec::new();
+    while !todo.is_empty() {
+        let ready = todo.iter().position(|(name, _)| returned_handles(spec, name).iter().all(|r| r == *name || done.contains(r) || !todo.iter().any(|(t, _)| *t == r))).unwrap_or(0);
+        let (name, doc) = todo.remove(ready);
+        done.push(name.clone());
         let class = name.strip_prefix("Rf").unwrap_or(name);
         let prefix = common_prefix(spec, name);
         let _ = writeln!(o, "/// {}", doc.replace('\n', " "));
-        let _ = writeln!(o, "class {class} {{\npublic:\n    explicit {class}({name} h) : h_(h) {{}}\n    {name} handle() const {{ return h_; }}\n    operator {name}() const {{ return h_; }}\n");
+        match destroy_fn(spec, name) {
+            // made by an rfCreate function: the class owns the handle
+            Some(destroy) => {
+                let _ = writeln!(
+                    o,
+                    "class {class} {{\npublic:\n    explicit {class}({name} h) : h_(h) {{}}\n    ~{class}() {{ if (h_) {destroy}(h_); }}\n    {class}(const {class}&) = delete;\n    {class}& operator=(const {class}&) = delete;\n    {class}({class}&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {{}}\n    {class}& operator=({class}&& o) noexcept {{ std::swap(h_, o.h_); return *this; }}\n    {name} handle() const {{ return h_; }}\n    operator {name}() const {{ return h_; }}\n"
+                );
+                if class == "App" {
+                    o.push_str(APP_EXTRA);
+                }
+            }
+            None => {
+                let _ = writeln!(o, "class {class} {{\npublic:\n    explicit {class}({name} h) : h_(h) {{}}\n    {name} handle() const {{ return h_; }}\n    operator {name}() const {{ return h_; }}\n");
+            }
+        }
         methods(&mut o, spec, Some(name), "h_", "nullptr", &prefix);
         let _ = writeln!(o, "\nprivate:\n    {name} h_;\n}};\n");
     }
@@ -103,6 +122,24 @@ pub fn header(spec: &Spec) -> String {
     }
     o.push_str("} // namespace rf\n");
     o
+}
+
+/// `rfDestroyWindow` for `RfWindow`, when the handle is made by an
+/// `rfCreate` function and freed by an `rfDestroy` one: its class owns it.
+fn destroy_fn(spec: &Spec, handle: &str) -> Option<String> {
+    let stem = handle.strip_prefix("Rf")?;
+    let made = spec.funcs().any(|f| f.name == format!("rfCreate{stem}"));
+    let destroy = format!("rfDestroy{stem}");
+    (made && spec.funcs().any(|f| f.name == destroy)).then_some(destroy)
+}
+
+/// The handles with a class that the methods of `handle` return.
+fn returned_handles(spec: &Spec, handle: &str) -> Vec<String> {
+    spec.funcs()
+        .filter(|f| f.params.first().is_some_and(|p| p.ty.base == handle && p.ty.ptr == 0))
+        .flat_map(|f| f.params.iter().filter(|p| p.dir == Dir::Out && p.ty.ptr == 1).map(|p| p.ty.base.clone()))
+        .filter(|t| wrapped_handle(spec, t).is_some())
+        .collect()
 }
 
 /// The class of a dispatchable handle other than the context (`RfWidget`
@@ -251,7 +288,12 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
     let lead = if handle.is_some() { "    " } else { "inline " };
     for f in spec.funcs() {
         let skip = match handle {
-            Some(handle) => f.params.first().is_none_or(|first| first.ty.base != handle || first.ty.ptr != 0) || f.name == "rfDestroyContext" || f.name == "rfIntern",
+            Some(handle) => {
+                f.params.first().is_none_or(|first| first.ty.base != handle || first.ty.ptr != 0)
+                    || f.name == "rfDestroyContext"
+                    || f.name == "rfIntern"
+                    || destroy_fn(spec, handle).as_deref() == Some(f.name.as_str())
+            }
             None => takes_handle(spec, f) || !f.name.starts_with(prefix) || group_of(&f.name) != &prefix[2..],
         };
         if skip {
@@ -310,7 +352,15 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
             }
             v.join(", ")
         };
-        let name = method_name(f, prefix);
+        let mut name = method_name(f, prefix);
+        // an owning class's methods drop its name: rfSetWindowTitle -> window.setTitle
+        if let Some(stem) = handle.filter(|h| destroy_fn(spec, h).is_some()).and_then(|h| h.strip_prefix("Rf")) {
+            let short = name.replacen(stem, "", 1);
+            if !short.is_empty() && short != name {
+                let mut c = short.chars();
+                name = c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str();
+            }
+        }
         match args.iter().find(|a| !matches!(a, Arg::In { .. })) {
             None if returns_result => {
                 let _ = writeln!(o, "{lead}RfResult {name}({}) {{ return check({ctx}, {}({}), \"{}\"); }}", decls.join(", "), f.name, call_args(&args), f.name);
@@ -368,3 +418,33 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
     }
 }
 
+/// Hand-written once: making an app, and rfRun with a C++ callable.
+const APP_EXTRA: &str = r#"    /// Connect to the window system (see rfCreateApp).
+    explicit App(std::string_view name, std::string_view id = {}, RfAppFlags flags = 0, RfRendererPreference renderer = RF_RENDERER_PREFERENCE_AUTO) {
+        RfAppCreateInfo ci{};
+        ci.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO;
+        ci.apiVersion = RF_HEADER_VERSION;
+        ci.name = name.data(); ci.nameLength = name.size();
+        ci.id = id.data(); ci.idLength = id.size();
+        ci.renderer = renderer;
+        ci.flags = flags;
+        check(nullptr, rfCreateApp(&ci, &h_), "rfCreateApp");
+    }
+    /// A resizable window with a title bar that shows `ctx`; closing it ends run().
+    Window window(Context& ctx, std::string_view title, uint32_t width = 800, uint32_t height = 600) {
+        RfWindowCreateInfo wi{};
+        wi.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
+        wi.context = ctx.handle();
+        wi.title = title.data(); wi.titleLength = title.size();
+        wi.width = width; wi.height = height;
+        wi.resizable = 1; wi.decorations = 1; wi.quitOnClose = 1;
+        return createWindow(&wi);
+    }
+    /// rfRun with a callable for each turn: `app.run([&] { ...; return true; })`.
+    /// Return false to end the loop.
+    template <class F> RfResult run(F&& frame) {
+        using Fn = std::remove_reference_t<F>;
+        RfFrameFn tramp = [](void* user, RfApp) -> RfBool32 { return (*static_cast<Fn*>(user))() ? 1 : 0; };
+        return check(nullptr, rfRun(h_, tramp, const_cast<void*>(static_cast<const void*>(&frame))), "rfRun");
+    }
+"#;

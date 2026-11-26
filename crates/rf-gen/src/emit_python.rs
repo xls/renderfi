@@ -124,6 +124,7 @@ pub fn binding(spec: &Spec) -> String {
     );
     o.push_str("# ---- helpers ----\n\n");
     o.push_str("def utf8(s):\n    \"\"\"(pointer, length) arguments for a Python string.\"\"\"\n    b = s.encode(\"utf-8\")\n    return ctypes.c_char_p(b), len(b)\n\n");
+    o.push_str("def chars(s):\n    \"\"\"(pointer, length) for a string field of a struct (`info.name, info.nameLength = chars(\"x\")`).\n    The pointer keeps the bytes alive, and so does the struct it is stored in.\"\"\"\n    b = ctypes.c_char_p(s.encode(\"utf-8\"))\n    return ctypes.cast(b, ctypes.POINTER(ctypes.c_char)), len(b.value)\n\n");
     o.push_str("def atom(lib, ctx, name):\n    p, n = utf8(name)\n    return lib.rfIntern(ctx, p, n)\n\n");
     o.push_str("def string_value(s):\n    \"\"\"An RfValue holding a string. Keep the returned object alive while it is used.\"\"\"\n    b = s.encode(\"utf-8\")\n    v = RfValue()\n    v.type = RF_VALUE_TYPE_STRING\n    v.string = ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char))\n    v.stringLength = len(b)\n    v._keep = b\n    return v\n\n");
     o.push_str("def last_error(lib, ctx):\n    msg = ctypes.POINTER(ctypes.c_char)()\n    n = ctypes.c_size_t()\n    lib.rfGetLastError(ctx, ctypes.byref(msg), ctypes.byref(n))\n    return ctypes.string_at(msg, n.value).decode(\"utf-8\")\n");

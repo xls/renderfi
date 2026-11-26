@@ -1243,6 +1243,12 @@ def utf8(s):
     b = s.encode("utf-8")
     return ctypes.c_char_p(b), len(b)
 
+def chars(s):
+    """(pointer, length) for a string field of a struct (`info.name, info.nameLength = chars("x")`).
+    The pointer keeps the bytes alive, and so does the struct it is stored in."""
+    b = ctypes.c_char_p(s.encode("utf-8"))
+    return ctypes.cast(b, ctypes.POINTER(ctypes.c_char)), len(b.value)
+
 def atom(lib, ctx, name):
     p, n = utf8(name)
     return lib.rfIntern(ctx, p, n)

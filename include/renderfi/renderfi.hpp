@@ -406,15 +406,84 @@ private:
     RfAccessBuilder h_;
 };
 
+/// A native window that shows one context. Owned by the app's thread.
+class Window {
+public:
+    explicit Window(RfWindow h) : h_(h) {}
+    ~Window() { if (h_) rfDestroyWindow(h_); }
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    Window& operator=(Window&& o) noexcept { std::swap(h_, o.h_); return *this; }
+    RfWindow handle() const { return h_; }
+    operator RfWindow() const { return h_; }
+
+    /// Size, scale, place, visibility, focus and fullscreen of a window.
+    RfWindowState getState() { RfWindowState pState{}; pState.sType = RF_STRUCTURE_TYPE_WINDOW_STATE; check(nullptr, rfGetWindowState(h_, &pState), "rfGetWindowState"); return pState; }
+    RfResult setTitle(std::string_view title) { return check(nullptr, rfSetWindowTitle(h_, title.data(), title.size()), "rfSetWindowTitle"); }
+    /// Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not).
+    RfResult setSize(uint32_t width, uint32_t height) { return check(nullptr, rfSetWindowSize(h_, width, height), "rfSetWindowSize"); }
+    /// The smallest logical size the user can make the window; 0 x 0: no limit.
+    RfResult setMinSize(uint32_t width, uint32_t height) { return check(nullptr, rfSetWindowMinSize(h_, width, height), "rfSetWindowMinSize"); }
+    /// Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing.
+    RfResult setPosition(int32_t x, int32_t y) { return check(nullptr, rfSetWindowPosition(h_, x, y), "rfSetWindowPosition"); }
+    /// Show or hide a window. Wayland cannot hide a window: there it is minimized.
+    RfResult setVisible(RfBool32 visible) { return check(nullptr, rfSetWindowVisible(h_, visible), "rfSetWindowVisible"); }
+    /// Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened.
+    RfResult focus() { return check(nullptr, rfFocusWindow(h_), "rfFocusWindow"); }
+    /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
+    RfResult setFullscreen(RfBool32 fullscreen) { return check(nullptr, rfSetWindowFullscreen(h_, fullscreen), "rfSetWindowFullscreen"); }
+    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.
+    RfResult setClipboardText(std::string_view text) { return check(nullptr, rfSetClipboardText(h_, text.data(), text.size()), "rfSetClipboardText"); }
+    /// Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it).
+    RfResult requestClipboardText() { return check(nullptr, rfRequestClipboardText(h_), "rfRequestClipboardText"); }
+    /// Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing).
+    RfResult render() { return check(nullptr, rfRenderWindow(h_), "rfRenderWindow"); }
+
+private:
+    RfWindow h_;
+};
+
 /// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread).
 class App {
 public:
     explicit App(RfApp h) : h_(h) {}
+    ~App() { if (h_) rfDestroyApp(h_); }
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+    App(App&& o) noexcept : h_(std::exchange(o.h_, nullptr)) {}
+    App& operator=(App&& o) noexcept { std::swap(h_, o.h_); return *this; }
     RfApp handle() const { return h_; }
     operator RfApp() const { return h_; }
 
-    /// Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not.
-    void destroyApp() { return rfDestroyApp(h_); }
+    /// Connect to the window system (see rfCreateApp).
+    explicit App(std::string_view name, std::string_view id = {}, RfAppFlags flags = 0, RfRendererPreference renderer = RF_RENDERER_PREFERENCE_AUTO) {
+        RfAppCreateInfo ci{};
+        ci.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO;
+        ci.apiVersion = RF_HEADER_VERSION;
+        ci.name = name.data(); ci.nameLength = name.size();
+        ci.id = id.data(); ci.idLength = id.size();
+        ci.renderer = renderer;
+        ci.flags = flags;
+        check(nullptr, rfCreateApp(&ci, &h_), "rfCreateApp");
+    }
+    /// A resizable window with a title bar that shows `ctx`; closing it ends run().
+    Window window(Context& ctx, std::string_view title, uint32_t width = 800, uint32_t height = 600) {
+        RfWindowCreateInfo wi{};
+        wi.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
+        wi.context = ctx.handle();
+        wi.title = title.data(); wi.titleLength = title.size();
+        wi.width = width; wi.height = height;
+        wi.resizable = 1; wi.decorations = 1; wi.quitOnClose = 1;
+        return createWindow(&wi);
+    }
+    /// rfRun with a callable for each turn: `app.run([&] { ...; return true; })`.
+    /// Return false to end the loop.
+    template <class F> RfResult run(F&& frame) {
+        using Fn = std::remove_reference_t<F>;
+        RfFrameFn tramp = [](void* user, RfApp) -> RfBool32 { return (*static_cast<Fn*>(user))() ? 1 : 0; };
+        return check(nullptr, rfRun(h_, tramp, const_cast<void*>(static_cast<const void*>(&frame))), "rfRun");
+    }
     /// Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing.
     Window createWindow(const RfWindowCreateInfo* pCreateInfo) { RfWindow pWindow{}; check(nullptr, rfCreateWindow(h_, pCreateInfo, &pWindow), "rfCreateWindow"); return Window(pWindow); }
     /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
@@ -422,53 +491,18 @@ public:
     /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     uint64_t openUrl(std::string_view url) { uint64_t pRequest{}; check(nullptr, rfOpenUrl(h_, url.data(), url.size(), &pRequest), "rfOpenUrl"); return pRequest; }
     /// Take the next app or window event, or RF_EMPTY.
-    RfAppEvent nextAppEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent"); return pEvent; }
+    RfAppEvent nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent"); return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
     RfResult run(RfFrameFn frame, void* userData) { return check(nullptr, rfRun(h_, frame, userData), "rfRun"); }
     /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
     RfResult pollEvents(uint64_t timeoutNs) { return check(nullptr, rfPollEvents(h_, timeoutNs), "rfPollEvents"); }
     /// Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
-    RfResult wakeApp() { return check(nullptr, rfWakeApp(h_), "rfWakeApp"); }
+    RfResult wake() { return check(nullptr, rfWakeApp(h_), "rfWakeApp"); }
     /// End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
     RfResult quit() { return check(nullptr, rfQuit(h_), "rfQuit"); }
 
 private:
     RfApp h_;
-};
-
-/// A native window that shows one context. Owned by the app's thread.
-class Window {
-public:
-    explicit Window(RfWindow h) : h_(h) {}
-    RfWindow handle() const { return h_; }
-    operator RfWindow() const { return h_; }
-
-    /// Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow.
-    void destroyWindow() { return rfDestroyWindow(h_); }
-    /// Size, scale, place, visibility, focus and fullscreen of a window.
-    RfWindowState getWindowState() { RfWindowState pState{}; pState.sType = RF_STRUCTURE_TYPE_WINDOW_STATE; check(nullptr, rfGetWindowState(h_, &pState), "rfGetWindowState"); return pState; }
-    RfResult setWindowTitle(std::string_view title) { return check(nullptr, rfSetWindowTitle(h_, title.data(), title.size()), "rfSetWindowTitle"); }
-    /// Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not).
-    RfResult setWindowSize(uint32_t width, uint32_t height) { return check(nullptr, rfSetWindowSize(h_, width, height), "rfSetWindowSize"); }
-    /// The smallest logical size the user can make the window; 0 x 0: no limit.
-    RfResult setWindowMinSize(uint32_t width, uint32_t height) { return check(nullptr, rfSetWindowMinSize(h_, width, height), "rfSetWindowMinSize"); }
-    /// Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing.
-    RfResult setWindowPosition(int32_t x, int32_t y) { return check(nullptr, rfSetWindowPosition(h_, x, y), "rfSetWindowPosition"); }
-    /// Show or hide a window. Wayland cannot hide a window: there it is minimized.
-    RfResult setWindowVisible(RfBool32 visible) { return check(nullptr, rfSetWindowVisible(h_, visible), "rfSetWindowVisible"); }
-    /// Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened.
-    RfResult focusWindow() { return check(nullptr, rfFocusWindow(h_), "rfFocusWindow"); }
-    /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
-    RfResult setWindowFullscreen(RfBool32 fullscreen) { return check(nullptr, rfSetWindowFullscreen(h_, fullscreen), "rfSetWindowFullscreen"); }
-    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.
-    RfResult setClipboardText(std::string_view text) { return check(nullptr, rfSetClipboardText(h_, text.data(), text.size()), "rfSetClipboardText"); }
-    /// Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it).
-    RfResult requestClipboardText() { return check(nullptr, rfRequestClipboardText(h_), "rfRequestClipboardText"); }
-    /// Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing).
-    RfResult renderWindow() { return check(nullptr, rfRenderWindow(h_), "rfRenderWindow"); }
-
-private:
-    RfWindow h_;
 };
 
 /// A widget written in C++: derive from it, override what the widget needs

@@ -14,3 +14,4 @@ c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/guide.cpp \
 ./out/guide_cpp
 python3 examples/python/guide.py
 python3 examples/python/widget.py
+python3 examples/python/window.py --test
