@@ -3,8 +3,8 @@
 
 use super::{Names, WidgetKind, check, color, menu, number, ruler, select, slider};
 pub(crate) use crate::tree::{add, icon, part, show};
-use crate::tree::{children, is};
-use renderfi::{Error, NodeId, TypeId, Ui};
+use crate::tree::{children, copy_props, is};
+use renderfi::{Error, NodeId, TypeId, Ui, Value, atoms};
 
 /// Build the parts of a widget if it has none yet, then show its state.
 pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: WidgetKind) -> Result<(), Error> {
@@ -18,10 +18,20 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: WidgetKind) -> Re
         WidgetKind::Ruler => ruler::sync(ui, n, node),
         // a tree-view's rows follow its model (see tree_view)
         WidgetKind::Tree => Ok(()),
+        WidgetKind::Pack(k) => super::pack::sync(ui, n, node, k),
     }
 }
 
 /// True if the parts are there: the first child has the type of the first part.
 pub(crate) fn built(ui: &Ui, node: NodeId, first: TypeId) -> bool {
     children(ui, node).first().is_some_and(|&c| is(ui, c, first))
+}
+
+/// Show a widget's `text` / `text-key` in its `label` part; hide the part
+/// when there is none (checkbox, toggle, radio).
+pub(crate) fn label(ui: &mut Ui, node: NodeId, label: NodeId) -> Result<(), Error> {
+    copy_props(ui, node, label, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY)])?;
+    let has_text = ui.context().get_set(label, atoms::TEXT).is_some() || ui.context().get_set(label, atoms::TEXT_KEY).is_some();
+    let displayed = ui.get(label, atoms::DISPLAY) != Ok(Value::Atom(atoms::NONE));
+    if displayed == has_text { Ok(()) } else { show(ui, label, has_text) }
 }

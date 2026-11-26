@@ -60,18 +60,29 @@
 //! `slider-thumb`, ...
 
 mod color_popup;
+mod field;
 mod list;
+mod pack;
 mod parts;
+mod shared;
 mod tooltip;
 
+pub mod accordion;
+pub mod breadcrumbs;
 pub mod check;
 pub mod color;
 pub mod menu;
 pub mod number;
+pub mod password;
+pub mod progress;
+pub mod radio;
+pub mod search;
 pub mod select;
 pub mod ruler;
 pub mod shortcut;
 pub mod slider;
+pub mod tabs;
+pub mod toolbar;
 pub mod tree_view;
 
 use crate::tree::{add_type, ancestors, inside, is, prop, root_rect, type_id};
@@ -121,6 +132,10 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-eye", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8 C3.5 4.5 5.5 3.5 8 3.5 C10.5 3.5 12.5 4.5 14.5 8 C12.5 11.5 10.5 12.5 8 12.5 C5.5 12.5 3.5 11.5 1.5 8 Z"/><circle cx="8" cy="8" r="2.2"/></svg>"#),
     ("rf-eye-off", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5 C4 11.5 6 12 8 12 C10 12 12 11.5 14 9.5"/><path d="M4 11 L3 12.5 M8 12 L8 13.8 M12 11 L13 12.5"/></svg>"#),
     ("rf-lock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.4 2.3 10.5 3.3 10.5 5 L10.5 7"/></svg>"#),
+    ("rf-more", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4 L7.5 8 L3.5 12 M8.5 4 L12.5 8 L8.5 12"/></svg>"#),
+    ("rf-close", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5"/></svg>"#),
+    ("rf-search", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 L14 14"/></svg>"#),
+    ("rf-spinner", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="6" opacity="0.25"/><path d="M8 2 A6 6 0 0 1 14 8"/></svg>"#),
     ("rf-unlock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.2 2.3 10.1 3 10.4 4.2"/></svg>"#),
 ];
 
@@ -152,7 +167,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     let both = |a: &[(&'static str, &'static str)], b: &[(&'static str, &'static str)]| [a, b].concat();
 
     add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.",
-        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]], tip())?;
+        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]],
+        with(tip(), vec![s("group", "In a toolbar: buttons with the same group are exclusive, one of them is checked.")]))?;
 
     // select
     add_type(ctx, "select", "box", "A drop-down list: shows the chosen option; a click opens the list.",
@@ -253,7 +269,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
-    tree_view::register(ctx)
+    tree_view::register(ctx)?;
+    pack::register(ctx)
 }
 
 /// The widget types that take part in input and syncing.
@@ -267,6 +284,8 @@ pub(crate) enum WidgetKind {
     Color,
     Ruler,
     Tree,
+    /// The second pack: toolbar, tabs, accordion, ... (see `pack`).
+    Pack(pack::Kind),
 }
 
 /// Type ids and property atoms, looked up once.
@@ -313,6 +332,7 @@ pub(crate) struct Names {
     pub tooltip_key: Atom,
     pub shortcut: Atom,
     pub tree: tree_view::TreeNames,
+    pub pack: pack::PackNames,
 }
 
 impl Names {
@@ -361,6 +381,7 @@ impl Names {
             tooltip_key: a("tooltip-key"),
             shortcut: a("shortcut"),
             tree: tree_view::TreeNames::new(ui)?,
+            pack: pack::PackNames::new(ui)?,
         })
     }
 
@@ -375,7 +396,7 @@ impl Names {
             t if t == self.color => WidgetKind::Color,
             t if t == self.ruler => WidgetKind::Ruler,
             t if t == self.tree.view => WidgetKind::Tree,
-            _ => return None,
+            t => WidgetKind::Pack(self.pack.kind(t)?),
         })
     }
 
@@ -390,6 +411,8 @@ impl Names {
 pub(crate) enum Anchor {
     /// Under this rect (above it if there is no room below).
     Below(Rect),
+    /// Right of this rect, centered on it (left of it if there is no room).
+    Side(Rect),
     /// At a point (moved left / up if there is no room).
     Point(f32, f32),
 }
@@ -433,6 +456,8 @@ pub struct Widgets {
     pub(crate) trees: Vec<tree_view::TreeView>,
     /// The tree-view whose row is being renamed.
     pub(crate) rename: Option<NodeId>,
+    /// State of the second pack (overflow, debounce, roving focus).
+    pub(crate) pack: pack::State,
 }
 
 impl Widgets {
@@ -451,6 +476,7 @@ impl Widgets {
             rulers: Vec::new(),
             trees: Vec::new(),
             rename: None,
+            pack: pack::State::default(),
         };
         w.sync_all(ui);
         Ok(w)
@@ -483,7 +509,9 @@ impl Widgets {
             }
             _ => {}
         }
-        let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
+        let actions = ui.input(event);
+        self.pack_seen(ui, &actions);
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
         // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
         self.rename_ended(ui);
@@ -546,7 +574,7 @@ impl Widgets {
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
-            _ => Ok(()),
+            _ => self.pack_action(ui, a),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
         true
@@ -587,9 +615,11 @@ impl Widgets {
             WidgetKind::Number => self.number_key(ui, node, key),
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Tree => self.tree_key(ui, node, key, mods),
+            WidgetKind::Pack(k) => self.pack_key(ui, node, k, key),
             WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
         };
-        r.unwrap_or(false)
+        // a key the widget does not use may move the focus in a toolbar around it
+        r.unwrap_or(false) || self.pack_key_around(ui, node, key)
     }
 
     /// Queue a "change" action with the node's `on-change` name.
@@ -617,6 +647,7 @@ impl Widgets {
         self.place_popup(ui);
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
+        changed |= self.pack_frame(ui);
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
         self.tooltip_frame(ui);
@@ -639,7 +670,7 @@ impl Widgets {
     /// When the next frame must run even without input (a tooltip waiting
     /// to show, a tree-view drag near an edge), as a time of `Ui::now`.
     pub fn wake_at(&self) -> Option<f64> {
-        [self.tip.wake_at(), self.trees_wake_at()].into_iter().flatten().reduce(f64::min)
+        [self.tip.wake_at(), self.trees_wake_at(), self.pack.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// True while a popup (list, menu, color picker) is open.
@@ -658,6 +689,7 @@ impl Widgets {
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
+        self.pack.found(&widgets);
         for (node, kind) in widgets {
             let r = parts::sync(ui, &self.n, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");
@@ -677,6 +709,7 @@ impl Widgets {
         // a first guess; `place_popup` fixes it once the size is known
         let (x, y) = match anchor {
             Anchor::Below(r) => (r.x, r.y + r.height),
+            Anchor::Side(r) => (r.x + r.width, r.y),
             Anchor::Point(x, y) => (x, y),
         };
         crate::tree::place_at(ui, node, x, y)?;
@@ -762,6 +795,11 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
             let y = if below + h > view.y + view.height && r.y - h >= view.y { r.y - h } else { below };
             (r.x, y)
         }
+        Anchor::Side(r) => {
+            let right = r.x + r.width + SIDE_GAP;
+            let x = if right + w > view.x + view.width && r.x - SIDE_GAP - w >= view.x { r.x - SIDE_GAP - w } else { right };
+            (x, r.y + (r.height - h) / 2.0)
+        }
         Anchor::Point(x, y) => {
             let x = if x + w > view.x + view.width { x - w } else { x };
             let y = if y + h > view.y + view.height { y - h } else { y };
@@ -773,6 +811,9 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     crate::tree::place_at(ui, node, x, y).ok()?;
     Some(true)
 }
+
+/// Space between a rect and a popup placed at its side.
+const SIDE_GAP: f32 = 6.0;
 
 /// `v` snapped to `min + n * step` (no snapping when step is 0) and kept
 /// inside `[min, max]`. Tiny float errors are rounded away.
