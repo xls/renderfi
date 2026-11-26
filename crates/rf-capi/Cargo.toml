@@ -13,3 +13,4 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
 rf-trace = { path = "../rf-trace" }
+rf-util = { path = "../rf-util" }

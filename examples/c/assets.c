@@ -25,7 +25,7 @@ static RfResult use_assets(RfContext ctx, const char* dir) {
 /* endregion */
 
 int main(int argc, char** argv) {
-    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
+    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_HEADER_VERSION, 0, 1 };
     RfContext ctx;
     CHECK(rfCreateContext(&ci, &ctx));
     CHECK(use_assets(ctx, argc > 1 ? argv[1] : NULL));

@@ -55,11 +55,11 @@ static void* knob_worker(void* p) {
 }
 
 int main(void) {
-    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
+    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_HEADER_VERSION, 0, 1 };
     RfContext ctx;
     CHECK(rfCreateContext(&ci, &ctx));
     uint32_t v = rfGetApiVersion();
-    printf("renderfi %u.%u.%u\n", RF_API_VERSION_MAJOR(v), RF_API_VERSION_MINOR(v), RF_API_VERSION_PATCH(v));
+    printf("renderfi %u.%u.%u\n", RF_VERSION_MAJOR(v), RF_VERSION_MINOR(v), RF_VERSION_PATCH(v));
 
     /* runtime reflection: list every type and its own property count */
     uint32_t count = 0;
@@ -148,6 +148,7 @@ int main(void) {
     /* A widget type of our own, usable in markup by name: a "knob" with a
        value property, a default size and style, and a drag handler. */
     RfPropertyDesc knob_props[1] = {{0}};
+    knob_props[0].sType = RF_STRUCTURE_TYPE_PROPERTY_DESC;
     knob_props[0].name = "value"; knob_props[0].nameLength = 5;
     knob_props[0].valueType = RF_VALUE_TYPE_FLOAT;
     knob_props[0].flags = RF_PROPERTY_PAINT_BIT;

@@ -36,6 +36,15 @@ pub struct BuiltinType {
     pub base: Option<&'static str>,
     pub doc: &'static str,
     pub props: &'static [BuiltinProp],
+    pub events: &'static [BuiltinEvent],
+}
+
+/// An event a built-in type sends (an `event` line of the spec).
+pub struct BuiltinEvent {
+    pub name: &'static str,
+    pub handler: &'static str,
+    pub payload: Option<PropKind>,
+    pub doc: &'static str,
 }
 
 pub struct BuiltinProp {
@@ -46,6 +55,22 @@ pub struct BuiltinProp {
     /// The group the property belongs to in tools ("Layout", "Text"...). May be empty.
     pub category: &'static str,
     pub doc: &'static str,
+}
+
+impl PropKind {
+    /// The run-time kind (enum keywords interned).
+    pub fn to_kind(self, interner: &mut Interner) -> Kind {
+        match self {
+            PropKind::Bool => Kind::Bool,
+            PropKind::Int => Kind::Int,
+            PropKind::Float => Kind::Float,
+            PropKind::String => Kind::String,
+            PropKind::Color => Kind::Color,
+            PropKind::Length => Kind::Length,
+            PropKind::Edges => Kind::Edges,
+            PropKind::Enum(vals) => Kind::Enum(vals.iter().map(|v| interner.intern(v)).collect()),
+        }
+    }
 }
 
 /// Property kind at runtime.
@@ -94,6 +119,30 @@ pub struct PropertyInfo {
     pub declared_by: TypeId,
 }
 
+/// An event a type's nodes send as an action (`Action::event` names it).
+#[derive(Clone, Debug)]
+pub struct EventInfo {
+    /// "click", "drag-start", or a name a native widget emits.
+    pub name: Atom,
+    /// The handler property that holds the action name ("on-click"); the none atom for none.
+    pub handler: Atom,
+    /// What the action's payload holds; `None`: nothing (a null value).
+    pub payload: Option<Kind>,
+    pub doc: Arc<str>,
+    /// Type that declared it.
+    pub declared_by: TypeId,
+}
+
+/// An event of a type registered at run time.
+#[derive(Clone, Debug)]
+pub struct EventDesc {
+    pub name: String,
+    /// The handler property, or empty for none.
+    pub handler: String,
+    pub payload: Option<Kind>,
+    pub doc: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct TypeInfo {
     pub id: TypeId,
@@ -102,6 +151,8 @@ pub struct TypeInfo {
     pub doc: Arc<str>,
     /// All properties, base type first (index == C API property index).
     pub props: Vec<PropertyInfo>,
+    /// The events its nodes send as actions, base type first (index == C API event index).
+    pub events: Vec<EventInfo>,
     /// atom id -> property index + 1 (0 = none). Atoms are small dense
     /// integers, so this is a plain array: lookups are O(1) with no hashing.
     slots: Vec<u32>,
@@ -128,6 +179,8 @@ pub struct TypeDesc {
     pub base: Option<String>,
     pub doc: String,
     pub props: Vec<PropDesc>,
+    /// New events (the base type's are kept; one with the same name replaces it).
+    pub events: Vec<EventDesc>,
 }
 
 #[derive(Clone, Debug)]
@@ -181,26 +234,23 @@ impl Registry {
                 .props
                 .iter()
                 .map(|p| {
-                    let kind = match p.kind {
-                        PropKind::Bool => Kind::Bool,
-                        PropKind::Int => Kind::Int,
-                        PropKind::Float => Kind::Float,
-                        PropKind::String => Kind::String,
-                        PropKind::Color => Kind::Color,
-                        PropKind::Length => Kind::Length,
-                        PropKind::Edges => Kind::Edges,
-                        PropKind::Enum(vals) => Kind::Enum(vals.iter().map(|v| interner.intern(v)).collect()),
-                    };
+                    let kind = p.kind.to_kind(interner);
                     let default = coerce(&Value::from(p.default), &kind, interner)
                         .unwrap_or_else(|_| panic!("spec default of {}.{} does not parse", bt.name, p.name));
                     PropDesc { name: p.name.into(), kind, default, flags: p.flags, doc: p.doc.into(), category: p.category.into() }
                 })
+                .collect();
+            let events = bt
+                .events
+                .iter()
+                .map(|e| EventDesc { name: e.name.into(), handler: e.handler.into(), payload: e.payload.map(|k| k.to_kind(interner)), doc: e.doc.into() })
                 .collect();
             let desc = TypeDesc {
                 name: bt.name.into(),
                 base: bt.base.map(str::to_string),
                 doc: bt.doc.into(),
                 props,
+                events,
             };
             r.register(desc, interner).expect("built-in types are valid");
         }
@@ -253,7 +303,22 @@ impl Registry {
         for (i, p) in props.iter().enumerate() {
             slots[p.name.0 as usize] = i as u32 + 1;
         }
-        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots, component: false, style_base: Default::default() });
+        let mut events: Vec<EventInfo> = match base {
+            Some(b) => self.get(b).map(|t| t.events.clone()).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        for e in desc.events {
+            let ename = interner.intern(&e.name);
+            if ename.is_none() {
+                return Err(Error::InvalidArgument("event name is empty"));
+            }
+            let info = EventInfo { name: ename, handler: interner.intern(&e.handler), payload: e.payload, doc: e.doc.into(), declared_by: id };
+            match events.iter_mut().find(|x| x.name == ename) {
+                Some(x) => *x = info,
+                None => events.push(info),
+            }
+        }
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, events, slots, component: false, style_base: Default::default() });
         if (id.0 as usize) <= self.types.len() {
             self.types[id.0 as usize - 1] = info;
         } else {

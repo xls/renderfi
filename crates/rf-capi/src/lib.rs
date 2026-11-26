@@ -11,9 +11,12 @@
 //!   are collected and applied (owner) or queued (others) together.
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
-pub mod generated;
+mod batch;
 mod code;
+pub mod generated;
+mod lifecycle;
 mod native;
+mod reads;
 mod schema;
 
 use generated::*;
@@ -40,18 +43,26 @@ struct TypeC {
     info: Arc<renderfi::TypeInfo>,
     doc: CString,
     props: Vec<PropC>,
+    /// The doc strings of the events.
+    event_docs: Vec<CString>,
+}
+
+/// A doc string as C wants it (NUL terminated).
+fn c_doc(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).unwrap()
 }
 
 impl TypeC {
     fn new(info: &Arc<renderfi::TypeInfo>) -> Box<TypeC> {
         Box::new(TypeC {
             info: info.clone(),
-            doc: CString::new(info.doc.replace('\0', "")).unwrap(),
+            doc: c_doc(&info.doc),
+            event_docs: info.events.iter().map(|e| c_doc(&e.doc)).collect(),
             props: info
                 .props
                 .iter()
                 .map(|p| PropC {
-                    doc: CString::new(p.doc.replace('\0', "")).unwrap(),
+                    doc: c_doc(&p.doc),
                     enum_atoms: match &p.kind {
                         Kind::Enum(v) => v.iter().map(|a| a.0).collect(),
                         _ => Vec::new(),
@@ -87,8 +98,16 @@ struct CContext {
     dump: UnsafeCell<String>,
     /// Owner thread only: the MIME type returned by the last rfAcceptDrop.
     drop_accept: UnsafeCell<String>,
-    /// Native widget callbacks running now. While it is not 0 the UI is in
-    /// use: owner calls return RF_ERROR_BUSY and tree changes are queued.
+    /// Owner thread only: the text returned by the last rfGetText or rfGetTextContent.
+    text: UnsafeCell<String>,
+    /// Owner thread only: the value of the last rfGetComputedValue (it keeps the string alive).
+    computed: UnsafeCell<Value>,
+    /// Node life-cycle for script hosts (lifecycle.rs). Owner thread only,
+    /// and never touched through `ui`, so engine callbacks may use it.
+    life: UnsafeCell<lifecycle::Life>,
+    /// Engine callbacks running now (native widgets, the destroy callback).
+    /// While it is not 0 the UI is in use: owner calls return RF_ERROR_BUSY
+    /// and tree changes are queued.
     busy: Arc<std::sync::atomic::AtomicU32>,
 }
 
@@ -290,6 +309,20 @@ fn value_to_c(v: &Value) -> RfValue {
     o
 }
 
+/// The kind of a value type, for all but ATOM (an enum needs its keywords) and NULL.
+fn kind_from_c(t: RfValueType) -> Option<Kind> {
+    Some(match t {
+        RF_VALUE_TYPE_BOOL => Kind::Bool,
+        RF_VALUE_TYPE_INT => Kind::Int,
+        RF_VALUE_TYPE_FLOAT => Kind::Float,
+        RF_VALUE_TYPE_STRING => Kind::String,
+        RF_VALUE_TYPE_COLOR => Kind::Color,
+        RF_VALUE_TYPE_LENGTH => Kind::Length,
+        RF_VALUE_TYPE_EDGES => Kind::Edges,
+        _ => return None,
+    })
+}
+
 fn kind_to_c(k: &Kind) -> RfValueType {
     match k {
         Kind::Bool => RF_VALUE_TYPE_BOOL,
@@ -305,32 +338,41 @@ fn kind_to_c(k: &Kind) -> RfValueType {
 
 /// Route one change: into this thread's open transaction, directly (owner), or queued.
 fn submit(c: &CContext, op: Op) -> RfResult {
+    submit_ops(c, std::iter::once(op)).unwrap_or_else(|e| err(&e.error))
+}
+
+/// Route changes as one transaction, like `submit`. Err: the op that
+/// failed on the owner thread (the ones before it stay applied).
+fn submit_ops(c: &CContext, ops: impl IntoIterator<Item = Op>) -> Result<RfResult, renderfi::OpError> {
     let key = c as *const CContext as usize;
-    let mut op = Some(op);
+    let mut ops = Some(ops);
     let in_tx = TX.with(|t| {
         if let Some((_, tx)) = t.borrow_mut().iter_mut().find(|(k, _)| *k == key) {
-            tx.push(op.take().unwrap());
+            ops.take().unwrap().into_iter().for_each(|op| tx.push(op));
             true
         } else {
             false
         }
     });
     if in_tx {
-        return RF_SUCCESS;
+        return Ok(RF_SUCCESS);
     }
-    let op = op.unwrap();
+    let ops = ops.unwrap();
     // inside a widget callback the tree is in use: queue, like another thread
     if c.is_owner() && !c.is_busy() {
-        let ui = unsafe { c.ui() };
-        let mut tx = ui.context().transaction();
-        tx.push(op);
-        match ui.context_mut().commit(tx) {
-            Ok(()) => RF_SUCCESS,
-            Err(e) => err(&e.error),
+        // in order, stopping at the first failure, like a committed transaction
+        let ctx = unsafe { c.ui() }.context_mut();
+        for (index, op) in ops.into_iter().enumerate() {
+            if let Err(error) = ctx.apply_op(&op) {
+                return Err(renderfi::OpError { op, error, index });
+            }
         }
+        Ok(RF_SUCCESS)
     } else {
-        c.remote.submit(op);
-        RF_QUEUED
+        let mut tx = c.remote.transaction();
+        ops.into_iter().for_each(|op| tx.push(op));
+        tx.commit();
+        Ok(RF_QUEUED)
     }
 }
 
@@ -339,6 +381,19 @@ fn submit(c: &CContext, op: Op) -> RfResult {
 #[unsafe(no_mangle)]
 pub extern "C" fn rfGetApiVersion() -> u32 {
     RF_HEADER_VERSION
+}
+
+/// Can a caller written for `version` use this library? The same major
+/// version and an older or equal minor version; while the major version is
+/// 0 a minor version may break, so it must be the same.
+fn version_supported(version: u32) -> bool {
+    let (major, minor) = (version >> 22, (version >> 12) & 0x3FF);
+    let (our_major, our_minor) = (RF_HEADER_VERSION >> 22, (RF_HEADER_VERSION >> 12) & 0x3FF);
+    major == our_major && if major == 0 { minor == our_minor } else { minor <= our_minor }
+}
+
+fn version_text(v: u32) -> String {
+    format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3FF, v & 0xFFF)
 }
 
 #[unsafe(no_mangle)]
@@ -351,14 +406,14 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
         if info.sType != RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        // same major version; minor versions are backwards compatible
-        if info.apiVersion >> 22 != RF_HEADER_VERSION >> 22 || info.apiVersion > RF_HEADER_VERSION {
-            return RF_ERROR_INCOMPATIBLE_VERSION;
+        if !version_supported(info.apiVersion) {
+            return fail(RF_ERROR_INCOMPATIBLE_VERSION, format!("rfCreateContext: this library is version {}, not compatible with {}", version_text(RF_HEADER_VERSION), version_text(info.apiVersion)));
         }
         let mut ui = Ui::with_threads(info.workerThreads);
         if info.loadDefaultFonts == 0 {
             *ui.fonts_mut() = renderfi::FontCollection::new();
         }
+        ui.context_mut().track_destroyed(true); // for the destroy callback (lifecycle.rs)
         let remote = ui.remote();
         let c = Box::new(CContext {
             magic: MAGIC,
@@ -369,6 +424,9 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             actions: UnsafeCell::new((VecDeque::new(), None)),
             dump: UnsafeCell::new(String::new()),
             drop_accept: UnsafeCell::new(String::new()),
+            text: UnsafeCell::new(String::new()),
+            computed: UnsafeCell::new(Value::Null),
+            life: Default::default(),
             busy: Default::default(),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
@@ -386,6 +444,7 @@ pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
         if c.is_busy() {
             return RF_ERROR_BUSY; // inside a native widget callback
         }
+        lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
         let p = context as *mut CContext;
         unsafe {
             (*p).magic = 0;
@@ -442,21 +501,8 @@ pub unsafe extern "C" fn rfGetAtomName(context: RfContext, atom: RfAtom, pName: 
 pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, pTypes: *mut RfTypeId) -> RfResult {
     guard(|| {
         let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
-        if pCount.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
-        }
         let total = c.remote.registry().len() as u32;
-        if pTypes.is_null() {
-            unsafe { *pCount = total };
-            return RF_SUCCESS;
-        }
-        let cap = unsafe { *pCount };
-        let n = cap.min(total);
-        for i in 0..n {
-            unsafe { *pTypes.add(i as usize) = i + 1 };
-        }
-        unsafe { *pCount = n };
-        if n < total { RF_INCOMPLETE } else { RF_SUCCESS }
+        unsafe { native::write_array(1..total + 1, pCount, pTypes) }
     })
 }
 
@@ -482,18 +528,15 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
         }
         let mut props = Vec::new();
         for d in slice(ci.pProperties, ci.propertyCount) {
+            if d.sType != RF_STRUCTURE_TYPE_PROPERTY_DESC {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfPropertyDesc.sType must be RF_STRUCTURE_TYPE_PROPERTY_DESC");
+            }
             let (Some(pname), Some(pdoc), Some(words), Some(category)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength), text(d.category, d.categoryLength)) else {
                 return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: property strings must be UTF-8");
             };
-            let kind = match d.valueType {
-                RF_VALUE_TYPE_BOOL => Kind::Bool,
-                RF_VALUE_TYPE_INT => Kind::Int,
-                RF_VALUE_TYPE_FLOAT => Kind::Float,
-                RF_VALUE_TYPE_STRING => Kind::String,
-                RF_VALUE_TYPE_COLOR => Kind::Color,
-                RF_VALUE_TYPE_LENGTH => Kind::Length,
-                RF_VALUE_TYPE_EDGES => Kind::Edges,
-                RF_VALUE_TYPE_ATOM => Kind::Enum(words.split('|').map(|w| ui.context().intern(w.trim())).collect()),
+            let kind = match (d.valueType, kind_from_c(d.valueType)) {
+                (RF_VALUE_TYPE_ATOM, _) => Kind::Enum(words.split('|').map(|w| ui.context().intern(w.trim())).collect()),
+                (_, Some(k)) => k,
                 _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported property value type"),
             };
             let Some(default) = value_from_c(&d.defaultValue) else {
@@ -509,8 +552,26 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
             };
             defaults.push((fname, v));
         }
+        let descs = if ci.eventCount == 0 || ci.pEvents.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pEvents, ci.eventCount as usize) } };
+        let mut events = Vec::with_capacity(descs.len());
+        for e in descs {
+            if e.sType != RF_STRUCTURE_TYPE_EVENT_DESC {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfEventDesc.sType must be RF_STRUCTURE_TYPE_EVENT_DESC");
+            }
+            let (Some(ename), Some(handler), Some(edoc)) = (text(e.name, e.nameLength), text(e.handler, e.handlerLength), text(e.doc, e.docLength)) else {
+                return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: event strings must be UTF-8");
+            };
+            let payload = match e.payloadType {
+                RF_VALUE_TYPE_NULL => None,
+                t => match kind_from_c(t) {
+                    Some(k) => Some(k),
+                    None => return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: unsupported event payload type"),
+                },
+            };
+            events.push(renderfi::EventDesc { name: ename.into(), handler: handler.into(), payload, doc: edoc.into() });
+        }
         let base = if base.is_empty() { "node" } else { base };
-        match ui.context_mut().add_type(name, base, doc, &defaults, props) {
+        match ui.context_mut().add_type_with_events(name, base, doc, &defaults, props, events) {
             Ok(t) => {
                 if let Some(out) = unsafe { pType.as_mut() } {
                     *out = t.0 as RfTypeId;
@@ -560,6 +621,7 @@ pub unsafe extern "C" fn rfGetTypeInfo(context: RfContext, r#type: RfTypeId, pIn
                 base: t.base.map_or(0, |b| b.0),
                 propertyCount: t.props.len() as u32,
                 doc: tc.doc.as_ptr(),
+                eventCount: t.events.len() as u32,
             };
         }
         RF_SUCCESS
@@ -592,6 +654,54 @@ pub unsafe extern "C" fn rfGetPropertyInfo(context: RfContext, r#type: RfTypeId,
         }
         RF_SUCCESS
     })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetEventInfo(context: RfContext, r#type: RfTypeId, index: u32, pInfo: *mut RfEventInfo) -> RfResult {
+    guard(|| {
+        let Some(c) = (unsafe { ctx_ref(context) }) else { return RF_ERROR_INVALID_HANDLE };
+        let Some(out) = (unsafe { pInfo.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(tc) = c.type_c(r#type) else { return RF_ERROR_UNKNOWN_TYPE };
+        let Some(e) = tc.info.events.get(index as usize) else { return RF_ERROR_INVALID_ARGUMENT };
+        let name = c.remote.atom_name(e.name).unwrap_or_default();
+        *out = RfEventInfo {
+            sType: RF_STRUCTURE_TYPE_EVENT_INFO,
+            pNext: std::ptr::null(),
+            name: e.name.0,
+            event: action_event_to_c(&name),
+            handler: e.handler.0,
+            payloadType: e.payload.as_ref().map_or(RF_VALUE_TYPE_NULL, kind_to_c),
+            doc: tc.event_docs[index as usize].as_ptr(),
+        };
+        RF_SUCCESS
+    })
+}
+
+/// The RfActionEvent of an action event name ("drag-start"); names the
+/// engine does not send itself come from native widgets (RF_ACTION_EMIT).
+fn action_event_to_c(name: &str) -> RfActionEvent {
+    match name {
+        "click" => RF_ACTION_CLICK,
+        "press" => RF_ACTION_PRESS,
+        "release" => RF_ACTION_RELEASE,
+        "change" => RF_ACTION_CHANGE,
+        "submit" => RF_ACTION_SUBMIT,
+        "drag-start" => RF_ACTION_DRAG_START,
+        "drag" => RF_ACTION_DRAG,
+        "drag-end" => RF_ACTION_DRAG_END,
+        "dismiss" => RF_ACTION_DISMISS,
+        "double-click" => RF_ACTION_DOUBLE_CLICK,
+        "drag-cancel" => RF_ACTION_DRAG_CANCEL,
+        "key" => RF_ACTION_KEY,
+        "enter" => RF_ACTION_ENTER,
+        "leave" => RF_ACTION_LEAVE,
+        "load" => RF_ACTION_LOAD,
+        "error" => RF_ACTION_ERROR,
+        "drop-enter" => RF_ACTION_DROP_ENTER,
+        "drop-leave" => RF_ACTION_DROP_LEAVE,
+        "drop" => RF_ACTION_DROP,
+        _ => RF_ACTION_EMIT,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -750,6 +860,7 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
         // actions made by the update (on-load / on-error of asset files)
         let made = ui.take_actions();
         unsafe { (*c.actions.get()).0.extend(made) };
+        lifecycle::deliver(c, ui);
         RF_SUCCESS
     })
 }
@@ -1276,10 +1387,11 @@ pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent
             Ok(v) => v,
             Err(r) => return r,
         };
-        if pEvent.is_null() {
-            return RF_ERROR_INVALID_ARGUMENT;
+        let Some(e) = (unsafe { pEvent.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if e.sType != RF_STRUCTURE_TYPE_INPUT_EVENT {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfInput: RfInputEvent.sType must be RF_STRUCTURE_TYPE_INPUT_EVENT");
         }
-        let Some(input) = input_from_c(unsafe { &*pEvent }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(input) = input_from_c(e) else { return RF_ERROR_INVALID_ARGUMENT };
         let actions = ui.input(input);
         unsafe { (*c.actions.get()).0.extend(actions) };
         RF_SUCCESS
@@ -1451,6 +1563,9 @@ pub unsafe extern "C" fn rfScrollTo(context: RfContext, node: RfNode, pInfo: *co
             Err(r) => return r,
         };
         let Some(info) = (unsafe { pInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if info.sType != RF_STRUCTURE_TYPE_SCROLL_TO_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfScrollTo: RfScrollToInfo.sType must be RF_STRUCTURE_TYPE_SCROLL_TO_INFO");
+        }
         let Some(behavior) = scroll_behavior(info.behavior) else { return RF_ERROR_INVALID_ARGUMENT };
         let options = ScrollOptions { x: (info.setX != 0).then_some(info.x), y: (info.setY != 0).then_some(info.y), behavior };
         if ui.scroll_to(NodeId(node), options) { RF_SUCCESS } else { RF_ERROR_INVALID_ARGUMENT }
@@ -1498,31 +1613,11 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
         }
         let q = unsafe { &mut *c.actions.get() };
         let Some(a) = q.0.pop_front() else { return RF_EMPTY };
-        let event = match a.event {
-            "press" => RF_ACTION_PRESS,
-            "release" => RF_ACTION_RELEASE,
-            "change" => RF_ACTION_CHANGE,
-            "submit" => RF_ACTION_SUBMIT,
-            "drag-start" => RF_ACTION_DRAG_START,
-            "drag" => RF_ACTION_DRAG,
-            "drag-end" => RF_ACTION_DRAG_END,
-            "dismiss" => RF_ACTION_DISMISS,
-            "double-click" => RF_ACTION_DOUBLE_CLICK,
-            "drag-cancel" => RF_ACTION_DRAG_CANCEL,
-            "key" => RF_ACTION_KEY,
-            "enter" => RF_ACTION_ENTER,
-            "leave" => RF_ACTION_LEAVE,
-            "emit" => RF_ACTION_EMIT,
-            "load" => RF_ACTION_LOAD,
-            "error" => RF_ACTION_ERROR,
-            "drop-enter" => RF_ACTION_DROP_ENTER,
-            "drop-leave" => RF_ACTION_DROP_LEAVE,
-            "drop" => RF_ACTION_DROP,
-            _ => RF_ACTION_CLICK,
-        };
         unsafe {
             *pAction = RfAction {
-                event,
+                sType: RF_STRUCTURE_TYPE_ACTION,
+                pNext: std::ptr::null(),
+                event: action_event_to_c(a.event),
                 name: a.name.as_ptr() as *const c_char,
                 nameLength: a.name.len(),
                 node: a.node.0,
@@ -1612,11 +1707,35 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
     })
 }
 
+// ---- loaders and extensions -----------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetProcAddress(name: *const c_char, nameLength: usize) -> RfVoidFunction {
+    let name = unsafe { str_arg(name, nameLength) }?;
+    PROC_TABLE.binary_search_by_key(&name, |(n, _)| n).ok().and_then(|i| PROC_TABLE[i].1)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *mut RfExtensionProperties) -> RfResult {
+    // no extensions yet: the count is always 0
+    match unsafe { pCount.as_mut() } {
+        Some(n) => {
+            *n = 0;
+            RF_SUCCESS
+        }
+        None => RF_ERROR_INVALID_ARGUMENT,
+    }
+}
+
 // The compiler rejects the build if any function differs from the spec.
+pub use batch::*;
+pub use lifecycle::*;
 pub use code::*;
 pub use native::*;
+pub use reads::*;
 pub use schema::*;
 crate::rf_check_signatures!();
+crate::rf_proc_table!();
 
 // Keep `c_void` referenced for the generated module on all configurations.
 #[allow(dead_code)]

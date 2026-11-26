@@ -45,6 +45,8 @@ unsafe fn register(ctx: RfContext, name: &str, info: Option<&RfNativeWidgetInfo>
         propertyCount: 0,
         pDefaults: defaults.as_ptr(),
         defaultCount: focusable as u32,
+        pEvents: std::ptr::null(),
+        eventCount: 0,
     };
     let mut ty: RfTypeId = 0;
     unsafe { rfRegisterType(ctx, &tci, &mut ty) }
@@ -187,7 +189,7 @@ unsafe extern "C" fn editor_paint(instance: *mut c_void, widget: RfWidget, paint
         assert_eq!(at, 7);
 
         // wrapped at the caret of byte 7: "hello ", "world", "next"
-        let style = RfTextStyle { color: 0xFFFF_FFFF, fontSize: 0.0, bold: 0, monospace: 0 };
+        let style = RfTextStyle { sType: RF_STRUCTURE_TYPE_TEXT_STYLE, pNext: std::ptr::null(), color: 0xFFFF_FFFF, fontSize: 0.0, bold: 0, monospace: 0 };
         let mut two: RfTextLayout = std::ptr::null_mut();
         assert_eq!(rfWidgetLayoutText(widget, text, n, &style, c7.x, &mut two), RF_SUCCESS);
         assert_eq!(rfTextLayoutGetMetrics(two, &mut m), RF_SUCCESS);
@@ -262,6 +264,7 @@ fn text_layout_handles_and_the_ime_area() {
         let mut area: RfRect = std::mem::zeroed();
         assert_eq!(rfGetImeArea(ctx, &mut area), RF_EMPTY);
         let mut e: RfInputEvent = std::mem::zeroed();
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
         for ty in [RF_INPUT_POINTER_MOVE, RF_INPUT_POINTER_DOWN, RF_INPUT_POINTER_UP] {
             e.r#type = ty;
             (e.x, e.y) = (50.0, 50.0);
