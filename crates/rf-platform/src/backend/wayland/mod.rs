@@ -60,11 +60,14 @@ use self::ffi::*;
 use self::keyboard::Keyboard;
 use self::protocol as p;
 use self::transfer::{Step, Transfer};
-use super::clipboard::{TextFormat, best_offer};
+use super::clipboard::{Answer, TextFormat, Want, best_offer};
 use super::ime::Preedit;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
-use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, Subpixel, WindowDesc, WindowId};
+use crate::{
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
+    WindowDesc, WindowId,
+};
 
 /// Logical pixels scrolled by one wheel notch.
 const WHEEL_NOTCH_PX: f32 = 48.0;
@@ -2033,13 +2036,23 @@ impl WindowImpl for WaylandWindow {
         self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
     }
 
-    fn set_clipboard(&mut self, text: &str) {
-        self.conn.borrow_mut().set_clipboard(text);
+    fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        if selection == Selection::Clipboard {
+            self.conn.borrow_mut().set_clipboard(&data.text().unwrap_or_default());
+        }
     }
 
-    fn request_clipboard(&mut self) {
-        self.conn.borrow_mut().request_clipboard(self.id);
+    fn request_selection(&mut self, selection: Selection, want: Want) {
+        let mut conn = self.conn.borrow_mut();
+        match (selection, &want) {
+            (Selection::Clipboard, Want::Text) => conn.request_clipboard(self.id),
+            _ => conn.events.push(Answer::for_want(self.id, selection, &want).event(None)),
+        }
     }
+
+    fn accept_drop(&mut self, _mime: Option<&str>, _action: DragAction) {}
+
+    fn start_drag(&mut self, _data: MimeData, _actions: &[DragAction], _icon: Option<&DragIcon>) {}
 
     fn set_ime_allowed(&mut self, allowed: bool) {
         self.conn.borrow_mut().set_ime_allowed(self.id, allowed);
