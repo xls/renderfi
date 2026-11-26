@@ -10,13 +10,16 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
 | inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
-| `ui.set_stylesheet(name, css)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
+| `<link rel="stylesheet" href="app.css"/>` in markup | a file from the [assets](assets.md), in order with the `<style>` blocks | |
+| `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
 Inside the sheets, the normal cascade applies: `!important`, then specificity (ids, then classes/attributes/states, then types), then source order.
 Values set on the node itself (inline style, attributes, code) beat all sheet rules and cannot use `var()`.
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
+
+`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
 
 ## Selectors
 
@@ -34,8 +37,11 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
+| `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
+| `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
+| `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
 | list | `.a, .b` | |
@@ -53,6 +59,7 @@ box { padding: 8 }
 .btn:active { opacity: 0.8 }
 input:focus { border-color: #4a8cff }
 checkbox:checked { color: #4a8cff }
+input:user-invalid { border-color: #e5534b }
 .row:first-child, .row:last-child { margin: 0 }
 .toolbar > .btn { height: 24 }
 .panel text, .panel input { color: #d8dbe0 }
@@ -71,12 +78,11 @@ checkbox:checked { color: #4a8cff }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :first-child, :last-child, :root; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
 3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
-5:1: unsupported at-rule '@import' was skipped; supported: @media, @keyframes; put the CSS in a <style> element instead
-6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes; it is not supported yet
+6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
 ```
 
 ## Properties

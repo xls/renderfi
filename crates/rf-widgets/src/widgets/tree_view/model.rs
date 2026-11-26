@@ -391,6 +391,33 @@ impl TreeModel {
         list.splice(at..at, items);
         true
     }
+
+    /// Where an item is: its parent and its index among the parent's
+    /// children (or the roots). Keep these before a move to undo it with
+    /// [`TreeModel::restore_positions`].
+    pub fn position(&self, id: ItemId) -> (Option<ItemId>, usize) {
+        let parent = self.parent(id);
+        (parent, self.children_of(parent).iter().position(|&c| c == id).unwrap_or(0))
+    }
+
+    /// Put items back where [`TreeModel::position`] said they were (the
+    /// undo of a move). All are taken out first, then put back in index
+    /// order, so the indexes hold again.
+    pub fn restore_positions(&mut self, places: &[(ItemId, Option<ItemId>, usize)]) {
+        let mut places: Vec<_> = places.iter().copied().filter(|p| self.contains(p.0) && p.1.is_none_or(|q| self.contains(q))).collect();
+        places.sort_by_key(|p| p.2);
+        for &(id, ..) in &places {
+            self.detach(id);
+        }
+        for (id, parent, at) in places {
+            self.items[id.index()].parent = parent;
+            let list = match parent {
+                Some(p) => &mut self.items[p.index()].children,
+                None => &mut self.roots,
+            };
+            list.insert(at.min(list.len()), id);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -423,6 +450,14 @@ mod tests {
         let c = m.add(None, "c");
         assert!(m.apply_move(&TreeMove { items: vec![a, a1], target: c, position: DropPosition::After }));
         assert_eq!(labels(&m, &m.preorder()), ["c", "a", "a2", "a1", "b"]);
+        // undo a move: two items move before a third and come back
+        let mut u = TreeModel::new();
+        let ids: Vec<ItemId> = ["p", "q", "r", "s"].iter().map(|l| u.add(None, *l)).collect();
+        let before: Vec<_> = [ids[2], ids[3]].iter().map(|&i| (i, u.position(i).0, u.position(i).1)).collect();
+        assert!(u.apply_move(&TreeMove { items: vec![ids[2], ids[3]], target: ids[0], position: DropPosition::Before }));
+        assert_eq!(labels(&u, &u.preorder()), ["r", "s", "p", "q"]);
+        u.restore_positions(&before);
+        assert_eq!(labels(&u, &u.preorder()), ["p", "q", "r", "s"]);
         m.remove(a);
         assert_eq!(labels(&m, &m.preorder()), ["c"]);
         assert!(!m.contains(a1));

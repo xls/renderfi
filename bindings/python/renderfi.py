@@ -108,6 +108,8 @@ RF_ACTION_EMIT = 14
 RF_ACTION_DROP_ENTER = 15
 RF_ACTION_DROP_LEAVE = 16
 RF_ACTION_DROP = 17
+RF_ACTION_LOAD = 18
+RF_ACTION_ERROR = 19
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -252,6 +254,8 @@ class RfPropertyDesc(ctypes.Structure):
         ("keywordsLength", ctypes.c_size_t),
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("docLength", ctypes.c_size_t),
+        ("category", ctypes.POINTER(ctypes.c_char)),
+        ("categoryLength", ctypes.c_size_t),
     ]
 
 
@@ -394,6 +398,59 @@ class RfRow(ctypes.Structure):
         ("fieldCount", ctypes.c_uint32),
     ]
 
+RfPropertyFieldKind = ctypes.c_int32
+RF_PROPERTY_FIELD_NUMBER = 0
+RF_PROPERTY_FIELD_INT = 1
+RF_PROPERTY_FIELD_BOOL = 2
+RF_PROPERTY_FIELD_ENUM = 3
+RF_PROPERTY_FIELD_COLOR = 4
+RF_PROPERTY_FIELD_TEXT = 5
+RF_PROPERTY_FIELD_VEC2 = 6
+RF_PROPERTY_FIELD_VEC3 = 7
+RF_PROPERTY_FIELD_VEC4 = 8
+RF_PROPERTY_FIELD_ANGLE = 9
+RF_PROPERTY_FIELD_PATH = 10
+RF_PROPERTY_FIELD_GROUP = 11
+
+RfPropertyFieldFlags = ctypes.c_uint32
+RF_PROPERTY_FIELD_READ_ONLY_BIT = 1
+RF_PROPERTY_FIELD_HIDDEN_BIT = 2
+RF_PROPERTY_FIELD_SLIDER_BIT = 4
+RF_PROPERTY_FIELD_INLINE_BIT = 8
+RF_PROPERTY_FIELD_COLLAPSED_BIT = 16
+
+
+class RfPropertyField(ctypes.Structure):
+    """One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs."""
+    _fields_ = [
+        ("id", ctypes.POINTER(ctypes.c_char)),
+        ("idLength", ctypes.c_size_t),
+        ("label", ctypes.POINTER(ctypes.c_char)),
+        ("labelLength", ctypes.c_size_t),
+        ("labelKey", ctypes.POINTER(ctypes.c_char)),
+        ("labelKeyLength", ctypes.c_size_t),
+        ("category", ctypes.POINTER(ctypes.c_char)),
+        ("categoryLength", ctypes.c_size_t),
+        ("parent", ctypes.POINTER(ctypes.c_char)),
+        ("parentLength", ctypes.c_size_t),
+        ("kind", RfPropertyFieldKind),
+        ("flags", RfPropertyFieldFlags),
+        ("minValue", ctypes.c_double),
+        ("maxValue", ctypes.c_double),
+        ("step", ctypes.c_double),
+        ("precision", ctypes.c_int32),
+        ("unit", ctypes.POINTER(ctypes.c_char)),
+        ("unitLength", ctypes.c_size_t),
+        ("options", ctypes.POINTER(ctypes.c_char)),
+        ("optionsLength", ctypes.c_size_t),
+        ("defaultValue", RfValue),
+        ("visibleWhen", ctypes.POINTER(ctypes.c_char)),
+        ("visibleWhenLength", ctypes.c_size_t),
+        ("visibleValue", RfValue),
+        ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("docLength", ctypes.c_size_t),
+    ]
+
 
 class RfContextCreateInfo(ctypes.Structure):
     """Parameters for rfCreateContext."""
@@ -430,6 +487,7 @@ class RfPropertyInfo(ctypes.Structure):
         ("pEnumValues", ctypes.POINTER(RfAtom)),
         ("enumValueCount", ctypes.c_uint32),
         ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("category", RfAtom),
     ]
 
 
@@ -512,6 +570,12 @@ _SIGNATURES = {
     "rfLoadMarkup": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
     "rfSetStylesheet": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetAssetBundle": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
+    "rfSetAssetDirectory": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfLoadMarkupFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
+    "rfSetStylesheetFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfLoadLanguageFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
     "rfCreateTarget": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]),
@@ -522,6 +586,7 @@ _SIGNATURES = {
     "rfSetDrawing": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfDrawCommand), ctypes.c_size_t]),
     "rfSetData": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfSetList": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRow), ctypes.c_uint32]),
+    "rfSetPropertySchema": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfPropertyField), ctypes.c_uint32]),
     "rfBind": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfInput": (RfResult, [RfContext, ctypes.POINTER(RfInputEvent)]),
     "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),

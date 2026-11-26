@@ -4,6 +4,7 @@ use crate::Item;
 use crate::text::Unit;
 
 // roles (AtspiRole)
+pub const ROLE_ALERT: u32 = 2;
 pub const ROLE_CHECK_BOX: u32 = 7;
 pub const ROLE_CHECK_MENU_ITEM: u32 = 8;
 pub const ROLE_COMBO_BOX: u32 = 11;
@@ -19,7 +20,9 @@ pub const ROLE_MENU_ITEM: u32 = 35;
 pub const ROLE_PAGE_TAB: u32 = 37;
 pub const ROLE_PAGE_TAB_LIST: u32 = 38;
 pub const ROLE_PANEL: u32 = 39;
+pub const ROLE_PROGRESS_BAR: u32 = 42;
 pub const ROLE_PUSH_BUTTON: u32 = 43;
+pub const ROLE_RADIO_BUTTON: u32 = 44;
 pub const ROLE_SEPARATOR: u32 = 50;
 pub const ROLE_SLIDER: u32 = 51;
 pub const ROLE_SPIN_BUTTON: u32 = 52;
@@ -46,7 +49,7 @@ pub fn role(item: &Item) -> u32 {
         "text" => ROLE_LABEL,
         "heading" => ROLE_HEADING,
         "textbox" if item.multiline => ROLE_TEXT,
-        "textbox" => ROLE_ENTRY,
+        "textbox" | "searchbox" => ROLE_ENTRY,
         "checkbox" => ROLE_CHECK_BOX,
         "switch" => ROLE_TOGGLE_BUTTON,
         "slider" => ROLE_SLIDER,
@@ -57,16 +60,20 @@ pub fn role(item: &Item) -> u32 {
         "list" => ROLE_LIST,
         "tab" => ROLE_PAGE_TAB,
         "tablist" => ROLE_PAGE_TAB_LIST,
-        "tabpanel" | "group" | "grid" => ROLE_PANEL,
+        "tabpanel" | "group" | "grid" | "radiogroup" | "navigation" | "region" => ROLE_PANEL,
+        "radio" => ROLE_RADIO_BUTTON,
+        "progressbar" => ROLE_PROGRESS_BAR,
+        "separator" => ROLE_SEPARATOR,
         "menubar" => ROLE_MENU_BAR,
         "menu" => ROLE_MENU,
         "menuitem" if item.checked.is_some() => ROLE_CHECK_MENU_ITEM,
         "menuitem" => ROLE_MENU_ITEM,
         "dialog" => ROLE_DIALOG,
+        "alertdialog" | "alert" => ROLE_ALERT,
         "tooltip" => ROLE_TOOL_TIP,
         "image" => ROLE_IMAGE,
         "toolbar" => ROLE_TOOL_BAR,
-        "statusbar" => ROLE_STATUS_BAR,
+        "statusbar" | "status" => ROLE_STATUS_BAR,
         "splitter" => ROLE_SEPARATOR,
         "tree" => ROLE_TREE,
         "treeitem" => ROLE_TREE_ITEM,
@@ -80,6 +87,7 @@ pub fn role(item: &Item) -> u32 {
 /// The English role name (AT-SPI's own names).
 pub fn role_name(role: u32) -> &'static str {
     match role {
+        ROLE_ALERT => "alert",
         ROLE_CHECK_BOX => "check box",
         ROLE_CHECK_MENU_ITEM => "check menu item",
         ROLE_COMBO_BOX => "combo box",
@@ -96,6 +104,8 @@ pub fn role_name(role: u32) -> &'static str {
         ROLE_PAGE_TAB_LIST => "page tab list",
         ROLE_PANEL => "panel",
         ROLE_PUSH_BUTTON => "push button",
+        ROLE_PROGRESS_BAR => "progress bar",
+        ROLE_RADIO_BUTTON => "radio button",
         ROLE_SEPARATOR => "separator",
         ROLE_SLIDER => "slider",
         ROLE_SPIN_BUTTON => "spin button",

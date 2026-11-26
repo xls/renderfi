@@ -5,7 +5,7 @@ use std::fmt;
 use crate::cursor::{Cursor, diag};
 use crate::{AttrMatch, Combinator, Compound, Diagnostic, Element, Pos, PseudoClass, Selector, state};
 
-const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :drop-target, :first-child, :last-child, :root";
+const SUPPORTED_PSEUDO: &str = ":hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading";
 
 /// Parse a selector list. `base` is the position of the first char of `src`.
 pub(crate) fn parse_selector_list(src: &str, base: Pos) -> Result<Vec<Selector>, Diagnostic> {
@@ -252,9 +252,13 @@ fn parse_pseudo(c: &mut Cursor, pos: Pos) -> Result<PseudoClass, Diagnostic> {
         "disabled" => PseudoClass::Disabled,
         "checked" => PseudoClass::Checked,
         "drop-target" => PseudoClass::DropTarget,
+        "valid" => PseudoClass::Valid,
+        "invalid" => PseudoClass::Invalid,
+        "user-invalid" => PseudoClass::UserInvalid,
         "first-child" => PseudoClass::FirstChild,
         "last-child" => PseudoClass::LastChild,
         "root" => PseudoClass::Root,
+        "loading" => PseudoClass::Loading,
         "before" | "after" | "first-line" | "first-letter" => {
             return Err(diag(
                 pos,
@@ -289,9 +293,13 @@ impl fmt::Display for PseudoClass {
             PseudoClass::Disabled => ":disabled",
             PseudoClass::Checked => ":checked",
             PseudoClass::DropTarget => ":drop-target",
+            PseudoClass::Valid => ":valid",
+            PseudoClass::Invalid => ":invalid",
+            PseudoClass::UserInvalid => ":user-invalid",
             PseudoClass::FirstChild => ":first-child",
             PseudoClass::LastChild => ":last-child",
             PseudoClass::Root => ":root",
+            PseudoClass::Loading => ":loading",
         })
     }
 }
@@ -407,12 +415,16 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
                 PseudoClass::Disabled => st & state::DISABLED != 0,
                 PseudoClass::Checked => st & state::CHECKED != 0,
                 PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
+                PseudoClass::Valid => st & state::VALID != 0,
+                PseudoClass::Invalid => st & state::INVALID != 0,
+                PseudoClass::UserInvalid => st & state::USER_INVALID != 0,
                 PseudoClass::FirstChild => el.sibling_position().0 == 0,
                 PseudoClass::LastChild => {
                     let (i, n) = el.sibling_position();
                     i + 1 == n
                 }
                 PseudoClass::Root => el.parent().is_none(),
+                PseudoClass::Loading => st & state::LOADING != 0,
             };
             if !ok {
                 return false;
