@@ -146,7 +146,7 @@ pub struct Forms {
     validators: HashMap<String, Validator>,
     patterns: HashMap<String, Result<Pattern, String>>,
     forms: Vec<FormState>,
-    /// `layout_version` and `paint_version` at the last scan and check.
+    /// `structure_version` and `paint_version` at the last scan and check.
     scanned: u64,
     checked: u64,
     lang: Option<String>,
@@ -206,13 +206,14 @@ impl Forms {
             return false;
         }
         let before = ui.context().paint_version();
-        if ui.context().layout_version() != self.scanned {
+        // nodes added, removed or moved: find the forms and fields again.
+        // A changed value is not a new structure; the check below sees it.
+        if ui.context().structure_version() != self.scanned {
             self.scan(ui);
         }
-        let lang = ui.language().map(str::to_string);
-        if lang != self.lang {
+        if ui.language() != self.lang.as_deref() {
             // messages are written again: numbers in them change (0.5, 0,5)
-            self.lang = lang;
+            self.lang = ui.language().map(str::to_string);
             for x in self.forms.iter_mut().flat_map(|s| &mut s.fields) {
                 x.shown = None;
             }
@@ -361,7 +362,7 @@ impl Forms {
                 self.warnings.push(w);
             }
         }
-        self.scanned = ui.context().layout_version();
+        self.scanned = ui.context().structure_version();
     }
 
     /// Check field `i` of form `f` if its value changed (or `force`), and show its state.

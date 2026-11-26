@@ -123,6 +123,10 @@ pub struct Tree {
     changed: Vec<NodeId>,
     /// Nodes taken out of their parent or destroyed since `clear_dirty`.
     detached: Vec<NodeId>,
+    /// Bumped when a node is added, removed or moved; never by property
+    /// changes. Unlike `changed` and `detached` it is not cleared by a
+    /// frame, so code that runs between frames can compare it.
+    structure_version: u64,
 }
 
 impl Tree {
@@ -166,6 +170,7 @@ impl Tree {
         });
         self.changed.push(id);
         self.count += 1;
+        self.structure_version += 1;
         Ok(())
     }
 
@@ -186,6 +191,7 @@ impl Tree {
                     self.count -= 1;
                 }
         }
+        self.structure_version += 1;
         Ok(removed)
     }
 
@@ -210,6 +216,7 @@ impl Tree {
             self.mark(p, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
             self.get_mut(id).unwrap().parent = None;
             self.detached.push(id);
+            self.structure_version += 1;
         }
         Ok(())
     }
@@ -233,6 +240,7 @@ impl Tree {
         let at = index.min(p.children.len());
         p.children.insert(at, child);
         self.mark(parent, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
+        self.structure_version += 1;
         Ok(())
     }
 
@@ -245,6 +253,12 @@ impl Tree {
                 self.changed.push(id);
             }
         }
+    }
+
+    /// A number that grows whenever a node is added, removed or moved
+    /// (see `Context::structure_version`).
+    pub fn structure_version(&self) -> u64 {
+        self.structure_version
     }
 
     /// The nodes with dirty bits (and maybe some destroyed ones).

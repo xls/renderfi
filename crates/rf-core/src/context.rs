@@ -81,6 +81,8 @@ pub struct Context {
     paint_version: u64,
     /// Properties that stylesheet selectors look at (`[attr]`).
     selector_props: Vec<Atom>,
+    /// `set_root` calls, part of `structure_version`.
+    root_changes: u64,
 }
 
 impl Context {
@@ -103,6 +105,7 @@ impl Context {
             layout_version: 1,
             paint_version: 1,
             selector_props: Vec::new(),
+            root_changes: 0,
         }
     }
 
@@ -182,6 +185,15 @@ impl Context {
 
     pub fn paint_version(&self) -> u64 {
         self.paint_version
+    }
+
+    /// Grows whenever the tree's structure changes: a node created,
+    /// destroyed, attached, detached or moved, or a new root. Property
+    /// changes (text, values, styles) never change it, so code that keeps
+    /// a list of nodes (forms and their fields) can find them again only
+    /// when this moved: one compare per frame.
+    pub fn structure_version(&self) -> u64 {
+        self.tree.structure_version() + self.root_changes
     }
 
     /// Tell which properties the stylesheets' attribute selectors
@@ -275,6 +287,7 @@ impl Context {
             return Err(Error::InvalidHandle);
         }
         self.root = Some(id);
+        self.root_changes += 1;
         self.layout_version += 1;
         self.paint_version += 1;
         Ok(())
