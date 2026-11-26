@@ -10,6 +10,7 @@ use rf_dbus::{Call, Fault, Interface, Message, Method as M, Object, Property as 
 
 pub const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
 pub const FRAME_PATH: &str = "/org/a11y/atspi/accessible/frame";
+const CACHE_PATH: &str = "/org/a11y/atspi/cache";
 const NODE_PREFIX: &str = "/org/a11y/atspi/accessible/n";
 const NULL_PATH: &str = "/org/a11y/atspi/null";
 pub const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
@@ -146,6 +147,15 @@ pub static SELECTION: Interface = Interface {
         m("DeselectChild", "i", "b"),
     ],
     properties: &[p("NSelectedChildren", "i")],
+    signals: &[],
+};
+
+/// libatspi asks for all objects at once when it finds an app; an empty
+/// list makes it ask for each object when it needs it.
+pub static CACHE: Interface = Interface {
+    name: "org.a11y.atspi.Cache",
+    methods: &[m("GetItems", "", "a((so)(so)(so)iiassusau)")],
+    properties: &[],
     signals: &[],
 };
 
@@ -594,6 +604,9 @@ fn is_under(s: &Snapshot, id: NodeId, top: NodeId) -> bool {
 
 impl Object for Tree {
     fn interfaces(&self, path: &str) -> Option<Vec<&'static Interface>> {
+        if path == CACHE_PATH {
+            return Some(vec![&CACHE]);
+        }
         self.target(path).map(|t| self.interfaces_of(&t))
     }
 
@@ -615,6 +628,9 @@ impl Object for Tree {
     }
 
     fn call(&mut self, c: &Call) -> Result<Vec<Value>, Fault> {
+        if c.path == CACHE_PATH {
+            return Ok(vec![Value::Array("((so)(so)(so)iiassusau)".into(), Vec::new())]);
+        }
         let t = self.target(c.path).ok_or_else(|| Fault::unknown_object(c.path))?;
         match (c.interface, &t) {
             ("org.a11y.atspi.Accessible", _) => self.accessible(&t, c),

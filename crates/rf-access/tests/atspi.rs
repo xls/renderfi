@@ -319,10 +319,10 @@ fn a_screen_reader_drives_the_bridge() {
     let gone = sr.c.call(Message::call(Some(&sr.app), &open, "org.a11y.atspi.Accessible", "GetRole"), T).unwrap_err();
     assert!(gone.to_string().contains("UnknownObject"), "{gone}");
 
-    // the window loses the focus
+    // the window loses the focus (an "active" event from the start, when
+    // the registry answered, may come first)
     bridge.set_window("Test App", false);
-    let ev = sr.event(&frame, "StateChanged", "active");
-    assert_eq!(ev[1], Value::I32(0));
+    while sr.event(&frame, "StateChanged", "active")[1] != Value::I32(0) {}
     drop(bridge);
 }
 
@@ -358,4 +358,117 @@ fn snapshots_and_requests_without_a_bus() {
     let changes = rf_access::diff(&s, &s2);
     assert!(changes.iter().any(|c| matches!(c, rf_access::Change::Name(_))), "{changes:?}");
     assert!(changes.iter().any(|c| matches!(c, rf_access::Change::Focus { .. })), "{changes:?}");
+}
+
+/// The client side Orca uses (libatspi, through Python), walking the tree
+/// and pressing a button. Prints one line per object, then the action.
+const LIBATSPI_WALK: &str = r#"
+import sys, gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+desktop = Atspi.get_desktop(0)
+apps = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
+app = next((a for a in apps if a is not None and a.get_name() == 'Test App'), None)
+if app is None:
+    print('no app among', [a.get_name() for a in apps if a is not None])
+    sys.exit(1)
+found = {}
+def walk(o, depth):
+    role, name = o.get_role_name(), o.get_name()
+    found[(role, name)] = o
+    print('  ' * depth + role + ' ' + repr(name))
+    for i in range(o.get_child_count()):
+        walk(o.get_child_at_index(i), depth + 1)
+walk(app, 0)
+entry = next(o for (r, n), o in found.items() if r == 'entry')
+print('text', repr(Atspi.Text.get_text(entry, 0, -1)), Atspi.Text.get_character_count(entry))
+print('states', found[('check box', 'Show grid')].get_state_set().contains(Atspi.StateType.CHECKABLE))
+print('value', Atspi.Value.get_current_value(found[('slider', 'Roughness')]))
+save = found[('button', 'Save')]
+print('action', Atspi.Action.get_action_name(save, 0), Atspi.Action.do_action(save, 0))
+# events, as Orca gets them: the test moves the focus after "ready"
+from gi.repository import GLib
+loop = GLib.MainLoop()
+def on_event(e):
+    print('event', e.type, e.source.get_role_name(), e.detail1, flush=True)
+    if e.type.startswith('object:state-changed:focused') and e.detail1 == 1:
+        loop.quit()
+listener = Atspi.EventListener.new(on_event)
+listener.register('object:state-changed:focused')
+GLib.timeout_add_seconds(5, loop.quit)
+print('ready', flush=True)
+loop.run()
+"#;
+
+/// With the real registry (at-spi2-registryd) and the real client library
+/// (libatspi through Python's gi), when both are installed.
+#[test]
+fn libatspi_sees_the_app_through_the_real_registry() {
+    let registryd = ["/usr/lib/at-spi2-registryd", "/usr/libexec/at-spi2-registryd", "/usr/lib/at-spi2-core/at-spi2-registryd"].into_iter().find(|p| std::path::Path::new(p).exists());
+    let has_gi = std::process::Command::new("python3").args(["-I", "-c", "import gi; gi.require_version('Atspi', '2.0')"]).output().is_ok_and(|o| o.status.success());
+    let (Some(registryd), true, Some(bus)) = (registryd, has_gi, PrivateBus::start()) else {
+        eprintln!("at-spi2-registryd, python3 gi with Atspi, or dbus-daemon not found: skipped");
+        return;
+    };
+    // the children only ever see the private bus
+    let env = [("DBUS_SESSION_BUS_ADDRESS", bus.address()), ("AT_SPI_BUS_ADDRESS", bus.address()), ("GSETTINGS_BACKEND", "memory"), ("NO_AT_BRIDGE", "1")];
+    let mut registry = std::process::Command::new(registryd).envs(env).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let mut c = Connection::open(bus.address()).unwrap();
+    wait_for("the registry", || {
+        let m = Message::call(Some(rf_dbus::BUS_NAME), rf_dbus::BUS_PATH, rf_dbus::BUS_NAME, "NameHasOwner").with_args(&[Value::str("org.a11y.atspi.Registry")]);
+        c.call(m, T).is_ok_and(|r| r.args().unwrap()[0] == Value::Bool(true))
+    });
+
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(MARKUP).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let opts = Options { force: true, a11y_address: Some(bus.address().into()), ..Options::new("Test App") };
+    let mut bridge = Bridge::start(opts, || {});
+    wait_for("the bridge to start", || bridge.is_active());
+    bridge.update(&ui, false);
+
+    let mut child = std::process::Command::new("python3").args(["-I", "-c", LIBATSPI_WALK]).envs(env).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    // keep the UI loop running while the client works; move the focus
+    // when it listens for events
+    let mut actions = Vec::new();
+    let mut text = String::new();
+    loop {
+        actions.extend(bridge.actions(&mut ui));
+        match rx.recv_timeout(Duration::from_millis(5)) {
+            Ok(line) => {
+                if line == "ready" {
+                    ui.focus(ui.find("name"));
+                    ui.update(300.0, 200.0);
+                    bridge.update(&ui, true);
+                }
+                text += &line;
+                text.push('\n');
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    let _ = registry.kill();
+    let _ = registry.wait();
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "libatspi client failed:\n{text}\n{errors}");
+    assert!(!errors.contains("WARNING"), "libatspi warned:\n{errors}");
+    for want in ["application 'Test App'", "  frame 'Test App'", "tool bar 'Tools'", "button 'Save'", "check box 'Show grid'", "slider 'Roughness'", "label 'Ready'", "text 'hello' 5", "states True", "value 0.35", "action click True", "event object:state-changed:focused entry 1"] {
+        assert!(text.contains(want), "{want:?} missing in:\n{text}");
+    }
+    wait_for("the action", || {
+        actions.extend(bridge.actions(&mut ui));
+        !actions.is_empty()
+    });
+    assert_eq!(&*actions[0].name, "save");
 }
