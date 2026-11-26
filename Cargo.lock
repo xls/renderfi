@@ -11,9 +11,9 @@ name = "modeler"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-app",
  "rf-platform",
  "rf-render",
- "rf-vulkan",
  "rf-widgets",
 ]
 
@@ -32,6 +32,15 @@ dependencies = [
  "rf-util",
  "rf-vulkan",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-app"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-platform",
+ "rf-vulkan",
 ]
 
 [[package]]
@@ -85,6 +94,10 @@ name = "rf-svg"
 version = "0.1.0"
 
 [[package]]
+name = "rf-term"
+version = "0.1.0"
+
+[[package]]
 name = "rf-text"
 version = "0.1.0"
 
@@ -108,4 +121,14 @@ name = "rf-widgets"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+]
+
+[[package]]
+name = "vterm"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-term",
 ]

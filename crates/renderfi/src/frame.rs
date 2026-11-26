@@ -258,43 +258,68 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
 }
 
 /// Text layouts by content: the pieces' text and styles, the sizes of the
-/// boxes in the text, the alignment and the wrap width. Text that did not change is never laid out again, and nothing
-/// needs invalidating (a change makes a different key).
+/// boxes in the text, the alignment and the wrap width. Text that did not
+/// change is never laid out again, and nothing needs invalidating (a change
+/// makes a different key).
 #[derive(Default)]
 pub(crate) struct TextCache {
-    map: FastMap<u64, Vec<(String, Arc<TextLayout>)>>,
+    map: FastMap<u64, Vec<CachedText>>,
     entries: usize,
+    /// The key being built (kept to reuse its allocation).
+    key: Vec<u8>,
 }
+
+/// A text cache entry: its full key and the layout.
+type CachedText = (Box<[u8]>, Arc<TextLayout>);
 
 impl TextCache {
     fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        use std::fmt::Write as _;
         use std::hash::Hasher as _;
-        // the full key as text; its hash finds the bucket
-        let mut sig = String::with_capacity(64);
-        let _ = write!(sig, "{:?}|{}|{}|", para.align, w.wrap.map_or(u32::MAX, f32::to_bits), w.align.map_or(u32::MAX, f32::to_bits));
+        // Start-aligned text does not depend on the width it is aligned
+        // in: measuring and the final layout of `nowrap` text share one entry.
+        let w = if matches!(para.align, TextAlign::Start) { Widths { align: None, ..w } } else { w };
+        // The full key as bytes (numbers as raw bytes: no formatting, as
+        // this runs for every text node in every layout); its hash finds
+        // the bucket. Each piece has a fixed-size header with its length,
+        // so text and numbers cannot be mistaken for each other.
+        let mut sig = std::mem::take(&mut self.key);
+        sig.clear();
+        sig.push(para.align as u8);
+        sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
             let st = &p.style;
-            let _ = write!(sig, "{}|{}|{}|{}|", font_for(set, st).0, st.font_size.to_bits(), st.line_height.to_bits(), p.text.len());
-            sig.push_str(&p.text);
+            sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
+            sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
+            sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
+            sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
+            sig.extend_from_slice(p.text.as_bytes());
         }
+        // boxes after a marker no piece header can hold (a font id of u32::MAX)
+        sig.extend_from_slice(&u32::MAX.to_le_bytes());
         for b in boxes {
-            // a piece starts with a digit, so '#' cannot be mistaken for one
             let (kind, up) = match b.align {
-                InlineAlign::Baseline(up) => ('-', up),
-                InlineAlign::Top => ('t', 0.0),
-                InlineAlign::Bottom => ('b', 0.0),
+                InlineAlign::Baseline(up) => (0u8, up),
+                InlineAlign::Top => (1, 0.0),
+                InlineAlign::Bottom => (2, 0.0),
             };
-            let _ = write!(sig, "#{}|{}|{}|{kind}{}|", b.offset, b.width.to_bits(), b.height.to_bits(), up.to_bits());
+            sig.extend_from_slice(&(b.offset as u64).to_le_bytes());
+            sig.extend_from_slice(&b.width.to_bits().to_le_bytes());
+            sig.extend_from_slice(&b.height.to_bits().to_le_bytes());
+            sig.push(kind);
+            sig.extend_from_slice(&up.to_bits().to_le_bytes());
         }
         let mut h = rf_util::FastHasher::default();
-        h.write(sig.as_bytes());
+        h.write(&sig);
         let bucket = self.map.entry(h.finish()).or_default();
-        if let Some((_, tl)) = bucket.iter().find(|(k, _)| *k == sig) {
-            return tl.clone();
+        if let Some((_, tl)) = bucket.iter().find(|(k, _)| **k == *sig) {
+            let tl = tl.clone();
+            self.key = sig;
+            return tl;
         }
         let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
-        bucket.push((sig, tl.clone()));
+        bucket.push((sig.as_slice().into(), tl.clone()));
+        self.key = sig;
         self.entries += 1;
         if self.entries > 8192 {
             // simple bound: start over (the visible text is laid out again once)
@@ -745,6 +770,13 @@ impl FrameState {
 
     pub fn layout(&self, node: NodeId) -> Option<&NodeLayout> {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node)
+    }
+
+    /// The CSS custom property `name` (with its `--`) in effect at `node`
+    /// after the last update.
+    pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
+        self.layout(node)?;
+        self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
     }
 
     pub fn update(
