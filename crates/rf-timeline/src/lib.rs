@@ -78,7 +78,7 @@ mod icons;
 pub mod model;
 mod view;
 
-pub use axis::TimeAxis;
+pub use axis::{TimeAxis, nice_step};
 pub use edit::{Edit, Part, Target};
 pub use model::*;
 pub use view::{Event, GraphKind, Mode, Switch, TimelineView};

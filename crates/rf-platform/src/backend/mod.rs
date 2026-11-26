@@ -21,15 +21,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 use clipboard::Want;
 
 // Shared by the backends (pure Rust, no OS calls).
-pub(crate) mod clipboard;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod clipboard;
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod ime;
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+mod popup;
 pub mod headless;
 
 #[cfg(target_os = "linux")]
@@ -38,13 +41,13 @@ mod linux_sys;
 mod wayland;
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(target_os = "macos")]
+mod macos; // AppKit through the Objective-C runtime (rf-objc)
 
 // Future backends plug in here, one gated module each:
 //
 // #[cfg(target_os = "windows")]
 // mod windows;   // Win32: CreateWindowExW, WM_* messages, TSF for IME
-// #[cfg(target_os = "macos")]
-// mod macos;     // AppKit through the Objective-C runtime (objc_msgSend)
 // #[cfg(target_os = "ios")]
 // mod ios;       // UIKit; the app owns the run loop
 // #[cfg(target_os = "android")]
@@ -85,6 +88,15 @@ pub trait BackendImpl {
     }
     /// A handle that makes `wait_events` return. Must work from any thread.
     fn waker(&self) -> Arc<dyn WakeImpl>;
+    /// See `Platform::appearance`. A backend that follows it also queues a
+    /// `RedrawRequested` for every window when it changes.
+    fn appearance(&self) -> Appearance {
+        Appearance::default()
+    }
+    /// See `Platform::set_app_handler`.
+    fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
+        drop(handler);
+    }
 }
 
 /// One window. Dropping it closes the window. It must stay safe to use
@@ -175,6 +187,14 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        match forced {
+            None | Some("macos") => Ok(Box::new(macos::MacosBackend::connect()?)),
+            Some(other) => Err(unknown(other, "macos, headless")),
+        }
+    }
+
     // Future backends: one block per OS, each is the function's value like
     // the one above.
     //
@@ -185,12 +205,11 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
     //         Some(other) => Err(unknown(other, "windows, headless")),
     //     }
     // }
-    // #[cfg(target_os = "macos")]   { ... macos::MacosBackend::connect() ... }
     // #[cfg(target_os = "ios")]     { ... ios::IosBackend::connect() ... }
     // #[cfg(target_os = "android")] { ... android::AndroidBackend::connect() ... }
 
     // Add each new OS to this list when its block above exists.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         match forced {
             Some(other) => Err(unknown(other, "headless")),

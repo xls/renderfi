@@ -1264,6 +1264,13 @@ A table for a lot of data, in the class of a spreadsheet: virtual in both direct
 </box>
 ```
 
+## chart and markdown
+
+Two content widgets live in their own crates, with their own page: [charts and Markdown](charts-and-markdown.md).
+
+- `rf-charts` adds `chart`: line, area, bar, stacked bar, scatter, pie, donut and sparkline charts (`rf_charts::register(&mut ui)`).
+- `rf-markdown` adds `markdown` and the nodes it makes: `md-chunk`, `md-heading`, `md-p`, `md-span`, `md-code`, `md-code-text`, `md-quote`, `md-quote-bar`, `md-quote-body`, `md-list`, `md-item`, `md-marker`, `md-task`, `md-item-body`, `md-table`, `md-cell`, `md-hr`, `md-image` (`rf_markdown::Markdown::register(&mut ui)`).
+
 ## Your own widget types
 
 A widget is a node type: new properties, plus new defaults for the base type's properties (size, look, cursor, role, **handlers**). Register it with `ctx.add_type(name, base, doc, defaults, props)`. After that markup can use it by name, CSS can still change every default, and its events come back as actions like those of any node. The engine reads type defaults everywhere, so you set a handler once and not on every node. From C the same is `rfRegisterType`.

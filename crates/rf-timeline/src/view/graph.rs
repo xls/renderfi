@@ -21,6 +21,7 @@
 //! on the canvas, which is a repaint and no layout.
 
 use super::{Drag, Event, GraphKind, Mode, TimelineView};
+use crate::axis::nice_step;
 use crate::edit::Target;
 use crate::model::{Ease, Handle, Interp, Property, Timeline};
 use renderfi::canvas::Drawing;
@@ -183,12 +184,6 @@ impl Graph {
 /// Does this side of a key have a bezier handle to show?
 fn has_handle(interp: Interp) -> bool {
     matches!(interp, Interp::Bezier | Interp::EasyEase | Interp::AutoBezier)
-}
-
-/// A round number near `raw` and not below it: 1, 2 or 5 times a power of ten.
-fn nice_step(raw: f64) -> f64 {
-    let power = 10f64.powf(raw.max(1e-9).log10().floor());
-    [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * power).find(|s| *s >= raw).unwrap_or(10.0 * power)
 }
 
 impl TimelineView {

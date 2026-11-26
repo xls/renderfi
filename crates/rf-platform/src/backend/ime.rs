@@ -45,6 +45,12 @@ impl Preedit {
         }
     }
 
+    /// The pre-edit text shown now (empty: none).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     /// Removes the pre-edit (focus lost, IME turned off). Sends an event
     /// only if one was shown.
     pub fn clear(&mut self, window: WindowId, out: &mut Vec<Event>) {

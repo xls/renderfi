@@ -17,7 +17,8 @@
 use crate::gpu::{Error, Image};
 use crate::mesh3d::Mesh3d;
 use crate::vk::*;
-use crate::{Attachment, FRAMES_IN_FLIGHT, VulkanRenderer};
+use crate::{Attachment, VulkanRenderer};
+use rf_render::gpu::FRAMES_IN_FLIGHT;
 use rf_render::DisplayList;
 use rf_render::gpu::{RenderTargets, TargetFill, TargetTable};
 use rf_render::scene3d::Scene3d;
@@ -25,8 +26,6 @@ use rf_text::FontCollection;
 use std::ffi::c_void;
 use std::ptr::null;
 
-/// Most render targets at one time.
-pub(crate) const MAX_TARGETS: u32 = 64;
 /// Format of every target: the bytes are B G R A, as in `Surface` pixels.
 pub(crate) const TARGET_FORMAT: VkFormat = VK_FORMAT_B8G8R8A8_UNORM;
 
@@ -127,9 +126,7 @@ impl VulkanRenderer {
             crate::gpu::check("vkCreateSampler", unsafe { (gpu.fns.vkCreateSampler)(gpu.device, &info, null(), &mut self.targets.sampler) })?;
         }
         let table = &self.targets.table;
-        if !table.map.contains_key(name) && table.map.len() as u32 >= MAX_TARGETS {
-            return Err(Error::Unsupported(format!("more than {MAX_TARGETS} render targets")));
-        }
+        table.room_for(name).map_err(Error::Unsupported)?;
         // a target keeps its set when its texture changes
         let old_set = table.map.get(name).and_then(|t| t.texture.as_ref()).map(|(_, set)| *set);
         if old_set.is_some() {
@@ -254,16 +251,16 @@ impl VulkanRenderer {
     pub(crate) fn fill_targets(&mut self, slot: usize, cmd: VkCommandBuffer, attachment: VkImage) -> Result<usize, Error> {
         let gpu = self.gpu.clone();
         let empty = self.dummies[1].set; // the transparent color texture
-        let targets = &mut self.targets;
-        targets.frame_sets.clear();
-        let mut filled = 0;
-        for shown in self.builder.targets() {
-            let target = shown.target_name().and_then(|name| targets.table.map.get_mut(&**name));
-            let Some((target, (image, set))) = target.and_then(|t| t.texture.map(|texture| (t, texture))).filter(|(_, (i, _))| i.image != attachment) else {
-                targets.frame_sets.push(empty);
-                continue;
-            };
-            if target.needs_fill() {
+        let Targets { table, mesh3d, frame_sets, .. } = &mut self.targets;
+        let timing = &mut self.timing;
+        table.fill_shown(
+            self.builder.targets(),
+            frame_sets,
+            empty,
+            |(image, _)| image.image != attachment,
+            |(_, set)| *set,
+            |job| {
+                let (image, _) = *job.texture;
                 let pass = TargetPass {
                     instance: gpu.instance,
                     physical_device: gpu.physical_device,
@@ -273,17 +270,17 @@ impl VulkanRenderer {
                     image: image.image,
                     view: image.view,
                     format: TARGET_FORMAT,
-                    width: target.width,
-                    height: target.height,
+                    width: job.width,
+                    height: job.height,
                     frame_index: slot as u32,
                     frames_in_flight: FRAMES_IN_FLIGHT as u32,
                 };
-                let old = if target.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
+                let old = if job.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
                 gpu.transition(cmd, image.image, old, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                let site = if matches!(target.fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
-                self.timing.begin(&gpu, slot, cmd, site);
-                let drawn = match &mut target.fill {
-                    TargetFill::Scene(scene) => targets.mesh3d.as_mut().expect("made by prepare_targets").draw(&gpu, &pass, scene),
+                let site = if matches!(job.fill, TargetFill::Scene(_)) { rf_trace::site!("gpu.mesh3d") } else { rf_trace::site!("gpu.target") };
+                timing.begin(&gpu, slot, cmd, site);
+                let drawn = match job.fill {
+                    TargetFill::Scene(scene) => mesh3d.as_mut().expect("made by prepare_targets").draw(&gpu, &pass, scene),
                     TargetFill::Custom(renderer) => {
                         renderer(&pass);
                         Ok(())
@@ -291,14 +288,10 @@ impl VulkanRenderer {
                     TargetFill::None => Ok(()),
                 };
                 gpu.transition(cmd, image.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                self.timing.end(&gpu, slot, cmd);
-                target.filled();
-                drawn?;
-                filled += 1;
-            }
-            targets.frame_sets.push(if target.ready { set } else { empty });
-        }
-        Ok(filled)
+                timing.end(&gpu, slot, cmd);
+                drawn
+            },
+        )
     }
 }
 

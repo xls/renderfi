@@ -105,7 +105,7 @@ const LETTER: f32 = FONT * 0.6;
 /// The widget's text style as small mono text in `color`.
 fn mono(cx: &WidgetCx, color: u32) -> TextStyle {
     let mut s = cx.text_style();
-    (s.font_size, s.family, s.color, s.bold) = (FONT, FontFamily::Mono, color, false);
+    (s.font_size, s.family, s.color, s.bold) = (FONT, FontFamily::MONO, color, false);
     s
 }
 

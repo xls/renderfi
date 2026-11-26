@@ -40,6 +40,8 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-markup     HTML/CSS subset (milestone 2)
   rf-widgets    dock, tree, list, forms… built on the public API only
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
+  rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
+  rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -48,6 +50,7 @@ rf-render       display list → backend
 ───────────────────────────────────────────────────────────────────────────
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
+rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -345,6 +348,66 @@ UI.
   Setting a slider's value or the caret from the screen reader is not
   done yet (keys work). Tests run on a private `dbus-daemon`, never on the
   user's session bus.
+
+### 2.4.5 Desktop services (`rf-services`)
+
+File dialogs, notifications, single instance, URL schemes and file types,
+and opening URLs and files with the default app.
+
+- **One async API.** A call starts the work and returns a `RequestId`;
+  the answer is an `Event` in a queue (`Services::take_events`), and a
+  wake callback runs (rf-app connects it to the platform `Waker`). The
+  UI thread never waits: the Linux backend talks D-Bus on its own
+  threads, Windows runs each dialog on a worker thread in a COM
+  apartment, macOS uses completion blocks on the main thread.
+- **Nothing runs until used.** `Services::new` makes a channel. The
+  first call that needs the OS starts the backend.
+- **Shape.** The public types are the same on every OS (`ParentWindow`
+  has a variant per OS). Each OS is one module in
+  `rf-services/src/backend/`, behind one `#[cfg]`, implementing one
+  private trait (`Backend`: dialog, notify, close, open), plus the single
+  instance transport and the install helper.
+- **Linux.** xdg-desktop-portal over rf-dbus: `FileChooser` and
+  `OpenURI` with the Request/Response pattern (a `handle_token` fixes the
+  request object's path; one match rule, added before any call, covers
+  all answers). `xdg-open` (no shell) when the portal is missing or
+  refuses. Notifications through `org.freedesktop.Notifications`, or
+  the portal's `Notification` in a Flatpak. The dialog parent is
+  `x11:<id>`; Wayland needs an `xdg_foreign` handle that rf-platform does
+  not export yet.
+- **Windows.** `IFileOpenDialog`/`IFileSaveDialog` by hand-declared COM
+  tables, `ShellExecuteW`, tray balloons (`Shell_NotifyIconW`). Real
+  toasts are a TODO: they need an AppUserModelID with a Start menu
+  shortcut and WinRT (`ToastNotificationManager`) by hand.
+- **macOS.** `NSOpenPanel`/`NSSavePanel` as sheets,
+  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through
+  `rf-objc` (the one Objective-C helper of the repository; it also has the
+  hand-made block ABI). Public APIs only;
+  panels give sandboxed apps access to the chosen files. Security-scoped
+  bookmarks (to keep that access after a restart) are documented, not
+  wrapped yet.
+- **Single instance.** Unix: a `flock`ed lock file and a socket in
+  `$XDG_RUNTIME_DIR`; the lock makes it free of races and stale sockets
+  harmless. Windows: a named mutex and a named pipe. A second launch
+  sends its arguments and working folder and exits; the first gets
+  `Event::Launch` (with the URLs and files found in the arguments). On
+  macOS a bundle is single instance already: the platform layer's
+  application delegate turns `application:openURLs:` and
+  `applicationShouldHandleReopen:hasVisibleWindows:` into
+  `rf_platform::AppEvent`s (`Platform::set_app_handler`; rf-platform does
+  not know rf-services), and `rf_app::wake_services` passes them on with
+  `Handle::send` as `Event::Launch(..)` and `Event::Reopen`. URLs that
+  arrive while the app still launches are kept until the handler is set.
+- **URL schemes and file types.** `register` is an explicit install
+  helper: a `.desktop` file, `mimeapps.list` and a shared-mime-info
+  package on Linux, keys under `HKCU\Software\Classes` on Windows, the
+  bundle's `Info.plist` on macOS.
+- **Safety.** `open_url` only opens the schemes the app allows (`http`,
+  `https`, `mailto`, `file` by default).
+- **Tests** run on a private `dbus-daemon` with fake portal and
+  notification services written in the test, single instance in a
+  temporary runtime folder, registration into temporary XDG folders.
+  Windows and macOS are type-checked.
 
 ### 2.4.4 Native widgets
 
@@ -666,6 +729,32 @@ next step for the core.
   handles input itself, for content too large or too free for nodes.
 
 Guide: `docs/guide/widgets.md`, "Composite widgets".
+### 2.9 UI tests (rf-testkit)
+
+`rf-testkit` drives an app in tests like a user, in the spirit of
+Playwright (guide: docs/guide/testing.md):
+
+- A `TestApp` holds a `Ui` and the app's parts behind a small `Driver`
+  trait (input, frame, handle, wake time), with a fixed size and a fake
+  clock. `Widgets` and `Dock` are drivers; tuples combine them. A frame
+  is update plus driver rounds until nothing changes, so tests are
+  deterministic. Nothing touches the desktop, the mouse or the clipboard.
+- Locators (`css`, `role` + name, `text`, `id`) are descriptions,
+  resolved at each use. CSS matching is the frame's own (`Ui::select`),
+  roles and names come from the accessibility tree.
+- Actions aim at the visible centre of the element and fail when a user
+  could not do the same (hidden, disabled, covered); scrolled-away
+  elements are scrolled into view. `opacity: 0` counts as visible, as in
+  browser tools, so fading popups can be used.
+- `wait_for` and `settle` move the fake clock; image decoding gets real
+  time while the clock waits.
+- Checks read state through public queries (`Ui::computed`,
+  `Ui::text_content`, the accessibility tree), and failure messages show
+  the tree around the element.
+- Goldens: text dumps, pixel hashes and PNGs with a tolerance and a diff
+  image; `RF_BLESS=1` stores new ones. The modeler golden tests use them.
+- A `Recorder` writes a live app's input as a script for `replay`
+  (`RF_RECORD=file` in the modeler).
 
 ## 3. The C ABI and the spec
 
@@ -763,12 +852,14 @@ older or equal minor version.
   fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
   checked in), and translated by hand to MSL for Metal (`shaders/msl/`) and
-  to DXIL for D3D12. A translation keeps the functions of the GLSL; the
-  list is at the head of each translated file.
+  to HLSL for D3D12 (`shaders/hlsl/`). A translation keeps the functions of
+  the GLSL; the list is at the head of each translated file.
 
   What does not touch a GPU API is shared too (`rf-render::gpu`): the
-  numbers of a frame, which pipeline a batch uses, the bookkeeping of
-  render targets, the mesh cache and the per-draw data of the 3D pipeline.
+  numbers of a frame, frame pacing, which pipeline and textures a batch
+  uses and its draw call, the layout of atlas uploads, the bookkeeping of
+  render targets and which of them a frame fills, the mesh cache and the
+  per-draw data of the 3D pipeline, and the GPU zones of the profiler.
   The GPU tests are written once (`crates/rf-render/tests/gpu/`) and each
   backend runs them.
 - **Metal (macOS, iOS)**: `crates/rf-metal`, the same API as rf-vulkan.
@@ -779,6 +870,14 @@ older or equal minor version.
   shaders are compiled when the renderer starts, or ahead of time to a
   metallib (`scripts/compile_metal_shaders.sh`). See
   `docs/platforms/macos.md` for the test checklist.
+- **Direct3D 12 (Windows)**: `crates/rf-d3d12`, the same API as rf-vulkan.
+  COM interfaces are declared by hand (no crates) and the DLLs are opened
+  at run time through rf-syslib. The HLSL shaders are compiled with
+  `D3DCompile` when first needed and kept in a cache, or ahead of time
+  (`scripts/compile_shaders_hlsl.ps1`). LCD text always works (dual-source
+  blending is part of Direct3D). `scripts/check_hlsl_on_vulkan.sh --run`
+  tests the HLSL on a Linux machine: it runs the rf-vulkan tests with the
+  HLSL shaders. See `docs/platforms/windows.md` for the test checklist.
 - **Hybrid.** On GPU backends, fatmap rasterizes glyphs, icons and complex paths
   into atlases on worker threads and the GPU composites them. That removes the
   need for a GPU path renderer early on.
@@ -865,10 +964,14 @@ Before committing to the batched UI path, benchmark a mock modeler frame at 4K
 
 `rf-text` has zero dependencies:
 
-- OpenType/TrueType parsing: cmap, metrics, glyf outlines including composites,
-  GPOS and `kern` kerning, and collections;
-- rich text spans, font fallback, simplified UAX #14 line breaking, alignment,
-  hit testing and caret positions;
+- OpenType/TrueType parsing: cmap, metrics, glyf and CFF outlines, GPOS and
+  `kern` kerning, GSUB ligatures and glyph composition (`ccmp`), collections,
+  and the colour glyph tables (§5.2);
+- grapheme clusters (UAX #29, `grapheme.rs`, tables generated by
+  `scripts/gen_grapheme.py` and checked against the Unicode test file): a
+  cluster is one unit for shaping, carets, hit testing and line breaking;
+- rich text spans, font fallback (the app's chain, then system fonts, §5.3),
+  simplified UAX #14 line breaking, alignment, hit testing and caret positions;
 - inline boxes (`layout_inline`): room for boxes that flow in the text;
 - `TextBlock`: one layout per paragraph, stacked, with carets, hit testing,
   visual lines and the paragraphs in a band (text fields use it so an edit
@@ -876,11 +979,8 @@ Before committing to the batched UI path, benchmark a mock modeler frame at 4K
 
 Gaps:
 
-- CFF outlines;
-- GSUB (ligatures);
-- mark positioning;
-- bidi and right-to-left text;
-- full grapheme clusters.
+- mark positioning (GPOS mark-to-base), contextual GSUB lookups;
+- bidi and right-to-left text, Arabic joining.
 
 Complex scripts (Arabic, Indic) will use `harfrust` behind an optional
 `complex-shaping` feature rather than a shaper of our own. Unicode tables will be
@@ -930,8 +1030,71 @@ Gaps: no TrueType bytecode and no horizontal hinting; zones are measured from
 Latin letters only (other scripts get stem fitting but no shared heights);
 transformed text should use `geometricPrecision` and gray smoothing.
 
+### 5.2 Colour glyphs (emoji)
+
+- **Kinds** (`rf_text::GlyphKind`): layers (`COLR` version 0 and 1 with
+  `CPAL`: solid colours, linear, radial and sweep gradients, transforms,
+  glyph clips, layers with composite modes; variable paints use their
+  default), pictures (`CBDT`/`CBLC` and `sbix`, PNG) and SVG documents.
+  rf-text only finds and walks the data (`Font::paint_color_glyph` calls a
+  `ColorPainter`, `bitmap_glyph` returns the PNG of the nearest strike), so
+  it still has no dependencies.
+- **A glyph says how it is drawn.** `FontId` carries flags next to the font
+  number: `COLOR` (a colour glyph), `BOLD` and `OBLIQUE` (a face made by
+  drawing), `SYSTEM` (a font of the system). They travel with every glyph in
+  layouts and display lists, so renderers need no extra data and plain text
+  pays one predictable branch.
+- **Pixels** (`rf-render/src/color_glyph.rs`), one function for both
+  backends: fatmap fills the layers (the innermost glyph clip is the shape,
+  a brush keeps its own transform; a composite is a layer surface drawn with
+  the blend mode; a sweep is fatmap's conic gradient), pictures are decoded
+  by rf-image and scaled (the mean of the area when made smaller), SVG
+  glyphs go through rf-svg. Colour glyphs sit on whole pixels and are never
+  hinted or LCD-filtered. The key is font, glyph, device size and the text
+  colour (only its alpha when the font cannot use the text colour: palette
+  entry 0xFFFF, `currentColor`).
+- **GPU**: a `KIND_COLOR` sprite in the colour pages of the atlas, cached
+  like other glyphs. No shader change. **CPU**: the same pixels are blended
+  into the line image of the text run. Inside a transform that turns or
+  scales, both draw the upright pixels through the transform.
+- **Emoji sequences** are the font's own GSUB ligatures (`ccmp`). A cluster
+  that shows as emoji (emoji presentation, or `U+FE0F`) takes all its glyphs
+  from one colour font; variation selectors and joiners are never drawn and
+  a ligature may skip them (as HarfBuzz does).
+
+### 5.3 System fonts and fallback
+
+- **Opt-in** (`Ui::enable_system_fonts`, `FontCollection::enable_system_fonts`),
+  so tests, goldens and UIs that want the same look everywhere are not
+  touched. The bundled fonts stay the base.
+- **The index** (`rf_text::system`): the font folders are scanned without
+  libfontconfig (`/usr/share/fonts`, `/usr/local/share/fonts`,
+  `~/.local/share/fonts`, `~/.fonts`, plus `<dir>` entries of fontconfig's
+  files). Per face: family, weight, width, italic, monospace, colour, and
+  the cmap coverage as ranges. A cache file
+  (`$XDG_CACHE_HOME/renderfi/fonts-v1.bin`) keyed by path, size and mtime
+  makes the next start a directory walk. The OS parts are in `system/os.rs`
+  (Windows and macOS list their font folders; DirectWrite and CoreText are
+  TODO).
+- **Lazy**: the index is read when a character is first missing or a family
+  is first asked for by name; a font file is memory-mapped and parsed when
+  one of its glyphs is first used (`FontBytes::open`, raw `mmap`).
+- **Fallback** per character: the app's chain, then the best installed face
+  by a fixed ranking (colour faces for emoji; no icon or last-resort fonts;
+  the family class of the primary font: mono, serif, sans; the regional CJK
+  variant of the locale; normal width; weight; italic). Picks are remembered.
+  A fallback font never changes the height of a line.
+- **Families** (`font-family`): a list; `sans`/`mono` (and `sans-serif`,
+  `monospace`) are the bundled fonts, other names are added fonts, installed
+  families or CSS generic families.
+- **Bold and italic**: a real face of the family (added, else installed),
+  else made by drawing: the outline is widened all around by 1/28 em, or
+  slanted by 0.2. Advances do not change, so a terminal grid holds.
+
 Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
-`assets/fonts/OFL.txt`), behind the `default-fonts` feature.
+`assets/fonts/OFL.txt`), behind the `default-fonts` feature. The small emoji
+fonts under `crates/rf-text/tests/fonts` are test data only
+(`scripts/make_test_emoji_fonts.py`).
 
 ## 6. Dependencies and platforms
 
@@ -962,7 +1125,8 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   `rf-platform/src/backend/{headless,wayland,x11,windows,macos,ios,android}`.
   Every backend implements the same private traits (`BackendImpl`,
   `WindowImpl`). One function picks the backend at start-up.
-- Adding an OS = one new gated module + one line in that function.
+- Adding an OS = one new gated module + one block in that function. The
+  checklist is below.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
 - **Optional system libraries go through `rf-syslib`.** Each library is a
@@ -989,6 +1153,58 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
+- macOS is written this way (`backend/macos/`, AppKit through the
+  Objective-C runtime with our own `rf-objc`, public API only). How to
+  build, run and test it by hand: `docs/platforms/macos.md`.
+
+**Adding a platform: the checklist.** The macOS backend is the newest
+example of each step.
+
+1. **The module.** `rf-platform/src/backend/<os>/` behind one
+   `#[cfg(target_os = "...")]` in `backend/mod.rs`. It implements
+   `BackendImpl` and `WindowImpl` and has a `connect()`. Add its block to
+   `backend::native`, and its variants to `Backend` and `RawHandle` (never
+   gated: every OS sees every variant).
+2. **Raw FFI in one place.** Declare the OS functions by hand in the
+   module's `ffi.rs`. Helpers that other crates need too go in a small
+   crate of their own (`rf-objc` for Apple: the Metal renderer and the
+   accessibility bridge use it as well).
+3. **The event loop contract.** `wait_events` blocks in the OS until an
+   event, the timeout or a wake-up: an idle app does no work. A `Waker`
+   works from any thread. A new window gets `Resized` (with the scale) and
+   `RedrawRequested` first. `RedrawRequested` comes at most once per screen
+   refresh. A scale change is a `Resized`.
+4. **Input through the shared tables.** Keys: `keysym.rs` (X keysyms) or
+   `keycode.rs` (characters, Apple key codes); add a table there for a new
+   key code set, with tests. Characters are reported without modifiers
+   (`Char('1')` plus shift). Text comes as `Event::Text`, never as keys.
+   The OS's shortcut modifier is `Modifiers::command()`.
+5. **Input methods.** Feed every IME update to `backend/ime.rs`
+   (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
+   the same order on every OS. Place the candidate window from
+   `set_ime_cursor_area`.
+6. **Clipboard and drag and drop.** Map the OS's format names to MIME
+   types; `backend/clipboard.rs` picks formats and builds the answers
+   (`pick`, `Answer`). Every request gets exactly one answer.
+7. **Popups.** If the window system does not place popups itself, use
+   `backend/popup.rs` (`place_popup`). A popup with a grab closes on a
+   click elsewhere.
+8. **The look of the system.** `BackendImpl::appearance` (dark mode, accent
+   colour, reduced motion, high contrast), a redraw of every window when it
+   changes, and `WindowImpl::subpixel`.
+9. **Pixels.** `present` shows a CPU frame (the fallback always works).
+   `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
+   renderer in one function (`gpu_api`).
+10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
+    screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
+    (the C build). Each has one gated module or branch per OS.
+11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
+    `cargo check --target <triple>` type-checks the backend on any machine
+    (`scripts/check-apple.sh` does it for macOS). Keep clippy clean for the
+    target too.
+12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
+    done, and a manual test list for things a machine cannot check (IME,
+    screens with different scales, the look of the system).
 
 ### 6.1.1 Data between apps, and several windows
 
@@ -1224,6 +1440,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | text fields, images | `textarea.layout`, `image.decode` (worker threads) | `images decoded` |
 | GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
+| Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
 | CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
 | rf-app | `app.draw`, and the frame mark after each present | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
@@ -1398,8 +1615,14 @@ and layout pass over the row nodes, which incremental layout will cut.
 
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
-  `$AR`. MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
+  `$AR`: GCC or Clang on Linux, Apple clang on macOS (arm64 and x86_64).
+  MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
   directly).
+- `RF_CHECK_ONLY=1` makes `fatmap-sys` compile and link nothing, for
+  `cargo check --target ...` of an OS this machine has no C compiler or SDK
+  for. `scripts/check-apple.sh` type-checks (or runs clippy on) the macOS
+  code from Linux.
+- macOS: see `docs/platforms/macos.md`.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.

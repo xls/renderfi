@@ -12,3 +12,5 @@ rf-trace = { path = "../rf-trace" }
 [dev-dependencies]
 # The examples load the modeler, which has a timeline panel.
 rf-timeline = { path = "../rf-timeline" }
+# The UI test driver (the widget tests).
+rf-testkit = { path = "../rf-testkit" }

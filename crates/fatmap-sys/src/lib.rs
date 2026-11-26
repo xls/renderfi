@@ -164,6 +164,7 @@ unsafe extern "C" {
     pub fn fm2d_set_line_dash(ctx: *mut fm2d_ctx, segments: *const f32, count: c_int);
     pub fn fm2d_set_line_dash_offset(ctx: *mut fm2d_ctx, offset: f32);
     pub fn fm2d_set_stroke_paint(ctx: *mut fm2d_ctx, paint: *mut fm2d_paint);
+    pub fn fm2d_paint_conic(start_angle: f32, cx: f32, cy: f32) -> *mut fm2d_paint;
     pub fn fm2d_paint_radial(x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32) -> *mut fm2d_paint;
     pub fn fm2d_paint_set_extend(p: *mut fm2d_paint, e: c_int);
     pub fn fm2d_paint_set_transform(p: *mut fm2d_paint, m: *const fm_affine);

@@ -1,8 +1,8 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS, Vulkan
-//!   elsewhere: [`GpuRenderer`]), else the CPU reference renderer (fatmap).
-//!   `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS,
+//!   Direct3D 12 on Windows, Vulkan elsewhere: [`GpuRenderer`]), else the
+//!   CPU reference renderer (fatmap). `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -19,22 +19,35 @@
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`services`], [`wake_services`], [`parent_window`]: desktop services
+//!   (rf-services: file dialogs, notifications, single instance, opening
+//!   URLs) whose answers wake the event loop.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
+pub use rf_services;
 use rf_platform as pf;
 
-/// The GPU backend of this system: Metal on macOS and iOS, Vulkan elsewhere.
+/// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
+/// Windows, Vulkan elsewhere.
 /// Both have the same methods (`rf_render::gpu::Renderer`, `RenderTargets`).
 #[cfg(target_vendor = "apple")]
 pub use rf_metal::{LayerTarget as GpuTarget, MetalOptions as GpuOptions, MetalRenderer as GpuRenderer};
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(windows)]
+pub use rf_d3d12::{D3d12Options as GpuOptions, D3d12Renderer as GpuRenderer, SwapchainTarget as GpuTarget};
+#[cfg(not(any(target_vendor = "apple", windows)))]
 pub use rf_vulkan::{SwapchainTarget as GpuTarget, VulkanOptions as GpuOptions, VulkanRenderer as GpuRenderer};
 
 /// Name of the GPU API behind [`GpuRenderer`].
-pub const GPU_API: &str = if cfg!(target_vendor = "apple") { "Metal" } else { "Vulkan" };
+pub const GPU_API: &str = if cfg!(target_vendor = "apple") {
+    "Metal"
+} else if cfg!(windows) {
+    "Direct3D 12"
+} else {
+    "Vulkan"
+};
 
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
@@ -182,10 +195,12 @@ impl Renderer {
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(not(any(target_vendor = "apple", windows)))]
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(not(any(target_vendor = "apple", windows)))]
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            #[cfg(windows)]
+            pf::RawHandle::Win32 { hwnd, .. } => gpu.create_hwnd_target(hwnd),
             // SAFETY: the platform gives its live view, and windows are made
             // and drawn on the main thread.
             #[cfg(target_os = "macos")]
@@ -262,8 +277,11 @@ pub fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
     }
 }
 
+/// The UI's shortcuts are written with Ctrl (Ctrl+C, Ctrl+A, Ctrl+Z). On
+/// macOS the Command key does that job, so there Command also counts as
+/// Ctrl for the UI (see `pf::Modifiers::command`).
 pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+    Modifiers { shift: m.shift, ctrl: m.ctrl || (cfg!(target_os = "macos") && m.logo), alt: m.alt, logo: m.logo }
 }
 
 pub fn map_button(b: pf::MouseButton) -> PointerButton {
@@ -436,6 +454,46 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// Desktop services (see `rf_services`) whose answers wake
+/// `platform.wait_events`. Nothing runs until a service is used. In the
+/// event loop, handle `services.take_events()` after the window events.
+pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_services::Services {
+    let mut s = rf_services::Services::new(options);
+    wake_services(&mut s, platform);
+    s
+}
+
+/// Makes `services` wake `platform.wait_events`, for services made before
+/// the platform (single instance is checked first thing in `main`).
+pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
+    let waker = platform.waker();
+    services.set_waker(move || waker.wake());
+    // What the OS asks of the running app (macOS: files and links to open,
+    // a click on the Dock icon) comes through the platform layer.
+    let handle = services.handle();
+    platform.set_app_handler(move |event| {
+        handle.send(match event {
+            pf::AppEvent::OpenUrls(urls) => {
+                rf_services::Event::Launch(rf_services::Launch { args: Vec::new(), cwd: std::env::current_dir().unwrap_or_default(), urls })
+            }
+            pf::AppEvent::Reopen => rf_services::Event::Reopen,
+        })
+    });
+}
+
+/// The window as a dialog parent. X11 windows give the portal
+/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
+/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
+/// not do yet, so the dialog opens without a parent.
+pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
+    match window.raw_handle() {
+        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
+        // macOS: the dialog opens as a sheet on the window
+        pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
+        _ => rf_services::ParentWindow::None,
+    }
 }
 
 #[cfg(test)]
