@@ -11,9 +11,9 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
-## 0.2.2
+## 0.2.3
 
-Adds (callers of 0.2.0 and 0.2.1 keep working):
+Adds (callers of 0.2.0, 0.2.1 and 0.2.2 keep working):
 
 - Apps and windows: the handles `RfApp` and `RfWindow`; `rfCreateApp`
   (`RfAppCreateInfo`, `RfRendererPreference`, `RfAppFlags`), `rfDestroyApp`,
@@ -28,6 +28,15 @@ Adds (callers of 0.2.0 and 0.2.1 keep working):
   `rfShowFileDialog` (`RfFileDialogInfo`, `RfFileDialogType`), `rfOpenUrl`.
 - Widgets: `rfEnableWidgets`.
 - New `RfStructureType` values 25 to 29.
+
+## 0.2.2
+
+Adds only (callers of 0.2.0 and 0.2.1 keep working):
+
+- Markup components: `rfLoadComponents`, `rfLoadComponentsFile`,
+  `rfEnumerateComponents`.
+- The `slot` and `part` properties of every node (property tables, not
+  the ABI).
 
 ## 0.2.1
 

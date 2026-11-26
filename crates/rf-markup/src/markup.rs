@@ -311,8 +311,16 @@ impl<'a> Parser<'a> {
                 }
             }
             "style" => {
-                if !attrs.is_empty() {
-                    self.error(pos, "<style> takes no attributes");
+                let scoped = attrs.iter().any(|a| a.name == "scoped" && a.value == AttrValue::Flag);
+                if attrs.len() > scoped as usize {
+                    self.error(pos, "<style> takes no attributes but scoped");
+                }
+                if scoped {
+                    // a component's own rules (see Document::scoped)
+                    match self.stack.iter().rev().find(|o| o.tag == "component") {
+                        Some(o) => self.doc.scoped.push((self.doc.stylesheets.len(), o.node)),
+                        None => self.error(pos, "<style scoped> must be inside a <component>"),
+                    }
                 }
                 if self_closing {
                     self.doc.stylesheets.push(Stylesheet::default());
@@ -378,8 +386,23 @@ impl<'a> Parser<'a> {
                 self.c = save;
             }
         }
+        if get("rel").as_deref() == Some("component") {
+            for a in &attrs {
+                if !matches!(a.name.as_str(), "rel" | "href" | "name") {
+                    self.error(a.pos, format!("unknown attribute '{}' in <link rel=\"component\">; it takes rel, href and name", a.name));
+                }
+            }
+            match get("href").filter(|h| !h.trim().is_empty()) {
+                Some(href) => {
+                    let name = get("name").map(|n| n.trim().to_ascii_lowercase());
+                    self.doc.component_links.push(crate::ComponentLink { href: href.trim().to_string(), name, pos });
+                }
+                None => self.error(pos, "<link rel=\"component\"> needs href=\"file.rfml\""),
+            }
+            return;
+        }
         if get("rel").as_deref() != Some("stylesheet") {
-            self.error(pos, "<link> needs rel=\"stylesheet\" (other links are not supported)");
+            self.error(pos, "<link> needs rel=\"stylesheet\" or rel=\"component\" (other links are not supported)");
             return;
         }
         for a in &attrs {

@@ -53,6 +53,7 @@ const APP_CSS: &str = r#"@import "theme.css";
 | `<link rel="stylesheet" href="app.css"/>` | adds that CSS file. `<link>` and `<style>` apply in document order: a later one wins. |
 | `@import "theme.css";` | at the top of a CSS file: that file's rules come first, so the importing file wins. |
 | `<include src="panels/header.rfml"/>` | the markup of that file takes the place of the `include`. Its `<style>` and `<link>` sheets come before the including file's. |
+| `<link rel="component" href="card.rfml"/>` | defines the [components](components.md) of that file. `ui.load_components_file(path)` does the same from code. |
 | `<svg src="icons/logo.svg"/>`, `<image src="images/photo.png"/>` | when `src` is not a name given to `add_svg` / `set_image`, it is a file. Registered names always come first. |
 | `ui.load_markup_file(path)` | like `load_markup`, from a file. |
 | `ui.set_stylesheet_file(name, path)` | like `set_stylesheet`, from a file (with its imports). |
@@ -255,6 +256,7 @@ Files read from a folder (`DirAssets`, or `RF_ASSETS_DIR`) are watched. When one
 | a language file | the texts change |
 | an SVG or image from `src` | the picture changes |
 | markup from `load_markup_file`, or a file it includes | it is built again and put in place of the old tree; `ui.asset_events()` has `MarkupReplaced { old, new }` |
+| a file of [components](components.md) | its components are defined again; every instance is made again in place and keeps its node id, props and children |
 
 Rebuilt markup is a new tree: node ids the app keeps are stale (find them again by id), and state kept in nodes (scroll, text being typed) is lost. Data bindings and stylesheets carry over. An app that keeps many node ids, like the modeler, loads its markup with `load_markup` instead and gets live CSS, languages and icons, while markup changes need a restart. A bad edit keeps the old tree and warns with the file and line.
 

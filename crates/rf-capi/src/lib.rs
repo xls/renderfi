@@ -1049,6 +1049,42 @@ pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_cha
     })
 }
 
+// ---- markup components ----------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadComponents(context: RfContext, source: *const c_char, sourceLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (source, sourceLength), (source, sourceLength), |ui, src, _| match ui.load_components(src) {
+            Ok(_) => RF_SUCCESS,
+            Err(d) => fail_diags(&d),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadComponentsFile(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| match ui.load_components_file(p) {
+            Ok(_) => RF_SUCCESS,
+            Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
+            Err(d) => fail_diags(&d),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfEnumerateComponents(context: RfContext, pCount: *mut u32, pTypes: *mut RfTypeId) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let mut types: Vec<RfTypeId> = ui.components().iter().map(|t| t.0).collect();
+        types.sort_unstable();
+        unsafe { native::write_array(types.into_iter(), pCount, pTypes) }
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetStylesheetFile(context: RfContext, name: *const c_char, nameLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
     unsafe {

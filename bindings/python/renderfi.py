@@ -7,7 +7,7 @@ signature; strings are UTF-8 pointer + length (use the helpers below).
 
 import ctypes
 
-RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 2
+RF_HEADER_VERSION = (0 << 22) | (2 << 12) | 3
 
 def RF_MAKE_VERSION(major, minor, patch):
     return (major << 22) | (minor << 12) | patch
@@ -1127,6 +1127,9 @@ _SIGNATURES = {
     "rfSetAssetBundle": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
     "rfSetAssetDirectory": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfLoadMarkupFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
+    "rfLoadComponents": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfLoadComponentsFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfEnumerateComponents": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfTypeId)]),
     "rfSetStylesheetFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfLoadLanguageFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),

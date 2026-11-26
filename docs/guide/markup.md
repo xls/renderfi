@@ -15,7 +15,8 @@ Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust 
 - Attribute names are property names. Unknown names are errors with a suggestion.
 - Attribute values are quoted (`"` or `'`), or `{path}` for a data binding, or missing (a flag).
 - A flag is `true`: `<checkbox checked/>`. A string `"false"` is `false`.
-- `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup.
+- `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup. `<style scoped>` inside a `<component>` applies to the component only.
+- `<component name="...">` defines a reusable piece of UI, used by its name: see [Components](components.md). It does not count as the root.
 - `<!-- comments -->`, and the entities `&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;`.
 - No `<script>`, no `<!DOCTYPE>`, no bare `&`, no unquoted values.
 
@@ -51,6 +52,8 @@ The built-in types:
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
 | `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
+
+Every node also has `slot` and `part`, for [components](components.md): `slot` names the slot of a component a child goes in, `part` marks a node inside a component's template that outside CSS can style with `card::part(name)`.
 
 [rf-widgets](widgets.md) adds `button`, `select`, `option`, `slider`, `checkbox`, `toggle`, `number-field`, `color-picker`, `menu-bar`, `menu`, `menu-item`, `context-menu`, `time-ruler`, `dock`, `dock-split`, `dock-area` and `dock-panel`.
 Register them before you load markup that uses them (`rf_widgets::register(&mut ui)`).
@@ -192,6 +195,7 @@ With [asset files](assets.md), markup can use other files:
 
 - `<link rel="stylesheet" href="app.css"/>` adds a stylesheet file, in document order with the `<style>` blocks (a later one wins). `on-load` and `on-error` work here too.
 - `<include src="panels/outliner.rfml"/>` puts the markup of that file in place of the `include`. A file that includes itself (or a cycle) is reported and skipped. A URL that must be waited for keeps an `include` node that gets the content when it arrives.
+- `<link rel="component" href="card.rfml"/>` defines the [components](components.md) of that file, so the markup can use `<card>`. The file reloads when it changes; from a URL, nodes made before it arrives become instances when it does.
 
 Problems with these files are warnings with the file and line, never load errors.
 

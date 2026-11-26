@@ -47,6 +47,13 @@ These hold today; keep them true when adding features.
    `rfGetLastError` for the message; hosts map that to exceptions.
 9. **Registration from any language.** `rfRegisterType` (with the native
    widget callback table) lets scripts define new widgets usable in markup.
+10. **Components from any language.** `rfLoadComponents` defines markup
+   components (a template, typed props, slots, scoped style, actions);
+   `rfEnumerateComponents` lists them and their props are plain
+   properties. A script gives a component code by deriving it from a type
+   it registered with `rfRegisterType` (`<component base="my-widget">`),
+   or by reacting to its actions. No script component model is needed:
+   every host shares the same components (docs/guide/components.md).
 
 ## Plan for the first hosts
 

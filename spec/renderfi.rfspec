@@ -45,7 +45,7 @@
 #   no unions, no varargs, no bitfields, no structs passed by value,
 #   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
 
-api renderfi 0.2.2
+api renderfi 0.2.3
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
 typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
@@ -1061,6 +1061,24 @@ fn rfLoadMarkupFile -> RfResult thread=owner "Like rfLoadMarkup, from an asset f
   out RfNode* pRoot ""
 end
 
+fn rfLoadComponents -> RfResult thread=owner "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."
+  in RfContext context ""
+  in const char* source len=sourceLength "Markup with <component> elements."
+  in size_t sourceLength ""
+end
+
+fn rfLoadComponentsFile -> RfResult thread=owner "Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing."
+  in RfContext context ""
+  in const char* path len=pathLength "Path in the assets, like 'ui/card.rfml'."
+  in size_t pathLength ""
+end
+
+fn rfEnumerateComponents -> RfResult thread=owner "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."
+  in RfContext context ""
+  inout uint32_t* pCount ""
+  out RfTypeId* pTypes len=pCount optional ""
+end
+
 fn rfSetStylesheetFile -> RfResult thread=owner "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."
   in RfContext context ""
   in const char* name len=nameLength ""
@@ -2044,6 +2062,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop dir enum(auto|ltr|rtl) auto flags=layout "Like the HTML attribute: dir=rtl is direction: rtl for the node and all below it (dir=ltr the same for ltr). On the root it mirrors the whole UI. auto: no effect."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
+  prop slot string "" flags= "For a child of a markup component: the name of the component's slot it goes in (<slot name=...>). Empty: the default slot."
+  prop part string "" flags= "Inside a markup component's template: names (space separated) that outside CSS can style with card::part(name)."
   category Behavior
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
   prop pointer-events enum(auto|none) auto flags= "none: the node and its children ignore the pointer."
