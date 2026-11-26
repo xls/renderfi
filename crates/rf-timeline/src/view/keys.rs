@@ -116,7 +116,7 @@ impl TimelineView {
             let grab_time = model.tracks[t].properties[p].keys()[i].time;
             let mut targets: Vec<Target> = keys.iter().map(|k| Target::Property(k.0, k.1)).collect();
             targets.dedup();
-            self.begin_edit(model, "Move Keyframes", &targets);
+            self.begin_edit(model, "timeline.undo.move-keyframes", &targets);
             self.drag = Some(Drag::Keys(KeyDrag { keys, grab_time, curve: dim.map(|d| (t, p, d)) }));
         }
         let Some(Drag::Keys(drag)) = self.drag.take() else { return Ok(()) };
@@ -245,12 +245,12 @@ impl TimelineView {
     /// `interp-auto`.
     pub(super) fn interp_command(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, name: &str) -> Result<(), Error> {
         let (interp_in, interp_out, label) = match name {
-            "interp-linear" => (Some(Interp::Linear), Some(Interp::Linear), "Linear"),
-            "interp-ease" => (Some(Interp::EasyEase), Some(Interp::EasyEase), "Easy Ease"),
-            "interp-ease-in" => (Some(Interp::EasyEase), None, "Easy Ease In"),
-            "interp-ease-out" => (None, Some(Interp::EasyEase), "Easy Ease Out"),
-            "interp-hold" => (None, Some(Interp::Hold), "Hold"),
-            "interp-auto" => (Some(Interp::AutoBezier), Some(Interp::AutoBezier), "Auto Bezier"),
+            "interp-linear" => (Some(Interp::Linear), Some(Interp::Linear), "timeline.undo.linear"),
+            "interp-ease" => (Some(Interp::EasyEase), Some(Interp::EasyEase), "timeline.undo.easy-ease"),
+            "interp-ease-in" => (Some(Interp::EasyEase), None, "timeline.undo.easy-ease-in"),
+            "interp-ease-out" => (None, Some(Interp::EasyEase), "timeline.undo.easy-ease-out"),
+            "interp-hold" => (None, Some(Interp::Hold), "timeline.undo.hold"),
+            "interp-auto" => (Some(Interp::AutoBezier), Some(Interp::AutoBezier), "timeline.undo.auto-bezier"),
             _ => return Ok(()),
         };
         self.change_selected(ui, widgets, model, label, |prop| {
@@ -259,7 +259,7 @@ impl TimelineView {
     }
 
     pub(super) fn delete_keys(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline) -> Result<(), Error> {
-        self.change_selected(ui, widgets, model, "Delete Keyframes", |prop| {
+        self.change_selected(ui, widgets, model, "timeline.undo.delete-keyframes", |prop| {
             prop.remove_selected();
         })
     }

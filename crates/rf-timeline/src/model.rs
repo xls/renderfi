@@ -354,13 +354,6 @@ impl Property {
         &mut self.keys
     }
 
-    /// Put back keys taken from [`Property::keys`] (undo). They keep their ids.
-    pub fn set_keys(&mut self, mut keys: Vec<Keyframe>) {
-        keys.sort_by(|a, b| a.time.total_cmp(&b.time));
-        self.next_id = keys.iter().map(|k| k.id + 1).fold(self.next_id, u32::max);
-        self.keys = keys;
-    }
-
     /// True if it has keys (the stopwatch is on).
     pub fn animated(&self) -> bool {
         !self.keys.is_empty()
@@ -415,6 +408,14 @@ impl Property {
             }
         }
         before - self.keys.len()
+    }
+
+    /// Put back keys taken from [`Property::keys`] (undo). They keep their
+    /// ids, and new keys get ids none of them has.
+    pub fn set_keys(&mut self, keys: Vec<Keyframe>) {
+        self.next_id = self.next_id.max(keys.iter().map(|k| k.id + 1).max().unwrap_or(1));
+        self.keys = keys;
+        self.sort_keys();
     }
 
     /// Remove every key; the property keeps `value`.

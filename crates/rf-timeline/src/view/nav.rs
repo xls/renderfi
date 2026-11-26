@@ -200,7 +200,7 @@ impl TimelineView {
     pub(super) fn work_drag(&mut self, ui: &mut Ui, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         if a.event == "drag-start" {
             self.drag = Some(Drag::Work(model.work_area));
-            self.begin_edit(model, "Change Work Area", &[Target::Timeline]);
+            self.begin_edit(model, "timeline.undo.work-area", &[Target::Timeline]);
         }
         let Some(Drag::Work((from, to))) = self.drag else { return Ok(()) };
         let frames = if a.event == "drag-cancel" { 0.0 } else { self.drag_frames(ui, a).round() };
@@ -231,7 +231,7 @@ impl TimelineView {
         if a.event == "drag-start" {
             let Some(i) = self.n.markers.iter().position(|&m| m == a.node).filter(|&i| i < model.markers.len()) else { return Ok(()) };
             self.drag = Some(Drag::Marker(i, model.markers[i].time));
-            self.begin_edit(model, "Move Marker", &[Target::Timeline]);
+            self.begin_edit(model, "timeline.undo.move-marker", &[Target::Timeline]);
         }
         let Some(Drag::Marker(i, from)) = self.drag else { return Ok(()) };
         let frames = if a.event == "drag-cancel" { 0.0 } else { self.drag_frames(ui, a) };
@@ -253,7 +253,7 @@ impl TimelineView {
                 self.drag = Some(Drag::Bar(ti, model.tracks[ti].start));
                 let props = (0..model.tracks[ti].properties.len()).map(|p| Target::Property(ti, p));
                 let targets: Vec<Target> = std::iter::once(Target::Track(ti)).chain(props).collect();
-                self.begin_edit(model, "Move Layer", &targets);
+                self.begin_edit(model, "timeline.undo.move-layer", &targets);
             }
         }
         let Some(Drag::Bar(ti, from)) = self.drag else { return Ok(()) };

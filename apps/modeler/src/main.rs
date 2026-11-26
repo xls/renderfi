@@ -3,7 +3,9 @@
 //!   cargo run --release -p modeler
 //!
 //! Keys: menu shortcuts (Ctrl+N/O/S/Q, Ctrl+Z, X in a view...) as shown in
-//! the menus; T = switch theme, L = switch language, Esc = quit,
+//! the menus; Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo panel edits,
+//! timeline key edits and outliner moves (Edit > Undo names the step,
+//! see history.rs); T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
 //! R = back to the first panel layout, Ctrl+Shift+P = the profiler
 //! (frame times, a flame chart of every frame, counters; `RF_PROFILE=1`
@@ -11,17 +13,20 @@
 //! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
 //! select, F2 or a double-click renames, drag rows to move them, type to
 //! jump to an item, right-click for its menu; it holds a "Big collection"
-//! of 10,000 items. Click tools, buttons, views and keyframes; click section
-//! headers to open and close them; scroll the properties with the wheel.
+//! of 10,000 items. Click tools (or Tab to a toolbar and use the arrow
+//! keys), buttons, views and keyframes.
+//! The Properties panel is a property-grid on a schema (Transform,
+//! Material, Modifiers): click the headers to open and close them, drag or
+//! type numbers, Up/Down go from row to row, right-click a row to copy,
+//! paste or reset its value.
 //! Drag a tab to move its panel: onto an edge of an area to split it, onto
 //! the middle to add a tab. Drag the bars between areas to resize them.
 //! Drop files from a file manager on the outliner to add them as objects;
 //! drag outliner rows out of the window to drop their names as text in
 //! another app.
 //! The widgets (rf-widgets): menus in the menu bar, a right-click menu in
-//! the views, number fields (drag, click to type), sliders, a color picker,
-//! checkboxes, the shading select and tooltips. Chosen menu items and
-//! changed values are printed.
+//! the views, the Frame number field, the shading select and tooltips.
+//! Chosen menu items and changed values are printed.
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set.
 //!
@@ -35,6 +40,14 @@
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
+mod history;
+#[cfg(test)]
+mod tests;
+
+// region: include-assets
+// The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+// endregion
 mod views;
 
 use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
@@ -43,7 +56,8 @@ use rf_app::{Renderer, cursor_icon, map_button, map_key, map_mods};
 use rf_widgets::dock::Dock;
 use rf_widgets::tree_view::TreeEvent;
 use rf_timeline::{Timeline, TimelineView};
-use rf_widgets::{Widgets, check, color, number, select, slider};
+use rf_widgets::property_grid::PropertyEvent;
+use rf_widgets::{Widgets, check, number, select};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -63,11 +77,15 @@ fn main() {
     let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
-    let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None };
+    // region: use-assets
+    // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
+    // reads the files from disk instead and reloads CSS, languages and icons live
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
+    // endregion
     // the widgets (menus, fields, popups, tooltips), and the timeline
     // panel (rf-timeline) with the animation it shows
-    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, app.theme, app.lang);
-    app.views.set_frame(scene.playhead);
+    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
+    let mut app = App::new(&ui, &scene);
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
@@ -129,6 +147,9 @@ fn main() {
                 pf::Event::PointerLeft { .. } => input(&mut ui, &mut widgets, Input::PointerLeave),
                 pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
                     let button = map_button(button);
+                    if pressed {
+                        app.history.seal(); // a new press, a new undo step
+                    }
                     input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
                 pf::Event::Wheel { dx, dy, .. } => input(&mut ui, &mut widgets, Input::Wheel { dx, dy }),
@@ -179,6 +200,15 @@ fn main() {
                 }
                 pf::Event::Text { text, .. } if ui.editing().is_some() => input(&mut ui, &mut widgets, Input::Text(text)),
                 pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
+                // "Paste value" of the Properties panel asked for the clipboard
+                pf::Event::Clipboard { text: Some(text), .. } if app.paste_into.is_some() => {
+                    let field = app.paste_into.take().unwrap_or_default();
+                    let props = modeler::properties_node(&ui);
+                    if !widgets.paste_property(&mut ui, props, &field, &text) {
+                        println!("properties: '{text}' does not fit {field}");
+                    }
+                    widgets.take_actions()
+                }
                 pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
                 // drags from other apps: the UI finds the node that takes them
                 e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
@@ -204,6 +234,13 @@ fn main() {
             for e in timeline.take_events() {
                 app.timeline_event(&mut ui, &scene, e);
             }
+            // the app owns the clipboard: "Copy value" and "Paste value" of the Properties panel
+            if let Some(text) = app.copy.take() {
+                window.set_clipboard(&text);
+            }
+            if std::mem::take(&mut app.want_paste) {
+                window.request_clipboard();
+            }
             if app.quit {
                 break 'run;
             }
@@ -228,8 +265,14 @@ fn main() {
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
+        // Edit > Undo and Redo follow the history
+        app.history.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
+        // (and the view scrolls while keys or the playhead are dragged past its edge)
         let timeline_changed = timeline.frame(&mut ui, &widgets, &mut scene);
+        for e in timeline.take_events() {
+            app.timeline_event(&mut ui, &scene, e);
+        }
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
         access.update(&ui, dirty);
         if !dirty {
@@ -274,9 +317,23 @@ struct App {
     drag_last: (f32, f32),
     /// While the animation plays: when the next frame is due.
     playing: Option<Instant>,
+    /// Undo and redo: panel edits, timeline keys, outliner moves.
+    history: history::History,
+    /// Text to put on the clipboard ("Copy value" in the Properties panel).
+    copy: Option<String>,
+    /// The field "Paste value" was chosen for: it gets the clipboard text when it arrives.
+    paste_into: Option<String>,
+    want_paste: bool,
 }
 
 impl App {
+    /// The app for a loaded modeler (dark, English).
+    fn new(ui: &Ui, scene: &Timeline) -> App {
+        let mut views = views::Views::new();
+        views.set_frame(scene.playhead);
+        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui) }
+    }
+
     fn switch_theme(&mut self, ui: &mut Ui) {
         self.theme = if self.theme == "dark" { "light" } else { "dark" };
         modeler::set_theme(ui, self.theme);
@@ -284,8 +341,7 @@ impl App {
 
     fn switch_language(&mut self, ui: &mut Ui) {
         self.lang = if self.lang == "en" { "de" } else { "en" };
-        let text = std::fs::read_to_string(modeler::dir().join(format!("lang/{}.lang", self.lang))).unwrap();
-        ui.set_language_text(self.lang, &text);
+        ui.load_language_file(self.lang, &format!("lang/{}.lang", self.lang)).expect("language file");
     }
 
     /// Show a frame of the animation: the timeline, the Frame field and the 3D views.
@@ -319,9 +375,12 @@ impl App {
 
     /// The user did something in the timeline (it changed `scene` itself).
     fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: rf_timeline::Event) {
+        // every timeline edit is undoable
+        self.history.timeline_event(&e);
         match e {
             rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, frame),
             rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
+            rf_timeline::Event::Edit(edit) => println!("timeline: {}", edit.label()),
             e => println!("timeline: {e:?} ({} keys selected)", scene.selected_keys()),
         }
     }
@@ -329,6 +388,12 @@ impl App {
     /// App logic: what the named actions from the markup do.
     fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, a: &Action) {
         let name = &*a.name;
+        // Edit > Undo and Redo; panel changes are recorded and go on below
+        let mut parts = history::Parts { ui, widgets, timeline, scene };
+        if self.history.action(&mut parts, a) {
+            return;
+        }
+        let history::Parts { ui, widgets, timeline, scene } = parts;
         if name == "anim.frame" && a.event == "change" {
             // the Frame field: the timeline shows the same frame
             let frame = number::value(ui, a.node);
@@ -336,7 +401,11 @@ impl App {
             return;
         }
         if name.starts_with("outliner.") {
-            self.outliner(ui, widgets, a);
+            self.outliner(history::Parts { ui, widgets, timeline, scene }, a);
+            return;
+        }
+        if name == "props" {
+            self.properties(ui, widgets);
             return;
         }
         if a.event == "change" {
@@ -364,18 +433,12 @@ impl App {
         if a.event != "click" {
             return;
         }
-        if let Some(section) = name.strip_prefix("toggle.") {
-            if let Some(body) = ui.find(section) {
-                let closed = ui.toggle_class(body, "closed").unwrap_or(false);
-                // the header too: the stylesheet turns its arrow
-                let _ = ui.set_class(a.node, "closed", closed);
-            }
-        } else if name.starts_with("tool.") {
-            // the same tool can be active in the toolbar and the tool column
+        if name.starts_with("tool.") {
+            // the toolbar checked the tool; the tool column shows it too (and the other way)
             for class in ["tool", "button"] {
                 for n in ui.find_by_class(class) {
-                    if on_click(ui, n).as_deref().is_some_and(|v| v.starts_with("tool.")) {
-                        let _ = ui.set_class(n, "active", on_click(ui, n).as_deref() == Some(name));
+                    if on_click(ui, n).as_deref() == Some(name) {
+                        let _ = rf_widgets::toolbar::set_checked(ui, n);
                     }
                 }
             }
@@ -398,7 +461,8 @@ impl App {
     }
 
     /// The outliner (a tree-view with a TreeModel) and its search box.
-    fn outliner(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
+    fn outliner(&mut self, parts: history::Parts, a: &Action) {
+        let history::Parts { ui, widgets, timeline, scene } = parts;
         let tree = modeler::outliner_node(ui);
         let name = a.name.strip_prefix("outliner.").unwrap_or_default();
         match (name, a.event) {
@@ -416,12 +480,11 @@ impl App {
                 println!("outliner: {} selected", m.selection().len());
             }
             ("move", _) => {
-                // the tree only asks; the app moves the items in its model
-                if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned()
-                    && let Some(model) = widgets.tree_model_mut(tree)
-                {
-                    model.apply_move(&m);
+                // the tree only asks; the app moves the items in its model,
+                // as a step that can be undone
+                if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned() {
                     println!("outliner: moved {} item(s) {:?}", m.items.len(), m.position);
+                    self.history.move_items(&mut history::Parts { ui, widgets, timeline, scene }, tree, m);
                 }
             }
             ("rename" | "toggle", _) => println!("outliner: {:?}", widgets.tree_event(tree)),
@@ -463,15 +526,39 @@ impl App {
         }
     }
 
+    /// The Properties panel (a property-grid) has news. A real app
+    /// changes its objects here: live for a preview, with an undo step for
+    /// a commit (`old` is the value before the drag).
+    fn properties(&mut self, ui: &mut Ui, widgets: &mut Widgets) {
+        let grid = modeler::properties_node(ui);
+        for e in widgets.property_events(grid) {
+            match e {
+                PropertyEvent::Change(c) if c.commit => {
+                    if let Some(g) = widgets.property_grid(grid) {
+                        self.history.grid_change(grid, g, &c);
+                    }
+                    println!("property: {} = {:?} (was {:?}): one undo step", c.field, c.value, c.old)
+                }
+                PropertyEvent::Change(_) => {} // a live preview while dragging
+                PropertyEvent::Copy { text, .. } => self.copy = Some(text),
+                PropertyEvent::Paste { field } => {
+                    self.paste_into = Some(field);
+                    self.want_paste = true;
+                }
+                PropertyEvent::Browse { field } => println!("property: browse for {field}"),
+            }
+        }
+    }
+
     /// A widget changed its value: show what the app would do with it.
     fn changed(&mut self, ui: &mut Ui, a: &Action) {
         let name = &*a.name;
         let id = ui.get(a.node, atoms::ID).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         let value = match name {
             "shading" => format!("{} (option {:?})", select::value(ui, a.node), select::index(ui, a.node)),
-            "material.color" => color::to_hex(color::value(ui, a.node)),
-            "material.metallic" | "material.roughness" => format!("{:.2}", slider::value(ui, a.node)),
-            "snap" | "modifier.bevel" | "modifier.subdivision" => format!("{}", check::checked(ui, a.node)),
+            "snap" => format!("{}", check::checked(ui, a.node)),
+            // a toolbar's group: the target is the checked button
+            "tool" => on_click(ui, a.target).unwrap_or_default(),
             _ => format!("{}", number::value(ui, a.node)),
         };
         println!("change: {name} {id} = {value}");

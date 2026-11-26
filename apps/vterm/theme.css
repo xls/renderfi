@@ -127,3 +127,22 @@
   border-color: var(--cursor);
 }
 
+
+/* the input method's text being composed, over the cells at the cursor */
+.preedit {
+  position: absolute;
+  overflow: hidden;
+  background-color: var(--term-bg);
+  color: var(--term-fg);
+}
+
+.preedit text {
+  white-space: nowrap;
+}
+
+.preedit-line {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  background-color: var(--term-fg);
+}

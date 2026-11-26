@@ -48,7 +48,7 @@ impl Widgets {
     /// Open the items of a menu or context-menu.
     pub(crate) fn open_menu_at(&mut self, ui: &mut Ui, menu: NodeId, anchor: Anchor) -> Result<(), Error> {
         let sources: Vec<NodeId> = children(ui, menu).iter().copied().filter(|&c| is(ui, c, self.n.menu_item) || is(ui, c, self.n.menu_separator)).collect();
-        self.open_list(ui, menu, anchor, ListSpec { sources: &sources, class: "menu-popup", role: "menu", item_role: "menuitem", current: None })?;
+        self.open_list(ui, menu, anchor, ListSpec { sources: &sources, class: "menu-popup", role: "menu", item_role: "menuitem", current: None, keep_focus: false })?;
         let p = self.popup.as_ref().map(|p| p.node).ok_or(Error::InvalidHandle)?;
         // the menu is named like its title (a context-menu has none)
         copy_props(ui, menu, p, &[(self.n.title, atoms::LABEL), (self.n.title_key, atoms::LABEL_KEY)])?;

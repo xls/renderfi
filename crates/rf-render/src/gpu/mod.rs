@@ -14,7 +14,7 @@
 //! - **atlas** ([`Builder::atlas`]): CPU pixels of the sprite pages and the
 //!   region of each page that changed.
 //!
-//! # What a backend does (Vulkan now, Metal and D3D12 later)
+//! # What a backend does (rf-vulkan, rf-metal; D3D12 later)
 //!
 //! Per frame:
 //! 1. `let frame = builder.build(list, fonts, width, height, scale);`
@@ -94,10 +94,15 @@
 //!   the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
+mod backend;
 mod sprites;
 mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
+pub use backend::{
+    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, mesh_vertices, premultiplied_rgba,
+    straight_rgba,
+};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
 use crate::fatmap::clamp_radius;

@@ -1,0 +1,209 @@
+//! Form validation, headless: rules, states for CSS, messages in two
+//! languages, the accessible description, and submit.
+
+use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
+use rf_app_kit::{Forms, Message};
+use rf_widgets::Widgets;
+
+const FORM: &str = r#"
+<box style="padding: 10">
+  <style>
+    input { height: 20; width: 100 }
+    input:valid { width: 99 }
+    input:invalid { width: 98 }
+    input:user-invalid { width: 97 }
+  </style>
+  <form id="f" on-submit="signup" style="gap: 4">
+    <input id="email" required pattern="[^@ ]+@[^@ ]+\.[a-z]+"/>
+    <field-error id="email-error" for="email"/>
+    <input id="name" min-length="3" max-length="8"/>
+    <field-error for="name"/>
+    <input id="age" min="2.5" max="130"/>
+    <field-error id="age-error" for="age"/>
+    <input id="user" validate="free"/>
+    <field-error id="user-error" for="user" message-key="user.taken"/>
+    <select id="plan" required><option value="a">A</option></select>
+    <checkbox id="terms" required>I agree</checkbox>
+    <number-field id="n" value="5" validate="even"/>
+    <button id="go" on-click="form:submit"><text>Go</text></button>
+  </form>
+</box>"#;
+
+struct T {
+    ui: Ui,
+    w: Widgets,
+    forms: Forms,
+}
+
+impl T {
+    fn new() -> T {
+        let mut ui = Ui::with_threads(1);
+        rf_widgets::register(&mut ui).unwrap();
+        rf_app_kit::register(&mut ui).unwrap();
+        let root = ui.load_markup(FORM).unwrap_or_else(|e| panic!("{e:#?}"));
+        ui.set_root(root).unwrap();
+        ui.update(600.0, 600.0);
+        let w = Widgets::new(&mut ui).unwrap();
+        let mut forms = Forms::new();
+        forms.add_validator("free", |v| (v.as_str() == Some("admin")).then(|| Message::new("validation.taken", "", "That name is taken.")));
+        forms.add_validator("even", |v| match v {
+            Value::Float(f) if f % 2.0 != 0.0 => Some(Message::new("validation.even", "", "Use an even number.")),
+            _ => None,
+        });
+        let mut t = T { ui, w, forms };
+        t.frame();
+        t
+    }
+
+    fn frame(&mut self) {
+        for _ in 0..3 {
+            self.ui.update(600.0, 600.0);
+            self.w.frame(&mut self.ui);
+            self.forms.frame(&mut self.ui);
+        }
+        self.ui.update(600.0, 600.0);
+    }
+
+    fn input(&mut self, e: Input) -> Vec<Action> {
+        let actions = self.w.input(&mut self.ui, e);
+        let out = self.forms.filter(&mut self.ui, actions);
+        self.frame();
+        out
+    }
+
+    fn click(&mut self, id: &str) -> Vec<Action> {
+        let r = self.ui.layout(self.node(id)).unwrap().rect;
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let mut out = self.input(Input::PointerMove { x, y });
+        out.extend(self.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() }));
+        out.extend(self.input(Input::PointerUp { x, y, button: PointerButton::Primary }));
+        out
+    }
+
+    fn node(&self, id: &str) -> NodeId {
+        self.ui.find(id).unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    fn validity(&self, id: &str) -> String {
+        match self.ui.get(self.node(id), atoms::VALIDITY).unwrap() {
+            Value::Atom(a) => self.ui.context().atom_name(a).unwrap().to_string(),
+            v => format!("{v:?}"),
+        }
+    }
+
+    fn width(&self, id: &str) -> f32 {
+        self.ui.layout(self.node(id)).unwrap().rect.width
+    }
+
+    /// The error text, or None while it is hidden.
+    fn error(&self, id: &str) -> Option<String> {
+        let n = self.node(id);
+        let shown = self.ui.layout(n).is_some_and(|l| l.rect.height > 0.0);
+        shown.then(|| self.ui.shown_text(n))
+    }
+
+    fn type_into(&mut self, id: &str, text: &str) {
+        let n = self.node(id);
+        self.ui.set(n, atoms::TEXT, text).unwrap();
+        self.frame();
+    }
+}
+
+#[test]
+fn states_messages_and_submit() {
+    let mut t = T::new();
+    // before the user did anything: wrong fields are invalid, not user-invalid
+    assert_eq!(t.validity("email"), "invalid");
+    assert_eq!(t.validity("name"), "valid", "an empty optional field");
+    assert_eq!(t.validity("plan"), "invalid");
+    assert_eq!(t.validity("terms"), "invalid");
+    assert_eq!(t.validity("n"), "invalid", "5 is odd");
+    assert_eq!((t.width("email"), t.width("name")), (98.0, 99.0), ":invalid and :valid");
+    assert_eq!(t.error("email-error"), None);
+    assert!(!t.forms.is_valid(t.node("f")));
+
+    // a submit shows every problem and focuses the first wrong field
+    let out = t.click("go");
+    assert!(out.is_empty(), "no submit while wrong: {out:?}");
+    assert_eq!(t.validity("email"), "user-invalid");
+    assert_eq!(t.width("email"), 97.0, ":user-invalid");
+    assert_eq!(t.error("email-error").as_deref(), Some("Fill in this field."));
+    assert_eq!(t.ui.editing(), Some(t.node("email")));
+    // the field is described by its message
+    let email = t.node("email");
+    assert_eq!(t.ui.get(email, atoms::DESCRIBED_BY).unwrap().as_str(), Some("email-error"));
+    assert!(t.ui.dump_accessibility().contains("description=\"Fill in this field.\""), "{}", t.ui.dump_accessibility());
+
+    // typing: the message follows the first broken rule
+    t.type_into("email", "me@example");
+    assert_eq!(t.error("email-error").as_deref(), Some("Use the format asked for."));
+    t.type_into("email", "me@example.com");
+    assert_eq!(t.validity("email"), "valid");
+    assert_eq!(t.error("email-error"), None);
+    t.type_into("name", "Al");
+    assert_eq!(t.forms.error(t.node("name")).map(|m| m.key.as_str()), Some("validation.min-length"));
+    t.type_into("name", "Alexander the Great");
+    assert_eq!(t.forms.error(t.node("name")).map(|m| m.args.as_str()), Some("max=8"));
+    t.type_into("name", "Alex");
+    t.type_into("age", "abc");
+    assert_eq!(t.error("age-error").as_deref(), Some("Enter a number."));
+    t.type_into("age", "1");
+    assert_eq!(t.error("age-error").as_deref(), Some("Enter 2.5 or more."));
+
+    // the language table has the messages; numbers in them are written its way
+    t.ui.set_language_text("de", "locale.decimal = ,\nvalidation.min = Mindestens {min:number}.\nuser.taken = Der Name ist vergeben.\n");
+    t.frame();
+    assert_eq!(t.error("age-error").as_deref(), Some("Mindestens 2,5."));
+    t.type_into("age", "2,5"); // German numbers are read too
+    assert_eq!(t.validity("age"), "valid");
+
+    // custom validators, and message-key on the error element
+    t.type_into("user", "admin");
+    assert_eq!(t.error("user-error").as_deref(), Some("Der Name ist vergeben."));
+    t.type_into("user", "alex");
+
+    // widgets: a select needs a value, a checkbox must be checked
+    let (plan, terms, n) = (t.node("plan"), t.node("terms"), t.node("n"));
+    t.ui.set(plan, "value", "a").unwrap();
+    t.ui.set(terms, atoms::CHECKED, true).unwrap();
+    t.ui.set(n, "value", 4.0).unwrap();
+    t.frame();
+    for id in ["plan", "terms", "n"] {
+        assert_eq!(t.validity(id), "valid", "{id}");
+    }
+    assert!(t.forms.is_valid(t.node("f")));
+
+    // now the submit goes through, as the form's own action
+    let out = t.click("go");
+    let names: Vec<String> = out.iter().map(|a| format!("{}/{}", a.name, a.event)).collect();
+    assert_eq!(names, ["signup/submit"]);
+    assert_eq!(out[0].node, t.node("f"));
+
+    // Enter in an input submits too
+    t.ui.focus(Some(email));
+    let out = t.input(Input::Key { key: Key::Enter, pressed: true, mods: Modifiers::default() });
+    assert_eq!(out.iter().map(|a| &*a.name).collect::<Vec<_>>(), ["signup"]);
+
+    // reset: fields are untouched again
+    let f = t.node("f");
+    t.forms.reset(&mut t.ui, f);
+    t.type_into("email", "");
+    assert_eq!(t.validity("email"), "user-invalid", "changed after the reset");
+    assert!(t.forms.take_warnings().is_empty());
+    assert!(t.ui.take_warnings().is_empty());
+}
+
+#[test]
+fn bad_rules_are_reported() {
+    let mut ui = Ui::with_threads(1);
+    rf_app_kit::register(&mut ui).unwrap();
+    let root = ui.load_markup(r#"<form><input id="a" pattern="(ab" text="x"/><input id="b" validate="nope" text="y"/></form>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let mut forms = Forms::new();
+    forms.frame(&mut ui);
+    let w = forms.take_warnings();
+    assert_eq!(w.len(), 2, "{w:#?}");
+    assert!(w[0].contains("<input id=\"a\">") && w[0].contains("'(' without ')'"), "{w:#?}");
+    assert!(w[1].contains("no validator named 'nope'"), "{w:#?}");
+}

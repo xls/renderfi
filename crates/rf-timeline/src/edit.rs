@@ -12,9 +12,10 @@
 //! use rf_timeline::{Edit, Part, Target, demo};
 //! let mut model = demo::timeline();
 //! // what the view does around a change
-//! let mut edit = Edit::begin("Move Work Area", &model, &[Target::Timeline]);
+//! let mut edit = Edit::begin("timeline.undo.work-area", &model, &[Target::Timeline]);
 //! model.work_area = (10.0, 100.0);
 //! edit.finish(&model);
+//! assert_eq!(edit.label(), "Change Work Area");
 //! // the app keeps it on its undo stack
 //! edit.revert(&mut model);
 //! assert_eq!(model.work_area, (0.0, 200.0));
@@ -28,23 +29,60 @@
 //! and properties by index: when the app adds or removes tracks it should
 //! clear its undo history (or make its own edit for that change).
 //!
-//! With an undo stack whose commands are a trait of another crate, wrap
-//! the edit in a small type of the app:
+//! Each edit has a language key ([`Edit::key`], like
+//! `timeline.undo.move-keyframes`) and an English [`Edit::label`]; all
+//! are in [`LABELS`], for an app's language files.
+//!
+//! With the undo stack of rf-app-kit, wrap the edit in a small type of the
+//! app (apps/modeler/src/history.rs does this):
 //!
 //! ```text
 //! struct TimelineEdit(rf_timeline::Edit);
 //! impl Command<App> for TimelineEdit {
-//!     fn apply(&mut self, app: &mut App) { self.0.apply(&mut app.scene); app.resync = true; }
-//!     fn revert(&mut self, app: &mut App) { self.0.revert(&mut app.scene); app.resync = true; }
-//!     fn label(&self) -> &str { self.0.label }
+//!     fn apply(&mut self, app: &mut App) { self.0.apply(&mut app.scene); app.resync(); }
+//!     fn revert(&mut self, app: &mut App) { self.0.revert(&mut app.scene); app.resync(); }
+//!     fn label(&self) -> &str { self.0.key }
 //!     fn merge_key(&self) -> Option<u64> { Some(self.0.merge_key()) }
 //!     fn merge(&mut self, next: &dyn Any) -> bool { next.downcast_ref::<Self>().is_some_and(|n| self.0.merge(&n.0)) }
 //!     fn is_noop(&self) -> bool { self.0.is_noop() }
 //! }
+//! // after each event: if let Event::Edit(e) = event { stack.record(TimelineEdit(e)) }
 //! ```
 
 use crate::model::{BlendMode, Keyframe, Marker, Timeline, Vector};
 use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// Every kind of edit the view sends: (language key, English label).
+pub const LABELS: &[(&str, &str)] = &[
+    ("timeline.undo.move-keyframes", "Move Keyframes"),
+    ("timeline.undo.change-handle", "Change Handle"),
+    ("timeline.undo.linear", "Linear"),
+    ("timeline.undo.easy-ease", "Easy Ease"),
+    ("timeline.undo.easy-ease-in", "Easy Ease In"),
+    ("timeline.undo.easy-ease-out", "Easy Ease Out"),
+    ("timeline.undo.hold", "Hold"),
+    ("timeline.undo.auto-bezier", "Auto Bezier"),
+    ("timeline.undo.delete-keyframes", "Delete Keyframes"),
+    ("timeline.undo.add-keyframe", "Add Keyframe"),
+    ("timeline.undo.remove-keyframe", "Remove Keyframe"),
+    ("timeline.undo.stop-animating", "Stop Animating"),
+    ("timeline.undo.change-value", "Change Value"),
+    ("timeline.undo.move-layer", "Move Layer"),
+    ("timeline.undo.work-area", "Change Work Area"),
+    ("timeline.undo.move-marker", "Move Marker"),
+    ("timeline.undo.video-switch", "Video Switch"),
+    ("timeline.undo.audio-switch", "Audio Switch"),
+    ("timeline.undo.solo-switch", "Solo Switch"),
+    ("timeline.undo.lock-switch", "Lock Switch"),
+    ("timeline.undo.shy-switch", "Shy Switch"),
+    ("timeline.undo.blending-mode", "Blending Mode"),
+    ("timeline.undo.track-matte", "Track Matte"),
+    ("timeline.undo.parent", "Parent"),
+    ("timeline.undo.preserve-transparency", "Preserve Transparency"),
+    ("timeline.undo.hide-shy", "Hide Shy Layers"),
+    ("timeline.undo.frame-blending", "Frame Blending"),
+    ("timeline.undo.motion-blur", "Motion Blur"),
+];
 
 /// A part of the model an edit may change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,15 +140,16 @@ pub enum Part {
 /// One change the user made, that can be undone and done again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
-    /// For the Edit menu: "Move Keyframes", "Easy Ease", "Move Layer"...
-    pub label: &'static str,
+    /// What it was, as a language key: `timeline.undo.move-keyframes`, ...
+    /// (see [`LABELS`] and [`Edit::label`]).
+    pub key: &'static str,
     pub parts: Vec<Part>,
 }
 
 impl Edit {
     /// Start an edit of these parts: keeps their state now (also as the
     /// state after, until [`Edit::finish`]).
-    pub fn begin(label: &'static str, model: &Timeline, targets: &[Target]) -> Edit {
+    pub fn begin(key: &'static str, model: &Timeline, targets: &[Target]) -> Edit {
         let parts = targets
             .iter()
             .filter_map(|&t| {
@@ -130,7 +169,13 @@ impl Edit {
                 })
             })
             .collect();
-        Edit { label, parts }
+        Edit { key, parts }
+    }
+
+    /// For the Edit menu, in English: "Move Keyframes", "Easy Ease"... (the
+    /// key itself if it is not in [`LABELS`]).
+    pub fn label(&self) -> &'static str {
+        LABELS.iter().find(|l| l.0 == self.key).map_or(self.key, |l| l.1)
     }
 
     /// Keep the state of the parts after the change.
@@ -175,23 +220,23 @@ impl Edit {
         })
     }
 
-    /// The same for edits with the same label and parts: such edits that
+    /// The same for edits of the same kind and parts: such edits that
     /// come quickly after each other (a value field being dragged) may
     /// become one step.
     pub fn merge_key(&self) -> u64 {
         let mut h = DefaultHasher::new();
-        self.label.hash(&mut h);
+        self.key.hash(&mut h);
         for t in self.targets() {
             t.hash(&mut h);
         }
         h.finish()
     }
 
-    /// Take in a later edit of the same label and parts: keep the state
+    /// Take in a later edit of the same kind and parts: keep the state
     /// before of this one, take the state after of `next`. False (and no
     /// change) if they are not of the same kind.
     pub fn merge(&mut self, next: &Edit) -> bool {
-        if self.label != next.label || !self.targets().eq(next.targets()) {
+        if self.key != next.key || !self.targets().eq(next.targets()) {
             return false;
         }
         for (mine, theirs) in self.parts.iter_mut().zip(&next.parts) {

@@ -462,11 +462,11 @@ impl TimelineView {
         let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
         let ti = self.rows[r].track;
         let label = match name {
-            "visible" => "Video Switch",
-            "audible" => "Audio Switch",
-            "solo" => "Solo Switch",
-            "shy" => "Shy Switch",
-            _ => "Lock Switch",
+            "visible" => "timeline.undo.video-switch",
+            "audible" => "timeline.undo.audio-switch",
+            "solo" => "timeline.undo.solo-switch",
+            "shy" => "timeline.undo.shy-switch",
+            _ => "timeline.undo.lock-switch",
         };
         self.begin_edit(model, label, &[Target::Track(ti)]);
         let track = &mut model.tracks[ti];
@@ -494,10 +494,10 @@ impl TimelineView {
         let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
         let ti = self.rows[r].track;
         let label = match name {
-            "mode" => "Blending Mode",
-            "matte" => "Track Matte",
-            "parent" => "Parent",
-            _ => "Preserve Transparency",
+            "mode" => "timeline.undo.blending-mode",
+            "matte" => "timeline.undo.track-matte",
+            "parent" => "timeline.undo.parent",
+            _ => "timeline.undo.preserve-transparency",
         };
         self.begin_edit(model, label, &[Target::Track(ti)]);
         let track = &mut model.tracks[ti];
@@ -551,7 +551,7 @@ impl TimelineView {
         if model.tracks[ti].parent == parent {
             return Ok(());
         }
-        self.begin_edit(model, "Parent", &[Target::Track(ti)]);
+        self.begin_edit(model, "timeline.undo.parent", &[Target::Track(ti)]);
         model.tracks[ti].parent = parent;
         self.end_edit(model);
         self.event(Event::TrackChanged(ti));
@@ -571,7 +571,7 @@ impl TimelineView {
         let Some(d) = self.rows[r].fields.iter().position(|&f| f == a.node) else { return Ok(()) };
         let playhead = model.playhead;
         // a field being dragged sends many of these: they share a merge key
-        self.begin_edit(model, "Change Value", &[Target::Property(ti, pi)]);
+        self.begin_edit(model, "timeline.undo.change-value", &[Target::Property(ti, pi)]);
         let prop = &mut model.tracks[ti].properties[pi];
         let mut v = prop.evaluate(playhead);
         v[d] = number::value(ui, a.node);
@@ -603,9 +603,9 @@ impl TimelineView {
             _ => {}
         }
         let label = match name {
-            "stopwatch" if prop.animated() => "Stop Animating",
-            "add-key" if prop.key_at(playhead).is_some() => "Remove Keyframe",
-            _ => "Add Keyframe",
+            "stopwatch" if prop.animated() => "timeline.undo.stop-animating",
+            "add-key" if prop.key_at(playhead).is_some() => "timeline.undo.remove-keyframe",
+            _ => "timeline.undo.add-keyframe",
         };
         self.begin_edit(model, label, &[Target::Property(ti, pi)]);
         let prop = &mut model.tracks[ti].properties[pi];

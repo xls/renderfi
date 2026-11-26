@@ -661,7 +661,7 @@ fn every_edit_is_sent_once_for_undo() {
     h.drag(from, (h.x_of(41.0), from.1));
     let edits = h.edits();
     assert_eq!(edits.len(), 1);
-    assert_eq!(edits[0].label, "Move Keyframes");
+    assert_eq!(edits[0].label(), "Move Keyframes");
     h.undo(&edits[0]);
     assert_eq!(h.model.tracks[0].properties[0].keys()[1].time, 30.0);
     assert!((h.center(keys_of(&h, 0, 0)[1]).0 - h.x_of(30.0)).abs() < 1.0, "the view shows it");
@@ -672,7 +672,7 @@ fn every_edit_is_sent_once_for_undo() {
     h.click(h.center(keys_of(&h, 0, 0)[0]));
     h.events.clear();
     h.key(Key::F(9), Modifiers::default());
-    assert_eq!(h.edits().iter().map(|e| e.label).collect::<Vec<_>>(), ["Easy Ease"]);
+    assert_eq!(h.edits().iter().map(|e| e.label()).collect::<Vec<_>>(), ["Easy Ease"]);
     h.undo(&h.edits()[0]);
     // a clip move with its keys
     h.events.clear();
@@ -693,7 +693,7 @@ fn every_edit_is_sent_once_for_undo() {
     let flag = h.ui.find_by_class("tl-marker")[0];
     let from = h.center(flag);
     h.drag(from, (from.0 + 30.0, from.1));
-    assert_eq!(h.edits().iter().map(|e| e.label).collect::<Vec<_>>(), ["Move Marker"]);
+    assert_eq!(h.edits().iter().map(|e| e.label()).collect::<Vec<_>>(), ["Move Marker"]);
     h.undo(&h.edits()[0]);
     // a value field drag: many edits that merge into one step
     h.events.clear();
@@ -734,7 +734,7 @@ fn a_handle_drag_is_one_edit_and_escape_sends_none() {
     let from = h.center(h.nodes_of_type("tl-graph-handle")[1]);
     h.drag(from, (from.0 + 30.0, from.1 - 50.0));
     let edits = h.edits();
-    assert_eq!(edits.iter().map(|e| e.label).collect::<Vec<_>>(), ["Change Handle"]);
+    assert_eq!(edits.iter().map(|e| e.label()).collect::<Vec<_>>(), ["Change Handle"]);
     h.undo(&edits[0]);
     let key = &h.model.tracks[1].properties[0].keys()[1];
     assert_eq!((key.interp_in, key.interp_out, key.continuous), (Interp::AutoBezier, Interp::AutoBezier, false));
@@ -802,7 +802,7 @@ fn the_pick_whip_sets_the_parent() {
     assert_eq!(h.model.tracks[0].parent, Some(2));
     assert!(!h.ui.has_class(row, "tl-whip-target"));
     assert!(h.events.contains(&Event::TrackChanged(0)));
-    assert_eq!(h.edits().iter().map(|e| e.label).collect::<Vec<_>>(), ["Parent"]);
+    assert_eq!(h.edits().iter().map(|e| e.label()).collect::<Vec<_>>(), ["Parent"]);
     // the Parent list shows it
     let list = rf_widgets::tree::find_class(&h.ui, h.ui.find_by_class("tl-row")[0], "tl-parent").unwrap();
     assert_eq!(h.ui.get(list, "value").unwrap().as_str(), Some("2"));

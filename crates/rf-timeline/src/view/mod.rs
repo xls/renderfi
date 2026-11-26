@@ -603,9 +603,9 @@ impl TimelineView {
     /// A tool button: hide shy layers, frame blending, motion blur.
     fn toggle_switch(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, switch: Switch) -> Result<(), Error> {
         let label = match switch {
-            Switch::HideShy => "Hide Shy Layers",
-            Switch::FrameBlending => "Frame Blending",
-            Switch::MotionBlur => "Motion Blur",
+            Switch::HideShy => "timeline.undo.hide-shy",
+            Switch::FrameBlending => "timeline.undo.frame-blending",
+            Switch::MotionBlur => "timeline.undo.motion-blur",
         };
         self.begin_edit(model, label, &[Target::Timeline]);
         let flag = match switch {

@@ -341,7 +341,7 @@ impl TimelineView {
             // Alt breaks the tangent, as in After Effects
             let link = !a.mods.alt && prop.linked(i);
             let drag = HandleDrag { track: c.track, prop: c.prop, dim: c.dim, id: h.id, out, link, from, ease, span };
-            self.begin_edit(model, "Change Handle", &[Target::Property(c.track, c.prop)]);
+            self.begin_edit(model, "timeline.undo.change-handle", &[Target::Property(c.track, c.prop)]);
             self.drag = Some(Drag::Handle(drag));
         }
         let Some(Drag::Handle(d)) = &self.drag else { return Ok(()) };
