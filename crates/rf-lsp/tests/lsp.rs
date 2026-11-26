@@ -245,7 +245,8 @@ fn completion_insert_and_replace_ranges_cache_and_resolve() {
     f.t.key(Key::Down);
     f.t.key(Key::Down);
     f.t.key(Key::Enter);
-    let resolve = f.wait_sent("completionItem/resolve", 1);
+    // (the two items before were resolved too, with nothing to add)
+    let resolve = f.wait_sent("completionItem/resolve", 3);
     assert_eq!(resolve.get("params").get("data").as_i64(), Some(7));
     f.wait("the import", |f| f.text(ed).starts_with("use m::abs;"));
     assert_eq!(f.text(ed), "use m::abs;\nfn main() { abs(x)_cd }");
