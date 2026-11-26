@@ -2,7 +2,7 @@
 //! Built-in reflection data. Atom ids are stable for a given spec version.
 
 use crate::atom::Atom;
-use crate::types::{BuiltinProp, BuiltinType, PropKind, flags};
+use crate::types::{BuiltinEvent, BuiltinProp, BuiltinType, PropKind, flags};
 
 /// Pre-interned strings; index == atom id (0 is the invalid atom).
 pub const ATOMS: &[&str] = &[
@@ -210,6 +210,21 @@ pub const ATOMS: &[&str] = &[
     "scroll-snap-type",
     "scroll-snap-align",
     "scroll-padding",
+    "click",
+    "press",
+    "release",
+    "double-click",
+    "key",
+    "enter",
+    "leave",
+    "dismiss",
+    "drag-start",
+    "drag",
+    "drag-end",
+    "drag-cancel",
+    "drop-enter",
+    "drop-leave",
+    "drop",
     "box",
     "text-key",
     "text-args",
@@ -218,6 +233,8 @@ pub const ATOMS: &[&str] = &[
     "placeholder",
     "on-load",
     "on-error",
+    "load",
+    "error",
     "input",
     "placeholder-key",
     "on-change",
@@ -230,6 +247,8 @@ pub const ATOMS: &[&str] = &[
     "min",
     "max",
     "validate",
+    "change",
+    "submit",
     "textarea",
     "tab-inserts",
     "resizes",
@@ -457,45 +476,64 @@ pub mod atoms {
     pub const SCROLL_SNAP_TYPE: Atom = Atom(201);
     pub const SCROLL_SNAP_ALIGN: Atom = Atom(202);
     pub const SCROLL_PADDING: Atom = Atom(203);
-    pub const BOX: Atom = Atom(204);
-    pub const TEXT_KEY: Atom = Atom(205);
-    pub const TEXT_ARGS: Atom = Atom(206);
-    pub const SVG: Atom = Atom(207);
-    pub const SRC: Atom = Atom(208);
-    pub const PLACEHOLDER: Atom = Atom(209);
-    pub const ON_LOAD: Atom = Atom(210);
-    pub const ON_ERROR: Atom = Atom(211);
-    pub const INPUT: Atom = Atom(212);
-    pub const PLACEHOLDER_KEY: Atom = Atom(213);
-    pub const ON_CHANGE: Atom = Atom(214);
-    pub const ON_SUBMIT: Atom = Atom(215);
-    pub const PASSWORD: Atom = Atom(216);
-    pub const REQUIRED: Atom = Atom(217);
-    pub const MIN_LENGTH: Atom = Atom(218);
-    pub const MAX_LENGTH: Atom = Atom(219);
-    pub const PATTERN: Atom = Atom(220);
-    pub const MIN: Atom = Atom(221);
-    pub const MAX: Atom = Atom(222);
-    pub const VALIDATE: Atom = Atom(223);
-    pub const TEXTAREA: Atom = Atom(224);
-    pub const TAB_INSERTS: Atom = Atom(225);
-    pub const RESIZES: Atom = Atom(226);
-    pub const AXIS: Atom = Atom(227);
-    pub const HORIZONTAL: Atom = Atom(228);
-    pub const VERTICAL: Atom = Atom(229);
-    pub const INVERT: Atom = Atom(230);
-    pub const SPAN: Atom = Atom(231);
-    pub const B: Atom = Atom(232);
-    pub const CODE: Atom = Atom(233);
-    pub const I: Atom = Atom(234);
-    pub const REPEAT: Atom = Atom(235);
-    pub const ROW_HEIGHT: Atom = Atom(236);
-    pub const FIT: Atom = Atom(237);
-    pub const COVER: Atom = Atom(238);
-    pub const FILL: Atom = Atom(239);
-    pub const PLAYING: Atom = Atom(240);
-    pub const INCLUDE: Atom = Atom(241);
-    pub const CANVAS: Atom = Atom(242);
+    pub const CLICK: Atom = Atom(204);
+    pub const PRESS: Atom = Atom(205);
+    pub const RELEASE: Atom = Atom(206);
+    pub const DOUBLE_CLICK: Atom = Atom(207);
+    pub const KEY: Atom = Atom(208);
+    pub const ENTER: Atom = Atom(209);
+    pub const LEAVE: Atom = Atom(210);
+    pub const DISMISS: Atom = Atom(211);
+    pub const DRAG_START: Atom = Atom(212);
+    pub const DRAG: Atom = Atom(213);
+    pub const DRAG_END: Atom = Atom(214);
+    pub const DRAG_CANCEL: Atom = Atom(215);
+    pub const DROP_ENTER: Atom = Atom(216);
+    pub const DROP_LEAVE: Atom = Atom(217);
+    pub const DROP: Atom = Atom(218);
+    pub const BOX: Atom = Atom(219);
+    pub const TEXT_KEY: Atom = Atom(220);
+    pub const TEXT_ARGS: Atom = Atom(221);
+    pub const SVG: Atom = Atom(222);
+    pub const SRC: Atom = Atom(223);
+    pub const PLACEHOLDER: Atom = Atom(224);
+    pub const ON_LOAD: Atom = Atom(225);
+    pub const ON_ERROR: Atom = Atom(226);
+    pub const LOAD: Atom = Atom(227);
+    pub const ERROR: Atom = Atom(228);
+    pub const INPUT: Atom = Atom(229);
+    pub const PLACEHOLDER_KEY: Atom = Atom(230);
+    pub const ON_CHANGE: Atom = Atom(231);
+    pub const ON_SUBMIT: Atom = Atom(232);
+    pub const PASSWORD: Atom = Atom(233);
+    pub const REQUIRED: Atom = Atom(234);
+    pub const MIN_LENGTH: Atom = Atom(235);
+    pub const MAX_LENGTH: Atom = Atom(236);
+    pub const PATTERN: Atom = Atom(237);
+    pub const MIN: Atom = Atom(238);
+    pub const MAX: Atom = Atom(239);
+    pub const VALIDATE: Atom = Atom(240);
+    pub const CHANGE: Atom = Atom(241);
+    pub const SUBMIT: Atom = Atom(242);
+    pub const TEXTAREA: Atom = Atom(243);
+    pub const TAB_INSERTS: Atom = Atom(244);
+    pub const RESIZES: Atom = Atom(245);
+    pub const AXIS: Atom = Atom(246);
+    pub const HORIZONTAL: Atom = Atom(247);
+    pub const VERTICAL: Atom = Atom(248);
+    pub const INVERT: Atom = Atom(249);
+    pub const SPAN: Atom = Atom(250);
+    pub const B: Atom = Atom(251);
+    pub const CODE: Atom = Atom(252);
+    pub const I: Atom = Atom(253);
+    pub const REPEAT: Atom = Atom(254);
+    pub const ROW_HEIGHT: Atom = Atom(255);
+    pub const FIT: Atom = Atom(256);
+    pub const COVER: Atom = Atom(257);
+    pub const FILL: Atom = Atom(258);
+    pub const PLAYING: Atom = Atom(259);
+    pub const INCLUDE: Atom = Atom(260);
+    pub const CANVAS: Atom = Atom(261);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -603,12 +641,31 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "scroll-snap-align", kind: PropKind::String, default: "", flags: 0, category: "Scrolling", doc: "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'." },
             BuiltinProp { name: "scroll-padding", kind: PropKind::Edges, default: "0", flags: 0, category: "Scrolling", doc: "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left." },
         ],
+        events: &[
+            BuiltinEvent { name: "click", handler: "on-click", payload: None, doc: "The node (or a child without its own handler) was clicked." },
+            BuiltinEvent { name: "press", handler: "on-press", payload: None, doc: "A pointer button went down on the node." },
+            BuiltinEvent { name: "release", handler: "on-release", payload: None, doc: "A pointer button went up on the node." },
+            BuiltinEvent { name: "double-click", handler: "on-double-click", payload: None, doc: "A second click on the same node within 0.4 s." },
+            BuiltinEvent { name: "key", handler: "on-key", payload: None, doc: "A key was pressed while the node or a child had the focus (RfAction.key and character)." },
+            BuiltinEvent { name: "enter", handler: "on-hover", payload: None, doc: "The pointer entered the node." },
+            BuiltinEvent { name: "leave", handler: "on-hover", payload: None, doc: "The pointer left the node." },
+            BuiltinEvent { name: "dismiss", handler: "on-dismiss", payload: None, doc: "A press outside the node, or Escape." },
+            BuiltinEvent { name: "drag-start", handler: "on-drag", payload: None, doc: "The pointer moved 4 px while pressed." },
+            BuiltinEvent { name: "drag", handler: "on-drag", payload: None, doc: "The pointer moved during a drag (RfAction.dx and dy: from the start)." },
+            BuiltinEvent { name: "drag-end", handler: "on-drag", payload: None, doc: "The button was released; RfAction.target is the drop target." },
+            BuiltinEvent { name: "drag-cancel", handler: "on-drag", payload: None, doc: "Escape was pressed during the drag." },
+            BuiltinEvent { name: "drop-enter", handler: "on-drop", payload: None, doc: "A drag from another app or window moved onto the node." },
+            BuiltinEvent { name: "drop-leave", handler: "on-drop", payload: None, doc: "That drag moved off the node, left the window or was dropped elsewhere." },
+            BuiltinEvent { name: "drop", handler: "on-drop", payload: Some(PropKind::String), doc: "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image." },
+        ],
     },
     BuiltinType {
         name: "box",
         base: Some("node"),
         doc: "A rectangle that lays out its children (like an HTML div).",
         props: &[
+        ],
+        events: &[
         ],
     },
     BuiltinType {
@@ -620,6 +677,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "text-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args." },
             BuiltinProp { name: "text-args", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Placeholder values for text-key, as 'name=value; other=value'." },
         ],
+        events: &[
+        ],
     },
     BuiltinType {
         name: "svg",
@@ -630,6 +689,10 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "A registered SVG name shown while src is loading." },
             BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
             BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
+        ],
+        events: &[
+            BuiltinEvent { name: "load", handler: "on-load", payload: Some(PropKind::String), doc: "The src file arrived; the payload is its path." },
+            BuiltinEvent { name: "error", handler: "on-error", payload: Some(PropKind::String), doc: "The src file could not be loaded; the payload is 'path: reason'." },
         ],
     },
     BuiltinType {
@@ -650,6 +713,10 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
             BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: names of validators the app registered, separated by spaces." },
         ],
+        events: &[
+            BuiltinEvent { name: "change", handler: "on-change", payload: None, doc: "The text was edited (read it with rfGetText)." },
+            BuiltinEvent { name: "submit", handler: "on-submit", payload: None, doc: "Enter was pressed (Ctrl+Enter in a textarea)." },
+        ],
     },
     BuiltinType {
         name: "textarea",
@@ -658,6 +725,8 @@ pub static TYPES: &[BuiltinType] = &[
         props: &[
             BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll"]), default: "scroll", flags: flags::LAYOUT | flags::PAINT, category: "", doc: "Scrolls by default." },
             BuiltinProp { name: "tab-inserts", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)." },
+        ],
+        events: &[
         ],
     },
     BuiltinType {
@@ -669,6 +738,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "axis", kind: PropKind::Enum(&["horizontal", "vertical"]), default: "horizontal", flags: 0, category: "", doc: "horizontal changes the width, vertical the height." },
             BuiltinProp { name: "invert", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller." },
         ],
+        events: &[
+        ],
     },
     BuiltinType {
         name: "span",
@@ -676,6 +747,8 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only.",
         props: &[
             BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "UTF-8 content of this piece." },
+        ],
+        events: &[
         ],
     },
     BuiltinType {
@@ -685,6 +758,8 @@ pub static TYPES: &[BuiltinType] = &[
         props: &[
             BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "bold", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Bold by default." },
         ],
+        events: &[
+        ],
     },
     BuiltinType {
         name: "code",
@@ -692,6 +767,8 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "Monospace rich text.",
         props: &[
             BuiltinProp { name: "font-family", kind: PropKind::String, default: "mono", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Mono by default." },
+        ],
+        events: &[
         ],
     },
     BuiltinType {
@@ -701,6 +778,8 @@ pub static TYPES: &[BuiltinType] = &[
         props: &[
             BuiltinProp { name: "font-style", kind: PropKind::Enum(&["normal", "italic", "oblique"]), default: "italic", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "Italic by default." },
         ],
+        events: &[
+        ],
     },
     BuiltinType {
         name: "repeat",
@@ -708,6 +787,8 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.",
         props: &[
             BuiltinProp { name: "row-height", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, category: "", doc: "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall." },
+        ],
+        events: &[
         ],
     },
     BuiltinType {
@@ -722,6 +803,10 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, category: "", doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
             BuiltinProp { name: "playing", kind: PropKind::Bool, default: "true", flags: flags::PAINT, category: "", doc: "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame." },
         ],
+        events: &[
+            BuiltinEvent { name: "load", handler: "on-load", payload: Some(PropKind::String), doc: "The src file arrived and was decoded; the payload is its path." },
+            BuiltinEvent { name: "error", handler: "on-error", payload: Some(PropKind::String), doc: "The src file could not be loaded; the payload is 'path: reason'." },
+        ],
     },
     BuiltinType {
         name: "include",
@@ -732,6 +817,10 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the file has loaded." },
             BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the file cannot be loaded." },
         ],
+        events: &[
+            BuiltinEvent { name: "load", handler: "on-load", payload: Some(PropKind::String), doc: "The markup file arrived; the payload is its path." },
+            BuiltinEvent { name: "error", handler: "on-error", payload: Some(PropKind::String), doc: "The markup file could not be loaded; the payload is 'path: reason'." },
+        ],
     },
     BuiltinType {
         name: "canvas",
@@ -739,6 +828,8 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.",
         props: &[
             BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::PAINT, category: "", doc: "Name given to Ui::set_drawing." },
+        ],
+        events: &[
         ],
     },
 ];

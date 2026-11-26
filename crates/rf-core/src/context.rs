@@ -34,6 +34,8 @@ pub enum Op {
 pub struct OpError {
     pub op: Op,
     pub error: Error,
+    /// Where the op was in its transaction (0 for the first).
+    pub index: usize,
 }
 
 struct Shared {
@@ -83,6 +85,9 @@ pub struct Context {
     selector_props: Vec<Atom>,
     /// `set_root` calls, part of `structure_version`.
     root_changes: u64,
+    /// Destroyed nodes, kept while some code wants them (`track_destroyed`):
+    /// the C API tells script hosts which nodes went away.
+    destroyed: Option<Vec<NodeId>>,
 }
 
 impl Context {
@@ -106,7 +111,23 @@ impl Context {
             paint_version: 1,
             selector_props: Vec::new(),
             root_changes: 0,
+            destroyed: None,
         }
+    }
+
+    /// Keep a list of the nodes destroyed from now on (every destroy, also
+    /// of subtrees), until `take_destroyed`. Off by default.
+    pub fn track_destroyed(&mut self, on: bool) {
+        match (on, &self.destroyed) {
+            (true, None) => self.destroyed = Some(Vec::new()),
+            (false, Some(_)) => self.destroyed = None,
+            _ => {}
+        }
+    }
+
+    /// The nodes destroyed since the last call (empty when not tracking).
+    pub fn take_destroyed(&mut self) -> Vec<NodeId> {
+        self.destroyed.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// True on the owner thread.
@@ -232,6 +253,9 @@ impl Context {
 
     pub fn destroy(&mut self, id: NodeId) -> Result<(), Error> {
         let removed = self.tree.remove_subtree(id)?;
+        if let Some(log) = &mut self.destroyed {
+            log.extend_from_slice(&removed);
+        }
         let mut alloc = self.shared.alloc.lock().unwrap();
         for r in removed {
             alloc.release(r);
@@ -260,7 +284,21 @@ impl Context {
     /// role, cursor, styles...). This is how widgets are made: markup can
     /// use the type by name, CSS can still change every default, and the
     /// engine reads type defaults everywhere.
-    pub fn add_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], mut props: Vec<crate::types::PropDesc>) -> Result<TypeId, Error> {
+    pub fn add_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], props: Vec<crate::types::PropDesc>) -> Result<TypeId, Error> {
+        self.add_type_with_events(name, base, doc, defaults, props, Vec::new())
+    }
+
+    /// Like `add_type`, with the events the type sends (a native widget's
+    /// emitted names), for tools and script hosts.
+    pub fn add_type_with_events(
+        &mut self,
+        name: &str,
+        base: &str,
+        doc: &str,
+        defaults: &[(&str, Value)],
+        mut props: Vec<crate::types::PropDesc>,
+        events: Vec<crate::types::EventDesc>,
+    ) -> Result<TypeId, Error> {
         let base_atom = self.intern(base);
         let base_ty = self.registry.find(base_atom).ok_or(Error::UnknownType)?;
         let info = self.registry.get(base_ty).ok_or(Error::UnknownType)?.clone();
@@ -276,7 +314,7 @@ impl Context {
                 category: self.atom_name(p.category).map(|s| s.to_string()).unwrap_or_default(),
             });
         }
-        self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
+        self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props, events })
     }
 
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
@@ -430,7 +468,7 @@ impl Context {
 
     fn apply_ops(&mut self, ops: Vec<Op>, continue_on_error: bool) -> Result<(), OpError> {
         let mut first_err = None;
-        for op in ops {
+        for (index, op) in ops.into_iter().enumerate() {
             let r = match &op {
                 Op::Create { id, ty } => match self.registry.find(*ty) {
                     Some(tid) => self.tree.insert(*id, tid),
@@ -448,7 +486,7 @@ impl Context {
                 Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
             };
             if let Err(error) = r {
-                let e = OpError { op, error };
+                let e = OpError { op, error, index };
                 if !continue_on_error {
                     return Err(e);
                 }
@@ -502,6 +540,12 @@ impl Remote {
     pub fn find_type(&self, name: impl IntoAtom) -> Option<TypeId> {
         let name = name.into_atom(&self.shared.interner);
         self.shared.registry.read().unwrap().find(name)
+    }
+
+    /// True while a node handle is valid: the node exists, or its creation
+    /// is queued. Any thread.
+    pub fn is_live(&self, id: NodeId) -> bool {
+        self.shared.alloc.lock().unwrap().is_live(id)
     }
 
     /// Queue a single-op transaction.

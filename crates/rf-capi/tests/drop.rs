@@ -8,6 +8,7 @@ use std::ffi::{c_char, c_void};
 
 unsafe fn input(ctx: RfContext, ty: RfInputType, x: f32, y: f32, text: &str, data: &[u8]) -> RfResult {
     let mut e: RfInputEvent = unsafe { std::mem::zeroed() };
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
     (e.r#type, e.x, e.y) = (ty, x, y);
     (e.text, e.textLength) = (text.as_ptr() as *const c_char, text.len());
     (e.data, e.dataLength) = (data.as_ptr() as *const c_void, data.len());
@@ -81,6 +82,7 @@ fn drops_from_c_accept_and_deliver() {
 
         // bad arguments
         let mut e: RfInputEvent = std::mem::zeroed();
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
         (e.r#type, e.dataLength) = (RF_INPUT_DROP, 4); // data NULL with a length
         assert_eq!(rfInput(ctx, &e), RF_ERROR_INVALID_ARGUMENT);
         assert_eq!(rfAcceptDrop(ctx, std::ptr::null_mut(), std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT);

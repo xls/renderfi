@@ -59,6 +59,13 @@ pub fn header(spec: &Spec) -> String {
     o.push_str("#pragma once\n#include \"renderfi.h\"\n#include <stdexcept>\n#include <string>\n#include <string_view>\n#include <type_traits>\n#include <vector>\n#include <utility>\n\nnamespace rf {\n\n");
     o.push_str("struct Error : std::runtime_error {\n    RfResult code;\n    Error(RfResult c, const std::string& m) : std::runtime_error(m), code(c) {}\n};\n\n");
     o.push_str("inline RfResult check(RfContext ctx, RfResult r, const char* what) {\n    if (r < 0) {\n        const char* m = nullptr; size_t n = 0;\n        rfGetLastError(ctx, &m, &n);\n        std::string msg = std::string(what) + \" failed (\" + std::to_string(r) + \")\";\n        if (m && n) msg += \": \" + std::string(m, n);\n        throw Error(r, msg);\n    }\n    return r;\n}\n\n");
+    o.push_str("/// An extensible struct, zeroed, with its sType set: `auto e = rf::init<RfInputEvent>();`\ntemplate <class T> T init();\n");
+    for s in spec.structs() {
+        if let Some(st) = &s.stype {
+            let _ = writeln!(o, "template <> inline {0} init<{0}>() {{ {0} v{{}}; v.sType = {st}; return v; }}", s.name);
+        }
+    }
+    o.push('\n');
     o.push_str("/// An RfValue holding a string view (the view must outlive the call).\ninline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }\ninline RfValue value(double f) { RfValue v{}; v.type = RF_VALUE_TYPE_FLOAT; v.number[0] = f; return v; }\ninline RfValue value(bool b) { RfValue v{}; v.type = RF_VALUE_TYPE_BOOL; v.integer = b; return v; }\n\n");
 
     o.push_str("class Context {\npublic:\n");
@@ -274,7 +281,8 @@ fn methods(o: &mut String, spec: &Spec, handle: Option<&str>, this: &str, ctx: &
                 i += 2;
                 continue;
             }
-            if p.dir == Dir::Out && p.ty.ptr == 1 {
+            // an out array sized by an in count, or an optional out, is a plain pointer argument
+            if p.dir == Dir::Out && p.ty.ptr == 1 && p.len.is_none() && !p.optional {
                 args.push(Arg::Out { ty: p.ty.base.clone(), pass: format!("&{}", p.name) });
                 i += 1;
                 continue;

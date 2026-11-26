@@ -1,10 +1,12 @@
-//! rf-gen: spec/renderfi.rfspec -> C header, Rust FFI types, reflection tables, JSON schema.
+//! rf-gen: spec/renderfi.rfspec -> C header, Rust FFI types, reflection tables, JSON schema,
+//! bindings and the ABI manifest.
 //!
 //!   cargo run -p rf-gen            regenerate all outputs
 //!   cargo run -p rf-gen -- --check exit 1 if any output is stale (CI)
 //!
 //! Zero dependencies. The spec syntax is documented at the top of the spec file.
 
+mod abi;
 mod emit_c;
 mod emit_cpp;
 mod emit_json;
@@ -15,36 +17,27 @@ mod spec;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// The checked-in ABI manifest and the notes every ABI change needs.
+const ABI_PATH: &str = "spec/renderfi.abi";
+const ABI_NOTES: &str = "spec/ABI-CHANGES.md";
+
 fn main() -> ExitCode {
     let check = std::env::args().any(|a| a == "--check");
     let root = workspace_root();
-    let spec_path = root.join("spec/renderfi.rfspec");
-    let text = match std::fs::read_to_string(&spec_path) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("rf-gen: cannot read {}: {e}", spec_path.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    let spec = match spec::parse(&text).and_then(|s| spec::validate(&s).map(|_| s)) {
+    let spec = match load_spec(&root) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("rf-gen: {}:{e}", spec_path.display());
+            eprintln!("rf-gen: {e}");
             return ExitCode::FAILURE;
         }
     };
-
-    let outputs: Vec<(PathBuf, String)> = vec![
-        (root.join("include/renderfi/renderfi.h"), emit_c::header(&spec)),
-        (root.join("include/renderfi/renderfi.hpp"), emit_cpp::header(&spec)),
-        (root.join("crates/rf-capi/src/generated.rs"), emit_rust::capi(&spec)),
-        (root.join("crates/rf-core/src/builtin.rs"), emit_rust::builtin(&spec)),
-        (root.join("docs/api.json"), emit_json::schema(&spec)),
-        (root.join("bindings/python/renderfi.py"), emit_python::binding(&spec)),
-    ];
+    if let Err(e) = check_abi_change(&root, &spec) {
+        eprintln!("rf-gen: {e}");
+        return ExitCode::FAILURE;
+    }
 
     let mut stale = false;
-    for (path, content) in outputs {
+    for (path, content) in outputs(&root, &spec) {
         let old = std::fs::read_to_string(&path).ok();
         if old.as_deref() == Some(content.as_str()) {
             continue;
@@ -67,10 +60,98 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn load_spec(root: &Path) -> Result<spec::Spec, String> {
+    let spec_path = root.join("spec/renderfi.rfspec");
+    let text = std::fs::read_to_string(&spec_path).map_err(|e| format!("cannot read {}: {e}", spec_path.display()))?;
+    spec::parse(&text).and_then(|s| spec::validate(&s).map(|_| s)).map_err(|e| format!("{}:{e}", spec_path.display()))
+}
+
+fn outputs(root: &Path, spec: &spec::Spec) -> Vec<(PathBuf, String)> {
+    vec![
+        (root.join("include/renderfi/renderfi.h"), emit_c::header(spec)),
+        (root.join("include/renderfi/renderfi.hpp"), emit_cpp::header(spec)),
+        (root.join("crates/rf-capi/src/generated.rs"), emit_rust::capi(spec)),
+        (root.join("crates/rf-core/src/builtin.rs"), emit_rust::builtin(spec)),
+        (root.join("docs/api.json"), emit_json::schema(spec)),
+        (root.join("bindings/python/renderfi.py"), emit_python::binding(spec)),
+        (root.join(ABI_PATH), abi::manifest(spec)),
+        (root.join("crates/rf-capi/tests/abi_check.c"), abi::c_check(spec)),
+    ]
+}
+
+/// An ABI change needs a new version in the spec and a note for that
+/// version in spec/ABI-CHANGES.md (a heading `## <version>`).
+fn check_abi_change(root: &Path, spec: &spec::Spec) -> Result<(), String> {
+    let new = abi::manifest(spec);
+    let Ok(old) = std::fs::read_to_string(root.join(ABI_PATH)) else { return Ok(()) };
+    let body = |t: &str| t.lines().skip(1).collect::<Vec<_>>().join("\n");
+    if body(&old) == body(&new) {
+        return Ok(());
+    }
+    let (ma, mi, pa) = spec.version;
+    let version = format!("{ma}.{mi}.{pa}");
+    if abi::manifest_version(&old) == Some(version.as_str()) {
+        return Err(format!(
+            "the ABI changed but the version did not: bump `api renderfi {version}` in the spec and say what changed in {ABI_NOTES}"
+        ));
+    }
+    if !has_note(root, &version) {
+        return Err(format!("the ABI changed for version {version}: add a `## {version}` section to {ABI_NOTES} that says what changed"));
+    }
+    Ok(())
+}
+
+/// True when spec/ABI-CHANGES.md has a `## <version>` heading.
+fn has_note(root: &Path, version: &str) -> bool {
+    let notes = std::fs::read_to_string(root.join(ABI_NOTES)).unwrap_or_default();
+    notes.lines().any(|l| l.trim() == format!("## {version}"))
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("workspace root")
 }
 
 fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The checked-in ABI manifest matches the spec, and its version has a
+    /// note. Fails when the spec changed the ABI and rf-gen was not run (or
+    /// refused to run because the version or the note is missing).
+    #[test]
+    fn abi_manifest_is_current() {
+        let root = workspace_root();
+        let spec = load_spec(&root).unwrap();
+        check_abi_change(&root, &spec).unwrap();
+        let stored = std::fs::read_to_string(root.join(ABI_PATH)).expect("spec/renderfi.abi exists");
+        assert!(
+            stored == abi::manifest(&spec),
+            "{ABI_PATH} is stale: run `cargo run -p rf-gen` (an ABI change also needs a version bump and a note in {ABI_NOTES})"
+        );
+        let version = abi::manifest_version(&stored).unwrap();
+        assert!(has_note(&root, version), "{ABI_NOTES} has no `## {version}` section");
+    }
+
+    /// Every generated file is current (the same as `rf-gen --check`).
+    #[test]
+    fn outputs_are_current() {
+        let root = workspace_root();
+        let spec = load_spec(&root).unwrap();
+        for (path, content) in outputs(&root, &spec) {
+            assert!(std::fs::read_to_string(&path).ok().as_deref() == Some(content.as_str()), "{} is stale: run `cargo run -p rf-gen`", rel(&root, &path));
+        }
+    }
+
+    /// Struct layout follows the C rules: fields at their alignment, the size rounded up.
+    #[test]
+    fn layout_rules() {
+        let spec = spec::parse("api t 1.0.0\nstruct A \"\"\n  uint8_t a \"\"\n  double b \"\"\n  uint32_t c[3] \"\"\nend\n").unwrap();
+        let l = &abi::layouts(&spec)[0];
+        assert_eq!((l.size, l.align), (32, 8));
+        assert_eq!(l.fields.iter().map(|f| f.offset).collect::<Vec<_>>(), [0, 8, 16]);
+    }
 }

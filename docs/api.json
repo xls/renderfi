@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -37,7 +37,22 @@
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "value": 3, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "value": 4, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", "value": 5, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO", "value": 6, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO", "value": 6, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_INPUT_EVENT", "value": 7, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_ACTION", "value": 8, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_EVENT", "value": 9, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WIDGET_STATE", "value": 10, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_STYLE", "value": 11, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_METRICS", "value": 12, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TEXT_LINE", "value": 13, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SCROLL_TO_INFO", "value": 14, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PROPERTY_DESC", "value": 15, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PROPERTY_FIELD", "value": 16, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_EVENT_DESC", "value": 17, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_EVENT_INFO", "value": 18, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_NODE_BOX", "value": 19, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_COMMAND", "value": 20, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES", "value": 21, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -184,7 +199,14 @@
       {"name": "width", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "height", "type": "float", "array": null, "len": null, "doc": ""}
     ]},
-    {"kind": "struct", "name": "RfInputEvent", "sType": null, "doc": "One input event in logical pixels. Fields not used by the type are ignored.", "fields": [
+    {"kind": "enum", "name": "RfPointerKind", "type": "int32_t", "doc": "What made a pointer event.", "values": [
+      {"name": "RF_POINTER_KIND_MOUSE", "value": 0, "doc": "A mouse or a touchpad (also when not known)."},
+      {"name": "RF_POINTER_KIND_PEN", "value": 1, "doc": "A pen on a tablet: pressure and tilt mean something."},
+      {"name": "RF_POINTER_KIND_TOUCH", "value": 2, "doc": "A finger on a touch screen."}
+    ]},
+    {"kind": "struct", "name": "RfInputEvent", "sType": "RF_STRUCTURE_TYPE_INPUT_EVENT", "doc": "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "type", "type": "RfInputType", "array": null, "len": null, "doc": ""},
       {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
@@ -193,20 +215,30 @@
       {"name": "button", "type": "uint32_t", "array": null, "len": null, "doc": "0 = primary, 1 = secondary, 2 = middle."},
       {"name": "key", "type": "RfKey", "array": null, "len": null, "doc": ""},
       {"name": "character", "type": "uint32_t", "array": null, "len": null, "doc": "Unicode code point for RF_KEY_CHARACTER."},
-      {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": ""},
+      {"name": "modifiers", "type": "RfModifierFlags", "array": null, "len": null, "doc": "Modifier keys held (any event type may set it)."},
+      {"name": "pointerKind", "type": "RfPointerKind", "array": null, "len": null, "doc": "Pointer events: mouse, pen or touch. Kept for touch and pen support: not used yet."},
+      {"name": "pointerId", "type": "uint32_t", "array": null, "len": null, "doc": "Pointer events: tells pointers apart (the fingers of a multi-touch, a pen, the mouse). 0 for the mouse. Not used yet."},
+      {"name": "pressure", "type": "float", "array": null, "len": null, "doc": "Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet."},
+      {"name": "tiltX", "type": "float", "array": null, "len": null, "doc": "Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet."},
+      {"name": "tiltY", "type": "float", "array": null, "len": null, "doc": "Pen: the same towards +y. Not used yet."},
+      {"name": "timestampNs", "type": "uint64_t", "array": null, "len": null, "doc": "When it happened, in nanoseconds on a monotonic clock; 0 when not known. Kept for gestures and latency measurements: not used yet."},
       {"name": "text", "type": "const char*", "array": null, "len": null, "doc": "RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type."},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "data", "type": "const void*", "array": null, "len": null, "doc": "RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput."},
       {"name": "dataLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
-    {"kind": "struct", "name": "RfScrollToInfo", "sType": null, "doc": "Where rfScrollTo scrolls a scroll container.", "fields": [
+    {"kind": "struct", "name": "RfScrollToInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INFO", "doc": "Where rfScrollTo scrolls a scroll container.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "x", "type": "float", "array": null, "len": null, "doc": "The new horizontal offset in logical pixels, used when setX is true."},
       {"name": "y", "type": "float", "array": null, "len": null, "doc": "The new vertical offset, used when setY is true."},
       {"name": "setX", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "setY", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "doc": ""}
     ]},
-    {"kind": "struct", "name": "RfAction", "sType": null, "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
+    {"kind": "struct", "name": "RfAction", "sType": "RF_STRUCTURE_TYPE_ACTION", "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "event", "type": "RfActionEvent", "array": null, "len": null, "doc": ""},
       {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."},
       {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
@@ -227,7 +259,9 @@
       {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": ""}
     ]},
-    {"kind": "struct", "name": "RfPropertyDesc", "sType": null, "doc": "A new property of a type made with rfRegisterType.", "fields": [
+    {"kind": "struct", "name": "RfPropertyDesc", "sType": "RF_STRUCTURE_TYPE_PROPERTY_DESC", "doc": "A new property of a type made with rfRegisterType.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "e.g. 'value'."},
       {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "valueType", "type": "RfValueType", "array": null, "len": null, "doc": "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."},
@@ -239,6 +273,17 @@
       {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "category", "type": "const char*", "array": null, "len": null, "doc": "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."},
       {"name": "categoryLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfEventDesc", "sType": "RF_STRUCTURE_TYPE_EVENT_DESC", "doc": "An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "The event name (the name rfWidgetEmit sends), e.g. 'value-changed'."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "handler", "type": "const char*", "array": null, "len": null, "doc": "The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself)."},
+      {"name": "handlerLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "payloadType", "type": "RfValueType", "array": null, "len": null, "doc": "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfTypeCreateInfo", "sType": "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", "doc": "A new node type for markup (a widget): new properties plus new defaults for the base type's properties.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -252,7 +297,9 @@
       {"name": "pProperties", "type": "const RfPropertyDesc*", "array": null, "len": "propertyCount", "doc": "New properties."},
       {"name": "propertyCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
       {"name": "pDefaults", "type": "const RfField*", "array": null, "len": "defaultCount", "doc": "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."},
-      {"name": "defaultCount", "type": "uint32_t", "array": null, "len": null, "doc": ""}
+      {"name": "defaultCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "pEvents", "type": "const RfEventDesc*", "array": null, "len": "eventCount", "doc": "New events (the base type's events are kept)."},
+      {"name": "eventCount", "type": "uint32_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfWidgetEventType", "type": "int32_t", "doc": "Kind of an RfWidgetEvent.", "values": [
       {"name": "RF_WIDGET_EVENT_POINTER_DOWN", "value": 0, "doc": "x, y, button, modifiers. Return true to capture the pointer until all buttons are up."},
@@ -270,7 +317,9 @@
       {"name": "RF_WIDGET_EVENT_FRAME", "value": 12, "doc": "time: the frame asked for with rfWidgetRequestFrame"},
       {"name": "RF_WIDGET_EVENT_ACCESS_ACTION", "value": 13, "doc": "accessId, text + textLength (the action name): an accessibility action on a part of the widget"}
     ]},
-    {"kind": "struct", "name": "RfWidgetEvent", "sType": null, "doc": "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0.", "fields": [
+    {"kind": "struct", "name": "RfWidgetEvent", "sType": "RF_STRUCTURE_TYPE_WIDGET_EVENT", "doc": "One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "type", "type": "RfWidgetEventType", "array": null, "len": null, "doc": ""},
       {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
@@ -286,7 +335,9 @@
       {"name": "time", "type": "double", "array": null, "len": null, "doc": "Seconds on the UI clock."},
       {"name": "accessId", "type": "uint64_t", "array": null, "len": null, "doc": "The id given to rfAccessBegin."}
     ]},
-    {"kind": "struct", "name": "RfWidgetState", "sType": null, "doc": "What a native widget can ask about its node.", "fields": [
+    {"kind": "struct", "name": "RfWidgetState", "sType": "RF_STRUCTURE_TYPE_WIDGET_STATE", "doc": "What a native widget can ask about its node.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "context", "type": "RfContext", "array": null, "len": null, "doc": "The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback."},
       {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": ""},
       {"name": "width", "type": "float", "array": null, "len": null, "doc": "Width of the content box from the last layout (0 while measuring)."},
@@ -299,19 +350,25 @@
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "doc": "Computed font-weight is bold."},
       {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "doc": "Computed font-family is monospace."}
     ]},
-    {"kind": "struct", "name": "RfTextStyle", "sType": null, "doc": "How to draw or measure text in a native widget. Start from the RfWidgetState values.", "fields": [
+    {"kind": "struct", "name": "RfTextStyle", "sType": "RF_STRUCTURE_TYPE_TEXT_STYLE", "doc": "How to draw or measure text in a native widget. Start from the RfWidgetState values.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "color", "type": "uint32_t", "array": null, "len": null, "doc": "Straight alpha 0xAARRGGBB."},
       {"name": "fontSize", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "doc": ""}
     ]},
-    {"kind": "struct", "name": "RfTextMetrics", "sType": null, "doc": "The size of a text layout.", "fields": [
+    {"kind": "struct", "name": "RfTextMetrics", "sType": "RF_STRUCTURE_TYPE_TEXT_METRICS", "doc": "The size of a text layout.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "width", "type": "float", "array": null, "len": null, "doc": "Width of the widest line."},
       {"name": "height", "type": "float", "array": null, "len": null, "doc": "Sum of the line heights."},
       {"name": "lineCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": "Byte length of the text."}
     ]},
-    {"kind": "struct", "name": "RfTextLine", "sType": null, "doc": "One line of a text layout. Positions are relative to the top left of the text.", "fields": [
+    {"kind": "struct", "name": "RfTextLine", "sType": "RF_STRUCTURE_TYPE_TEXT_LINE", "doc": "One line of a text layout. Positions are relative to the top left of the text.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "start", "type": "size_t", "array": null, "len": null, "doc": "Byte offset of the first character."},
       {"name": "end", "type": "size_t", "array": null, "len": null, "doc": "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."},
       {"name": "top", "type": "float", "array": null, "len": null, "doc": ""},
@@ -409,7 +466,9 @@
       {"name": "RF_PROPERTY_FIELD_INLINE_BIT", "value": 8, "doc": "The editor takes the whole row and shows the label itself (a checkbox with its text)."},
       {"name": "RF_PROPERTY_FIELD_COLLAPSED_BIT", "value": 16, "doc": "On the first field of a category: the category starts closed."}
     ]},
-    {"kind": "struct", "name": "RfPropertyField", "sType": null, "doc": "One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs.", "fields": [
+    {"kind": "struct", "name": "RfPropertyField", "sType": "RF_STRUCTURE_TYPE_PROPERTY_FIELD", "doc": "One field of a property schema (see rfSetPropertySchema). Zero the struct, set sType, then set what the field needs.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
       {"name": "id", "type": "const char*", "array": null, "len": null, "doc": "The name the app uses for the property. Unique in the schema."},
       {"name": "idLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "label", "type": "const char*", "array": null, "len": null, "doc": "Shown in the label column."},
@@ -450,7 +509,8 @@
       {"name": "name", "type": "RfAtom", "array": null, "len": null, "doc": "e.g. 'box'"},
       {"name": "base", "type": "RfTypeId", "array": null, "len": null, "doc": "Base type or 0."},
       {"name": "propertyCount", "type": "uint32_t", "array": null, "len": null, "doc": "Properties including inherited ones (index them with rfGetPropertyInfo)."},
-      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."},
+      {"name": "eventCount", "type": "uint32_t", "array": null, "len": null, "doc": "Events including inherited ones (index them with rfGetEventInfo)."}
     ]},
     {"kind": "struct", "name": "RfPropertyInfo", "sType": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "doc": "Reflection data of a property.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -473,57 +533,57 @@
       {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": "Logical height."},
       {"name": "scale", "type": "float", "array": null, "len": null, "doc": "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."}
     ]},
-    {"kind": "function", "name": "rfGetApiVersion", "returns": "uint32_t", "thread": "free", "doc": "Version of the implementation, as RF_MAKE_API_VERSION.", "params": []},
-    {"kind": "function", "name": "rfCreateContext", "returns": "RfResult", "thread": "free", "doc": "Create a context. The calling thread becomes its owner.", "params": [
+    {"kind": "function", "name": "rfGetApiVersion", "returns": "uint32_t", "thread": "free", "read": true, "doc": "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.", "params": []},
+    {"kind": "function", "name": "rfCreateContext", "returns": "RfResult", "thread": "free", "read": false, "doc": "Create a context. The calling thread becomes its owner.", "params": [
       {"name": "pCreateInfo", "type": "const RfContextCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pContext", "type": "RfContext*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfDestroyContext", "returns": "void", "thread": "owner", "doc": "Destroy a context and everything it owns.", "params": [
+    {"kind": "function", "name": "rfDestroyContext", "returns": "void", "thread": "owner", "read": false, "doc": "Destroy a context and everything it owns.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetSchemaJson", "returns": "RfResult", "thread": "free", "doc": "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.", "params": [
+    {"kind": "function", "name": "rfGetSchemaJson", "returns": "RfResult", "thread": "free", "read": true, "doc": "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pJson", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfIntern", "returns": "RfAtom", "thread": "free", "doc": "Intern a UTF-8 string. Returns 0 on invalid arguments.", "params": [
+    {"kind": "function", "name": "rfIntern", "returns": "RfAtom", "thread": "free", "read": false, "doc": "Intern a UTF-8 string. Returns 0 on invalid arguments.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetAtomName", "returns": "RfResult", "thread": "free", "doc": "The string of an atom; the pointer is valid for the context's lifetime.", "params": [
+    {"kind": "function", "name": "rfGetAtomName", "returns": "RfResult", "thread": "free", "read": true, "doc": "The string of an atom; the pointer is valid for the context's lifetime.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "atom", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pName", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfEnumerateTypes", "returns": "RfResult", "thread": "free", "doc": "Two-call idiom: pass NULL to get the count, then an array.", "params": [
+    {"kind": "function", "name": "rfEnumerateTypes", "returns": "RfResult", "thread": "free", "read": true, "doc": "Two-call idiom: pass NULL to get the count, then an array.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
       {"name": "pTypes", "type": "RfTypeId*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfRegisterType", "returns": "RfResult", "thread": "owner", "doc": "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.", "params": [
+    {"kind": "function", "name": "rfRegisterType", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. With an RfNativeWidgetInfo in pNext the type is a native widget.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCreateInfo", "type": "const RfTypeCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pType", "type": "RfTypeId*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetGetState", "returns": "RfResult", "thread": "owner", "doc": "Size, scale, time, focus and computed text style of the widget's node.", "params": [
+    {"kind": "function", "name": "rfWidgetGetState", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Size, scale, time, focus and computed text style of the widget's node.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pState", "type": "RfWidgetState*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetGetProperty", "returns": "RfResult", "thread": "owner", "doc": "A property of the widget's node (the default when unset). String data is valid until the callback returns.", "params": [
+    {"kind": "function", "name": "rfWidgetGetProperty", "returns": "RfResult", "thread": "owner", "read": true, "doc": "A property of the widget's node (the default when unset). String data is valid until the callback returns.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetGetVariable", "returns": "RfResult", "thread": "owner", "doc": "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns.", "params": [
+    {"kind": "function", "name": "rfWidgetGetVariable", "returns": "RfResult", "thread": "owner", "read": true, "doc": "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetMeasureText", "returns": "RfResult", "thread": "owner", "doc": "The size of text shaped with the engine's fonts.", "params": [
+    {"kind": "function", "name": "rfWidgetMeasureText", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The size of text shaped with the engine's fonts.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
       {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -532,67 +592,67 @@
       {"name": "pWidth", "type": "float*", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pHeight", "type": "float*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetRequestRepaint", "returns": "RfResult", "thread": "owner", "doc": "Paint the widget again before the next frame is shown.", "params": [
+    {"kind": "function", "name": "rfWidgetRequestRepaint", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Paint the widget again before the next frame is shown.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetRequestLayout", "returns": "RfResult", "thread": "owner", "doc": "Measure and lay out again (the wanted size changed).", "params": [
+    {"kind": "function", "name": "rfWidgetRequestLayout", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Measure and lay out again (the wanted size changed).", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetRequestFrame", "returns": "RfResult", "thread": "owner", "doc": "Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going.", "params": [
+    {"kind": "function", "name": "rfWidgetRequestFrame", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Ask for an RF_WIDGET_EVENT_FRAME with the next frame (animation). Ask again from that event to keep going.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "thread": "owner", "doc": "Take the keyboard focus.", "params": [
+    {"kind": "function", "name": "rfWidgetFocus", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Take the keyboard focus.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetEmit", "returns": "RfResult", "thread": "owner", "doc": "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.", "params": [
+    {"kind": "function", "name": "rfWidgetEmit", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pPayload", "type": "const RfValue*", "dir": "in", "len": null, "optional": true, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetSetProperty", "returns": "RfResult", "thread": "owner", "doc": "Set a property of the widget's node (applied when the callback returns).", "params": [
+    {"kind": "function", "name": "rfWidgetSetProperty", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Set a property of the widget's node (applied when the callback returns).", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetSetImeArea", "returns": "RfResult", "thread": "owner", "doc": "Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves.", "params": [
+    {"kind": "function", "name": "rfWidgetSetImeArea", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCaret", "type": "const RfRect*", "dir": "in", "len": null, "optional": true, "doc": "NULL: no caret area any more."}
     ]},
-    {"kind": "function", "name": "rfWidgetGetChildren", "returns": "RfResult", "thread": "owner", "doc": "The child nodes of the widget's node, in tree order. Two-call idiom.", "params": [
+    {"kind": "function", "name": "rfWidgetGetChildren", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The child nodes of the widget's node, in tree order. Two-call idiom.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
       {"name": "pChildren", "type": "RfNode*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetMeasureChild", "returns": "RfResult", "thread": "owner", "doc": "The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere.", "params": [
+    {"kind": "function", "name": "rfWidgetMeasureChild", "returns": "RfResult", "thread": "owner", "read": false, "doc": "The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "availableWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "availableHeight", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pSize", "type": "RfSize*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfChildrenGetCount", "returns": "RfResult", "thread": "owner", "doc": "How many child nodes the widget has.", "params": [
+    {"kind": "function", "name": "rfChildrenGetCount", "returns": "RfResult", "thread": "owner", "read": true, "doc": "How many child nodes the widget has.", "params": [
       {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfChildrenGetNode", "returns": "RfResult", "thread": "owner", "doc": "The child at an index, in tree order.", "params": [
+    {"kind": "function", "name": "rfChildrenGetNode", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The child at an index, in tree order.", "params": [
       {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfChildrenMeasure", "returns": "RfResult", "thread": "owner", "doc": "Like rfWidgetMeasureChild, by index.", "params": [
+    {"kind": "function", "name": "rfChildrenMeasure", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Like rfWidgetMeasureChild, by index.", "params": [
       {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "availableWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "availableHeight", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pSize", "type": "RfSize*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfChildrenPlace", "returns": "RfResult", "thread": "owner", "doc": "Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden.", "params": [
+    {"kind": "function", "name": "rfChildrenPlace", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden.", "params": [
       {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfWidgetLayoutText", "returns": "RfResult", "thread": "owner", "doc": "Shape text with the engine's fonts. The layout is valid until the callback returns.", "params": [
+    {"kind": "function", "name": "rfWidgetLayoutText", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Shape text with the engine's fonts. The layout is valid until the callback returns.", "params": [
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
       {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -600,61 +660,61 @@
       {"name": "maxWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Wrap lines at this width; 0: no wrapping."},
       {"name": "pLayout", "type": "RfTextLayout*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTextLayoutGetMetrics", "returns": "RfResult", "thread": "owner", "doc": "Width, height, line count and byte length.", "params": [
+    {"kind": "function", "name": "rfTextLayoutGetMetrics", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Width, height, line count and byte length.", "params": [
       {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pMetrics", "type": "RfTextMetrics*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTextLayoutGetLine", "returns": "RfResult", "thread": "owner", "doc": "Line `index` (0..lineCount).", "params": [
+    {"kind": "function", "name": "rfTextLayoutGetLine", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Line `index` (0..lineCount).", "params": [
       {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pLine", "type": "RfTextLine*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTextLayoutGetCaret", "returns": "RfResult", "thread": "owner", "doc": "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start.", "params": [
+    {"kind": "function", "name": "rfTextLayoutGetCaret", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start.", "params": [
       {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "offset", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCaret", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTextLayoutHitTest", "returns": "RfResult", "thread": "owner", "doc": "The byte offset of the character boundary nearest to a point (relative to the top left of the text).", "params": [
+    {"kind": "function", "name": "rfTextLayoutHitTest", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The byte offset of the character boundary nearest to a point (relative to the top left of the text).", "params": [
       {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pOffset", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTextLayoutGetSelectionRects", "returns": "RfResult", "thread": "owner", "doc": "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom.", "params": [
+    {"kind": "function", "name": "rfTextLayoutGetSelectionRects", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom.", "params": [
       {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "start", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "end", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
       {"name": "pRects", "type": "RfRect*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintTextLayout", "returns": "RfResult", "thread": "owner", "doc": "Draw a text layout with its top left corner at (x, y).", "params": [
+    {"kind": "function", "name": "rfPaintTextLayout", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Draw a text layout with its top left corner at (x, y).", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "color", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Straight alpha 0xAARRGGBB."}
     ]},
-    {"kind": "function", "name": "rfPaintRect", "returns": "RfResult", "thread": "owner", "doc": "A filled rectangle with optional round corners.", "params": [
+    {"kind": "function", "name": "rfPaintRect", "returns": "RfResult", "thread": "owner", "read": false, "doc": "A filled rectangle with optional round corners.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "radius", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "color", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Straight alpha 0xAARRGGBB."}
     ]},
-    {"kind": "function", "name": "rfPaintGradient", "returns": "RfResult", "thread": "owner", "doc": "A rectangle filled with a gradient from top to bottom.", "params": [
+    {"kind": "function", "name": "rfPaintGradient", "returns": "RfResult", "thread": "owner", "read": false, "doc": "A rectangle filled with a gradient from top to bottom.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "radius", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "topColor", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "bottomColor", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintBorder", "returns": "RfResult", "thread": "owner", "doc": "A border drawn inside a rectangle.", "params": [
+    {"kind": "function", "name": "rfPaintBorder", "returns": "RfResult", "thread": "owner", "read": false, "doc": "A border drawn inside a rectangle.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "radius", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "width", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "color", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintText", "returns": "RfResult", "thread": "owner", "doc": "One line of text with its top left corner at (x, y), shaped with the engine's fonts.", "params": [
+    {"kind": "function", "name": "rfPaintText", "returns": "RfResult", "thread": "owner", "read": false, "doc": "One line of text with its top left corner at (x, y), shaped with the engine's fonts.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
       {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -662,33 +722,33 @@
       {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintPath", "returns": "RfResult", "thread": "owner", "doc": "Draw canvas commands (paths with fills and strokes, like rfSetDrawing).", "params": [
+    {"kind": "function", "name": "rfPaintPath", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Draw canvas commands (paths with fills and strokes, like rfSetDrawing).", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCommands", "type": "const RfDrawCommand*", "dir": "in", "len": "commandCount", "optional": false, "doc": ""},
       {"name": "commandCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintImage", "returns": "RfResult", "thread": "owner", "doc": "An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name.", "params": [
+    {"kind": "function", "name": "rfPaintImage", "returns": "RfResult", "thread": "owner", "read": false, "doc": "An app image (rfSetImage) scaled into a rectangle. RF_EMPTY: no image with that name.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintPushClip", "returns": "RfResult", "thread": "owner", "doc": "Cut what is drawn next to a rectangle, until rfPaintPopClip.", "params": [
+    {"kind": "function", "name": "rfPaintPushClip", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Cut what is drawn next to a rectangle, until rfPaintPopClip.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "radius", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintPopClip", "returns": "RfResult", "thread": "owner", "doc": "", "params": [
+    {"kind": "function", "name": "rfPaintPopClip", "returns": "RfResult", "thread": "owner", "read": false, "doc": "", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfPaintPushTransform", "returns": "RfResult", "thread": "owner", "doc": "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction.", "params": [
+    {"kind": "function", "name": "rfPaintPushTransform", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Map what is drawn next through an affine transform (pan, zoom), until rfPaintPopTransform. Rectangles and text follow translation and scale; under rotation rectangles become paths and text keeps its direction.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pMatrix", "type": "const float*", "dir": "in", "len": null, "optional": false, "doc": "6 values a b c d e f: x' = a x + c y + e, y' = b x + d y + f."}
     ]},
-    {"kind": "function", "name": "rfPaintPopTransform", "returns": "RfResult", "thread": "owner", "doc": "", "params": [
+    {"kind": "function", "name": "rfPaintPopTransform", "returns": "RfResult", "thread": "owner", "read": false, "doc": "", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAccessBegin", "returns": "RfResult", "thread": "owner", "doc": "Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children.", "params": [
+    {"kind": "function", "name": "rfAccessBegin", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children.", "params": [
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "id", "type": "uint64_t", "dir": "in", "len": null, "optional": false, "doc": "Names the node in RF_WIDGET_EVENT_ACCESS_ACTION (not 0)."},
       {"name": "role", "type": "const char*", "dir": "in", "len": "roleLength", "optional": false, "doc": "A role keyword: 'cell', 'button', 'group'..."},
@@ -697,158 +757,158 @@
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pBounds", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": "Local coordinates."}
     ]},
-    {"kind": "function", "name": "rfAccessSetValue", "returns": "RfResult", "thread": "owner", "doc": "The value of the node begun last (a cell's text, a meter's level).", "params": [
+    {"kind": "function", "name": "rfAccessSetValue", "returns": "RfResult", "thread": "owner", "read": false, "doc": "The value of the node begun last (a cell's text, a meter's level).", "params": [
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "value", "type": "const char*", "dir": "in", "len": "valueLength", "optional": false, "doc": ""},
       {"name": "valueLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAccessAddAction", "returns": "RfResult", "thread": "owner", "doc": "An action the node begun last supports ('click', 'select'...).", "params": [
+    {"kind": "function", "name": "rfAccessAddAction", "returns": "RfResult", "thread": "owner", "read": false, "doc": "An action the node begun last supports ('click', 'select'...).", "params": [
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "action", "type": "const char*", "dir": "in", "len": "actionLength", "optional": false, "doc": ""},
       {"name": "actionLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAccessEnd", "returns": "RfResult", "thread": "owner", "doc": "Finish the node begun last.", "params": [
+    {"kind": "function", "name": "rfAccessEnd", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Finish the node begun last.", "params": [
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfFindType", "returns": "RfResult", "thread": "free", "doc": "Look a type up by name.", "params": [
+    {"kind": "function", "name": "rfFindType", "returns": "RfResult", "thread": "free", "read": true, "doc": "Look a type up by name.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pType", "type": "RfTypeId*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetTypeInfo", "returns": "RfResult", "thread": "free", "doc": "", "params": [
+    {"kind": "function", "name": "rfGetTypeInfo", "returns": "RfResult", "thread": "free", "read": true, "doc": "", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "type", "type": "RfTypeId", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "RfTypeInfo*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetPropertyInfo", "returns": "RfResult", "thread": "free", "doc": "Property `index` (0..propertyCount) of a type, base type properties first.", "params": [
+    {"kind": "function", "name": "rfGetPropertyInfo", "returns": "RfResult", "thread": "free", "read": true, "doc": "Property `index` (0..propertyCount) of a type, base type properties first.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "type", "type": "RfTypeId", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "RfPropertyInfo*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfBeginTransaction", "returns": "RfResult", "thread": "any", "doc": "Group this thread's following changes; they apply together at rfCommitTransaction.", "params": [
+    {"kind": "function", "name": "rfBeginTransaction", "returns": "RfResult", "thread": "any", "read": false, "doc": "Group this thread's following changes; they apply together at rfCommitTransaction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfCommitTransaction", "returns": "RfResult", "thread": "any", "doc": "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.", "params": [
+    {"kind": "function", "name": "rfCommitTransaction", "returns": "RfResult", "thread": "any", "read": false, "doc": "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "doc": "Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.", "params": [
+    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "read": false, "doc": "Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "typeName", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfDestroyNode", "returns": "RfResult", "thread": "any", "doc": "Destroy a node and its subtree.", "params": [
+    {"kind": "function", "name": "rfDestroyNode", "returns": "RfResult", "thread": "any", "read": false, "doc": "Destroy a node and its subtree.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAppendChild", "returns": "RfResult", "thread": "any", "doc": "Move `child` to the end of `parent`'s children.", "params": [
+    {"kind": "function", "name": "rfAppendChild", "returns": "RfResult", "thread": "any", "read": false, "doc": "Move `child` to the end of `parent`'s children.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "parent", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfInsertChild", "returns": "RfResult", "thread": "any", "doc": "Move `child` to position `index` among `parent`'s children (a large index appends).", "params": [
+    {"kind": "function", "name": "rfInsertChild", "returns": "RfResult", "thread": "any", "read": false, "doc": "Move `child` to position `index` among `parent`'s children (a large index appends).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "parent", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfDetachNode", "returns": "RfResult", "thread": "any", "doc": "Remove a node from its parent (it stays alive).", "params": [
+    {"kind": "function", "name": "rfDetachNode", "returns": "RfResult", "thread": "any", "read": false, "doc": "Remove a node from its parent (it stays alive).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetRoot", "returns": "RfResult", "thread": "any", "doc": "The node laid out and rendered as the window content.", "params": [
+    {"kind": "function", "name": "rfSetRoot", "returns": "RfResult", "thread": "any", "read": false, "doc": "The node laid out and rendered as the window content.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetProperty", "returns": "RfResult", "thread": "any", "doc": "Set a property. A NULL-typed value resets it to the default.", "params": [
+    {"kind": "function", "name": "rfSetProperty", "returns": "RfResult", "thread": "any", "read": false, "doc": "Set a property. A NULL-typed value resets it to the default.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetProperty", "returns": "RfResult", "thread": "owner", "doc": "Read a property (the default when unset). String data is valid until the node changes.", "params": [
+    {"kind": "function", "name": "rfGetProperty", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Read a property (the default when unset). String data is valid until the node changes.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfUpdate", "returns": "RfResult", "thread": "owner", "doc": "Frame boundary: apply queued changes, resolve styles, lay out for a viewport.", "params": [
+    {"kind": "function", "name": "rfUpdate", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Frame boundary: apply queued changes, resolve styles, lay out for a viewport.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "width", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "height", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetLayout", "returns": "RfResult", "thread": "owner", "doc": "Border box of a node in viewport coordinates, from the last rfUpdate.", "params": [
+    {"kind": "function", "name": "rfGetLayout", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Border box of a node in viewport coordinates, from the last rfUpdate.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetLastError", "returns": "RfResult", "thread": "free", "doc": "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.", "params": [
+    {"kind": "function", "name": "rfGetLastError", "returns": "RfResult", "thread": "free", "read": true, "doc": "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pMessage", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfLoadMarkup", "returns": "RfResult", "thread": "owner", "doc": "Build markup into a new detached node tree. Its <style> blocks become a stylesheet.", "params": [
+    {"kind": "function", "name": "rfLoadMarkup", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Build markup into a new detached node tree. Its <style> blocks become a stylesheet.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "doc": ""},
       {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRoot", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetStylesheet", "returns": "RfResult", "thread": "owner", "doc": "Add or replace a named stylesheet (replacing keeps its cascade position: themes).", "params": [
+    {"kind": "function", "name": "rfSetStylesheet", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Add or replace a named stylesheet (replacing keeps its cascade position: themes).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "css", "type": "const char*", "dir": "in", "len": "cssLength", "optional": false, "doc": ""},
       {"name": "cssLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetLanguageText", "returns": "RfResult", "thread": "owner", "doc": "Use a language table given as 'key = value' lines for text-key properties.", "params": [
+    {"kind": "function", "name": "rfSetLanguageText", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Use a language table given as 'key = value' lines for text-key properties.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "code", "type": "const char*", "dir": "in", "len": "codeLength", "optional": false, "doc": ""},
       {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "table", "type": "const char*", "dir": "in", "len": "tableLength", "optional": false, "doc": ""},
       {"name": "tableLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetAssetBundle", "returns": "RfResult", "thread": "owner", "doc": "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.", "params": [
+    {"kind": "function", "name": "rfSetAssetBundle", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c')."},
       {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetAssetDirectory", "returns": "RfResult", "thread": "owner", "doc": "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.", "params": [
+    {"kind": "function", "name": "rfSetAssetDirectory", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "Folder (UTF-8)."},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfLoadMarkupFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.", "params": [
+    {"kind": "function", "name": "rfLoadMarkupFile", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "Path in the assets, like 'ui/main.rfml'."},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRoot", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetStylesheetFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.", "params": [
+    {"kind": "function", "name": "rfSetStylesheetFile", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfLoadLanguageFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.", "params": [
+    {"kind": "function", "name": "rfLoadLanguageFile", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "code", "type": "const char*", "dir": "in", "len": "codeLength", "optional": false, "doc": ""},
       {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAssetsPending", "returns": "RfResult", "thread": "owner", "doc": "How many asset files are still loading (from the network or decoding).", "params": [
+    {"kind": "function", "name": "rfAssetsPending", "returns": "RfResult", "thread": "owner", "read": true, "doc": "How many asset files are still loading (from the network or decoding).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAddSvg", "returns": "RfResult", "thread": "owner", "doc": "Register an SVG under a name for <svg src='name'/>.", "params": [
+    {"kind": "function", "name": "rfAddSvg", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Register an SVG under a name for <svg src='name'/>.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "doc": ""},
       {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetImage", "returns": "RfResult", "thread": "owner", "doc": "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.", "params": [
+    {"kind": "function", "name": "rfSetImage", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -857,26 +917,26 @@
       {"name": "pPixels", "type": "const uint32_t*", "dir": "in", "len": "pixelCount", "optional": false, "doc": ""},
       {"name": "pixelCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": "Must be width * height."}
     ]},
-    {"kind": "function", "name": "rfCreateTarget", "returns": "RfResult", "thread": "owner", "doc": "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.", "params": [
+    {"kind": "function", "name": "rfCreateTarget", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Device pixels, at least 1."},
       {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Device pixels, at least 1."}
     ]},
-    {"kind": "function", "name": "rfResizeTarget", "returns": "RfResult", "thread": "owner", "doc": "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
+    {"kind": "function", "name": "rfResizeTarget", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfDestroyTarget", "returns": "RfResult", "thread": "owner", "doc": "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
+    {"kind": "function", "name": "rfDestroyTarget", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfRenderNodeToTarget", "returns": "RfResult", "thread": "owner", "doc": "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.", "params": [
+    {"kind": "function", "name": "rfRenderNodeToTarget", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -884,125 +944,309 @@
       {"name": "scale", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Device pixels per logical pixel."},
       {"name": "clearColor", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Background of the target, straight alpha 0xAARRGGBB."}
     ]},
-    {"kind": "function", "name": "rfLoadImage", "returns": "RfResult", "thread": "owner", "doc": "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.", "params": [
+    {"kind": "function", "name": "rfLoadImage", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole file."},
       {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetDrawing", "returns": "RfResult", "thread": "owner", "doc": "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.", "params": [
+    {"kind": "function", "name": "rfSetDrawing", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pCommands", "type": "const RfDrawCommand*", "dir": "in", "len": "commandCount", "optional": false, "doc": ""},
       {"name": "commandCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetData", "returns": "RfResult", "thread": "owner", "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
+    {"kind": "function", "name": "rfSetData", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetList", "returns": "RfResult", "thread": "owner", "doc": "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).", "params": [
+    {"kind": "function", "name": "rfSetList", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRows", "type": "const RfRow*", "dir": "in", "len": "rowCount", "optional": true, "doc": ""},
       {"name": "rowCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetPropertySchema", "returns": "RfResult", "thread": "owner", "doc": "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.", "params": [
+    {"kind": "function", "name": "rfSetPropertySchema", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "The name markup uses."},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pFields", "type": "const RfPropertyField*", "dir": "in", "len": "fieldCount", "optional": true, "doc": "The fields in row order. A field with a parent comes after it."},
       {"name": "fieldCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfBind", "returns": "RfResult", "thread": "owner", "doc": "Bind a node property to a data path.", "params": [
+    {"kind": "function", "name": "rfBind", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Bind a node property to a data path.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfInput", "returns": "RfResult", "thread": "owner", "doc": "Feed an input event. Actions it triggers are read with rfNextAction.", "params": [
+    {"kind": "function", "name": "rfInput", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Feed an input event. Actions it triggers are read with rfNextAction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pEvent", "type": "const RfInputEvent*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfScrollTo", "returns": "RfResult", "thread": "owner", "doc": "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.", "params": [
+    {"kind": "function", "name": "rfScrollTo", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "const RfScrollToInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfScrollIntoView", "returns": "RfResult", "thread": "owner", "doc": "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.", "params": [
+    {"kind": "function", "name": "rfScrollIntoView", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "block", "type": "RfScrollAlign", "dir": "in", "len": null, "optional": false, "doc": "Vertical place."},
       {"name": "inlineAlign", "type": "RfScrollAlign", "dir": "in", "len": null, "optional": false, "doc": "Horizontal place."},
       {"name": "behavior", "type": "RfScrollBehavior", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfAcceptDrop", "returns": "RfResult", "thread": "owner", "doc": "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.", "params": [
+    {"kind": "function", "name": "rfAcceptDrop", "returns": "RfResult", "thread": "owner", "read": false, "doc": "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pMime", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pMimeLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "doc": "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.", "params": [
+    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfDumpTree", "returns": "RfResult", "thread": "owner", "doc": "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.", "params": [
+    {"kind": "function", "name": "rfDumpTree", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfDumpAccessibility", "returns": "RfResult", "thread": "owner", "doc": "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.", "params": [
+    {"kind": "function", "name": "rfDumpAccessibility", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetDebugOverlay", "returns": "RfResult", "thread": "owner", "doc": "Outline and label the hovered node (type, id, classes, size).", "params": [
+    {"kind": "function", "name": "rfSetDebugOverlay", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Outline and label the hovered node (type, id, classes, size).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "enabled", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetSubpixelOrder", "returns": "RfResult", "thread": "owner", "doc": "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).", "params": [
+    {"kind": "function", "name": "rfSetSubpixelOrder", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "order", "type": "RfSubpixelOrder", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetTextContrast", "returns": "RfResult", "thread": "owner", "doc": "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.", "params": [
+    {"kind": "function", "name": "rfSetTextContrast", "returns": "RfResult", "thread": "owner", "read": false, "doc": "How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "contrast", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfFocus", "returns": "RfResult", "thread": "owner", "doc": "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.", "params": [
+    {"kind": "function", "name": "rfFocus", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfNextAction", "returns": "RfResult", "thread": "owner", "doc": "Take the next queued action, or RF_EMPTY.", "params": [
+    {"kind": "function", "name": "rfNextAction", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Take the next queued action, or RF_EMPTY.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
+    {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "const RfRenderToPngInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTraceSetEnabled", "returns": "void", "thread": "free", "doc": "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.", "params": [
+    {"kind": "function", "name": "rfTraceSetEnabled", "returns": "void", "thread": "free", "read": false, "doc": "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing.", "params": [
       {"name": "enabled", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTraceName", "returns": "uint32_t", "thread": "free", "doc": "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments.", "params": [
+    {"kind": "function", "name": "rfTraceName", "returns": "uint32_t", "thread": "free", "read": false, "doc": "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments.", "params": [
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTraceBegin", "returns": "void", "thread": "free", "doc": "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest.", "params": [
+    {"kind": "function", "name": "rfTraceBegin", "returns": "void", "thread": "free", "read": false, "doc": "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest.", "params": [
       {"name": "name", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "From rfTraceName."}
     ]},
-    {"kind": "function", "name": "rfTraceEnd", "returns": "void", "thread": "free", "doc": "End the zone of the last rfTraceBegin on the calling thread.", "params": []},
-    {"kind": "function", "name": "rfTraceCounter", "returns": "void", "thread": "free", "doc": "Record a number that changes over time (nodes, draw calls). It is shown as a graph.", "params": [
+    {"kind": "function", "name": "rfTraceEnd", "returns": "void", "thread": "free", "read": false, "doc": "End the zone of the last rfTraceBegin on the calling thread.", "params": []},
+    {"kind": "function", "name": "rfTraceCounter", "returns": "void", "thread": "free", "read": false, "doc": "Record a number that changes over time (nodes, draw calls). It is shown as a graph.", "params": [
       {"name": "name", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "From rfTraceName."},
       {"name": "value", "type": "double", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfTraceFrameMark", "returns": "void", "thread": "free", "doc": "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded.", "params": []},
-    {"kind": "function", "name": "rfTraceSave", "returns": "RfResult", "thread": "free", "doc": "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.", "params": [
+    {"kind": "function", "name": "rfTraceFrameMark", "returns": "void", "thread": "free", "read": false, "doc": "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded.", "params": []},
+    {"kind": "function", "name": "rfTraceSave", "returns": "RfResult", "thread": "free", "read": false, "doc": "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.", "params": [
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfNodeBox", "sType": "RF_STRUCTURE_TYPE_NODE_BOX", "doc": "Where a node is after the last rfUpdate: viewport coordinates in logical pixels, scrolling and transforms not applied.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "borderBox", "type": "RfRect", "array": null, "len": null, "doc": "The border box (the same as rfGetLayout)."},
+      {"name": "contentBox", "type": "RfRect", "array": null, "len": null, "doc": "Inside the border and the padding: where the children and the text go."},
+      {"name": "scrollSize", "type": "RfSize", "array": null, "len": null, "doc": "The size of the children's area (more than the content box when it scrolls)."}
+    ]},
+    {"kind": "function", "name": "rfGetRoot", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetParent", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The parent of a node. Node 0 and RF_EMPTY for a root or a detached node.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pParent", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetFirstChild", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The first child of a node. Node 0 and RF_EMPTY when it has none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pChild", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetLastChild", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The last child of a node. Node 0 and RF_EMPTY when it has none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pChild", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetNextSibling", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The node after this one in its parent's children. Node 0 and RF_EMPTY for the last child or a node without a parent.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSibling", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetPreviousSibling", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The node before this one in its parent's children. Node 0 and RF_EMPTY for the first child or a node without a parent.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSibling", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetChildCount", "returns": "RfResult", "thread": "owner", "read": true, "doc": "How many children a node has.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetChildren", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The children of a node in order. Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pChildren", "type": "RfNode*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetNodeType", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The type of a node (rfGetTypeInfo tells its name and properties).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pType", "type": "RfTypeId*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetNodeById", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "id", "type": "const char*", "dir": "in", "len": "idLength", "optional": false, "doc": ""},
+      {"name": "idLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfQuerySelector", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "scope", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "selectors", "type": "const char*", "dir": "in", "len": "selectorsLength", "optional": false, "doc": ""},
+      {"name": "selectorsLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfQuerySelectorAll", "returns": "RfResult", "thread": "owner", "read": true, "doc": "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "scope", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "selectors", "type": "const char*", "dir": "in", "len": "selectorsLength", "optional": false, "doc": ""},
+      {"name": "selectorsLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pNodes", "type": "RfNode*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfHitTest", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetNodeBox", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The border box, content box and scroll size of a node from the last rfUpdate. RF_EMPTY when the node is not laid out (detached, display: none, or no rfUpdate since it was made).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pBox", "type": "RfNodeBox*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetComputedValue", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The value a property has at a node after the last rfUpdate: set on the node, else from the stylesheets, else inherited, else the default. Colors and opacity are the values painted, so a running transition shows its current step. RF_EMPTY when the node is not laid out. String data is valid until the next rfGetComputedValue call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetText", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetTextContent", "returns": "RfResult", "thread": "owner", "read": true, "doc": "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts. What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfEventInfo", "sType": "RF_STRUCTURE_TYPE_EVENT_INFO", "doc": "Reflection data of an event a node type sends as an action.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "RfAtom", "array": null, "len": null, "doc": "The event, e.g. 'drag-start'."},
+      {"name": "event", "type": "RfActionEvent", "array": null, "len": null, "doc": "RfAction.event of its actions (RF_ACTION_EMIT for events of native widgets)."},
+      {"name": "handler", "type": "RfAtom", "array": null, "len": null, "doc": "The handler property that holds the action name, e.g. 'on-drag'; 0 for none."},
+      {"name": "payloadType", "type": "RfValueType", "array": null, "len": null, "doc": "What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing."},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+    ]},
+    {"kind": "function", "name": "rfGetEventInfo", "returns": "RfResult", "thread": "free", "read": true, "doc": "Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "type", "type": "RfTypeId", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "RfEventInfo*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfDestroyedNode", "sType": null, "doc": "A node that was destroyed, with the user data it had.", "fields": [
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": "Its handle (already invalid)."},
+      {"name": "userData", "type": "void*", "array": null, "len": null, "doc": "What rfSetNodeUserData gave it, or NULL."}
+    ]},
+    {"kind": "callback", "name": "RfNodesDestroyedFn", "returns": "void", "doc": "Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": "The userData given to rfSetNodesDestroyedCallback."},
+      {"name": "pNodes", "type": "const RfDestroyedNode*", "dir": "in", "len": "nodeCount", "optional": false, "doc": "Valid during the call."},
+      {"name": "nodeCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetNodesDestroyedCallback", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Set the one destroy callback of the context; a second call replaces it, NULL removes it.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "callback", "type": "RfNodesDestroyedFn", "dir": "in", "len": null, "optional": true, "doc": ""},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "doc": "Given back to the callback."}
+    ]},
+    {"kind": "function", "name": "rfSetNodeUserData", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Keep one pointer-sized value with a node (a host's wrapper object). It is cleared when the node is destroyed and given to the destroy callback. Works inside engine callbacks.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": true, "doc": "NULL clears it."}
+    ]},
+    {"kind": "function", "name": "rfGetNodeUserData", "returns": "RfResult", "thread": "owner", "read": true, "doc": "The value rfSetNodeUserData gave a node, or NULL. Works inside engine callbacks.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "ppUserData", "type": "void**", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfCommandType", "type": "int32_t", "doc": "What one RfCommand does.", "values": [
+      {"name": "RF_COMMAND_CREATE_NODE", "value": 0, "doc": "Make a node of the type `name` (an atom). Its handle goes to pNodes; later commands of the batch name it with nodeRef or otherRef."},
+      {"name": "RF_COMMAND_DESTROY_NODE", "value": 1, "doc": "Destroy `node` and its subtree."},
+      {"name": "RF_COMMAND_APPEND_CHILD", "value": 2, "doc": "Move `other` to the end of the children of `node`."},
+      {"name": "RF_COMMAND_INSERT_CHILD", "value": 3, "doc": "Move `other` to position `index` among the children of `node` (a large index appends)."},
+      {"name": "RF_COMMAND_DETACH_NODE", "value": 4, "doc": "Take `node` out of its parent (it stays alive)."},
+      {"name": "RF_COMMAND_SET_ROOT", "value": 5, "doc": "Make `node` the root."},
+      {"name": "RF_COMMAND_SET_PROPERTY", "value": 6, "doc": "Set the property `name` of `node` to `value`; a NULL-typed value resets it."}
+    ]},
+    {"kind": "struct", "name": "RfCommand", "sType": "RF_STRUCTURE_TYPE_COMMAND", "doc": "One change for rfApplyCommands. Zero it, set sType, then the fields its type uses.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "type", "type": "RfCommandType", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "RfAtom", "array": null, "len": null, "doc": "CREATE_NODE: the type name. SET_PROPERTY: the property."},
+      {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": "The node the command changes (the parent for APPEND_CHILD and INSERT_CHILD)."},
+      {"name": "other", "type": "RfNode", "array": null, "len": null, "doc": "APPEND_CHILD and INSERT_CHILD: the child."},
+      {"name": "nodeRef", "type": "uint32_t", "array": null, "len": null, "doc": "Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch."},
+      {"name": "otherRef", "type": "uint32_t", "array": null, "len": null, "doc": "Not 0: the same for `other`."},
+      {"name": "index", "type": "uint32_t", "array": null, "len": null, "doc": "INSERT_CHILD: the position."},
+      {"name": "value", "type": "RfValue", "array": null, "len": null, "doc": "SET_PROPERTY: the value (string data is copied)."}
+    ]},
+    {"kind": "function", "name": "rfApplyCommands", "returns": "RfResult", "thread": "any", "read": false, "doc": "Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCommands", "type": "const RfCommand*", "dir": "in", "len": "commandCount", "optional": false, "doc": ""},
+      {"name": "commandCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNodes", "type": "RfNode*", "dir": "out", "len": "commandCount", "optional": true, "doc": "commandCount handles: the node each CREATE_NODE command made (valid at once, even when queued), 0 for the other commands. NULL when not wanted."}
+    ]},
+    {"kind": "callback", "name": "RfVoidFunction", "returns": "void", "doc": "A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it.", "params": []},
+    {"kind": "function", "name": "rfGetProcAddress", "returns": "RfVoidFunction", "thread": "free", "read": true, "doc": "A function of this library by its name ('rfCreateContext'), for loaders and bindings that open the library at run time. NULL for an unknown name.", "params": [
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfExtensionProperties", "sType": "RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES", "doc": "An extension the library has.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "UTF-8, valid for the process lifetime."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "specVersion", "type": "uint32_t", "array": null, "len": null, "doc": "The version of the extension."}
+    ]},
+    {"kind": "function", "name": "rfEnumerateExtensions", "returns": "RfResult", "thread": "free", "read": true, "doc": "The extensions this library has. Two-call idiom. There are none yet: the count is 0.", "params": [
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pProperties", "type": "RfExtensionProperties*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
       {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
@@ -1103,18 +1347,37 @@
       {"name": "scroll-snap-type", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."},
       {"name": "scroll-snap-align", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."},
       {"name": "scroll-padding", "kind": "edges", "values": [], "default": "0", "flags": [], "category": "Scrolling", "doc": "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."}
+    ], "events": [
+      {"name": "click", "handler": "on-click", "payload": "none", "doc": "The node (or a child without its own handler) was clicked."},
+      {"name": "press", "handler": "on-press", "payload": "none", "doc": "A pointer button went down on the node."},
+      {"name": "release", "handler": "on-release", "payload": "none", "doc": "A pointer button went up on the node."},
+      {"name": "double-click", "handler": "on-double-click", "payload": "none", "doc": "A second click on the same node within 0.4 s."},
+      {"name": "key", "handler": "on-key", "payload": "none", "doc": "A key was pressed while the node or a child had the focus (RfAction.key and character)."},
+      {"name": "enter", "handler": "on-hover", "payload": "none", "doc": "The pointer entered the node."},
+      {"name": "leave", "handler": "on-hover", "payload": "none", "doc": "The pointer left the node."},
+      {"name": "dismiss", "handler": "on-dismiss", "payload": "none", "doc": "A press outside the node, or Escape."},
+      {"name": "drag-start", "handler": "on-drag", "payload": "none", "doc": "The pointer moved 4 px while pressed."},
+      {"name": "drag", "handler": "on-drag", "payload": "none", "doc": "The pointer moved during a drag (RfAction.dx and dy: from the start)."},
+      {"name": "drag-end", "handler": "on-drag", "payload": "none", "doc": "The button was released; RfAction.target is the drop target."},
+      {"name": "drag-cancel", "handler": "on-drag", "payload": "none", "doc": "Escape was pressed during the drag."},
+      {"name": "drop-enter", "handler": "on-drop", "payload": "none", "doc": "A drag from another app or window moved onto the node."},
+      {"name": "drop-leave", "handler": "on-drop", "payload": "none", "doc": "That drag moved off the node, left the window or was dropped elsewhere."},
+      {"name": "drop", "handler": "on-drop", "payload": "string", "doc": "Dropped on the node: the file paths (one per line), the text, or the name of the decoded image."}
     ]},
-    {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
+    {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": [], "events": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [
       {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "UTF-8 content. Shown when text-key is empty or has no translation."},
       {"name": "text-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args."},
       {"name": "text-args", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Placeholder values for text-key, as 'name=value; other=value'."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "svg", "base": "node", "doc": "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."},
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "A registered SVG name shown while src is loading."},
       {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file has loaded."},
       {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file cannot be loaded."}
+    ], "events": [
+      {"name": "load", "handler": "on-load", "payload": "string", "doc": "The src file arrived; the payload is its path."},
+      {"name": "error", "handler": "on-error", "payload": "string", "doc": "The src file could not be loaded; the payload is 'path: reason'."}
     ]},
     {"kind": "nodeType", "name": "input", "base": "text", "doc": "A single-line text field. The typed text is its text property.", "properties": [
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Shown, faded, while the text is empty."},
@@ -1129,31 +1392,34 @@
       {"name": "min", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at least this one. Empty: no limit."},
       {"name": "max", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at most this one. Empty: no limit."},
       {"name": "validate", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: names of validators the app registered, separated by spaces."}
+    ], "events": [
+      {"name": "change", "handler": "on-change", "payload": "none", "doc": "The text was edited (read it with rfGetText)."},
+      {"name": "submit", "handler": "on-submit", "payload": "none", "doc": "Enter was pressed (Ctrl+Enter in a textarea)."}
     ]},
     {"kind": "nodeType", "name": "textarea", "base": "input", "doc": "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.", "properties": [
       {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "scroll", "flags": ["layout", "paint"], "category": "", "doc": "Scrolls by default."},
       {"name": "tab-inserts", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "splitter", "base": "box", "doc": "A bar you drag to resize another node (panels, docks).", "properties": [
       {"name": "resizes", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "id of the node to resize."},
       {"name": "axis", "kind": "enum", "values": ["horizontal", "vertical"], "default": "horizontal", "flags": [], "category": "", "doc": "horizontal changes the width, vertical the height."},
       {"name": "invert", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "span", "base": "node", "doc": "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only.", "properties": [
       {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "UTF-8 content of this piece."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "b", "base": "span", "doc": "Bold rich text.", "properties": [
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "bold", "flags": ["layout", "inherited"], "category": "", "doc": "Bold by default."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
       {"name": "font-family", "kind": "string", "values": [], "default": "mono", "flags": ["layout", "inherited"], "category": "", "doc": "Mono by default."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "i", "base": "span", "doc": "Italic rich text.", "properties": [
       {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "italic", "flags": ["layout", "inherited"], "category": "", "doc": "Italic by default."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
-    ]},
+    ], "events": []},
     {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."},
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "A registered image name shown while src is loading."},
@@ -1161,14 +1427,20 @@
       {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file cannot be loaded."},
       {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "category": "", "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."},
       {"name": "playing", "kind": "bool", "values": [], "default": "true", "flags": ["paint"], "category": "", "doc": "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."}
+    ], "events": [
+      {"name": "load", "handler": "on-load", "payload": "string", "doc": "The src file arrived and was decoded; the payload is its path."},
+      {"name": "error", "handler": "on-error", "payload": "string", "doc": "The src file could not be loaded; the payload is 'path: reason'."}
     ]},
     {"kind": "nodeType", "name": "include", "base": "box", "doc": "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Asset path or URL of the markup file."},
       {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the file has loaded."},
       {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the file cannot be loaded."}
+    ], "events": [
+      {"name": "load", "handler": "on-load", "payload": "string", "doc": "The markup file arrived; the payload is its path."},
+      {"name": "error", "handler": "on-error", "payload": "string", "doc": "The markup file could not be loaded; the payload is 'path: reason'."}
     ]},
     {"kind": "nodeType", "name": "canvas", "base": "node", "doc": "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "", "doc": "Name given to Ui::set_drawing."}
-    ]}
+    ], "events": []}
   ]
 }
