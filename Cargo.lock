@@ -176,6 +176,7 @@ name = "rf-markdown"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-syntax",
 ]
 
 [[package]]
@@ -245,6 +246,13 @@ dependencies = [
 [[package]]
 name = "rf-svg"
 version = "0.1.0"
+
+[[package]]
+name = "rf-syntax"
+version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-syslib"

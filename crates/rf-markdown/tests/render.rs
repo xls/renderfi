@@ -130,10 +130,12 @@ md-quote
     md-p "quoted"
 md-code
   md-code-text
-    md-span.tok-kw "let"
-    md-span " x = "
-    md-span.tok-num "1"
-    md-span ";"
+    md-span.tok-keyword "let"
+    md-span " x "
+    md-span.tok-operator "="
+    md-span " "
+    md-span.tok-number "1"
+    md-span.tok-punctuation ";"
 md-table
   md-cell.th "a"
   md-cell.th "b"
