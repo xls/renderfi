@@ -509,6 +509,12 @@ impl Profiler {
         view.handle(ui, a)
     }
 
+    /// Ask the app for file names ([`Options::ask_for_files`]) or not.
+    pub fn set_ask_for_files(&mut self, on: bool) {
+        self.view.options.ask_for_files = on;
+        self.view.seen = u64::MAX;
+    }
+
     /// The file request of the last Save, Load or Export, when
     /// [`Options::ask_for_files`] is set. Taken once.
     pub fn take_file_request(&mut self) -> Option<FileRequest> {
@@ -538,6 +544,14 @@ impl Profiler {
         if std::mem::take(&mut self.view.options.open_at_start) {
             let opened = self.open(app);
             debug_assert!(opened.is_ok(), "profiler: {opened:?}");
+        }
+        // the panel's node is gone (a new dock layout): back to the overlay, closed
+        if let (Some(_), Some(n)) = (self.view.parent, self.view.nodes)
+            && app.context().node(n.outer).is_none()
+        {
+            self.view.close(app);
+            (self.view.parent, self.view.nodes, self.view.ruler_sync) = (None, None, None);
+            return false;
         }
         let shared = self.view.shared.clone();
         tool_scope!(shared, "profiler.frame");
@@ -952,6 +966,7 @@ impl View {
             ui.set(n.state, atoms::TEXT, state)?;
             ui.set(n.lost, atoms::TEXT, lost_text)?;
             ui.set(n.pause_text, atoms::TEXT, if self.paused { "Resume" } else { "Pause" })?;
+            show(ui, n.path, !self.options.ask_for_files)?;
             ui.set(n.status, atoms::TEXT, self.status.as_str())
         })();
         debug_assert!(set.is_ok(), "profiler: {set:?}");

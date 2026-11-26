@@ -19,8 +19,8 @@
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
-//! - [`profiler_event`] and [`Renderer::draw_profiled`]: the profiler
-//!   (rf-profiler) over the app.
+//! - [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]:
+//!   the profiler (rf-profiler) over the app, with the desktop's file dialogs.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -560,6 +560,54 @@ pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
         // macOS: the dialog opens as a sheet on the window
         pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
         _ => window.export_handle().map_or(rf_services::ParentWindow::None, rf_services::ParentWindow::Portal),
+    }
+}
+
+/// The profiler's Save, Load and Export JSON through the desktop's file
+/// dialogs (rf-services) instead of the path field. Once per loop turn call
+/// [`ProfilerFiles::ask`]; give each event of `Services::take_events` to
+/// [`ProfilerFiles::answer`] first.
+pub struct ProfilerFiles {
+    parent: rf_services::ParentWindow,
+    /// The open dialog and what its file is for.
+    asked: Option<(rf_services::RequestId, rf_profiler::FileAction)>,
+}
+
+impl ProfilerFiles {
+    /// Turns the profiler's path field off: it asks for files from now on.
+    pub fn new(profiler: &mut rf_profiler::Profiler, parent: rf_services::ParentWindow) -> ProfilerFiles {
+        profiler.set_ask_for_files(true);
+        ProfilerFiles { parent, asked: None }
+    }
+
+    /// Open a file dialog when the viewer asked for a file.
+    pub fn ask(&mut self, profiler: &mut rf_profiler::Profiler, services: &mut rf_services::Services) {
+        use rf_profiler::FileAction;
+        let Some(request) = profiler.take_file_request() else { return };
+        let (title, filter, patterns) = match request.action {
+            FileAction::Save => ("Save the capture", "Captures", ["*.rftrace"]),
+            FileAction::Load => ("Load a capture", "Captures", ["*.rftrace"]),
+            FileAction::Export => ("Export Chrome trace JSON", "Chrome trace JSON", ["*.json"]),
+        };
+        let dialog = rf_services::FileDialog::new(title).filter(filter, &patterns).filter("All files", &["*"]).parent(self.parent.clone());
+        let id = match request.action {
+            FileAction::Load => services.open_files(&dialog),
+            _ => services.save_file(&dialog.name(&request.suggested)),
+        };
+        self.asked = Some((id, request.action));
+    }
+
+    /// Give a services event to the profiler if it is the answer to its
+    /// dialog. True when it was.
+    pub fn answer(&mut self, profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &rf_services::Event) -> bool {
+        let Some((id, action)) = self.asked else { return false };
+        match event {
+            rf_services::Event::Files { request, paths } if *request == id => profiler.file_chosen(ui, action, paths.first().map(|p| p.as_path())),
+            rf_services::Event::Failed { request, .. } if *request == id => profiler.file_chosen(ui, action, None),
+            _ => return false,
+        }
+        self.asked = None;
+        true
     }
 }
 
