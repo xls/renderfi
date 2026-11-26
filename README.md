@@ -18,6 +18,7 @@ fallback. D3D12 and Metal plug into the same shared GPU code next.
 cargo run --release -p modeler                          # the modeler in a window (Linux, Vulkan)
 RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference renderer
 cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
+cargo run --release -p renderfi --example viewport3d    # a CPU 3D view inside a UI -> out/viewport3d.png
 cargo run --release -p rf-platform --example window     # raw window + input test
 ```
 
@@ -79,13 +80,13 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `spec/renderfi.rfspec` | the API and built-in types: the single source of truth |
 | `crates/rf-gen` | spec → C header, Rust FFI, reflection tables, `docs/api.json` |
 | `crates/rf-core` | node tree, generational handles, reflection, threading, style resolution |
-| `crates/rf-layout` | flexbox |
+| `crates/rf-layout` | flexbox, block flow, grid; `calc()` lengths |
 | `crates/rf-text` | OpenType parsing, kerning, rich-text layout, hit testing |
-| `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`) |
+| `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`), CPU 3D views (`soft3d`) |
 | `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
 | `crates/rf-platform` | windows and input: Wayland, X11, headless |
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
-| `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore) |
+| `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, tooltip |
 | `apps/modeler` | the modeler demo app |
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
@@ -93,6 +94,14 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `third_party/fatmap` | git submodule |
 
 There are no third-party Rust crates in the dependency graph.
+
+## App pixels and 3D views
+
+`<image src="name" fit="contain"/>` shows pixels the app sets with
+`Ui::set_image(name, w, h, pixels)` (C: `rfSetImage`). Updating an image of
+the same size only repaints: a 3D view can send a new frame every frame.
+`rf_render::soft3d::Soft3d` renders lit meshes on the CPU (fatmap's fm3d) for
+such a view; GPU 3D views will use the same node.
 
 ## License
 
