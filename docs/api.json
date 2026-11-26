@@ -1165,7 +1165,7 @@
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetTextContent", "returns": "RfResult", "thread": "owner", "read": true, "doc": "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts. What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.", "params": [
+    {"kind": "function", "name": "rfGetTextContent", "returns": "RfResult", "thread": "owner", "read": true, "doc": "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},

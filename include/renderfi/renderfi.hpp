@@ -218,7 +218,7 @@ public:
     RfValue getComputedValue(RfNode node, RfAtom property) { RfValue pValue{}; check(ctx_, rfGetComputedValue(ctx_, node, property, &pValue), "rfGetComputedValue"); return pValue; }
     /// The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call.
     std::string_view getText(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfGetText(ctx_, node, &pText, &pTextLength), "rfGetText"); return std::string_view(pText, pTextLength); }
-    /// All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts. What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.
+    /// All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.
     std::string_view getTextContent(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfGetTextContent(ctx_, node, &pText, &pTextLength), "rfGetTextContent"); return std::string_view(pText, pTextLength); }
     /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first.
     RfEventInfo getEventInfo(RfTypeId type, uint32_t index) { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }

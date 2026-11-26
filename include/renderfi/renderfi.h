@@ -1555,7 +1555,7 @@ RF_API RfResult RF_CALL rfGetComputedValue(RfContext context, RfNode node, RfAto
  */
 RF_API RfResult RF_CALL rfGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
-/* All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts. What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. [thread: owner, read]
+/* All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. [thread: owner, read]
  * pText (out)
  * pLength (out)
  */
