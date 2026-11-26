@@ -80,6 +80,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-metal",
  "rf-platform",
  "rf-profiler",
  "rf-services",
@@ -145,6 +146,18 @@ name = "rf-markup"
 version = "0.1.0"
 dependencies = [
  "rf-util",
+]
+
+[[package]]
+name = "rf-metal"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ members = [
     "crates/rf-svg",
     "crates/rf-image",
     "crates/rf-vulkan",
+    "crates/rf-metal",
     "crates/rf-term",
     "crates/rf-dbus",
     "crates/rf-access",

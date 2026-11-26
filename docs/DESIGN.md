@@ -797,7 +797,23 @@ older or equal minor version.
   drawn with SDF in the shader), glyph and path atlases (rasterized by
   fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
   are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
-  checked in), and translated to MSL/DXIL for Metal/D3D12.
+  checked in), and translated by hand to MSL for Metal (`shaders/msl/`) and
+  to DXIL for D3D12. A translation keeps the functions of the GLSL; the
+  list is at the head of each translated file.
+
+  What does not touch a GPU API is shared too (`rf-render::gpu`): the
+  numbers of a frame, which pipeline a batch uses, the bookkeeping of
+  render targets, the mesh cache and the per-draw data of the 3D pipeline.
+  The GPU tests are written once (`crates/rf-render/tests/gpu/`) and each
+  backend runs them.
+- **Metal (macOS, iOS)**: `crates/rf-metal`, the same API as rf-vulkan.
+  Metal is called through the Objective-C runtime with no crates, and only
+  with public API (App Store rule). Apple GPUs share memory with the CPU:
+  frame data is copied once into the buffers the GPU reads, atlas texels go
+  straight from the CPU page into the texture, a read-back is one copy. The
+  shaders are compiled when the renderer starts, or ahead of time to a
+  metallib (`scripts/compile_metal_shaders.sh`). See
+  `docs/platforms/macos.md` for the test checklist.
 - **Hybrid.** On GPU backends, fatmap rasterizes glyphs, icons and complex paths
   into atlases on worker threads and the GPU composites them. That removes the
   need for a GPU path renderer early on.
