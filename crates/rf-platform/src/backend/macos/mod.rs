@@ -588,7 +588,11 @@ impl BackendImpl for MacosBackend {
                     if desc.resizable {
                         msg![(); window, "setCollectionBehavior:", BEHAVIOR_FULL_SCREEN_PRIMARY];
                     }
-                    msg![(); window, "center"];
+                    match desc.position {
+                        // opened again where it was: the frame's bottom-left corner
+                        Some((x, y)) => msg![(); window, "setFrameOrigin:", NSPoint { x: x as CGFloat, y: y as CGFloat }],
+                        None => msg![(); window, "center"],
+                    }
                     msg![(); window, "makeKeyAndOrderFront:", NIL];
                     app::activate();
                 }
@@ -700,6 +704,14 @@ impl WindowImpl for MacWindow {
 
     fn size(&self) -> (u32, u32, f32) {
         self.st.size.get()
+    }
+
+    /// The frame's bottom-left corner in screen points.
+    fn position(&self) -> Option<(i32, i32)> {
+        let _pool = Pool::new();
+        // SAFETY: main thread; the window lives as long as `st`.
+        let frame = unsafe { msg_stret![NSRect; self.st.window, "frame"] };
+        Some((frame.origin.x.round() as i32, frame.origin.y.round() as i32))
     }
 
     /// macOS draws text in gray levels only (no LCD text since 10.14).

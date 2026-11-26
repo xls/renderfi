@@ -4,7 +4,8 @@
 //!   cargo run --release -p rf-profiler --example demo
 //!
 //! Writes to `out/profiler/`:
-//! - `frames.png`, `flame.png`, `table.png`, `light.png`, `docked.png`: the viewer;
+//! - `frames.png`, `flame.png`, `table.png`, `light.png`, `docked.png`,
+//!   `window.png` (in a window of its own): the viewer;
 //! - `demo.json`: Chrome trace events (open it in ui.perfetto.dev);
 //! - `demo.rftrace`: the binary capture (the viewer's Load reads it).
 //!
@@ -370,5 +371,17 @@ fn main() {
     demo.profiler.load_capture(loaded);
     demo.settle();
     demo.png("docked");
+
+    // 5. in its own window (rf-app makes the window; here only its picture)
+    demo.profiler.set_mode(&mut demo.ui, rf_profiler::Mode::Window).expect("own window");
+    demo.settle();
+    let (ww, wh) = (1000, 640);
+    if let Some(mut o) = demo.profiler.window_frame(ww as f32, wh as f32, true) {
+        let _lane = o.lane.enter();
+        let mut surface = renderfi::Surface::new(ww, wh);
+        o.ui.render_into(&mut surface, 1.0);
+        surface.write_png("out/profiler/window.png".as_ref()).expect("png");
+        println!("wrote out/profiler/window.png");
+    }
     rf_trace::set_enabled(false);
 }

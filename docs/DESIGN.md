@@ -1834,7 +1834,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
 | CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
-| rf-app | `app.draw`, and the frame mark after each present | |
+| rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
 **GPU time** (`GpuZones` in `rf-render/src/gpu/backend.rs`, shared by the
@@ -1867,12 +1867,49 @@ overlapped the frame before.)
 **rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
 `profiler.event(&mut ui, &input)` before the app uses an input event,
 `profiler.frame(&mut ui)` once per loop turn, and a draw that puts the
-viewer on top (`rf_app::profiler_event` takes a window event,
-`rf_app::Renderer::draw_profiled` draws). Ctrl+Shift+P opens it over the
-app; `Profiler::mount(ui, node)` makes it a panel instead (the modeler:
-View > Profiler Panel, a tab beside the timeline). The modeler and vterm
-have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open` also
-opens the viewer.
+viewer on top. **`rf_app::ProfilerHost`** does all of it for an app with
+a native window, in four calls (`event`, `frame`, `draw`, `timeout`); the
+modeler and vterm use it. `RF_PROFILE=1` records from the start,
+`RF_PROFILE=open` also opens the viewer, `RF_PROFILE=window` opens it in
+its own window (`Options::mode`).
+
+- **Three places** (`rf_profiler::Mode`): over the app's window
+  (`Overlay`), a panel of the app (`Panel`, `Profiler::mount(ui, node)`;
+  the modeler: a tab beside the timeline), or a top-level window of its
+  own (`Window`). The viewer moves at any time and keeps the capture, the
+  selection, the zoom and pause: `Profiler::set_mode` (over the app and
+  the own window: the same viewer UI, only a class changes; from or to a
+  panel its nodes are made again in the other UI, the model stays). The
+  toolbar's Detach puts it into its own window, Attach back where it came
+  from; back into a panel is the app's job (`Profiler::take_request`, the
+  viewer waits over the app meanwhile). The modeler's View menu has
+  "Profiler over the Window", "Profiler Panel" and "Profiler in its Own
+  Window" (check marks follow the viewer; choosing its place again hides
+  it).
+- **Ctrl+Shift+P shows and hides the viewer where it is** and never moves
+  it (also in its own window). Hidden in a panel, the panel is the app's
+  to remove (the modeler does). After the panel is gone the key opens it
+  over the app.
+- **Its own window** (`ProfilerHost`): made with the platform-neutral
+  `Platform::create_window` (Wayland, X11, Windows, macOS; headless in the
+  tests), drawn by `Renderer::for_tool_window`, which shares the app's GPU
+  device (`share_device`, a swapchain of its own) and uses the app's fonts.
+  It is resizable; its size and place are remembered for the session
+  (`Window::position` and `WindowDesc::position`; Wayland places windows
+  itself, so there only the size comes back). Closing it closes the
+  viewer. If no window can be made, the viewer goes back over the app.
+- **Its own window measures clean.** Its frames are not the app's: no
+  frame mark; its style, layout, drawing and present run inside the
+  profiler's lane (`Profiler::window_frame` lays it out on the lane before
+  it knows whether to draw). Its GPU time goes to "GPU tools" and is tied
+  to no app frame (`set_tool_timing`, `GpuZones::set_tool`). Its present
+  does not wait for the display (`set_vsync(false)`: Vulkan mailbox, else
+  immediate; Direct3D 12 sync interval 0; Metal without display sync), so
+  a hidden or covered profiler window cannot block the app's loop. It has
+  its own pacing: it draws when its picture changed, that is ten times a
+  second while live, never while paused, and input over it at most 60
+  times a second; its changes never make the app's window draw. A test
+  checks that no zone of the app's lane runs during the window's work.
 
 - **Over the app the viewer is a UI of its own** (`Profiler::ui`). It
   shares the app's fonts and takes the app's theme values (the CSS
@@ -1883,7 +1920,8 @@ opens the viewer.
   list and drawing run on the profiler's lanes, so the app's zones hold
   only the app's work. (Metal and Direct3D 12 draw the viewer's list
   copied after the app's: its GPU time is not split there yet.) Docked,
-  the panel is part of the app's UI: its layout counts as the app's.
+  the panel is part of the app's UI: its layout counts as the app's. In
+  its own window nothing of it is in the app's frame.
 - **Not modal by default.** The viewer covers the lower part of the
   window and the app keeps working above it. It takes the pointer over
   its own area (a drag that began in the app stays the app's), the wheel

@@ -311,19 +311,24 @@ Look before you guess: renderfi has a profiler, and its viewer runs inside your 
 
 ```text
 // once, after the UI is made
-let mut profiler = rf_profiler::Profiler::new(&mut ui)?;
-// in the event loop, before the app uses a window event (rf-app)
-if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }
+let mut profiler = rf_app::ProfilerHost::new(&mut ui)?;
+// in the event loop, before the app uses a window event
+if profiler.event(&mut ui, &event) { continue; }
 // the loop's timeout: the live view looks for new records ten times a second
 let timeout = [my_timeout, profiler.timeout(&ui)].into_iter().flatten().min();
 // once per loop turn, before ui.needs_render; redraw when it returns true
-let profiler_changed = profiler.frame(&mut ui);
-// draw: the app, and the viewer on top while it is open
-renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale)?;
+// (it also opens, closes and draws the profiler's own window)
+let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
+// draw: the app, and the viewer on top while it is over the app
+profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale)?;
 ```
 
-- **Ctrl+Shift+P** opens it over the lower part of the window. The app keeps working above it: the viewer takes the pointer only over its own area, and the keys after you click into it. `Options { modal: true, .. }` makes it cover the window and take all input. `RF_PROFILE=1` records from the start, so it shows what happened before you opened it. `RF_PROFILE=open` also opens it.
-- Over the app the viewer is a UI of its own: its layout and drawing are not in your numbers. `profiler.mount(&mut ui, node)` shows it as a panel of your UI instead (the modeler: View > Profiler Panel).
+- The viewer has three places, and it moves between them at any time without losing what it shows (the capture, the selection, the zoom, pause):
+  - **over the window**: the lower part of the app's window. The app keeps working above it: the viewer takes the pointer only over its own area, and the keys after you click into it. `Options { modal: true, .. }` makes it cover the window and take all input.
+  - **a panel** of your UI: `profiler.profiler.mount(&mut ui, node)` (the modeler: View > Profiler Panel).
+  - **its own window**: a window of its own, on the same GPU device and with the same fonts, which you can move and resize (it comes back with the same size and place while the app runs). Closing it closes the viewer. The toolbar's **Detach** button puts the viewer there, **Attach** puts it back where it came from. In code: `profiler.profiler.set_mode(&mut ui, Mode::Window)`.
+- **Ctrl+Shift+P** shows and hides the viewer where it is; it never moves it. `RF_PROFILE=1` records from the start, so the viewer shows what happened before you opened it. `RF_PROFILE=open` also opens it over the window, `RF_PROFILE=window` in its own window (or `Options { mode: Mode::Window, .. }`).
+- The viewer's own work is not in your numbers: its layout, drawing and GPU time are on the lanes "profiler" and "GPU tools". In its own window it is cleanest: its frames are not your frames, its window never makes yours draw, and it does not wait for the screen, so it cannot slow your window down. It draws ten times a second while live and not at all while paused. A panel is part of your UI, so its layout counts as yours.
 - The toolbar counts records that were lost (the ring buffer of a thread was full before the viewer read it). Then the picture has holes.
 - The **frame bars** show CPU and GPU time per frame against the 120 and 60 fps budgets. Click a slow frame; drag for a range. GPU time is the work the frame submitted, also when the GPU did it during the next frame.
 - The **flame chart** shows what that frame did, per thread and on the GPU. Ctrl+wheel zooms at the pointer, a drag pans. The engine's phases are there already: `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `gpu.build`, `vk.record`, `gpu.ui_pass`...
@@ -331,10 +336,17 @@ renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale)?;
 - The **counters** show nodes, restyled nodes, new boxes, relayouts, draw calls, instances, glyphs and upload bytes over time; hover a graph for its value and time. A relayout in every frame, or sprites drawn in every frame, is worth a look.
 - Add your own code: `rf_trace::zone!("scene.update");` times the rest of the scope, `rf_trace::counter!("entities", n)` records a number. Both cost nothing while the profiler is closed.
 - **Export JSON** writes Chrome trace events: open the file in [ui.perfetto.dev](https://ui.perfetto.dev). Save and Load keep a capture for later. With `rf_app::ProfilerFiles` they use the desktop's file dialogs.
-- Without rf-app, call `rf_trace::frame_mark()` after you present a frame, and give `profiler.event` each `Input`.
+- Without rf-app, use `rf_profiler::Profiler` itself: call `rf_trace::frame_mark()` after you present a frame, give `profiler.event` each `Input`, and draw `profiler.overlay()` over your frame (its own window needs a window of yours: `window_event` and `window_frame`).
 - In C: `rfTraceSetEnabled(1)`, `rfTraceName`, `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark` and `rfTraceSave("trace.json")`; in C++ `rf::trace::Zone` and the rest of `rf::trace`. See [Profiling from C](c-and-bindings.md#profiling-from-c).
 
 `cargo run --release -p rf-profiler --example demo` writes pictures of the viewer to `out/profiler/`.
+
+### the profiler's own window
+
+- **It opens over the app instead.** The system gave no new window (stderr says "no window of its own"). The viewer stays usable over the app.
+- **It does not come back where it was.** On Wayland an app cannot place its windows: the compositor decides. The size comes back everywhere, the place on X11, Windows and macOS.
+- **The app's frame times jump when it opens.** They should not: its work is on the "profiler" lane. If your own zones show the viewer's work, check that you draw with `profiler.draw` (or `Renderer::draw_profiled`), not by hand, and that `profiler.frame` runs once per loop turn.
+- **It does not update.** It is paused (the dot is yellow), or the app's loop does not wake: add `profiler.timeout(&ui)` to the loop's timeout.
 
 ## Still stuck
 

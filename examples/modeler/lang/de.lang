@@ -47,8 +47,10 @@ object.delete = Löschen
 object.smooth = Weich schattieren
 render.image = Bild rendern
 render.animation = Animation rendern
+view.profiler = Profiler zeigen oder ausblenden
 view.profiler_panel = Profiler-Bereich
 view.profiler_overlay = Profiler über dem Fenster
+view.profiler_window = Profiler im eigenen Fenster
 help.manual = Handbuch
 help.about = Über renderfi
 # Werkzeugleiste, Werkzeuge und Tooltips

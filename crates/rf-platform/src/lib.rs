@@ -99,11 +99,16 @@ pub struct WindowDesc {
     pub app_id: String,
     /// Makes a popup of another window instead of a normal window.
     pub popup: Option<Popup>,
+    /// Where the window goes on the screen: a value that
+    /// [`Window::position`] gave before (the units are the window
+    /// system's). `None`: the window system chooses. Wayland always chooses
+    /// (a client cannot place its windows there); popups use their anchor.
+    pub position: Option<(i32, i32)>,
 }
 
 impl Default for WindowDesc {
     fn default() -> Self {
-        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into(), popup: None }
+        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into(), popup: None, position: None }
     }
 }
 
@@ -604,6 +609,15 @@ impl Window {
     /// (`rf_app::Renderer::draw` skips such a frame).
     pub fn physical_size(&self) -> (u32, u32) {
         self.imp.physical_size()
+    }
+    /// Where the window is on the screen now, to open a window at the same
+    /// place later ([`WindowDesc::position`]). The units are the window
+    /// system's: X11 and Windows count device pixels from the top-left of
+    /// the screen (X11 the content's corner, Windows the frame's), macOS
+    /// points from the bottom-left (the frame's corner). `None` on Wayland,
+    /// where a client cannot know where its window is.
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.imp.position()
     }
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
