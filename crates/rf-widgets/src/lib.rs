@@ -11,8 +11,11 @@
 //!   context menus, [`check`]box and toggle, [`slider`], [`number`] field
 //!   (Blender style), [`color`] picker, tooltips and `button`.
 //!   See the [`widgets`] module for how to use them.
+//! - [`nodegraph`]: a node editor written as a native widget (it draws and
+//!   handles input itself; see `renderfi::native`).
 
 pub mod dock;
+pub mod nodegraph;
 mod tree;
 pub mod widgets;
 
