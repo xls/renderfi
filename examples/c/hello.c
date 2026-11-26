@@ -114,10 +114,56 @@ int main(void) {
     CHECK(rfGetProperty(ctx, title, atom(ctx, "font-size"), &got));
     printf("title font-size = %.0f\n", got.number[0]);
 
+    /* a render target: a texture that <image src="thumb"/> would show. The
+       title is drawn into it (UI to texture) before the next frame. */
+    CHECK(rfCreateTarget(ctx, "thumb", 5, 128, 32));
+    CHECK(rfResizeTarget(ctx, "thumb", 5, 256, 64));
+    CHECK(rfRenderNodeToTarget(ctx, "thumb", 5, title, 2.0f, 0xFF000000u));
+    if (rfResizeTarget(ctx, "nope", 4, 8, 8) != RF_ERROR_INVALID_ARGUMENT) return 1;
+
     const char* out = "out/hello_c.png";
     RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 300, 1.0f };
     CHECK(rfRenderToPng(ctx, &ri));
     printf("wrote %s\n", out);
+    CHECK(rfDestroyTarget(ctx, "thumb", 5));
+
+    /* A widget type of our own, usable in markup by name: a "knob" with a
+       value property, a default size and style, and a drag handler. */
+    RfPropertyDesc knob_props[1] = {{0}};
+    knob_props[0].name = "value"; knob_props[0].nameLength = 5;
+    knob_props[0].valueType = RF_VALUE_TYPE_FLOAT;
+    knob_props[0].flags = RF_PROPERTY_PAINT_BIT;
+    knob_props[0].defaultValue.type = RF_VALUE_TYPE_FLOAT;
+    knob_props[0].defaultValue.number[0] = 0.5;
+    knob_props[0].doc = "0..1"; knob_props[0].docLength = 4;
+    const char* knob_defaults[][2] = { { "width", "24px" }, { "height", "24px" }, { "border-radius", "12" },
+                                       { "background-color", "#4a8cff" }, { "on-drag", "knob.turn" }, { "role", "slider" } };
+    RfField fields[6];
+    for (int i = 0; i < 6; i++) {
+        fields[i].name = knob_defaults[i][0];
+        fields[i].nameLength = strlen(knob_defaults[i][0]);
+        memset(&fields[i].value, 0, sizeof fields[i].value);
+        fields[i].value.type = RF_VALUE_TYPE_STRING;
+        fields[i].value.string = knob_defaults[i][1];
+        fields[i].value.stringLength = strlen(knob_defaults[i][1]);
+    }
+    RfTypeCreateInfo tci;
+    memset(&tci, 0, sizeof tci);
+    tci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    tci.name = "knob"; tci.nameLength = 4;
+    tci.base = "box"; tci.baseLength = 3;
+    tci.doc = "A round knob made in C."; tci.docLength = strlen(tci.doc);
+    tci.pProperties = knob_props; tci.propertyCount = 1;
+    tci.pDefaults = fields; tci.defaultCount = 6;
+    RfTypeId knob_type;
+    CHECK(rfRegisterType(ctx, &tci, &knob_type));
+    const char* knob_markup = "<knob id=\"gain\" value=\"0.8\"/>";
+    RfNode knob;
+    CHECK(rfLoadMarkup(ctx, knob_markup, strlen(knob_markup), &knob));
+    RfValue kv;
+    CHECK(rfGetProperty(ctx, knob, rfIntern(ctx, "value", 5), &kv));
+    printf("knob registered from C: value = %.1f\n", kv.number[0]);
+
     rfDestroyContext(ctx);
     return 0;
 }

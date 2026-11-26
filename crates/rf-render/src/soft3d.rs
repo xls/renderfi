@@ -2,9 +2,10 @@
 //!
 //! It renders lit, depth-tested meshes into pixels that a UI shows with an
 //! `<image>` node (`Ui::set_image`). This is the reference path for 3D views
-//! and tests; GPU 3D views will plug into the same image node later.
+//! and tests. GPU backends draw the same [`Scene3d`] into a render target.
 
 use crate::fatmap::Surface;
+use crate::scene3d::{AMBIENT, Scene3d};
 use fatmap_sys as fm;
 
 /// Column-major 4x4 matrix (the glm layout).
@@ -76,6 +77,21 @@ pub fn rotate_yx(y: f32, x: f32) -> Mat4 {
     let ry = [cy, 0.0, -sy, 0.0, 0.0, 1.0, 0.0, 0.0, sy, 0.0, cy, 0.0, 0.0, 0.0, 0.0, 1.0];
     let rx = [1.0, 0.0, 0.0, 0.0, 0.0, cx, sx, 0.0, 0.0, -sx, cx, 0.0, 0.0, 0.0, 0.0, 1.0];
     mat_mul(&ry, &rx)
+}
+
+/// The light direction `light` in the space of a mesh drawn with `model`
+/// (unit length). Lighting with it needs no normal in world space: the
+/// brightness of a vertex is [`brightness`]. Right for models made of a
+/// rotation, a translation and a uniform scale.
+pub fn local_light(model: &Mat4, light: [f32; 3]) -> [f32; 3] {
+    let m = model;
+    norm([dot([m[0], m[1], m[2]], light), dot([m[4], m[5], m[6]], light), dot([m[8], m[9], m[10]], light)])
+}
+
+/// How bright a vertex with the unit normal `n` is under `local_light`: 0..1.
+/// GPU shaders use the same formula (shaders/mesh3d.vert).
+pub fn brightness(n: [f32; 3], local_light: [f32; 3]) -> f32 {
+    AMBIENT + (1.0 - AMBIENT) * (-dot(n, local_light)).max(0.0)
 }
 
 /// Triangles with a normal per vertex.
@@ -214,17 +230,11 @@ impl Soft3d {
     /// Draw a mesh lit by one directional light (`light` points from the
     /// light into the scene) plus some ambient light.
     pub fn draw(&mut self, mesh: &Mesh, model: &Mat4, color: u32, light: [f32; 3]) {
-        let l = norm(light);
+        let l = local_light(model, light);
         let (a, r, g, b) = (color >> 24, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
         self.vertices.clear();
         for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
-            // the normal in world space (the model has no scaling)
-            let wn = norm([
-                model[0] * n[0] + model[4] * n[1] + model[8] * n[2],
-                model[1] * n[0] + model[5] * n[1] + model[9] * n[2],
-                model[2] * n[0] + model[6] * n[1] + model[10] * n[2],
-            ]);
-            let k = 0.25 + 0.75 * (-dot(wn, l)).max(0.0);
+            let k = brightness(*n, l);
             let ch = |c: u32| ((c as f32 * k).round() as u32).min(255);
             let c = (a << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
             self.vertices.push(fm::fm3d_vertex { x: p[0], y: p[1], z: p[2], nx: n[0], ny: n[1], nz: n[2], u: 0.0, v: 0.0, color: c });
@@ -244,6 +254,18 @@ impl Soft3d {
             fm::fm3d_set_model(self.ctx, model);
             fm::fm3d_draw_indexed(self.ctx, self.vertices.as_ptr(), self.vertices.len() as i32, mesh.indices.as_ptr(), mesh.indices.len() as i32);
             fm::fm3d_set_cull(self.ctx, fm::FM3D_CULL_BACK, fm::FM3D_FRONT_CCW);
+        }
+    }
+
+    /// Clear, then draw every mesh of `scene`.
+    pub fn render(&mut self, scene: &Scene3d) {
+        self.begin(scene.clear, &scene.view, &scene.projection);
+        for d in &scene.draws {
+            if d.lit {
+                self.draw(&d.mesh, &d.model, d.color, scene.light);
+            } else {
+                self.draw_unlit(&d.mesh, &d.model, d.color);
+            }
         }
     }
 

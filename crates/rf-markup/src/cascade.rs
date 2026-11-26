@@ -3,7 +3,7 @@
 
 
 use crate::selector::matches;
-use crate::{Cascaded, Declaration, Element, MediaQuery, Selector, Stylesheet, Vars};
+use crate::{Cascaded, Compound, Declaration, Element, MediaQuery, PseudoClass, Selector, Stylesheet, Vars, state};
 
 use rf_util::FastMap as FxMap;
 
@@ -31,6 +31,31 @@ pub(crate) struct Index {
     by_class: FxMap<String, Vec<u32>>,
     by_tag: FxMap<String, Vec<u32>>,
     universal: Vec<u32>,
+    /// Every compound that uses a dynamic state (:hover, :active, ...),
+    /// with those pseudo-classes taken out, and the state bits it uses.
+    /// A state change matters only to nodes one of these matches.
+    state_parts: Vec<(Compound, u32)>,
+}
+
+/// The state bit of a dynamic pseudo-class (0 for structural ones).
+fn state_bit(p: &PseudoClass) -> u32 {
+    match p {
+        PseudoClass::Hover => state::HOVER,
+        PseudoClass::Active => state::ACTIVE,
+        PseudoClass::Focus => state::FOCUS,
+        PseudoClass::Disabled => state::DISABLED,
+        PseudoClass::Checked => state::CHECKED,
+        PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root => 0,
+    }
+}
+
+impl Index {
+    /// True if a change of the `bits` states of `el` can change any style:
+    /// some selector uses one of those states in a part that matches `el`
+    /// (the part's other conditions only).
+    pub(crate) fn reacts_to_state<E: Element>(&self, el: E, bits: u32) -> bool {
+        self.state_parts.iter().any(|(c, b)| b & bits != 0 && crate::selector::compound_matches(c, el))
+    }
 }
 
 fn pack(spec: (u16, u16, u16), order: u32) -> u64 {
@@ -62,6 +87,14 @@ impl Index {
                 };
                 bucket.push(e);
                 ix.entries.push(Entry { selector: sel.clone(), rule: r, key: pack(sel.specificity, r) });
+                for part in &sel.parts {
+                    let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
+                    if bits != 0 {
+                        let mut c = part.clone();
+                        c.pseudo.retain(|p| state_bit(p) == 0);
+                        ix.state_parts.push((c, bits));
+                    }
+                }
             }
         }
         ix

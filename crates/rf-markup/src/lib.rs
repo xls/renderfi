@@ -316,6 +316,12 @@ impl StyleIndex {
     pub fn new(sheets: &[Stylesheet]) -> StyleIndex {
         StyleIndex { inner: cascade::Index::new(sheets) }
     }
+    /// True if a change of the `bits` states (`state::*`) of `element` can
+    /// change any style. Lets a state change restyle only what it can affect
+    /// (pressing a node gives :active to every ancestor, but few rules care).
+    pub fn reacts_to_state<E: Element>(&self, element: E, bits: u32) -> bool {
+        self.inner.reacts_to_state(element, bits)
+    }
     /// The CSS cascade for one element: matching rules (media evaluated against
     /// `viewport`), ordered by importance, specificity and source order, then the
     /// inline declarations (which beat normal rules), then `var(--x, fallback)`

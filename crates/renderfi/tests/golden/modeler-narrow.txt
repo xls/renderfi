@@ -118,18 +118,59 @@ box #root [0 0 860x640]
               dock-max [844 70 10x10]
             dock-panel #outliner .outliner [620 86 240x188] title="Outliner" title-key="panel.outliner"
               input .search [628 92 224x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
-              box .row [628 122 224x20] on-click="select"
-                text [634 124.5 93x15] text="Scene Collection"
-              box .row .depth-1 [628 146 224x20] on-click="select"
-                text [648 148.5 44x15] text="Camera"
-              box .row .depth-1 [628 170 224x20] on-click="select"
-                text [648 172.5 29x15] text="Light"
-              box .row .depth-1 .selected [628 194 224x20] on-click="select"
-                text [648 196.5 30x15] text="Cube"
-              box .row .depth-2 [628 218 224x20] on-click="select"
-                text [662 220.5 82x15] text="Bevel modifier"
-              box .row .depth-1 [628 242 224x20] on-click="select"
-                text [648 244.5 48x15] text="Suzanne"
+              tree-view #outliner-tree .outliner-tree [628 122 224x146] indent=14 label-key="panel.outliner" on-change="outliner.select" on-context-menu="outliner.menu" on-move="outliner.move" on-rename="outliner.rename" on-toggle="outliner.toggle" row-height=20
+                tree-body [628 122 224x140] height=140px
+                  tree-drop-line [628 122 0x0] display=none
+                  tree-row .open [628 122 224x20] expanded=true height=20px level=1 selected=false top=0px
+                    tree-indent [630 132 0x0] width=0px
+                    tree-twirl [632 124 16x16] src="rf-down"
+                    tree-icon [650 124 16x16] src="ol-collection"
+                    tree-label [672 124.5 140x15] text="Scene Collection"
+                    tree-toggle [814 124 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 124 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf .odd [628 142 224x20] expanded=none height=20px level=2 selected=false top=20px
+                    tree-indent [630 152 14x0] width=14px
+                    tree-twirl [646 144 16x16] src="rf-right"
+                    tree-icon [664 144 16x16] src="ol-camera"
+                    tree-label [686 144.5 126x15] text="Camera"
+                    tree-toggle [814 144 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 144 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf [628 162 224x20] expanded=none height=20px level=2 selected=false top=40px
+                    tree-indent [630 172 14x0] width=14px
+                    tree-twirl [646 164 16x16] src="rf-right"
+                    tree-icon [664 164 16x16] src="ol-light"
+                    tree-label [686 164.5 126x15] text="Light"
+                    tree-toggle [814 164 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 164 16x16] label="lock" src="rf-unlock"
+                  tree-row .selected .active .open .odd [628 182 224x20] expanded=true height=20px level=2 selected=true top=60px
+                    tree-indent [630 192 14x0] width=14px
+                    tree-twirl [646 184 16x16] src="rf-down"
+                    tree-icon [664 184 16x16] src="ol-mesh"
+                    tree-label [686 184.5 126x15] text="Cube"
+                    tree-toggle [814 184 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 184 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf [628 202 224x20] expanded=none height=20px level=3 selected=false top=80px
+                    tree-indent [630 212 28x0] width=28px
+                    tree-twirl [660 204 16x16] src="rf-right"
+                    tree-icon [678 204 16x16] src="ol-modifier"
+                    tree-label [700 204.5 112x15] text="Bevel modifier"
+                    tree-toggle [814 204 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 204 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf .odd [628 222 224x20] expanded=none height=20px level=2 selected=false top=100px
+                    tree-indent [630 232 14x0] width=14px
+                    tree-twirl [646 224 16x16] src="rf-right"
+                    tree-icon [664 224 16x16] src="ol-mesh"
+                    tree-label [686 224.5 126x15] text="Suzanne"
+                    tree-toggle [814 224 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 224 16x16] label="lock" src="rf-unlock"
+                  tree-row [628 242 224x20] expanded=false height=20px level=2 selected=false top=120px
+                    tree-indent [630 252 14x0] width=14px
+                    tree-twirl [646 244 16x16] src="rf-right"
+                    tree-icon [664 244 16x16] src="ol-collection"
+                    tree-label [686 244.5 126x15] text="Big collection"
+                    tree-toggle [814 244 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 244 16x16] label="lock" src="rf-unlock"
+                tree-rename [628 122 0x0]
           dock-handle [620 274 240x4] cursor=ns-resize
           dock-area [620 278 240x146] active=0
             dock-tabs [620 278 240x22]
@@ -360,6 +401,12 @@ box #root [0 0 860x640]
     menu-item [0 0 0x0] on-click="add.camera" text="Camera" text-key="add.camera" shown="Camera"
     menu-separator [0 0 0x0]
     menu-item [0 0 0x0] on-click="object.delete" shortcut="X" text="Delete" text-key="object.delete" shown="Delete"
+  context-menu #outliner-menu [0 0 0x0]
+    menu-item [0 0 0x0] on-click="outliner.rename-item" shortcut="F2" text="Rename" text-key="outliner.rename" shown="Rename"
+    menu-item [0 0 0x0] on-click="outliner.expand-all" text="Expand All" text-key="outliner.expand" shown="Expand All"
+    menu-item [0 0 0x0] on-click="outliner.collapse-all" text="Collapse All" text-key="outliner.collapse" shown="Collapse All"
+    menu-separator [0 0 0x0]
+    menu-item [0 0 0x0] on-click="outliner.delete" text="Delete" text-key="outliner.delete" shown="Delete"
   box .statusbar [0 618 860x22]
     text [10 621.5 142x15] text="Cube selected · 8 vertices" text-args="name=Cube; verts=8" text-key="status.selection" shown="Cube selected · 8 vertices"
     box .spacer [168 629 514x0]

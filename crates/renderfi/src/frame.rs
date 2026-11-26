@@ -57,6 +57,9 @@ pub struct NodeLayout {
     pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
+    /// Text fields (`input`, `textarea`): the text by paragraph, for
+    /// editing and painting. A textarea has only this, not `text`.
+    pub field: Option<Arc<rf_text::TextBlock>>,
     /// Rich text: (end byte, span node) per piece, for per-span colors.
     pub spans: Vec<(usize, NodeId)>,
     /// This node is a span inside a text node: it has no box of its own.
@@ -69,7 +72,6 @@ pub(crate) struct EditView {
     pub node: NodeId,
     pub caret: usize,
     pub anchor: usize,
-    pub scroll_x: f32,
     /// Byte length of an IME composition shown at the caret (0 = none).
     pub preedit: usize,
 }
@@ -97,6 +99,8 @@ pub(crate) struct FrameState {
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
+    /// Paint this node's subtree instead of the root's (see `subtree_list`).
+    paint_root: Option<NodeId>,
     pub(crate) stats: FrameStats,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
@@ -121,6 +125,7 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
@@ -143,7 +148,7 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
 }
 
-fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
+pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
     match (t.family, t.bold) {
         (FontFamily::Mono, _) => set.mono,
         (_, true) => set.sans_bold,
@@ -152,11 +157,11 @@ fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
 }
 
 /// One piece of a text node's content: plain text, or one rich-text span.
-struct Piece<'a> {
-    text: Cow<'a, str>,
-    style: TextStyle,
+pub(crate) struct Piece<'a> {
+    pub text: Cow<'a, str>,
+    pub style: TextStyle,
     /// The node it comes from (the text node itself, or a span child).
-    node: NodeId,
+    pub node: NodeId,
 }
 
 /// What a text node shows.
@@ -205,9 +210,9 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
 /// The widths a paragraph is laid out for: `wrap` (None: one line) and
 /// `align`, the width one-line text is aligned in (None: its own width).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Widths {
-    wrap: Option<f32>,
-    align: Option<f32>,
+pub(crate) struct Widths {
+    pub wrap: Option<f32>,
+    pub align: Option<f32>,
 }
 
 impl Widths {
@@ -218,9 +223,9 @@ impl Widths {
 
 /// Widths of a text node whose content box is `width` wide: inputs and
 /// `nowrap` text are one line (`nowrap` text still aligned in its box);
-/// other text wraps to its box.
+/// other text (textareas too) wraps to its box.
 fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Widths {
-    if is_kind(ctx, node, types.input) {
+    if types.one_line(ctx, node) {
         Widths::default()
     } else if text.nowrap {
         Widths { wrap: None, align: Some(width) }
@@ -230,7 +235,7 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 }
 
 /// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
-fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
+pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
     let spans: Vec<Span> = pieces
         .iter()
         .map(|p| Span {
@@ -305,13 +310,19 @@ impl TextCache {
 struct TextTypes {
     text: Option<TypeId>,
     input: Option<TypeId>,
+    textarea: Option<TypeId>,
     span: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), span: r.find(atoms::SPAN) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN) }
+    }
+
+    /// A one-line text field (an `input` that is not a textarea).
+    fn one_line(&self, ctx: &Context, node: NodeId) -> bool {
+        is_kind(ctx, node, self.input) && !is_kind(ctx, node, self.textarea)
     }
 }
 
@@ -401,6 +412,25 @@ fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<S
         }
     }
     (t, false)
+}
+
+/// Type names by type id, for selector matching.
+fn type_names(ctx: &Context) -> Vec<Arc<str>> {
+    std::iter::once(Arc::<str>::from(""))
+        .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
+        .collect()
+}
+
+/// Of the nodes whose `bits` states changed, the ones some style rule can
+/// react to (see `StyleIndex::reacts_to_state`). The others need no restyle.
+pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) -> Vec<NodeId> {
+    let (type_names, atom_names) = (type_names(ctx), ctx.atom_names());
+    nodes
+        .iter()
+        .copied()
+        .filter(|&id| ctx.node(id).is_some())
+        .filter(|&id| index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states }, bits))
+        .collect()
 }
 
 /// Adapts a node to `rf_markup::Element` for selector matching.
@@ -613,9 +643,14 @@ impl L::LayoutTree for &Adapter<'_> {
             return None;
         }
         let set = self.font_set?;
-        let p = self.pieces(node);
         let ts = &self.computed(node)?.text;
-        let one_line = is_kind(self.ctx, node, self.types.input) || ts.nowrap;
+        if is_kind(self.ctx, node, self.types.textarea) {
+            // a textarea does not grow with its text (it scrolls): 10 em by 3 lines
+            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.font_size * ts.line_height * 3.0).ceil());
+            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+        }
+        let p = self.pieces(node);
+        let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
             (Some(w), _) => Some(w),
@@ -753,11 +788,7 @@ impl FrameState {
         };
 
         // names for selector matching
-        let type_names: Vec<Arc<str>> = std::iter::once(Arc::<str>::from(""))
-            .chain(ctx.registry().ids().map(|t| {
-                ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))
-            }))
-            .collect();
+        let type_names = type_names(ctx);
         let atom_names = ctx.atom_names();
 
         // 1. cascade + styles, top down. Inherited properties and CSS
@@ -945,6 +976,7 @@ impl FrameState {
             let content = content_box(rect, &cs.layout);
             let mut placeholder = false;
             let mut spans = Vec::new();
+            let mut field = None;
             let text = match font_set {
                 Some(set) if is_text(id) => {
                     let style_of = |n: NodeId| {
@@ -961,15 +993,23 @@ impl FrameState {
                         spans.push((end, p.node));
                     }
                     let w = final_widths(ctx, id, types, &cs.text, content.width);
-                    let boxes = boxes_at(&p.inlines, |c| inline.get(&c).map(|b| b.bx));
-                    let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, w);
-                    // the boxes in the text go where the text layout put them
-                    // (on whole pixels, so text inside a box stays sharp)
-                    for (&(_, c), at) in p.inlines.iter().zip(&tl.inlines) {
-                        let m = inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
-                        stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                    if is_kind(ctx, id, types.textarea) {
+                        field = p.list.first().map(|piece| self.fields.layout(ctx, fonts, &set, id, piece, &cs.text, w));
+                        None
+                    } else {
+                        let boxes = boxes_at(&p.inlines, |c| inline.get(&c).map(|b| b.bx));
+                        let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, w);
+                        if is_kind(ctx, id, types.input) {
+                            field = Some(Arc::new(rf_text::TextBlock::single(tl.clone())));
+                        }
+                        // the boxes in the text go where the text layout put them
+                        // (on whole pixels, so text inside a box stays sharp)
+                        for (&(_, c), at) in p.inlines.iter().zip(&tl.inlines) {
+                            let m = inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
+                            stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                        }
+                        Some(tl)
                     }
-                    Some(tl)
                 }
                 _ => None,
             };
@@ -989,6 +1029,7 @@ impl FrameState {
                             ignores_pointer: true,
                             image: None,
                             placeholder: false,
+                            field: None,
                             spans: Vec::new(),
                             is_span: true,
                         });
@@ -1008,17 +1049,23 @@ impl FrameState {
                 }
                 None => None,
             };
+            // a field scrolls over its text (plus room for the caret)
+            let content_size = match &field {
+                Some(b) => (rect.width - content.width + b.width + 2.0, rect.height - content.height + b.height),
+                None => (l.content_size.width, l.content_size.height),
+            };
             self.layouts[i] = Some(NodeLayout {
                 id,
                 rect,
                 content,
-                content_size: (l.content_size.width, l.content_size.height),
+                content_size,
                 style: cs,
                 text,
                 cursor,
                 ignores_pointer,
                 image,
                 placeholder,
+                field,
                 spans,
                 is_span: false,
             });
@@ -1152,6 +1199,26 @@ impl FrameState {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }
 
+    /// The display list of `node` and its subtree, with the node's top left
+    /// corner at 0,0 (for render targets). The frame's own list is kept.
+    pub fn subtree_list(
+        &mut self,
+        node: NodeId,
+        ctx: &Context,
+        scroll: &HashMap<NodeId, (f32, f32)>,
+        edit: Option<EditView>,
+        images: &HashMap<String, Arc<rf_render::Image>>,
+        drawings: &HashMap<String, crate::canvas::Prepared>,
+    ) -> DisplayList {
+        let (frame_list, stats) = (std::mem::take(&mut self.display_list), self.stats);
+        self.paint_root = Some(node);
+        // the kept list is empty now, so this paints
+        self.display_list(ctx, scroll, edit, images, drawings);
+        self.paint_root = None;
+        self.stats = stats;
+        std::mem::replace(&mut self.display_list, frame_list)
+    }
+
     pub fn display_list(
         &mut self,
         ctx: &Context,
@@ -1168,9 +1235,11 @@ impl FrameState {
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
-        if let Some(root) = ctx.root() {
+        if let Some(root) = self.paint_root.or(ctx.root()) {
+            // a subtree is painted with its top left corner at 0,0
+            let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
             // (node, opacity, scroll offset applied to this node, entering?)
-            let mut stack = vec![(root, 1.0f32, (0.0f32, 0.0f32), true)];
+            let mut stack = vec![(root, 1.0f32, origin, true)];
             while let Some((id, parent_opacity, off, enter)) = stack.pop() {
                 let Some(l) = self.layout(id) else { continue };
                 if !enter {
@@ -1205,61 +1274,8 @@ impl FrameState {
                 let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
                 dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
                 dl.border(r, ps.border_radius, ps.border_width, border);
-                let editing = edit.filter(|e| e.node == id);
-                if let Some(t) = &l.text {
-                    let (mut cx, cy) = (l.content.x - off.0, l.content.y - off.1);
-                    let op = if l.placeholder { op * 0.45 } else { op };
-                    if let Some(e) = editing {
-                        // the field's text scrolls sideways inside its content box
-                        dl.push_clip(Rect::new(cx, cy, l.content.width, l.content.height), 0.0);
-                        cx -= e.scroll_x;
-                        if !l.placeholder {
-                            let (a, b) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
-                            if a < b {
-                                let (x0, top, h) = t.caret(a);
-                                let (x1, _, _) = t.caret(b);
-                                dl.rect(Rect::new(cx + x0, cy + top, x1 - x0, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, 0.3 * op)));
-                            }
-                        }
-                    }
-                    // one style per text node: the color comes from the current style,
-                    // so a color change does not need a new text layout
-                    let glyph = |g: &rf_text::PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size };
-                    if l.spans.is_empty() {
-                        // one style: its current color (no new layout needed when it changes)
-                        dl.glyphs(with_opacity(l.style.text.color, op), t.glyphs.iter().map(glyph).collect());
-                    } else {
-                        // rich text: each run takes its span's current color
-                        let color_at = |cluster: usize| {
-                            let i = l.spans.partition_point(|&(end, _)| end <= cluster).min(l.spans.len() - 1);
-                            self.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
-                        };
-                        let mut run = Vec::new();
-                        let mut color = None;
-                        for g in &t.glyphs {
-                            let c = color_at(g.cluster);
-                            if color.is_some_and(|x| x != c) {
-                                dl.glyphs(with_opacity(color.unwrap(), op), std::mem::take(&mut run));
-                            }
-                            color = Some(c);
-                            run.push(glyph(g));
-                        }
-                        if let Some(c) = color {
-                            dl.glyphs(with_opacity(c, op), run);
-                        }
-                    }
-                    if let Some(e) = editing {
-                        if e.preedit > 0 {
-                            // underline the composition
-                            let (x0, top, h) = t.caret(e.caret.min(t.text_len));
-                            let (x1, _, _) = t.caret((e.caret + e.preedit).min(t.text_len));
-                            dl.rect(Rect::new(cx + x0, cy + top + h - 2.0, x1 - x0, 1.0), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
-                        }
-                        let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret((e.caret + e.preedit).min(t.text_len)) };
-                        dl.rect(Rect::new((cx + x).round() - 0.5, cy + top, 1.5, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
-                        dl.pop_clip();
-                    }
-                }
+                // text, and the selection, composition and caret of the edited field
+                crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
                 // a canvas: the app's drawing, in its content box
                 if !drawings.is_empty()
                     && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)

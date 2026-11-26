@@ -353,14 +353,24 @@ impl Gpu {
     }
 
     pub fn create_image_view(&self, image: VkImage, format: VkFormat) -> Result<VkImageView, Error> {
-        let info = VkImageViewCreateInfo { image, viewType: VK_IMAGE_VIEW_TYPE_2D, format, subresourceRange: COLOR_RANGE, ..Default::default() };
+        self.create_view(image, format, VK_IMAGE_ASPECT_COLOR_BIT)
+    }
+
+    fn create_view(&self, image: VkImage, format: VkFormat, aspect: VkFlags) -> Result<VkImageView, Error> {
+        let range = VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE };
+        let info = VkImageViewCreateInfo { image, viewType: VK_IMAGE_VIEW_TYPE_2D, format, subresourceRange: range, ..Default::default() };
         let mut view = VK_NULL_HANDLE;
         check("vkCreateImageView", unsafe { (self.fns.vkCreateImageView)(self.device, &info, null(), &mut view) })?;
         Ok(view)
     }
 
-    /// A 2D image in GPU memory with one mip level.
+    /// A 2D color image in GPU memory with one mip level.
     pub fn create_image(&self, width: u32, height: u32, format: VkFormat, usage: VkFlags) -> Result<Image, Error> {
+        self.create_attachment(width, height, format, usage, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
+    }
+
+    /// A 2D image with `samples` per pixel. `aspect`: color or depth.
+    pub fn create_attachment(&self, width: u32, height: u32, format: VkFormat, usage: VkFlags, samples: VkFlags, aspect: VkFlags) -> Result<Image, Error> {
         let f = &self.fns;
         let info = VkImageCreateInfo {
             imageType: VK_IMAGE_TYPE_2D,
@@ -368,7 +378,7 @@ impl Gpu {
             extent: VkExtent3D { width, height, depth: 1 },
             mipLevels: 1,
             arrayLayers: 1,
-            samples: VK_SAMPLE_COUNT_1_BIT,
+            samples,
             tiling: VK_IMAGE_TILING_OPTIMAL,
             usage,
             sharingMode: VK_SHARING_MODE_EXCLUSIVE,
@@ -382,7 +392,7 @@ impl Gpu {
             unsafe { (f.vkGetImageMemoryRequirements)(self.device, img.image, &mut req) };
             img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)?;
             check("vkBindImageMemory", unsafe { (f.vkBindImageMemory)(self.device, img.image, img.memory, 0) })?;
-            img.view = self.create_image_view(img.image, format)?;
+            img.view = self.create_view(img.image, format, aspect)?;
             Ok(())
         })();
         match made {
@@ -402,14 +412,31 @@ impl Gpu {
         }
     }
 
+    /// True when `format` can be a depth attachment.
+    pub fn is_depth_format(&self, format: VkFormat) -> bool {
+        let mut props = VkFormatProperties::default();
+        unsafe { (self.instance_fns.vkGetPhysicalDeviceFormatProperties)(self.physical_device, format, &mut props) };
+        props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT != 0
+    }
+
     /// Record a layout change of a whole color image.
     pub fn transition(&self, cmd: VkCommandBuffer, image: VkImage, old: VkImageLayout, new: VkImageLayout) {
+        self.transition_aspect(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, old, new)
+    }
+
+    /// Record a layout change of a whole image (`aspect`: color or depth).
+    pub fn transition_aspect(&self, cmd: VkCommandBuffer, image: VkImage, aspect: VkFlags, old: VkImageLayout, new: VkImageLayout) {
+        const DEPTH_STAGES: VkFlags = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        const DEPTH_ACCESS: VkFlags = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         // what uses the image in each layout: (pipeline stage, access)
         let usage = |layout| match layout {
+            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL => (DEPTH_STAGES, DEPTH_ACCESS),
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL => (VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT),
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL => (VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL => (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT),
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL => (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL => {
+                (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+            }
             // undefined (nothing to wait for) and present (the window system reads it)
             _ => (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0),
         };
@@ -422,7 +449,7 @@ impl Gpu {
             srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
             dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
             image,
-            subresourceRange: COLOR_RANGE,
+            subresourceRange: VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE },
             ..Default::default()
         };
         unsafe { (self.fns.vkCmdPipelineBarrier)(cmd, src_stage, dst_stage, 0, 0, null(), 0, null(), 1, &barrier) };
