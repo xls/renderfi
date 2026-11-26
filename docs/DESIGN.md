@@ -263,6 +263,8 @@ without old quirks such as floats or table layout.
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
 - **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
+- **Also now:** code reads custom properties with `Ui::css_var(node,
+  "--name")`, so palettes for canvas drawings or a terminal live in CSS.
 - **Planned:** CSS Nesting; `calc()`; units `em`, `rem`, `%`,
   `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
 - **Deviation:** border-box sizing everywhere (§2.5).
@@ -437,6 +439,12 @@ optional decoder provider. They are not in the core because they depend on about
    Milestone 1 renders its static layout: `cargo run --release -p renderfi --example modeler`.
 2. **Pandite port**: tests huge textures, a virtualized thumbnail strip, HDR,
    and decoding without blocking the UI.
+3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
+   per visible row with a `span` per color run, absolute boxes for cell
+   backgrounds, lines and the cursor; only changed rows are touched.
+   200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
+   (plain lines) to 4 ms (a new color every 4 cells); see
+   `cargo run --release -p vterm --example bench`.
 
 ## 8. Performance targets (checked by benches)
 

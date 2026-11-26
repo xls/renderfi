@@ -245,6 +245,12 @@ impl TermView {
         self.palette
     }
 
+    /// Where cell (`col`, `row`) is: x, y, width, height in logical pixels.
+    pub fn cell_rect(&self, ui: &Ui, col: usize, row: usize) -> Option<(f32, f32, f32, f32)> {
+        let (m, l) = (self.metrics?, ui.layout(self.grid)?);
+        Some((l.content.x + col as f32 * m.cell_w, l.content.y + row as f32 * m.cell_h, m.cell_w, m.cell_h))
+    }
+
     /// The cell under a point (logical pixels), clamped to the grid.
     /// `round`: the nearest cell boundary instead (for selections).
     pub fn cell_at(&self, ui: &Ui, x: f32, y: f32, cols: usize, rows: usize, round: bool) -> (usize, usize) {

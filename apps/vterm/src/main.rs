@@ -29,6 +29,9 @@ enum Msg {
 }
 
 const BLINK: Duration = Duration::from_millis(530);
+/// Most time spent parsing output before a frame is shown: a flood of
+/// output (`cat bigfile`) still shows frames and takes input.
+const FEED_BUDGET: Duration = Duration::from_millis(12);
 
 fn main() {
     let mut platform = match pf::Platform::new() {
@@ -42,6 +45,9 @@ fn main() {
     let mut window = platform.create_window(&desc).expect("create window");
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);
+    // typed text goes to the shell, so input methods (CJK) are always on;
+    // committed text arrives as Event::Text (the pre-edit is not shown yet)
+    window.set_ime_allowed(true);
     let verbose = std::env::var("RF_VERBOSE").is_ok();
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
@@ -100,10 +106,12 @@ fn main() {
     let mut blink_on = true;
     let mut pointer = (0.0f32, 0.0f32);
     let mut mods = Mods::default();
+    // output was left in the channel for the next round
+    let mut pending = false;
 
     'run: loop {
         let blinking = vt.term.screen.modes.cursor_blink;
-        let timeout = [blinking.then(|| blink_at.saturating_duration_since(Instant::now())), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min();
+        let timeout = if pending { Some(Duration::ZERO) } else { [blinking.then(|| blink_at.saturating_duration_since(Instant::now())), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min() };
         for event in platform.wait_events(timeout) {
             // any input shows the cursor again
             let input = matches!(event, pf::Event::Key { pressed: true, .. } | pf::Event::Text { .. });
@@ -147,7 +155,13 @@ fn main() {
         // the program's output, all of it, then one frame
         let t_feed = Instant::now();
         let mut fed = 0;
+        pending = false;
         loop {
+            if t_feed.elapsed() >= FEED_BUDGET {
+                // more may be queued: show a frame first, then go on
+                pending = true;
+                break;
+            }
             match rx.try_recv() {
                 Ok(Msg::Output(bytes)) => {
                     fed += bytes.len();
@@ -184,13 +198,21 @@ fn main() {
         if !ui.needs_render(lw, lh) && !force {
             continue;
         }
+        let layout = ui.stats();
         force = false;
         let t = Instant::now();
         if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
+        // the input method's candidate list goes next to the cursor
+        if let Some((x, y)) = vt.term.screen.view_cursor()
+            && let Some((cx, cy, cw, ch)) = vt.view.cell_rect(&ui, x, y)
+        {
+            window.set_ime_cursor_area(cx, cy, cw, ch);
+        }
         if verbose {
             let st = ui.stats();
+            let st = renderfi::FrameStats { display_list_micros: st.display_list_micros, ..layout };
             println!(
                 "frame {pw}x{ph}: fed {fed} B in {feed_us} us, sync {} rows in {sync_us} us, layout {} us (relayout {}), display list {} us, draw {} us",
                 synced.rows_changed,
