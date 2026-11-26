@@ -51,7 +51,7 @@ impl Builder {
 
     /// A text node.
     pub fn text(&mut self, text: &str) -> NodeRef<'_> {
-        let mut n = self.node("text");
+        let n = self.node("text");
         n.desc.props.push(("text".into(), Value::from(text)));
         n
     }
