@@ -15,6 +15,8 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: WidgetKind) -> Re
         WidgetKind::Number => number::sync(ui, n, node),
         WidgetKind::Color => color::sync(ui, n, node),
         WidgetKind::Ruler => ruler::sync(ui, n, node),
+        // a tree-view's rows follow its model (see tree_view)
+        WidgetKind::Tree => Ok(()),
     }
 }
 

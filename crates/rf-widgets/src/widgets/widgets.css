@@ -87,3 +87,22 @@ color-hex:focus { border-color: var(--accent, #4a8cff) }
 tooltip { padding: 4 8; border-radius: 4; background-color: var(--tooltip, #111215); color: var(--tooltip-fg, #e6e6e6);
           border-width: 1; border-color: var(--line, #3a3d44); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4); font-size: 11;
           animation: rf-popup-in 120ms ease-out }
+
+/* tree-view (outliner) */
+tree-row { padding: 0 4 0 2; gap: 2 }
+tree-row.odd { background-color: var(--tree-odd, #ffffff06) }
+tree-row:hover { background-color: var(--tree-hover, #ffffff12) }
+tree-row.selected { background-color: var(--selection, #4a8cff55); color: var(--selection-fg, #ffffff) }
+tree-row.active { background-color: var(--tree-active, #4a8cff88); color: var(--selection-fg, #ffffff) }
+tree-row.drop-into { background-color: var(--selection, #4a8cff55); border-width: 1; border-color: var(--accent, #4a8cff); border-radius: 3 }
+tree-twirl { color: var(--muted, #9aa0aa) }
+tree-twirl:hover { color: var(--fg, #d8dbe0) }
+tree-row.leaf tree-twirl { opacity: 0 }
+tree-icon { margin: 0 4 0 0; color: var(--tree-icon, var(--muted, #9aa0aa)) }
+tree-row.selected tree-icon, tree-row.active tree-icon { color: var(--selection-fg, #ffffff) }
+tree-toggle { color: var(--muted, #9aa0aa) }
+tree-toggle.off { opacity: 0.45 }
+tree-toggle:hover { color: var(--fg, #d8dbe0); opacity: 1 }
+tree-drop-line { border-radius: 1; background-color: var(--accent, #4a8cff) }
+tree-rename { height: 18; padding: 0 4; justify-content: center; overflow: hidden; border-radius: 3; border-width: 1;
+              border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }

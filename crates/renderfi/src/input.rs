@@ -88,7 +88,7 @@ pub struct Action {
     pub button: u32,
     /// The key of a "key" action.
     pub key: Option<Key>,
-    /// Modifier keys held when it happened (key events and drags).
+    /// Modifier keys held when it happened (keys, presses, clicks and drags).
     pub mods: Modifiers,
 }
 
@@ -586,7 +586,7 @@ impl Ui {
     /// Send the action of the nearest handler at or above `node`.
     fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
-            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() });
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods });
         }
     }
 }

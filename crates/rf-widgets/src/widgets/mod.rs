@@ -72,6 +72,7 @@ pub mod select;
 pub mod ruler;
 pub mod shortcut;
 pub mod slider;
+pub mod tree_view;
 
 use crate::tree::{add_type, ancestors, inside, is, prop, root_rect, type_id};
 use renderfi::{Action, Atom, Error, Input, Key, Kind, NodeId, Rect, TypeId, Ui, Value, atoms};
@@ -92,6 +93,9 @@ pub(crate) mod action {
     pub const COLOR_SV: &str = "widget:color-sv";
     pub const COLOR_HUE: &str = "widget:color-hue";
     pub const COLOR_HEX: &str = "widget:color-hex";
+    /// Press, click, double-click and drag on tree-view rows.
+    pub const TREE: &str = "widget:tree";
+    pub const TREE_RENAME: &str = "widget:tree-rename";
     /// `on-key` of the widgets and popups: keys from the focused node.
     pub const KEY: &str = "widget:key";
     /// `on-hover` of the widgets with a tooltip.
@@ -114,6 +118,10 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-down", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6 L8 10 L12 6"/></svg>"#),
     ("rf-left", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4 L6 8 L10 12"/></svg>"#),
     ("rf-right", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 L10 8 L6 12"/></svg>"#),
+    ("rf-eye", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8 C3.5 4.5 5.5 3.5 8 3.5 C10.5 3.5 12.5 4.5 14.5 8 C12.5 11.5 10.5 12.5 8 12.5 C5.5 12.5 3.5 11.5 1.5 8 Z"/><circle cx="8" cy="8" r="2.2"/></svg>"#),
+    ("rf-eye-off", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5 C4 11.5 6 12 8 12 C10 12 12 11.5 14 9.5"/><path d="M4 11 L3 12.5 M8 12 L8 13.8 M12 11 L13 12.5"/></svg>"#),
+    ("rf-lock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.4 2.3 10.5 3.3 10.5 5 L10.5 7"/></svg>"#),
+    ("rf-unlock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.2 2.3 10.1 3 10.4 4.2"/></svg>"#),
 ];
 
 /// Register the widget node types and icons. Call it once, before loading
@@ -241,7 +249,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
-    Ok(())
+    tree_view::register(ctx)
 }
 
 /// The widget types that take part in input and syncing.
@@ -254,6 +262,7 @@ pub(crate) enum WidgetKind {
     Number,
     Color,
     Ruler,
+    Tree,
 }
 
 /// Type ids and property atoms, looked up once.
@@ -297,6 +306,7 @@ pub(crate) struct Names {
     pub tooltip: Atom,
     pub tooltip_key: Atom,
     pub shortcut: Atom,
+    pub tree: tree_view::TreeNames,
 }
 
 impl Names {
@@ -342,6 +352,7 @@ impl Names {
             tooltip: a("tooltip"),
             tooltip_key: a("tooltip-key"),
             shortcut: a("shortcut"),
+            tree: tree_view::TreeNames::new(ui)?,
         })
     }
 
@@ -355,6 +366,7 @@ impl Names {
             t if t == self.number => WidgetKind::Number,
             t if t == self.color => WidgetKind::Color,
             t if t == self.ruler => WidgetKind::Ruler,
+            t if t == self.tree.view => WidgetKind::Tree,
             _ => return None,
         })
     }
@@ -409,6 +421,10 @@ pub struct Widgets {
     seen: u64,
     /// The time rulers (their ticks follow their width).
     pub(crate) rulers: Vec<NodeId>,
+    /// The tree-views: their models and pooled rows.
+    pub(crate) trees: Vec<tree_view::TreeView>,
+    /// The tree-view whose row is being renamed.
+    pub(crate) rename: Option<NodeId>,
 }
 
 impl Widgets {
@@ -425,6 +441,8 @@ impl Widgets {
             out: Vec::new(),
             seen: u64::MAX,
             rulers: Vec::new(),
+            trees: Vec::new(),
+            rename: None,
         };
         w.sync_all(ui);
         Ok(w)
@@ -442,24 +460,35 @@ impl Widgets {
                 self.suppress = None;
                 self.tooltip_block(ui);
             }
-            Input::Key { key: Key::Escape, pressed: true, .. } if self.edit.is_some() => {
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.edit.is_some() || self.rename.is_some() => {
                 // the core would only stop editing: throw the typed text away
                 self.cancel_edit(ui);
+                self.cancel_rename(ui);
                 return std::mem::take(&mut self.out);
             }
-            // menu-item shortcuts, while no text is typed and no popup is open
+            // menu-item shortcuts, while no text is typed, no popup is open
+            // and no tree-view takes the letter for its type-ahead
             Input::Key { key, pressed: true, mods }
-                if self.popup.is_none() && self.edit.is_none() && ui.editing().is_none() && self.shortcut(ui, key, *mods) =>
+                if self.popup.is_none() && self.edit.is_none() && !self.wants_key(ui, key, *mods) && self.shortcut(ui, key, *mods) =>
             {
                 return std::mem::take(&mut self.out);
             }
             _ => {}
         }
         let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
-        // a click elsewhere or Tab ends typing in a number-field
+        // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
+        self.rename_ended(ui);
         rest.append(&mut self.out);
         rest
+    }
+
+    /// True if the focused widget takes this key itself, so the app should
+    /// not use it as a shortcut: every key while text is typed, and plain
+    /// letters while a tree-view has the focus (type-ahead).
+    pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
+        let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
+        ui.editing().is_some() || (letter && self.tree_focused(ui))
     }
 
     /// The actions the widgets made since the last call (only needed when
@@ -481,7 +510,7 @@ impl Widgets {
             }
             (action::KEY, "key") => {
                 if let Some(key) = &a.key {
-                    self.key_at(ui, a.node, key);
+                    self.key_at(ui, a.node, key, a.mods);
                 }
                 Ok(())
             }
@@ -507,6 +536,8 @@ impl Widgets {
             (action::COLOR_SV | action::COLOR_HUE, "press") if a.button == 0 => self.color_pick(ui, a),
             (action::COLOR_SV | action::COLOR_HUE, "drag-start" | "drag" | "drag-end") => self.color_pick(ui, a),
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
+            (action::TREE, _) => self.tree_pointer(ui, a),
+            (action::TREE_RENAME, "submit") => self.commit_rename(ui),
             _ => Ok(()),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
@@ -525,7 +556,7 @@ impl Widgets {
             return false;
         }
         match self.popup.as_ref().map(|p| p.node).or(ui.focused()) {
-            Some(node) => self.key_at(ui, node, key),
+            Some(node) => self.key_at(ui, node, key, renderfi::Modifiers::default()),
             None => false,
         }
     }
@@ -533,7 +564,7 @@ impl Widgets {
     /// A key from `node` (the focused node, or the node of an on-key
     /// action): for the open popup if `node` is in it, else for the widget
     /// at or above `node`. Returns true if a widget used it.
-    fn key_at(&mut self, ui: &mut Ui, node: NodeId, key: &Key) -> bool {
+    fn key_at(&mut self, ui: &mut Ui, node: NodeId, key: &Key, mods: renderfi::Modifiers) -> bool {
         if self.popup.as_ref().is_some_and(|p| inside(ui, node, p.node)) {
             return self.popup_key(ui, key);
         }
@@ -547,6 +578,7 @@ impl Widgets {
             WidgetKind::Slider => self.slider_key(ui, node, key),
             WidgetKind::Number => self.number_key(ui, node, key),
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
+            WidgetKind::Tree => self.tree_key(ui, node, key, mods),
             WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
         };
         r.unwrap_or(false)
@@ -559,12 +591,7 @@ impl Widgets {
 
     /// Queue an action named by the handler property `prop` of `node`.
     pub(crate) fn emit(&mut self, ui: &Ui, node: NodeId, prop: Atom, event: &'static str) {
-        let name = match ui.context().get_set(node, prop) {
-            Some(Value::String(s)) if !s.is_empty() => s.clone(),
-            _ => return,
-        };
-        let (x, y) = ui.layout(node).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
-        self.out.push(Action { name, event, node, target: node, x, y, ..Default::default() });
+        self.out.extend(action_for(ui, node, prop, event));
     }
 
     // ---- frames -----------------------------------------------------------
@@ -581,16 +608,18 @@ impl Widgets {
         }
         self.place_popup(ui);
         changed |= self.rulers_frame(ui);
+        changed |= self.trees_frame(ui);
         changed |= self.edit_ended(ui);
+        changed |= self.rename_ended(ui);
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before
     }
 
     /// When the next frame must run even without input (a tooltip waiting
-    /// to show), as a time of `Ui::now`.
+    /// to show, a tree-view drag near an edge), as a time of `Ui::now`.
     pub fn wake_at(&self) -> Option<f64> {
-        self.tip.wake_at()
+        [self.tip.wake_at(), self.trees_wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// True while a popup (list, menu, color picker) is open.
@@ -604,9 +633,11 @@ impl Widgets {
     }
 
     /// Bring every widget's parts in line with its properties.
-    fn sync_all(&mut self, ui: &mut Ui) {
+    pub(crate) fn sync_all(&mut self, ui: &mut Ui) {
         let widgets: Vec<(NodeId, WidgetKind)> = ui.context().tree().iter().filter_map(|n| Some((n.id, self.n.kind(n.ty)?))).collect();
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
+        let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
+        self.find_trees(ui, &trees);
         for (node, kind) in widgets {
             let r = parts::sync(ui, &self.n, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");
@@ -686,6 +717,17 @@ impl Widgets {
         }
         self.open_menu_at(ui, menu, Anchor::Point(x, y))
     }
+}
+
+/// The action named by the handler property `prop` of `node`, at the
+/// node's top left. None when the property is not set.
+pub(crate) fn action_for(ui: &Ui, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
+    let name = match ui.context().get_set(node, prop) {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => return None,
+    };
+    let (x, y) = ui.layout(node).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
+    Some(Action { name, event, node, target: node, x, y, ..Default::default() })
 }
 
 /// Move `node` next to `anchor`, inside the root. Returns None while the
