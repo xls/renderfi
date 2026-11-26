@@ -194,12 +194,18 @@ impl Change {
     }
 }
 
+/// An edit that removes this many paragraphs keeps them (`take_removed`).
+const KEEP_REMOVED: usize = 64;
+
 /// The text of a field by paragraph, with optional styled runs.
 #[derive(Clone, Debug)]
 pub struct TextBuffer {
     paras: Seq<RichText>,
     /// Paragraphs that have runs.
     rich: usize,
+    /// The paragraphs the last edit removed, when it removed many (see
+    /// [`TextBuffer::take_removed`]).
+    removed: Vec<RichText>,
 }
 
 impl Default for TextBuffer {
@@ -210,7 +216,7 @@ impl Default for TextBuffer {
 
 impl TextBuffer {
     pub fn new(text: &str) -> TextBuffer {
-        TextBuffer { paras: Seq::new(text.split('\n').map(RichText::plain).collect()), rich: 0 }
+        TextBuffer { paras: Seq::new(text.split('\n').map(RichText::plain).collect()), rich: 0, removed: Vec::new() }
     }
 
     /// Byte length of the whole text.
@@ -358,11 +364,18 @@ impl TextBuffer {
     /// byte `start`) with the paragraphs of `text`.
     fn put(&mut self, first: usize, count: usize, text: RichText) -> Change {
         let gone = self.paras.iter_from(first).take(count).filter(|a| !a.item.runs.is_empty()).count();
+        self.removed = if count >= KEEP_REMOVED { self.paras.iter_from(first).take(count).map(|a| a.item.clone()).collect() } else { Vec::new() };
         let new = text.lines();
         self.rich = self.rich - gone + new.iter().filter(|p| !p.runs.is_empty()).count();
         let inserted = new.len();
         self.paras.splice(first..first + count, new);
         Change { first, removed: count, inserted }
+    }
+
+    /// The paragraphs the last edit removed, when it removed many (a layout
+    /// can keep theirs, so undoing a big change does not lay them out again).
+    pub fn take_removed(&mut self) -> Vec<RichText> {
+        std::mem::take(&mut self.removed)
     }
 
     /// Replace bytes `a..b` with `insert` (which may hold `\n`).

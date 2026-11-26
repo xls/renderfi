@@ -50,8 +50,12 @@ pub(crate) struct Field {
     pub rich: bool,
     key: Option<Key>,
     block: Option<Arc<TextBlock>>,
-    /// Paragraphs changed since the block was laid out.
+    /// Paragraphs changed since the block was laid out, and by how many edits.
     pending: Option<Change>,
+    edits: u32,
+    /// Layouts of paragraphs a big edit removed, by their text: undoing
+    /// that edit finds them here instead of laying them out again.
+    spare: FastMap<String, Arc<TextLayout>>,
 }
 
 fn same(a: &Option<Arc<str>>, b: &Option<Arc<str>>) -> bool {
@@ -103,11 +107,12 @@ fn common_ends(a: &str, b: &str) -> (usize, usize) {
 impl Field {
     fn new(prop: Option<Arc<str>>) -> Field {
         let doc = TextBuffer::new(prop.as_deref().unwrap_or(""));
-        Field { doc, synced: prop, dirty: false, version: 0, rich: false, key: None, block: None, pending: None }
+        Field { doc, synced: prop, dirty: false, version: 0, rich: false, key: None, block: None, pending: None, edits: 0, spare: FastMap::default() }
     }
 
     fn note(&mut self, change: Change) {
         self.pending = Some(self.pending.map_or(change, |p| p.then(change)));
+        self.edits += 1;
     }
 
     /// The app set the property to `prop`: take over the difference (the
@@ -228,10 +233,21 @@ impl FieldCache {
             return (Arc::new(TextBlock::single(lay(&RichText::plain(piece.text.as_ref())))), true);
         }
         let f = self.field(ctx, node);
+        let removed = f.doc.take_removed();
+        let edits = std::mem::take(&mut f.edits);
         match (&mut f.block, f.pending.take()) {
             (Some(block), Some(ch)) if f.key == Some(key) => {
+                if edits == 1 && removed.len() == ch.removed {
+                    // one big edit: keep what it removes for its undo
+                    let old = block.paragraphs_from(ch.first).take(ch.removed).map(|p| p.layout);
+                    f.spare = removed.into_iter().zip(old).filter(|(t, _)| t.is_plain()).map(|(t, l)| (t.text, l)).collect();
+                }
+                let spare = &f.spare;
                 let new: Vec<&RichText> = f.doc.paragraphs_from(ch.first).take(ch.inserted).map(|(_, p)| p).collect();
-                let layouts = lay_all(&new, &|t: &&RichText| lay(t));
+                let layouts = lay_all(&new, &|t: &&RichText| match spare.get(&t.text).filter(|_| t.is_plain()) {
+                    Some(l) => l.clone(),
+                    None => lay(t),
+                });
                 Arc::make_mut(block).splice(ch.first..ch.first + ch.removed, layouts);
             }
             (Some(_), None) if f.key == Some(key) => {}
@@ -240,6 +256,7 @@ impl FieldCache {
                 let all: Vec<&RichText> = f.doc.paragraphs_from(0).map(|(_, p)| p).collect();
                 f.block = Some(Arc::new(TextBlock::new(lay_all(&all, &|t: &&RichText| lay(t)))));
                 f.key = Some(key);
+                f.spare.clear();
             }
         }
         let rich = f.doc.is_rich();

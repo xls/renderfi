@@ -121,6 +121,11 @@ impl TextBlock {
         self.paras.iter_from(0).map(Paragraph::of)
     }
 
+    /// The paragraphs from index `i` on.
+    pub fn paragraphs_from(&self, i: usize) -> impl Iterator<Item = Paragraph> + '_ {
+        self.paras.iter_from(i).map(Paragraph::of)
+    }
+
     /// The paragraph holding `offset`.
     pub fn paragraph_of(&self, offset: usize) -> Option<Paragraph> {
         self.paras.at_byte(offset).map(Paragraph::of)

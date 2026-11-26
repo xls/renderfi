@@ -150,11 +150,14 @@ fn chunked<T: Item>(mut items: Vec<T>) -> Vec<Arc<Chunk<T>>> {
     let parts = items.len().div_ceil(MAX / 2);
     let size = items.len().div_ceil(parts);
     let mut out = Vec::with_capacity(parts);
-    while !items.is_empty() {
-        let rest = items.split_off(size.min(items.len()));
-        out.push(Arc::new(Chunk::new(std::mem::replace(&mut items, rest))));
+    let mut it = items.drain(..);
+    loop {
+        let chunk: Vec<T> = it.by_ref().take(size).collect();
+        if chunk.is_empty() {
+            return out;
+        }
+        out.push(Arc::new(Chunk::new(chunk)));
     }
-    out
 }
 
 impl<T: Item> Seq<T> {

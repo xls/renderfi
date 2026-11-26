@@ -160,6 +160,7 @@ fn bench(lines: usize) {
     let t = Instant::now();
     press(&mut ui, Key::Char('z'), Modifiers { shift: true, ..ctrl });
     press(&mut ui, Key::Char('z'), ctrl);
+    press(&mut ui, Key::End, ctrl);
     ui.prepare_frame(w, h);
     let t2 = Instant::now();
     for _ in 0..n {
