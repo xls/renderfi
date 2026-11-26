@@ -1020,7 +1020,7 @@ fn rfRenderNodeToTarget -> RfResult thread=owner "Draw a node and its subtree in
   in uint32_t clearColor "Background of the target, straight alpha 0xAARRGGBB."
 end
 
-fn rfLoadImage -> RfResult thread=owner "Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."
+fn rfLoadImage -> RfResult thread=owner "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -1330,6 +1330,7 @@ type image : node "Pixels the app provides with Ui::set_image (a 3D view, a phot
   prop on-load string "" flags= "Action name sent when the src file has loaded."
   prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
+  prop playing bool true flags=paint "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."
 end
 
 type include : box "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then."

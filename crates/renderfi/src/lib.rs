@@ -404,6 +404,11 @@ impl Ui {
     /// so backends upload only what changed (a 3D view can update every frame).
     pub fn set_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
         self.loader.forget(name);
+        self.store_image(name, width, height, pixels);
+    }
+
+    /// Put pixels under a name without stopping its animation.
+    fn store_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
         let img = match self.images.get(name) {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
@@ -519,6 +524,9 @@ impl Ui {
             focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        // animated images show the frames that are due; with the new layout
+        // they know which nodes are on screen (images.rs)
+        self.advance_animations();
         rf_trace::counter!("nodes", stats.nodes);
         rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
         rf_trace::counter!("relayout", stats.relayout as u8);

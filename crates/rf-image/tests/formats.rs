@@ -8,10 +8,6 @@ use rf_image::{DecodeOptions, DecoderProvider, EncodeOptions, ImageBuf, Orientat
 
 // ---- PNG ---------------------------------------------------------------
 
-fn sample16(x: u32, y: u32, ch: u32) -> u32 {
-    ((x * 37 + y * 91 + ch * 53) * 2179) % 65536
-}
-
 /// The pixel gen.py wrote at (x, y), straight RGBA8.
 fn png_expected(color: u8, depth: u32, trns: bool, x: u32, y: u32) -> [u8; 4] {
     let raw = |x, y, ch| sample16(x, y, ch) >> (16 - depth);
@@ -256,8 +252,13 @@ fn decode_hdr() {
     let mut f = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nEXPOSURE=1.0\n\n-Y 2 +X 3\n".to_vec();
     f.extend_from_slice(&[128, 128, 128, 129, 128, 0, 0, 130, 0, 0, 0, 0]);
     f.extend_from_slice(&[0, 0, 128, 128, 64, 64, 64, 129, 255, 255, 255, 136]);
-    let img = still(&f, "a.hdr");
-    // Linear values are clamped to 0..1 and encoded as sRGB.
+    // Values above 1.0 are tone mapped by default, kept in a deep decode.
+    let toned = still(&f, "a.hdr");
+    assert!(px(&toned, 1, 0)[0] < 255 && px(&toned, 1, 0)[0] > px(&toned, 0, 0)[0]);
+    let d = deep(&f, "a.hdr");
+    assert_eq!((d.format(), d.rgba_f32(1, 0), d.rgba_f32(0, 1)), (rf_image::DeepFormat::RgbaF16, [2.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.5, 1.0]));
+    let img = still_clip(&f, "a.hdr");
+    // Clip: linear values are clamped to 0..1 and encoded as sRGB.
     assert_eq!(px(&img, 0, 0), [255, 255, 255, 255]);
     assert_eq!(px(&img, 1, 0), [255, 0, 0, 255]);
     assert_eq!(px(&img, 2, 0), [0, 0, 0, 255]);
@@ -274,7 +275,7 @@ fn decode_hdr() {
         f.extend_from_slice(&[128 + 8, 0]);
         f.extend_from_slice(&[128 + 8, 129]);
     }
-    let img = still(&f, "b.hdr");
+    let img = still_clip(&f, "b.hdr");
     assert_eq!((img.width(), img.height()), (8, 2));
     assert_eq!(px(&img, 0, 0)[0], 255);
     assert_near(px(&img, 0, 1), [188, 0, 0, 255], 1, "0.5 red");
@@ -344,7 +345,7 @@ fn decode_psd() {
     for v in [1.5f32, 0.25, 0.0] {
         data.extend_from_slice(&v.to_be_bytes());
     }
-    assert_near(px(&still(&psd(3, 1, 1, 32, 3, None, 0, &data), "f.psd"), 0, 0), [255, 137, 0, 255], 1, "float");
+    assert_near(px(&still_clip(&psd(3, 1, 1, 32, 3, None, 0, &data), "f.psd"), 0, 0), [255, 137, 0, 255], 1, "float");
 }
 
 // ---- DDS ---------------------------------------------------------------
@@ -420,8 +421,10 @@ fn decode_dds() {
     for v in [4.0f32, 0.5, 0.125, 1.0] {
         f32s.extend_from_slice(&v.to_le_bytes());
     }
-    let img = still(&dds(1, 1, 0x4, b"DX10", 0, [0; 4], Some(2), &f32s), "e.dds");
-    assert_near(px(&img, 0, 0), [255, 188, 99, 255], 1, "float");
+    let file = dds(1, 1, 0x4, b"DX10", 0, [0; 4], Some(2), &f32s);
+    assert_near(px(&still_clip(&file, "e.dds"), 0, 0), [255, 188, 99, 255], 1, "float");
+    assert!(px(&still(&file, "e.dds"), 0, 0)[0] < 255, "tone mapped");
+    assert_eq!(deep(&file, "e.dds").rgba_f32(0, 0), [4.0, 0.5, 0.125, 1.0]);
 }
 
 // ---- BMP ---------------------------------------------------------------

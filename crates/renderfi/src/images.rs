@@ -1,13 +1,15 @@
-//! Image files for `<image src="name"/>`: decode PNG, JPEG and the other
-//! rf-image formats, on the calling thread or on worker threads.
+//! Image files for `<image src="name"/>`: decode PNG, JPEG, GIF, WebP and
+//! the other rf-image formats, on the calling thread or on worker threads.
+//! Animated files (GIF, APNG, WebP) play: their frames are decoded ahead
+//! on the worker threads and shown by `update` when they are due.
 //!
 //! Decoding goes through an [`rf_image::Registry`], so an app can add its
 //! own decoders (`ui.decoders_mut().add_decoder_first(...)`). Errors never
 //! panic: they are returned and also reported by `take_warnings`.
 
 use crate::Ui;
-use rf_image::{CancelToken, DecodeOptions, Error, ImageBuf, Registry, Source};
-use std::collections::HashMap;
+use rf_image::{AnimFrame, AnimationDecoder, CancelToken, DecodeOptions, Error, ImageBuf, Loaded, Registry, Source};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -21,13 +23,127 @@ pub(crate) enum Input {
     Asset(Arc<dyn crate::AssetSource>, String),
 }
 
+/// A decoded file: a still image, or the first frame of an animation and
+/// the decoder for the others.
+enum Decoded {
+    Still(ImageBuf),
+    Animated(AnimFrame, Box<dyn AnimationDecoder>),
+}
+
 struct Done {
     name: String,
     ticket: u64,
-    result: Result<ImageBuf, Error>,
+    result: Result<Decoded, Error>,
 }
 
-/// Decoders, and the worker threads for `load_image_async`.
+/// Frames decoded ahead of time, shared with the worker that decodes them.
+struct Ahead {
+    /// `None` while a worker holds it, or once every frame is cached.
+    decoder: Option<Box<dyn AnimationDecoder>>,
+    /// Frames after the one on screen, in order.
+    queue: VecDeque<AnimFrame>,
+    /// A job for this animation is queued or running.
+    busy: bool,
+    error: Option<Error>,
+}
+
+/// Slack when comparing frame times (seconds).
+const EPSILON: f64 = 1e-6;
+
+/// Frames kept decoded ahead of the one on screen.
+const AHEAD: usize = 3;
+/// Animations up to this many bytes of pixels keep all frames after the
+/// first pass, so later passes decode nothing.
+const CACHE_BYTES: usize = 64 << 20;
+
+/// An animated image on its way: which frame shows and when the next one is due.
+pub(crate) struct Player {
+    ahead: Arc<Mutex<Ahead>>,
+    frames: usize,
+    /// Passes to play; 0 = forever.
+    loops: u32,
+    /// Index of the frame on screen and the passes finished.
+    shown: usize,
+    plays: u32,
+    /// Ui time (seconds) when the next frame should show.
+    due: f64,
+    /// Time left until `due` while paused or off screen.
+    paused: Option<f64>,
+    /// Every frame, filled during the first pass when they fit in `CACHE_BYTES`.
+    cache: Option<Vec<Arc<AnimFrame>>>,
+    finished: bool,
+}
+
+impl Player {
+    fn new(first: &AnimFrame, decoder: Box<dyn AnimationDecoder>, now: f64) -> Player {
+        let frames = decoder.frame_count().max(1);
+        let loops = decoder.loop_count();
+        let bytes = (decoder.width() as usize * decoder.height() as usize * 4).saturating_mul(frames);
+        let cache = (bytes <= CACHE_BYTES).then(|| {
+            let mut c = Vec::with_capacity(frames);
+            c.push(Arc::new(first.clone()));
+            c
+        });
+        Player {
+            ahead: Arc::new(Mutex::new(Ahead { decoder: Some(decoder), queue: VecDeque::new(), busy: false, error: None })),
+            frames,
+            loops,
+            shown: 0,
+            plays: 0,
+            due: now + first.display_ms() as f64 / 1000.0,
+            paused: None,
+            cache,
+            finished: false,
+        }
+    }
+
+    fn cached(&self) -> bool {
+        self.cache.as_ref().is_some_and(|c| c.len() == self.frames)
+    }
+
+    /// The frame after the one on screen, if it is decoded.
+    fn take_next(&mut self) -> Option<Arc<AnimFrame>> {
+        let next = (self.shown + 1) % self.frames;
+        if self.cached() {
+            return self.cache.as_ref().and_then(|c| c.get(next).cloned());
+        }
+        let frame = Arc::new(self.ahead.lock().ok()?.queue.pop_front()?);
+        if let Some(c) = &mut self.cache
+            && c.len() == next
+        {
+            c.push(frame.clone());
+            if c.len() == self.frames
+                && let Ok(mut a) = self.ahead.lock()
+            {
+                // all frames kept: the decoder is not needed any more
+                a.decoder = None;
+                a.queue.clear();
+            }
+        }
+        Some(frame)
+    }
+
+    /// The frames to decode next, when the queue runs low.
+    fn want_frames(&self) -> Option<Arc<Mutex<Ahead>>> {
+        if self.cached() || self.finished {
+            return None;
+        }
+        let mut a = self.ahead.lock().ok()?;
+        if a.busy || a.decoder.is_none() || a.queue.len() >= AHEAD || a.error.is_some() {
+            return None;
+        }
+        a.busy = true;
+        Some(self.ahead.clone())
+    }
+
+    /// True when the next frame is not decoded yet.
+    fn stalled(&self) -> bool {
+        !self.cached() && self.ahead.lock().is_ok_and(|a| a.queue.is_empty() && a.error.is_none())
+    }
+}
+
+/// Decoders, the worker threads for async loads and animation frames, and
+/// the animations that play.
 pub(crate) struct Loader {
     registry: Registry,
     pool: crate::pool::Pool,
@@ -36,6 +152,7 @@ pub(crate) struct Loader {
     pending: HashMap<String, (u64, CancelToken)>,
     next_ticket: u64,
     pub(crate) notify: Option<Notify>,
+    players: HashMap<String, Player>,
 }
 
 impl Default for Loader {
@@ -50,6 +167,7 @@ impl Default for Loader {
             pending: HashMap::new(),
             next_ticket: 0,
             notify: None,
+            players: HashMap::new(),
         }
     }
 }
@@ -64,11 +182,13 @@ impl Drop for Loader {
 }
 
 impl Loader {
-    /// Forget an async load (the image was set or removed meanwhile).
+    /// Forget an async load and stop an animation (the image was set or
+    /// removed meanwhile).
     pub(crate) fn forget(&mut self, name: &str) {
         if let Some((_, cancel)) = self.pending.remove(name) {
             cancel.cancel();
         }
+        self.players.remove(name);
     }
 
     pub(crate) fn submit(&mut self, name: &str, input: Input) {
@@ -91,21 +211,81 @@ impl Loader {
             }
         });
     }
+
+    /// Decode the next frames of an animation on a worker.
+    fn decode_frames(&self, ahead: Arc<Mutex<Ahead>>) {
+        let notify = self.notify.clone();
+        self.pool.run(move || {
+            decode_ahead(&ahead);
+            if let Some(f) = &notify {
+                f();
+            }
+        });
+    }
 }
 
-fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken) -> Result<ImageBuf, Error> {
-    static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    rf_trace::zone!("image.decode");
-    rf_trace::counter!("images decoded", DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
-    let opts = DecodeOptions::with_cancel(cancel.clone());
-    match input {
-        Input::Bytes(b) => registry.decode(&Source::from_vec(b, None), &opts),
-        Input::File(p) => registry.decode(&Source::from_path(p)?, &opts),
+/// Fill the queue of an animation. The decoder is taken out while it
+/// works, so the UI thread never waits for a frame decode.
+fn decode_ahead(ahead: &Arc<Mutex<Ahead>>) {
+    rf_trace::zone!("image.frames");
+    let Some((mut dec, queued)) = ahead.lock().ok().and_then(|mut a| Some((a.decoder.take()?, a.queue.len()))) else { return };
+    let mut frames = Vec::new();
+    let mut error = None;
+    let mut rewound = false;
+    // a strong count of 1 means the player is gone: stop
+    while queued + frames.len() < AHEAD && Arc::strong_count(ahead) > 1 {
+        match dec.next_frame() {
+            Ok(Some(f)) => {
+                frames.push(f);
+                rewound = false;
+            }
+            // the end of a pass: start again (twice in a row: no frames at all)
+            Ok(None) if !rewound => {
+                rewound = true;
+                if let Err(e) = dec.rewind() {
+                    error = Some(e);
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
+    }
+    if let Ok(mut a) = ahead.lock() {
+        a.queue.extend(frames);
+        a.decoder = Some(dec);
+        a.error = a.error.take().or(error);
+        a.busy = false;
+    }
+}
+
+fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken) -> Result<Decoded, Error> {
+    let src = match input {
+        Input::Bytes(b) => Source::from_vec(b, None),
+        Input::File(p) => Source::from_path(p)?,
         Input::Asset(src, path) => {
             let missing = || Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{path}: no such asset")));
             let bytes = src.read(&path).ok_or_else(missing)?;
             // the name helps formats without a signature (TGA)
-            registry.decode(&Source::from_bytes(&bytes, Some(PathBuf::from(&path))), &opts)
+            Source::from_vec(bytes.into_owned(), Some(PathBuf::from(&path)))
+        }
+    };
+    decode_source(registry, &src, cancel)
+}
+
+/// Decode a file: a still image, or the first frame of an animation.
+fn decode_source(registry: &Registry, src: &Source<'static>, cancel: &CancelToken) -> Result<Decoded, Error> {
+    static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    rf_trace::zone!("image.decode");
+    rf_trace::counter!("images decoded", DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+    match registry.load(src, &DecodeOptions::with_cancel(cancel.clone()))? {
+        Loaded::Still(img) => Ok(Decoded::Still(img)),
+        Loaded::Animated(mut dec) => {
+            let first = dec.next_frame()?.ok_or_else(|| Error::Corrupt("animation without frames".into()))?;
+            Ok(Decoded::Animated(first, dec))
         }
     }
 }
@@ -122,11 +302,18 @@ impl Ui {
         &mut self.loader.registry
     }
 
-    /// Decode an image file in memory (PNG, JPEG, BMP, ...) and show it in
-    /// `<image src="name"/>`. On failure the image is left as it was, and
-    /// the error is returned and reported as a warning.
+    /// Decode an image file in memory (PNG, JPEG, GIF, WebP, ...) and show
+    /// it in `<image src="name"/>`. Animated files (GIF, APNG, WebP) play.
+    /// On failure the image is left as it was, and the error is returned
+    /// and reported as a warning.
     pub fn load_image(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
-        let r = self.loader.registry.decode(&Source::from_bytes(bytes, None), &DecodeOptions::default());
+        let opts = DecodeOptions::default();
+        let r = match self.loader.registry.load(&Source::from_bytes(bytes, None), &opts) {
+            Ok(Loaded::Still(img)) => Ok(Decoded::Still(img)),
+            // an animation goes on decoding later: it needs its own copy of the bytes
+            Ok(Loaded::Animated(_)) => decode_source(&self.loader.registry, &Source::from_vec(bytes.to_vec(), None), &opts.cancel),
+            Err(e) => Err(e),
+        };
         self.finish_load(name, r)
     }
 
@@ -134,7 +321,7 @@ impl Ui {
     /// without a signature (TGA).
     pub fn load_image_file(&mut self, name: &str, path: impl AsRef<Path>) -> Result<(), Error> {
         let path = path.as_ref();
-        let r = Source::from_path(path).and_then(|s| self.loader.registry.decode(&s, &DecodeOptions::default()));
+        let r = Source::from_path(path).and_then(|s| decode_source(&self.loader.registry, &s, &CancelToken::new()));
         self.finish_load(name, r)
     }
 
@@ -155,18 +342,49 @@ impl Ui {
         self.loader.pending.len()
     }
 
-    /// Called on a worker thread each time an async decode ends, so an
-    /// event loop can wake up and call `update` (for example with
-    /// `rf_platform::Waker::wake`). Set it before the first async load.
+    /// Called on a worker thread each time an async decode ends (and when
+    /// frames of an animation are ready), so an event loop can wake up and
+    /// call `update` (for example with `rf_platform::Waker::wake`). Set it
+    /// before the first async load.
     pub fn set_image_loaded_callback(&mut self, f: impl Fn() + Send + Sync + 'static) {
         self.loader.notify = Some(Arc::new(f));
     }
 
-    fn finish_load(&mut self, name: &str, r: Result<ImageBuf, Error>) -> Result<(), Error> {
+    /// The index of the frame on screen and the frame count of the
+    /// animated image `name`; `None` when it is not animated.
+    pub fn animation_frame(&self, name: &str) -> Option<(usize, usize)> {
+        self.loader.players.get(name).map(|p| (p.shown, p.frames))
+    }
+
+    /// Seconds until an animated image shows its next frame; `None` when no
+    /// animation plays. An event loop that sleeps until the next event
+    /// wakes up after this long and calls `update` (rf-app's
+    /// `AppWindow::timeout` does). Paused, finished and off-screen
+    /// animations do not count.
+    pub fn next_frame_in(&self) -> Option<f64> {
+        let now = self.now();
+        let waits = self.loader.players.values().filter(|p| p.paused.is_none() && !p.finished).map(|p| {
+            // a late frame that is still decoding: look again soon
+            if now + EPSILON >= p.due && p.stalled() { 0.01 } else { (p.due - now).max(0.0) }
+        });
+        waits.reduce(f64::min)
+    }
+
+    fn finish_load(&mut self, name: &str, r: Result<Decoded, Error>) -> Result<(), Error> {
         match r {
-            Ok(img) => {
+            Ok(Decoded::Still(img)) => {
                 let (w, h, px) = img.into_parts();
                 self.set_image(name, w, h, px);
+                Ok(())
+            }
+            Ok(Decoded::Animated(first, dec)) => {
+                let player = Player::new(&first, dec, self.now());
+                let (w, h, px) = first.image.into_parts();
+                self.set_image(name, w, h, px);
+                if let Some(ahead) = player.want_frames() {
+                    self.loader.decode_frames(ahead);
+                }
+                self.loader.players.insert(name.to_string(), player);
                 Ok(())
             }
             Err(e) => {
@@ -193,6 +411,56 @@ impl Ui {
             }
             let r = self.finish_load(&d.name, d.result).map_err(|e| e.to_string());
             self.asset_image_done(&d.name, r); // images of asset files (assets/mod.rs)
+        }
+    }
+
+    /// Move animations on: show each frame that is due. An animation whose
+    /// nodes are all off screen or have `playing="false"` waits where it
+    /// is. Called by `update`.
+    pub(crate) fn advance_animations(&mut self) {
+        if self.loader.players.is_empty() {
+            return;
+        }
+        rf_trace::zone!("image.animate");
+        let now = self.now();
+        let active = self.frame.playing_images(&self.ctx, &self.input.scroll, self.viewport);
+        let mut show = Vec::new();
+        let mut jobs = Vec::new();
+        for (name, p) in &mut self.loader.players {
+            if !active.contains(name.as_str()) {
+                if p.paused.is_none() {
+                    p.paused = Some((p.due - now).max(0.0));
+                }
+                continue;
+            }
+            if let Some(left) = p.paused.take() {
+                p.due = now + left;
+            }
+            // (a microsecond of slack: 0.1 + 0.2 must reach 0.3)
+            if !p.finished && now + EPSILON >= p.due {
+                let next = (p.shown + 1) % p.frames;
+                if next == 0 && p.loops > 0 && p.plays + 1 >= p.loops {
+                    p.finished = true; // the last frame stays
+                } else if let Some(frame) = p.take_next() {
+                    p.plays += u32::from(next == 0);
+                    p.shown = next;
+                    // after a long stall (or a busy app) frames do not rush to catch up
+                    let from = if now - p.due > 0.25 { now } else { p.due };
+                    p.due = from + frame.display_ms() as f64 / 1000.0;
+                    show.push((name.clone(), frame));
+                }
+            }
+            if let Some(e) = p.ahead.lock().ok().and_then(|mut a| a.error.take()) {
+                self.frame.warn(format!("image '{name}': {e}"));
+            }
+            jobs.extend(p.want_frames());
+        }
+        for ahead in jobs {
+            self.loader.decode_frames(ahead);
+        }
+        for (name, frame) in show {
+            let img = &frame.image;
+            self.store_image(&name, img.width(), img.height(), img.pixels().to_vec());
         }
     }
 }
@@ -276,6 +544,90 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         ui.update(100.0, 100.0);
         assert_eq!(ui.images["photo"].pixels, vec![0xFF00_0000]);
+    }
+
+    const GIF: &[u8] = include_bytes!("../../rf-image/tests/data/anim.gif");
+
+    /// Update at `t` seconds; wait for frame `want` while frames still
+    /// decode on the worker threads (at most a second).
+    fn frame_at(ui: &mut Ui, t: f64, want: usize) -> usize {
+        ui.set_time(t);
+        let start = std::time::Instant::now();
+        loop {
+            ui.update(100.0, 100.0);
+            let shown = ui.animation_frame("gif").map_or(usize::MAX, |f| f.0);
+            // wait only while the next frame is still decoding
+            let decoding = ui.loader.players.get("gif").is_some_and(|p| p.stalled());
+            if shown == want || !decoding || start.elapsed().as_secs_f64() > 1.0 {
+                return shown;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn animated_gif_plays_through_the_frame_clock() {
+        // 4 frames of 100, 200, 300 and 100 ms (50 ms shows as 100), 3 plays
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(r#"<box><image id="a" src="gif"/></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.set_time(0.0);
+        ui.load_image("gif", GIF).unwrap();
+        ui.update(100.0, 100.0);
+        assert_eq!(ui.animation_frame("gif"), Some((0, 4)));
+        let id = ui.images["gif"].id();
+        assert!((ui.next_frame_in().unwrap() - 0.1).abs() < 1e-9);
+        assert_eq!(frame_at(&mut ui, 0.05, 1), 0, "not due yet");
+        assert_eq!(frame_at(&mut ui, 0.1, 1), 1);
+        assert_eq!(frame_at(&mut ui, 0.3, 2), 2);
+        assert_eq!(frame_at(&mut ui, 0.6, 3), 3);
+        // the same image, a new version: a GPU backend uploads the new frame only
+        assert_eq!((ui.images["gif"].id(), ui.images["gif"].version()), (id, 4));
+        // two more passes, then the last frame stays
+        let mut t = 0.7;
+        for pass in 1..3 {
+            for f in 0..4 {
+                assert_eq!(frame_at(&mut ui, t, f), f, "pass {pass}");
+                t += [0.1, 0.2, 0.3, 0.1][f];
+            }
+        }
+        assert_eq!(frame_at(&mut ui, t + 5.0, 0), 3, "finished on the last frame");
+        assert_eq!(ui.next_frame_in(), None);
+        // set_image stops the animation
+        ui.set_image("gif", 1, 1, vec![0]);
+        assert_eq!(ui.animation_frame("gif"), None);
+    }
+
+    #[test]
+    fn animations_wait_off_screen_and_when_paused() {
+        let mut ui = Ui::with_threads(1);
+        ui.set_stylesheet("t", ".away { margin: 0 0 0 500 }").unwrap();
+        let root = ui.load_markup(r#"<box style="align-items: flex-start"><image id="a" class="away" src="gif"/></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.set_time(0.0);
+        ui.load_image_async("gif", GIF.to_vec());
+        while ui.images_loading() > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.update(100.0, 100.0);
+        }
+        assert_eq!(frame_at(&mut ui, 5.0, 1), 0, "off screen: no progress");
+        assert_eq!(ui.next_frame_in(), None);
+        // on screen (from 5.0) it goes on from where it stopped: 100 ms left
+        let a = ui.find("a").unwrap();
+        ui.remove_class(a, "away").unwrap();
+        assert_eq!(frame_at(&mut ui, 5.0, 1), 0);
+        assert_eq!(frame_at(&mut ui, 5.05, 1), 0);
+        assert_eq!(frame_at(&mut ui, 5.1, 1), 1);
+        // playing="false" pauses with 100 of the 200 ms left; true resumes
+        ui.set(a, "playing", false).unwrap();
+        assert_eq!(frame_at(&mut ui, 5.2, 2), 1);
+        assert_eq!(frame_at(&mut ui, 9.0, 2), 1);
+        assert_eq!(ui.next_frame_in(), None);
+        ui.set(a, "playing", true).unwrap();
+        assert_eq!(frame_at(&mut ui, 9.0, 2), 1);
+        assert!((ui.next_frame_in().unwrap() - 0.1).abs() < 1e-9);
+        assert_eq!(frame_at(&mut ui, 9.05, 2), 1);
+        assert_eq!(frame_at(&mut ui, 9.1, 2), 2);
     }
 
     #[test]
