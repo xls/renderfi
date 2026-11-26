@@ -39,8 +39,53 @@ pub use hint::{Fit, Zone, Zones};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct GlyphId(pub u16);
 
+/// A font of a [`FontCollection`], plus how to draw its glyphs.
+///
+/// The low bits number the font. The top bits are flags that travel with
+/// every glyph, so renderers need no extra data:
+/// - [`FontId::SYSTEM`]: a system font (loaded on first use);
+/// - [`FontId::BOLD`], [`FontId::OBLIQUE`]: make the face bolder or slanted
+///   when drawing (the font has no such face);
+/// - [`FontId::COLOR`]: this glyph is a colour glyph (drawn from the font's
+///   colour tables, not as an outline in the text colour).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct FontId(pub u32);
+
+impl FontId {
+    pub const SYSTEM: u32 = 1 << 31;
+    pub const BOLD: u32 = 1 << 30;
+    pub const OBLIQUE: u32 = 1 << 29;
+    pub const COLOR: u32 = 1 << 28;
+    const STYLE: u32 = Self::BOLD | Self::OBLIQUE | Self::COLOR;
+
+    /// The font without the drawing flags.
+    #[inline]
+    pub fn face(self) -> FontId {
+        FontId(self.0 & !Self::STYLE)
+    }
+    #[inline]
+    pub fn with(self, flags: u32) -> FontId {
+        FontId(self.0 | flags)
+    }
+    #[inline]
+    pub fn is_color(self) -> bool {
+        self.0 & Self::COLOR != 0
+    }
+    #[inline]
+    pub fn synth_bold(self) -> bool {
+        self.0 & Self::BOLD != 0
+    }
+    #[inline]
+    pub fn synth_oblique(self) -> bool {
+        self.0 & Self::OBLIQUE != 0
+    }
+}
+
+/// How much bolder a synthetic bold face is, in em (the stroke grows by
+/// this much in total).
+pub const SYNTH_BOLD_EM: f32 = 1.0 / 28.0;
+/// How far a synthetic oblique face leans: x moves by this times y.
+pub const SYNTH_OBLIQUE_SKEW: f32 = 0.2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontError {
@@ -174,6 +219,17 @@ impl Font {
     pub fn outline_fitted(&self, glyph: GlyphId, fit: &Fit, sink: &mut dyn OutlineSink) -> bool {
         hint::outline_fitted(self, glyph, fit, sink)
     }
+    /// Like [`Font::outline_fitted`], with the faces a font lacks made from
+    /// this one: `bold` widens every stroke by [`SYNTH_BOLD_EM`], `oblique`
+    /// leans the glyph by [`SYNTH_OBLIQUE_SKEW`]. Advances do not change.
+    pub fn outline_styled(&self, glyph: GlyphId, fit: &Fit, bold: bool, oblique: bool, sink: &mut dyn OutlineSink) -> bool {
+        let bold = if bold { SYNTH_BOLD_EM } else { 0.0 };
+        if oblique {
+            hint::outline_styled(self, glyph, fit, bold, &mut Lean(sink))
+        } else {
+            hint::outline_styled(self, glyph, fit, bold, sink)
+        }
+    }
     /// The heights that hinting aligns to. Measured from the outlines on
     /// first use, then kept.
     pub fn zones(&self) -> &Zones {
@@ -204,6 +260,28 @@ impl Font {
     }
 }
 
+/// Leans an outline to the right (a synthetic oblique face).
+struct Lean<'a>(&'a mut dyn OutlineSink);
+
+impl OutlineSink for Lean<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to(x + SYNTH_OBLIQUE_SKEW * y, y)
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to(x + SYNTH_OBLIQUE_SKEW * y, y)
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.0.quad_to(cx + SYNTH_OBLIQUE_SKEW * cy, cy, x + SYNTH_OBLIQUE_SKEW * y, y)
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        let k = SYNTH_OBLIQUE_SKEW;
+        self.0.cubic_to(c1x + k * c1y, c1y, c2x + k * c2y, c2y, x + k * y, y)
+    }
+    fn close(&mut self) {
+        self.0.close()
+    }
+}
+
 /// Fonts by id plus the fallback chain used for characters the primary font lacks.
 #[derive(Clone, Default)]
 pub struct FontCollection {
@@ -219,8 +297,20 @@ impl FontCollection {
         self.fonts.push(font);
         FontId(self.fonts.len() as u32 - 1)
     }
+    /// The font of `id` (its drawing flags are ignored).
+    #[inline]
     pub fn get(&self, id: FontId) -> Option<&Font> {
-        self.fonts.get(id.0 as usize)
+        self.fonts.get(id.face().0 as usize)
+    }
+    /// The outline of a glyph as `id` asks for it: fitted to the pixel grid
+    /// (see [`Fit`]; `Fit::default()` for the plain outline), and bolder or
+    /// slanted when `id` has [`FontId::BOLD`] or [`FontId::OBLIQUE`].
+    pub fn outline(&self, id: FontId, glyph: GlyphId, fit: &Fit, sink: &mut dyn OutlineSink) -> bool {
+        let Some(font) = self.get(id) else { return false };
+        if id.0 & (FontId::BOLD | FontId::OBLIQUE) == 0 {
+            return font.outline_fitted(glyph, fit, sink);
+        }
+        font.outline_styled(glyph, fit, id.synth_bold(), id.synth_oblique(), sink)
     }
     pub fn len(&self) -> usize {
         self.fonts.len()

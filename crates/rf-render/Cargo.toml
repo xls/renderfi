@@ -9,3 +9,5 @@ description = "renderfi display list and backends (fatmap CPU backend first)"
 rf-util = { path = "../rf-util" }
 fatmap-sys = { path = "../fatmap-sys" }
 rf-text = { path = "../rf-text" }
+rf-svg = { path = "../rf-svg" }
+rf-image = { path = "../rf-image" }

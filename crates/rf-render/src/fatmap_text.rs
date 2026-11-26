@@ -162,7 +162,7 @@ impl TextCache {
             let Some(font) = fonts.get(g.font) else { continue };
             let entry = self.outlines.entry((g.font, g.glyph)).or_insert_with(|| {
                 let p = Path2D::new();
-                font.outline(g.glyph, &mut PathSink(&p)).then_some(p)
+                fonts.outline(g.font, g.glyph, &rf_text::Fit::default(), &mut PathSink(&p)).then_some(p)
             });
             let Some(outline) = entry else { continue };
             let k = g.size / font.metrics().units_per_em.max(1) as f32;

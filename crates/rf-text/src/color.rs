@@ -144,9 +144,9 @@ impl Font {
     }
 
     /// True when colour glyphs of this font can use the text colour
-    /// (layered glyphs can; pictures cannot).
+    /// (layered and SVG glyphs can; pictures cannot).
     pub fn color_uses_foreground(&self) -> bool {
-        self.info.color.colr.is_some()
+        self.info.color.colr.is_some() || self.info.color.svg.is_some()
     }
 
     /// How `glyph` is drawn. When a font has several colour tables the

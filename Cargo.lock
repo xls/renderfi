@@ -98,6 +98,8 @@ name = "rf-render"
 version = "0.1.0"
 dependencies = [
  "fatmap-sys",
+ "rf-image",
+ "rf-svg",
  "rf-text",
  "rf-util",
 ]
