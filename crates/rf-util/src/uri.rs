@@ -60,6 +60,20 @@ pub fn paths_to_uri_list<P: AsRef<Path>>(paths: &[P]) -> String {
     paths.iter().map(|p| path_to_file_uri(p.as_ref()) + "\r\n").collect()
 }
 
+/// True when two MIME types are the same, ignoring case and spaces
+/// (`text/plain; charset=UTF-8` is `text/plain;charset=utf-8`).
+pub fn same_mime(a: &str, b: &str) -> bool {
+    let mut x = a.bytes().filter(|c| !c.is_ascii_whitespace());
+    let mut y = b.bytes().filter(|c| !c.is_ascii_whitespace());
+    loop {
+        match (x.next(), y.next()) {
+            (None, None) => return true,
+            (Some(p), Some(q)) if p.eq_ignore_ascii_case(&q) => {}
+            _ => return false,
+        }
+    }
+}
+
 fn percent_decode(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -131,6 +145,13 @@ mod tests {
         assert_eq!(file_uri_to_path("file:///%C3%A9t%C3%A9"), Some(PathBuf::from("/été")));
         let list = "file:///a\r\nhttp://b\r\nfile:///c%25d\r\n";
         assert_eq!(uri_list_paths(list), [PathBuf::from("/a"), PathBuf::from("/c%d")]);
+    }
+
+    #[test]
+    fn mime_names_compare_loosely() {
+        assert!(same_mime("text/plain;charset=utf-8", "Text/Plain; charset=UTF-8"));
+        assert!(!same_mime("text/plain", "text/plain;charset=utf-8"));
+        assert!(!same_mime("image/png", "image/pn"));
     }
 
     #[test]

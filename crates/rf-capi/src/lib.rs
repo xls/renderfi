@@ -1278,6 +1278,9 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "enter" => RF_ACTION_ENTER,
             "leave" => RF_ACTION_LEAVE,
             "emit" => RF_ACTION_EMIT,
+            "drop-enter" => RF_ACTION_DROP_ENTER,
+            "drop-leave" => RF_ACTION_DROP_LEAVE,
+            "drop" => RF_ACTION_DROP,
             _ => RF_ACTION_CLICK,
         };
         unsafe {

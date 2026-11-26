@@ -8,6 +8,7 @@
 use crate::{NodeId, Ui, atoms};
 use rf_core::{Atom, Value};
 use rf_markup::state;
+use rf_util::uri::same_mime;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -61,6 +62,44 @@ pub enum Input {
     Text(String),
     /// An input method's composition (not committed yet). Empty text clears it.
     ImePreedit(String),
+    /// The system took the pointer (an OS drag started, a touch was
+    /// cancelled). Ends a press without a click, a text selection drag, a
+    /// splitter drag, and a running `on-drag` drag (with "drag-cancel").
+    PointerCancel,
+    /// A drag from another app or window entered the window. `mimes` are
+    /// the MIME types it offers. Nodes with `on-drop` that take one of them
+    /// become drop targets as the drag moves over them (see [`Ui::drop_accept`]).
+    DropEnter { x: f32, y: f32, mimes: Vec<String> },
+    /// The drag moved over the window.
+    DropMove { x: f32, y: f32 },
+    /// The drag left the window or was cancelled.
+    DropLeave,
+    /// The user dropped. `data` is in format `mime` (the one the app
+    /// accepted; text is `text/plain;charset=utf-8`).
+    Drop { x: f32, y: f32, mime: String, data: Vec<u8> },
+}
+
+/// The MIME type of UTF-8 text. Platforms give dropped text in it.
+const TEXT_MIME: &str = "text/plain;charset=utf-8";
+
+/// What a drop target matched with: tells how to make the payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DropKind {
+    /// `files`: the file paths of a uri-list.
+    Files,
+    /// `uri`: the URIs of a uri-list (file URIs as paths).
+    Uris,
+    /// Text and other types: text if it is text, else no payload.
+    Data,
+}
+
+/// A drag from outside over the window.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DropState {
+    /// The offered MIME types.
+    mimes: Vec<String>,
+    /// The drop target: the handler node, its action, and the MIME type it takes.
+    target: Option<(NodeId, Arc<str>, String)>,
 }
 
 /// Something the user did that the app may act on.
@@ -72,6 +111,9 @@ pub struct Action {
     pub name: Arc<str>,
     /// "click", "press", "release", "change", "submit",
     /// "drag-start", "drag", "drag-end"... or "emit" (sent by a native widget).
+    /// `on-drop` sends "drop-enter" and "drop-leave" while a drag from
+    /// another app or window is over the node, and "drop" (with the
+    /// file paths or the text in `payload`) when it is dropped there.
     pub event: &'static str,
     /// The node that has the handler.
     pub node: NodeId,
@@ -136,6 +178,10 @@ pub(crate) struct InputState {
     pub pending: Vec<Action>,
     /// The modifier keys down now (from the last key or press event, or `set_modifiers`).
     pub mods: Modifiers,
+    /// A drag from another app or window is over the window.
+    pub dnd: Option<Box<DropState>>,
+    /// The last drop: MIME type and data (until the next drag enters).
+    pub last_drop: Option<(String, Vec<u8>)>,
 }
 
 /// Distance the pointer must move while pressed before a drag starts.
@@ -270,6 +316,18 @@ impl Ui {
                 actions.extend(self.insert_text(&t));
             }
             Input::ImePreedit(t) => self.set_preedit(t),
+            Input::PointerCancel => self.pointer_cancel(&mut actions),
+            Input::DropEnter { x, y, mimes } => {
+                self.input.last_drop = None;
+                self.input.dnd = Some(Box::new(DropState { mimes, target: None }));
+                self.drop_update(x, y, &mut actions);
+            }
+            Input::DropMove { x, y } => self.drop_update(x, y, &mut actions),
+            Input::DropLeave => {
+                self.drop_retarget(None, None, (0.0, 0.0), &mut actions);
+                self.input.dnd = None;
+            }
+            Input::Drop { x, y, mime, data } => self.drop(x, y, mime, data, &mut actions),
         }
         if let Some(e) = native_after {
             self.native_after(e); // native widgets (native.rs): pointer events
@@ -596,6 +654,104 @@ impl Ui {
         self.input.drag.as_ref().map(|(n, _)| *n)
     }
 
+    /// `Input::PointerCancel`: forget the press and its drags.
+    fn pointer_cancel(&mut self, out: &mut Vec<Action>) {
+        self.edit_pointer_up();
+        self.input.split = None;
+        let pressed = self.input.pressed.take();
+        self.set_state_chain(pressed, None, state::ACTIVE);
+        self.input.press_pos = None;
+        if let Some((node, name)) = self.input.drag.take() {
+            let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
+            out.push(Action { name, event: "drag-cancel", node, target: node, x, y, mods: self.input.mods, ..Default::default() });
+        }
+        self.input.pointer = None;
+        self.set_hovered(None);
+    }
+
+    /// The MIME type that the current drop target takes, `None` when the
+    /// drag is not over a node that takes it. Pass it to the window
+    /// (`rf_platform::Window::accept_drop`) after each `DropEnter` and
+    /// `DropMove`. Text is always `text/plain;charset=utf-8`.
+    pub fn drop_accept(&self) -> Option<String> {
+        self.input.dnd.as_ref()?.target.as_ref().map(|t| t.2.clone())
+    }
+
+    /// The node whose `on-drop` takes the drag that is over the window now.
+    pub fn drop_target(&self) -> Option<NodeId> {
+        self.input.dnd.as_ref()?.target.as_ref().map(|t| t.0)
+    }
+
+    /// The MIME type and data of the last drop (until the next drag
+    /// enters). For data that is not text, like an image/png.
+    pub fn drop_data(&self) -> Option<(&str, &[u8])> {
+        self.input.last_drop.as_ref().map(|(m, d)| (m.as_str(), d.as_slice()))
+    }
+
+    /// The nearest node at or above the one under (x, y) whose `on-drop`
+    /// takes one of `mimes`: (handler node, action, MIME type, kind, hit).
+    fn find_drop_target(&self, x: f32, y: f32, mimes: &[String]) -> Option<(NodeId, Arc<str>, String, DropKind, NodeId)> {
+        let hit = self.hit_test(x, y)?;
+        let mut cur = Some(hit);
+        while let Some(n) = cur {
+            if let Some(name) = self.handler_of(n, atoms::ON_DROP) {
+                let accept = match self.ctx.get(n, atoms::DROP_ACCEPT) {
+                    Ok(Value::String(s)) => s,
+                    _ => Arc::from(""),
+                };
+                if let Some((mime, kind)) = drop_accepts(&accept, mimes) {
+                    return Some((n, name, mime, kind, hit));
+                }
+            }
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+        }
+        None
+    }
+
+    /// `DropEnter` and `DropMove`: find the target under the pointer.
+    fn drop_update(&mut self, x: f32, y: f32, out: &mut Vec<Action>) {
+        let Some(dnd) = &self.input.dnd else { return };
+        let found = self.find_drop_target(x, y, &dnd.mimes);
+        let hit = found.as_ref().map(|f| f.4);
+        self.drop_retarget(found.map(|(n, name, mime, _, _)| (n, name, mime)), hit, (x, y), out);
+    }
+
+    /// Move the drop target to `new` (None: no target): leave the old
+    /// one, enter the new one, move `:drop-target`.
+    fn drop_retarget(&mut self, new: Option<(NodeId, Arc<str>, String)>, hit: Option<NodeId>, (x, y): (f32, f32), out: &mut Vec<Action>) {
+        let Some(d) = self.input.dnd.as_mut() else { return };
+        let old = std::mem::replace(&mut d.target, new.clone());
+        let (old_node, new_node) = (old.as_ref().map(|t| t.0), new.as_ref().map(|t| t.0));
+        if old_node == new_node {
+            return;
+        }
+        let mods = self.input.mods;
+        for ((node, name, _), event) in [(old, "drop-leave"), (new, "drop-enter")].into_iter().filter_map(|(t, e)| Some((t?, e))) {
+            out.push(Action { name, event, node, target: hit.unwrap_or(node), x, y, mods, ..Default::default() });
+        }
+        self.set_state_chain_single(old_node, new_node, state::DROP_TARGET);
+    }
+
+    /// `Drop`: send "drop" to the target under (x, y) that takes `mime`.
+    fn drop(&mut self, x: f32, y: f32, mime: String, data: Vec<u8>, out: &mut Vec<Action>) {
+        let found = self.find_drop_target(x, y, std::slice::from_ref(&mime));
+        let hit = found.as_ref().map(|f| f.4);
+        let kind = found.as_ref().map(|f| f.3);
+        // leave the old target if the drop lands elsewhere, and clear :drop-target
+        let target = found.as_ref().map(|(n, name, m, _, _)| (*n, name.clone(), m.clone()));
+        let old = self.input.dnd.take().and_then(|d| d.target);
+        let old_node = old.as_ref().map(|t| t.0);
+        if let Some((node, name, _)) = old.filter(|o| Some(o.0) != target.as_ref().map(|t| t.0)) {
+            out.push(Action { name, event: "drop-leave", node, target: hit.unwrap_or(node), x, y, mods: self.input.mods, ..Default::default() });
+        }
+        self.set_state_chain_single(old_node, None, state::DROP_TARGET);
+        if let (Some((node, name, _)), Some(kind), Some(hit)) = (target, kind, hit) {
+            let payload = drop_payload(&mime, &data, kind);
+            out.push(Action { name, event: "drop", node, target: hit, x, y, mods: self.input.mods, payload, ..Default::default() });
+        }
+        self.input.last_drop = Some((mime, data));
+    }
+
     /// The handler `prop` of `node`: set on the node, else its type's default
     /// (so a widget type can handle clicks without setting it on every node).
     pub(crate) fn handler_of(&self, node: NodeId, prop: Atom) -> Option<Arc<str>> {
@@ -626,5 +782,54 @@ impl Ui {
         if let Some((n, name)) = self.find_handler(node, prop) {
             out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
         }
+    }
+}
+
+/// Is `name` one of the names of text? Platforms convert all of them to
+/// UTF-8 `text/plain;charset=utf-8`, so that is the type to ask for.
+fn is_text_name(name: &str) -> bool {
+    [TEXT_MIME, "text/plain", "UTF8_STRING", "STRING", "TEXT"].iter().any(|t| same_mime(t, name))
+}
+
+/// What a node with `drop-accept="accept"` takes from the `offered` MIME
+/// types: the MIME type to ask for and how to read it. Tokens are tried in
+/// order; empty means "files text".
+fn drop_accepts(accept: &str, offered: &[String]) -> Option<(String, DropKind)> {
+    let accept = if accept.trim().is_empty() { "files text" } else { accept };
+    let find = |want: &str| offered.iter().find(|o| same_mime(o, want)).cloned();
+    let any_text = || offered.iter().any(|o| is_text_name(o)).then(|| (TEXT_MIME.to_string(), DropKind::Data));
+    accept.split_whitespace().find_map(|token| match token {
+        "files" => find("text/uri-list").map(|m| (m, DropKind::Files)),
+        "uri" => find("text/uri-list").or_else(|| find("text/x-moz-url")).map(|m| (m, DropKind::Uris)),
+        "text" => any_text(),
+        "html" => find("text/html").map(|m| (m, DropKind::Data)),
+        "image" => find("image/png")
+            .or_else(|| offered.iter().find(|o| o.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("image/"))).cloned())
+            .map(|m| (m, DropKind::Data)),
+        literal if literal.contains('/') && is_text_name(literal) => any_text(),
+        literal if literal.contains('/') => find(literal).map(|m| (m, DropKind::Data)),
+        _ => None,
+    })
+}
+
+/// The payload of a "drop": file paths (one per line) for files, the URIs
+/// as well for `uri`, the text for text types, else null.
+fn drop_payload(mime: &str, data: &[u8], kind: DropKind) -> Value {
+    let end = data.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+    let text = String::from_utf8_lossy(&data[..end]);
+    let is_list = same_mime(mime, "text/uri-list") || same_mime(mime, "text/x-moz-url");
+    match kind {
+        DropKind::Files | DropKind::Uris if is_list => {
+            let lines: Vec<String> = rf_util::uri::parse_uri_list(&text)
+                .into_iter()
+                .filter_map(|u| match rf_util::uri::file_uri_to_path(u) {
+                    Some(p) => Some(p.to_string_lossy().into_owned()),
+                    None => (kind == DropKind::Uris).then(|| u.to_string()),
+                })
+                .collect();
+            Value::String(lines.join("\n").into())
+        }
+        _ if is_text_name(mime) || mime.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("text/")) => Value::String(text.into()),
+        _ => Value::Null,
     }
 }
