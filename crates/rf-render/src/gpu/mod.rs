@@ -26,7 +26,9 @@
 //!    instance and `as_bytes(frame.clips)` into a buffer the vertex shader reads.
 //! 4. For each batch: bind its mask page and its color page (or any dummy
 //!    texture for [`NO_PAGE`]) and draw 4 vertices (triangle strip) times
-//!    `batch.count` instances, starting at instance `batch.first`.
+//!    `batch.count` instances, starting at instance `batch.first`. A batch
+//!    with `transformed` set needs the fragment shader built with
+//!    `TRANSFORMS`; every other batch uses the plain, faster one.
 //!
 //! The shaders in `shaders/ui.vert` and `shaders/ui.frag` define how the fields
 //! are used. Blending is premultiplied source-over on a UNORM target (not an
@@ -37,7 +39,9 @@
 //! # Transforms
 //!
 //! Without a transform an instance is in device pixels and nothing here costs
-//! anything. Inside a `PushTransform` the group's [`Clip`] entry carries the
+//! anything: such batches are even drawn with a fragment shader that has no
+//! transform code in it. (That code makes every pixel about 10% slower on
+//! the GPU, used or not, so only batches with a transform pay for it.) Inside a `PushTransform` the group's [`Clip`] entry carries the
 //! transform, and:
 //!
 //! - rectangles, borders, shadows and images are instances in *local pixels*
@@ -186,6 +190,9 @@ pub struct Batch {
     pub mask_page: u32,
     /// Page index of the color texture, or `NO_PAGE`.
     pub color_page: u32,
+    /// An instance of the batch is inside a transform: draw the batch with
+    /// the fragment shader variant that knows transforms (see `shaders/ui.frag`).
+    pub transformed: bool,
 }
 
 /// Everything a backend draws for one frame.
@@ -314,7 +321,7 @@ impl Builder {
             transformed: 0.0,
         });
         self.clip_stack.push((0, Space::Device));
-        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE });
+        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false });
 
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
@@ -560,6 +567,7 @@ impl Builder {
     #[inline(always)]
     fn push(&mut self, mut instance: Instance, page: Option<(PageFormat, u32)>) -> bool {
         let (clip, _) = self.top();
+        let transformed = self.clips[clip].transformed != 0.0;
         let b = &self.clips[clip].bounds;
         let moved;
         let r = if instance.kind & KIND_LOCAL == 0 {
@@ -581,7 +589,7 @@ impl Builder {
             };
             if used(batch) != NO_PAGE && used(batch) != page {
                 // the batch already uses another page of this format: start a new batch
-                self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE });
+                self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false });
                 batch = self.batches.last_mut().expect("just pushed");
             }
             match format {
@@ -590,6 +598,7 @@ impl Builder {
             }
         }
         batch.count += 1;
+        batch.transformed |= transformed;
         self.instances.push(instance);
         true
     }

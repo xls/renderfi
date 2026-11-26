@@ -16,6 +16,10 @@ layout(location = 7) flat in float v_clip_radius;
 layout(location = 8) flat in uint v_kind;
 layout(location = 9) flat in ivec2 v_texel;
 
+// This file is compiled twice: plain, and with TRANSFORMS for batches that
+// have an instance inside a transform. The transform code is never run for
+// other instances, but its mere presence makes every pixel slower.
+#ifdef TRANSFORMS
 // The clip table (see ui.vert). Only read for instances with a transform.
 struct Clip {
     vec4 bounds;
@@ -27,6 +31,7 @@ struct Clip {
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];
 };
+#endif
 
 layout(location = 0) out vec4 out_color;
 
@@ -118,6 +123,7 @@ vec4 target_color(vec2 at) {
     return textureLod(u_color, (at - v_rect.xy) / (v_rect.zw - v_rect.xy), 0.0);
 }
 
+#ifdef TRANSFORMS
 // ---- with a transform -------------------------------------------------------
 // Shapes are given in local pixels (before the transform). The pixel is
 // mapped back to local pixels, and each edge of the shape is seen from the
@@ -221,12 +227,16 @@ vec4 transformed(vec2 p) {
     return color * min(inside, box_coverage(p, v_clip_bounds));
 }
 
+#endif
+
 void main() {
     vec2 p = gl_FragCoord.xy; // the pixel center
+#ifdef TRANSFORMS
     if (v_kind >= KIND_LOCAL) {
         out_color = transformed(p);
         return;
     }
+#endif
     vec4 color;
     if (v_kind == KIND_RECT) {
         float radius = v_shape.x;
