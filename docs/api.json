@@ -277,7 +277,7 @@
       {"name": "end", "type": "size_t", "array": null, "len": null, "doc": "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."},
       {"name": "top", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "height", "type": "float", "array": null, "len": null, "doc": ""},
-      {"name": "baseline", "type": "float", "array": null, "len": null, "doc": "From the top of the line."},
+      {"name": "baseline", "type": "float", "array": null, "len": null, "doc": "From the top of the text, like top."},
       {"name": "width", "type": "float", "array": null, "len": null, "doc": "Without trailing spaces."}
     ]},
     {"kind": "callback", "name": "RfWidgetCreateFn", "returns": "void*", "doc": "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).", "params": [

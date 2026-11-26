@@ -527,7 +527,7 @@ pub struct RfTextLine {
     pub end: usize,
     pub top: f32,
     pub height: f32,
-    /// From the top of the line.
+    /// From the top of the text, like top.
     pub baseline: f32,
     /// Without trailing spaces.
     pub width: f32,

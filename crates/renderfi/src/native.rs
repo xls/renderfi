@@ -306,7 +306,7 @@ pub struct TextLine {
     /// Top of the line, from the top of the text.
     pub top: f32,
     pub height: f32,
-    /// The baseline, from the top of the line.
+    /// The baseline, from the top of the text.
     pub baseline: f32,
     /// Width without trailing spaces.
     pub width: f32,

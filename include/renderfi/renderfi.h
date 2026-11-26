@@ -392,7 +392,7 @@ typedef struct RfTextLine {
     size_t end; /* For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text). */
     float top;
     float height;
-    float baseline; /* From the top of the line. */
+    float baseline; /* From the top of the text, like top. */
     float width; /* Without trailing spaces. */
 } RfTextLine;
 
