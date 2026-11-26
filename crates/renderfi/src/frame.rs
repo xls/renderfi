@@ -158,6 +158,10 @@ pub(crate) struct FrameState {
     sheets: Vec<Option<Sheet>>,
     /// How many nodes got another box in the last layout (for tests).
     pub(crate) last_changed: usize,
+    /// Which `@media` rules held in the last update (`StyleIndex::media_state`).
+    media: u64,
+    /// How many nodes are under the root (the ones with a style).
+    count: usize,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -1201,6 +1205,7 @@ impl FrameState {
         self.vars.clear();
         self.styled_at.clear();
         self.root = None;
+        self.count = 0;
     }
 
     /// Forget the kept state of a node that left the tree: `node` was taken
@@ -1219,6 +1224,7 @@ impl FrameState {
             let Some(i) = n.index() else { continue };
             if self.layouts.get(i).is_some_and(|l| l.as_ref().is_some_and(|l| l.id == n)) {
                 self.layouts[i] = None;
+                self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
                 if let Some(l) = self.local.get_mut().rects.get_mut(i) {
@@ -1386,6 +1392,7 @@ impl FrameState {
                 Some(std::mem::replace(&mut l.style, cs))
             }
             slot => {
+                self.count += slot.is_none() as usize;
                 let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
                 *slot = Some(NodeLayout {
                     id,
@@ -1454,10 +1461,13 @@ impl FrameState {
         if fresh {
             self.forget();
         }
-        // A new window size (media queries) or new stylesheets restyle every
-        // node. Else only the dirty ones: nodes changed through the API,
-        // nodes whose state changed, running animations.
-        let all = fresh || self.restyle || !same_size;
+        // New stylesheets, or a new window size that changes what a media
+        // query says, restyle every node. Else only the dirty ones: nodes
+        // changed through the API, nodes whose state changed, running
+        // animations; after a plain resize the root, which fills the window.
+        let media = inputs.index.map_or(0, |i| i.media_state((width, height)));
+        let all = fresh || self.restyle || media != self.media;
+        self.media = media;
         let dirty = std::mem::take(&mut self.style_dirty);
         self.force = false;
         self.restyle = false;
@@ -1519,6 +1529,9 @@ impl FrameState {
                 }
             }
             pass.states.iter().for_each(|&id| add(id, true));
+            if !same_size {
+                add(root, false);
+            }
             self.animator.active().for_each(|id| add(id, true));
             // parents first; a node listed twice is styled the deep way
             list.sort_unstable_by_key(|&(depth, id, deep)| (depth, id, !deep));
@@ -1541,7 +1554,7 @@ impl FrameState {
             self.warn(w);
         }
         self.animating = any_running;
-        let nodes = ctx.tree().len();
+        let nodes = self.count;
         if self.animator.len() > 2 * nodes + 64 {
             self.animator.prune(|n| ctx.node(n).is_some());
         }

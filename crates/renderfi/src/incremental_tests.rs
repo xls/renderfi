@@ -3,7 +3,7 @@
 //! starts over before every update. Their styles, boxes, text and display
 //! lists must be the same.
 
-use crate::native::{Children, NativeWidget, Painter, Size, WidgetCx};
+use crate::native::{Children, Event, Handled, NativeWidget, Painter, Size, WidgetCx};
 use crate::*;
 use rf_util::Rng;
 
@@ -288,4 +288,61 @@ fn work_follows_the_change() {
     let st = ui.update(800.0, 600.0);
     assert!(!st.relayout);
     assert_eq!(st.styled, 1);
+}
+
+/// A native widget that grows by 10 pixels with every press.
+struct Grower(f32);
+
+impl NativeWidget for Grower {
+    fn measure(&mut self, _cx: &mut WidgetCx, _available: Size) -> Option<Size> {
+        Some(Size::new(50.0, self.0))
+    }
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+    fn event(&mut self, cx: &mut WidgetCx, e: &Event) -> Handled {
+        if let Event::PointerDown { .. } = e {
+            self.0 += 10.0;
+            cx.request_layout();
+        }
+        Handled::Yes
+    }
+}
+
+/// `request_layout` of a native widget lays out that widget (and what its
+/// size moves), without styling anything and without a full layout.
+#[test]
+fn a_native_widget_asks_for_its_own_layout() {
+    let build = || {
+        let mut ui = Ui::with_threads(1);
+        ui.register_native("grower", "box", Vec::new(), &[], |_| Box::new(Grower(20.0))).unwrap();
+        let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+        ui.set_root(root).unwrap();
+        // a panel of fixed size around the widget: a relayout boundary
+        let panel = ui.add(Some(root), "box", "width: 200; height: 100; overflow: hidden; flex-direction: column; align-items: flex-start").unwrap();
+        let grower = ui.add(Some(panel), "grower", "").unwrap();
+        let below = ui.add(Some(panel), "box", "width: 10; height: 10").unwrap();
+        for _ in 0..50 {
+            ui.add_text(root, "a line", "").unwrap();
+        }
+        ui.update(400.0, 2000.0);
+        (ui, grower, below)
+    };
+    let (mut ui, grower, below) = build();
+    let (mut full, ..) = build();
+    assert_eq!(ui.layout(grower).unwrap().rect.height, 20.0);
+    for press in 1..=3 {
+        for ui in [&mut ui, &mut full] {
+            ui.input(Input::PointerDown { x: 5.0, y: 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+            ui.input(Input::PointerUp { x: 5.0, y: 5.0, button: PointerButton::Primary });
+        }
+        let st = ui.update(400.0, 2000.0);
+        assert!(st.relayout);
+        assert_eq!(st.styled, 0, "nothing is styled again");
+        // new boxes: the widget and the box under it (and the panel's content size)
+        assert_eq!(ui.frame.last_changed, 3);
+        assert_eq!(ui.layout(grower).unwrap().rect.height, 20.0 + 10.0 * press as f32);
+        assert_eq!(ui.layout(below).unwrap().rect.y, 20.0 + 10.0 * press as f32);
+        full.frame.invalidate();
+        full.update(400.0, 2000.0);
+        assert_same(&mut ui, &mut full, "after a press");
+    }
 }

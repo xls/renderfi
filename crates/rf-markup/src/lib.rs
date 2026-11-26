@@ -340,6 +340,12 @@ impl StyleIndex {
         self.inner.cascade(element, viewport, inline, parent_vars)
     }
 
+    /// Which `@media` rules hold for `viewport`, as one number: while it
+    /// stays the same, a new viewport size changes no element's cascade.
+    pub fn media_state(&self, viewport: (f32, f32)) -> u64 {
+        self.inner.media_state(viewport)
+    }
+
     /// The same cascade without copying (for engines styling many nodes per
     /// frame): winning declarations go to `out` (cleared first) as borrowed
     /// names and values; only `var()` substitution allocates. Returns the
