@@ -240,14 +240,11 @@ Windows build of rf-app does not use it (one GPU renderer per build).
 ### The apps
 
 - **modeler, multiwindow, nodegraph**: should run as on Linux.
-- **vterm: does not work yet.** A terminal needs a pseudo console to run a
-  shell in. On Windows that is ConPTY (`CreatePseudoConsole`, Windows 10
-  version 1809), and `crates/rf-term/src/pty.rs` only has the Linux code;
-  on other systems opening a terminal gives an error. The work: a
-  `#[cfg(windows)]` part in `pty.rs` with `CreatePipe` for both directions,
-  `CreatePseudoConsole`, `CreateProcessW` with the
-  `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` attribute, `ResizePseudoConsole`,
-  and a reader thread that wakes the event loop like the Linux one.
+- **vterm**: runs the shell on ConPTY (`crates/rf-term/src/pty_windows.rs`,
+  Windows 10 version 1809 or later). The shell is `$SHELL` when it names a
+  program found on Windows, else PowerShell 7 (`pwsh.exe`), else Windows
+  PowerShell, else `%COMSPEC%` (`cmd.exe`). ConPTY gives no pixel size, so
+  programs that ask for the cell size in pixels get none.
 - **Screen readers** (Narrator, NVDA): not yet. `crates/rf-access/src/
   backend/uia.rs` has the plan for the UI Automation backend.
 
@@ -391,8 +388,7 @@ it with Win+Space, and turn on Hiragana (Alt+`).
       `DragEnter` with `text/uri-list`; the cursor shows "copy" where the
       UI takes it and "no" where it does not; dropping gives the path.
 - [ ] Drag selected text from a browser or WordPad into the app.
-- [ ] Drag out of the app (multiwindow: a color swatch; vterm cannot run
-      yet) into another program, and onto another window of the same app.
+- [ ] Drag out of the app (multiwindow: a color swatch) into another program, and onto another window of the same app.
 - [ ] Escape during a drag out cancels it (`DragEnded` with no action).
 
 **Several windows and popups**
