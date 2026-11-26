@@ -4,7 +4,7 @@
 //! Zoom and pan set `left` and `width` of the few `tl-scaled` boxes and
 //! the range of the ruler. Nothing inside those boxes is touched.
 
-use super::{Drag, Event, MIN_SPAN, Mode, TimelineView};
+use super::{Drag, Event, Mode, TimelineView};
 use crate::model::Timeline;
 use renderfi::{Action, Error, Length, Ui, atoms};
 use rf_widgets::Widgets;
@@ -14,66 +14,59 @@ use rf_widgets::tree::{self, screen_rect};
 const WHEEL_ZOOM: f64 = 0.004;
 
 impl TimelineView {
-    /// Show the frames from `start` to `end`: at least `MIN_SPAN` frames,
-    /// and never outside the range.
+    /// Show the frames from `start` to `end`, as far as the axis allows.
     pub(super) fn set_view(&mut self, ui: &mut Ui, widgets: &Widgets, start: f64, end: f64) -> Result<(), Error> {
-        let (first, last) = self.range;
-        let total = last - first;
-        let span = (end - start).clamp(MIN_SPAN.min(total), total);
-        let start = start.clamp(first, last - span);
-        let old = self.view;
-        self.view = (start, start + span);
-        let left = Length::percent((-(start - first) / span * 100.0) as f32);
-        let width = Length::percent((total / span * 100.0) as f32);
+        let changed = self.axis.set_view(start, end);
+        self.view_changed(ui, widgets, changed)
+    }
+
+    /// After the axis changed (or not): show it and tell the app.
+    fn view_changed(&mut self, ui: &mut Ui, widgets: &Widgets, changed: bool) -> Result<(), Error> {
+        if !changed {
+            return Ok(());
+        }
+        self.graph.dirty = true;
+        self.event(Event::ViewChanged);
+        self.apply_view(ui, widgets)
+    }
+
+    /// Show the axis: the scaled boxes, the ruler, the navigator, the
+    /// scrollbar and the zoom slider.
+    pub(super) fn apply_view(&mut self, ui: &mut Ui, widgets: &Widgets) -> Result<(), Error> {
+        let (left, width) = self.axis.content_box();
+        let (left, width) = (Length::percent((left * 100.0) as f32), Length::percent((width * 100.0) as f32));
         for &n in &self.n.scaled {
             ui.set(n, atoms::LEFT, left)?;
             ui.set(n, atoms::WIDTH, width)?;
         }
+        let (start, end) = self.axis.view();
         ui.set(self.n.ruler, self.a.start, start)?;
-        ui.set(self.n.ruler, self.a.end, start + span)?;
+        ui.set(self.n.ruler, self.a.end, end)?;
         widgets.sync(ui, self.n.ruler)?;
         // the navigator and the scrollbar show the view inside the range
+        let (at, length) = self.axis.thumb();
         for thumb in [self.n.nav_thumb, self.n.hscroll_thumb] {
-            ui.set(thumb, atoms::LEFT, Length::percent(((start - first) / total * 100.0) as f32))?;
-            ui.set(thumb, atoms::WIDTH, Length::percent((span / total * 100.0) as f32))?;
+            ui.set(thumb, atoms::LEFT, Length::percent((at * 100.0) as f32))?;
+            ui.set(thumb, atoms::WIDTH, Length::percent((length * 100.0) as f32))?;
         }
-        ui.set(self.n.zoom, self.a.value, self.zoom_of(span))?;
-        widgets.sync(ui, self.n.zoom)?;
-        if old != self.view {
-            self.graph.dirty = true;
-            self.event(Event::ViewChanged);
-        }
-        Ok(())
-    }
-
-    /// The zoom slider's value for a view of `span` frames: 0 shows
-    /// everything, 1 is the deepest zoom. The scale is logarithmic.
-    fn zoom_of(&self, span: f64) -> f64 {
-        let total = self.range.1 - self.range.0;
-        let deepest = (MIN_SPAN.min(total) / total).ln();
-        if deepest == 0.0 { 0.0 } else { ((span / total).ln() / deepest).clamp(0.0, 1.0) }
+        ui.set(self.n.zoom, self.a.value, self.axis.zoom_level())?;
+        widgets.sync(ui, self.n.zoom)
     }
 
     /// Zoom by `factor` (below 1 zooms in), keeping `anchor` (a frame) in place.
     pub(super) fn zoom_by(&mut self, ui: &mut Ui, widgets: &Widgets, factor: f64, anchor: f64) -> Result<(), Error> {
-        let (start, end) = self.view;
-        let total = self.range.1 - self.range.0;
-        let span = ((end - start) * factor).clamp(MIN_SPAN.min(total), total);
-        // the anchor keeps its place between the edges
-        let anchor = anchor.clamp(start, end);
-        let start = anchor - (anchor - start) * span / (end - start);
-        self.set_view(ui, widgets, start, start + span)
+        let changed = self.axis.zoom_by(factor, anchor);
+        self.view_changed(ui, widgets, changed)
     }
 
     /// The zoom slider moved: zoom around the playhead when it is in
     /// view, else around the middle.
     pub(super) fn zoom_slider(&mut self, ui: &mut Ui, widgets: &Widgets, model: &Timeline) -> Result<(), Error> {
-        let v = tree::number(ui, self.n.zoom, self.a.value);
-        let total = self.range.1 - self.range.0;
-        let span = total * (MIN_SPAN.min(total) / total).powf(v);
-        let (start, end) = self.view;
+        let level = tree::number(ui, self.n.zoom, self.a.value);
+        let (start, end) = self.axis.view();
         let anchor = if model.playhead >= start && model.playhead <= end { model.playhead } else { (start + end) / 2.0 };
-        self.zoom_by(ui, widgets, span / (end - start), anchor)
+        let changed = self.axis.set_zoom_level(level, anchor);
+        self.view_changed(ui, widgets, changed)
     }
 
     /// The wheel over the timeline. Over the time side: it pans; with
@@ -93,8 +86,8 @@ impl TimelineView {
             self.scroll_rows(ui, dy);
             Ok(())
         } else if mods.ctrl {
-            let anchor = self.frame_at(ui, x);
-            self.zoom_by(ui, widgets, (dy as f64 * WHEEL_ZOOM).exp(), anchor)
+            let changed = self.axis.zoom_at((x - view.x) as f64, view.width as f64, (dy as f64 * WHEEL_ZOOM).exp());
+            self.view_changed(ui, widgets, changed)
         } else if graph && (mods.alt || mods.shift) {
             let at = ((y - view.y) / view.height.max(1.0)) as f64;
             self.graph_wheel(ui, model, dy as f64, at, mods.alt)
@@ -105,9 +98,8 @@ impl TimelineView {
             // a wheel has only dy; a touchpad pans with dx and scrolls with dy
             let (pan, scroll) = if dx != 0.0 { (dx, dy) } else { (dy, 0.0) };
             self.scroll_rows(ui, scroll);
-            let frames = pan as f64 / self.pixels_per_frame(ui);
-            let (start, end) = self.view;
-            self.set_view(ui, widgets, start + frames, end + frames)
+            let changed = self.axis.pan_pixels(pan as f64, view.width as f64);
+            self.view_changed(ui, widgets, changed)
         };
         debug_assert!(r.is_ok(), "timeline wheel: {r:?}");
         true
@@ -137,7 +129,7 @@ impl TimelineView {
     /// end of the navigator's thumb zooms.
     pub(super) fn nav_drag(&mut self, ui: &mut Ui, widgets: &Widgets, name: &str, a: &Action) -> Result<(), Error> {
         if a.event == "drag-start" {
-            self.drag = Some(Drag::View(self.view));
+            self.drag = Some(Drag::View(self.axis.view()));
         }
         let Some(Drag::View((start, end))) = self.drag else { return Ok(()) };
         if matches!(a.event, "drag-end" | "drag-cancel") {
@@ -149,9 +141,9 @@ impl TimelineView {
         // the bar the thumb is in stands for the whole range
         let thumb = if name == "nav" { a.node } else { tree::parent(ui, a.node).unwrap_or(a.node) };
         let bar = tree::parent(ui, thumb).and_then(|b| screen_rect(ui, b)).map_or(1.0, |r| r.width.max(1.0));
-        let (first, last) = self.range;
-        let frames = a.dx as f64 / bar as f64 * (last - first);
-        let least = MIN_SPAN.min(last - first);
+        let (first, last) = self.axis.range();
+        let frames = a.dx as f64 / bar as f64 * self.axis.total();
+        let least = self.axis.least_span();
         match name {
             "nav-start" => self.set_view(ui, widgets, (start + frames).clamp(first, end - least), end),
             "nav-end" => self.set_view(ui, widgets, start, (end + frames).clamp(start + least, last)),
@@ -163,10 +155,9 @@ impl TimelineView {
     /// view jumps there.
     pub(super) fn nav_jump(&mut self, ui: &mut Ui, widgets: &Widgets, a: &Action) -> Result<(), Error> {
         let Some(bar) = screen_rect(ui, a.node) else { return Ok(()) };
-        let (first, last) = self.range;
-        let middle = first + ((a.x - bar.x) / bar.width.max(1.0)) as f64 * (last - first);
-        let half = (self.view.1 - self.view.0) / 2.0;
-        self.set_view(ui, widgets, middle - half, middle + half)
+        let middle = self.axis.range().0 + ((a.x - bar.x) / bar.width.max(1.0)) as f64 * self.axis.total();
+        let changed = self.axis.center_on(middle);
+        self.view_changed(ui, widgets, changed)
     }
 
     // ---- the playhead -----------------------------------------------------
@@ -190,12 +181,8 @@ impl TimelineView {
             return Ok(());
         }
         self.event(Event::Playhead(model.playhead));
-        let (start, end) = self.view;
-        if model.playhead < start {
-            self.set_view(ui, widgets, model.playhead, model.playhead + end - start)?;
-        } else if model.playhead > end {
-            self.set_view(ui, widgets, model.playhead - (end - start), model.playhead)?;
-        }
+        let changed = self.axis.reveal(model.playhead);
+        self.view_changed(ui, widgets, changed)?;
         self.apply_playhead(ui, widgets, model)
     }
 

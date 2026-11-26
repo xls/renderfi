@@ -91,7 +91,7 @@ impl TimelineView {
         let mut changed = false;
         for r in 0..self.rows.len() {
             let track = &model.tracks[self.rows[r].track];
-            let Some(part) = visible((track.start, track.end), self.view, width) else { continue };
+            let Some(part) = visible((track.start, track.end), self.axis.view(), width) else { continue };
             if let Some(title) = self.rows[r].title {
                 // the name stays in view when the clip's start is not
                 let r = ui.set(title, atoms::PADDING, [0.0, 6.0, 0.0, 6.0 + part.0.round()]);
@@ -118,7 +118,7 @@ impl TimelineView {
         if height <= 0.0 {
             return false;
         }
-        let pixels_per_frame = view_width as f64 / (self.view.1 - self.view.0);
+        let pixels_per_frame = self.axis.pixels_per_unit(view_width as f64);
         let key = WaveKey { pixels_per_frame, clip: (track.start, track.end), from, to, height, color };
         if let Some(d) = wave.drawn
             && (WaveKey { from, to, ..d }) == key

@@ -321,7 +321,7 @@ impl TimelineView {
         }
         self.graph.dirty = false;
         self.graph.drawn = Some((w, h, colors));
-        let (start, end) = self.view;
+        let (start, end) = self.axis.view();
         let (low, high) = self.graph.values;
         let x = |frame: f64| ((frame - start) / (end - start)) as f32 * w;
         let y = |value: f64| ((high - value) / (high - low)) as f32 * h;

@@ -9,6 +9,9 @@
 //!
 //! - The data ([`Timeline`], [`Track`], [`Property`], [`Keyframe`]) knows
 //!   nothing about the UI. [`Property::evaluate`] gives the value at a time.
+//! - [`TimeAxis`] is the math of the time axis (the part in view, zoom at
+//!   a point, pan, the scrollbar thumb). It has no UI types either, so
+//!   other views with a time axis can use it.
 //! - [`TimelineView`] shows a `Timeline` and edits it. It follows the
 //!   pattern of [`rf_widgets::Widgets`]: `input`, `handle`, `frame`.
 //!
@@ -68,11 +71,13 @@
 //! selection change only paint (`:hover`, `:checked`). Waveforms and curves
 //! are canvases: a new drawing is a repaint, not a layout.
 
+pub mod axis;
 pub mod demo;
 mod icons;
 pub mod model;
 mod view;
 
+pub use axis::TimeAxis;
 pub use model::*;
 pub use view::{Event, Mode, TimelineView};
 

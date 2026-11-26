@@ -13,6 +13,7 @@ mod keys;
 mod nav;
 mod rows;
 
+use crate::axis::TimeAxis;
 use crate::model::Timeline;
 use renderfi::{Action, Atom, Error, Input, Length, NodeId, Rect, Ui, atoms};
 use rf_widgets::Widgets;
@@ -119,10 +120,9 @@ pub struct TimelineView {
     /// The row of a left or lane node.
     row_of: HashMap<NodeId, usize>,
     mode: Mode,
-    /// The frames at the left and right edge.
-    view: (f64, f64),
-    /// The frames the view can scroll over: the timeline and a small margin.
-    range: (f64, f64),
+    /// The frames in view, inside the frames the view can scroll over
+    /// (the timeline and a small margin).
+    axis: TimeAxis,
     graph: graph::Graph,
     drag: Option<Drag>,
     events: Vec<Event>,
@@ -206,8 +206,7 @@ impl TimelineView {
             rows: Vec::new(),
             row_of: HashMap::new(),
             mode: Mode::Layers,
-            view: (model.start, model.end),
-            range: (model.start, model.end),
+            axis: Self::axis_of(model),
             graph,
             drag: None,
             events: Vec::new(),
@@ -215,8 +214,6 @@ impl TimelineView {
             snap: true,
             images: Vec::new(),
         };
-        view.range = view.range_of(model);
-        view.view = view.range;
         view.sync(ui, widgets, model)?;
         view.show_mode(ui)?;
         Ok(view)
@@ -227,15 +224,15 @@ impl TimelineView {
     /// Show the model again after the app changed it (tracks, keys,
     /// times, markers, selection). The zoom and the scroll place stay.
     pub fn sync(&mut self, ui: &mut Ui, widgets: &Widgets, model: &Timeline) -> Result<(), Error> {
-        self.range = self.range_of(model);
+        let (first, last) = Self::axis_of(model).range();
+        self.axis.set_range(first, last);
         ui.set(self.n.ruler, self.a.min, model.start)?;
         ui.set(self.n.ruler, self.a.max, model.end)?;
         ui.set(self.n.ruler, self.a.fps, model.fps)?;
         self.rebuild_rows(ui, widgets, model)?;
         self.sync_markers(ui, model)?;
         self.apply_range(ui, model)?;
-        let (start, end) = self.view;
-        self.set_view(ui, widgets, start, end)?;
+        self.apply_view(ui, widgets)?;
         self.apply_work_area(ui, model)?;
         self.apply_playhead(ui, widgets, model)?;
         self.graph_sync(ui, model)
@@ -267,7 +264,12 @@ impl TimelineView {
 
     /// The frames at the left and right edge of the view.
     pub fn view_range(&self) -> (f64, f64) {
-        self.view
+        self.axis.view()
+    }
+
+    /// The time axis: the part in view inside the whole range.
+    pub fn axis(&self) -> &TimeAxis {
+        &self.axis
     }
 
     /// Zoom and pan: show the frames from `start` to `end`.
@@ -384,14 +386,15 @@ impl TimelineView {
 
     // ---- time and pixels --------------------------------------------------
 
-    fn range_of(&self, model: &Timeline) -> (f64, f64) {
+    /// The axis of a model: its frames and a small margin, all in view.
+    fn axis_of(model: &Timeline) -> TimeAxis {
         let margin = model.duration() * 0.012;
-        (model.start - margin, model.end + margin)
+        TimeAxis::new(model.start - margin, model.end + margin, MIN_SPAN)
     }
 
     /// Where a frame is inside a `tl-scaled` box, in percent of its width.
     fn percent(&self, frame: f64) -> f32 {
-        ((frame - self.range.0) / (self.range.1 - self.range.0) * 100.0) as f32
+        (self.axis.fraction(frame) * 100.0) as f32
     }
 
     /// The part of the window that shows time: lanes or graph.
@@ -400,18 +403,12 @@ impl TimelineView {
     }
 
     fn pixels_per_frame(&self, ui: &Ui) -> f64 {
-        (self.view_rect(ui).width.max(1.0) as f64) / (self.view.1 - self.view.0)
-    }
-
-    /// The frame at a window x (not rounded).
-    fn frame_at(&self, ui: &Ui, x: f32) -> f64 {
-        let r = self.view_rect(ui);
-        self.view.0 + ((x - r.x) / r.width.max(1.0)) as f64 * (self.view.1 - self.view.0)
+        self.axis.pixels_per_unit(self.view_rect(ui).width as f64)
     }
 
     /// The window x of a frame.
     fn x_of(&self, view: Rect, frame: f64) -> f32 {
-        view.x + ((frame - self.view.0) / (self.view.1 - self.view.0)) as f32 * view.width
+        view.x + self.axis.pixel_of(frame, view.width as f64) as f32
     }
 
     /// Place everything that depends on the timeline's first and last frame.
