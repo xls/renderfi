@@ -65,6 +65,11 @@ pub mod dirty {
     /// look at (class, id, checked, ...). Without this bit only the node
     /// itself gets a new style.
     pub const SUBTREE: u8 = 4;
+    /// Stylesheet selectors may match differently, for this node and the
+    /// nodes below: the child list changed, or a property that selectors
+    /// look at. Without this bit the nodes still match the rules they
+    /// matched before (set together with `SUBTREE`).
+    pub const SELECTORS: u8 = 8;
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +80,7 @@ pub struct Node {
     pub children: Vec<NodeId>,
     /// Explicitly set properties, sorted by atom.
     pub props: Vec<(Atom, Value)>,
+    /// Dirty bits. Add bits with [`Tree::mark`], which also lists the node.
     pub dirty: u8,
 }
 
@@ -156,7 +162,7 @@ impl Tree {
             parent: None,
             children: Vec::new(),
             props: Vec::new(),
-            dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE,
+            dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS,
         });
         self.changed.push(id);
         self.count += 1;
@@ -201,7 +207,7 @@ impl Tree {
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
             }
-            self.mark(p, dirty::LAYOUT | dirty::SUBTREE);
+            self.mark(p, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
             self.get_mut(id).unwrap().parent = None;
             self.detached.push(id);
         }
@@ -226,7 +232,7 @@ impl Tree {
         let p = self.get_mut(parent).unwrap();
         let at = index.min(p.children.len());
         p.children.insert(at, child);
-        self.mark(parent, dirty::LAYOUT | dirty::SUBTREE);
+        self.mark(parent, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
         Ok(())
     }
 

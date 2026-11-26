@@ -4,31 +4,9 @@
 use std::cell::Cell;
 
 use crate::*;
+use rf_util::Rng;
 use AvailableSpace::{Definite, MaxContent, MinContent};
 use Dimension::{Auto, Calc, Percent, Px};
-
-/// Small deterministic random numbers (xorshift).
-pub(crate) struct Rng(pub u64);
-
-impl Rng {
-    pub fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    /// 0..n
-    pub fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    /// True once in `n`.
-    pub fn one_in(&mut self, n: usize) -> bool {
-        self.below(n) == 0
-    }
-    pub fn pick<T: Copy>(&mut self, of: &[T]) -> T {
-        of[self.below(of.len())]
-    }
-}
 
 #[derive(Clone)]
 struct Node {
@@ -93,9 +71,9 @@ impl LayoutTree for Tree {
 fn dim(r: &mut Rng) -> Dimension {
     match r.below(10) {
         0..=4 => Auto,
-        5..=7 => Px(r.below(200) as f32 + r.pick(&[0.0, 0.5, 0.25])),
-        8 => Percent(r.pick(&[10.0, 33.3, 50.0, 100.0, 120.0])),
-        _ => Calc(r.pick(&[50.0, 100.0]), -(r.below(30) as f32)),
+        5..=7 => Px(r.below(200) as f32 + *r.pick(&[0.0, 0.5, 0.25])),
+        8 => Percent(*r.pick(&[10.0, 33.3, 50.0, 100.0, 120.0])),
+        _ => Calc(*r.pick(&[50.0, 100.0]), -(r.below(30) as f32)),
     }
 }
 
@@ -105,7 +83,7 @@ fn edge(r: &mut Rng, auto: bool, negative: bool) -> Dimension {
         8 | 9 => Px(r.below(20) as f32),
         10 if auto => Auto,
         10 if negative => Px(-(r.below(10) as f32)),
-        _ => Percent(r.pick(&[5.0, 10.0])),
+        _ => Percent(*r.pick(&[5.0, 10.0])),
     }
 }
 
@@ -119,8 +97,8 @@ fn edges(r: &mut Rng, auto: bool, negative: bool) -> Edges<Dimension> {
 fn track(r: &mut Rng) -> TrackSize {
     match r.below(7) {
         0 => TrackSize::Px(r.below(120) as f32),
-        1 => TrackSize::Percent(r.pick(&[25.0, 50.0])),
-        2 | 3 => TrackSize::Fr(r.pick(&[1.0, 2.0])),
+        1 => TrackSize::Percent(*r.pick(&[25.0, 50.0])),
+        2 | 3 => TrackSize::Fr(*r.pick(&[1.0, 2.0])),
         4 => TrackSize::MinContent,
         5 => TrackSize::minmax(TrackSize::Px(20.0), TrackSize::Fr(1.0)),
         _ => TrackSize::Auto,
@@ -137,21 +115,21 @@ fn placement(r: &mut Rng) -> GridPlacement {
 
 fn style(r: &mut Rng) -> Style {
     let mut s = Style {
-        display: r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None]),
+        display: *r.pick(&[Display::Flex, Display::Flex, Display::Flex, Display::Block, Display::Block, Display::Grid, Display::None]),
         position: if r.one_in(8) { Position::Absolute } else { Position::Relative },
-        flex_direction: r.pick(&[FlexDirection::Row, FlexDirection::Column, FlexDirection::Row, FlexDirection::Column, FlexDirection::RowReverse, FlexDirection::ColumnReverse]),
+        flex_direction: *r.pick(&[FlexDirection::Row, FlexDirection::Column, FlexDirection::Row, FlexDirection::Column, FlexDirection::RowReverse, FlexDirection::ColumnReverse]),
         flex_wrap: if r.one_in(4) { FlexWrap::Wrap } else { FlexWrap::NoWrap },
-        justify_content: r.pick(&[JustifyContent::FlexStart, JustifyContent::FlexStart, JustifyContent::Center, JustifyContent::FlexEnd, JustifyContent::SpaceBetween, JustifyContent::SpaceAround, JustifyContent::SpaceEvenly]),
-        align_items: r.pick(&[AlignItems::Stretch, AlignItems::Stretch, AlignItems::FlexStart, AlignItems::Center, AlignItems::FlexEnd]),
-        align_self: r.pick(&[AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Center, AlignSelf::Stretch, AlignSelf::FlexEnd]),
-        align_content: r.pick(&[AlignContent::Stretch, AlignContent::FlexStart, AlignContent::Center, AlignContent::SpaceBetween]),
-        flex_grow: r.pick(&[0.0, 0.0, 1.0, 2.0, 0.5]),
-        flex_shrink: r.pick(&[1.0, 1.0, 0.0, 3.0]),
+        justify_content: *r.pick(&[JustifyContent::FlexStart, JustifyContent::FlexStart, JustifyContent::Center, JustifyContent::FlexEnd, JustifyContent::SpaceBetween, JustifyContent::SpaceAround, JustifyContent::SpaceEvenly]),
+        align_items: *r.pick(&[AlignItems::Stretch, AlignItems::Stretch, AlignItems::FlexStart, AlignItems::Center, AlignItems::FlexEnd]),
+        align_self: *r.pick(&[AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Auto, AlignSelf::Center, AlignSelf::Stretch, AlignSelf::FlexEnd]),
+        align_content: *r.pick(&[AlignContent::Stretch, AlignContent::FlexStart, AlignContent::Center, AlignContent::SpaceBetween]),
+        flex_grow: *r.pick(&[0.0, 0.0, 1.0, 2.0, 0.5]),
+        flex_shrink: *r.pick(&[1.0, 1.0, 0.0, 3.0]),
         flex_basis: if r.one_in(4) { dim(r) } else { Auto },
         size: Size { width: dim(r), height: dim(r) },
         margin: edges(r, true, true),
         padding: edges(r, false, false),
-        overflow: r.pick(&[Overflow::Visible, Overflow::Visible, Overflow::Hidden, Overflow::Scroll]),
+        overflow: *r.pick(&[Overflow::Visible, Overflow::Visible, Overflow::Hidden, Overflow::Scroll]),
         ..Style::default()
     };
     if r.one_in(4) {
@@ -167,7 +145,7 @@ fn style(r: &mut Rng) -> Style {
         s.gap = Size { width: r.below(12) as f32, height: r.below(12) as f32 };
     }
     if r.one_in(10) {
-        s.aspect_ratio = Some(r.pick(&[1.0, 1.5, 0.5]));
+        s.aspect_ratio = Some(*r.pick(&[1.0, 1.5, 0.5]));
     }
     if s.position == Position::Absolute {
         s.inset = Edges { top: dim(r), right: dim(r), bottom: dim(r), left: dim(r) };
@@ -177,13 +155,13 @@ fn style(r: &mut Rng) -> Style {
         s.grid_template_rows = (0..r.below(3)).map(|_| track(r)).collect();
         s.grid_auto_rows = track(r);
         s.grid_auto_columns = track(r);
-        s.grid_auto_flow = r.pick(&[GridAutoFlow::Row, GridAutoFlow::Column, GridAutoFlow::RowDense]);
-        s.justify_items = r.pick(&[AlignItems::Stretch, AlignItems::Center, AlignItems::FlexStart]);
+        s.grid_auto_flow = *r.pick(&[GridAutoFlow::Row, GridAutoFlow::Column, GridAutoFlow::RowDense]);
+        s.justify_items = *r.pick(&[AlignItems::Stretch, AlignItems::Center, AlignItems::FlexStart]);
     }
     if r.one_in(3) {
         s.grid_column = placement(r);
         s.grid_row = placement(r);
-        s.justify_self = r.pick(&[AlignSelf::Auto, AlignSelf::Center, AlignSelf::FlexEnd]);
+        s.justify_self = *r.pick(&[AlignSelf::Auto, AlignSelf::Center, AlignSelf::FlexEnd]);
     }
     s
 }
@@ -235,7 +213,7 @@ impl Tree {
     /// One random change. Returns the nodes to report as changed.
     fn edit(&mut self, r: &mut Rng, root: usize) -> Vec<usize> {
         let live = self.reachable(root);
-        let n = r.pick(&live);
+        let n = *r.pick(&live);
         match r.below(10) {
             // a whole new style
             0 | 1 => {
@@ -251,7 +229,7 @@ impl Tree {
                     2 => s.margin = edges(r, true, true),
                     3 => s.inset.left = dim(r),
                     4 => s.display = if s.display == Display::None { Display::Flex } else { Display::None },
-                    _ => s.flex_grow = r.pick(&[0.0, 1.0]),
+                    _ => s.flex_grow = *r.pick(&[0.0, 1.0]),
                 }
                 vec![n]
             }
@@ -278,7 +256,7 @@ impl Tree {
             }
             // move a node: only the two parents are reported
             _ => {
-                let to = r.pick(&live);
+                let to = *r.pick(&live);
                 let Some(p) = self.nodes[n].parent else { return Vec::new() };
                 if self.is_under(to, n) {
                     return Vec::new();
@@ -323,7 +301,7 @@ fn avail(r: &mut Rng) -> Size<AvailableSpace> {
 
 #[test]
 fn random_edits_match_a_full_layout() {
-    let mut r = Rng(0x2545_F491_4F6C_DD1D);
+    let mut r = Rng::new(0x2545_F491_4F6C_DD1D);
     for case in 0..400 {
         let mut t = Tree::default();
         let root = t.add(&mut r, None);

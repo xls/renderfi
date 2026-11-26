@@ -81,6 +81,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-layout"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-markup"

@@ -283,10 +283,10 @@ impl Context {
             coerce(&value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
+        // can stylesheet selectors see the change?
+        let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
-        let subtree = pflags & flags::INHERITED != 0
-            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS)
-            || self.selector_props.contains(&prop);
+        let subtree = selectors || pflags & flags::INHERITED != 0 || prop == atoms::POINTER_EVENTS;
         if self.tree.get_mut(node).unwrap().store(prop, v) {
             let mut bits = dirty::PAINT;
             if pflags & flags::LAYOUT != 0 {
@@ -295,6 +295,9 @@ impl Context {
             }
             if subtree {
                 bits |= dirty::SUBTREE;
+            }
+            if selectors {
+                bits |= dirty::SELECTORS;
             }
             self.tree.mark(node, bits);
             self.paint_version += 1;

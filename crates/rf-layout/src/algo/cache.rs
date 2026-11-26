@@ -225,16 +225,27 @@ impl<N: Copy> LayoutCache<N> {
         self.slot(index).empty();
     }
 
+    /// The node with this index was laid out without this cache (as the
+    /// root of another layout, or under one): nothing kept about it holds.
+    pub fn forget(&mut self, index: usize) {
+        let s = self.slot(index);
+        s.empty();
+        s.flags &= USED;
+    }
+
     /// Second step after [`LayoutCache::mark`]: drop the results that
     /// depend on `node` in the nodes above it, up to a relayout boundary.
     pub fn propagate<T: LayoutTree<NodeId = N>>(&mut self, tree: &T, node: N) {
         let mut child = node;
         while let Some(parent) = tree.parent(child) {
             let cs = tree.style(child);
-            // an absolute child was and is out of the flow: it never sizes its parent
+            // An absolute child was and is out of the flow: it never sizes its
+            // parent. (A parent that is a leaf for layout measures its
+            // children itself, as content: then the flag is from another time.)
             let out_of_flow = self.slot(tree.index(child)).flags & ABS != 0
                 && cs.position == Position::Absolute
-                && cs.display != Display::None;
+                && cs.display != Display::None
+                && tree.child_count(parent) > 0;
             let p = self.slot(tree.index(parent));
             let has_inputs = matches!(p.state, State::Valid | State::Stale);
             if has_inputs && (out_of_flow || p.flags & CONTENT_SIZED == 0) {

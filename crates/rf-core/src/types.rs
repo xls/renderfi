@@ -100,6 +100,8 @@ pub struct TypeInfo {
     /// atom id -> property index + 1 (0 = none). Atoms are small dense
     /// integers, so this is a plain array: lookups are O(1) with no hashing.
     slots: Vec<u32>,
+    /// The style its nodes start from, made when first needed.
+    pub(crate) style_base: std::sync::OnceLock<crate::style::StyleBase>,
 }
 
 impl TypeInfo {
@@ -216,7 +218,7 @@ impl Registry {
         for (i, p) in props.iter().enumerate() {
             slots[p.name.0 as usize] = i as u32 + 1;
         }
-        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots });
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots, style_base: Default::default() });
         if (id.0 as usize) <= self.types.len() {
             self.types[id.0 as usize - 1] = info;
         } else {

@@ -1,0 +1,259 @@
+//! The incremental update against a full one. Two UIs get the same random
+//! changes. One updates the normal way (only what changed); the other
+//! starts over before every update. Their styles, boxes, text and display
+//! lists must be the same.
+
+use crate::native::{NativeWidget, Painter, Size, WidgetCx};
+use crate::*;
+use rf_util::Rng;
+
+const CSS: &str = "
+    box { padding: 2 }
+    text { font-size: 13 }
+    .row { flex-direction: row; gap: 3 }
+    .col { flex-direction: column; gap: 2 }
+    .grid { display: grid; grid-template-columns: 1fr 2fr 60px; gap: 4 }
+    .block { display: block; margin: 4 }
+    .fixed { width: 90; height: 40; overflow: hidden }
+    .grow { flex-grow: 1 }
+    .wide { width: 60% }
+    .abs { position: absolute; left: 12; top: 7 }
+    .hide { display: none }
+    .big text { font-size: 18 }
+    .big > .row { padding: 6 }
+    .theme { --pad: 9; --ink: #40c0ff }
+    .var { padding: var(--pad, 1); color: var(--ink, #ffffff) }
+    .row:hover { background-color: #303a50 }
+    .col:hover > text { color: #ffcc00 }
+    box:first-child { margin: 1 }
+    [kind=note] { border-width: 2 }
+    span.em { font-weight: bold }
+    @media (min-width: 500px) { .wide { width: 40% } .col { gap: 6 } }
+";
+
+const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
+const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123"];
+const PROPS: &[(&str, &[&str])] = &[
+    ("width", &["auto", "30", "120", "50%"]),
+    ("height", &["auto", "20", "75"]),
+    ("min-width", &["auto", "40"]),
+    ("max-height", &["auto", "50"]),
+    ("margin", &["0", "3", "5 1 0 8"]),
+    ("padding", &["0", "4"]),
+    ("flex-grow", &["0", "1"]),
+    ("flex-shrink", &["1", "0"]),
+    ("left", &["auto", "5", "40"]),
+    ("top", &["auto", "9"]),
+    ("position", &["relative", "absolute"]),
+    ("display", &["flex", "block", "none", "grid"]),
+    ("overflow", &["visible", "hidden", "scroll"]),
+    ("color", &["#ff0000", "#00ff00", "#8080ff"]),
+    ("background-color", &["#202020", "#404060"]),
+    ("font-size", &["11", "16"]),
+    ("white-space", &["normal", "nowrap"]),
+    ("text-align", &["start", "center", "end"]),
+    ("opacity", &["1", "0.5"]),
+    ("vertical-align", &["baseline", "middle", "top"]),
+    ("kind", &["", "note"]),
+    ("len", &["1", "4", "9"]),
+];
+
+/// A native widget with a size of its own: `len` characters wide, wrapped
+/// to the room it gets.
+struct Meter;
+
+impl NativeWidget for Meter {
+    fn measure(&mut self, cx: &mut WidgetCx, available: Size) -> Option<Size> {
+        let wanted = cx.prop_f32("len") * 11.0;
+        let width = wanted.min(available.width.max(11.0));
+        Some(Size::new(width, (wanted / width).ceil() * 10.0))
+    }
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        let s = cx.size();
+        p.rect(native::Rect::new(0.0, 0.0, s.width, s.height), cx.text_style().color);
+    }
+}
+
+fn new_ui() -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let len = PropDesc { flags: rf_core::flags::LAYOUT | rf_core::flags::PAINT, ..native::prop("len", Kind::Float, 3.0) };
+    ui.register_native("meter", "box", vec![len], &[], |_| Box::new(Meter)).unwrap();
+    ui.context_mut().add_type("tagged", "box", "", &[], vec![native::prop("kind", Kind::String, "")]).unwrap();
+    ui.set_stylesheet("main", CSS).unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    ui
+}
+
+/// Nodes under the root, parents first.
+fn live(ui: &Ui) -> Vec<NodeId> {
+    let mut out = vec![ui.context().root().unwrap()];
+    let mut i = 0;
+    while i < out.len() {
+        out.extend(ui.context().node(out[i]).unwrap().children.iter().copied());
+        i += 1;
+    }
+    out
+}
+
+fn type_name(ui: &Ui, node: NodeId) -> String {
+    let n = ui.context().node(node).unwrap();
+    ui.context().atom_name(ui.context().registry().get(n.ty).unwrap().name).unwrap().to_string()
+}
+
+/// One random change, made the same way in every UI given.
+fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
+    let nodes = live(uis[0]);
+    let n = *r.pick(&nodes);
+    let ty = type_name(uis[0], n);
+    let to = *r.pick(&nodes);
+    let can_move = n != nodes[0] && !uis[0].context().tree().is_ancestor(n, to);
+    let mut all = |f: &dyn Fn(&mut Ui)| uis.iter_mut().for_each(|ui| f(ui));
+    match r.below(16) {
+        // a new node: what can go where follows the types
+        0..=3 => {
+            let kinds: &[&str] = match ty.as_str() {
+                "text" => &["span", "span", "box", "meter", "text"],
+                "span" | "input" | "textarea" => &["box"],
+                _ => &["box", "box", "tagged", "text", "text", "input", "textarea", "meter"],
+            };
+            let (kind, class, word) = (*r.pick(kinds), *r.pick(CLASSES), *r.pick(WORDS));
+            let at = r.below(8);
+            all(&|ui| {
+                let c = ui.context_mut().create(kind).unwrap();
+                ui.set(c, "class", class).unwrap();
+                if matches!(kind, "text" | "span" | "input" | "textarea") {
+                    ui.set(c, "text", word).unwrap();
+                }
+                ui.insert_child(n, at, c).unwrap();
+            });
+        }
+        4 | 5 => {
+            let class = *r.pick(CLASSES);
+            all(&|ui| drop(ui.toggle_class(n, class)));
+        }
+        6..=8 => {
+            let (name, values) = *r.pick(PROPS);
+            let value = *r.pick(values);
+            // a property the type does not have is an error in every UI alike
+            all(&|ui| drop(ui.set_style(n, &format!("{name}: {value}"))));
+        }
+        9 | 10 => {
+            let word = *r.pick(WORDS);
+            all(&|ui| drop(ui.set(n, "text", word)));
+        }
+        11 => {
+            if n != nodes[0] {
+                all(&|ui| ui.destroy(n).unwrap());
+            }
+        }
+        12 => {
+            let at = r.below(8);
+            if can_move {
+                all(&|ui| ui.insert_child(to, at, n).unwrap());
+            }
+        }
+        13 => *size = (*r.pick(&[300.0, 480.0, 520.0, 800.0]), *r.pick(&[200.0, 600.0])),
+        // the pointer: hover styles
+        14 => {
+            let (x, y) = (r.below(size.0 as usize) as f32, r.below(size.1 as usize) as f32);
+            all(&|ui| drop(ui.input(Input::PointerMove { x, y })));
+        }
+        _ => all(&|ui| drop(ui.input(Input::PointerLeave))),
+    }
+}
+
+/// What a text layout shows, without the colors (those are read from the
+/// styles when painting).
+fn text_shape(t: &rf_text::TextLayout) -> impl PartialEq + std::fmt::Debug + use<> {
+    let glyphs: Vec<_> = t.glyphs.iter().map(|g| (g.font, g.glyph, g.x.to_bits(), g.y.to_bits(), g.size.to_bits(), g.cluster)).collect();
+    (glyphs, t.lines.clone(), t.inlines.clone(), t.width.to_bits(), t.height.to_bits())
+}
+
+#[track_caller]
+fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
+    for n in a.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+        let (la, lb) = (a.layout(n), b.layout(n));
+        // the node's type and the types above it, for the message
+        let path: Vec<String> = std::iter::successors(Some(n), |&n| a.context().node(n)?.parent).map(|n| type_name(a, n)).collect();
+        let name = format!("{what}: {} {n:?}", path.join(" in "));
+        let (Some(la), Some(lb)) = (la, lb) else {
+            assert_eq!(la.is_some(), lb.is_some(), "{name}: has a layout");
+            continue;
+        };
+        assert_eq!(la.style, lb.style, "{name}: style");
+        assert_eq!(la.rect, lb.rect, "{name}: rect");
+        assert_eq!(la.content, lb.content, "{name}: content box");
+        assert_eq!(la.content_size, lb.content_size, "{name}: content size");
+        assert_eq!((la.cursor, la.ignores_pointer, la.placeholder, la.is_span), (lb.cursor, lb.ignores_pointer, lb.placeholder, lb.is_span), "{name}: flags");
+        assert_eq!(la.spans, lb.spans, "{name}: spans");
+        assert_eq!(la.text.as_deref().map(text_shape), lb.text.as_deref().map(text_shape), "{name}: text");
+        assert_eq!(la.field.as_ref().map(|f| (f.width, f.height)), lb.field.as_ref().map(|f| (f.width, f.height)), "{name}: field");
+    }
+    assert_eq!(a.dump_tree(), b.dump_tree(), "{what}: dump");
+    assert!(a.display_list() == b.display_list(), "{what}: display lists differ");
+}
+
+#[test]
+fn random_changes_match_a_full_update() {
+    let mut r = Rng::new(0x9E37_79B9_7F4A_7C15);
+    let mut relayouts = 0;
+    for case in 0..150 {
+        let (mut inc, mut full) = (new_ui(), new_ui());
+        let mut size = (480.0, 600.0);
+        for round in 0..80 {
+            for _ in 0..1 + r.below(if round < 10 { 6 } else { 3 }) {
+                change(&mut r, &mut [&mut inc, &mut full], &mut size);
+            }
+            relayouts += inc.update(size.0, size.1).relayout as u32;
+            full.frame.invalidate();
+            full.update(size.0, size.1);
+            assert_same(&mut inc, &mut full, &format!("case {case}, round {round}"));
+        }
+    }
+    assert!(relayouts > 5000, "the changes must lay out often ({relayouts})");
+}
+
+/// A change in one row of a big list costs that row, not the list.
+#[test]
+fn work_follows_the_change() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("main", ".row { flex-direction: row; height: 20; flex-shrink: 0; overflow: hidden } .cell { width: 50 }").unwrap();
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    ui.set_root(root).unwrap();
+    let mut cells = Vec::new();
+    for _ in 0..200 {
+        let row = ui.add(Some(root), "box", "").unwrap();
+        ui.set(row, "class", "row").unwrap();
+        for i in 0..10 {
+            let cell = ui.add_text(row, &format!("cell {i}"), "").unwrap();
+            ui.set(cell, "class", "cell").unwrap();
+            cells.push(cell);
+        }
+    }
+    let first = ui.update(800.0, 600.0);
+    assert_eq!((first.nodes, first.styled), (2201, 2201));
+
+    // a text: one node styled, its row laid out
+    ui.set(cells[777], "text", "changed").unwrap();
+    let st = ui.update(800.0, 600.0);
+    assert!(st.relayout);
+    assert_eq!(st.styled, 1);
+    assert_eq!(ui.frame.last_changed, 0, "a fixed cell in a fixed row: no box changes");
+
+    // a row grows: the rows after it move, nothing in them is laid out
+    let row = ui.context().node(cells[777]).unwrap().parent.unwrap();
+    ui.set_style(row, "height: 30").unwrap();
+    let st = ui.update(800.0, 600.0);
+    assert_eq!(st.styled, 1);
+    // new boxes: the row, its 10 cells, the 122 rows after it, and the root's content
+    assert_eq!(ui.frame.last_changed, 134);
+    assert_eq!(ui.layout(*cells.last().unwrap()).unwrap().rect.y, 199.0 * 20.0 + 10.0);
+
+    // a color: no layout at all
+    ui.set_style(cells[3], "color: #ff0000").unwrap();
+    let st = ui.update(800.0, 600.0);
+    assert!(!st.relayout);
+    assert_eq!(st.styled, 1);
+}

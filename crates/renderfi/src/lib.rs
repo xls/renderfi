@@ -632,4 +632,6 @@ impl Default for Ui {
 }
 
 #[cfg(test)]
+mod incremental_tests;
+#[cfg(test)]
 mod tests;
