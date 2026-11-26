@@ -20,6 +20,7 @@ use std::sync::Arc;
 pub use block::{BlockLine, Paragraph, TextBlock};
 
 mod block;
+mod bytes;
 mod cff;
 mod font;
 mod glyf;
@@ -28,7 +29,9 @@ mod hint;
 mod kern;
 mod layout;
 mod reader;
+pub mod system;
 
+pub use bytes::FontBytes;
 pub use hint::{Fit, Zone, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
