@@ -296,6 +296,23 @@ OS:
   (a radio reads as one item and is `checked` or not), `progressbar`
   (with `value-text`), `separator`, `link`, `navigation`, `region` and
   `searchbox` (a text field like `textbox`).
+- **Relations** (`AccessNode::relations`): `labelled-by` (an id, or the
+  label text just before a node with a value in a row), `described-by`
+  and `controls` (ids). Bridges add the other direction (label for,
+  description for, controlled by) and the members of a radio group.
+- **Tables**: the roles `table`, `grid`, `treegrid`, `row`, `cell`,
+  `gridcell`, `columnheader` and `rowheader`. `row-count` and `col-count`
+  give all rows and columns of a long table that makes only the rows in
+  view; `row-index` and `col-index` place a row or cell
+  (`AccessNode::table`, `AccessBuilder::table` and `cell` for native
+  widgets). Without them a bridge counts what it sees. A `tree` with
+  `col-count` is a tree table. The data grid and the tree-view with
+  columns set them.
+- **Terminals**: the role `terminal` is one item whose `value-text` is the
+  screen and whose `caret-offset` is the cursor (vterm sets them only
+  while a screen reader listens).
+- **Bounds** are where the node shows: the scroll of the nodes above it
+  is taken off.
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -309,18 +326,45 @@ UI.
   backend module behind one `#[cfg]` with one function, `start`, that runs
   the backend's own threads (`rf-access/src/backend/`). Linux has AT-SPI2;
   on other OSes the bridge stays off. UIA and NSAccessibility will be new
-  backends of the same shape.
+  backends of the same shape (see "Other OSes" below).
+- **One bridge per app, a frame per window.** `Bridge::window(key)` names
+  a window by the app's own key (rf-app: the platform window id); each
+  window sends its own snapshots, title, focus and place, and gets its
+  own requests. `Bridge::update` and the other short calls are the main
+  window. rf-app's `AppWindow::update_access` does it for apps with
+  several windows (the multiwindow example).
 - **Snapshots and diffs.** While a screen reader listens, the UI thread
-  builds a flat `Snapshot` of the tree after each drawn frame (one walk;
-  the strings move, nothing is copied) and moves it to the bridge thread.
-  That thread compares it with the last one (`rf_access::diff`) and
-  announces only the changes: children added and removed, names, values,
-  states, focus, text edits and caret moves. Queries are answered from the
-  last snapshot, so the UI thread is never asked anything.
-- **Requests.** What the screen reader asks for (press, toggle, focus,
-  set a field's text) comes back as `Request`s; `rf_access::apply` turns
-  them into normal actions (`Ui::activate` is a click without a pointer),
-  so apps handle them like input.
+  builds a flat `Snapshot` of the tree after a drawn frame (one walk;
+  the strings move and the text layouts are shared, nothing is copied)
+  and moves it to the bridge thread. That thread compares it with the
+  last one (`rf_access::diff`) and announces only the changes: children
+  added and removed, names, descriptions, values, states, focus, text
+  edits and caret moves. Queries are answered from the last snapshot, so
+  the UI thread is never asked anything. The answers every OS needs are
+  in the snapshot, not in a backend: `Snapshot::relations` (both
+  directions, radio groups), `Snapshot::table` (rows, columns, headers,
+  positions) and `TextGeometry` (character boxes from the glyphs, the
+  lines as drawn, the character at a point).
+- **Throttling.** Frames that come without input (an animation, a
+  terminal's output) send at most `Options::snapshots_per_second`
+  snapshots (10 by default). After input (`Ui::input_serial` changed, or
+  a screen reader's request was applied) the next one goes at once. A
+  held back snapshot is sent later: a small timer thread wakes the loop.
+- **Requests.** What the screen reader asks for comes back as `Request`s
+  (press, toggle, focus, set a field's text, set a value, move the caret
+  or the selection, insert and delete text, copy, cut, paste);
+  `rf_access::apply` turns them into normal actions (`Ui::activate` is a
+  click without a pointer, `Ui::select_text` moves the caret), so apps
+  handle them like input. A new value is an action with the event
+  `set-value` for the node's `on-key` handler (rf-widgets sets sliders and
+  number fields and sends `on-change`). Copy, cut and paste select the
+  text and give the app an `rf_access::CLIPBOARD` action: the app owns
+  the clipboard (`rf_app::clipboard_action` does it like the keys).
+- **Coordinates.** On X11 the app tells the bridge where each window is
+  (`Window::set_geometry` with rf-platform's `Window::screen_position`;
+  `rf_app::update_access` does it), so screen coordinates are real, in
+  device pixels. Wayland does not tell a window its place: there screen
+  coordinates are the window's own logical pixels.
 - **Opt-in and free.** The Linux backend reads `org.a11y.Status`
   (`IsEnabled`, `ScreenReaderEnabled`) and watches it; it connects to the
   accessibility bus only when one of them is on (or when forced with
@@ -334,20 +378,62 @@ UI.
   EXTERNAL over unix sockets, calls, signals, match rules, and exported
   objects whose dispatch and introspection come from one interface
   description.
-- **AT-SPI objects.** The application root (`Application`), a frame for
-  the window, and one object per node with `Accessible`, `Component`, and
-  where they fit `Action`, `Value`, `Text`, `EditableText` and
-  `Selection`. The parts a native widget describes (`AccessBuilder`) are
-  objects too (`n<node>p<part>`); their actions go back to the widget
+- **AT-SPI objects.** The application root (`Application`), a frame per
+  window (`f<key>`), and one object per node (`w<key>n<node>`) with
+  `Accessible`, `Component`, and where they fit `Action`, `Value`
+  (writable), `Text`, `EditableText`, `Selection`, `Table` and
+  `TableCell`. The relation set has labelled-by, label-for, described-by,
+  description-for, controller-for, controlled-by and member-of. The parts
+  a native widget describes (`AccessBuilder`) are objects too
+  (`w<key>n<node>p<part>`); their actions go back to the widget
   (`Ui::access_action`). rf-app's `accessibility()` starts the bridge for
-  apps (off on the headless backend); the modeler, vterm, the node graph
-  and the guide app use it.
-- **Limits.** Extents are window coordinates (Wayland does not tell a
-  window its place on the screen). Character extents are the node's
-  extents, lines are split at `\n`, and the relation set is empty.
-  Setting a slider's value or the caret from the screen reader is not
-  done yet (keys work). Tests run on a private `dbus-daemon`, never on the
-  user's session bus.
+  apps (off on the headless backend); the modeler, vterm, the node graph,
+  the multiwindow example and the guide app use it.
+- **Limits.** On Wayland screen coordinates are window coordinates (see
+  above). A native widget's part cannot take a new value or text yet
+  (its own actions work). Text attributes (fonts, colors) are not given.
+  Tests run on a private `dbus-daemon` with the real registry and
+  libatspi, never on the user's session bus.
+- **Other OSes.** UIA (Windows) and NSAccessibility (macOS) are not
+  written yet; the bridge stays off there. They are new backends of the
+  same shape, `start(options, link)`, and use the same snapshots,
+  `diff`, requests and answers. What each one needs:
+  - *Windows, UIA.* The window answers `WM_GETOBJECT` with
+    `UiaReturnRawElementProvider`: the Win32 backend of rf-platform (not
+    written yet) must hand that message from its window procedure
+    to a hook the bridge installs. UIA calls providers
+    on its own threads (the window must be in a multi-threaded COM
+    apartment or the providers must be agile), so the providers answer
+    from the snapshot behind a lock, as the AT-SPI worker does. One
+    `IRawElementProviderFragmentRoot` per window (a frame here), one
+    `IRawElementProviderFragment` per item, with the patterns that match
+    the AT-SPI interfaces: Invoke and Toggle (actions), RangeValue
+    (`Value`, `SetValue` makes `Request::SetValue`), Value and Text /
+    TextRange (text, `TextGeometry` for `GetBoundingRectangles`),
+    SelectionItem and Selection, ExpandCollapse, Grid and GridItem, Table
+    and TableItem (`Snapshot::table`). Relations become the properties
+    `LabeledBy`, `DescribedBy` and `ControllerFor`. Changes from `diff`
+    become `UiaRaiseAutomationEvent` and
+    `UiaRaisePropertyChangedEvent`; children changes become
+    `UiaRaiseStructureChangedEvent`. "A screen reader listens" is the
+    first `WM_GETOBJECT` for UIA (and `UiaClientsAreListening`).
+    Coordinates are screen pixels: Win32 always knows the window's place
+    (`ClientToScreen`), so `Window::screen_position` will work there.
+  - *macOS, NSAccessibility.* VoiceOver asks in the process, on the main
+    thread, through the content view (`RfView`). The view gets
+    `accessibilityChildren`, `accessibilityHitTest:` and
+    `accessibilityFocusedUIElement`, and one small
+    `NSAccessibilityElement` subclass per item answers role, label,
+    value, frame, actions, `accessibilityLinkedUIElements` and the other
+    relations, rows and columns (`NSAccessibilityTable` roles) and text
+    ranges (`accessibilityFrameForRange:` from `TextGeometry`). As the
+    questions come on the UI thread, the backend keeps the last snapshot
+    there (no worker thread is needed; requests still go through the
+    link, so apps see the same actions). Changes become
+    `NSAccessibilityPostNotification`. "A screen reader listens" is the
+    first `accessibilityChildren` call. Frames are in screen points,
+    flipped (y up): `NSWindow convertRectToScreen:` gives the place.
+    Only public AppKit API.
 
 ### 2.4.5 Desktop services (`rf-services`)
 
