@@ -15,9 +15,9 @@ impl ItemId {
     }
 }
 
-/// One item. The app may change `label`, `icon`, `expanded`, `selected`,
-/// `flags` and `data` directly through [`TreeModel::item_mut`]; the parent
-/// and the children change only through the model's methods.
+/// One item. The app may change `label`, `icon`, `expanded`, `flags` and
+/// `data` directly through [`TreeModel::item_mut`]; the parent, the
+/// children and the selection change only through the model's methods.
 #[derive(Clone, Debug, Default)]
 pub struct Item {
     pub label: String,
@@ -25,17 +25,20 @@ pub struct Item {
     pub icon: Arc<str>,
     /// The children are shown.
     pub expanded: bool,
-    pub selected: bool,
     /// Bit `i` is the state of toggle `i` (see [`TreeModel::toggles`]).
     pub flags: u32,
     /// Free for the app (an object id, an index into its own data).
     pub data: u64,
+    selected: bool,
     parent: Option<ItemId>,
     children: Vec<ItemId>,
     alive: bool,
 }
 
 impl Item {
+    pub fn selected(&self) -> bool {
+        self.selected
+    }
     pub fn parent(&self) -> Option<ItemId> {
         self.parent
     }
@@ -99,6 +102,8 @@ pub struct TreeModel {
     pub toggles: Vec<Toggle>,
     /// The item the keyboard is on (Blender's active object).
     active: Option<ItemId>,
+    /// The selected items, in no order (so clearing costs only what is selected).
+    selection: Vec<ItemId>,
 }
 
 impl TreeModel {
@@ -139,9 +144,14 @@ impl TreeModel {
         while let Some(i) = stack.pop() {
             let item = &mut self.items[i.index()];
             item.alive = false;
-            item.selected = false;
             stack.append(&mut item.children);
         }
+        let items = &mut self.items;
+        self.selection.retain(|&i| {
+            let keep = items[i.index()].alive;
+            items[i.index()].selected &= keep;
+            keep
+        });
         if self.active.is_some_and(|a| !self.contains(a)) {
             self.active = None;
         }
@@ -234,19 +244,47 @@ impl TreeModel {
 
     /// The selected items in tree order.
     pub fn selected(&self) -> Vec<ItemId> {
-        self.preorder().into_iter().filter(|&i| self.items[i.index()].selected).collect()
+        match self.selection.len() {
+            0 => Vec::new(),
+            1 => self.selection.clone(),
+            _ => self.preorder().into_iter().filter(|&i| self.items[i.index()].selected).collect(),
+        }
+    }
+
+    /// The selected items in no particular order (cheap).
+    pub fn selection(&self) -> &[ItemId] {
+        &self.selection
+    }
+
+    pub fn is_selected(&self, id: ItemId) -> bool {
+        self.items[id.index()].selected
+    }
+
+    /// Select or deselect one item. Returns true if that changed it.
+    pub fn set_selected(&mut self, id: ItemId, on: bool) -> bool {
+        let item = self.item_mut(id);
+        if item.selected == on {
+            return false;
+        }
+        item.selected = on;
+        if on {
+            self.selection.push(id);
+        } else if let Some(at) = self.selection.iter().position(|&i| i == id) {
+            self.selection.swap_remove(at);
+        }
+        true
     }
 
     pub fn clear_selection(&mut self) {
-        for i in &mut self.items {
-            i.selected = false;
+        for i in self.selection.drain(..) {
+            self.items[i.index()].selected = false;
         }
     }
 
     /// Select only `id` and make it the active item.
     pub fn select_only(&mut self, id: ItemId) {
         self.clear_selection();
-        self.item_mut(id).selected = true;
+        self.set_selected(id, true);
         self.active = Some(id);
     }
 

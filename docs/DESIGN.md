@@ -191,6 +191,9 @@ OS:
   not listed again as children.
 - **Each entry also has** the text field value, bounds, focus and disabled
   state, and the actions the node supports.
+- **Trees**: the roles `tree` and `treeitem`, and the properties `level`
+  (1 for top-level items), `expanded` (`none`, `true`, `false`) and
+  `selected` on any node. The `tree-view` widget sets them on its rows.
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -465,15 +468,16 @@ optional decoder provider. They are not in the core because they depend on about
    - block flow and Grid, pixel snapping
    - accessibility tree, debug overlay
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
-     number field, colour picker, tooltip)
+     number field, colour picker, tooltip, time ruler, tree-view)
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**
 
 4. **3D**: the `viewport-3d` node. An app renderer draws into a texture the
    UI composites: Vulkan first, fatmap's fm3d for the CPU path.
-5. **Data-heavy widgets**: a virtualized tree (outliner), the
-   reflection-generated inspector, timeline and curve editor.
+5. **Data-heavy widgets**: the reflection-generated inspector, timeline
+   and curve editor. The virtualized tree (`tree-view`, the modeler's
+   outliner) is done.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
@@ -492,6 +496,20 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | GPU frame | about 0.1 ms (one draw call) |
 | Scrolling a 100k-row virtual list | about 0.14 ms per step |
 | Idle | zero work |
+
+`tree-view` with 100,000 items ten levels deep, all open (a 400x800
+view, 49 row nodes; `cargo run --release -p rf-widgets --example
+tree_bench`; each step includes the update and a new display list):
+
+| Operation | Time |
+|---|---|
+| First frame (flatten 100k items, build rows) | about 1.6 ms |
+| Wheel scroll step (60 px) | about 0.17 ms |
+| Jump to any scroll position | about 0.6 ms |
+| Click to select | about 0.42 ms (a click on a plain box: 0.34 ms) |
+| Up / Down key | about 0.15 ms |
+| Collapse or expand an item with 90,000 rows inside | about 0.7 ms |
+| Filter on or off | about 0.8 ms |
 
 ## 10. Build notes
 

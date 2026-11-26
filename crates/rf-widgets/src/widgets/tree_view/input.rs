@@ -26,6 +26,13 @@ enum Part {
 impl TreeView {
     // ---- selection ------------------------------------------------------------------
 
+    /// The active item and the selection, sorted: to see if they changed.
+    fn selection_state(&self) -> (Option<ItemId>, Vec<ItemId>) {
+        let mut sel = self.model.selection().to_vec();
+        sel.sort_unstable();
+        (self.model.active(), sel)
+    }
+
     /// The visible row of the active item.
     fn active_index(&self) -> Option<usize> {
         self.model.active().and_then(|a| self.index_of(a))
@@ -41,7 +48,7 @@ impl TreeView {
         let (a, b) = (from.min(to), from.max(to));
         for i in a..=b {
             let id = self.rows[i].id;
-            self.model.item_mut(id).selected = true;
+            self.model.set_selected(id, true);
         }
     }
 
@@ -49,14 +56,14 @@ impl TreeView {
     /// Returns true if the selection or the active item changed.
     fn select_by_pointer(&mut self, i: usize, mods: Modifiers) -> bool {
         let id = self.rows[i].id;
-        let before = (self.model.active(), self.model.selected());
+        let before = self.selection_state();
         if mods.shift {
             self.select_range(i, mods.ctrl);
         } else if mods.ctrl {
-            let item = self.model.item_mut(id);
-            item.selected = !item.selected;
+            let on = !self.model.is_selected(id);
+            self.model.set_selected(id, on);
             self.anchor = Some(id);
-        } else if self.model.item(id).selected {
+        } else if self.model.is_selected(id) {
             // maybe the start of a drag of all selected items: wait for the click
             self.pending_click = Some(id);
         } else {
@@ -65,7 +72,7 @@ impl TreeView {
         }
         self.model.set_active(Some(id));
         self.stale = true;
-        before != (self.model.active(), self.model.selected())
+        before != self.selection_state()
     }
 
     /// Move the active item to row `i` by keyboard. Returns true if the
@@ -76,7 +83,7 @@ impl TreeView {
         }
         let i = i.min(self.rows.len() - 1);
         let id = self.rows[i].id;
-        let before = (self.model.active(), self.model.selected());
+        let before = self.selection_state();
         if mods.shift {
             if self.anchor.is_none() {
                 self.anchor = self.model.active();
@@ -89,7 +96,7 @@ impl TreeView {
         self.model.set_active(Some(id));
         self.reveal = Some(id);
         self.stale = true;
-        before != (self.model.active(), self.model.selected())
+        before != self.selection_state()
     }
 
     /// Type-ahead: the next row (from the active one) whose label starts
@@ -211,17 +218,18 @@ impl Widgets {
                     _ => false,
                 }
             }
-            Key::Char(' ') if mods.ctrl || cur.is_some_and(|i| !t.model.item(t.rows[i].id).selected) => {
+            Key::Char(' ') if mods.ctrl || cur.is_some_and(|i| !t.model.is_selected(t.rows[i].id)) => {
                 let Some(i) = cur else { return Ok(false) };
-                let item = t.model.item_mut(t.rows[i].id);
-                item.selected = !item.selected;
+                let id = t.rows[i].id;
+                let on = !t.model.is_selected(id);
+                t.model.set_selected(id, on);
                 t.stale = true;
                 true
             }
             Key::Char('a') if mods.ctrl => {
                 for i in 0..n {
                     let id = t.rows[i].id;
-                    t.model.item_mut(id).selected = true;
+                    t.model.set_selected(id, true);
                 }
                 t.stale = true;
                 true
@@ -308,7 +316,7 @@ impl Widgets {
                     (1, _) => {
                         // right-click: the item becomes the selection unless it is in it
                         let id = t.rows[i].id;
-                        let changed = if t.model.item(id).selected {
+                        let changed = if t.model.is_selected(id) {
                             false
                         } else {
                             t.select_by_pointer(i, Modifiers::default())
@@ -323,7 +331,7 @@ impl Widgets {
                 // empty space below the rows
                 self.commit_rename(ui)?;
                 let t = &mut self.trees[ti];
-                if a.button == 0 && !a.mods.ctrl && !a.mods.shift && !t.model.selected().is_empty() {
+                if a.button == 0 && !a.mods.ctrl && !a.mods.shift && !t.model.selection().is_empty() {
                     t.model.clear_selection();
                     t.stale = true;
                     self.changed_selection(ui, ti, true);
@@ -346,11 +354,10 @@ impl Widgets {
                         self.tree_emit(ui, ti, tn.on_toggle, "toggle", TreeEvent::Toggle { item: id, toggle: k, on }, None);
                     }
                     Part::Row if pending == Some(id) => {
-                        let before = t.model.selected();
+                        let changed = t.model.selection() != [id];
                         t.model.select_only(id);
                         t.anchor = Some(id);
                         t.stale = true;
-                        let changed = before != t.model.selected();
                         self.changed_selection(ui, ti, changed);
                     }
                     _ => {}

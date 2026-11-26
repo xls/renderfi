@@ -97,6 +97,7 @@ pub enum TreeEvent {
 pub(crate) struct TreeNames {
     pub view: TypeId,
     pub body: TypeId,
+    pub line: TypeId,
     pub twirl: TypeId,
     pub row_height: Atom,
     pub indent: Atom,
@@ -118,6 +119,7 @@ impl TreeNames {
         Ok(TreeNames {
             view: type_id(ui, "tree-view")?,
             body: type_id(ui, "tree-body")?,
+            line: type_id(ui, "tree-drop-line")?,
             twirl: type_id(ui, "tree-twirl")?,
             row_height: a("row-height"),
             indent: a("indent"),
@@ -267,14 +269,23 @@ pub(crate) struct TreeView {
     reveal: Option<ItemId>,
     renaming: Option<ItemId>,
     event: Option<TreeEvent>,
+    /// The last row `index_of` found.
+    hint: std::cell::Cell<usize>,
 }
 
 impl TreeView {
     /// Build the parts of a tree-view node.
     pub(crate) fn new(ui: &mut Ui, tn: &TreeNames, node: NodeId) -> Result<TreeView, Error> {
         let (body, line, editor) = if parts::built(ui, node, tn.body) {
+            // made by another Widgets: keep the parts, drop its rows
             let body = parts::part(ui, node, 0)?;
-            (body, parts::part(ui, body, 0)?, parts::part(ui, node, 1)?)
+            let line = children(ui, body).iter().copied().find(|&c| crate::tree::is(ui, c, tn.line)).ok_or(Error::InvalidHandle)?;
+            for row in children(ui, body).to_vec() {
+                if row != line {
+                    ui.destroy(row)?;
+                }
+            }
+            (body, line, parts::part(ui, node, 1)?)
         } else {
             let body = parts::add(ui, node, 0, "tree-body", "")?;
             let line = parts::add(ui, body, 0, "tree-drop-line", "")?;
@@ -300,6 +311,7 @@ impl TreeView {
             reveal: None,
             renaming: None,
             event: None,
+            hint: std::cell::Cell::new(0),
         })
     }
 
@@ -389,8 +401,14 @@ impl TreeView {
     }
 
     /// The visible row of an item.
+    /// Looks near the last answer first: keys and clicks ask about the
+    /// same few rows again and again.
     fn index_of(&self, id: ItemId) -> Option<usize> {
-        self.rows.iter().position(|v| v.id == id)
+        let h = self.hint.get();
+        let near = h.saturating_sub(2)..(h + 3).min(self.rows.len());
+        let i = near.clone().find(|&i| self.rows[i].id == id).or_else(|| self.rows.iter().position(|v| v.id == id))?;
+        self.hint.set(i);
+        Some(i)
     }
 
     /// Apply the `filter` text: mark matching items and their parents.
@@ -458,7 +476,7 @@ impl TreeView {
         ui.set(self.body, atoms::HEIGHT, count as f32 * rh)?;
         self.scroll_into_view(ui, rh);
         let (first, last, want_slots) = self.wanted_window(ui, rh);
-        if !self.stale && (first, last) == self.window && want_slots <= self.slots.len() {
+        if !self.stale && (first, last) == self.window && want_slots.min(count) <= self.slots.len() {
             return Ok(false);
         }
         self.stale = false;
@@ -469,7 +487,8 @@ impl TreeView {
                 ui.destroy(s.row)?;
             }
         }
-        while self.slots.len() < want_slots.max(last - first) {
+        // no more rows than items: a small tree has few nodes
+        while self.slots.len() < want_slots.min(count).max(last - first) {
             let slot = new_slot(ui, self.body, toggles)?;
             self.slots.push(slot);
             // a new slot count moves rows between slots
@@ -503,7 +522,7 @@ impl TreeView {
         let open = self.is_open(id);
         let leaf = !self.has_children(id);
         let drop_into = self.drag.as_ref().and_then(|d| d.target.as_ref()).is_some_and(|t| t.0 == index && t.1 == DropPosition::Into);
-        let state = bit(item.selected, SELECTED)
+        let state = bit(item.selected(), SELECTED)
             | bit(self.model.active() == Some(id), ACTIVE)
             | bit(open && !leaf, IS_OPEN)
             | bit(leaf, LEAF)
@@ -555,7 +574,7 @@ impl TreeView {
         // what screen readers hear
         ui.set(row, tn.level, depth as i64 + 1)?;
         ui.set(row, tn.expanded, if leaf { atoms::NONE } else if open { tn.yes } else { tn.no })?;
-        ui.set(row, tn.selected, item.selected)?;
+        ui.set(row, tn.selected, item.selected())?;
         slot.shown = Some(Shown { index, id, depth, state, flags: item.flags, icon: item.icon.clone(), label: item.label.clone(), renaming });
         Ok(true)
     }
@@ -669,7 +688,7 @@ fn class_text(state: u8) -> String {
 
 /// A new pooled row with its parts.
 fn new_slot(ui: &mut Ui, body: NodeId, toggles: usize) -> Result<Slot, Error> {
-    let row = parts::add(ui, body, 0, "tree-row", "unused")?;
+    let row = parts::add(ui, body, usize::MAX, "tree-row", "unused")?;
     ui.set(row, atoms::DISPLAY, atoms::NONE)?;
     let indent = parts::add(ui, row, 0, "tree-indent", "")?;
     let twirl = parts::add(ui, row, 1, "tree-twirl", "")?;
