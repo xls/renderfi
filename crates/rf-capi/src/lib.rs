@@ -13,6 +13,7 @@
 
 pub mod generated;
 mod native;
+mod schema;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -476,7 +477,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
         }
         let mut props = Vec::new();
         for d in slice(ci.pProperties, ci.propertyCount) {
-            let (Some(pname), Some(pdoc), Some(words)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength)) else {
+            let (Some(pname), Some(pdoc), Some(words), Some(category)) = (text(d.name, d.nameLength), text(d.doc, d.docLength), text(d.keywords, d.keywordsLength), text(d.category, d.categoryLength)) else {
                 return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: property strings must be UTF-8");
             };
             let kind = match d.valueType {
@@ -493,7 +494,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
             let Some(default) = value_from_c(&d.defaultValue) else {
                 return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: bad default value");
             };
-            props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into() });
+            props.push(PropDesc { name: pname.into(), kind, default, flags: d.flags, doc: pdoc.into(), category: category.into() });
         }
         let fields = if ci.defaultCount == 0 || ci.pDefaults.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(ci.pDefaults, ci.defaultCount as usize) } };
         let mut defaults = Vec::with_capacity(fields.len());
@@ -581,6 +582,7 @@ pub unsafe extern "C" fn rfGetPropertyInfo(context: RfContext, r#type: RfTypeId,
                 pEnumValues: if pc.enum_atoms.is_empty() { std::ptr::null() } else { pc.enum_atoms.as_ptr() },
                 enumValueCount: pc.enum_atoms.len() as u32,
                 doc: pc.doc.as_ptr(),
+                category: p.category.0,
             };
         }
         RF_SUCCESS
@@ -738,7 +740,11 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
         if !(width.is_finite() && height.is_finite() && width >= 0.0 && height >= 0.0) {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        unsafe { c.ui() }.update(width, height);
+        let ui = unsafe { c.ui() };
+        ui.update(width, height);
+        // actions made by the update (on-load / on-error of asset files)
+        let made = ui.take_actions();
+        unsafe { (*c.actions.get()).0.extend(made) };
         RF_SUCCESS
     })
 }
@@ -827,6 +833,96 @@ pub unsafe extern "C" fn rfLoadMarkup(context: RfContext, source: *const c_char,
             }
             Err(d) => fail_diags(&d),
         }
+    })
+}
+
+// ---- asset files ----------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetAssetBundle(context: RfContext, pBytes: *const u8, byteCount: usize) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pBytes.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(pBytes, byteCount) }.to_vec();
+        match renderfi::BundleAssets::from_rfb(bytes) {
+            Ok(b) => {
+                ui.set_assets_or_env(b);
+                RF_SUCCESS
+            }
+            Err(e) => fail(RF_ERROR_PARSE, format!("rfSetAssetBundle: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetAssetDirectory(context: RfContext, path: *const c_char, pathLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (path, pathLength), (path, pathLength), |ui, p, _| {
+            if !std::path::Path::new(p).is_dir() {
+                return fail(RF_ERROR_IO, format!("rfSetAssetDirectory: '{p}' is not a folder"));
+            }
+            ui.set_assets_or_env(renderfi::DirAssets::new(p));
+            RF_SUCCESS
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadMarkupFile(context: RfContext, path: *const c_char, pathLength: usize, pRoot: *mut RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let (Some(p), false) = (unsafe { str_arg(path, pathLength) }, pRoot.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        match ui.load_markup_file(p) {
+            Ok(root) => {
+                unsafe { *pRoot = root.0 };
+                RF_SUCCESS
+            }
+            Err(d) if d.len() == 1 && d[0].message.ends_with("not found in the assets") => fail(RF_ERROR_IO, d[0].message.clone()),
+            Err(d) => fail_diags(&d),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetStylesheetFile(context: RfContext, name: *const c_char, nameLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (name, nameLength), (path, pathLength), |ui, n, p| match ui.set_stylesheet_file(n, p) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_IO, e),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadLanguageFile(context: RfContext, code: *const c_char, codeLength: usize, path: *const c_char, pathLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (code, codeLength), (path, pathLength), |ui, c, p| match ui.load_language_file(c, p) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_IO, e),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfAssetsPending(context: RfContext, pCount: *mut u32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pCount.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        unsafe { *pCount = ui.assets_pending() as u32 };
+        RF_SUCCESS
     })
 }
 
@@ -1318,6 +1414,8 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "enter" => RF_ACTION_ENTER,
             "leave" => RF_ACTION_LEAVE,
             "emit" => RF_ACTION_EMIT,
+            "load" => RF_ACTION_LOAD,
+            "error" => RF_ACTION_ERROR,
             "drop-enter" => RF_ACTION_DROP_ENTER,
             "drop-leave" => RF_ACTION_DROP_LEAVE,
             "drop" => RF_ACTION_DROP,
@@ -1417,6 +1515,7 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
 
 // The compiler rejects the build if any function differs from the spec.
 pub use native::*;
+pub use schema::*;
 crate::rf_check_signatures!();
 
 // Keep `c_void` referenced for the generated module on all configurations.

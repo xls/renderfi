@@ -53,8 +53,13 @@ pub struct NodeLayout {
     pub text: Option<Arc<TextLayout>>,
     /// The `cursor` property (inherited).
     pub cursor: Atom,
-    /// `pointer-events: none` or `disabled` (inherited down the tree).
+    /// `pointer-events: none`, `disabled` or `inert` (inherited down the tree).
     pub ignores_pointer: bool,
+    /// `inert` here or above: no pointer, no keys, no focus, not in the
+    /// accessibility tree.
+    pub inert: bool,
+    /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
+    pub modal: bool,
     /// The image of an `svg` node.
     pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
@@ -123,10 +128,23 @@ pub(crate) struct StyleInputs<'a> {
     pub focused: Option<NodeId>,
 }
 
+/// Per node flags found while styling: the inherited ones go down the tree.
+#[derive(Clone, Copy, Default)]
+struct Flags {
+    /// Ignores the pointer (inherited).
+    ignores: bool,
+    /// Inert (inherited).
+    inert: bool,
+    /// A focus scope (this node only).
+    modal: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct FrameState {
     layouts: Vec<Option<NodeLayout>>,
     order: Vec<NodeId>,
+    /// The nodes with `modal`, in tree order (see `Ui::modal_scope`).
+    pub(crate) modals: Vec<NodeId>,
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
@@ -138,6 +156,9 @@ pub(crate) struct FrameState {
     visual_version: u64,
     warnings: Vec<String>,
     warned: HashSet<String>,
+    /// `svg` and `image` nodes laid out without their image: (node, src,
+    /// is svg). The Ui takes them after each update (assets/mod.rs).
+    pub(crate) missing: Vec<(NodeId, String, bool)>,
     animator: Animator,
     /// A transition is running: the next update must restyle.
     animating: bool,
@@ -421,7 +442,12 @@ fn pieces<'a>(
     if !rich {
         let own = styles(node).unwrap_or(TextStyle::ROOT);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
+        let hidden = !placeholder && is_password(ctx, node);
+        if hidden {
+            text = Cow::Owned(mask_text(&text));
+        }
+        // a password field shows no composition (input methods are off there, as in browsers)
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
             let at = caret.min(base.len());
@@ -469,6 +495,32 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
         }
     }
     Cow::Owned(out)
+}
+
+/// The dot a `password` field shows for every character.
+pub(crate) const MASK: char = '\u{2022}';
+
+/// A text field with `password` set: it shows dots.
+pub(crate) fn is_password(ctx: &Context, node: NodeId) -> bool {
+    ctx.node(node).and_then(|n| n.get_set(atoms::PASSWORD)) == Some(&Value::Bool(true))
+}
+
+/// One dot per character of `text`.
+pub(crate) fn mask_text(text: &str) -> String {
+    let n = text.chars().count();
+    let mut out = String::with_capacity(n * MASK.len_utf8());
+    out.extend(std::iter::repeat_n(MASK, n));
+    out
+}
+
+/// A byte offset in `text` as a byte offset in its dots.
+pub(crate) fn mask_offset(text: &str, i: usize) -> usize {
+    text[..i.min(text.len())].chars().count() * MASK.len_utf8()
+}
+
+/// A byte offset in the dots of `text` as a byte offset in `text`.
+pub(crate) fn unmask_offset(text: &str, i: usize) -> usize {
+    text.char_indices().nth(i / MASK.len_utf8()).map_or(text.len(), |(b, _)| b)
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.
@@ -767,18 +819,40 @@ fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
     }
 }
 
-/// The image of an `svg` node (None for other nodes or a bad `src`).
+/// Why an `svg` or `image` node has no graphic.
+pub(crate) enum NoImage {
+    /// A broken inline SVG.
+    Bad(String),
+    /// No image of that name (yet): the asset loader may fetch it
+    /// (assets/mod.rs). `placeholder` is the graphic to show meanwhile.
+    Missing { src: String, svg: bool, placeholder: Option<Graphic> },
+}
+
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, String>> {
-    let src = || ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str);
-    if is_kind(ctx, node, svg_type) {
-        return Some(vectors.get(src()?).map(Graphic::Vector));
-    }
-    if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
-        let name = src()?;
-        return Some(images.get(name).cloned().map(Graphic::Pixels).ok_or_else(|| format!("image: no image named '{name}' (set it with Ui::set_image)")));
-    }
-    None
+fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+    let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
+    let svg = is_kind(ctx, node, svg_type);
+    let found = if svg {
+        let src = get(atoms::SRC)?;
+        match vectors.get(src) {
+            Ok(v) => return Some(Ok(Graphic::Vector(v))),
+            Err(e) if src.trim_start().starts_with('<') => return Some(Err(NoImage::Bad(e))),
+            Err(_) => src,
+        }
+    } else if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
+        let src = get(atoms::SRC)?;
+        match images.get(src) {
+            Some(p) => return Some(Ok(Graphic::Pixels(p.clone()))),
+            None => src,
+        }
+    } else {
+        return None;
+    };
+    let placeholder = get(atoms::PLACEHOLDER).and_then(|name| match svg {
+        true => vectors.get(name).ok().map(Graphic::Vector),
+        false => images.get(name).cloned().map(Graphic::Pixels),
+    });
+    Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 
 impl L::LayoutTree for &Adapter<'_> {
@@ -804,7 +878,7 @@ impl L::LayoutTree for &Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -994,9 +1068,9 @@ impl FrameState {
         //    variables flow from parent to child.
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
-        // (node, cursor, ignores the pointer, transform is animating)
-        let mut extra: Vec<(NodeId, Atom, bool, bool)> = Vec::new();
-        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
+        // (node, cursor, flags, transform is animating)
+        let mut extra: Vec<(NodeId, Atom, Flags, bool)> = Vec::new();
+        let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, Flags::default(), !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
         let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
@@ -1016,7 +1090,8 @@ impl FrameState {
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
             {
-                let (text, cursor, ignores, vars) = (prev.style.text, prev.cursor, prev.ignores_pointer, vars.clone());
+                let ignores = Flags { ignores: prev.ignores_pointer, inert: prev.inert, modal: prev.modal };
+                let (text, cursor, vars) = (prev.style.text, prev.cursor, vars.clone());
                 styles[i] = Some(prev.style.clone());
                 extra.push((id, cursor, ignores, false));
                 self.order.push(id);
@@ -1115,9 +1190,15 @@ impl FrameState {
                 Some(Value::Atom(c)) => c,
                 _ => parent_cursor,
             };
-            let ignores = parent_ignores
-                || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
-                || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
+            let inert = parent_ignores.inert || matches!(explicit(atoms::INERT), Some(Value::Bool(true)));
+            let ignores = Flags {
+                ignores: parent_ignores.ignores
+                    || inert
+                    || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
+                    || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true))),
+                inert,
+                modal: matches!(explicit(atoms::MODAL), Some(Value::Bool(true))),
+            };
             extra.push((id, cursor, ignores, transform_animating));
             let text = cs.text;
             styles[i] = Some(cs);
@@ -1154,10 +1235,13 @@ impl FrameState {
                     l.style = cs;
                 }
             }
-            for (id, cursor, ignores, transform_animating) in extra {
+            self.modals = extra.iter().filter(|e| e.2.modal).map(|e| e.0).collect();
+            for (id, cursor, flags, transform_animating) in extra {
                 if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()) {
                     l.cursor = cursor;
-                    l.ignores_pointer = ignores;
+                    l.ignores_pointer = flags.ignores;
+                    l.inert = flags.inert;
+                    l.modal = flags.modal;
                     l.transform_animating = transform_animating;
                 }
             }
@@ -1178,7 +1262,8 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
-        let mut extra_by_index: Vec<(Atom, bool, bool)> = vec![(atoms::DEFAULT, false, false); cap];
+        self.modals = extra.iter().filter(|e| e.2.modal).map(|e| e.0).collect();
+        let mut extra_by_index: Vec<(Atom, Flags, bool)> = vec![(atoms::DEFAULT, Flags::default(), false); cap];
         for (id, c, ig, moving) in extra {
             extra_by_index[id.index().unwrap()] = (c, ig, moving);
         }
@@ -1242,6 +1327,8 @@ impl FrameState {
                             text: None,
                             cursor: extra_by_index[si].0,
                             ignores_pointer: true,
+                            inert: extra_by_index[si].1.inert,
+                            modal: false,
                             image: None,
                             placeholder: false,
                             field: None,
@@ -1256,12 +1343,17 @@ impl FrameState {
                     stack.push((c, rect.x, rect.y));
                 }
             }
-            let (cursor, ignores_pointer, transform_animating) = extra_by_index[i];
+            let (cursor, flags, transform_animating) = extra_by_index[i];
             let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
-                Some(Err(e)) => {
+                Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
                     None
+                }
+                Some(Err(NoImage::Missing { src, svg, placeholder })) => {
+                    // the Ui loads it from its assets or warns (assets/mod.rs)
+                    self.missing.push((id, src, svg));
+                    placeholder
                 }
                 None => None,
             };
@@ -1278,7 +1370,9 @@ impl FrameState {
                 style: cs,
                 text,
                 cursor,
-                ignores_pointer,
+                ignores_pointer: flags.ignores,
+                inert: flags.inert,
+                modal: flags.modal,
                 image,
                 placeholder,
                 field,

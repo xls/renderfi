@@ -1,0 +1,8 @@
+<box id="app" class="app">
+  <link rel="stylesheet" href="app.css" on-load="styled"/>
+  <box class="bar">
+    <svg class="icon" src="icons/dot.svg"/>
+    <text text-key="title">Files from a bundle</text>
+  </box>
+  <include src="panels/body.rfml"/>
+</box>

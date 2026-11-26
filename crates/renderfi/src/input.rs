@@ -181,6 +181,14 @@ pub(crate) struct InputState {
     pub pending: Vec<Action>,
     /// The modifier keys down now (from the last key or press event, or `set_modifiers`).
     pub mods: Modifiers,
+    /// The open focus scopes (`modal` nodes), oldest first, each with the
+    /// node that had the focus before it opened.
+    pub scopes: Vec<(NodeId, Option<NodeId>)>,
+    /// The active focus scope: the last one in `scopes`.
+    pub scope: Option<NodeId>,
+    /// The focus at the end of the last update: what a scope that opens
+    /// gives the focus back to (the app may already have moved it inside).
+    pub focus_seen: Option<NodeId>,
     /// A drag from another app or window is over the window.
     pub dnd: Option<Box<DropState>>,
     /// The last drop: MIME type and data (until the next drag enters).
@@ -239,8 +247,11 @@ impl Ui {
                 if button == PointerButton::Primary {
                     self.set_state_chain(self.input.pressed, hit, state::ACTIVE);
                     self.input.pressed = hit;
-                    let target = hit.and_then(|h| self.focusable_at(h)).or(hit);
-                    self.set_focus(target);
+                    // a press on inert content (outside a focus scope) keeps the focus
+                    if hit.is_some() || self.input.scope.is_none() {
+                        let target = hit.and_then(|h| self.focusable_at(h)).or(hit);
+                        self.set_focus(target);
+                    }
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
                     self.input.press_pos = Some((x, y));
@@ -290,7 +301,8 @@ impl Ui {
             }
             Input::Wheel { dx, dy } => {
                 if let Some((x, y)) = self.input.pointer
-                    && let Some(t) = self.hit_test_any(x, y) {
+                    && let Some(t) = self.hit_test_any(x, y)
+                {
                         self.scroll_from(t, dx, dy);
                     }
             }
@@ -307,7 +319,9 @@ impl Ui {
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
             Input::Key { key, pressed: true, mods } if self.input.edit.is_some() => actions.extend(self.edit_key(&key, mods)),
             Input::Key { key, pressed: true, mods } => {
-                if let Some(f) = self.input.focused
+                // keys never reach inert nodes; with no focus they go to the focus scope
+                let from = self.input.focused.filter(|&f| self.takes_input(f)).or(self.input.scope);
+                if let Some(f) = from
                     && let Some((node, name)) = self.find_handler(f, atoms::ON_KEY)
                 {
                     let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
@@ -341,15 +355,90 @@ impl Ui {
         out
     }
 
-    /// The deepest node under (x, y) that takes pointer input.
+    /// The deepest node under (x, y) that takes pointer input. Inert nodes
+    /// and, while a focus scope is open, everything outside it take none.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.frame.hit_test(&self.ctx, &self.input.scroll, x, y)
+        self.frame.hit_test(&self.ctx, &self.input.scroll, x, y).filter(|&h| self.in_scope(h))
     }
 
     /// Like `hit_test`, but walks up from nodes that ignore the pointer, so
     /// scrolling still works over `pointer-events: none` content.
     fn hit_test_any(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.hit_test(x, y).or_else(|| self.ctx.root())
+        self.hit_test(x, y).or_else(|| self.input.scope.or(self.ctx.root()))
+    }
+
+    // ---- focus scopes -------------------------------------------------------
+
+    /// The active focus scope: the last showing `modal` node in tree order.
+    /// Everything outside it is inert. Updated by [`Ui::update`].
+    pub fn modal_scope(&self) -> Option<NodeId> {
+        self.input.scope
+    }
+
+    /// True if `node` is inside the active focus scope (or there is none).
+    pub fn in_scope(&self, node: NodeId) -> bool {
+        self.input.scope.is_none_or(|s| self.ctx.tree().is_ancestor(s, node))
+    }
+
+    /// True if `node` is `inert` or below an inert node (last update).
+    pub fn is_inert(&self, node: NodeId) -> bool {
+        self.frame.layout(node).is_some_and(|l| l.inert)
+    }
+
+    /// The node is alive, not inert and inside the active focus scope.
+    fn takes_input(&self, node: NodeId) -> bool {
+        self.ctx.node(node).is_some() && !self.is_inert(node) && self.in_scope(node)
+    }
+
+    /// The node and all its ancestors are laid out and not `display: none`.
+    fn shows(&self, node: NodeId) -> bool {
+        self.chain(Some(node)).into_iter().all(|n| self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))
+    }
+
+    /// After styling: open and close focus scopes. A scope that opens takes
+    /// the focus (unless it has it already); a scope that closes gives the
+    /// focus back to the node that had it before.
+    pub(crate) fn sync_scopes(&mut self) {
+        let showing: Vec<NodeId> = self.frame.modals.iter().copied().filter(|&m| !self.is_inert(m) && self.shows(m)).collect();
+        let before = self.input.scope;
+        let mut back = None;
+        let mut scopes = std::mem::take(&mut self.input.scopes);
+        scopes.retain(|&(s, saved)| {
+            let keep = showing.contains(&s);
+            if !keep && Some(s) == before {
+                back = Some((s, saved));
+            }
+            keep
+        });
+        for &m in &showing {
+            if !scopes.iter().any(|&(s, _)| s == m) {
+                scopes.push((m, self.input.focus_seen));
+            }
+        }
+        // the active scope is the last in tree order (painted on top)
+        let top = showing.last().copied();
+        if let Some(t) = top
+            && let Some(i) = scopes.iter().position(|&(s, _)| s == t)
+        {
+            let e = scopes.remove(i);
+            scopes.push(e);
+        }
+        self.input.scopes = scopes;
+        self.input.scope = top;
+        if top == before {
+            return;
+        }
+        // keep a focus the app (or a new scope) has given already
+        let in_closed = |f: NodeId| back.is_some_and(|(s, _)| self.ctx.tree().is_ancestor(s, f));
+        if self.input.focused.is_some_and(|f| self.takes_input(f) && !in_closed(f)) {
+            return;
+        }
+        // give the focus back, else to the first focusable node of the scope
+        let saved = back.and_then(|b| b.1).filter(|&n| self.ctx.node(n).is_some() && self.is_focusable(n));
+        let target = saved.or_else(|| top.and_then(|_| self.focus_order(None).first().copied()));
+        if target != self.input.focused {
+            self.focus(target);
+        }
     }
 
     pub fn hovered(&self) -> Option<NodeId> {
@@ -481,7 +570,7 @@ impl Ui {
     }
 
     fn is_focusable(&self, n: NodeId) -> bool {
-        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span);
+        let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span) && self.in_scope(n);
         // `focusable` set on the node or by its type wins (false opts out)
         visible
             && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {
@@ -496,13 +585,13 @@ impl Ui {
     }
 
     /// The nodes Tab stops at, in order: the focusable, visible nodes at or
-    /// below `within` (the root when None), in tree order. For widgets that
+    /// below `within` (the active focus scope, else the root, when None), in tree order. For widgets that
     /// move the focus themselves (the rows of a tree-view).
     pub fn focus_order(&self, within: Option<NodeId>) -> Vec<NodeId> {
         let mut list = Vec::new();
-        let mut stack: Vec<NodeId> = within.or(self.ctx.root()).into_iter().collect();
+        let mut stack: Vec<NodeId> = within.or(self.input.scope).or(self.ctx.root()).into_iter().collect();
         while let Some(n) = stack.pop() {
-            let hidden = self.frame.layout(n).is_none_or(|l| l.style.layout.display == rf_layout::Display::None);
+            let hidden = self.frame.layout(n).is_none_or(|l| l.style.layout.display == rf_layout::Display::None || l.inert);
             if hidden {
                 continue;
             }
@@ -517,6 +606,7 @@ impl Ui {
     }
 
     /// Tab / Shift+Tab: the next or previous focusable node in tree order.
+    /// Inside a focus scope, the focus goes round inside it.
     fn focus_step(&mut self, forward: bool) {
         let list = self.focus_order(None);
         if list.is_empty() {
@@ -557,7 +647,7 @@ impl Ui {
 
     /// Move `bit` from the `old` nodes to the `new` nodes. Returns the nodes
     /// whose state changed.
-    fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> Vec<NodeId> {
+    pub(crate) fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> Vec<NodeId> {
         let mut changed = Vec::new();
         for n in &old {
             if !new.contains(n)
@@ -584,7 +674,7 @@ impl Ui {
     /// `bit` state changed and that some rule can react to, with their
     /// subtrees. Pressing gives :active to the whole ancestor chain, but
     /// usually only the pressed button has an :active rule.
-    fn restyle(&mut self, changed: &[NodeId], bit: u32) {
+    pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
         let Some(index) = &self.style_index else { return };
         if changed.is_empty() {
             return;
@@ -625,12 +715,16 @@ impl Ui {
         let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
     }
 
-    /// Nodes with an `on-dismiss` handler, in tree order (later = opened later).
+    /// Nodes with an `on-dismiss` handler, in tree order (later = opened
+    /// later). Not inert ones, and only inside the active focus scope.
     fn dismissable(&self) -> Vec<(NodeId, Arc<str>)> {
         let mut out = Vec::new();
-        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
+        let mut stack: Vec<NodeId> = self.input.scope.or(self.ctx.root()).into_iter().collect();
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
+            if self.is_inert(n) {
+                continue;
+            }
             if let Some(name) = self.handler_of(n, atoms::ON_DISMISS) {
                 out.push((n, name));
             }
