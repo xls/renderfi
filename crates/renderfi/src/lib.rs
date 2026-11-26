@@ -15,6 +15,7 @@
 //! ui.render_to_png("hello.png".as_ref(), 640, 360, 1.0).unwrap();
 //! ```
 
+mod access;
 mod animate;
 mod builder;
 mod data;
@@ -24,6 +25,7 @@ mod input;
 mod markup;
 mod vectors;
 
+pub use access::AccessNode;
 pub use builder::{Builder, NodeRef};
 pub use data::Row;
 pub use frame::{FrameStats, NodeLayout};

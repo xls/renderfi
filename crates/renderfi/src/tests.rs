@@ -836,3 +836,34 @@ fn dismiss_popups_by_outside_press_and_escape() {
     assert_eq!(a.len(), 1);
     assert_eq!(&*a[0].name, "close-tip");
 }
+
+#[test]
+fn accessibility_tree() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box>
+                 <box class="toolbar" role="toolbar" label="Tools">
+                   <box on-click="save" style="padding: 4"><text>Save</text></box>
+                   <svg src="&lt;svg viewBox='0 0 4 4'/&gt;" style="width: 4; height: 4"/>
+                   <box on-click="open" label="Open file"><text>O</text></box>
+                 </box>
+                 <box style="flex-direction: column">
+                   <text>Hello <b>world</b></text>
+                   <input placeholder="Search" text="abc"/>
+                 </box>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let d = ui.dump_accessibility();
+    let lines: Vec<&str> = d.lines().map(str::trim).collect();
+    assert!(lines[0].starts_with("group"), "{d}");
+    assert!(lines[1].starts_with("toolbar \"Tools\""), "{d}");
+    assert!(lines[2].starts_with("button \"Save\"") && lines[2].ends_with("(click)"), "{d}");
+    assert!(lines[3].starts_with("button \"Open file\""), "label wins: {d}");
+    assert!(lines[4].starts_with("text \"Hello world\""), "rich text read as one: {d}");
+    assert!(lines[5].starts_with("textbox \"Search\" value=\"abc\""), "{d}");
+    assert_eq!(lines.len(), 6, "plain boxes and decorative svg are left out: {d}");
+}

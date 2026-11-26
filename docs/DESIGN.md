@@ -164,6 +164,22 @@ A scriptable editor is one use case, not the product. The core supports it with:
   layout: styles are recomputed, and layout runs only if a layout-relevant
   value changed.
 
+### 2.4.3 Accessibility
+
+`Ui::accessibility_tree()` builds the semantic tree once, the same on every
+OS:
+- **Roles** come from `role`, or are inferred: `input` is a textbox, a node
+  with `on-click` is a button, `repeat` is a list, and text is text.
+- **Names** come from `label` or from the text inside the node.
+- **Each entry also has** the text field value, bounds, focus and disabled
+  state, and the actions the node supports.
+
+Plain layout boxes and unlabelled icons are left out.
+
+Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
+tree; the bridges come with the platform work. `dump_accessibility()` gives
+tests and AI agents a semantic view of a UI.
+
 ### 2.5 Layout conventions
 
 - Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing

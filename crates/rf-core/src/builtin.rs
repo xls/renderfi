@@ -103,6 +103,26 @@ pub const ATOMS: &[&str] = &[
     "disabled",
     "animation",
     "transition",
+    "role",
+    "button",
+    "heading",
+    "textbox",
+    "checkbox",
+    "slider",
+    "list",
+    "listitem",
+    "tab",
+    "tablist",
+    "tabpanel",
+    "menu",
+    "menuitem",
+    "dialog",
+    "image",
+    "group",
+    "toolbar",
+    "statusbar",
+    "splitter",
+    "label",
     "on-click",
     "on-press",
     "on-release",
@@ -117,7 +137,6 @@ pub const ATOMS: &[&str] = &[
     "placeholder",
     "on-change",
     "on-submit",
-    "splitter",
     "resizes",
     "axis",
     "horizontal",
@@ -229,31 +248,50 @@ pub mod atoms {
     pub const DISABLED: Atom = Atom(94);
     pub const ANIMATION: Atom = Atom(95);
     pub const TRANSITION: Atom = Atom(96);
-    pub const ON_CLICK: Atom = Atom(97);
-    pub const ON_PRESS: Atom = Atom(98);
-    pub const ON_RELEASE: Atom = Atom(99);
-    pub const ON_DISMISS: Atom = Atom(100);
-    pub const ON_DRAG: Atom = Atom(101);
-    pub const BOX: Atom = Atom(102);
-    pub const TEXT_KEY: Atom = Atom(103);
-    pub const TEXT_ARGS: Atom = Atom(104);
-    pub const SVG: Atom = Atom(105);
-    pub const SRC: Atom = Atom(106);
-    pub const INPUT: Atom = Atom(107);
-    pub const PLACEHOLDER: Atom = Atom(108);
-    pub const ON_CHANGE: Atom = Atom(109);
-    pub const ON_SUBMIT: Atom = Atom(110);
-    pub const SPLITTER: Atom = Atom(111);
-    pub const RESIZES: Atom = Atom(112);
-    pub const AXIS: Atom = Atom(113);
-    pub const HORIZONTAL: Atom = Atom(114);
-    pub const VERTICAL: Atom = Atom(115);
-    pub const INVERT: Atom = Atom(116);
-    pub const SPAN: Atom = Atom(117);
-    pub const B: Atom = Atom(118);
-    pub const CODE: Atom = Atom(119);
-    pub const REPEAT: Atom = Atom(120);
-    pub const ROW_HEIGHT: Atom = Atom(121);
+    pub const ROLE: Atom = Atom(97);
+    pub const BUTTON: Atom = Atom(98);
+    pub const HEADING: Atom = Atom(99);
+    pub const TEXTBOX: Atom = Atom(100);
+    pub const CHECKBOX: Atom = Atom(101);
+    pub const SLIDER: Atom = Atom(102);
+    pub const LIST: Atom = Atom(103);
+    pub const LISTITEM: Atom = Atom(104);
+    pub const TAB: Atom = Atom(105);
+    pub const TABLIST: Atom = Atom(106);
+    pub const TABPANEL: Atom = Atom(107);
+    pub const MENU: Atom = Atom(108);
+    pub const MENUITEM: Atom = Atom(109);
+    pub const DIALOG: Atom = Atom(110);
+    pub const IMAGE: Atom = Atom(111);
+    pub const GROUP: Atom = Atom(112);
+    pub const TOOLBAR: Atom = Atom(113);
+    pub const STATUSBAR: Atom = Atom(114);
+    pub const SPLITTER: Atom = Atom(115);
+    pub const LABEL: Atom = Atom(116);
+    pub const ON_CLICK: Atom = Atom(117);
+    pub const ON_PRESS: Atom = Atom(118);
+    pub const ON_RELEASE: Atom = Atom(119);
+    pub const ON_DISMISS: Atom = Atom(120);
+    pub const ON_DRAG: Atom = Atom(121);
+    pub const BOX: Atom = Atom(122);
+    pub const TEXT_KEY: Atom = Atom(123);
+    pub const TEXT_ARGS: Atom = Atom(124);
+    pub const SVG: Atom = Atom(125);
+    pub const SRC: Atom = Atom(126);
+    pub const INPUT: Atom = Atom(127);
+    pub const PLACEHOLDER: Atom = Atom(128);
+    pub const ON_CHANGE: Atom = Atom(129);
+    pub const ON_SUBMIT: Atom = Atom(130);
+    pub const RESIZES: Atom = Atom(131);
+    pub const AXIS: Atom = Atom(132);
+    pub const HORIZONTAL: Atom = Atom(133);
+    pub const VERTICAL: Atom = Atom(134);
+    pub const INVERT: Atom = Atom(135);
+    pub const SPAN: Atom = Atom(136);
+    pub const B: Atom = Atom(137);
+    pub const CODE: Atom = Atom(138);
+    pub const REPEAT: Atom = Atom(139);
+    pub const ROW_HEIGHT: Atom = Atom(140);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -316,6 +354,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "disabled", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "Disabled nodes get no input and match :disabled." },
             BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
             BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
+            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "slider", "list", "listitem", "tab", "tablist", "tabpanel", "menu", "menuitem", "dialog", "image", "group", "toolbar", "statusbar", "splitter"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
+            BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, doc: "Accessible name. Default: the text inside the node." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },
             BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes up on the node." },

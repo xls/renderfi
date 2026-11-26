@@ -402,6 +402,8 @@
       {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "Disabled nodes get no input and match :disabled."},
       {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
+      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "slider", "list", "listitem", "tab", "tablist", "tabpanel", "menu", "menuitem", "dialog", "image", "group", "toolbar", "statusbar", "splitter"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
+      {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible name. Default: the text inside the node."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
       {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."},

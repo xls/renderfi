@@ -83,10 +83,7 @@ fn next_word(text: &str, mut i: usize) -> usize {
 
 impl Ui {
     pub(crate) fn is_input(&self, node: NodeId) -> bool {
-        match (self.ctx.node(node), self.ctx.registry().find(atoms::INPUT)) {
-            (Some(n), Some(t)) => self.ctx.registry().is_a(n.ty, t),
-            _ => false,
-        }
+        self.is_type(node, atoms::INPUT)
     }
 
     fn text_of(&self, node: NodeId) -> Arc<str> {

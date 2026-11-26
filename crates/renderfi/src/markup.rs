@@ -195,7 +195,8 @@ impl Ui {
         }
     }
 
-    fn is_type(&self, node: NodeId, ty: rf_core::Atom) -> bool {
+    /// Is `node` of type `ty` (or derived from it)?
+    pub(crate) fn is_type(&self, node: NodeId, ty: rf_core::Atom) -> bool {
         match (self.ctx.node(node), self.ctx.registry().find(ty)) {
             (Some(n), Some(t)) => self.ctx.registry().is_a(n.ty, t),
             _ => false,
