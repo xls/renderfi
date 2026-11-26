@@ -103,6 +103,8 @@ pub const RF_KEY_HOME: RfKey = 11;
 pub const RF_KEY_END: RfKey = 12;
 pub const RF_KEY_PAGE_UP: RfKey = 13;
 pub const RF_KEY_PAGE_DOWN: RfKey = 14;
+/// A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1.
+pub const RF_KEY_FUNCTION: RfKey = 15;
 
 /// Modifier keys held during an input event.
 pub type RfModifierFlags = u32;

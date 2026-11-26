@@ -889,6 +889,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
             RF_KEY_END => Key::End,
             RF_KEY_PAGE_UP => Key::PageUp,
             RF_KEY_PAGE_DOWN => Key::PageDown,
+            RF_KEY_FUNCTION => Key::F(u8::try_from(e.character).ok()?),
             other => Key::Other(other as u32),
         })
     };
@@ -1000,6 +1001,7 @@ fn key_to_c(k: &Key) -> RfKey {
         Key::End => RF_KEY_END,
         Key::PageUp => RF_KEY_PAGE_UP,
         Key::PageDown => RF_KEY_PAGE_DOWN,
+        Key::F(_) => RF_KEY_FUNCTION,
         Key::Other(_) => RF_KEY_UNKNOWN,
     }
 }
@@ -1058,6 +1060,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
                 key: a.key.as_ref().map_or(RF_KEY_UNKNOWN, key_to_c),
                 character: match a.key {
                     Some(Key::Char(c)) => c as u32,
+                    Some(Key::F(n)) => n as u32,
                     _ => 0,
                 },
                 modifiers: (a.mods.shift as u32 * RF_MODIFIER_SHIFT_BIT)

@@ -89,6 +89,7 @@ enum RfKey int32_t "Named keys. Printable keys use RF_KEY_CHARACTER with the Uni
   RF_KEY_END 12 ""
   RF_KEY_PAGE_UP 13 ""
   RF_KEY_PAGE_DOWN 14 ""
+  RF_KEY_FUNCTION 15 "A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1."
 end
 
 flags RfModifierFlags uint32_t "Modifier keys held during an input event."

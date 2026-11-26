@@ -265,6 +265,7 @@ fn map_key(k: &pf::Key) -> Option<Key> {
         pf::Key::Enter => Key::Enter,
         pf::Key::Tab => Key::Tab,
         pf::Key::Backspace => Key::Backspace,
+        pf::Key::F(n) => Key::F(*n),
         pf::Key::Delete => Key::Delete,
         pf::Key::Escape => Key::Escape,
         pf::Key::Left => Key::Left,

@@ -43,6 +43,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// A function key: `F(1)` is F1.
+    F(u8),
     Other(u32),
 }
 
