@@ -1424,7 +1424,9 @@ impl Ui {
                 }
                 None => return Ok(Some(event.clone())),
             },
-            Input::PointerDown { .. } | Input::PointerUp { .. } | Input::PointerLeave => return Ok(Some(event.clone())),
+            Input::PointerDown { .. } | Input::PointerUp { .. } | Input::PointerLeave | Input::PointerCancel => return Ok(Some(event.clone())),
+            // drops from outside go to `on-drop` handlers only
+            Input::DropEnter { .. } | Input::DropMove { .. } | Input::DropLeave | Input::Drop { .. } => false,
             Input::Wheel { dx, dy } => {
                 let (dx, dy) = (*dx, *dy);
                 let target = self.input.pointer.and_then(|(x, y)| Some((self.hit_test(x, y).filter(|&h| self.native.borrow().has(h))?, x, y)));
@@ -1459,6 +1461,13 @@ impl Ui {
                 }
             }
             Input::PointerLeave => self.native_hover(None),
+            Input::PointerCancel => {
+                // the system took the pointer: no release will come
+                let store = self.native.get_mut();
+                store.buttons = 0;
+                store.capture = None;
+                self.native_hover(None);
+            }
             Input::PointerDown { x, y, button, .. } => {
                 self.native_hover(under);
                 let store = self.native.get_mut();

@@ -231,6 +231,15 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - Press, release and click actions carry the modifier keys, like key and
   drag actions. `Ui::modifiers` gives them for wheel events. Function keys
   are `Key::F(n)`.
+- Drops from other apps: the app turns the window's drag events into
+  `Input::DropEnter`, `DropMove`, `DropLeave` and `Drop`. The nearest node
+  under the pointer whose `on-drop` takes one of the offered types
+  (`drop-accept`: `files`, `text`, `uri`, `html`, `image` or MIME types)
+  is the drop target: it gets `:drop-target` and `drop-enter`,
+  `drop-leave` and `drop` actions (payload: file paths or text).
+  `Ui::drop_accept` is the type to ask the window for. `Input::PointerCancel`
+  ends a press and its drags when the system takes the pointer (an OS drag
+  out of the window). No cost while no drag runs.
 
 ### 2.4.3 Accessibility
 

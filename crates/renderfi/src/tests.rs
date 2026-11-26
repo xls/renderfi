@@ -2360,3 +2360,194 @@ fn css_variables_can_be_read_by_code() {
     assert_eq!(ui.css_var(root, "--local"), None);
     assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
 }
+
+// ---- drops from other apps (on-drop) --------------------------------------------
+
+fn mimes(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// A row: a files zone with an image-only child, a text zone with a child
+/// that has its own handler, and a box that takes nothing.
+fn drop_ui() -> (Ui, [NodeId; 5]) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".zone { background-color: #000000 } .zone:drop-target { background-color: #00ff00 }").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: row">
+                 <box id="files" class="zone" on-drop="open.files" style="width: 100; height: 100">
+                   <box id="pic" on-drop="set.picture" drop-accept="image" style="width: 40; height: 40"/>
+                 </box>
+                 <box id="notes" class="zone" on-drop="notes.add" drop-accept="text" style="width: 100; height: 100">
+                   <box id="tag" on-drop="tag.add" drop-accept="text/plain;charset=utf-8" style="width: 40; height: 40"/>
+                 </box>
+                 <box id="plain" style="width: 100; height: 100"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 100.0);
+    let ids = ["files", "pic", "notes", "tag", "plain"].map(|id| ui.find(id).unwrap());
+    (ui, ids)
+}
+
+fn events(a: &[Action]) -> Vec<(&'static str, &str)> {
+    a.iter().map(|a| (a.event, &*a.name)).collect()
+}
+
+#[test]
+fn drops_find_the_target_under_the_pointer() {
+    let (mut ui, [files, pic, notes, tag, _plain]) = drop_ui();
+    // a file list enters over the image child: it takes no files, its parent does
+    let a = ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["text/uri-list", "UTF8_STRING"]) });
+    assert_eq!(events(&a), [("drop-enter", "open.files")]);
+    assert_eq!((a[0].node, a[0].target), (files, pic));
+    assert_eq!(ui.drop_target(), Some(files));
+    assert_eq!(ui.drop_accept().as_deref(), Some("text/uri-list"));
+    // moving inside the same target sends nothing
+    assert!(ui.input(Input::DropMove { x: 60.0, y: 60.0 }).is_empty());
+    // over the text zone's child: it has its own handler and takes the text
+    let a = ui.input(Input::DropMove { x: 110.0, y: 10.0 });
+    assert_eq!(events(&a), [("drop-leave", "open.files"), ("drop-enter", "tag.add")]);
+    assert_eq!(a[1].node, tag);
+    assert_eq!(ui.drop_accept().as_deref(), Some("text/plain;charset=utf-8"));
+    let a = ui.input(Input::DropMove { x: 160.0, y: 60.0 });
+    assert_eq!(events(&a), [("drop-leave", "tag.add"), ("drop-enter", "notes.add")]);
+    assert_eq!(a[1].node, notes);
+    // over a box without on-drop: no target, the window refuses
+    let a = ui.input(Input::DropMove { x: 250.0, y: 50.0 });
+    assert_eq!(events(&a), [("drop-leave", "notes.add")]);
+    assert_eq!((ui.drop_target(), ui.drop_accept()), (None, None));
+    // back, then the drag leaves the window
+    ui.input(Input::DropMove { x: 50.0, y: 50.0 });
+    let a = ui.input(Input::DropLeave);
+    assert_eq!(events(&a), [("drop-leave", "open.files")]);
+    assert_eq!(ui.drop_target(), None);
+    assert!(ui.input(Input::DropMove { x: 50.0, y: 50.0 }).is_empty(), "no drag any more");
+}
+
+#[test]
+fn a_drop_gives_file_paths_or_text() {
+    let (mut ui, [files, pic, notes, _, _]) = drop_ui();
+    let list = "file:///home/me/my%20notes.txt\r\nhttps://example.org/x\r\nfile:///tmp/a.png\r\n";
+    ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 50.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
+    assert_eq!(events(&a), [("drop", "open.files")]);
+    assert_eq!(a[0].node, files);
+    assert_eq!(a[0].payload, Value::from("/home/me/my notes.txt\n/tmp/a.png"), "web links are left out");
+    assert_eq!(ui.drop_data(), Some(("text/uri-list", list.as_bytes())));
+    assert_eq!(ui.drop_target(), None, "the drag is over");
+    // text, with a trailing NUL some apps send
+    ui.input(Input::DropEnter { x: 150.0, y: 50.0, mimes: mimes(&["text/plain", "STRING"]) });
+    let a = ui.input(Input::Drop { x: 150.0, y: 50.0, mime: "text/plain;charset=utf-8".into(), data: "héllo\0".as_bytes().to_vec() });
+    assert_eq!(events(&a), [("drop", "notes.add")]);
+    assert_eq!((a[0].node, a[0].payload.clone()), (notes, Value::from("héllo")));
+    // an image: no payload, the bytes are in drop_data
+    ui.input(Input::DropEnter { x: 10.0, y: 10.0, mimes: mimes(&["image/png"]) });
+    assert_eq!(ui.drop_data(), None, "a new drag forgets the old drop");
+    let a = ui.input(Input::Drop { x: 10.0, y: 10.0, mime: "image/png".into(), data: vec![0x89, b'P'] });
+    assert_eq!((a[0].event, a[0].node, a[0].payload.clone()), ("drop", pic, Value::Null));
+    assert_eq!(ui.drop_data(), Some(("image/png", &[0x89, b'P'][..])));
+    // dropped where nothing takes it: a leave for the old target, no drop
+    ui.input(Input::DropEnter { x: 50.0, y: 50.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 250.0, y: 50.0, mime: "text/uri-list".into(), data: list.as_bytes().to_vec() });
+    assert_eq!(events(&a), [("drop-leave", "open.files")]);
+}
+
+#[test]
+fn drop_accept_tokens() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="d" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    let z = ui.find("z").unwrap();
+    let mut accept = |accept: &str, offered: &[&str]| {
+        ui.set(z, "drop-accept", accept).unwrap();
+        ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: mimes(offered) });
+        let r = ui.drop_accept();
+        ui.input(Input::DropLeave);
+        r
+    };
+    // empty: files, then text
+    assert_eq!(accept("", &["UTF8_STRING", "text/uri-list"]).as_deref(), Some("text/uri-list"));
+    assert_eq!(accept("", &["UTF8_STRING"]).as_deref(), Some("text/plain;charset=utf-8"));
+    assert_eq!(accept("", &["image/png"]), None);
+    // the token order wins over the offer order
+    assert_eq!(accept("text files", &["text/uri-list", "text/plain"]).as_deref(), Some("text/plain;charset=utf-8"));
+    assert_eq!(accept("files", &["text/plain"]), None);
+    assert_eq!(accept("uri", &["text/x-moz-url"]).as_deref(), Some("text/x-moz-url"));
+    assert_eq!(accept("html text", &["text/html", "STRING"]).as_deref(), Some("text/html"));
+    assert_eq!(accept("image", &["image/jpeg", "text/plain"]).as_deref(), Some("image/jpeg"));
+    assert_eq!(accept("image", &["image/jpeg", "image/png"]).as_deref(), Some("image/png"));
+    // literal types, compared without case and spaces
+    assert_eq!(accept("application/x-node", &["Application/X-Node"]).as_deref(), Some("Application/X-Node"));
+    assert_eq!(accept("text/plain", &["UTF8_STRING"]).as_deref(), Some("text/plain;charset=utf-8"));
+    assert_eq!(accept("nonsense", &["text/plain"]), None);
+}
+
+#[test]
+fn uri_drops_keep_web_links() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box id="z" on-drop="links" drop-accept="uri" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: mimes(&["text/uri-list"]) });
+    let a = ui.input(Input::Drop { x: 5.0, y: 5.0, mime: "text/uri-list".into(), data: b"https://example.org/a\r\nfile:///b%20c\r\n".to_vec() });
+    assert_eq!(a[0].payload, Value::from("https://example.org/a\n/b c"));
+}
+
+#[test]
+fn drop_target_state_restyles() {
+    let (mut ui, [files, _, notes, _, _]) = drop_ui();
+    let bg = |ui: &Ui, n| ui.layout(n).unwrap().style.paint.background;
+    assert_eq!(bg(&ui, files), 0xFF00_0000);
+    ui.input(Input::DropEnter { x: 60.0, y: 60.0, mimes: mimes(&["text/uri-list", "text/plain"]) });
+    ui.update(400.0, 100.0);
+    assert_eq!(bg(&ui, files), 0xFF00_FF00, ":drop-target while the drag is over it");
+    ui.input(Input::DropMove { x: 160.0, y: 60.0 });
+    ui.update(400.0, 100.0);
+    assert_eq!((bg(&ui, files), bg(&ui, notes)), (0xFF00_0000, 0xFF00_FF00));
+    ui.input(Input::DropLeave);
+    ui.update(400.0, 100.0);
+    assert_eq!(bg(&ui, notes), 0xFF00_0000, "gone after the drag left");
+    ui.input(Input::DropEnter { x: 60.0, y: 60.0, mimes: mimes(&["text/uri-list"]) });
+    ui.input(Input::Drop { x: 60.0, y: 60.0, mime: "text/uri-list".into(), data: b"file:///a\r\n".to_vec() });
+    ui.update(400.0, 100.0);
+    assert_eq!(bg(&ui, files), 0xFF00_0000, "gone after the drop");
+}
+
+#[test]
+fn drops_without_handlers_do_nothing() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box on-click="c" style="width: 100; height: 100"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    assert!(ui.input(Input::DropEnter { x: 5.0, y: 5.0, mimes: mimes(&["text/uri-list", "text/plain"]) }).is_empty());
+    assert!(ui.input(Input::DropMove { x: 6.0, y: 6.0 }).is_empty());
+    assert_eq!(ui.drop_accept(), None);
+    assert!(ui.input(Input::Drop { x: 6.0, y: 6.0, mime: "text/plain".into(), data: b"x".to_vec() }).is_empty());
+    assert!(ui.input(Input::DropLeave).is_empty());
+}
+
+#[test]
+fn pointer_cancel_ends_a_drag_without_a_click() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><box id="h" style="width: 200; height: 30" on-drag="d" on-click="c"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    assert_eq!(ui.input(Input::PointerMove { x: 30.0, y: 10.0 })[0].event, "drag-start");
+    // an OS drag took the pointer
+    let a = ui.input(Input::PointerCancel);
+    assert_eq!(events(&a), [("drag-cancel", "d")]);
+    assert_eq!(ui.dragging(), None);
+    assert_eq!(ui.hovered(), None);
+    // the pointer comes back without the button: no drag, no click
+    assert!(ui.input(Input::PointerMove { x: 40.0, y: 10.0 }).is_empty());
+    assert!(ui.input(Input::PointerUp { x: 40.0, y: 10.0, button: PointerButton::Primary }).is_empty());
+    // a press that is cancelled before it moves does not click either
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    assert!(ui.input(Input::PointerCancel).is_empty());
+    assert!(ui.input(Input::PointerUp { x: 10.0, y: 10.0, button: PointerButton::Primary }).iter().all(|a| a.event != "click"));
+}
