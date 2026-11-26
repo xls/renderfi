@@ -46,6 +46,7 @@ rf-render       display list → backend
 ───────────────────────────────────────────────────────────────────────────
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
+rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -505,6 +506,33 @@ Measured with 400 keys in 30 rows (1592 nodes, release): hover 0.15 ms
 plus 0.1 ms for the new drawings. A layout always walks the whole tree
 (about 0.3 us per node); a layout that only visits what changed is the
 next step for the core.
+
+### 2.8 UI tests (rf-testkit)
+
+`rf-testkit` drives an app in tests like a user, in the spirit of
+Playwright (guide: docs/guide/testing.md):
+
+- A `TestApp` holds a `Ui` and the app's parts behind a small `Driver`
+  trait (input, frame, handle, wake time), with a fixed size and a fake
+  clock. `Widgets` and `Dock` are drivers; tuples combine them. A frame
+  is update plus driver rounds until nothing changes, so tests are
+  deterministic. Nothing touches the desktop, the mouse or the clipboard.
+- Locators (`css`, `role` + name, `text`, `id`) are descriptions,
+  resolved at each use. CSS matching is the frame's own (`Ui::select`),
+  roles and names come from the accessibility tree.
+- Actions aim at the visible centre of the element and fail when a user
+  could not do the same (hidden, disabled, covered); scrolled-away
+  elements are scrolled into view. `opacity: 0` counts as visible, as in
+  browser tools, so fading popups can be used.
+- `wait_for` and `settle` move the fake clock; image decoding gets real
+  time while the clock waits.
+- Checks read state through public queries (`Ui::computed`,
+  `Ui::text_content`, the accessibility tree), and failure messages show
+  the tree around the element.
+- Goldens: text dumps, pixel hashes and PNGs with a tolerance and a diff
+  image; `RF_BLESS=1` stores new ones. The modeler golden tests use them.
+- A `Recorder` writes a live app's input as a script for `replay`
+  (`RF_RECORD=file` in the modeler).
 
 ## 3. The C ABI and the spec
 
