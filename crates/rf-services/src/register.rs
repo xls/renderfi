@@ -90,6 +90,7 @@ impl Registration {
     }
 
     /// The program to run: `exec`, else this program.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     pub(crate) fn program(&self) -> Result<PathBuf, Error> {
         if self.exec.as_os_str().is_empty() { Ok(std::env::current_exe()?) } else { Ok(self.exec.clone()) }
     }
