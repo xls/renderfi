@@ -78,6 +78,8 @@ pub struct TextStyle {
     pub italic: bool,
     pub family: FontFamily,
     pub line_height: f32,
+    /// Pixels added after each character.
+    pub letter_spacing: f32,
     pub align: TextAlign,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
@@ -485,6 +487,7 @@ impl TextStyle {
         italic: false,
         family: FontFamily::SANS,
         line_height: 1.25,
+        letter_spacing: 0.0,
         align: TextAlign::Start,
         nowrap: false,
         smooth: FontSmooth::Auto,
@@ -651,6 +654,7 @@ pub fn compute_layered(
             })
             .unwrap_or(parent_text.family),
         line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
+        letter_spacing: set(a::LETTER_SPACING).and_then(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(parent_text.letter_spacing),
         align: set(a::TEXT_ALIGN)
             .map(|v| match atom(v) {
                 x if x == a::CENTER => TextAlign::Center,

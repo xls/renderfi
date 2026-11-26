@@ -14,6 +14,9 @@
 #[path = "../../../examples/nodegraph/demo.rs"]
 mod demo;
 
+// The files of examples/nodegraph, embedded by build.rs (rf-bundle).
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
 use renderfi::Ui;
 use rf_app::{Renderer, cursor_icon, map_event};
 use rf_platform as pf;
@@ -33,8 +36,12 @@ fn main() {
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+    // screen readers (Orca): off until one runs
+    let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
+    // examples/nodegraph is in the binary (build.rs); RF_ASSETS_DIR reads it from disk
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
     let graph = demo::load(&mut ui);
     if let Some(n) = std::env::var("RF_NODES").ok().and_then(|v| v.parse().ok()) {
         rf_widgets::nodegraph::set_graph(&mut ui, graph, rf_widgets::nodegraph::sample(n));
@@ -53,6 +60,7 @@ fn main() {
             match &event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
+                pf::Event::Focused { focused, .. } => access.set_window(&desc.title, *focused),
                 _ => {}
             }
             let Some(input) = map_event(&event) else { continue };
@@ -70,13 +78,23 @@ fn main() {
                 actions = ui.take_actions();
             }
         }
+        // what a screen reader asked for (a graph's parts act through the widget)
+        let mut actions = access.actions(&mut ui);
+        while !actions.is_empty() {
+            for a in &actions {
+                demo::handle(&mut ui, graph, a);
+            }
+            actions = ui.take_actions();
+        }
         if auto_close.is_some_and(|after| started.elapsed() >= after) {
             break;
         }
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
-        if !(ui.needs_render(pw as f32 / scale, ph as f32 / scale) || force) {
+        let drew = ui.needs_render(pw as f32 / scale, ph as f32 / scale) || force;
+        access.update(&ui, drew);
+        if !drew {
             continue;
         }
         force = false;

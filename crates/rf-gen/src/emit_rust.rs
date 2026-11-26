@@ -198,10 +198,11 @@ pub fn builtin(spec: &Spec) -> String {
             };
             let _ = writeln!(
                 o,
-                "            BuiltinProp {{ name: {:?}, kind: {kind}, default: {:?}, flags: {}, doc: {:?} }},",
+                "            BuiltinProp {{ name: {:?}, kind: {kind}, default: {:?}, flags: {}, category: {:?}, doc: {:?} }},",
                 p.name,
                 p.default,
                 fl.join(" | "),
+                p.category,
                 p.doc
             );
         }

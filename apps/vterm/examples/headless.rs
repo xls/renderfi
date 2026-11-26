@@ -3,7 +3,8 @@
 //!   cargo run --release -p vterm --example headless
 //!
 //! Writes out/vterm-vim.png (a vim-like program on the alternate screen)
-//! and out/vterm.png (the shell session after leaving it, with a selection).
+//! and out/vterm.png (the shell session after leaving it, with a selection),
+//! and out/vterm-images.png (images by the kitty, iTerm2 and sixel protocols).
 
 use renderfi::Ui;
 use rf_term::selection::{Point, Selection};
@@ -27,7 +28,9 @@ fn main() {
     vt.feed(&demo::vim_exit());
     // select from "Cargo.toml" to the end of the next line
     let n = vt.term.screen.line_number(1);
-    vt.selection = Some(Selection { anchor: Point { line: n, col: 39 }, head: Point { line: n + 1, col: 20 } });
+    let mut sel = Selection::new(Point { line: n, col: 39 });
+    sel.head = Point { line: n + 1, col: 20 };
+    vt.selection = Some(sel);
     let stats = vt.sync(&mut ui);
     let st = ui.render_to_png("out/vterm.png".as_ref(), w, h, scale).expect("write png");
     println!("selected: {:?}", vt.selected_text());
@@ -35,5 +38,16 @@ fn main() {
     for warning in ui.take_warnings() {
         eprintln!("warning: {warning}");
     }
-    println!("wrote out/vterm.png and out/vterm-vim.png");
+
+    // images: one per protocol, next to text
+    let mut ui = Ui::with_threads(0);
+    ui.enable_system_fonts();
+    let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
+    vt.feed(&demo::images_session(200, 120));
+    vt.finish_images(&mut ui, w as f32, h as f32);
+    ui.render_to_png("out/vterm-images.png".as_ref(), w, h, scale).expect("write png");
+    for warning in ui.take_warnings() {
+        eprintln!("warning: {warning}");
+    }
+    println!("wrote out/vterm.png, out/vterm-vim.png and out/vterm-images.png");
 }

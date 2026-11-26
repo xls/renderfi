@@ -2,6 +2,8 @@
 
 Most widgets are boxes and CSS (see [widgets.md](widgets.md) and "A custom widget type" in the [cookbook](cookbook.md)). Some are too much for that: a node-graph editor, a spreadsheet with a million cells, a code editor with its own text engine, an oscilloscope, a piano roll. Write those as a **native widget**: one node whose measuring, painting, input and accessibility are your code, in Rust, C or C++.
 
+For a control made of a few styled parts (a stepper, a rating), write a composite widget instead: see "Markup, composite or native?" in [widgets.md](widgets.md).
+
 A native widget is still a normal node:
 
 - markup uses it by name, with typed properties: `<node-graph zoom="1.5"/>`;
@@ -13,7 +15,7 @@ A native widget is still a normal node:
 ## The rules
 
 1. **Local coordinates.** Painting, events and accessibility bounds use logical pixels from the top left of the node's content box. Scrolling and CSS transforms above the node are already undone.
-2. **Paint is cached.** `paint` runs once; its commands are kept and reused until the widget asks for a repaint, or its size, pixel scale, opacity, inherited text style, CSS variables or properties change. A widget that only moved (a scrolling container) is shifted, not painted again. An idle widget costs nothing. Do not count on one `paint` per frame.
+2. **Paint is cached.** `paint` runs once; its commands are kept and reused until the widget asks for a repaint, or its size, pixel scale, opacity, inherited text style, CSS variables or properties change. A frame shows the kept commands in place, as one command, without copying them. A widget that only moved (a scrolling container) is shown at another offset, not painted again. An idle widget costs nothing. Do not count on one `paint` per frame.
 3. **Measure is cached** the same way, until a property with the layout flag changes or the widget asks for a new layout. CSS `width` and `height` win over the measured size.
 4. **Ask, do not change.** A widget never changes the UI while it runs. It asks through its context (repaint, layout, focus, a property change, an action for the app) and the engine does it when the callback returns.
 5. **One thread.** Widget instances live on the UI's owner thread and every callback runs there. Other threads reach a widget through properties (`Remote`, `Transaction`, `DataSender`, `rfSetProperty`): the change lands at the next `update` and arrives as "properties changed".
@@ -185,12 +187,14 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 
 | method | called | notes |
 |---|---|---|
-| `measure(cx, available) -> Option<Size>` | when layout needs the content size | `available` is the room offered: `f32::INFINITY` means as much as wanted. `None`: no size of its own. Used only when the node has no children. |
+| `measure(cx, available) -> Option<Size>` | when layout needs the content size | `available` is the room offered: `f32::INFINITY` means as much as wanted. `None`: no size of its own. Used when the node has no children, or when the widget places them itself. |
 | `paint(cx, painter)` | when the cached drawing is out of date | required |
 | `event(cx, event) -> Handled` | input | see the events below |
 | `cursor(x, y) -> Option<&str>` | the pointer is over the widget | a `cursor` keyword; `None` uses the node's `cursor` property |
 | `props_changed(cx, changed)` | at `update`, when properties of the node changed | the widget is painted again after it |
 | `access(cx, builder)` | the accessibility tree is built | describe the parts inside |
+| `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
+| `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
 | `Drop` | the node was destroyed | |
 
 ### The context: `WidgetCx`
@@ -201,7 +205,8 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `size()`, `pixel_scale()`, `time()`, `is_focused()` | content box size, device pixels per pixel, the UI clock, focus |
 | `style()`, `text_style()` | the computed style: CSS `color`, `font-size`, `font-weight`, `font-family` |
 | `var(name)`, `color_var(name, fallback)` | CSS variables in effect at the node: the theme |
-| `text_layout(text, style, max_width)` | shaped text: `width()`, `height()`, `hit_test(x, y)`, `caret(offset)` |
+| `text_layout(text, style, max_width)` | shaped text: see [Text](#text) |
+| `children()`, `measure_child(node, available)` | the child nodes, and the size one wants (in `measure` and `layout` of a widget that places its children) |
 
 | ask | |
 |---|---|
@@ -211,6 +216,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `emit(name, payload)` | an action for the app: event `"emit"`, `Action::payload` |
 | `set(name, value)` | set a property of the node (a zoom level the user changed) |
 | `focus()`, `blur()`, `capture_pointer()`, `release_pointer()` | keyboard focus and pointer capture |
+| `set_ime_area(rect)`, `clear_ime_area()` | where the caret is, for the input method (see [Text](#text)) |
 
 ### The painter
 
@@ -248,7 +254,190 @@ Turn the input method on while a native widget has the focus: `window.set_ime_al
 
 ### Children
 
-A native widget may have normal child nodes. The engine lays them out by the node's own `display` and paints them over the widget's drawing, and they get their own input. The widget's `measure` is used only when it has no children. A widget cannot place its children itself yet.
+A native widget may have normal child nodes. By default the engine lays them out by the node's own `display` (flex, grid, block) and paints them over the widget's drawing, and they get their own input. The widget's `measure` is then not used: the size comes from the children.
+
+A widget can also **place its children itself**: a dock, a graph whose nodes are real subtrees, a masonry grid. Return `true` from `places_children` and give each child a rectangle in `layout`:
+
+```rust
+// from: crates/renderfi/examples/guide_native.rs#layout
+/// `<masonry columns="2">`: each child goes under the shortest column.
+pub struct Masonry;
+
+impl Masonry {
+    const GAP: f32 = 8.0;
+
+    /// Walk the children for a content box `width` wide: `place` gets the
+    /// rectangle of each one; returns the height used.
+    fn flow(cx: &WidgetCx, width: f32, mut place: impl FnMut(usize, Rect)) -> f32 {
+        let columns = (cx.prop_f32("columns") as usize).max(1);
+        let w = (width - Self::GAP * (columns - 1) as f32) / columns as f32;
+        let mut heights = vec![0.0f32; columns];
+        for (i, &child) in cx.children().iter().enumerate() {
+            // the size the child wants in a column: its CSS size, else its content
+            let size = cx.measure_child(child, Size::new(w, f32::INFINITY));
+            let c = (0..columns).min_by(|a, b| heights[*a].total_cmp(&heights[*b])).unwrap();
+            place(i, Rect::new(c as f32 * (w + Self::GAP), heights[c], w, size.height));
+            heights[c] += size.height + Self::GAP;
+        }
+        heights.iter().fold(0.0f32, |a, h| a.max(h - Self::GAP))
+    }
+}
+
+impl NativeWidget for Masonry {
+    /// This widget places its child nodes itself.
+    fn places_children(&self) -> bool {
+        true
+    }
+
+    /// The height depends on the children: measure may ask them.
+    fn measure(&mut self, cx: &mut WidgetCx, available: Size) -> Option<Size> {
+        let width = if available.width.is_finite() { available.width } else { 400.0 };
+        Some(Size::new(width, Self::flow(cx, width, |_, _| {})))
+    }
+
+    /// Give every child a rectangle in local coordinates. The engine lays
+    /// out what is inside each child for that size.
+    fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        Self::flow(cx, size.width, |i, rect| children.place(i, rect));
+    }
+
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+}
+```
+
+- `children.measure(index, available)` (or `cx.measure_child(node, available)`) is the border-box size a child wants in the room offered: its CSS `width` and `height` where set (percentages are of the room), else the size of its content. `f32::INFINITY` means as much as wanted, 0 as little as possible. Margins of the child are not used.
+- `children.place(index, rect)` puts the child's border box at a rectangle in local coordinates. The size given wins over the child's CSS size. The engine then lays out what is inside the child for that size; painting, clipping, hit testing, focus order and accessibility follow, as for any node.
+- A child that is not placed is hidden, like `display: none`. A `display: none` child measures as zero and stays hidden.
+- `measure` is used for such a widget, and it may ask the children for their sizes. A size that depends on children is measured again in every layout pass; a size that does not is kept as before.
+- `layout` runs when the layout around the widget is computed again (a child or a layout property changed, `request_layout`, a new size). `ui.native_stats(node).layouts` counts the calls.
+- With `overflow: scroll` on the node, the engine scrolls over the placed children.
+- For the layout around it the widget is one box: give it a CSS size, let its parent stretch it, or implement `measure`. Without any of these it is 0 high.
+- Every child goes through the widget, also one with `position: absolute`.
+
+### Text
+
+`cx.text_layout(text, style, max_width)` shapes text with the engine's fonts (`max_width`: wrap there). The result is a `TextLayout`; shaped text is kept by the engine, so asking again for the same text is cheap.
+
+| `TextLayout` | |
+|---|---|
+| `width()`, `height()`, `size()`, `line_count()`, `text_len()` | the size, the number of lines, the byte length |
+| `line(index) -> Option<TextLine>` | a line: `start`, `end` (bytes), `top`, `height`, `baseline`, `width` |
+| `caret(offset) -> (x, top, height)` | where a caret at a byte offset goes |
+| `hit_test(x, y) -> offset` | the byte offset nearest to a point |
+| `selection_rects(start, end) -> Vec<Rect>` | one rectangle per line: what a selection paints |
+| `painter.draw_text(&layout, x, y, color)` | paints it |
+
+A widget that edits text tells the input method where its caret is with `cx.set_ime_area(rect)` (local coordinates), again whenever the caret moves. While the widget has the focus, `ui.ime_area()` returns that rectangle in window coordinates (scrolling and CSS transforms applied); the app passes it to the window as it does for text fields (see [app-loop.md](app-loop.md)). The area is forgotten when the widget loses the focus.
+
+```rust
+// from: crates/renderfi/examples/guide_native.rs#editor
+/// `<name-tag text="..."/>`: text with a selection and a caret, drawn with
+/// a text layout. It tells the input method where the caret is.
+pub struct NameTag {
+    text: String,
+    /// The selection in bytes: from the anchor to the caret.
+    anchor: usize,
+    caret: usize,
+}
+
+impl NameTag {
+    fn shape(&self, cx: &WidgetCx) -> TextLayout {
+        cx.text_layout(&self.text, &cx.text_style(), Some(cx.size().width))
+    }
+
+    fn move_caret(&mut self, cx: &mut WidgetCx, to: usize, select: bool) {
+        self.caret = to;
+        if !select {
+            self.anchor = to;
+        }
+        // the input method opens its candidate window at this rectangle
+        let (x, top, height) = self.shape(cx).caret(self.caret);
+        cx.set_ime_area(Rect::new(x, top, 2.0, height));
+        cx.request_repaint();
+    }
+}
+
+impl NativeWidget for NameTag {
+    fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+        let text = self.shape(cx);
+        let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+        for r in text.selection_rects(a, z) {
+            p.rounded_rect(r, 2.0, 0x664A_8CFF); // one rectangle per line
+        }
+        p.draw_text(&text, 0.0, 0.0, cx.text_style().color);
+        if cx.is_focused() {
+            let (x, top, height) = text.caret(self.caret);
+            p.rect(Rect::new(x, top, 1.5, height), cx.text_style().color);
+        }
+    }
+
+    fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
+        match event {
+            // a point to a byte offset
+            Event::PointerDown { x, y, .. } => self.move_caret(cx, self.shape(cx).hit_test(*x, *y), false),
+            Event::PointerMove { x, y, buttons: 1, .. } => self.move_caret(cx, self.shape(cx).hit_test(*x, *y), true),
+            // committed text (typing or an input method) replaces the selection
+            Event::Text(t) => {
+                let (a, z) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+                self.text.replace_range(a..z, t);
+                cx.set("text", self.text.clone());
+                self.move_caret(cx, a + t.len(), false);
+            }
+            Event::FocusIn => self.move_caret(cx, self.caret, true),
+            Event::FocusOut => cx.request_repaint(),
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+}
+```
+
+Both widgets in a page (`out/guide/native_layout.png`):
+
+```rust
+// from: crates/renderfi/examples/guide_native.rs#layout-use
+/// Both in a page: cards in a masonry, one of them with the text view.
+pub fn masonry_and_text() -> (Rect, String) {
+    let mut ui = common::base_ui();
+    ui.register_native("masonry", "box", vec![PropDesc { flags: flags::LAYOUT, ..prop("columns", Kind::Int, 2i64) }], &[], |_| Box::new(Masonry)).expect("masonry");
+    let defaults = [("focusable", Value::Bool(true))];
+    ui.register_native("name-tag", "box", vec![prop("text", Kind::String, "")], &defaults, |cx| Box::new(NameTag { text: cx.prop_string("text").to_string(), anchor: 0, caret: 0 })).expect("name-tag");
+    let root = ui
+        .load_markup(
+            r##"
+<box style="padding: 16; background-color: #101214; color: #c8ccd2; flex-direction: column">
+  <style> .card { background-color: #1c2026; border-radius: 6; padding: 10 } </style>
+  <masonry columns="2">
+    <box class="card" style="height: 64"><text>One</text></box>
+    <box class="card"><name-tag id="tag" text="Hello world" style="flex-grow: 1; height: 40"/></box>
+    <box class="card"><text>Three: as high as its text, wrapped in the column the widget gave it.</text></box>
+    <box class="card"><button>Four</button></box>
+  </masonry>
+</box>"##,
+        )
+        .expect("markup");
+    ui.set_root(root).unwrap();
+    ui.update(420.0, 220.0);
+
+    // select "world" with the pointer, then type over it
+    let tag = ui.find("tag").unwrap();
+    let r = ui.layout(tag).unwrap().content;
+    let x_of = |ui: &mut Ui, byte: usize| ui.with_native::<NameTag, _>(tag, |t, cx| t.shape(cx).caret(byte).0).unwrap();
+    let (x0, x1) = (r.x + x_of(&mut ui, 6), r.x + x_of(&mut ui, 11));
+    ui.input(Input::PointerMove { x: x0, y: r.y + 5.0 });
+    ui.input(Input::PointerDown { x: x0, y: r.y + 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    ui.input(Input::PointerMove { x: x1, y: r.y + 5.0 });
+    ui.input(Input::PointerUp { x: x1, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.input(Input::Text("there".into()));
+    ui.update(420.0, 220.0);
+    // the caret area in window coordinates: give it to the platform window
+    let ime = ui.ime_area().expect("the focused widget gave its caret");
+    std::fs::create_dir_all("out/guide").ok();
+    ui.render_to_png("out/guide/native_layout.png".as_ref(), 420, 220, 1.0).expect("png");
+    assert!(ui.take_warnings().is_empty());
+    (ime, ui.get(tag, "text").unwrap().as_str().unwrap_or("").to_string())
+}
+```
 
 ## A real one: the node graph
 
@@ -286,14 +475,21 @@ In C a native widget is a table of callbacks, `RfNativeWidgetInfo`, chained to `
 | `cursor(instance, x, y) -> RfAtom` | the atom of a cursor keyword, or 0 |
 | `propsChanged(instance, widget, pChanged, changedCount)` | |
 | `access(instance, widget, builder)` | |
+| `layout(instance, widget, width, height, children)` | place the child nodes. Not NULL: the widget places its children itself. |
 
 Inside a callback use the handles it gets. They are valid until the callback returns.
 
 | handle | functions |
 |---|---|
-| `RfWidget` | `rfWidgetGetState` (context, node, size, scale, time, focus, computed text style), `rfWidgetGetProperty`, `rfWidgetGetVariable`, `rfWidgetMeasureText`, `rfWidgetRequestRepaint`, `rfWidgetRequestLayout`, `rfWidgetRequestFrame`, `rfWidgetFocus`, `rfWidgetEmit`, `rfWidgetSetProperty` |
-| `RfPainter` | `rfPaintRect`, `rfPaintGradient`, `rfPaintBorder`, `rfPaintText`, `rfPaintPath` (canvas commands), `rfPaintImage`, `rfPaintPushClip` / `rfPaintPopClip`, `rfPaintPushTransform` / `rfPaintPopTransform` |
+| `RfWidget` | `rfWidgetGetState` (context, node, size, scale, time, focus, computed text style), `rfWidgetGetProperty`, `rfWidgetGetVariable`, `rfWidgetMeasureText`, `rfWidgetLayoutText`, `rfWidgetRequestRepaint`, `rfWidgetRequestLayout`, `rfWidgetRequestFrame`, `rfWidgetFocus`, `rfWidgetEmit`, `rfWidgetSetProperty`, `rfWidgetSetImeArea`, `rfWidgetGetChildren`, `rfWidgetMeasureChild` |
+| `RfPainter` | `rfPaintRect`, `rfPaintGradient`, `rfPaintBorder`, `rfPaintText`, `rfPaintTextLayout`, `rfPaintPath` (canvas commands), `rfPaintImage`, `rfPaintPushClip` / `rfPaintPopClip`, `rfPaintPushTransform` / `rfPaintPopTransform` |
 | `RfAccessBuilder` | `rfAccessBegin`, `rfAccessSetValue`, `rfAccessAddAction`, `rfAccessEnd` |
+| `RfChildren` (layout callback) | `rfChildrenGetCount`, `rfChildrenGetNode`, `rfChildrenMeasure`, `rfChildrenPlace` |
+| `RfTextLayout` (from `rfWidgetLayoutText`) | `rfTextLayoutGetMetrics` (`RfTextMetrics`), `rfTextLayoutGetLine` (`RfTextLine`), `rfTextLayoutGetCaret`, `rfTextLayoutHitTest`, `rfTextLayoutGetSelectionRects` |
+
+**A text layout lives as long as the callback.** An `RfTextLayout` belongs to the `RfWidget` that made it and ends when the callback returns, like the other handles: there is nothing to release and nothing can leak. Make it again in the next callback (the engine keeps shaped text, so that is a lookup). The same holds for strings from `rfWidgetGetProperty`: copy what you keep.
+
+`rfWidgetSetImeArea` gives the caret area (NULL clears it); `rfGetImeArea` returns it in window coordinates while the widget has the focus.
 
 During a callback the context is in use: owner-thread functions such as `rfGetLayout` return `RF_ERROR_BUSY`, and tree changes (`rfSetProperty`, `rfCreateNode`...) are queued for the next `rfUpdate`, as from another thread. `rfIntern` and the other `thread=free` functions work. What the widget sends with `rfWidgetEmit` comes out of `rfNextAction` as `RF_ACTION_EMIT` with `RfAction.payload`.
 
@@ -343,6 +539,88 @@ public:
     }
 ```
 
+A class that overrides `layout` places its children; `rf::Children` and `rf::TextLayout` wrap the handles (a function that returns a handle returns its class):
+
+```cpp
+// from: examples/cpp/board.cpp#layout
+// <masonry> puts every child under the shorter of two columns.
+class Masonry : public rf::NativeWidget {
+public:
+    explicit Masonry(rf::Widget) {}
+
+    // The height comes from the children: measure may ask them.
+    bool measure(rf::Widget w, float availableWidth, float, float& width, float& height) override {
+        width = std::isfinite(availableWidth) ? availableWidth : 400.0f;
+        height = flow(w, width, nullptr);
+        return true;
+    }
+
+    // Overriding layout() makes the widget place its children.
+    void layout(rf::Widget w, float width, float, rf::Children children) override { flow(w, width, &children); }
+
+    void paint(rf::Widget, rf::Painter) override {}
+
+private:
+    static constexpr float gap = 8;
+
+    float flow(rf::Widget w, float width, rf::Children* place) {
+        float column = (width - gap) / 2, heights[2] = {0, 0};
+        std::vector<RfNode> nodes = w.getChildren();
+        for (uint32_t i = 0; i < nodes.size(); i++) {
+            // the size the child wants in a column: its CSS size, else its content
+            RfSize size = w.measureChild(nodes[i], column, INFINITY);
+            int c = heights[1] < heights[0];
+            RfRect r{c * (column + gap), heights[c], column, size.height};
+            if (place) place->place(i, &r); // local coordinates
+            heights[c] += size.height + gap;
+        }
+        return std::max(heights[0], heights[1]) - gap;
+    }
+};
+```
+
+```cpp
+// from: examples/cpp/board.cpp#text
+// <note text="..."/>: wrapped text with a selection and a caret.
+class Note : public rf::NativeWidget {
+public:
+    explicit Note(rf::Widget w) {
+        // a property's string is valid during the callback only: copy it
+        RfValue v = w.getProperty(rfIntern(w.getState().context, "text", 4));
+        text_.assign(v.string, v.stringLength);
+    }
+
+    void paint(rf::Widget w, rf::Painter p) override {
+        RfWidgetState s = w.getState();
+        // a text layout lives until this callback returns: make it where it is used
+        rf::TextLayout t = w.layoutText(text(), nullptr, s.width);
+        for (const RfRect& r : t.getSelectionRects(start_, end_)) p.rect(&r, 2, 0x664A8CFF);
+        p.textLayout(t, 0, 0, s.color);
+        if (s.focused) {
+            RfRect caret = t.getCaret(end_);
+            caret.width = 1.5f;
+            p.rect(&caret, 0, s.color);
+        }
+        lines_ = t.getMetrics().lineCount;
+    }
+
+    bool event(rf::Widget w, const RfWidgetEvent& e) override {
+        bool down = e.type == RF_WIDGET_EVENT_POINTER_DOWN;
+        if (down || (e.type == RF_WIDGET_EVENT_POINTER_MOVE && (e.buttons & 1))) {
+            rf::TextLayout t = w.layoutText(text(), nullptr, w.getState().width);
+            end_ = t.hitTest(e.x, e.y); // a point to a byte offset
+            if (down) start_ = end_;
+            // the input method opens its window at the caret
+            RfRect caret = t.getCaret(end_);
+            caret.width = 2;
+            w.setImeArea(&caret);
+            w.requestRepaint();
+            return true;
+        }
+        return false;
+    }
+```
+
 `rf::registerNativeWidget<T>` registers the class: `T` needs a constructor that takes an `rf::Widget`.
 
 ```cpp
@@ -363,9 +641,107 @@ public:
     ui.update(720, 300);
 ```
 
-Build and run it: `scripts/build_cpp_example.sh` (writes `out/scope_cpp.png`).
+Build and run them: `scripts/build_cpp_example.sh` (writes `out/scope_cpp.png` and `out/board_cpp.png`).
 
-**Python.** The generated binding has the callback types (`RfWidgetPaintFn = ctypes.CFUNCTYPE(...)`) and `RfNativeWidgetInfo`, so a widget can be written with ctypes: wrap Python functions in those types and keep the objects alive as long as the type is registered. There is no helper class and no tested example yet, and a paint callback in Python is slow for large widgets; write heavy widgets in Rust, C or C++.
+## Python
+
+The generated binding (`bindings/python/renderfi.py`) has a helper for native widgets. Derive from `rf.NativeWidget`, override `paint` and what else the widget needs, and register the class:
+
+```python
+# from: examples/python/widget.py#py-widget
+class BarChart(rf.NativeWidget):
+    """<bar-chart values="3 7 4" labels="Mon Tue Wed" selected="1"/>"""
+
+    def __init__(self, widget):
+        self.read(widget)
+
+    def read(self, widget):
+        self.values = [float(v) for v in widget.prop("values").split()]
+        self.labels = widget.prop("labels").split()
+        self.selected = widget.prop("selected")
+
+    def measure(self, widget, available_width, available_height):
+        return 60.0 * len(self.values), 160.0  # CSS width and height win over this
+
+    def bars(self, width, height):
+        """The rectangle (x, y, width, height) of every bar."""
+        n = max(len(self.values), 1)
+        step, top = width / n, max(self.values, default=1.0)
+        return [(i * step + 6, height - 20 - (height - 44) * v / top, step - 12, (height - 44) * v / top) for i, v in enumerate(self.values)]
+
+    def paint(self, widget, p):
+        s = widget.state()
+        accent = int(widget.var("--accent")[1:], 16) | 0xFF000000 if widget.var("--accent") else 0xFF4A8CFF
+        p.rect(0, 0, s.width, s.height, 0xFF1B1D21, radius=6)
+        for i, (x, y, w, h) in enumerate(self.bars(s.width, s.height)):
+            if i == self.selected:
+                p.gradient(x, y, w, h, accent, 0xFF204080, radius=3)
+            else:
+                p.rect(x, y, w, h, 0xFF3A3F47, radius=3)
+            # text in the node's CSS font: the value over the bar, the label under it
+            value = widget.layout_text(f"{self.values[i]:g}")  # shaped once, measured and drawn
+            m = value.metrics()
+            p.text_layout(value, x + (w - m.width) / 2, y - m.height - 2, s.color)
+            label = self.labels[i] if i < len(self.labels) else ""
+            lw, _ = widget.measure_text(label)
+            p.text(label, x + (w - lw) / 2, s.height - 18, rf.text_style(0xFF8A9099, s.fontSize))
+        if s.focused:
+            p.border(0, 0, s.width, s.height, accent, radius=6)
+
+    def event(self, widget, e):
+        if e.type == rf.RF_WIDGET_EVENT_POINTER_DOWN:
+            width, height = widget.size()
+            for i, (x, _, w, _) in enumerate(self.bars(width, height)):
+                if x <= e.x < x + w:
+                    self.selected = i
+                    widget.set("selected", i)            # the property follows: bindings and CSS see it
+                    widget.emit("chart.select", self.labels[i])  # an action for the app
+                    widget.request_repaint()
+            return True
+        return False
+
+    def props_changed(self, widget, changed):
+        self.read(widget)
+
+    def access(self, widget, b):
+        width, height = widget.size()
+        for i, (x, y, w, h) in enumerate(self.bars(width, height)):
+            b.begin(i + 1, "button", self.labels[i], x, y, w, h)
+            b.value(f"{self.values[i]:g}")
+            b.action("click")
+            b.end()
+```
+
+```python
+# from: examples/python/widget.py#py-register
+    rf.register_native_widget(lib, ctx, "bar-chart", BarChart, properties={"values": "", "labels": "", "selected": -1}, defaults={"focusable": "true"})
+
+    markup = """
+    <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #d8dbe0">
+      <style> :root { --accent: #ffb43b } </style>
+      <text style="font-size: 18">A native widget written in Python</text>
+      <bar-chart id="chart" values="3 7 4 9 6" labels="Mon Tue Wed Thu Fri" selected="1" style="height: 180; font-size: 12"/>
+    </box>
+    """
+    p, n = rf.utf8(markup)
+    root = rf.RfNode()
+    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
+        sys.exit("markup error: " + rf.last_error(lib, ctx))
+    lib.rfSetRoot(ctx, root)
+    lib.rfUpdate(ctx, 480.0, 280.0)
+```
+
+| | |
+|---|---|
+| `rf.register_native_widget(lib, ctx, name, cls, base="box", properties={...}, defaults={...})` | registers the class. `properties`: new properties by name with their default (a `float`, `int`, `bool` or `str`). `defaults`: CSS text for properties of the base. It wraps the methods in ctypes callbacks and keeps them, and the instances, alive as long as the module. Only methods the class overrides become callbacks. |
+| `rf.NativeWidget` | `measure(widget, available_width, available_height) -> (w, h) or None`, `paint(widget, painter)`, `event(widget, event) -> bool` (an `RfWidgetEvent`; `rf.event_text(event)` is its text), `cursor(x, y) -> keyword or None`, `props_changed(widget, names)`, `access(widget, builder)`, `layout(widget, width, height, children)`, `destroy()` |
+| `rf.Widget` | `state()`, `size()`, `prop(name)`, `var(name)`, `measure_text`, `layout_text`, `request_repaint()`, `request_layout()`, `request_frame()`, `focus()`, `emit(name, payload)`, `set(name, value)`, `set_ime_area(x, y, w, h)`, `clear_ime_area()`, `children()`, `measure_child(node, w, h)` |
+| `rf.Painter` | `rect`, `gradient`, `border`, `text(text, x, y, style)`, `text_layout(layout, x, y, color)`, `path(points, fill, stroke, stroke_width, close)`, `commands(array)`, `image`, `push_clip` / `pop_clip`, `push_transform` / `pop_transform` |
+| `rf.TextLayout` | `metrics()`, `line(i)`, `caret(offset)`, `hit_test(x, y)`, `selection_rects(start, end)` |
+| `rf.Children`, `rf.AccessBuilder` | `len()`, `node(i)`, `measure(i, w, h)`, `place(i, x, y, w, h)`; `begin`, `value`, `action`, `end` |
+| `rf.to_value(v)`, `rf.from_value(v)`, `rf.text_style(color, size, bold, monospace)` | Python values to and from `RfValue`; a text style |
+
+An exception in a method is printed and the call does nothing: it never crosses into the engine. The wrapper objects are valid only during the call. Run the example with `python3 examples/python/widget.py` (writes `out/widget_python.png`); `scripts/check_guide.sh` runs it too. A callback in Python costs some microseconds: fine for a chart or a control, since paint is cached; write widgets with many thousands of shapes in Rust, C or C++.
 
 ## How fast
 
@@ -373,8 +749,10 @@ Measured at 1600 x 1000 on a Ryzen with a Radeon 8060S (`cargo run --release -p 
 
 | case | commands | widget paint | whole GPU frame |
 |---|---|---|---|
-| sheet of 1000 x 1000 cells with text, scrolling (about 950 cells in view) | 2 000 | 0.2 ms | 0.5 ms |
-| 100 000 rectangles, all repainted each frame | 100 000 | 1.6 ms | 4.4 ms |
-| node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
-| node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
-| any of them, nothing changing | | 0 | no frame (60 ns to find out) |
+| sheet of 1000 x 1000 cells with text, scrolling (about 950 cells in view) | 2 000 | 0.1 ms | 0.35 ms |
+| 100 000 rectangles, all repainted each frame | 100 000 | 1.1 ms | 2.2 ms |
+| node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.05 ms | 0.3 ms |
+| node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 0.85 ms |
+| any of them, nothing changing | | 0 | no frame (70 ns to find out) |
+
+The frame's display list holds a widget's drawing as one nested command (`Cmd::List`), so a frame that reuses a cached drawing costs the same for 100 commands and for 100 000: nothing is copied. (Before, the copy alone took 0.9 ms for 100 000 commands, and the same frames took 0.4, 4.1, 0.3 and 1.0 ms.)

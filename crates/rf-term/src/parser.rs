@@ -11,6 +11,12 @@
 //! - In OSC and DCS strings, bytes 0x80..0xFF are kept (UTF-8 titles).
 //! - OSC also ends at BEL (0x07), like xterm.
 //! - CSI parameters may have sub-parameters split by ':' (`38:2::r:g:b`).
+//! - APC strings (`ESC _ ... ST`) go to [`Perform::apc_start`] / `apc_put` /
+//!   `apc_end` (the kitty graphics protocol); SOS and PM are skipped.
+//! - An OSC string may switch to a streamed payload (iTerm2 images): see
+//!   [`Perform::osc_payload_start`].
+//! - Long runs of string bytes (APC, DCS, OSC payloads) are passed as
+//!   slices, not one byte at a time, so megabytes of image data are fast.
 
 /// Most parameters kept per sequence. Later ones are dropped.
 pub const MAX_PARAMS: usize = 32;
@@ -20,6 +26,8 @@ const MAX_INTERMEDIATES: usize = 4;
 const MAX_OSC: usize = 4096;
 /// Most parts (split by ';') of one OSC string.
 const MAX_OSC_PARTS: usize = 16;
+/// An OSC may switch to a streamed payload only while it is this short.
+const MAX_OSC_HEADER: usize = 1024;
 
 /// What the parser found. Implemented by the screen (and by tests).
 pub trait Perform {
@@ -39,8 +47,32 @@ pub trait Perform {
     fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: u8) {}
     /// One byte of a DCS string.
     fn put(&mut self, _byte: u8) {}
+    /// Bytes of a DCS string (a run of [`Perform::put`] calls).
+    fn put_slice(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.put(b);
+        }
+    }
     /// End of a DCS string.
     fn unhook(&mut self) {}
+    /// Start of an APC string (`ESC _`).
+    fn apc_start(&mut self) {}
+    /// Bytes of an APC string, in pieces.
+    fn apc_put(&mut self, _bytes: &[u8]) {}
+    /// End of an APC string. `aborted`: CAN or SUB cut it.
+    fn apc_end(&mut self, _aborted: bool) {}
+    /// An OSC string reached a ':' or '=' (`sep`, the last byte of the last
+    /// part) or a ';' (`sep` is ';', the last part is empty). Return true to get the rest of the string as a payload
+    /// ([`Perform::osc_payload`], then [`Perform::osc_payload_end`])
+    /// instead of [`Perform::osc_dispatch`]. Asked only while the string
+    /// is short.
+    fn osc_payload_start(&mut self, _params: &[&[u8]], _sep: u8) -> bool {
+        false
+    }
+    /// Payload bytes of a streamed OSC string, in pieces.
+    fn osc_payload(&mut self, _bytes: &[u8]) {}
+    /// End of a streamed OSC string. `aborted`: CAN or SUB cut it.
+    fn osc_payload_end(&mut self, _aborted: bool) {}
 }
 
 /// CSI/DCS parameters. Each parameter may have sub-parameters (after ':').
@@ -132,7 +164,10 @@ enum State {
     DcsPassthrough,
     DcsIgnore,
     OscString,
-    SosPmApcString,
+    /// The rest of an OSC string goes to `osc_payload`.
+    OscPayload,
+    ApcString,
+    SosPmString,
 }
 
 /// The parser. Feed it bytes with [`Parser::advance`]; it keeps its state
@@ -187,7 +222,33 @@ impl Parser {
     pub fn advance<P: Perform>(&mut self, p: &mut P, bytes: &[u8]) {
         let mut i = 0;
         while i < bytes.len() {
-            if self.state == State::Ground && self.utf8_need == 0 {
+            if matches!(self.state, State::ApcString | State::DcsPassthrough | State::OscPayload | State::SosPmString) {
+                // fast path: string bytes up to the next byte that can end the string
+                let start = i;
+                while i < bytes.len() && !matches!(bytes[i], 0x07 | 0x18 | 0x1A | 0x1B) {
+                    i += 1;
+                }
+                if i > start {
+                    let run = &bytes[start..i];
+                    match self.state {
+                        State::ApcString => p.apc_put(run),
+                        State::DcsPassthrough => p.put_slice(run),
+                        State::OscPayload => p.osc_payload(run),
+                        _ => {}
+                    }
+                }
+                if i == bytes.len() {
+                    break;
+                }
+                if bytes[i] == 0x07 && self.state != State::OscPayload {
+                    // BEL inside APC, DCS or SOS/PM: part of the string
+                    if self.state == State::DcsPassthrough {
+                        p.put(0x07);
+                    }
+                    i += 1;
+                    continue;
+                }
+            } else if self.state == State::Ground && self.utf8_need == 0 {
                 // fast path: a run of printable ASCII
                 let start = i;
                 while i < bytes.len() && (0x20..0x7F).contains(&bytes[i]) {
@@ -223,13 +284,13 @@ impl Parser {
         // "anywhere" transitions
         match b {
             0x18 | 0x1A => {
-                self.leave_string(p, false);
+                self.leave_string(p, false, true);
                 p.execute(b);
                 self.state = State::Ground;
                 return;
             }
             0x1B => {
-                self.leave_string(p, false);
+                self.leave_string(p, false, false);
                 self.enter(State::Escape);
                 return;
             }
@@ -251,7 +312,11 @@ impl Parser {
                 b'[' => self.enter(State::CsiEntry),
                 b']' => self.enter(State::OscString),
                 b'P' => self.enter(State::DcsEntry),
-                b'X' | b'^' | b'_' => self.state = State::SosPmApcString,
+                b'X' | b'^' => self.state = State::SosPmString,
+                b'_' => {
+                    self.state = State::ApcString;
+                    p.apc_start();
+                }
                 0x30..=0x7E => {
                     p.esc_dispatch(self.inter(), self.ignoring, b);
                     self.state = State::Ground;
@@ -324,7 +389,16 @@ impl Parser {
                 0x7F => {}
                 _ => p.put(b),
             },
-            State::DcsIgnore | State::SosPmApcString => {}
+            State::ApcString => p.apc_put(&[b]),
+            State::OscPayload => {
+                if b == 0x07 {
+                    p.osc_payload_end(false);
+                    self.state = State::Ground;
+                } else {
+                    p.osc_payload(&[b]);
+                }
+            }
+            State::DcsIgnore | State::SosPmString => {}
             State::OscString => match b {
                 0x07 => {
                     self.osc_end(p, true);
@@ -334,21 +408,29 @@ impl Parser {
                 b';' if self.osc_parts < MAX_OSC_PARTS - 1 => {
                     self.osc_ends[self.osc_parts] = self.osc.len();
                     self.osc_parts += 1;
+                    if self.osc.len() <= MAX_OSC_HEADER && self.with_osc_parts(|parts| p.osc_payload_start(parts, b';')) {
+                        self.state = State::OscPayload;
+                    }
                 }
                 _ => {
                     if self.osc.len() < MAX_OSC {
                         self.osc.push(b);
+                    }
+                    if (b == b':' || b == b'=') && self.osc.len() <= MAX_OSC_HEADER && self.with_osc_parts(|parts| p.osc_payload_start(parts, b)) {
+                        self.state = State::OscPayload;
                     }
                 }
             },
         }
     }
 
-    /// Leaving an OSC or DCS string because ESC, CAN or SUB came.
-    fn leave_string<P: Perform>(&mut self, p: &mut P, bell: bool) {
+    /// Leaving a string because ESC, CAN or SUB came. `aborted`: CAN or SUB.
+    fn leave_string<P: Perform>(&mut self, p: &mut P, bell: bool, aborted: bool) {
         match self.state {
             State::OscString => self.osc_end(p, bell),
+            State::OscPayload => p.osc_payload_end(aborted),
             State::DcsPassthrough => p.unhook(),
+            State::ApcString => p.apc_end(aborted),
             _ => {}
         }
     }
@@ -425,6 +507,11 @@ impl Parser {
     }
 
     fn osc_end<P: Perform>(&mut self, p: &mut P, bell: bool) {
+        self.with_osc_parts(|parts| p.osc_dispatch(parts, bell));
+    }
+
+    /// Call `f` with the OSC string so far, split at ';'.
+    fn with_osc_parts<R>(&self, f: impl FnOnce(&[&[u8]]) -> R) -> R {
         let mut parts: [&[u8]; MAX_OSC_PARTS] = [&[]; MAX_OSC_PARTS];
         let mut start = 0;
         for (i, part) in parts.iter_mut().enumerate().take(self.osc_parts) {
@@ -433,7 +520,7 @@ impl Parser {
             start = end;
         }
         parts[self.osc_parts] = &self.osc[start.min(self.osc.len())..];
-        p.osc_dispatch(&parts[..=self.osc_parts], bell);
+        f(&parts[..=self.osc_parts])
     }
 
     fn utf8_start<P: Perform>(&mut self, p: &mut P, b: u8) {
@@ -489,6 +576,24 @@ mod tests {
         }
         fn unhook(&mut self) {
             self.0.push("unhook".into());
+        }
+        fn apc_start(&mut self) {
+            self.0.push("APC".into());
+        }
+        fn apc_put(&mut self, bytes: &[u8]) {
+            self.0.push(format!("apc {}", String::from_utf8_lossy(bytes)));
+        }
+        fn apc_end(&mut self, aborted: bool) {
+            self.0.push(format!("apc end{}", if aborted { " aborted" } else { "" }));
+        }
+        fn osc_payload_start(&mut self, params: &[&[u8]], sep: u8) -> bool {
+            params.first() == Some(&&b"9"[..]) && sep == b':'
+        }
+        fn osc_payload(&mut self, bytes: &[u8]) {
+            self.0.push(format!("payload {}", String::from_utf8_lossy(bytes)));
+        }
+        fn osc_payload_end(&mut self, aborted: bool) {
+            self.0.push(format!("payload end{}", if aborted { " aborted" } else { "" }));
         }
     }
 
@@ -569,7 +674,29 @@ mod tests {
         assert_eq!(parse(b"\x1bP1$qm\x1b\\"), ["DCS $[1]q", "put m", "unhook", "ESC \\"]);
         // CAN aborts a sequence
         assert_eq!(parse(b"\x1b[1\x18A"), ["x18", "\"A\""]);
-        // APC strings are skipped
-        assert_eq!(parse(b"\x1b_hidden\x1b\\ok"), ["ESC \\", "\"ok\""]);
+        // SOS and PM strings are skipped
+        assert_eq!(parse(b"\x1b^hidden\x1b\\ok"), ["ESC \\", "\"ok\""]);
+    }
+
+    #[test]
+    fn apc_strings_in_runs() {
+        assert_eq!(parse(b"\x1b_Ga=T;QUJD\x1b\\ok"), ["APC", "apc Ga=T;QUJD", "apc end", "ESC \\", "\"ok\""]);
+        // split across calls: each call gives one run; CAN aborts
+        let mut log = Log::default();
+        let mut p = Parser::new();
+        p.advance(&mut log, b"\x1b_Gab");
+        p.advance(&mut log, b"cd\x18x");
+        assert_eq!(log.0, ["APC", "apc Gab", "apc cd", "apc end aborted", "x18", "\"x\""]);
+        // DCS data comes in runs too (put_slice calls put per byte by default)
+        assert_eq!(parse(b"\x1bPq#1\x1b\\"), ["DCS []q", "put #", "put 1", "unhook", "ESC \\"]);
+    }
+
+    #[test]
+    fn osc_payloads() {
+        // the Perform asks for a payload at the first ':' of OSC 9
+        assert_eq!(parse(b"\x1b]9;a=1;b:xyz=\x07ok"), ["payload xyz=", "payload end", "\"ok\""]);
+        assert_eq!(parse(b"\x1b]9;a:b\x1b\\"), ["payload b", "payload end", "ESC \\"]);
+        // other OSC strings stay whole
+        assert_eq!(parse(b"\x1b]8;;http://x\x07"), ["OSC 8||http://x bel"]);
     }
 }

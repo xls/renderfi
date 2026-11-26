@@ -270,6 +270,40 @@ pub enum Cmd {
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
     /// box (offset and spread applied); the blur reaches outside it.
     Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
+    /// Another display list drawn in place, moved by `offset`: a cached
+    /// drawing (a native widget's paint, a canvas) that the frame's list
+    /// shares instead of copying. The picture is the same as with the
+    /// commands of `list` copied here and moved by `offset`
+    /// ([`DisplayList::flatten`]). Clips and transforms open at this point
+    /// apply to it. `list` should close every clip and transform it opens.
+    List { list: Arc<DisplayList>, offset: (f32, f32) },
+}
+
+impl Cmd {
+    /// The command moved by (dx, dy). Do not use it on a command inside a
+    /// `PushTransform`: those are in the transform's coordinates.
+    fn moved(&self, dx: f32, dy: f32) -> Cmd {
+        let mut c = self.clone();
+        match &mut c {
+            Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::PushClip { rect, .. } | Cmd::Image { rect, .. } | Cmd::Shadow { rect, .. } => {
+                rect.x += dx;
+                rect.y += dy;
+            }
+            Cmd::Glyphs { glyphs, .. } => {
+                for g in glyphs {
+                    g.x += dx;
+                    g.y += dy;
+                }
+            }
+            Cmd::Path { transform, .. } | Cmd::PushTransform { transform, .. } => {
+                transform[4] += dx;
+                transform[5] += dy;
+            }
+            Cmd::List { offset, .. } => *offset = (offset.0 + dx, offset.1 + dy),
+            Cmd::PopClip | Cmd::PopTransform => {}
+        }
+        c
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -333,6 +367,51 @@ impl DisplayList {
     }
     pub fn pop_transform(&mut self) {
         self.cmds.push(Cmd::PopTransform);
+    }
+    /// Draw `list` here, moved by `offset`, without copying its commands
+    /// (see [`Cmd::List`]).
+    pub fn list(&mut self, list: Arc<DisplayList>, offset: (f32, f32)) {
+        if !list.is_empty() {
+            self.cmds.push(Cmd::List { list, offset });
+        }
+    }
+    /// The same picture with no `Cmd::List` in it: the commands of nested
+    /// lists copied and moved. This defines what a nested list means;
+    /// backends draw nested lists in place and must match it. For tests
+    /// and tools.
+    pub fn flatten(&self) -> DisplayList {
+        let mut out = DisplayList::new();
+        self.flatten_into(&mut out, (0.0, 0.0), &mut 0);
+        out
+    }
+    /// `transforms`: how many `PushTransform` are open. Inside one, an
+    /// offset is a transform of its own, because the commands there are in
+    /// the transform's coordinates.
+    fn flatten_into(&self, out: &mut DisplayList, offset: (f32, f32), transforms: &mut u32) {
+        for c in &self.cmds {
+            let (dx, dy) = if *transforms == 0 { offset } else { (0.0, 0.0) };
+            match c {
+                Cmd::List { list, offset: o } if *transforms == 0 => list.flatten_into(out, (dx + o.0, dy + o.1), transforms),
+                Cmd::List { list, offset: o } => {
+                    out.push_transform([1.0, 0.0, 0.0, 1.0, o.0, o.1], false);
+                    list.flatten_into(out, (0.0, 0.0), transforms);
+                    out.pop_transform();
+                }
+                Cmd::PushTransform { .. } => {
+                    out.cmds.push(c.moved(dx, dy));
+                    *transforms += 1;
+                }
+                Cmd::PopTransform => {
+                    *transforms = transforms.saturating_sub(1);
+                    out.cmds.push(Cmd::PopTransform);
+                }
+                _ => out.cmds.push(c.moved(dx, dy)),
+            }
+        }
+    }
+    /// Commands in this list and in the lists nested in it.
+    pub fn total_len(&self) -> usize {
+        self.cmds.iter().map(|c| if let Cmd::List { list, .. } = c { list.total_len() } else { 1 }).sum()
     }
     pub fn len(&self) -> usize {
         self.cmds.len()

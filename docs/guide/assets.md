@@ -1,0 +1,260 @@
+# Files, bundles and hot reload
+
+An app's UI is files: markup, CSS, language tables, SVG icons, images and fonts. renderfi reads them through one **asset source**, so the same code works in three ways:
+
+- **Shipped**: the files are inside the program (a bundle). One binary, nothing next to it.
+- **Development**: the files come from a folder on disk, and changed files apply while the app runs (hot reload).
+- **Network**: files come from URLs and load without blocking the UI.
+
+## Asset sources
+
+| source | what it is |
+|---|---|
+| `DirAssets::new("ui")` | a folder on disk. Changed files reload. |
+| `BundleAssets::new(ASSETS)` | the table that `rf_bundle::embed` writes in `build.rs` (files in the binary). |
+| `BundleAssets::from_rfb(bytes)` | an `.rfb` archive made with `rf-bundle pack` (for C and C++). |
+| `ChainAssets::new().then(a).then(b)` | the first source that has a file wins. |
+| `HttpAssets::new()` | `http://` and `https://` URLs, for `ui.set_url_source`. |
+| your own type | anything that implements `AssetSource`: an app fetcher with its own HTTP stack, a zip file, a database. |
+
+`ui.set_assets(source)` sets the source for paths. `ui.set_url_source(source)` sets the one for URLs; there is none by default, so a UI never goes to the network unless the app says so.
+
+`ui.set_assets_or_env(bundle)` uses the bundle, unless the `RF_ASSETS_DIR` environment variable names a folder: then files come from that folder first (with hot reload) and from the bundle after. The same binary runs for users and for development. `rf_app::use_assets(&mut ui, &platform, bundle)` does this and also wakes the event loop when files arrive or change.
+
+### Paths
+
+- Paths are from the root of the asset folder, with `/`: `icons/save.svg`. A leading `/` means the same. This is true in every file, also in included ones.
+- `..` may not leave the root, and `\` and `:` are not allowed: `../secret` is an error.
+- A URL (`https://example.com/logo.png`) goes to the URL source. Local files may use URLs.
+- Inside a file that came from a URL, relative paths are resolved against that URL, like on the web, and must stay on the same origin. A remote file can never read local files, and never files of another site.
+
+## Files from markup and CSS
+
+```rust
+// from: crates/renderfi/examples/guide_assets.rs#markup-files
+/// ui/main.rfml: paths are from the root of the asset folder.
+const MAIN: &str = r##"
+<box class="app" style="flex-direction: column; gap: 10">
+  <link rel="stylesheet" href="app.css"/>
+  <include src="panels/header.rfml"/>
+  <box style="gap: 10; align-items: center">
+    <svg class="logo" src="icons/logo.svg"/>
+    <image src="images/photo.qoi" style="width: 96; height: 64"/>
+  </box>
+</box>"##;
+
+/// ui/app.css: its imports come first, so its own rules win over them.
+const APP_CSS: &str = r#"@import "theme.css";
+.logo { width: 32; height: 32; color: var(--accent) }"#;
+```
+
+| where | what it does |
+|---|---|
+| `<link rel="stylesheet" href="app.css"/>` | adds that CSS file. `<link>` and `<style>` apply in document order: a later one wins. |
+| `@import "theme.css";` | at the top of a CSS file: that file's rules come first, so the importing file wins. |
+| `<include src="panels/header.rfml"/>` | the markup of that file takes the place of the `include`. Its `<style>` and `<link>` sheets come before the including file's. |
+| `<svg src="icons/logo.svg"/>`, `<image src="images/photo.png"/>` | when `src` is not a name given to `add_svg` / `set_image`, it is a file. Registered names always come first. |
+| `ui.load_markup_file(path)` | like `load_markup`, from a file. |
+| `ui.set_stylesheet_file(name, path)` | like `set_stylesheet`, from a file (with its imports). |
+| `ui.load_language_file(code, path)` | like `set_language_text`, from a file. |
+| `ui.add_font_file(path)` | adds a TTF or OTF font. Fonts load from local sources only. |
+| `ui.read_asset(path)`, `ui.asset_list(dir)` | read a local file, list the files of a folder. |
+
+Problems with files are **warnings**, never load errors, and they name the file and the line: `b.css:3:9: missing value for 'color'`, `main.rfml:1:15: include cycle: main.rfml -> panels/loop.rfml -> panels/loop.rfml`. A missing file or a cycle skips that one file; the rest loads. Errors in the markup of an included file fail the load like any markup error, and name the file.
+
+Images decode on worker threads: an `image` shows at a later `update` (call `ui.assets_pending()` to know when all are there). SVGs, CSS, markup and languages from a bundle or a folder are read at once, so the first frame is complete.
+
+## Ship a single binary
+
+In Rust, `rf-bundle` is a build dependency. `build.rs` embeds the folder:
+
+```rust
+// from: apps/modeler/build.rs#build-rs
+// build.rs: embed the modeler's markup, CSS, languages and icons
+// (examples/modeler), so the binary runs from any folder with no files
+// next to it. Cargo.toml has `rf-bundle` under [build-dependencies].
+fn main() {
+    rf_bundle::embed("../../examples/modeler", "assets.rs").expect("embed examples/modeler");
+}
+```
+
+```toml
+[build-dependencies]
+rf-bundle = { path = "path/to/renderfi/crates/rf-bundle" }
+```
+
+It writes a table of `(path, method, size, include_bytes!(...))` and prints `cargo:rerun-if-changed` for every file and folder, so editing a file rebuilds. Files of 4 KiB and more are compressed (deflate) when that saves at least 10%; renderfi already has the decoder (PNG uses it). The program includes the table and gives it to the Ui:
+
+```rust
+// from: apps/modeler/src/main.rs#include-assets
+// The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+```
+
+```rust
+// from: apps/modeler/src/main.rs#use-assets
+    // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
+    // reads the files from disk instead and reloads CSS, languages and icons live
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
+```
+
+```rust
+// from: crates/renderfi/examples/guide_assets.rs#sources
+/// Where the files come from: the bundle in the binary for users, or the
+/// folder named by RF_ASSETS_DIR during development (with hot reload).
+pub fn use_files(ui: &mut Ui, bundle: BundleAssets) -> Result<(), String> {
+    ui.set_assets_or_env(bundle);
+    let root = ui.load_markup_file("main.rfml").map_err(|e| format!("{e:?}"))?;
+    ui.set_root(root).map_err(|e| e.to_string())
+}
+```
+
+`target/release/modeler` now runs from any folder. To work on its look, run it with `RF_ASSETS_DIR=examples/modeler` and edit the CSS: it changes on screen when you save.
+
+What it costs: the files themselves (the modeler's 17 files, 28.6 KB, take 14.7 KB in the binary) and about 85 KB of code for the asset system (sources, references, hot reload, the HTTP client). An app that never calls `set_assets` pays nothing at run time: no thread, no check per frame.
+
+## C and C++
+
+The `rf-bundle` command packs a folder into an archive or a C array:
+
+```text
+cargo run -p rf-bundle -- pack ui -o assets.rfb     an archive to load at run time
+cargo run -p rf-bundle -- pack ui -o assets.c       a C array: const unsigned char assets[], assets_size
+cargo run -p rf-bundle -- pack ui -o ui.c --symbol ui_files --no-compress
+cargo run -p rf-bundle -- list assets.rfb           path, size, stored size, method
+cargo run -p rf-bundle -- unpack assets.rfb -o ui   back to files
+```
+
+```c
+// from: examples/c/assets.c#c-bundle
+/* written by `rf-bundle pack examples/c/assets -o out/assets.c` */
+extern const unsigned char assets[];
+extern const unsigned long assets_size;
+
+static RfResult use_assets(RfContext ctx, const char* dir) {
+    if (dir) /* development: files from disk, changed files reload at rfUpdate */
+        return rfSetAssetDirectory(ctx, dir, strlen(dir));
+    return rfSetAssetBundle(ctx, assets, assets_size); /* the bytes are copied */
+}
+```
+
+```c
+// from: examples/c/assets.c#c-files
+    RfNode root;
+    CHECK(rfLoadLanguageFile(ctx, "en", 2, "en.lang", 7));
+    CHECK(rfLoadMarkupFile(ctx, "app.rfml", 8, &root)); /* with its <link> and <include> files */
+    CHECK(rfSetRoot(ctx, root));
+    CHECK(rfUpdate(ctx, 480, 160));
+    uint32_t pending = 0;
+    CHECK(rfAssetsPending(ctx, &pending)); /* files still loading (network, decoding) */
+    RfAction a;
+    while (rfNextAction(ctx, &a) == RF_SUCCESS) {
+        if (a.event == RF_ACTION_LOAD)
+            printf("loaded: %.*s (%.*s)\n", (int)a.nameLength, a.name, (int)a.payload.stringLength, a.payload.string);
+    }
+```
+
+`scripts/build_c_assets_example.sh` packs `examples/c/assets` and builds this example. The `RF_ASSETS_DIR` variable works for C apps too: it wins over `rfSetAssetBundle`.
+
+The `.rfb` format, all numbers little endian:
+
+| bytes | what |
+|---|---|
+| 4 | `RFB1` |
+| 4 | the number of files |
+| per file | 2: path length, the path (UTF-8, `/`), 1: method (0 stored, 1 deflate), 4: size, 4: stored size |
+| the rest | the stored bytes of each file, in the same order |
+
+## Loading from the network
+
+Files from an async source (a URL, or any source whose `is_async` is true) never block a frame. The Ui asks the source for the file, builds the UI without it, and applies the file at the first `update` after it arrives:
+
+- `svg` and `image` nodes show nothing, or their `placeholder`, and match `:loading`. With a CSS `width` and `height` the picture swaps in with no layout change; without them, the layout changes to the picture's size.
+- A `<link>` or `@import` stylesheet applies when it arrives: the first frames show the UI without those styles (a "flash of unstyled content"). `ui.hold_render_for_styles(timeout)` makes `needs_render` return false while such sheets load, for at most `timeout`. Local files never wait.
+- An `include` of a URL stays as an `include` node (a box) that matches `:loading`, and gets the content when it arrives.
+- Many nodes with the same URL make one request. A request is cancelled when no node wants it any more (the node was destroyed, or its `src` changed). Files from async sources are kept in a cache (32 MiB, `ui.set_asset_cache_limit`).
+
+When a file arrives or fails:
+
+- the node's `on-load` or `on-error` action is sent (`event` is `"load"` or `"error"`, `payload` is the path, or `"path: reason"`). They come from `ui.input` like other actions, or from `ui.take_actions()`; in C from `rfNextAction` after `rfUpdate` (`RF_ACTION_LOAD`, `RF_ACTION_ERROR`);
+- `ui.asset_events()` lists `Loaded`, `Failed`, `Changed` and `MarkupReplaced` events;
+- `ui.assets_pending()` (C: `rfAssetsPending`) counts what still loads;
+- the callback of `ui.set_wake_callback(f)` runs on the thread that finished, so a sleeping event loop wakes up (`rf_app::use_assets` connects it to the platform's waker).
+
+```rust
+// from: crates/renderfi/examples/guide_assets.rs#network
+/// Images from URLs. While they load the frames go on: `image:loading`
+/// shows a frame of the right size, then the picture swaps in.
+const GALLERY: &str = r##"
+<box class="app" style="gap: 10">
+  <style>
+    image { width: 96; height: 64; border-radius: 4 }
+    image:loading { background-color: #3a3f4b }
+  </style>
+  <image src="https://example.com/a.qoi" on-load="photo.ready" on-error="photo.failed"/>
+  <image src="https://example.com/missing.qoi" on-error="photo.failed"/>
+</box>"##;
+
+/// `own`: an app fetcher, else the built-in HTTP client (HTTPS through the
+/// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows).
+pub fn url_source(ui: &mut Ui, own: Option<MyFetcher>) {
+    match own {
+        Some(fetcher) => ui.set_url_source(fetcher),
+        None => ui.set_url_source(HttpAssets::new().timeout(Duration::from_secs(20))),
+    }
+}
+
+/// Loads end at an `update`, and send actions like input does.
+pub fn on_load(action: &Action) -> Option<String> {
+    match (&*action.name, action.event) {
+        ("photo.ready", "load") => Some(format!("shown: {}", action.payload.as_str()?)),
+        ("photo.failed", "error") => Some(format!("failed: {}", action.payload.as_str()?)),
+        _ => None,
+    }
+}
+```
+
+`HttpAssets` speaks plain HTTP itself (timeouts, redirects, chunked bodies, a size limit). For HTTPS it uses the system's stack: libcurl on Linux, loaded when first needed (cargo features `curl-dynamic`, the default, `curl-static` to link it, `no-curl`), NSURLSession on macOS and iOS, WinHTTP on Windows. When there is none, HTTPS requests fail with a warning that says so. An app with its own HTTP or TLS stack plugs it in as a source:
+
+```rust
+// from: crates/renderfi/examples/guide_assets.rs#app-fetcher
+/// An app's own fetcher (its own HTTP and TLS stack, a database, a zip
+/// file): any `AssetSource` that says `is_async`. The Ui calls `request`
+/// and keeps going; `sink.finish` may come later, from any thread.
+pub struct MyFetcher {
+    pub files: HashMap<String, Vec<u8>>,
+}
+
+impl AssetSource for MyFetcher {
+    fn read(&self, _path: &str) -> Option<Cow<'_, [u8]>> {
+        None // nothing at once
+    }
+    fn is_async(&self) -> bool {
+        true
+    }
+    fn request(&self, url: &str, sink: AssetSink) {
+        let file = self.files.get(url).cloned();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(5)); // the network
+            if !sink.is_cancelled() {
+                sink.finish(file.ok_or_else(|| "404 not found".to_string()));
+            }
+        });
+    }
+}
+```
+
+## Hot reload
+
+Files read from a folder (`DirAssets`, or `RF_ASSETS_DIR`) are watched. When one changes on disk, the next `update` applies it again:
+
+| file | what happens |
+|---|---|
+| a stylesheet or a file it imports | the sheet is put together again: a restyle |
+| a language file | the texts change |
+| an SVG or image from `src` | the picture changes |
+| markup from `load_markup_file`, or a file it includes | it is built again and put in place of the old tree; `ui.asset_events()` has `MarkupReplaced { old, new }` |
+
+Rebuilt markup is a new tree: node ids the app keeps are stale (find them again by id), and state kept in nodes (scroll, text being typed) is lost. Data bindings and stylesheets carry over. An app that keeps many node ids, like the modeler, loads its markup with `load_markup` instead and gets live CSS, languages and icons, while markup changes need a restart. A bad edit keeps the old tree and warns with the file and line.
+
+A watcher thread notices changes (inotify on Linux, else it compares file times twice a second) and wakes the event loop; `update` then compares the times of the watched files. `ui.check_assets()` does that check at once. A bundle has no file times: nothing is watched and no thread runs. See [the cookbook](cookbook.md#hot-reload) for a complete example.

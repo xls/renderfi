@@ -16,6 +16,8 @@
 //! ```
 
 mod access;
+mod assets;
+mod pool;
 pub mod canvas;
 mod animate;
 mod builder;
@@ -27,17 +29,19 @@ mod input;
 mod images;
 mod markup;
 pub mod native;
+pub mod schema;
 mod targets;
 mod vectors;
 
 pub use access::AccessNode;
+pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
-    Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
+    Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
 pub use native::{NativeWidget, WidgetCx};
@@ -53,12 +57,24 @@ pub use vectors::VectorImage;
 
 use std::collections::HashMap;
 
-/// Fonts used for the `font-family` / `font-weight` properties.
+/// Fonts used for the `font-family`, `font-weight` and `font-style`
+/// properties. Make the mono faces the same as `mono` when there are none
+/// ([`FontSet::new`] does); sans text has no italic face.
 #[derive(Clone, Copy, Debug)]
 pub struct FontSet {
     pub sans: FontId,
     pub sans_bold: FontId,
     pub mono: FontId,
+    pub mono_bold: FontId,
+    pub mono_italic: FontId,
+    pub mono_bold_italic: FontId,
+}
+
+impl FontSet {
+    /// A set whose mono bold and italic faces are the regular mono face.
+    pub fn new(sans: FontId, sans_bold: FontId, mono: FontId) -> FontSet {
+        FontSet { sans, sans_bold, mono, mono_bold: mono, mono_italic: mono, mono_bold_italic: mono }
+    }
 }
 
 /// A UI: the tree and reflection ([`Context`]), fonts, stylesheets, language
@@ -96,6 +112,10 @@ pub struct Ui {
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
     native: std::cell::RefCell<native::NativeStore>,
+    /// Property schemas by name (schema.rs).
+    schemas: schema::Schemas,
+    /// Asset files: sources, requests, hot reload (assets/).
+    assets: assets::Assets,
 }
 
 impl Ui {
@@ -130,6 +150,8 @@ impl Ui {
             started: std::time::Instant::now(),
             rendered: None,
             native: Default::default(),
+            schemas: Default::default(),
+            assets: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -143,7 +165,7 @@ impl Ui {
         let sans_bold = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf")));
         let mono = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")));
         self.fonts.set_fallbacks(vec![sans, mono]);
-        self.set_font_set(FontSet { sans, sans_bold, mono });
+        self.set_font_set(FontSet::new(sans, sans_bold, mono));
     }
 
     pub fn fonts(&self) -> &FontCollection {
@@ -166,6 +188,11 @@ impl Ui {
     /// first time one of its glyphs is used.
     pub fn enable_system_fonts(&mut self) {
         self.fonts_mut().enable_system_fonts();
+    }
+
+    /// The fonts in use for families and weights (set by `load_default_fonts`).
+    pub fn font_set(&self) -> Option<FontSet> {
+        self.font_set
     }
 
     pub fn set_font_set(&mut self, set: FontSet) {
@@ -319,11 +346,12 @@ impl Ui {
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
         let sheet = rf_markup::parse_stylesheet(css)?;
-        self.put_stylesheet(name, sheet);
+        self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
 
     pub fn remove_stylesheet(&mut self, name: &str) {
+        self.assets.sheets.remove(name);
         let before = self.sheets.len();
         self.sheets.retain(|(n, _)| n != name);
         if self.sheets.len() != before {
@@ -402,6 +430,12 @@ impl Ui {
         }
     }
 
+    /// The size of the image `name` (set, or loaded and applied), if there
+    /// is one. An app can wait for an async load with it.
+    pub fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        self.images.get(name).map(|i| (i.width, i.height))
+    }
+
     pub fn remove_image(&mut self, name: &str) {
         self.loader.forget(name);
         if self.images.remove(name).is_some() {
@@ -443,10 +477,14 @@ impl Ui {
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
+        rf_trace::zone!("ui.update");
+        rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
+        self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        drop(apply);
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -461,11 +499,20 @@ impl Ui {
             focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        rf_trace::counter!("nodes", stats.nodes);
+        rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
+        rf_trace::counter!("relayout", stats.relayout as u8);
+        // images that nodes want and that are not registered: from the assets
+        if !self.frame.missing.is_empty() && self.assets_after_update() {
+            return self.update(width, height);
+        }
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
         }
         self.edit_autoscroll();
+        self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
+        self.input.focus_seen = self.input.focused;
         stats
     }
 
@@ -488,6 +535,9 @@ impl Ui {
     /// last render. Event loops call this to skip frames that would look the same.
     pub fn needs_render(&mut self, width: f32, height: f32) -> bool {
         self.update(width, height);
+        if self.is_holding() {
+            return false; // hold_render_for_styles: stylesheets still loading
+        }
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
@@ -520,7 +570,14 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
+        let e = self.input.edit?;
+        if self.is_password(e.node) {
+            // the layout holds one dot per character
+            let text = self.ctx.get_set(e.node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+            let at = |i| frame::mask_offset(text, i);
+            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0 });
+        }
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
@@ -577,6 +634,7 @@ impl Ui {
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
         self.set_pixel_scale(scale);
         if !self.target_jobs.is_empty() {
+            rf_trace::zone!("targets.fill");
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);

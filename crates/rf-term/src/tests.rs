@@ -217,10 +217,13 @@ fn grapheme_clusters_share_a_cell() {
         let row = t.screen.line(y);
         row.cluster(&row.cells[x]).map(str::to_string)
     };
+    // the first character of a cell, also when it holds a cluster
+    let first = |t: &Terminal, x: usize, y: usize| t.screen.line(y).first_char(&cell(t, x, y));
     // a family is one cluster in two cells
     t.feed(format!("a{family}b").as_bytes());
     assert_eq!(lines(&t)[0], format!("a{family}b"));
-    assert_eq!((cell(&t, 1, 0).ch, width(&t, 1, 0)), ('\u{1F468}', 2));
+    assert_eq!((first(&t, 1, 0), width(&t, 1, 0)), ('\u{1F468}', 2));
+    assert!(cell(&t, 1, 0).attr.has(flags::CLUSTER) && !cell(&t, 0, 0).attr.has(flags::CLUSTER));
     assert_eq!(text(&t, 1, 0).as_deref(), Some(family));
     assert!(cell(&t, 2, 0).attr.has(flags::SPACER));
     assert_eq!((cell(&t, 3, 0).ch, t.screen.cursor()), ('b', (4, 0)));
@@ -236,9 +239,9 @@ fn grapheme_clusters_share_a_cell() {
     // a keycap is two cells too; U+FE0E keeps the symbol narrow
     t.feed("\r\n\u{2764}\u{FE0F}1\u{FE0F}\u{20E3}\u{2764}\u{FE0E}y".as_bytes());
     assert_eq!((width(&t, 0, 2), text(&t, 0, 2).as_deref()), (2, Some("\u{2764}\u{FE0F}")));
-    assert_eq!((cell(&t, 2, 2).ch, width(&t, 2, 2)), ('1', 2));
+    assert_eq!((first(&t, 2, 2), width(&t, 2, 2)), ('1', 2));
     assert_eq!(text(&t, 2, 2).as_deref(), Some("1\u{FE0F}\u{20E3}"));
-    assert_eq!((cell(&t, 4, 2).ch, width(&t, 4, 2)), ('\u{2764}', 1));
+    assert_eq!((first(&t, 4, 2), width(&t, 4, 2)), ('\u{2764}', 1));
     assert_eq!((cell(&t, 5, 2).ch, t.screen.cursor()), ('y', (6, 2)));
     // a selection copies whole clusters
     assert_eq!(lines(&t)[2], "\u{2764}\u{FE0F}1\u{FE0F}\u{20E3}\u{2764}\u{FE0E}y");
@@ -249,7 +252,9 @@ fn grapheme_clusters_share_a_cell() {
     assert_eq!(lines(&t)[0], "e   z");
     // overwriting a cluster cell leaves a plain cell
     t.feed("\x1b[1;1Ha\u{308}\x1b[1;1Hb".as_bytes());
-    assert_eq!((cell(&t, 0, 0).ch, cell(&t, 0, 0).cluster), ('b', 0));
+    assert_eq!((cell(&t, 0, 0).ch, cell(&t, 0, 0).attr.has(flags::CLUSTER)), ('b', false));
+    // a cell stays 16 bytes
+    assert_eq!(std::mem::size_of::<Cell>(), 16);
     // an emoji that grows at the right edge wraps the next character
     let mut t = term(4, 2);
     t.feed("ab\u{2764}\u{FE0F}c".as_bytes());
@@ -319,7 +324,7 @@ fn modes_and_title() {
 fn device_reports() {
     let mut t = term(10, 3);
     t.feed(b"\x1b[c\x1b[>c\x1b[5n\x1b[2;3H\x1b[6n");
-    assert_eq!(t.screen.take_responses(), b"\x1b[?62;22c\x1b[>1;10;0c\x1b[0n\x1b[2;3R");
+    assert_eq!(t.screen.take_responses(), b"\x1b[?62;4;22c\x1b[>1;10;0c\x1b[0n\x1b[2;3R");
 }
 
 #[test]
@@ -369,7 +374,8 @@ fn selection_text_follows_lines_into_scrollback() {
     t.feed(b"hello world\r\nnext");
     // "hello " wrapped to "world": select from 'l' on the first line to "ne"
     let n0 = t.screen.line_number(0);
-    let sel = Selection { anchor: Point { line: n0, col: 2 }, head: Point { line: n0 + 2, col: 2 } };
+    let mut sel = Selection::new(Point { line: n0, col: 2 });
+    sel.head = Point { line: n0 + 2, col: 2 };
     assert_eq!(sel.text(&t.screen), "llo world\nne");
     // scroll the text up: the selection still covers the same text
     t.feed(b"\r\n\r\n\r\n");

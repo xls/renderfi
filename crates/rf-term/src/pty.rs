@@ -31,13 +31,27 @@ pub struct Command {
 }
 
 impl Command {
-    /// The user's shell (`$SHELL`, else `/bin/sh`) with `TERM=xterm-256color`.
-    pub fn shell() -> Command {
+    /// The user's shell (`$SHELL`, else `/bin/sh`) with the variables of
+    /// [`crate::terminfo::env`]: `TERM=rf-term` when its terminfo entry is
+    /// installed (else `xterm-256color`), `COLORTERM=truecolor`, and
+    /// `TERM_PROGRAM=app`, `TERM_PROGRAM_VERSION=version`.
+    pub fn shell(app: &str, version: &str) -> Command {
         let program = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-        Command {
-            program,
-            env: vec![("TERM".into(), "xterm-256color".into()), ("COLORTERM".into(), "truecolor".into())],
-            ..Default::default()
+        Command { program, env: crate::terminfo::env(app, version), ..Default::default() }
+    }
+}
+
+/// Sends bytes to the program from a thread of its own; see [`Pty::writer`].
+#[derive(Clone)]
+pub struct Writer {
+    tx: std::sync::mpsc::Sender<Vec<u8>>,
+}
+
+impl Writer {
+    /// Queue bytes for the program (returns at once).
+    pub fn send(&self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            let _ = self.tx.send(bytes.to_vec());
         }
     }
 }
@@ -64,7 +78,25 @@ impl Pty {
         self.master.try_clone()
     }
 
-    /// Send bytes to the program (keys, paste).
+    /// A writer on its own thread: [`Writer::send`] never blocks, so a big
+    /// paste does not stall the caller (the UI) while the program reads
+    /// it slowly. Bytes arrive in the order sent.
+    pub fn writer(&self) -> io::Result<Writer> {
+        let mut file = self.master.try_clone()?;
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::Builder::new().name("pty writer".into()).spawn(move || {
+            use io::Write as _;
+            for bytes in rx {
+                if file.write_all(&bytes).is_err() {
+                    return;
+                }
+            }
+        })?;
+        Ok(Writer { tx })
+    }
+
+    /// Send bytes to the program (keys, paste). Blocks while the program
+    /// does not read.
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         use io::Write as _;
         (&self.master).write_all(bytes)
@@ -283,5 +315,33 @@ mod tests {
         let s = String::from_utf8_lossy(&out);
         assert!(s.contains("22 77"), "{s:?}");
         assert!(s.contains("hi\x1b[1m"), "{s:?}");
+    }
+
+    #[test]
+    fn a_big_paste_does_not_block_the_sender() {
+        // the program reads nothing for a while: the pty buffer fills up
+        let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "sleep 1; head -c 4000000 >/dev/null; echo done".into()], ..Default::default() };
+        let pty = Pty::spawn(&cmd, Size { cols: 80, rows: 24, ..Default::default() }).expect("spawn sh");
+        let w = pty.writer().unwrap();
+        let t = std::time::Instant::now();
+        // raw mode is not set: lines must be short for the tty's line buffer
+        let line = [b"x".repeat(99), b"\n".to_vec()].concat();
+        for _ in 0..40_000 {
+            w.send(&line);
+        }
+        assert!(t.elapsed().as_millis() < 500, "sending took {:?}", t.elapsed());
+        let mut r = pty.reader().unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            if out.windows(4).any(|w| w == b"done") {
+                break;
+            }
+        }
+        assert!(out.windows(4).any(|w| w == b"done"));
     }
 }

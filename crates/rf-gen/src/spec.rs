@@ -89,6 +89,8 @@ pub struct Prop {
     pub enum_values: Vec<String>,
     pub default: String,
     pub flags: Vec<String>,
+    /// The group the property belongs to in tools (set by a `category` line before it). May be empty.
+    pub category: String,
     pub doc: String,
 }
 
@@ -202,6 +204,8 @@ fn split_type_name(toks: &[String]) -> Result<(CType, String, Option<u32>), Stri
 pub fn parse(text: &str) -> Result<Spec, String> {
     let mut spec = Spec { name: String::new(), version: (0, 0, 0), items: Vec::new() };
     let mut open: Option<Item> = None;
+    // the `category` line in effect inside a `type` block
+    let mut category = String::new();
 
     for (i, raw) in text.lines().enumerate() {
         let ln = i + 1;
@@ -264,6 +268,10 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                     f.params.push(Param { dir, ty, name, len, optional, doc });
                 }
                 Item::Type(nt) => {
+                    if t[0] == "category" && t.len() == 2 {
+                        category = unq(&t[1]);
+                        continue;
+                    }
                     if t[0] != "prop" {
                         return Err(err("expected 'prop'".into()));
                     }
@@ -287,7 +295,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
                             return Err(err(format!("unexpected token {extra}")));
                         }
                     }
-                    nt.props.push(Prop { name, kind, enum_values, default, flags, doc });
+                    nt.props.push(Prop { name, kind, enum_values, default, flags, category: category.clone(), doc });
                 }
                 _ => unreachable!(),
             }
@@ -364,6 +372,7 @@ pub fn parse(text: &str) -> Result<Spec, String> {
             "type" => {
                 let doc = take_doc(&mut t, 2);
                 let base = if t.len() >= 4 && t[2] == ":" { Some(t[3].clone()) } else { None };
+                category.clear();
                 open = Some(Item::Type(NodeType { name: t[1].clone(), base, doc, props: Vec::new() }));
             }
             o => return Err(err(format!("unknown keyword {o}"))),

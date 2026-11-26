@@ -1,0 +1,949 @@
+//! Asset files: markup, CSS, language tables, SVGs, images and fonts read
+//! through an [`AssetSource`] (a folder, a bundle in the binary, the network).
+//!
+//! - Paths are from the asset root with `/` separators (`icons/save.svg`); a
+//!   leading `/` is allowed, `..` may not leave the root. URLs
+//!   (`https://host/x.png`) go to the URL source (`Ui::set_url_source`).
+//! - Inside a file loaded from a URL, relative paths are resolved against
+//!   that URL (web rules) and may only point to the same origin: a remote
+//!   file can never reach local files.
+//! - Local sources are read when asked (fast: a bundle or a disk). Network
+//!   sources never block: the Ui requests the file, keeps building, and
+//!   applies the file when it arrives (at an `update`).
+//! - Problems never fail a load: they become warnings (`take_warnings`) with
+//!   the path and line, asset events (`asset_events`), and `on-error`
+//!   actions on the node that wanted the file.
+//!
+//! The parts: this file (sources, requests, images), `refs.rs` (`<include>`,
+//! `<link>`, `@import`), `watch.rs` (hot reload), `http.rs` (`HttpAssets`).
+
+mod http;
+mod refs;
+mod watch;
+
+pub use http::HttpAssets;
+pub use rf_bundle::Bundle as BundleAssets;
+
+use crate::{Action, NodeId, Ui, Value, atoms};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime};
+
+pub(crate) use refs::SheetSource;
+pub(crate) use watch::Use;
+
+type Notify = Arc<dyn Fn() + Send + Sync>;
+/// The wake-up callback, shared with worker and watcher threads (it can be
+/// set after they start).
+pub(crate) type SharedNotify = Arc<Mutex<Option<Notify>>>;
+
+fn wake(notify: &SharedNotify) {
+    if let Some(f) = notify.lock().ok().and_then(|n| n.clone()) {
+        f();
+    }
+}
+
+/// Where asset files come from. `read` is for sources that answer at once
+/// (a folder, a bundle); a source that has to wait (the network, an app's
+/// own fetcher) says so with `is_async` and answers `request` later, from
+/// any thread.
+pub trait AssetSource: Send + Sync + 'static {
+    /// The file at `path` (normalized, from the root), or None when there is
+    /// none. Async sources return None.
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>>;
+
+    /// Is there a file at `path`? (Cheaper than `read` for some sources.)
+    fn exists(&self, path: &str) -> bool {
+        self.read(path).is_some()
+    }
+
+    /// When the file last changed, for hot reload. None: it never changes.
+    fn modified(&self, _path: &str) -> Option<SystemTime> {
+        None
+    }
+
+    /// The files under folder `dir` (`""` for all), recursively, sorted.
+    fn list(&self, _dir: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// True when files come through `request` only (the network).
+    fn is_async(&self) -> bool {
+        false
+    }
+
+    /// Start loading `path` and call `sink.finish` when done (now, or later
+    /// on any thread). The default answers at once with `read`.
+    fn request(&self, path: &str, sink: AssetSink) {
+        let r = self.read(path).map(Cow::into_owned).ok_or_else(|| "not found".to_string());
+        sink.finish(r);
+    }
+
+    /// The folder on disk to watch for changes (hot reload), if any.
+    fn watch_dir(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// Where an async source delivers a file. Dropping it without `finish`
+/// counts as a failure.
+pub struct AssetSink {
+    ticket: u64,
+    inbox: Arc<Inbox>,
+    cancel: Arc<AtomicBool>,
+    done: bool,
+}
+
+impl AssetSink {
+    /// Nobody wants the file any more (its node went away): stop early.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// The flag behind `is_cancelled`, for code that polls it while it works.
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
+    /// Deliver the file, or why it could not be loaded.
+    pub fn finish(mut self, result: Result<Vec<u8>, String>) {
+        self.done = true;
+        self.inbox.push(self.ticket, result);
+    }
+}
+
+impl Drop for AssetSink {
+    fn drop(&mut self) {
+        if !self.done {
+            self.inbox.push(self.ticket, Err("the source dropped the request".into()));
+        }
+    }
+}
+
+/// A finished request: (ticket, the file or why it failed).
+type Arrived = (u64, Result<Vec<u8>, String>);
+
+/// Finished requests, filled by any thread, emptied by `update`.
+#[derive(Default)]
+struct Inbox {
+    done: Mutex<Vec<Arrived>>,
+    notify: SharedNotify,
+}
+
+impl Inbox {
+    fn push(&self, ticket: u64, r: Result<Vec<u8>, String>) {
+        if let Ok(mut d) = self.done.lock() {
+            d.push((ticket, r));
+        }
+        wake(&self.notify);
+    }
+}
+
+// ---- sources -------------------------------------------------------------------
+
+/// Files in a folder on disk. Supports hot reload (modification times).
+pub struct DirAssets {
+    root: PathBuf,
+}
+
+impl DirAssets {
+    pub fn new(root: impl Into<PathBuf>) -> DirAssets {
+        let root = root.into();
+        DirAssets { root: std::fs::canonicalize(&root).unwrap_or(root) }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn file(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+}
+
+impl AssetSource for DirAssets {
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        std::fs::read(self.file(path)).ok().map(Cow::Owned)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.file(path).is_file()
+    }
+
+    fn modified(&self, path: &str) -> Option<SystemTime> {
+        std::fs::metadata(self.file(path)).and_then(|m| m.modified()).ok()
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        list_dir(&self.root, &self.file(dir), &mut out);
+        out.sort();
+        out
+    }
+
+    fn watch_dir(&self) -> Option<PathBuf> {
+        Some(self.root.clone())
+    }
+}
+
+fn list_dir(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let hidden = e.file_name().to_string_lossy().starts_with('.');
+        match e.file_type() {
+            Ok(t) if t.is_dir() && !hidden => list_dir(root, &p, out),
+            Ok(t) if t.is_file() && !hidden => {
+                if let Ok(rel) = p.strip_prefix(root) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl AssetSource for BundleAssets {
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        self.get(path)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.contains(path)
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        let prefix = if dir.is_empty() || dir.ends_with('/') { dir.to_string() } else { format!("{dir}/") };
+        self.paths().filter(|p| p.starts_with(&prefix)).map(str::to_string).collect()
+    }
+}
+
+/// Several sources tried in order: the first that has a file wins. A
+/// bundle then a folder ships the bundle and lets a folder add files; a
+/// folder then the bundle is for development (edit files on disk, the
+/// rest comes from the bundle).
+pub struct ChainAssets {
+    sources: Vec<Box<dyn AssetSource>>,
+}
+
+impl ChainAssets {
+    pub fn new() -> ChainAssets {
+        ChainAssets { sources: Vec::new() }
+    }
+
+    /// Add a source after the ones already there.
+    pub fn then(mut self, source: impl AssetSource) -> ChainAssets {
+        self.sources.push(Box::new(source));
+        self
+    }
+
+    fn owner(&self, path: &str) -> Option<&dyn AssetSource> {
+        self.sources.iter().map(|s| &**s).find(|s| s.exists(path))
+    }
+}
+
+impl Default for ChainAssets {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AssetSource for ChainAssets {
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        self.sources.iter().find_map(|s| s.read(path))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.owner(path).is_some()
+    }
+
+    fn modified(&self, path: &str) -> Option<SystemTime> {
+        self.owner(path)?.modified(path)
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        let mut all: Vec<String> = self.sources.iter().flat_map(|s| s.list(dir)).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    fn watch_dir(&self) -> Option<PathBuf> {
+        self.sources.iter().find_map(|s| s.watch_dir())
+    }
+}
+
+/// `RF_ASSETS_DIR`: when set to a folder, files come from it first (with
+/// hot reload), then from `shipped`. So one binary runs from its bundle
+/// and, during development, from the files being edited.
+pub fn assets_from_env(shipped: impl AssetSource) -> Box<dyn AssetSource> {
+    match std::env::var_os("RF_ASSETS_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
+        Some(dir) => Box::new(ChainAssets::new().then(DirAssets::new(dir)).then(shipped)),
+        None => Box::new(shipped),
+    }
+}
+
+impl AssetSource for Box<dyn AssetSource> {
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        (**self).read(path)
+    }
+    fn exists(&self, path: &str) -> bool {
+        (**self).exists(path)
+    }
+    fn modified(&self, path: &str) -> Option<SystemTime> {
+        (**self).modified(path)
+    }
+    fn list(&self, dir: &str) -> Vec<String> {
+        (**self).list(dir)
+    }
+    fn is_async(&self) -> bool {
+        (**self).is_async()
+    }
+    fn request(&self, path: &str, sink: AssetSink) {
+        (**self).request(path, sink)
+    }
+    fn watch_dir(&self) -> Option<PathBuf> {
+        (**self).watch_dir()
+    }
+}
+
+// ---- paths -----------------------------------------------------------------------
+
+/// A path from the asset root: `/` separators, no `.` or empty parts, no
+/// leading `/`. None when `..` would leave the root, or for parts a file
+/// name cannot have (`\`, `:`, NUL).
+pub fn normalize_path(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p if p.contains(['\\', ':', '\0']) => return None,
+            p => parts.push(p),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// `scheme://...` (http, https, or an app's own scheme).
+pub fn is_url(path: &str) -> bool {
+    match path.find("://") {
+        Some(i) if i > 0 => {
+            let scheme = &path[..i];
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        }
+        _ => false,
+    }
+}
+
+/// The path a reference means. `referrer` is the file it is written in
+/// (None: code or local markup). Local referrers use paths from the root;
+/// a URL referrer resolves relative paths against itself and allows only
+/// its own origin.
+pub(crate) fn resolve(referrer: Option<&str>, href: &str) -> Result<String, String> {
+    let href = href.trim();
+    match referrer.filter(|r| is_url(r)) {
+        Some(base) => {
+            let url = rf_http::join(base, href).map_err(|e| format!("'{href}': {e}"))?;
+            if rf_http::origin(&url) != rf_http::origin(base) {
+                return Err(format!("'{href}': a file from {} may only load files from the same origin", rf_http::origin(base).unwrap_or_default()));
+            }
+            Ok(url)
+        }
+        None if is_url(href) => Ok(href.to_string()),
+        None => normalize_path(href).ok_or_else(|| format!("'{href}' is not a path inside the assets")),
+    }
+}
+
+/// "file:line:col: message" (or "line:col: message" without a file).
+pub(crate) fn at(file: Option<&str>, pos: rf_markup::Pos, msg: impl std::fmt::Display) -> String {
+    match file {
+        Some(f) => format!("{f}:{pos}: {msg}"),
+        None => format!("{pos}: {msg}"),
+    }
+}
+
+// ---- events ----------------------------------------------------------------------
+
+/// What happened to an asset file (see `Ui::asset_events`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssetEvent {
+    /// A file that had to be waited for (or decoded) is in use.
+    Loaded { path: String },
+    /// It could not be loaded; the thing that wanted it stays without it.
+    Failed { path: String, error: String },
+    /// A watched file changed on disk and was applied again.
+    Changed { path: String },
+    /// Markup loaded with `load_markup_file` (or a file it includes)
+    /// changed and was built again: `old` is destroyed, `new` is in its
+    /// place. Node ids the app keeps from the old tree are stale; find them
+    /// again by id. State kept in nodes (scroll, text being typed) is lost.
+    MarkupReplaced { path: String, old: NodeId, new: NodeId },
+}
+
+// ---- the Ui's asset state ----------------------------------------------------------
+
+/// Who waits for a requested file.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Waiter {
+    Image(String),
+    Svg(String),
+    /// An `<include>` node; `chain` is the files that include it (cycles).
+    Include { node: NodeId, chain: Vec<String> },
+    Sheet(String),
+    Language(String),
+}
+
+struct Pending {
+    ticket: u64,
+    cancel: Arc<AtomicBool>,
+    waiters: Vec<Waiter>,
+}
+
+/// An `svg` or `image` src being loaded from the assets.
+struct ImageLoad {
+    nodes: Vec<NodeId>,
+    svg: bool,
+    /// The resolved path.
+    path: String,
+}
+
+/// Files from async sources, kept for reuse (several nodes, reloads).
+/// Oldest first out when over the limit.
+struct Cache {
+    files: HashMap<String, (Arc<[u8]>, u64)>,
+    bytes: usize,
+    limit: usize,
+    clock: u64,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Cache { files: HashMap::new(), bytes: 0, limit: 32 << 20, clock: 0 }
+    }
+}
+
+impl Cache {
+    fn get(&mut self, path: &str) -> Option<Arc<[u8]>> {
+        self.clock += 1;
+        let (data, used) = self.files.get_mut(path)?;
+        *used = self.clock;
+        Some(data.clone())
+    }
+
+    fn put(&mut self, path: &str, data: Arc<[u8]>) {
+        if data.len() > self.limit {
+            return;
+        }
+        self.clock += 1;
+        self.bytes += data.len();
+        if let Some((old, _)) = self.files.insert(path.to_string(), (data, self.clock)) {
+            self.bytes -= old.len();
+        }
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        while self.bytes > self.limit {
+            let Some(oldest) = self.files.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone()) else { break };
+            if let Some((d, _)) = self.files.remove(&oldest) {
+                self.bytes -= d.len();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Assets {
+    local: Option<Arc<dyn AssetSource>>,
+    urls: Option<Arc<dyn AssetSource>>,
+    inbox: Arc<Inbox>,
+    pending: HashMap<String, Pending>,
+    tickets: HashMap<u64, String>,
+    next_ticket: u64,
+    cache: Cache,
+    images: HashMap<String, ImageLoad>,
+    /// srcs that failed: not tried again (until `set_assets`).
+    failed: HashSet<String>,
+    /// Stylesheet slots put together from files (refs.rs).
+    pub(crate) sheets: HashMap<String, SheetSource>,
+    /// The latest `load_language_file`: (code, path).
+    language: Option<(String, String)>,
+    /// Markup roots loaded from files, for hot reload: root -> path.
+    pub(crate) markup: HashMap<NodeId, String>,
+    /// `<include>` nodes made while building, waiting for their file.
+    pub(crate) new_includes: Vec<NodeId>,
+    /// The files that include the markup being built (cycle check).
+    pub(crate) chain: Vec<String>,
+    events: Vec<AssetEvent>,
+    /// `hold_render_for_styles`: no frame before this while sheets wait.
+    hold_until: Option<Instant>,
+    pub(crate) watch: watch::Watch,
+}
+
+/// What `fetch` found.
+pub(crate) enum Got {
+    Now(Vec<u8>),
+    Later,
+    Err(String),
+}
+
+impl Assets {
+    /// The source for `path`: (source, true when it answers later).
+    fn route(&self, path: &str) -> Result<(Arc<dyn AssetSource>, bool), String> {
+        if is_url(path) {
+            let src = self.urls.clone().ok_or_else(|| format!("{path}: no source for URLs; call Ui::set_url_source(HttpAssets::new())"))?;
+            return Ok((src, true));
+        }
+        let src = self.local.clone().ok_or_else(|| format!("{path}: no asset source; call Ui::set_assets"))?;
+        let remote = src.is_async();
+        Ok((src, remote))
+    }
+
+    /// True when `path` is read at once (a local, non-async source).
+    pub(crate) fn is_sync(&self, path: &str) -> bool {
+        matches!(self.route(path), Ok((_, false)))
+    }
+
+    /// Read `path` now, or request it for `waiter` (one request per path).
+    pub(crate) fn fetch(&mut self, path: &str, waiter: Waiter) -> Got {
+        let (src, remote) = match self.route(path) {
+            Ok(r) => r,
+            Err(e) => return Got::Err(e),
+        };
+        if !remote {
+            return match src.read(path) {
+                Some(b) => Got::Now(b.into_owned()),
+                None => Got::Err(format!("{path}: not found in the assets")),
+            };
+        }
+        if let Some(b) = self.cache.get(path) {
+            return Got::Now(b.to_vec());
+        }
+        if let Some(p) = self.pending.get_mut(path) {
+            if !p.waiters.contains(&waiter) {
+                p.waiters.push(waiter);
+            }
+            return Got::Later;
+        }
+        self.next_ticket += 1;
+        let ticket = self.next_ticket;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pending.insert(path.to_string(), Pending { ticket, cancel: cancel.clone(), waiters: vec![waiter] });
+        self.tickets.insert(ticket, path.to_string());
+        src.request(path, AssetSink { ticket, inbox: self.inbox.clone(), cancel, done: false });
+        Got::Later
+    }
+
+    /// Stop waiting for `path` on behalf of `waiter`; the request is
+    /// cancelled when nobody else waits.
+    pub(crate) fn unwait(&mut self, path: &str, waiter: &Waiter) {
+        let Some(p) = self.pending.get_mut(path) else { return };
+        p.waiters.retain(|w| w != waiter);
+        if p.waiters.is_empty() {
+            p.cancel.store(true, Ordering::Relaxed);
+            self.tickets.remove(&p.ticket);
+            self.pending.remove(path);
+        }
+    }
+
+    fn event(&mut self, e: AssetEvent) {
+        // an app that never reads the events keeps only the latest ones
+        if self.events.len() >= 4096 {
+            self.events.drain(..2048);
+        }
+        self.events.push(e);
+    }
+
+    /// The local source, when it can tell modification times (hot reload).
+    pub(crate) fn local(&self) -> Option<&Arc<dyn AssetSource>> {
+        self.local.as_ref()
+    }
+}
+
+impl Ui {
+    // ---- sources ---------------------------------------------------------------
+
+    /// Read asset files from `source`: a [`DirAssets`] folder, a
+    /// [`BundleAssets`] in the binary, a [`ChainAssets`], or an app's own.
+    /// `<link>`, `<include>`, `@import`, image and svg `src` and the
+    /// `*_file` functions use it. Files loaded from a folder reload when
+    /// they change (see `asset_events`).
+    pub fn set_assets(&mut self, source: impl AssetSource) {
+        self.assets.local = Some(Arc::new(source));
+        self.assets_reset();
+    }
+
+    /// Like [`Ui::set_assets`], but the `RF_ASSETS_DIR` folder (when set)
+    /// comes first: the same binary runs from its bundle and, during
+    /// development, from the files being edited, with hot reload.
+    pub fn set_assets_or_env(&mut self, shipped: impl AssetSource) {
+        let src = assets_from_env(shipped);
+        if let Some(dir) = src.watch_dir() {
+            eprintln!("renderfi: assets from {} (RF_ASSETS_DIR), with hot reload", dir.display());
+        }
+        self.set_assets(src);
+    }
+
+    /// The source for URLs (`https://...` in `src`, `<link>`, `<include>`,
+    /// `@import`): [`HttpAssets`], or an app's own fetcher (any async
+    /// [`AssetSource`]; the full URL is its path). There is none by default.
+    pub fn set_url_source(&mut self, source: impl AssetSource) {
+        self.assets.urls = Some(Arc::new(source));
+        self.assets_reset();
+    }
+
+    /// Is a local asset source set?
+    pub fn has_assets(&self) -> bool {
+        self.assets.local.is_some()
+    }
+
+    /// Files under folder `dir` of the local assets (`""` for all), sorted.
+    pub fn asset_list(&self, dir: &str) -> Vec<String> {
+        let dir = normalize_path(dir).unwrap_or_default();
+        self.assets.local.as_ref().map(|s| s.list(&dir)).unwrap_or_default()
+    }
+
+    /// Read a local asset file now (None: no such file, or not local).
+    pub fn read_asset(&self, path: &str) -> Option<Vec<u8>> {
+        let path = normalize_path(path)?;
+        match self.assets.route(&path) {
+            Ok((src, false)) => src.read(&path).map(Cow::into_owned),
+            _ => None,
+        }
+    }
+
+    /// Most bytes of files from async sources kept in memory (32 MiB by default).
+    pub fn set_asset_cache_limit(&mut self, bytes: usize) {
+        self.assets.cache.limit = bytes;
+        self.assets.cache.trim();
+    }
+
+    fn assets_reset(&mut self) {
+        // images that failed may be there now
+        self.assets.failed.clear();
+        self.assets.watch = watch::Watch::default();
+        self.frame.invalidate();
+    }
+
+    // ---- notification --------------------------------------------------------
+
+    /// Called on another thread when something arrived that the next
+    /// `update` shows: an async image decode, a file from the network, a
+    /// changed file on disk. An event loop wakes up with it (for example
+    /// `rf_platform::Waker::wake`; `rf_app` does this).
+    pub fn set_wake_callback(&mut self, f: impl Fn() + Send + Sync + 'static) {
+        let f: Notify = Arc::new(f);
+        self.loader.notify = Some(f.clone());
+        if let Ok(mut n) = self.assets.inbox.notify.lock() {
+            *n = Some(f);
+        }
+    }
+
+    /// What happened to asset files since the last call: loaded, failed,
+    /// changed on disk, markup rebuilt.
+    pub fn asset_events(&mut self) -> Vec<AssetEvent> {
+        std::mem::take(&mut self.assets.events)
+    }
+
+    /// How many files are still loading (requests, image decodes, stylesheet parts).
+    pub fn assets_pending(&self) -> usize {
+        let decoding = self.assets.images.values().filter(|l| !l.svg && !self.assets.pending.contains_key(&l.path)).count();
+        self.assets.pending.len() + decoding
+    }
+
+    /// Hold back frames (`needs_render` says false) while stylesheets from
+    /// `<link>` or `@import` are still loading, for at most `timeout` from
+    /// now. Without it the first frames show the content unstyled and then
+    /// change when the styles arrive. Local files never wait.
+    pub fn hold_render_for_styles(&mut self, timeout: std::time::Duration) {
+        self.assets.hold_until = Some(Instant::now() + timeout);
+    }
+
+    /// True while `hold_render_for_styles` holds frames back.
+    pub fn is_holding(&self) -> bool {
+        self.assets.hold_until.is_some_and(|t| Instant::now() < t) && self.assets.sheets.values().any(|s| !s.waiting.is_empty())
+    }
+
+    // ---- loading files ---------------------------------------------------------
+
+    /// Load a language table (`key = value` lines) from an asset file. A
+    /// file from the network applies when it arrives.
+    pub fn load_language_file(&mut self, code: &str, path: &str) -> Result<(), String> {
+        let path = resolve(None, path)?;
+        self.assets.language = Some((code.to_string(), path.clone()));
+        match self.assets.fetch(&path, Waiter::Language(code.to_string())) {
+            Got::Now(b) => {
+                self.set_language_text(code, &String::from_utf8_lossy(&b));
+                self.watch_file(&path, Use::Language(code.to_string()));
+                Ok(())
+            }
+            Got::Later => Ok(()),
+            Got::Err(e) => Err(e),
+        }
+    }
+
+    /// Add a font (TTF/OTF) from a local asset file to the font collection.
+    pub fn add_font_file(&mut self, path: &str) -> Result<rf_text::FontId, String> {
+        let path = resolve(None, path)?;
+        if !self.assets.is_sync(&path) {
+            return Err(format!("{path}: fonts load from local assets only"));
+        }
+        let bytes = self.read_asset(&path).ok_or_else(|| format!("{path}: not found in the assets"))?;
+        let font = rf_text::Font::from_bytes(bytes).map_err(|e| format!("{path}: {e:?}"))?;
+        Ok(self.fonts_mut().add(font))
+    }
+
+    // ---- frames ------------------------------------------------------------------
+
+    /// At the start of `update`: apply files that arrived, drop requests
+    /// nobody wants, apply changed files. Nothing to do (no cost) when no
+    /// assets are in use.
+    pub(crate) fn assets_before_update(&mut self) {
+        if !self.assets.pending.is_empty() {
+            self.apply_arrived();
+        }
+        if !self.assets.images.is_empty() {
+            self.prune_image_loads();
+        }
+        if self.assets.watch.is_dirty() {
+            self.check_assets();
+        }
+    }
+
+    /// After styling: load the images that nodes asked for and do not have.
+    /// Returns true when some arrived at once (update again to show them).
+    pub(crate) fn assets_after_update(&mut self) -> bool {
+        let missing = std::mem::take(&mut self.frame.missing);
+        let mut now = false;
+        for (node, src, svg) in missing {
+            now |= self.load_image_src(node, &src, svg);
+        }
+        now
+    }
+
+    fn apply_arrived(&mut self) {
+        let done = match self.assets.inbox.done.lock() {
+            Ok(mut d) => std::mem::take(&mut *d),
+            Err(_) => return,
+        };
+        for (ticket, result) in done {
+            let Some(path) = self.assets.tickets.remove(&ticket) else { continue }; // cancelled
+            let Some(p) = self.assets.pending.remove(&path) else { continue };
+            if let Ok(b) = &result {
+                self.assets.cache.put(&path, Arc::from(b.as_slice()));
+            }
+            // each waiter reports its own event (an image is loaded once decoded)
+            for w in p.waiters {
+                self.deliver(&path, w, result.as_ref().map(|b| b.as_slice()).map_err(|e| e.as_str()));
+            }
+        }
+    }
+
+    /// Hand a file that arrived to one that waited for it.
+    fn deliver(&mut self, path: &str, waiter: Waiter, result: Result<&[u8], &str>) {
+        match waiter {
+            Waiter::Image(src) => match result {
+                // decode on a worker; `asset_image_done` follows
+                Ok(b) => self.loader.submit(&src, crate::images::Input::Bytes(b.to_vec())),
+                Err(e) => {
+                    self.image_load_done(&src, Err(e.to_string()), true);
+                }
+            },
+            Waiter::Svg(src) => {
+                let r = result.map_err(str::to_string).and_then(|b| self.put_svg(&src, b));
+                self.image_load_done(&src, r, true);
+            }
+            Waiter::Include { node, chain } => self.include_arrived(node, path, chain, result),
+            Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
+            Waiter::Language(code) => {
+                if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path) {
+                    match result {
+                        Ok(b) => {
+                            self.set_language_text(&code, &String::from_utf8_lossy(b));
+                            self.assets.event(AssetEvent::Loaded { path: path.to_string() });
+                        }
+                        Err(e) => {
+                            self.frame.warn(format!("language '{code}': {path}: {e}"));
+                            self.assets.event(AssetEvent::Failed { path: path.to_string(), error: e.to_string() });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- images and svgs of asset files --------------------------------------------
+
+    /// An `svg` or `image` node wants `src`, which is not registered.
+    /// Returns true when it was loaded at once.
+    fn load_image_src(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
+        if self.assets.failed.contains(src) {
+            return false;
+        }
+        if let Some(l) = self.assets.images.get_mut(src) {
+            if !l.nodes.contains(&node) {
+                l.nodes.push(node);
+                self.set_loading(node, true);
+            }
+            return false;
+        }
+        let no_source = if is_url(src) { self.assets.urls.is_none() } else { self.assets.local.is_none() };
+        if no_source {
+            // no assets: the message from before assets existed
+            self.frame.warn(match svg {
+                true => format!("svg: no image named '{src}' (register it with Ui::add_svg)"),
+                false => format!("image: no image named '{src}' (set it with Ui::set_image)"),
+            });
+            return false;
+        }
+        let path = match resolve(None, src) {
+            Ok(p) => p,
+            Err(e) => {
+                self.frame.warn(format!("{}: {e}", if svg { "svg" } else { "image" }));
+                return false;
+            }
+        };
+        self.assets.images.insert(src.to_string(), ImageLoad { nodes: vec![node], svg, path: path.clone() });
+        self.set_loading(node, true);
+        if !svg && self.assets.is_sync(&path) {
+            // read and decode on a worker
+            let local = self.assets.local.clone().expect("a local source");
+            if !local.exists(&path) {
+                self.image_load_done(src, Err(format!("{path}: not found in the assets")), true);
+                return false;
+            }
+            self.loader.submit(src, crate::images::Input::Asset(local, path.clone()));
+            self.watch_file(&path, Use::Image(src.to_string()));
+            return false;
+        }
+        let waiter = if svg { Waiter::Svg(src.to_string()) } else { Waiter::Image(src.to_string()) };
+        match self.assets.fetch(&path, waiter) {
+            Got::Now(b) if svg => {
+                let r = self.put_svg(src, &b);
+                if r.is_ok() && self.assets.is_sync(&path) {
+                    self.watch_file(&path, Use::Svg(src.to_string()));
+                }
+                self.image_load_done(src, r, true)
+            }
+            Got::Now(b) => {
+                self.loader.submit(src, crate::images::Input::Bytes(b));
+                false
+            }
+            Got::Later => false,
+            Got::Err(e) => self.image_load_done(src, Err(e), true),
+        }
+    }
+
+    fn put_svg(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
+        self.add_svg(name, text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))
+    }
+
+    /// Called for every finished async image decode (images.rs).
+    pub(crate) fn asset_image_done(&mut self, name: &str, r: Result<(), String>) {
+        if self.assets.images.contains_key(name) {
+            self.image_load_done(name, r, false); // finish_load warned already
+        }
+    }
+
+    /// The load of `src` ended: clear `:loading`, send `on-load` /
+    /// `on-error`. Returns true when it worked.
+    fn image_load_done(&mut self, src: &str, r: Result<(), String>, warn: bool) -> bool {
+        let Some(l) = self.assets.images.remove(src) else { return false };
+        let (nodes, svg, path) = (l.nodes, l.svg, l.path);
+        if let Err(e) = &r {
+            self.assets.failed.insert(src.to_string());
+            if warn {
+                self.frame.warn(format!("{} '{src}': {e}", if svg { "svg" } else { "image" }));
+            }
+        }
+        self.assets.event(match &r {
+            Ok(()) => AssetEvent::Loaded { path: path.clone() },
+            Err(e) => AssetEvent::Failed { path: path.clone(), error: e.clone() },
+        });
+        for n in nodes {
+            self.set_loading(n, false);
+            self.send_load_action(n, &path, r.as_ref().err().map(|e| e.as_str()));
+        }
+        r.is_ok()
+    }
+
+    /// Drop loads whose nodes went away or show something else now; cancel
+    /// requests nobody wants. Runs only while images load.
+    fn prune_image_loads(&mut self) {
+        let mut dead = Vec::new();
+        for (src, l) in self.assets.images.iter_mut() {
+            let ctx = &self.ctx;
+            l.nodes.retain(|&n| ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(src.as_str()));
+            let registered = self.images.contains_key(src) || (l.svg && self.vectors.get(src).is_ok());
+            if l.nodes.is_empty() || registered {
+                dead.push(src.clone());
+            }
+        }
+        for src in dead {
+            let Some(l) = self.assets.images.remove(&src) else { continue };
+            for n in l.nodes {
+                self.set_loading(n, false);
+            }
+            let waiter = if l.svg { Waiter::Svg(src.clone()) } else { Waiter::Image(src.clone()) };
+            self.assets.unwait(&l.path, &waiter);
+            if !self.images.contains_key(&src) {
+                self.loader.forget(&src);
+            }
+        }
+    }
+
+    // ---- helpers -------------------------------------------------------------------
+
+    /// Set or clear `:loading` on a node.
+    pub(crate) fn set_loading(&mut self, node: NodeId, on: bool) {
+        if self.ctx.node(node).is_none() {
+            return;
+        }
+        let bit = rf_markup::state::LOADING;
+        let (old, new) = if on { (vec![], vec![node]) } else { (vec![node], vec![]) };
+        let changed = self.update_bits(old, new, bit);
+        self.restyle(&changed, bit);
+    }
+
+    /// Queue the node's `on-load` (error None) or `on-error` action.
+    pub(crate) fn send_load_action(&mut self, node: NodeId, path: &str, error: Option<&str>) {
+        let (prop, event) = match error {
+            None => (atoms::ON_LOAD, "load"),
+            Some(_) => (atoms::ON_ERROR, "error"),
+        };
+        let Some(name) = self.ctx.get_set(node, prop).and_then(Value::as_str).filter(|s| !s.is_empty()) else { return };
+        let payload = match error {
+            None => path.to_string(),
+            Some(e) => format!("{path}: {e}"),
+        };
+        self.queue_action(Action { name: name.into(), event, node, target: node, payload: Value::String(payload.into()), ..Default::default() });
+    }
+
+    pub(crate) fn queue_action(&mut self, a: Action) {
+        self.input.pending.push(a);
+    }
+
+    pub(crate) fn assets_warn(&mut self, w: String) {
+        self.frame.warn(w);
+    }
+
+    pub(crate) fn asset_event(&mut self, e: AssetEvent) {
+        self.assets.event(e);
+    }
+}
+
+/// Paths of every element's file in a set (for watching).
+pub(crate) fn unique(paths: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    paths.into_iter().filter(|p| seen.insert(p.clone())).collect()
+}
+
+#[cfg(test)]
+mod tests;

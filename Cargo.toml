@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/rf-util",
+    "crates/rf-trace",
+    "crates/rf-profiler",
     "crates/rf-layout",
     "crates/rf-text",
     "crates/rf-core",
@@ -18,10 +20,16 @@ members = [
     "crates/rf-image",
     "crates/rf-vulkan",
     "crates/rf-term",
+    "crates/rf-dbus",
+    "crates/rf-access",
     "crates/rf-app",
+    "crates/rf-bundle",
+    "crates/rf-syslib",
+    "crates/rf-http",
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
+    "apps/multiwindow",
 ]
 
 [workspace.package]

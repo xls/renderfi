@@ -9,22 +9,16 @@ use crate::Ui;
 use rf_image::{CancelToken, DecodeOptions, Error, ImageBuf, Registry, Source};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
 
 /// What a worker decodes.
-enum Input {
+pub(crate) enum Input {
     Bytes(Vec<u8>),
     File(PathBuf),
-}
-
-struct Job {
-    name: String,
-    ticket: u64,
-    input: Input,
-    registry: Registry,
-    cancel: CancelToken,
+    /// A file of an asset source (read on the worker too).
+    Asset(Arc<dyn crate::AssetSource>, String),
 }
 
 struct Done {
@@ -36,19 +30,22 @@ struct Done {
 /// Decoders, and the worker threads for `load_image_async`.
 pub(crate) struct Loader {
     registry: Registry,
-    jobs: Option<mpsc::Sender<Job>>,
+    pool: crate::pool::Pool,
     done: Arc<Mutex<Vec<Done>>>,
     /// The latest async load per image name; older results are dropped.
     pending: HashMap<String, (u64, CancelToken)>,
     next_ticket: u64,
-    notify: Option<Notify>,
+    pub(crate) notify: Option<Notify>,
 }
 
 impl Default for Loader {
     fn default() -> Self {
+        // Each decode can also use several threads inside (JPEG IDCT,
+        // colour conversion), so a few workers are enough.
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
         Loader {
             registry: Registry::standard(),
-            jobs: None,
+            pool: crate::pool::Pool::new("renderfi-image", threads),
             done: Arc::default(),
             pending: HashMap::new(),
             next_ticket: 0,
@@ -59,7 +56,7 @@ impl Default for Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
-        // Stop running decodes; workers end when the job channel closes.
+        // Stop running decodes; workers end when the pool is dropped.
         for (_, cancel) in self.pending.values() {
             cancel.cancel();
         }
@@ -74,57 +71,42 @@ impl Loader {
         }
     }
 
-    fn submit(&mut self, name: &str, input: Input) {
+    pub(crate) fn submit(&mut self, name: &str, input: Input) {
         self.forget(name);
         self.next_ticket += 1;
         let cancel = CancelToken::new();
         self.pending.insert(name.to_string(), (self.next_ticket, cancel.clone()));
-        let job = Job { name: name.to_string(), ticket: self.next_ticket, input, registry: self.registry.clone(), cancel };
-        let jobs = self.jobs.get_or_insert_with(|| spawn_workers(self.done.clone(), self.notify.clone()));
-        // Workers live as long as the sender, so this cannot fail.
-        let _ = jobs.send(job);
-    }
-}
-
-/// A few worker threads that share one job queue. Each decode can also use
-/// several threads inside (JPEG IDCT, colour conversion), so a few are enough.
-fn spawn_workers(done: Arc<Mutex<Vec<Done>>>, notify: Option<Notify>) -> mpsc::Sender<Job> {
-    let (tx, rx) = mpsc::channel::<Job>();
-    let rx = Arc::new(Mutex::new(rx));
-    let n = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
-    for i in 0..n {
-        let (rx, done, notify) = (rx.clone(), done.clone(), notify.clone());
-        let spawned = std::thread::Builder::new().name(format!("renderfi-image-{i}")).spawn(move || {
-            loop {
-                let job = match rx.lock() {
-                    Ok(guard) => guard.recv(),
-                    Err(_) => return,
-                };
-                let Ok(job) = job else { return };
-                if job.cancel.is_cancelled() {
-                    continue;
-                }
-                let result = decode_input(&job.registry, job.input, &job.cancel);
-                if let Ok(mut d) = done.lock() {
-                    d.push(Done { name: job.name, ticket: job.ticket, result });
-                }
-                if let Some(f) = &notify {
-                    f();
-                }
+        let (name, ticket, registry) = (name.to_string(), self.next_ticket, self.registry.clone());
+        let (done, notify) = (self.done.clone(), self.notify.clone());
+        self.pool.run(move || {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let result = decode_input(&registry, input, &cancel);
+            if let Ok(mut d) = done.lock() {
+                d.push(Done { name, ticket, result });
+            }
+            if let Some(f) = &notify {
+                f();
             }
         });
-        if spawned.is_err() {
-            break;
-        }
     }
-    tx
 }
 
 fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken) -> Result<ImageBuf, Error> {
+    static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    rf_trace::zone!("image.decode");
+    rf_trace::counter!("images decoded", DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
     let opts = DecodeOptions::with_cancel(cancel.clone());
     match input {
         Input::Bytes(b) => registry.decode(&Source::from_vec(b, None), &opts),
         Input::File(p) => registry.decode(&Source::from_path(p)?, &opts),
+        Input::Asset(src, path) => {
+            let missing = || Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{path}: no such asset")));
+            let bytes = src.read(&path).ok_or_else(missing)?;
+            // the name helps formats without a signature (TGA)
+            registry.decode(&Source::from_bytes(&bytes, Some(PathBuf::from(&path))), &opts)
+        }
     }
 }
 
@@ -209,7 +191,8 @@ impl Ui {
             if let Err(Error::Cancelled) = d.result {
                 continue;
             }
-            let _ = self.finish_load(&d.name, d.result);
+            let r = self.finish_load(&d.name, d.result).map_err(|e| e.to_string());
+            self.asset_image_done(&d.name, r); // images of asset files (assets/mod.rs)
         }
     }
 }

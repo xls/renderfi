@@ -189,9 +189,18 @@ pub struct GlyphRun {
     size: f32,
     device_size: u32,
     mode: GlyphMode,
+    /// Added to the place of every glyph (logical pixels): the offset of a
+    /// nested display list.
+    offset: (f32, f32),
 }
 
 impl GlyphRun {
+    /// Move every glyph of the run by `offset` (logical pixels).
+    pub fn with_offset(mut self, offset: (f32, f32)) -> GlyphRun {
+        self.offset = offset;
+        self
+    }
+
     /// `scale`: device pixels per logical pixel. `lcd`: the backend can
     /// draw `Smoothing::Lcd` into this target (else such a run is gray).
     pub fn new(render: &TextRender, scale: f32, lcd: bool) -> GlyphRun {
@@ -199,7 +208,7 @@ impl GlyphRun {
             Smoothing::Lcd(_) if !lcd => Smoothing::Gray,
             s => s,
         };
-        GlyphRun { scale, contrast: render.contrast, smoothing, hint: render.hint, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint, 0) }
+        GlyphRun { scale, contrast: render.contrast, smoothing, hint: render.hint, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint, 0), offset: (0.0, 0.0) }
     }
 
     /// The run is drawn with a coverage per color channel.
@@ -219,13 +228,14 @@ impl GlyphRun {
             self.device_size = size.to_bits();
             self.mode = GlyphMode::new(self.smoothing, self.hint, (embolden(size, self.contrast) * 64.0).round() as u8);
         }
+        let (gx, gy) = (g.x + self.offset.0, g.y + self.offset.1);
         let (x, sub_x) = match self.smoothing {
             // on/off pixels gain nothing from positions within a pixel
-            Smoothing::None => (round_i32(g.x * self.scale), 0),
-            _ => split_subpixel(g.x * self.scale),
+            Smoothing::None => (round_i32(gx * self.scale), 0),
+            _ => split_subpixel(gx * self.scale),
         };
         let key = GlyphKey { font: g.font, glyph: g.glyph, size: self.device_size, sub_x, mode: self.mode };
-        (key, [x, round_i32(g.y * self.scale)])
+        (key, [x, round_i32(gy * self.scale)])
     }
 }
 

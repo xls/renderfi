@@ -240,7 +240,7 @@ pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
     let problems = ui.set_stylesheet("theme", ".a:not(.b) { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root; the rule was skipped");
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root, :loading; the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```
@@ -304,6 +304,31 @@ pub fn unknown_names_in_code() {
 - A destroyed node's handle is invalid forever. Setting a property on it is an `Err`.
 - From another thread, changes are queued. If one fails when applied, you find out from `ui.take_errors()`.
 - In C, check every `RfResult`. `RF_ERROR_WRONG_THREAD` means an `owner` function was called from a thread that did not make the context.
+
+## It is slow
+
+Look before you guess: renderfi has a profiler, and its viewer runs inside your app.
+
+```text
+// once, after the UI is made
+let mut profiler = rf_profiler::Profiler::new(&mut ui)?;
+// in the event loop, before the app uses a window event (rf-app)
+if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }
+// once per loop turn, before ui.needs_render; redraw when it returns true
+let profiler_changed = profiler.frame(&mut ui);
+```
+
+- **Ctrl+Shift+P** opens it over the app. `RF_PROFILE=1` records from the start, so it shows what happened before you opened it. `RF_PROFILE=open` also opens it.
+- The **frame bars** show CPU and GPU time per frame against the 120 and 60 fps budgets. Click a slow frame; drag for a range.
+- The **flame chart** shows what that frame did, per thread and on the GPU. Ctrl+wheel zooms at the pointer, a drag pans. The engine's phases are there already: `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `gpu.build`, `vk.record`, `gpu.ui_pass`...
+- The **zone table** adds up the zones by name. Sort by "Self" to see where the time really goes.
+- The **counters** show nodes, restyled nodes, relayouts, draw calls, instances, glyphs and upload bytes over time. A relayout in every frame, or sprites drawn in every frame, is worth a look.
+- Add your own code: `rf_trace::zone!("scene.update");` times the rest of the scope, `rf_trace::counter!("entities", n)` records a number. Both cost nothing while the profiler is closed.
+- **Export JSON** writes Chrome trace events: open the file in [ui.perfetto.dev](https://ui.perfetto.dev). Save and Load keep a capture for later.
+- Without rf-app, call `rf_trace::frame_mark()` after you present a frame, and give `profiler.event` each `Input`.
+- In C: `rfTraceSetEnabled(1)`, `rfTraceName`, `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark` and `rfTraceSave("trace.json")`.
+
+`cargo run --release -p rf-profiler --example demo` writes pictures of the viewer to `out/profiler/`.
 
 ## Still stuck
 
