@@ -10,7 +10,9 @@ members = [
     "crates/rf-capi",
     "crates/renderfi",
     "crates/rf-markup",
+    "crates/rf-platform",
     "crates/rf-svg",
+    "apps/modeler",
 ]
 
 [workspace.package]

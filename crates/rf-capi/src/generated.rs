@@ -32,6 +32,8 @@ pub const RF_SUCCESS: RfResult = 0;
 pub const RF_INCOMPLETE: RfResult = 1;
 /// Called off the owner thread: the change was queued for the next frame.
 pub const RF_QUEUED: RfResult = 2;
+/// Nothing to return (for example no more actions).
+pub const RF_EMPTY: RfResult = 3;
 /// A pointer was NULL or a value out of range.
 pub const RF_ERROR_INVALID_ARGUMENT: RfResult = -1;
 /// A context or node handle is invalid or was destroyed.
@@ -54,6 +56,8 @@ pub const RF_ERROR_CYCLE: RfResult = -9;
 pub const RF_ERROR_READ_ONLY: RfResult = -10;
 /// An internal error (a bug was caught at the API boundary).
 pub const RF_ERROR_INTERNAL: RfResult = -11;
+/// Markup, CSS or SVG could not be parsed; rfGetLastError has the details.
+pub const RF_ERROR_PARSE: RfResult = -12;
 
 /// Identifies extensible structs (sType).
 pub type RfStructureType = i32;
@@ -61,6 +65,63 @@ pub const RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO: RfStructureType = 1;
 pub const RF_STRUCTURE_TYPE_TYPE_INFO: RfStructureType = 2;
 pub const RF_STRUCTURE_TYPE_PROPERTY_INFO: RfStructureType = 3;
 pub const RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO: RfStructureType = 4;
+
+/// Kind of an RfInputEvent.
+pub type RfInputType = i32;
+/// x, y
+pub const RF_INPUT_POINTER_MOVE: RfInputType = 0;
+/// x, y, button, modifiers
+pub const RF_INPUT_POINTER_DOWN: RfInputType = 1;
+/// x, y, button
+pub const RF_INPUT_POINTER_UP: RfInputType = 2;
+pub const RF_INPUT_POINTER_LEAVE: RfInputType = 3;
+/// dx, dy (positive dy scrolls content up)
+pub const RF_INPUT_WHEEL: RfInputType = 4;
+/// key, modifiers
+pub const RF_INPUT_KEY_DOWN: RfInputType = 5;
+/// key, modifiers
+pub const RF_INPUT_KEY_UP: RfInputType = 6;
+/// text + textLength: committed text (typing, IME)
+pub const RF_INPUT_TEXT: RfInputType = 7;
+
+/// Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.
+pub type RfKey = i32;
+pub const RF_KEY_UNKNOWN: RfKey = 0;
+pub const RF_KEY_CHARACTER: RfKey = 1;
+pub const RF_KEY_ENTER: RfKey = 2;
+pub const RF_KEY_TAB: RfKey = 3;
+pub const RF_KEY_BACKSPACE: RfKey = 4;
+pub const RF_KEY_DELETE: RfKey = 5;
+pub const RF_KEY_ESCAPE: RfKey = 6;
+pub const RF_KEY_LEFT: RfKey = 7;
+pub const RF_KEY_RIGHT: RfKey = 8;
+pub const RF_KEY_UP: RfKey = 9;
+pub const RF_KEY_DOWN: RfKey = 10;
+pub const RF_KEY_HOME: RfKey = 11;
+pub const RF_KEY_END: RfKey = 12;
+pub const RF_KEY_PAGE_UP: RfKey = 13;
+pub const RF_KEY_PAGE_DOWN: RfKey = 14;
+
+/// Modifier keys held during an input event.
+pub type RfModifierFlags = u32;
+pub const RF_MODIFIER_SHIFT_BIT: RfModifierFlags = 1;
+pub const RF_MODIFIER_CTRL_BIT: RfModifierFlags = 2;
+pub const RF_MODIFIER_ALT_BIT: RfModifierFlags = 4;
+/// Super / Command / Windows.
+pub const RF_MODIFIER_LOGO_BIT: RfModifierFlags = 8;
+
+/// What triggered an RfAction.
+pub type RfActionEvent = i32;
+/// on-click
+pub const RF_ACTION_CLICK: RfActionEvent = 0;
+/// on-press
+pub const RF_ACTION_PRESS: RfActionEvent = 1;
+/// on-release
+pub const RF_ACTION_RELEASE: RfActionEvent = 2;
+/// on-change (input edited)
+pub const RF_ACTION_CHANGE: RfActionEvent = 3;
+/// on-submit (Enter in an input)
+pub const RF_ACTION_SUBMIT: RfActionEvent = 4;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -133,6 +194,40 @@ pub struct RfRect {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+/// One input event in logical pixels. Fields not used by the type are ignored.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfInputEvent {
+    pub r#type: RfInputType,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    /// 0 = primary, 1 = secondary, 2 = middle.
+    pub button: u32,
+    pub key: RfKey,
+    /// Unicode code point for RF_KEY_CHARACTER.
+    pub character: u32,
+    pub modifiers: RfModifierFlags,
+    /// RF_INPUT_TEXT: UTF-8.
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// Something the user did that the app may act on (see the on-* properties).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfAction {
+    pub event: RfActionEvent,
+    /// The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate.
+    pub name: *const c_char,
+    pub nameLength: usize,
+    /// The node with the handler.
+    pub node: RfNode,
+    /// The deepest node under the pointer.
+    pub target: RfNode,
 }
 
 /// Parameters for rfCreateContext.
@@ -223,6 +318,15 @@ pub type PFN_rfSetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *co
 pub type PFN_rfGetProperty = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *mut RfValue) -> RfResult;
 pub type PFN_rfUpdate = unsafe extern "C" fn(RfContext, f32, f32) -> RfResult;
 pub type PFN_rfGetLayout = unsafe extern "C" fn(RfContext, RfNode, *mut RfRect) -> RfResult;
+pub type PFN_rfGetLastError = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfLoadMarkup = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
+pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
+pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
+pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
 
 /// Compile-time check that every exported function matches the spec exactly.
@@ -251,6 +355,15 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetProperty = rfGetProperty;
         const _: $crate::generated::PFN_rfUpdate = rfUpdate;
         const _: $crate::generated::PFN_rfGetLayout = rfGetLayout;
+        const _: $crate::generated::PFN_rfGetLastError = rfGetLastError;
+        const _: $crate::generated::PFN_rfLoadMarkup = rfLoadMarkup;
+        const _: $crate::generated::PFN_rfSetStylesheet = rfSetStylesheet;
+        const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
+        const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
+        const _: $crate::generated::PFN_rfSetData = rfSetData;
+        const _: $crate::generated::PFN_rfBind = rfBind;
+        const _: $crate::generated::PFN_rfInput = rfInput;
+        const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
     };
 }
@@ -278,5 +391,14 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetProperty", "owner"),
     ("rfUpdate", "owner"),
     ("rfGetLayout", "owner"),
+    ("rfGetLastError", "free"),
+    ("rfLoadMarkup", "owner"),
+    ("rfSetStylesheet", "owner"),
+    ("rfSetLanguageText", "owner"),
+    ("rfAddSvg", "owner"),
+    ("rfSetData", "owner"),
+    ("rfBind", "owner"),
+    ("rfInput", "owner"),
+    ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),
 ];

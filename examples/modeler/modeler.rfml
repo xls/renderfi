@@ -56,9 +56,11 @@
       </box>
     </box>
 
+    <splitter class="splitter-x" resizes="inspector" invert/>
     <box class="inspector" id="inspector">
       <box class="section" on-click="toggle.outliner"><text>▾</text><text text-key="panel.outliner">Outliner</text></box>
       <box class="section-body" id="outliner">
+        <input class="search" placeholder="Search…" on-change="outliner.filter"/>
         <box class="row" on-click="select"><text>Scene Collection</text></box>
         <box class="row depth-1" on-click="select"><text>Camera</text></box>
         <box class="row depth-1" on-click="select"><text>Light</text></box>
@@ -87,7 +89,8 @@
     </box>
   </box>
 
-  <box class="animator">
+  <splitter class="splitter-y" resizes="animator" axis="vertical" invert/>
+  <box class="animator" id="animator">
     <box class="anim-bar">
       <box class="button" on-click="anim.start"><text>|&lt;</text></box>
       <box class="button active" on-click="anim.play"><text text-key="anim.play">Play</text></box>
@@ -122,7 +125,7 @@
   </box>
 
   <box class="statusbar">
-    <text text-key="status.selection" text-args="name=Cube; verts=8">Cube selected · 8 vertices</text>
+    <text text-key="status.selection" text-args={status.args}>Cube selected · 8 vertices</text>
     <box class="spacer"/>
     <text style="font-family: mono">backend: fatmap (CPU)</text>
   </box>

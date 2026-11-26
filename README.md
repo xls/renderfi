@@ -4,10 +4,29 @@ A fast, retained, reflected UI engine in Rust with a stable Vulkan-style C ABI.
 GPU-first; the CPU backend (fatmap) is the deterministic reference renderer.
 Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 
-**Status: milestone 1 (foundation).** It renders headlessly to PNG with fatmap.
-There are no windows, input or GPU backends yet.
+**Status: milestone 3 in progress.** Markup, CSS (themes through `var()`),
+languages, SVG icons, input, text fields, splitters, transitions and data
+bindings work. A native window works on Linux (Wayland, X11). Rendering is on
+the CPU (fatmap) until the Vulkan backend lands; GPU backends are next.
 
 ![modeler mock](docs/modeler-m1.png)
+
+## Demos
+
+```sh
+cargo run --release -p modeler                          # the modeler in a window (Linux)
+cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
+cargo run --release -p rf-platform --example window     # raw window + input test
+```
+
+In the modeler: hover and click buttons, tools, views, outliner rows and
+keyframes; click section headers to open/close them; type in the outliner
+search box (filters rows); drag the bars left of the inspector and above the
+animator; scroll the inspector with the wheel; **T** switches the theme,
+**L** the language, **Esc** quits.
+
+The modeler's UI is `examples/modeler/` (markup, CSS, themes, language
+tables, icons); the app logic is `apps/modeler/src/main.rs`.
 
 ## Try it
 

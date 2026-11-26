@@ -1,0 +1,324 @@
+//! Headless backend: invisible windows for tests. Works on every OS.
+//!
+//! The only events are the ones the windows queue themselves (first
+//! `Resized` + `RedrawRequested`, and `request_redraw`) and injected ones.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use super::{BackendImpl, WakeImpl, WindowImpl};
+use crate::{Backend, CursorIcon, Error, Event, RawHandle, WindowDesc, WindowId};
+
+struct WindowState {
+    width: u32,
+    height: u32,
+    scale: f32,
+    /// A `RedrawRequested` for this window is already in the queue.
+    redraw_queued: bool,
+    last_frame: Option<(Vec<u32>, u32, u32)>,
+}
+
+#[derive(Default)]
+struct State {
+    events: VecDeque<Event>,
+    windows: HashMap<u64, WindowState>,
+}
+
+/// Shared by the backend and its windows (same thread).
+type Shared = Rc<RefCell<State>>;
+
+/// Wake flag. A mutex and a condvar are enough here: there is no OS event
+/// source to wait on.
+#[derive(Default)]
+struct WakeFlag {
+    woken: Mutex<bool>,
+    cond: Condvar,
+}
+
+impl WakeImpl for WakeFlag {
+    fn wake(&self) {
+        *self.woken.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cond.notify_all();
+    }
+}
+
+pub struct HeadlessBackend {
+    state: Shared,
+    wake: Arc<WakeFlag>,
+}
+
+impl HeadlessBackend {
+    pub fn new() -> Self {
+        HeadlessBackend { state: Rc::default(), wake: Arc::default() }
+    }
+
+    fn take_events(&mut self) -> Vec<Event> {
+        let mut st = self.state.borrow_mut();
+        for w in st.windows.values_mut() {
+            w.redraw_queued = false;
+        }
+        st.events.drain(..).collect()
+    }
+}
+
+impl BackendImpl for HeadlessBackend {
+    fn kind(&self) -> Backend {
+        Backend::Headless
+    }
+
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
+        let (width, height) = (desc.width.max(1), desc.height.max(1));
+        let mut st = self.state.borrow_mut();
+        st.windows.insert(id.0, WindowState { width, height, scale: 1.0, redraw_queued: true, last_frame: None });
+        // Same first events as a real backend, so app loops behave the same.
+        st.events.push_back(Event::Resized { window: id, width, height, scale: 1.0 });
+        st.events.push_back(Event::RedrawRequested { window: id });
+        Ok(Box::new(HeadlessWindow { state: self.state.clone(), id }))
+    }
+
+    fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event> {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut woken = self.wake.woken.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if !self.state.borrow().events.is_empty() || *woken {
+                break;
+            }
+            let wait = match deadline {
+                Some(d) => match d.checked_duration_since(Instant::now()) {
+                    Some(left) if !left.is_zero() => left,
+                    _ => break,
+                },
+                // Nobody else holds the wake flag, so nothing can ever wake
+                // us. Return instead of hanging the test.
+                None if Arc::strong_count(&self.wake) == 1 => break,
+                None => Duration::from_secs(3600),
+            };
+            woken = self.wake.cond.wait_timeout(woken, wait).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        *woken = false;
+        drop(woken);
+        self.take_events()
+    }
+
+    fn inject(&mut self, event: Event) {
+        let mut st = self.state.borrow_mut();
+        if let Event::Resized { window, width, height, scale } = event
+            && let Some(w) = st.windows.get_mut(&window.0)
+        {
+            (w.width, w.height, w.scale) = (width, height, scale);
+        }
+        st.events.push_back(event);
+    }
+
+    fn waker(&self) -> Arc<dyn WakeImpl> {
+        self.wake.clone()
+    }
+}
+
+struct HeadlessWindow {
+    state: Shared,
+    id: WindowId,
+}
+
+impl WindowImpl for HeadlessWindow {
+    fn id(&self) -> WindowId {
+        self.id
+    }
+
+    fn size(&self) -> (u32, u32, f32) {
+        let st = self.state.borrow();
+        st.windows.get(&self.id.0).map_or((1, 1, 1.0), |w| (w.width, w.height, w.scale))
+    }
+
+    fn set_title(&mut self, _title: &str) {}
+
+    fn set_cursor(&mut self, _cursor: CursorIcon) {}
+
+    fn request_redraw(&mut self) {
+        let mut st = self.state.borrow_mut();
+        let Some(w) = st.windows.get_mut(&self.id.0) else { return };
+        if !w.redraw_queued {
+            w.redraw_queued = true;
+            st.events.push_back(Event::RedrawRequested { window: self.id });
+        }
+    }
+
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        let (w, h, stride) = (width as usize, height as usize, stride as usize);
+        let mut frame = Vec::with_capacity(w * h);
+        for row in 0..h {
+            frame.extend_from_slice(&pixels[row * stride..row * stride + w]);
+        }
+        if let Some(win) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            win.last_frame = Some((frame, width, height));
+        }
+        Ok(())
+    }
+
+    fn raw_handle(&self) -> RawHandle {
+        RawHandle::Headless
+    }
+
+    fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
+        self.state.borrow().windows.get(&self.id.0).and_then(|w| w.last_frame.clone())
+    }
+}
+
+impl Drop for HeadlessWindow {
+    fn drop(&mut self) {
+        let mut st = self.state.borrow_mut();
+        st.windows.remove(&self.id.0);
+        // Events of a closed window are of no use to anybody.
+        let id = self.id;
+        st.events.retain(|e| event_window(e) != id);
+    }
+}
+
+fn event_window(e: &Event) -> WindowId {
+    match e {
+        Event::Resized { window, .. }
+        | Event::CloseRequested { window }
+        | Event::RedrawRequested { window }
+        | Event::Focused { window, .. }
+        | Event::PointerMoved { window, .. }
+        | Event::PointerLeft { window }
+        | Event::PointerButton { window, .. }
+        | Event::Wheel { window, .. }
+        | Event::Key { window, .. }
+        | Event::Text { window, .. } => *window,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+    use std::time::{Duration, Instant};
+
+    fn open(p: &mut Platform, w: u32, h: u32) -> Window {
+        p.create_window(&WindowDesc { width: w, height: h, ..WindowDesc::default() }).unwrap()
+    }
+
+    #[test]
+    fn first_events_are_resize_and_redraw() {
+        let mut p = Platform::headless();
+        assert_eq!(p.backend(), Backend::Headless);
+        let w = open(&mut p, 320, 200);
+        let id = w.id();
+        assert_eq!(w.size(), (320, 200, 1.0));
+        assert_eq!(w.physical_size(), (320, 200));
+        assert!(matches!(w.raw_handle(), RawHandle::Headless));
+        assert_eq!(
+            p.wait_events(None),
+            vec![
+                Event::Resized { window: id, width: 320, height: 200, scale: 1.0 },
+                Event::RedrawRequested { window: id }
+            ]
+        );
+        // Nothing left, and no waker exists: must return at once, not hang.
+        assert!(p.wait_events(None).is_empty());
+    }
+
+    #[test]
+    fn window_ids_are_unique() {
+        let mut p = Platform::headless();
+        let a = open(&mut p, 10, 10);
+        let b = open(&mut p, 10, 10);
+        assert_ne!(a.id(), b.id());
+    }
+
+    #[test]
+    fn inject_returns_events_in_order() {
+        let mut p = Platform::headless();
+        let w = open(&mut p, 100, 100);
+        let id = w.id();
+        p.wait_events(Some(Duration::ZERO));
+        let key = Event::Key { window: id, key: Key::Char('a'), pressed: true, repeat: false, mods: Modifiers::default() };
+        let text = Event::Text { window: id, text: "a".into() };
+        p.inject(key.clone());
+        p.inject(text.clone());
+        assert_eq!(p.wait_events(Some(Duration::from_secs(5))), vec![key, text]);
+    }
+
+    #[test]
+    fn injected_resize_changes_the_window() {
+        let mut p = Platform::headless();
+        let w = open(&mut p, 100, 100);
+        p.inject(Event::Resized { window: w.id(), width: 201, height: 99, scale: 1.5 });
+        assert_eq!(w.size(), (201, 99, 1.5));
+        assert_eq!(w.scale(), 1.5);
+        assert_eq!(w.physical_size(), (302, 149));
+    }
+
+    #[test]
+    fn redraw_requests_are_coalesced() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 100, 100);
+        let id = w.id();
+        // The first redraw is already queued by create_window.
+        w.request_redraw();
+        assert_eq!(p.wait_events(None).iter().filter(|e| matches!(e, Event::RedrawRequested { .. })).count(), 1);
+        w.request_redraw();
+        w.request_redraw();
+        assert_eq!(p.wait_events(None), vec![Event::RedrawRequested { window: id }]);
+        assert!(p.wait_events(Some(Duration::ZERO)).is_empty());
+    }
+
+    #[test]
+    fn present_keeps_the_last_frame_without_stride_padding() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 2, 2);
+        assert!(w.last_frame().is_none());
+        // 2x2 with stride 3: the third pixel of each row is padding.
+        w.present(&[1, 2, 99, 3, 4, 99], 2, 2, 3).unwrap();
+        assert_eq!(w.last_frame(), Some((vec![1, 2, 3, 4], 2, 2)));
+        w.present(&[7, 8, 9, 10], 2, 2, 2).unwrap();
+        assert_eq!(w.last_frame(), Some((vec![7, 8, 9, 10], 2, 2)));
+        assert!(w.present(&[1, 2, 3], 2, 2, 2).is_err());
+        assert!(w.present(&[], 0, 0, 0).is_err());
+    }
+
+    #[test]
+    fn timeout_expires_when_idle() {
+        let mut p = Platform::headless();
+        let _w = open(&mut p, 10, 10);
+        p.wait_events(None);
+        let t = Instant::now();
+        assert!(p.wait_events(Some(Duration::from_millis(30))).is_empty());
+        assert!(t.elapsed() >= Duration::from_millis(25));
+    }
+
+    #[test]
+    fn waker_wakes_from_another_thread() {
+        let mut p = Platform::headless();
+        let waker = p.waker();
+        let t = Instant::now();
+        let th = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            waker.wake();
+        });
+        assert!(p.wait_events(None).is_empty());
+        assert!(t.elapsed() < Duration::from_secs(30));
+        th.join().unwrap();
+        // A wake before the wait is not lost.
+        p.waker().wake();
+        assert!(p.wait_events(Some(Duration::from_secs(60))).is_empty());
+    }
+
+    #[test]
+    fn closed_windows_leave_no_events() {
+        let mut p = Platform::headless();
+        let a = open(&mut p, 10, 10);
+        let b = open(&mut p, 10, 10);
+        let b_id = b.id();
+        drop(a);
+        let ev = p.wait_events(None);
+        assert_eq!(ev.len(), 2);
+        assert!(ev.iter().all(|e| super::event_window(e) == b_id));
+        // A window outlives its platform without trouble.
+        drop(p);
+        assert_eq!(b.size(), (10, 10, 1.0));
+    }
+}

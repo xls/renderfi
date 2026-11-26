@@ -1,0 +1,11 @@
+[package]
+name = "modeler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The renderfi modeler demo in a native window"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-platform = { path = "../../crates/rf-platform" }

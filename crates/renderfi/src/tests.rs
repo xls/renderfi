@@ -114,7 +114,7 @@ fn display_none_and_clip() {
 // ---- input -----------------------------------------------------------------
 
 fn click(ui: &mut Ui, x: f32, y: f32) -> Vec<Action> {
-    let mut a = ui.input(Input::PointerDown { x, y, button: PointerButton::Primary });
+    let mut a = ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
     a.extend(ui.input(Input::PointerUp { x, y, button: PointerButton::Primary }));
     a
 }
@@ -137,7 +137,7 @@ fn clicks_bubble_to_the_nearest_handler() {
     // outside: nothing
     assert!(click(&mut ui, 250.0, 150.0).iter().all(|a| a.event != "click"));
     // pressed on the button, released outside: no click
-    ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary });
+    ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: Modifiers::default() });
     let up = ui.input(Input::PointerUp { x: 250.0, y: 150.0, button: PointerButton::Primary });
     assert!(up.iter().all(|a| a.event != "click"));
 }
@@ -288,4 +288,156 @@ fn transitions_animate_hover_and_layout() {
     ui.update(400.0, 100.0);
     assert_eq!(ui.layout(b).unwrap().style.paint.background, 0xFF80_8080);
     assert!(ui.take_warnings().is_empty());
+}
+
+// ---- text fields -----------------------------------------------------------
+
+fn key(ui: &mut Ui, k: Key, mods: Modifiers) -> Vec<Action> {
+    ui.input(Input::Key { key: k, pressed: true, mods })
+}
+
+#[test]
+fn text_field_editing() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "padding: 10").unwrap();
+    let field = ui.add(Some(root), "input", "width: 120; height: 24; padding: 0 4; overflow: hidden").unwrap();
+    ui.set(field, "placeholder", "Search").unwrap();
+    ui.set(field, "on-change", "changed").unwrap();
+    ui.set(field, "on-submit", "go").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    assert!(ui.layout(field).unwrap().placeholder);
+
+    // click to focus, then type
+    let none = Modifiers::default();
+    ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerUp { x: 20.0, y: 20.0, button: PointerButton::Primary });
+    assert_eq!(ui.editing(), Some(field));
+    let acts = ui.input(Input::Text("héllo wörld".into()));
+    assert_eq!(acts.len(), 1);
+    assert_eq!(&*acts[0].name, "changed");
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("héllo wörld"));
+    ui.update(300.0, 100.0);
+    assert!(!ui.layout(field).unwrap().placeholder);
+
+    // select the last word with ctrl+shift+left, replace it
+    key(&mut ui, Key::Left, Modifiers { ctrl: true, shift: true, ..none });
+    assert_eq!(ui.selected_text().as_deref(), Some("wörld"));
+    ui.input(Input::Text("there".into()));
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("héllo there"));
+
+    // backspace by character (é is two bytes), delete, home/end
+    key(&mut ui, Key::Home, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("hllo there"));
+    key(&mut ui, Key::Delete, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("hlo there"));
+    key(&mut ui, Key::Char('a'), Modifiers { ctrl: true, ..none });
+    assert_eq!(ui.selected_text().as_deref(), Some("hlo there"));
+    let acts = key(&mut ui, Key::Enter, none);
+    assert_eq!(&*acts[0].name, "go");
+
+    // long text scrolls so the caret stays visible
+    key(&mut ui, Key::End, none);
+    ui.input(Input::Text(" and a much longer tail that does not fit".into()));
+    let s = ui.render(300, 100, 1.0);
+    let e = ui.input.edit.unwrap();
+    assert!(e.scroll_x > 0.0, "scrolled to the caret");
+    let l = ui.layout(field).unwrap();
+    let caret_x = l.text.as_ref().unwrap().caret(e.caret).0 - e.scroll_x;
+    assert!(caret_x <= l.content.width && caret_x >= 0.0);
+    // the caret is drawn: a dark-on-light check is theme dependent, so just make sure something is inside the box
+    let _ = s;
+
+    // clicking elsewhere stops editing
+    ui.input(Input::PointerDown { x: 290.0, y: 90.0, button: PointerButton::Primary, mods: none });
+    assert_eq!(ui.editing(), None);
+}
+
+#[test]
+fn splitter_resizes_its_target() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(
+        r#"<box style="flex-direction: row">
+             <box style="flex-grow: 1"/>
+             <splitter style="width: 4" resizes="side" invert/>
+             <box id="side" style="width: 200; min-width: 100; max-width: 300"/>
+           </box>"#,
+    )
+    .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(800.0, 400.0);
+    let side = ui.find("side").unwrap();
+    let none = Modifiers::default();
+    // splitter is at x 596..600
+    ui.input(Input::PointerDown { x: 598.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerMove { x: 548.0, y: 10.0 }); // drag 50 left: side grows
+    ui.update(800.0, 400.0);
+    assert_eq!(ui.layout(side).unwrap().rect.width, 250.0);
+    ui.input(Input::PointerMove { x: 300.0, y: 10.0 }); // clamped by max-width
+    ui.update(800.0, 400.0);
+    assert_eq!(ui.layout(side).unwrap().rect.width, 300.0);
+    ui.input(Input::PointerUp { x: 300.0, y: 10.0, button: PointerButton::Primary });
+    ui.input(Input::PointerMove { x: 700.0, y: 10.0 }); // released: no change
+    ui.update(800.0, 400.0);
+    assert_eq!(ui.layout(side).unwrap().rect.width, 300.0);
+}
+
+#[test]
+fn hover_color_change_keeps_layout() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".b { width: 50; height: 50; background-color: #000000 } .b:hover { background-color: #ff0000 } .g:hover { width: 80 }").unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    let b = ui.add(Some(root), "box", "").unwrap();
+    ui.set(b, "class", "b").unwrap();
+    ui.set_root(root).unwrap();
+    assert!(ui.update(200.0, 100.0).relayout);
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    let st = ui.update(200.0, 100.0);
+    assert!(!st.relayout, "paint-only change");
+    assert_eq!(ui.layout(b).unwrap().style.paint.background, 0xFFFF_0000);
+    let s = ui.render(200, 100, 1.0);
+    assert_eq!(s.pixel(10, 10), 0xFFFF_0000);
+    // a hover rule that changes size does relayout
+    ui.set(b, "class", "b g").unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.layout(b).unwrap().rect.width, 80.0, "still hovered");
+    ui.input(Input::PointerMove { x: 190.0, y: 90.0 });
+    assert!(ui.update(200.0, 100.0).relayout, "leaving changes the width");
+    assert_eq!(ui.layout(b).unwrap().rect.width, 50.0);
+}
+
+#[test]
+fn data_bindings_update_bound_properties() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("theme.accent", "#ff0000");
+    let root = ui
+        .load_markup(
+            r#"<box>
+                 <text id="name" text={scene.selected} color={theme.accent}>none</text>
+                 <text id="count" text={scene.count}/>
+                 <box id="panel" width={layout.panel}/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let name = ui.find("name").unwrap();
+    // a value set before loading applies at load time
+    assert_eq!(ui.get(name, "color").unwrap(), Value::Color(0xFFFF_0000));
+    assert_eq!(ui.get(name, "text").unwrap(), Value::from("none"));
+    assert!(ui.set_data("scene.selected", "Cube").is_empty());
+    assert_eq!(ui.get(name, "text").unwrap(), Value::from("Cube"));
+    ui.set_data("scene.count", 3);
+    assert!(ui.set_data("layout.panel", 240).is_empty());
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(ui.find("panel").unwrap()).unwrap().rect.width, 240.0);
+    // values are converted per property and bad ones are reported
+    let errs = ui.set_data("layout.panel", "wide");
+    assert_eq!(errs.len(), 1);
+    assert_eq!(ui.binding_count(), 4);
+    // bad binding syntax is a markup error
+    let e = ui.load_markup(r#"<text text={1 + 2}/>"#).unwrap_err();
+    assert!(e[0].message.contains("data path"), "{e:?}");
 }

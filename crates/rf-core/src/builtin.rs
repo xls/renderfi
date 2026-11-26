@@ -96,6 +96,16 @@ pub const ATOMS: &[&str] = &[
     "text-args",
     "svg",
     "src",
+    "input",
+    "placeholder",
+    "on-change",
+    "on-submit",
+    "splitter",
+    "resizes",
+    "axis",
+    "horizontal",
+    "vertical",
+    "invert",
 ];
 
 /// Atom constants for every built-in name.
@@ -190,6 +200,16 @@ pub mod atoms {
     pub const TEXT_ARGS: Atom = Atom(87);
     pub const SVG: Atom = Atom(88);
     pub const SRC: Atom = Atom(89);
+    pub const INPUT: Atom = Atom(90);
+    pub const PLACEHOLDER: Atom = Atom(91);
+    pub const ON_CHANGE: Atom = Atom(92);
+    pub const ON_SUBMIT: Atom = Atom(93);
+    pub const SPLITTER: Atom = Atom(94);
+    pub const RESIZES: Atom = Atom(95);
+    pub const AXIS: Atom = Atom(96);
+    pub const HORIZONTAL: Atom = Atom(97);
+    pub const VERTICAL: Atom = Atom(98);
+    pub const INVERT: Atom = Atom(99);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -269,6 +289,26 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.",
         props: &[
             BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color." },
+        ],
+    },
+    BuiltinType {
+        name: "input",
+        base: Some("text"),
+        doc: "A single-line text field. The typed text is its text property.",
+        props: &[
+            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Shown, faded, while the text is empty." },
+            BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent after each edit." },
+            BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when Enter is pressed." },
+        ],
+    },
+    BuiltinType {
+        name: "splitter",
+        base: Some("box"),
+        doc: "A bar you drag to resize another node (panels, docks).",
+        props: &[
+            BuiltinProp { name: "resizes", kind: PropKind::String, default: "", flags: 0, doc: "id of the node to resize." },
+            BuiltinProp { name: "axis", kind: PropKind::Enum(&["horizontal", "vertical"]), default: "horizontal", flags: 0, doc: "horizontal changes the width, vertical the height." },
+            BuiltinProp { name: "invert", kind: PropKind::Bool, default: "false", flags: 0, doc: "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller." },
         ],
     },
 ];

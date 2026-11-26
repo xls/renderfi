@@ -1,0 +1,343 @@
+//! rf-platform: native windows, input and presentation, without crates.
+//!
+//! Optional: the renderfi core also runs embedded (the host passes surfaces and
+//! input events). This crate is the standalone path for desktop apps.
+//!
+//! Backends: Linux Wayland (primary), Linux X11 (fallback; selected when
+//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), headless (tests). Windows,
+//! macOS, iOS and Android come later behind the same API.
+//!
+//! Presentation for now is CPU pixels (fatmap renders into a buffer, the
+//! window shows it). GPU surfaces (Vulkan/Metal) will be exposed through
+//! [`Window::raw_handle`].
+//!
+//! # Layout of this crate
+//!
+//! The public API in this file is the same on every OS. All OS code lives in
+//! `src/backend/`, one module per backend. Each backend implements two private
+//! traits (`BackendImpl` and `WindowImpl`). See `backend/mod.rs` for how to
+//! add a new OS.
+//!
+//! # Environment variables
+//!
+//! - `RF_PLATFORM`: `wayland`, `x11` or `headless`. Forces a backend.
+//! - `RF_SCALE`: scale factor for X11 (overrides `Xft.dpi`).
+//! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
+//!   callbacks) to stderr.
+
+use std::fmt;
+use std::sync::Arc;
+
+mod backend;
+mod keysym;
+
+use backend::{BackendImpl, WakeImpl, WindowImpl};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WindowId(pub u64);
+
+#[derive(Clone, Debug)]
+pub struct WindowDesc {
+    pub title: String,
+    /// Logical size.
+    pub width: u32,
+    pub height: u32,
+    pub resizable: bool,
+    /// Wayland app_id / X11 WM_CLASS.
+    pub app_id: String,
+}
+
+impl Default for WindowDesc {
+    fn default() -> Self {
+        WindowDesc { title: "renderfi".into(), width: 1280, height: 800, resizable: true, app_id: "renderfi".into() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+    Other(u16),
+}
+
+/// Modifier keys held during an event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    /// Super / Command / Windows key.
+    pub logo: bool,
+}
+
+/// Layout-independent named keys plus characters for everything else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// The key's character on the current layout (lowercase for letters).
+    Char(char),
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Escape,
+    Space,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    F(u8),
+    Shift,
+    Control,
+    Alt,
+    Logo,
+    Unknown(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorIcon {
+    Default,
+    Pointer,
+    Text,
+    Move,
+    ResizeHorizontal,
+    ResizeVertical,
+    ResizeNwse,
+    ResizeNesw,
+    Grab,
+    Grabbing,
+    NotAllowed,
+    Crosshair,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The window's size or scale changed. `width`/`height` are logical;
+    /// the buffer to present is `ceil(width * scale) x ceil(height * scale)`.
+    Resized { window: WindowId, width: u32, height: u32, scale: f32 },
+    CloseRequested { window: WindowId },
+    /// The window needs a new frame (exposed, or `request_redraw` was called).
+    RedrawRequested { window: WindowId },
+    Focused { window: WindowId, focused: bool },
+    /// Logical coordinates relative to the window's top-left.
+    PointerMoved { window: WindowId, x: f32, y: f32 },
+    PointerLeft { window: WindowId },
+    PointerButton { window: WindowId, x: f32, y: f32, button: MouseButton, pressed: bool, mods: Modifiers },
+    /// Logical pixels; positive y scrolls content down (wheel towards the user).
+    Wheel { window: WindowId, dx: f32, dy: f32, mods: Modifiers },
+    Key { window: WindowId, key: Key, pressed: bool, repeat: bool, mods: Modifiers },
+    /// Committed text (typed characters, compose results, IME commits).
+    Text { window: WindowId, text: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Error {}
+
+/// Native handles for GPU backends (later milestones).
+#[derive(Clone, Copy, Debug)]
+pub enum RawHandle {
+    Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
+    Xlib { display: *mut std::ffi::c_void, window: u64 },
+    Headless,
+}
+
+/// Which backend is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Wayland,
+    X11,
+    Headless,
+}
+
+/// The connection to the windowing system. Owned by one thread (the UI thread).
+pub struct Platform {
+    backend: Box<dyn BackendImpl>,
+    next_id: u64,
+}
+
+/// A window. Dropping it closes the window.
+pub struct Window {
+    imp: Box<dyn WindowImpl>,
+}
+
+/// Wakes the UI thread from any thread. Get one from [`Platform::waker`].
+///
+/// A blocked [`Platform::wait_events`] returns soon after [`Waker::wake`] is
+/// called. The returned list may be empty.
+#[derive(Clone)]
+pub struct Waker {
+    imp: Arc<dyn WakeImpl>,
+}
+
+impl Waker {
+    /// Make the current or next `wait_events` call return without waiting.
+    pub fn wake(&self) {
+        self.imp.wake();
+    }
+}
+
+impl fmt::Debug for Waker {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Waker")
+    }
+}
+
+/// The buffer size for a logical size and a scale: `ceil(logical * scale)`,
+/// at least 1x1. This is the size to pass to [`Window::present`].
+pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
+    (scale_ceil(width, scale), scale_ceil(height, scale))
+}
+
+fn scale_ceil(v: u32, scale: f32) -> u32 {
+    // An f32 scale is a little off: 1.1 is stored as 1.10000002, so 100 * 1.1
+    // gives 110.0000024. Take off a tiny part before rounding up, or that
+    // would become 111. The part is larger than the f32 error and smaller
+    // than 1/120 pixel (the Wayland scale step) for all sizes up to 32767.
+    let p = v as f64 * scale as f64;
+    ((p - p * 2e-7).ceil().max(1.0)) as u32
+}
+
+impl Platform {
+    /// Connect to the best available backend (see module docs).
+    pub fn new() -> Result<Platform, Error> {
+        Ok(Platform { backend: backend::select()?, next_id: 1 })
+    }
+    /// A backend that creates invisible windows and only produces events you inject (tests).
+    pub fn headless() -> Platform {
+        Platform { backend: Box::new(backend::headless::HeadlessBackend::new()), next_id: 1 }
+    }
+    pub fn backend(&self) -> Backend {
+        self.backend.kind()
+    }
+    pub fn create_window(&mut self, desc: &WindowDesc) -> Result<Window, Error> {
+        let id = WindowId(self.next_id);
+        let imp = self.backend.create_window(id, desc)?;
+        self.next_id += 1;
+        Ok(Window { imp })
+    }
+    /// Wait up to `timeout` (None = forever) for events, then return all pending
+    /// events. Returns immediately when events are already queued.
+    ///
+    /// Also returns (maybe with no events) after [`Waker::wake`].
+    /// The headless backend never blocks forever: with `None` and nothing
+    /// queued it returns at once, unless a [`Waker`] exists that could wake it.
+    pub fn wait_events(&mut self, timeout: Option<std::time::Duration>) -> Vec<Event> {
+        self.backend.wait_events(timeout)
+    }
+    /// Headless only: queue an event as if the system produced it.
+    ///
+    /// The headless backend also applies `Resized` to the window, so
+    /// [`Window::size`] follows. Real backends accept the call too and return
+    /// the event from the next `wait_events`.
+    pub fn inject(&mut self, event: Event) {
+        self.backend.inject(event);
+    }
+    /// A handle that other threads can use to wake `wait_events`.
+    pub fn waker(&self) -> Waker {
+        Waker { imp: self.backend.waker() }
+    }
+}
+
+impl Window {
+    pub fn id(&self) -> WindowId {
+        self.imp.id()
+    }
+    /// Current logical size and scale.
+    pub fn size(&self) -> (u32, u32, f32) {
+        self.imp.size()
+    }
+    /// Current scale factor (physical pixels per logical pixel).
+    pub fn scale(&self) -> f32 {
+        self.imp.size().2
+    }
+    /// The buffer size to present right now. See [`physical_size`].
+    pub fn physical_size(&self) -> (u32, u32) {
+        let (w, h, s) = self.imp.size();
+        physical_size(w, h, s)
+    }
+    pub fn set_title(&mut self, title: &str) {
+        self.imp.set_title(title);
+    }
+    pub fn set_cursor(&mut self, cursor: CursorIcon) {
+        self.imp.set_cursor(cursor);
+    }
+    /// Ask for a `RedrawRequested` event (coalesced; at most one per frame).
+    pub fn request_redraw(&mut self) {
+        self.imp.request_redraw();
+    }
+    /// Show a frame. `pixels`: premultiplied 0xAARRGGBB rows (`stride` in
+    /// pixels), physical size `width x height`, normally `ceil(logical * scale)`.
+    /// Copies the pixels; returns immediately.
+    pub fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        check_frame(pixels, width, height, stride)?;
+        self.imp.present(pixels, width, height, stride)
+    }
+    pub fn raw_handle(&self) -> RawHandle {
+        self.imp.raw_handle()
+    }
+    /// Headless only: the last presented frame as tightly packed rows
+    /// (`pixels`, `width`, `height`). `None` before the first present and on
+    /// real backends.
+    pub fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
+        self.imp.last_frame()
+    }
+}
+
+/// Checks the arguments of `present` so backends can index without checks.
+fn check_frame(pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+    if width == 0 || height == 0 {
+        return Err(Error(format!("present: empty frame {width}x{height}")));
+    }
+    if width > 32767 || height > 32767 {
+        return Err(Error(format!("present: frame {width}x{height} is too large")));
+    }
+    if stride < width {
+        return Err(Error(format!("present: stride {stride} is smaller than width {width}")));
+    }
+    let need = stride as usize * (height as usize - 1) + width as usize;
+    if pixels.len() < need {
+        return Err(Error(format!(
+            "present: {} pixels given, {need} needed for {width}x{height} with stride {stride}",
+            pixels.len()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_size_rounds_up() {
+        assert_eq!(physical_size(100, 50, 1.0), (100, 50));
+        assert_eq!(physical_size(100, 50, 2.0), (200, 100));
+        assert_eq!(physical_size(101, 33, 1.5), (152, 50));
+        assert_eq!(physical_size(801, 601, 1.25), (1002, 752));
+        // f32 noise must not push exact products up by one.
+        assert_eq!(physical_size(100, 1000, 1.1), (110, 1100));
+        assert_eq!(physical_size(1280, 800, 1.2), (1536, 960));
+        assert_eq!(physical_size(0, 0, 1.0), (1, 1));
+    }
+
+    #[test]
+    fn present_checks_arguments() {
+        assert!(check_frame(&[0; 6], 3, 2, 3).is_ok());
+        assert!(check_frame(&[0; 7], 3, 2, 4).is_ok());
+        assert!(check_frame(&[0; 6], 3, 2, 4).is_err());
+        assert!(check_frame(&[0; 6], 3, 2, 2).is_err());
+        assert!(check_frame(&[], 0, 0, 0).is_err());
+    }
+}

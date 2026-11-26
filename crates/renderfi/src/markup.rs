@@ -84,8 +84,12 @@ impl Ui {
                 AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
                 AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
                 AttrValue::Binding(expr) => {
-                    errors.push(diag(a.pos, format!("data bindings are not supported yet: {}={{{expr}}}", a.name)));
-                    continue;
+                    let path = expr.trim();
+                    if !crate::data::valid_path(path) {
+                        errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
+                        continue;
+                    }
+                    self.bind(node, &a.name, path)
                 }
             };
             if let Err(e) = r {

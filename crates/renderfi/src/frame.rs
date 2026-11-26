@@ -49,6 +49,17 @@ pub struct NodeLayout {
     pub ignores_pointer: bool,
     /// The image of an `svg` node.
     pub image: Option<Arc<VectorImage>>,
+    /// An empty `input` showing its placeholder.
+    pub placeholder: bool,
+}
+
+/// What the display list needs to draw a text field being edited.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditView {
+    pub node: NodeId,
+    pub caret: usize,
+    pub anchor: usize,
+    pub scroll_x: f32,
 }
 
 /// What styling needs besides the tree.
@@ -79,6 +90,8 @@ pub(crate) struct FrameState {
     animator: Animator,
     /// A transition is running: the next update must restyle.
     animating: bool,
+    /// Styles may have changed (state, stylesheets) but not the tree.
+    restyle: bool,
 }
 
 fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
@@ -126,6 +139,17 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
         }
     }
     Cow::Owned(out)
+}
+
+/// Text to lay out for a text or input node, and whether it is a placeholder.
+fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>, input_type: Option<TypeId>) -> (Cow<'a, str>, bool) {
+    let t = resolve_text(ctx, node, language);
+    if t.is_empty() && is_kind(ctx, node, input_type) {
+        if let Some(Value::String(p)) = ctx.node(node).and_then(|n| n.get_set(atoms::PLACEHOLDER)) {
+            return (Cow::Owned(p.to_string()), true);
+        }
+    }
+    (t, false)
 }
 
 /// Adapts a node to `rf_markup::Element` for selector matching.
@@ -193,6 +217,7 @@ struct Adapter<'a> {
     font_set: Option<FontSet>,
     text_type: Option<TypeId>,
     svg_type: Option<TypeId>,
+    input_type: Option<TypeId>,
     language: Option<&'a HashMap<String, String>>,
     vectors: &'a VectorStore,
     out: Vec<Option<L::Layout>>,
@@ -237,9 +262,11 @@ impl L::LayoutTree for Adapter<'_> {
             return None;
         }
         let set = self.font_set?;
-        let text = resolve_text(self.ctx, node, self.language);
+        let (text, _) = shown_text(self.ctx, node, self.language, self.input_type);
         let ts = &self.styles[node.index().unwrap()].as_ref().unwrap().text;
+        let one_line = is_kind(self.ctx, node, self.input_type);
         let max_width = match (known.width, available.width) {
+            _ if one_line => None,
             (Some(w), _) => Some(w),
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
@@ -278,9 +305,32 @@ impl FrameState {
         self.force = true;
     }
 
+    /// Recompute styles on the next update. Layout is redone only if a
+    /// layout-relevant style changed (hover colors do not relayout).
+    pub fn invalidate_style(&mut self) {
+        self.restyle = true;
+    }
+
     /// Force a new display list (for paint-only changes such as scrolling).
     pub fn invalidate_paint(&mut self) {
         self.visual_version += 1;
+    }
+
+    /// True if no node's layout-relevant style differs from the last layout.
+    fn layout_unchanged(&self, styles: &[Option<ComputedStyle>]) -> bool {
+        styles.iter().enumerate().all(|(i, cs)| match (cs, self.layouts.get(i)) {
+            (None, _) => true,
+            (Some(cs), Some(Some(old))) => {
+                let (a, b) = (&cs.text, &old.style.text);
+                cs.layout == old.style.layout
+                    && a.font_size == b.font_size
+                    && a.bold == b.bold
+                    && a.family == b.family
+                    && a.line_height == b.line_height
+                    && a.align == b.align
+            }
+            _ => false,
+        })
     }
 
     pub fn is_animating(&self) -> bool {
@@ -311,15 +361,21 @@ impl FrameState {
         height: f32,
     ) -> FrameStats {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
-        if key == self.layout_key && !self.force && !self.animating {
+        let same_tree = key == self.layout_key && !self.force;
+        if same_tree && !self.restyle && !self.animating {
             self.stats.relayout = false;
             return self.stats;
         }
         let t0 = Instant::now();
+        // same tree and size: try to keep the layout and only update styles
+        let restyle_only = same_tree;
         self.force = false;
+        self.restyle = false;
         self.layout_key = key;
         self.paint_key = (0, 0, 0);
-        self.layouts.clear();
+        if !restyle_only {
+            self.layouts.clear();
+        }
         self.order.clear();
         let Some(root) = ctx.root() else {
             self.stats = FrameStats { relayout: true, ..Default::default() };
@@ -407,10 +463,27 @@ impl FrameState {
         if self.animator.len() > 2 * self.order.len() + 64 {
             self.animator.prune(|n| ctx.node(n).is_some());
         }
+        if restyle_only && self.layout_unchanged(&styles) {
+            for (i, cs) in styles.into_iter().enumerate() {
+                if let (Some(cs), Some(Some(l))) = (cs, self.layouts.get_mut(i)) {
+                    l.style = cs;
+                }
+            }
+            for (id, cursor, ignores) in extra {
+                if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()) {
+                    l.cursor = cursor;
+                    l.ignores_pointer = ignores;
+                }
+            }
+            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, ..Default::default() };
+            return self.stats;
+        }
+        self.layouts.clear();
 
         // 2. flexbox
         let text_type = ctx.registry().find(atoms::TEXT);
         let svg_type = ctx.registry().find(atoms::SVG);
+        let input_type = ctx.registry().find(atoms::INPUT);
         let mut adapter = Adapter {
             ctx,
             styles: &styles,
@@ -418,6 +491,7 @@ impl FrameState {
             font_set,
             text_type,
             svg_type,
+            input_type,
             language: inputs.language,
             vectors: inputs.vectors,
             out: vec![None; cap],
@@ -451,10 +525,14 @@ impl FrameState {
                 (rect.width - b.left - b.right - pad(p.left) - pad(p.right)).max(0.0),
                 (rect.height - b.top - b.bottom - pad(p.top) - pad(p.bottom)).max(0.0),
             );
+            let mut placeholder = false;
             let text = match font_set {
                 Some(set) if is_text(id) => {
-                    let s = resolve_text(ctx, id, inputs.language);
-                    Some(text_layout(fonts, &set, &s, &cs.text, Some(content.width + 0.5)))
+                    let (s, ph) = shown_text(ctx, id, inputs.language, input_type);
+                    placeholder = ph;
+                    // inputs are one line; other text wraps to its box
+                    let wrap = (!is_kind(ctx, id, input_type)).then_some(content.width + 0.5);
+                    Some(text_layout(fonts, &set, &s, &cs.text, wrap))
                 }
                 _ => None,
             };
@@ -482,6 +560,7 @@ impl FrameState {
                 cursor,
                 ignores_pointer,
                 image,
+                placeholder,
             });
         }
         ctx.clear_dirty();
@@ -502,7 +581,12 @@ impl FrameState {
         }
     }
 
-    pub fn display_list(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>) -> &DisplayList {
+    /// Identifies what the display list would show; changes whenever it would.
+    pub fn paint_state(&self, ctx: &Context) -> (u64, u64, u64, u32, u32) {
+        (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
+    }
+
+    pub fn display_list(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, edit: Option<EditView>) -> &DisplayList {
         let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
             return &self.display_list;
@@ -538,19 +622,31 @@ impl FrameState {
                 };
                 dl.rect(r, ps.border_radius, fill);
                 dl.border(r, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
+                let editing = edit.filter(|e| e.node == id);
                 if let Some(t) = &l.text {
-                    let (cx, cy) = (l.content.x - off.0, l.content.y - off.1);
-                    let mut run: Vec<GlyphInstance> = Vec::with_capacity(t.glyphs.len());
-                    let mut color = None;
-                    for g in &t.glyphs {
-                        if let Some(c) = color.filter(|&c| c != g.color) {
-                            dl.glyphs(with_opacity(c, op), std::mem::take(&mut run));
+                    let (mut cx, cy) = (l.content.x - off.0, l.content.y - off.1);
+                    let op = if l.placeholder { op * 0.45 } else { op };
+                    if let Some(e) = editing {
+                        // the field's text scrolls sideways inside its content box
+                        dl.push_clip(Rect::new(cx, cy, l.content.width, l.content.height), 0.0);
+                        cx -= e.scroll_x;
+                        if !l.placeholder {
+                            let (a, b) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
+                            if a < b {
+                                let (x0, top, h) = t.caret(a);
+                                let (x1, _, _) = t.caret(b);
+                                dl.rect(Rect::new(cx + x0, cy + top, x1 - x0, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, 0.3 * op)));
+                            }
                         }
-                        color = Some(g.color);
-                        run.push(GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size });
                     }
-                    if let Some(c) = color {
-                        dl.glyphs(with_opacity(c, op), run);
+                    // one style per text node: the color comes from the current style,
+                    // so a color change does not need a new text layout
+                    let run = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size }).collect();
+                    dl.glyphs(with_opacity(l.style.text.color, op), run);
+                    if let Some(e) = editing {
+                        let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret(e.caret.min(t.text_len)) };
+                        dl.rect(Rect::new((cx + x).round() - 0.5, cy + top, 1.5, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
+                        dl.pop_clip();
                     }
                 }
                 if let Some(img) = &l.image {

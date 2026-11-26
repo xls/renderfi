@@ -16,6 +16,8 @@
 //! ```
 
 mod animate;
+mod data;
+mod edit;
 mod frame;
 mod input;
 mod markup;
@@ -57,10 +59,13 @@ pub struct Ui {
     language: Option<(String, HashMap<String, String>)>,
     input: input::InputState,
     vectors: vectors::VectorStore,
+    data: data::DataStore,
     viewport: (f32, f32),
     /// Fixed time set by `set_time` (tests, recording); None = real time.
     fixed_time: Option<f64>,
     started: std::time::Instant,
+    /// `paint_state` of the last rendered frame.
+    rendered: Option<(u64, u64, u64, u32, u32)>,
 }
 
 impl Ui {
@@ -83,9 +88,11 @@ impl Ui {
             language: None,
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
+            data: data::DataStore::default(),
             viewport: (0.0, 0.0),
             fixed_time: None,
             started: std::time::Instant::now(),
+            rendered: None,
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -282,7 +289,7 @@ impl Ui {
     fn rebuild_style_index(&mut self) {
         let sheets: Vec<rf_markup::Stylesheet> = self.sheets.iter().map(|(_, s)| s.clone()).collect();
         self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::new(&sheets));
-        self.frame.invalidate();
+        self.frame.invalidate_style();
     }
 
     // ---- vector images ----------------------------------------------------
@@ -355,6 +362,13 @@ impl Ui {
         self.fixed_time = None;
     }
 
+    /// Update for a viewport, then tell whether the picture changed since the
+    /// last render. Event loops call this to skip frames that would look the same.
+    pub fn needs_render(&mut self, width: f32, height: f32) -> bool {
+        self.update(width, height);
+        self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
+    }
+
     /// True while a transition runs: draw another frame soon.
     pub fn is_animating(&self) -> bool {
         self.frame.is_animating()
@@ -367,7 +381,13 @@ impl Ui {
 
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
-        self.frame.display_list(&self.ctx, &self.input.scroll)
+        self.edit_scroll_into_view();
+        let edit = self.edit_view();
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit)
+    }
+
+    fn edit_view(&self) -> Option<frame::EditView> {
+        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x })
     }
 
     /// Update, then render into `target` with the CPU backend. The surface
@@ -376,9 +396,12 @@ impl Ui {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         self.update(w, h);
         let threads = self.threads;
+        self.edit_scroll_into_view();
+        let edit = self.edit_view();
         let renderer = self.renderer.get_or_insert_with(|| FatmapRenderer::new(threads));
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit);
         renderer.render(dl, &self.fonts, target, scale, 0xFF00_0000);
+        self.rendered = Some(self.frame.paint_state(&self.ctx));
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.frame.stats

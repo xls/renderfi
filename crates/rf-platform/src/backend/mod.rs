@@ -1,0 +1,168 @@
+//! Backends. This is the only place that knows which OS we run on.
+//!
+//! Every backend implements [`BackendImpl`] (the connection) and
+//! [`WindowImpl`] (one window). `Platform` and `Window` in `lib.rs` hold them
+//! as boxed trait objects, so the public API has no `#[cfg]` at all.
+//!
+//! # How to add a backend for a new OS
+//!
+//! 1. Write `src/backend/<name>.rs` (or `<name>/mod.rs`). Implement
+//!    `BackendImpl` and `WindowImpl` there. `headless.rs` is the smallest
+//!    example. Give the backend a `connect() -> Result<Self, Error>`.
+//! 2. Add the module below with its `#[cfg(target_os = "...")]` gate.
+//! 3. Add one `#[cfg]` block for it in [`native`] (and a name in
+//!    [`select`] if `RF_PLATFORM` should be able to force it).
+//! 4. If the backend needs new public variants, add them to `Backend` and
+//!    `RawHandle` in `lib.rs`. Do not gate them: every OS sees every variant.
+//!
+//! Nothing else in the crate changes.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::{Backend, CursorIcon, Error, Event, RawHandle, WindowDesc, WindowId};
+
+pub mod headless;
+
+#[cfg(target_os = "linux")]
+mod linux_sys;
+#[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
+mod x11;
+
+// Future backends plug in here, one gated module each:
+//
+// #[cfg(target_os = "windows")]
+// mod windows;   // Win32: CreateWindowExW, WM_* messages, TSF for IME
+// #[cfg(target_os = "macos")]
+// mod macos;     // AppKit through the Objective-C runtime (objc_msgSend)
+// #[cfg(target_os = "ios")]
+// mod ios;       // UIKit; the app owns the run loop
+// #[cfg(target_os = "android")]
+// mod android;   // NativeActivity / GameActivity, ANativeWindow
+
+/// Prints a debug line to stderr when `RF_PLATFORM_LOG` is set. The example
+/// uses this to show configure, present and frame callback activity.
+#[allow(unused_macros)]
+macro_rules! trace {
+    ($($arg:tt)*) => {
+        if $crate::backend::log_enabled() {
+            eprintln!("[rf-platform] {}", format_args!($($arg)*));
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use trace;
+
+#[allow(dead_code)]
+pub(crate) fn log_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RF_PLATFORM_LOG").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// One connection to a windowing system.
+pub trait BackendImpl {
+    fn kind(&self) -> Backend;
+    /// `id` is already unique. The backend must use it in all events of the window.
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error>;
+    /// See `Platform::wait_events`.
+    fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event>;
+    /// Queue `event` so the next `wait_events` returns it.
+    fn inject(&mut self, event: Event);
+    /// A handle that makes `wait_events` return. Must work from any thread.
+    fn waker(&self) -> Arc<dyn WakeImpl>;
+}
+
+/// One window. Dropping it closes the window. It must stay safe to use
+/// after the backend that made it was dropped.
+pub trait WindowImpl {
+    fn id(&self) -> WindowId;
+    /// Logical width, logical height, scale.
+    fn size(&self) -> (u32, u32, f32);
+    fn set_title(&mut self, title: &str);
+    fn set_cursor(&mut self, cursor: CursorIcon);
+    fn request_redraw(&mut self);
+    /// The arguments were checked by `Window::present`: `width`, `height` > 0,
+    /// `stride >= width`, and `pixels` is long enough.
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error>;
+    fn raw_handle(&self) -> RawHandle;
+    /// Only the headless backend keeps frames.
+    fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
+        None
+    }
+}
+
+/// The part of a `Waker` that a backend provides.
+pub trait WakeImpl: Send + Sync {
+    fn wake(&self);
+}
+
+/// Picks the backend for `Platform::new`. This is the one place where
+/// backend selection happens.
+pub fn select() -> Result<Box<dyn BackendImpl>, Error> {
+    let forced = std::env::var("RF_PLATFORM").unwrap_or_default();
+    match forced.as_str() {
+        "" | "auto" => native(None),
+        "headless" => Ok(Box::new(headless::HeadlessBackend::new())),
+        name => native(Some(name)),
+    }
+}
+
+/// Connects to a native backend of this OS. `forced` is the value of
+/// `RF_PLATFORM` when it names a native backend.
+fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        let has = |var: &str| std::env::var_os(var).is_some_and(|v| !v.is_empty());
+        let wayland = || wayland::WaylandBackend::connect().map(|b| Box::new(b) as Box<dyn BackendImpl>);
+        let x11 = || x11::X11Backend::connect().map(|b| Box::new(b) as Box<dyn BackendImpl>);
+        match forced {
+            Some("wayland") => wayland(),
+            Some("x11") => x11(),
+            Some(other) => Err(unknown(other, "wayland, x11, headless")),
+            None if has("WAYLAND_DISPLAY") || has("WAYLAND_SOCKET") => match wayland() {
+                Ok(b) => Ok(b),
+                // Wayland failed (for example a missing library). Try X11
+                // (XWayland) before giving up, but report the Wayland error.
+                Err(e) if has("DISPLAY") => x11().map_err(|x| Error(format!("{e}; X11 fallback: {x}"))),
+                Err(e) => Err(e),
+            },
+            None if has("DISPLAY") => x11(),
+            None => Err(Error(
+                "no display found: WAYLAND_DISPLAY and DISPLAY are not set (use Platform::headless() for tests)"
+                    .into(),
+            )),
+        }
+    }
+
+    // Future backends: one block per OS, each is the function's value like
+    // the one above.
+    //
+    // #[cfg(target_os = "windows")]
+    // {
+    //     match forced {
+    //         None | Some("windows") => Ok(Box::new(windows::WindowsBackend::connect()?)),
+    //         Some(other) => Err(unknown(other, "windows, headless")),
+    //     }
+    // }
+    // #[cfg(target_os = "macos")]   { ... macos::MacosBackend::connect() ... }
+    // #[cfg(target_os = "ios")]     { ... ios::IosBackend::connect() ... }
+    // #[cfg(target_os = "android")] { ... android::AndroidBackend::connect() ... }
+
+    // Add each new OS to this list when its block above exists.
+    #[cfg(not(target_os = "linux"))]
+    {
+        match forced {
+            Some(other) => Err(unknown(other, "headless")),
+            None => Err(Error(
+                "rf-platform has no native backend for this OS yet (use Platform::headless() or RF_PLATFORM=headless)"
+                    .into(),
+            )),
+        }
+    }
+}
+
+fn unknown(name: &str, known: &str) -> Error {
+    Error(format!("RF_PLATFORM={name}: unknown backend on this OS (known: {known})"))
+}

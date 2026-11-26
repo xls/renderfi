@@ -50,7 +50,7 @@ pub enum Key {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     PointerMove { x: f32, y: f32 },
-    PointerDown { x: f32, y: f32, button: PointerButton },
+    PointerDown { x: f32, y: f32, button: PointerButton, mods: Modifiers },
     PointerUp { x: f32, y: f32, button: PointerButton },
     PointerLeave,
     /// Positive `dy` scrolls content up (wheel towards the user).
@@ -82,6 +82,21 @@ pub(crate) struct InputState {
     pub states: HashMap<NodeId, u32>,
     /// Scroll offset per scroll container.
     pub scroll: HashMap<NodeId, (f32, f32)>,
+    /// The input being edited.
+    pub edit: Option<crate::edit::EditState>,
+    /// A splitter being dragged.
+    pub split: Option<SplitDrag>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SplitDrag {
+    target: NodeId,
+    vertical: bool,
+    invert: bool,
+    start_pointer: f32,
+    start_size: f32,
+    min: f32,
+    max: f32,
 }
 
 impl Ui {
@@ -94,12 +109,14 @@ impl Ui {
                 self.input.pointer = Some((x, y));
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
+                self.edit_drag(x, y);
+                self.split_drag(x, y);
             }
             Input::PointerLeave => {
                 self.input.pointer = None;
                 self.set_hovered(None);
             }
-            Input::PointerDown { x, y, button } => {
+            Input::PointerDown { x, y, button, mods } => {
                 self.input.pointer = Some((x, y));
                 let hit = self.hit_test(x, y);
                 self.set_hovered(hit);
@@ -109,6 +126,8 @@ impl Ui {
                     let old = self.input.focused;
                     self.set_state_chain_single(old, hit, state::FOCUS);
                     self.input.focused = hit;
+                    self.edit_pointer_down(hit, x, y, mods);
+                    self.split_start(hit, x, y);
                 }
                 if let Some(t) = hit {
                     self.bubble(t, atoms::ON_PRESS, "press", &mut actions);
@@ -120,6 +139,8 @@ impl Ui {
                     self.bubble(t, atoms::ON_RELEASE, "release", &mut actions);
                 }
                 if button == PointerButton::Primary {
+                    self.edit_pointer_up();
+                    self.input.split = None;
                     let pressed = self.input.pressed.take();
                     self.set_state_chain(pressed, None, state::ACTIVE);
                     // a click: released over the pressed node or one of its children
@@ -135,9 +156,9 @@ impl Ui {
                         self.scroll_from(t, dx, dy);
                     }
             }
-            Input::Key { .. } | Input::Text(_) => {
-                // text editing arrives with the text field (milestone 3)
-            }
+            Input::Key { key, pressed: true, mods } => actions.extend(self.edit_key(&key, mods)),
+            Input::Key { .. } => {}
+            Input::Text(t) => actions.extend(self.insert_text(&t)),
         }
         actions
     }
@@ -257,10 +278,41 @@ impl Ui {
 
     fn restyle_if(&mut self, changed: bool) {
         // Only stylesheets can react to state (:hover etc.).
-        // TODO(perf): restyle only the nodes whose matching rules use the changed state.
+        // TODO(perf): restyle only the nodes whose rules use the changed state;
+        // for now all styles are recomputed, but layout is kept when it can be.
         if changed && self.style_index.is_some() {
-            self.frame.invalidate();
+            self.frame.invalidate_style();
         }
+    }
+
+    /// Start dragging when the pointer goes down on a splitter.
+    fn split_start(&mut self, hit: Option<NodeId>, x: f32, y: f32) {
+        self.input.split = None;
+        let Some(sp) = hit else { return };
+        let ty = self.ctx.registry().find(atoms::SPLITTER);
+        let is_splitter = matches!((self.ctx.node(sp), ty), (Some(n), Some(t)) if self.ctx.registry().is_a(n.ty, t));
+        if !is_splitter {
+            return;
+        }
+        let Some(Value::String(id)) = self.ctx.get_set(sp, atoms::RESIZES).cloned() else { return };
+        let Some(target) = self.ctx.find_by_id(&id) else { return };
+        let Some(l) = self.frame.layout(target) else { return };
+        let vertical = matches!(self.ctx.get(sp, atoms::AXIS), Ok(Value::Atom(a)) if a == atoms::VERTICAL);
+        let invert = self.ctx.get(sp, atoms::INVERT) == Ok(Value::Bool(true));
+        let px = |d: rf_layout::Dimension, other: f32| if let rf_layout::Dimension::Px(v) = d { v } else { other };
+        let (size, min, max) = if vertical {
+            (l.rect.height, px(l.style.layout.min_size.height, 0.0), px(l.style.layout.max_size.height, f32::MAX))
+        } else {
+            (l.rect.width, px(l.style.layout.min_size.width, 0.0), px(l.style.layout.max_size.width, f32::MAX))
+        };
+        self.input.split = Some(SplitDrag { target, vertical, invert, start_pointer: if vertical { y } else { x }, start_size: size, min, max });
+    }
+
+    fn split_drag(&mut self, x: f32, y: f32) {
+        let Some(d) = self.input.split else { return };
+        let delta = if d.vertical { y } else { x } - d.start_pointer;
+        let size = (d.start_size + if d.invert { -delta } else { delta }).clamp(d.min, d.max.max(d.min)).round();
+        let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
     }
 
     /// Walk up from `node` to the first node with a non-empty handler `prop`.

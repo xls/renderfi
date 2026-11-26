@@ -1,0 +1,1674 @@
+//! Wayland backend.
+//!
+//! libwayland-client and libxkbcommon are loaded at run time. Frames go
+//! through `wl_shm` buffers (ARGB8888, premultiplied: the same as our pixel
+//! format).
+//!
+//! # How events flow
+//!
+//! libwayland calls [`dispatch`] for every event. That callback does not
+//! touch backend state. It only copies the event into a queue ([`Raw`]).
+//! After libwayland returns, [`Conn::drain`] handles the queued events with
+//! normal `&mut` access. So C never calls into code that holds Rust borrows.
+//!
+//! # Scale
+//!
+//! With `wp_viewporter` the buffer scale stays 1 and the viewport maps any
+//! buffer to the logical size. The scale comes from `wp_fractional_scale_v1`
+//! or, without it, from the integer scale. Without a viewporter we use
+//! `wl_surface.set_buffer_scale` with the integer scale.
+//!
+//! # Not done yet
+//!
+//! - No client-side decorations. We ask for server-side ones
+//!   (xdg-decoration). A compositor without that protocol shows no title bar.
+//! - Without `wp_cursor_shape_v1` the cursor is left as it is.
+//! - No IME (text-input-v3), clipboard, drag and drop or touch.
+
+mod ffi;
+mod keyboard;
+mod protocol;
+
+use std::cell::RefCell;
+use std::ffi::{CStr, CString, c_int, c_void};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use self::ffi::*;
+use self::keyboard::Keyboard;
+use self::protocol as p;
+use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
+use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, WindowDesc, WindowId};
+
+/// Logical pixels scrolled by one wheel notch.
+const WHEEL_NOTCH_PX: f32 = 48.0;
+/// `wl_shm` format code of ARGB8888.
+const SHM_FORMAT_ARGB8888: u32 = 0;
+/// A window never keeps more buffers than this.
+const MAX_BUFFERS: usize = 8;
+
+// ---------------------------------------------------------------------------
+// Event capture (the only code that C calls)
+// ---------------------------------------------------------------------------
+
+/// Which object type an event came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+enum Kind {
+    Registry,
+    WmBase,
+    Seat,
+    Pointer,
+    Keyboard,
+    Output,
+    Surface,
+    XdgSurface,
+    Toplevel,
+    Buffer,
+    FrameCallback,
+    FractionalScale,
+}
+const KINDS: [Kind; 12] = [
+    Kind::Registry,
+    Kind::WmBase,
+    Kind::Seat,
+    Kind::Pointer,
+    Kind::Keyboard,
+    Kind::Output,
+    Kind::Surface,
+    Kind::XdgSurface,
+    Kind::Toplevel,
+    Kind::Buffer,
+    Kind::FrameCallback,
+    Kind::FractionalScale,
+];
+
+/// One decoded event argument. Owns its data.
+enum Arg {
+    Int(i32),
+    Uint(u32),
+    /// A `wl_fixed_t`, already converted.
+    Fixed(f32),
+    Str(String),
+    /// May be null.
+    Obj(*mut wl_proxy),
+    Array(Vec<u8>),
+    /// Closed on drop, so an unhandled fd does not leak.
+    Fd(OwnedFd),
+}
+
+/// One event, copied out of libwayland.
+struct Raw {
+    kind: Kind,
+    proxy: *mut wl_proxy,
+    opcode: u32,
+    args: Vec<Arg>,
+}
+
+type RawQueue = RefCell<Vec<Raw>>;
+
+/// What a proxy's dispatcher gets as its `implementation` pointer.
+struct Tag {
+    kind: Kind,
+    queue: *const RawQueue,
+}
+
+/// The queue and one tag per kind. Both are boxed, so their addresses stay
+/// fixed while proxies point at them.
+struct Capture {
+    queue: Box<RawQueue>,
+    tags: Box<[Tag]>,
+}
+
+impl Capture {
+    fn new() -> Capture {
+        let queue: Box<RawQueue> = Box::default();
+        let tags = KINDS.iter().map(|&kind| Tag { kind, queue: &*queue }).collect();
+        Capture { queue, tags }
+    }
+}
+
+/// Called by libwayland for every event of a proxy we listen to. Copies the
+/// event into the queue of its connection. Never unwinds into C.
+///
+/// SAFETY (caller is libwayland): `implementation` is the `Tag` we passed to
+/// `wl_proxy_add_dispatcher`. The tag and its queue live until after
+/// `wl_display_disconnect` (see `Conn::drop`). `message` and `args` describe
+/// one event and are valid for this call. Events only arrive inside
+/// `wl_display_dispatch_pending` / `wl_display_roundtrip`, on our thread.
+unsafe extern "C" fn dispatch(
+    implementation: *const c_void,
+    target: *mut c_void,
+    opcode: u32,
+    message: *const wl_message,
+    args: *mut wl_argument,
+) -> c_int {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: see the function comment. Each union field is read as the
+        // type that the signature names for it.
+        unsafe {
+            let tag = &*(implementation as *const Tag);
+            let signature = CStr::from_ptr((*message).signature).to_bytes();
+            let mut out = Vec::with_capacity(signature.len());
+            let mut i = 0;
+            for &c in signature {
+                let a = match c {
+                    b'i' => Arg::Int((*args.add(i)).i),
+                    b'u' => Arg::Uint((*args.add(i)).u),
+                    b'f' => Arg::Fixed((*args.add(i)).f as f32 / 256.0),
+                    b's' => {
+                        let s = (*args.add(i)).s;
+                        Arg::Str(if s.is_null() { String::new() } else { CStr::from_ptr(s).to_string_lossy().into_owned() })
+                    }
+                    b'o' | b'n' => Arg::Obj((*args.add(i)).o),
+                    b'a' => {
+                        let arr = (*args.add(i)).a;
+                        Arg::Array(if arr.is_null() || (*arr).data.is_null() {
+                            Vec::new()
+                        } else {
+                            std::slice::from_raw_parts((*arr).data as *const u8, (*arr).size).to_vec()
+                        })
+                    }
+                    // The fd is ours from now on.
+                    b'h' => Arg::Fd(OwnedFd::from_raw_fd((*args.add(i)).h)),
+                    // Digits (since-version) and '?' (nullable) are not arguments.
+                    _ => continue,
+                };
+                out.push(a);
+                i += 1;
+            }
+            // The queue is only borrowed for a moment in `drain`, never
+            // during dispatch. If it ever is, drop the event.
+            if let Ok(mut q) = (*tag.queue).try_borrow_mut() {
+                q.push(Raw { kind: tag.kind, proxy: target as *mut wl_proxy, opcode, args: out });
+            }
+        }
+    }));
+    0
+}
+
+// ---------------------------------------------------------------------------
+// Argument helpers
+// ---------------------------------------------------------------------------
+
+fn int(i: i32) -> wl_argument {
+    wl_argument { i }
+}
+fn uint(u: u32) -> wl_argument {
+    wl_argument { u }
+}
+fn fixed(v: f64) -> wl_argument {
+    wl_argument { f: (v * 256.0).round() as i32 }
+}
+fn obj(o: *mut wl_proxy) -> wl_argument {
+    wl_argument { o }
+}
+/// Placeholder for the new object of a request.
+fn new_id() -> wl_argument {
+    wl_argument { o: ptr::null_mut() }
+}
+
+fn cstring(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers (unit tested)
+// ---------------------------------------------------------------------------
+
+/// `wp_cursor_shape_device_v1.shape` value for a cursor.
+fn cursor_shape(cursor: CursorIcon) -> u32 {
+    match cursor {
+        CursorIcon::Default => 1,
+        CursorIcon::Pointer => 4,
+        CursorIcon::Text => 9,
+        CursorIcon::Move => 13,
+        CursorIcon::ResizeHorizontal => 26,
+        CursorIcon::ResizeVertical => 27,
+        CursorIcon::ResizeNwse => 29,
+        CursorIcon::ResizeNesw => 28,
+        CursorIcon::Grab => 16,
+        CursorIcon::Grabbing => 17,
+        CursorIcon::NotAllowed => 15,
+        CursorIcon::Crosshair => 8,
+    }
+}
+
+/// Linux evdev button code to our button.
+fn mouse_button(code: u32) -> MouseButton {
+    match code {
+        0x110 => MouseButton::Left,
+        0x111 => MouseButton::Right,
+        0x112 => MouseButton::Middle,
+        other => MouseButton::Other(other as u16),
+    }
+}
+
+/// Size in buffer pixels that the compositor expects for a logical length
+/// at a scale given in 1/120 steps: rounded half up, as the
+/// fractional-scale protocol says.
+fn round_scale120(logical: u32, scale120: u32) -> u32 {
+    ((logical as u64 * scale120 as u64 + 60) / 120).max(1) as u32
+}
+
+/// Scroll events of one pointer frame, per axis (0 = vertical, 1 = horizontal).
+#[derive(Default, Clone, Copy)]
+struct AxisFrame {
+    /// Sum of `axis` values (already logical pixels).
+    px: [f32; 2],
+    /// Sum of `axis_value120` (120 = one notch).
+    v120: [i32; 2],
+    /// Sum of `axis_discrete` (1 = one notch). Older seats only.
+    discrete: [i32; 2],
+}
+
+impl AxisFrame {
+    /// `(dx, dy)` in logical pixels. Wheels use a fixed step per notch,
+    /// touchpads use the pixel values.
+    fn deltas(&self) -> (f32, f32) {
+        let axis = |i: usize| {
+            if self.v120[i] != 0 {
+                self.v120[i] as f32 / 120.0 * WHEEL_NOTCH_PX
+            } else if self.discrete[i] != 0 {
+                self.discrete[i] as f32 * WHEEL_NOTCH_PX
+            } else {
+                self.px[i]
+            }
+        };
+        (axis(1), axis(0))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+/// Interface tables that libwayland-client exports as data symbols.
+struct CoreInterfaces {
+    registry: *const wl_interface,
+    compositor: *const wl_interface,
+    surface: *const wl_interface,
+    shm: *const wl_interface,
+    shm_pool: *const wl_interface,
+    buffer: *const wl_interface,
+    seat: *const wl_interface,
+    pointer: *const wl_interface,
+    keyboard: *const wl_interface,
+    output: *const wl_interface,
+    callback: *const wl_interface,
+}
+
+struct Output {
+    proxy: *mut wl_proxy,
+    /// Name in the registry, for `global_remove`.
+    global: u32,
+    scale: i32,
+}
+
+struct ShmBuffer {
+    proxy: *mut wl_proxy,
+    map: ShmMap,
+    width: u32,
+    height: u32,
+    /// The compositor is still reading it.
+    busy: bool,
+    /// Wrong size now. Destroy when the compositor releases it.
+    stale: bool,
+}
+
+struct Win {
+    id: WindowId,
+    surface: *mut wl_proxy,
+    xdg_surface: *mut wl_proxy,
+    toplevel: *mut wl_proxy,
+    /// Null when the compositor has no viewporter.
+    viewport: *mut wl_proxy,
+    fractional: *mut wl_proxy,
+    decoration: *mut wl_proxy,
+    /// Logical size.
+    width: u32,
+    height: u32,
+    /// Size from the last `xdg_toplevel.configure`, used at `xdg_surface.configure`.
+    pending_size: Option<(u32, u32)>,
+    configured: bool,
+    /// Scale from `wp_fractional_scale_v1`, in 1/120 steps.
+    scale120: Option<u32>,
+    /// Scale from `wl_surface.preferred_buffer_scale`.
+    preferred_scale: Option<i32>,
+    /// Outputs the surface is on (for the scale on old compositors).
+    outputs: Vec<*mut wl_proxy>,
+    /// The last `Resized` we sent: width, height, scale in 1/120 steps.
+    announced: Option<(u32, u32, u32)>,
+    buffers: Vec<ShmBuffer>,
+    /// Pending `wl_surface.frame` callback, or null.
+    frame_callback: *mut wl_proxy,
+    /// A `RedrawRequested` is owed.
+    redraw: bool,
+    cursor: CursorIcon,
+}
+
+struct Repeat {
+    window: WindowId,
+    keycode: u32,
+    next: Instant,
+}
+
+/// One Wayland connection with all its objects. Shared (same thread) by the
+/// backend and its windows.
+struct Conn {
+    display: *mut wl_display,
+    core: CoreInterfaces,
+    registry: *mut wl_proxy,
+    compositor: *mut wl_proxy,
+    shm: *mut wl_proxy,
+    wm_base: *mut wl_proxy,
+    seat: *mut wl_proxy,
+    viewporter: *mut wl_proxy,
+    fractional_manager: *mut wl_proxy,
+    decoration_manager: *mut wl_proxy,
+    cursor_manager: *mut wl_proxy,
+    pointer: *mut wl_proxy,
+    keyboard: *mut wl_proxy,
+    cursor_device: *mut wl_proxy,
+    outputs: Vec<Output>,
+    windows: Vec<Win>,
+    /// Events ready for `wait_events`.
+    events: Vec<Event>,
+    pointer_focus: Option<WindowId>,
+    pointer_pos: (f32, f32),
+    /// Serial of the last `wl_pointer.enter`; cursor changes need it.
+    enter_serial: u32,
+    axis: AxisFrame,
+    keyboard_focus: Option<WindowId>,
+    mods: Modifiers,
+    repeat: Option<Repeat>,
+    /// Keys per second; 0 turns repeat off.
+    repeat_rate: i32,
+    /// Milliseconds before the first repeat.
+    repeat_delay: i32,
+    /// The connection broke. Nothing works any more, but nothing crashes.
+    dead: bool,
+    wake: Arc<WakeFd>,
+    // Drop order matters from here on: `Conn::drop` disconnects first, then
+    // these fields go. xkb state, then the capture queue, then the library.
+    xkb: Keyboard,
+    capture: Capture,
+    wl: WaylandLib,
+}
+
+impl Conn {
+    // -- requests -----------------------------------------------------------
+
+    /// Sends a request that creates nothing. Does nothing for a null proxy.
+    fn send(&self, proxy: *mut wl_proxy, opcode: u32, args: &mut [wl_argument]) {
+        if proxy.is_null() {
+            return;
+        }
+        // SAFETY: `proxy` is a live proxy of this connection. `opcode` and
+        // `args` match a request of its interface (opcodes come from
+        // `protocol.rs`, argument lists are written next to each call).
+        unsafe {
+            let v = (self.wl.wl_proxy_get_version)(proxy);
+            (self.wl.wl_proxy_marshal_array_flags)(proxy, opcode, ptr::null(), v, 0, args.as_mut_ptr());
+        }
+    }
+
+    /// Sends a request that creates an object of `interface`. `args` holds
+    /// `new_id()` at the place of the new object. Returns null on failure.
+    fn send_new(
+        &self,
+        proxy: *mut wl_proxy,
+        opcode: u32,
+        interface: *const wl_interface,
+        version: Option<u32>,
+        args: &mut [wl_argument],
+    ) -> *mut wl_proxy {
+        if proxy.is_null() {
+            return ptr::null_mut();
+        }
+        // SAFETY: as in `send`. `interface` is a valid static table.
+        unsafe {
+            let v = version.unwrap_or_else(|| (self.wl.wl_proxy_get_version)(proxy));
+            (self.wl.wl_proxy_marshal_array_flags)(proxy, opcode, interface, v, 0, args.as_mut_ptr())
+        }
+    }
+
+    /// Sends a destructor request without arguments and frees the proxy.
+    fn send_destroy(&self, proxy: *mut wl_proxy, opcode: u32) {
+        if proxy.is_null() {
+            return;
+        }
+        // SAFETY: as in `send`. The proxy is not used after this call:
+        // callers null their copy.
+        unsafe {
+            let v = (self.wl.wl_proxy_get_version)(proxy);
+            (self.wl.wl_proxy_marshal_array_flags)(proxy, opcode, ptr::null(), v, WL_MARSHAL_FLAG_DESTROY, ptr::null_mut());
+        }
+    }
+
+    /// Frees a proxy that has no destructor request (or whose server side
+    /// we do not care about).
+    fn free_proxy(&self, proxy: *mut wl_proxy) {
+        if !proxy.is_null() {
+            // SAFETY: live proxy, not used afterwards.
+            unsafe { (self.wl.wl_proxy_destroy)(proxy) };
+        }
+    }
+
+    /// Routes the events of `proxy` to the capture queue.
+    fn listen(&self, proxy: *mut wl_proxy, kind: Kind) {
+        if proxy.is_null() {
+            return;
+        }
+        let tag: *const Tag = &self.capture.tags[kind as usize];
+        // SAFETY: live proxy without a listener yet. The tag outlives the
+        // proxy (see `Capture` and `Conn::drop`).
+        unsafe { (self.wl.wl_proxy_add_dispatcher)(proxy, dispatch, tag.cast(), ptr::null_mut()) };
+    }
+
+    fn version(&self, proxy: *mut wl_proxy) -> u32 {
+        if proxy.is_null() {
+            return 0;
+        }
+        // SAFETY: live proxy.
+        unsafe { (self.wl.wl_proxy_get_version)(proxy) }
+    }
+
+    fn flush(&self) {
+        // SAFETY: the display is valid until `Conn::drop`.
+        unsafe { (self.wl.wl_display_flush)(self.display) };
+    }
+
+    // -- event pump ---------------------------------------------------------
+
+    /// Handles everything the capture queue holds.
+    fn drain(&mut self) {
+        loop {
+            let batch = std::mem::take(&mut *self.capture.queue.borrow_mut());
+            if batch.is_empty() {
+                return;
+            }
+            for raw in batch {
+                self.handle(raw);
+            }
+        }
+    }
+
+    /// Runs the callbacks of events that libwayland already read.
+    fn dispatch_pending(&mut self) {
+        if self.dead {
+            return;
+        }
+        // SAFETY: valid display. No Rust borrow of the capture queue is
+        // alive, so `dispatch` may push into it.
+        let n = unsafe { (self.wl.wl_display_dispatch_pending)(self.display) };
+        self.drain();
+        if n < 0 {
+            self.connection_lost();
+        }
+    }
+
+    /// Sends pending requests and waits until the server has answered them.
+    fn roundtrip(&mut self) -> Result<(), Error> {
+        // SAFETY: as in `dispatch_pending`.
+        let n = unsafe { (self.wl.wl_display_roundtrip)(self.display) };
+        self.drain();
+        if n < 0 {
+            self.connection_lost();
+            return Err(self.lost_error());
+        }
+        Ok(())
+    }
+
+    fn lost_error(&self) -> Error {
+        // SAFETY: valid display.
+        let code = unsafe { (self.wl.wl_display_get_error)(self.display) };
+        Error(format!("Wayland connection lost: {}", std::io::Error::from_raw_os_error(code)))
+    }
+
+    fn connection_lost(&mut self) {
+        if self.dead {
+            return;
+        }
+        self.dead = true;
+        self.repeat = None;
+        trace!("wayland: connection lost");
+        for w in &self.windows {
+            self.events.push(Event::CloseRequested { window: w.id });
+        }
+    }
+
+    /// Waits for the display socket or the waker, at most `wait`, and reads
+    /// what arrived. Returns true when the waker fired.
+    fn poll(&mut self, wait: Option<Duration>) -> bool {
+        let mut fds = [
+            PollFd { fd: -1, events: POLLIN, revents: 0 },
+            PollFd { fd: self.wake.raw(), events: POLLIN, revents: 0 },
+        ];
+        let mut reading = false;
+        if !self.dead {
+            // SAFETY: valid display. prepare_read fails while events wait in
+            // the queue; dispatch them and try again, as the libwayland
+            // docs say.
+            unsafe {
+                while (self.wl.wl_display_prepare_read)(self.display) != 0 {
+                    if (self.wl.wl_display_dispatch_pending)(self.display) < 0 {
+                        self.drain();
+                        self.connection_lost();
+                        return false;
+                    }
+                }
+            }
+            // From here we must call read_events or cancel_read exactly once.
+            if !self.capture.queue.borrow().is_empty() {
+                // SAFETY: matches the prepare_read above.
+                unsafe { (self.wl.wl_display_cancel_read)(self.display) };
+                self.drain();
+                return false;
+            }
+            // SAFETY: valid display.
+            let flushed = unsafe { (self.wl.wl_display_flush)(self.display) };
+            if flushed < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock {
+                    // The socket is full. Wait until it can take more.
+                    fds[0].events |= POLLOUT;
+                } else {
+                    // SAFETY: matches the prepare_read above.
+                    unsafe { (self.wl.wl_display_cancel_read)(self.display) };
+                    self.connection_lost();
+                    return false;
+                }
+            }
+            // SAFETY: valid display.
+            fds[0].fd = unsafe { (self.wl.wl_display_get_fd)(self.display) };
+            reading = true;
+        }
+        poll_fds(&mut fds, wait);
+        if reading {
+            // SAFETY: each branch ends the prepare_read above exactly once.
+            unsafe {
+                if fds[0].revents & POLLIN != 0 {
+                    if (self.wl.wl_display_read_events)(self.display) < 0 {
+                        self.connection_lost();
+                    }
+                } else {
+                    (self.wl.wl_display_cancel_read)(self.display);
+                    if fds[0].revents & (POLLERR | POLLHUP) != 0 {
+                        self.connection_lost();
+                    }
+                }
+            }
+        }
+        let woken = fds[1].revents & POLLIN != 0;
+        if woken {
+            self.wake.drain();
+        }
+        woken
+    }
+
+    /// Queues `RedrawRequested` for windows that asked and are not waiting
+    /// for a frame callback.
+    fn collect_redraws(&mut self) {
+        for w in &mut self.windows {
+            if w.redraw && w.configured && w.frame_callback.is_null() {
+                w.redraw = false;
+                self.events.push(Event::RedrawRequested { window: w.id });
+            }
+        }
+    }
+
+    /// Emits a repeated key when its timer is due.
+    fn fire_repeat(&mut self, now: Instant) {
+        let Some(r) = &mut self.repeat else { return };
+        if now < r.next || self.repeat_rate <= 0 {
+            return;
+        }
+        let step = Duration::from_secs_f64(1.0 / self.repeat_rate as f64);
+        r.next += step;
+        if r.next < now {
+            // We fell behind (the app was busy). Do not send a burst.
+            r.next = now + step;
+        }
+        let (window, keycode) = (r.window, r.keycode);
+        self.key_pressed(window, keycode, true);
+    }
+
+    fn key_pressed(&mut self, window: WindowId, keycode: u32, repeat: bool) {
+        let (key, sym) = self.xkb.key(keycode);
+        let mods = self.mods;
+        self.events.push(Event::Key { window, key, pressed: true, repeat, mods });
+        // Ctrl/Alt/Logo combinations are shortcuts, not text.
+        let text = self.xkb.text(keycode, sym, !repeat);
+        if let Some(text) = text
+            && !(mods.ctrl || mods.alt || mods.logo)
+        {
+            self.events.push(Event::Text { window, text });
+        }
+    }
+
+    // -- lookups ------------------------------------------------------------
+
+    fn win_index(&self, id: WindowId) -> Option<usize> {
+        self.windows.iter().position(|w| w.id == id)
+    }
+
+    fn win_by(&self, pick: impl Fn(&Win) -> *mut wl_proxy, proxy: *mut wl_proxy) -> Option<usize> {
+        if proxy.is_null() {
+            return None;
+        }
+        self.windows.iter().position(|w| pick(w) == proxy)
+    }
+
+    // -- scale and size -----------------------------------------------------
+
+    /// The scale of a window in 1/120 steps.
+    fn scale120(&self, w: &Win) -> u32 {
+        if !w.viewport.is_null()
+            && let Some(s) = w.scale120
+        {
+            return s.max(1);
+        }
+        120 * self.integer_scale(w)
+    }
+
+    /// The integer scale: what the compositor prefers, or the largest scale
+    /// of the outputs the window is on.
+    fn integer_scale(&self, w: &Win) -> u32 {
+        let s = w.preferred_scale.unwrap_or_else(|| {
+            self.outputs.iter().filter(|o| w.outputs.contains(&o.proxy)).map(|o| o.scale).max().unwrap_or(1)
+        });
+        s.clamp(1, 16) as u32
+    }
+
+    /// Sends `Resized` (and asks for a redraw) when size or scale changed
+    /// since the last time.
+    fn announce(&mut self, i: usize) {
+        let w = &self.windows[i];
+        if !w.configured {
+            return;
+        }
+        let now = (w.width, w.height, self.scale120(w));
+        if w.announced == Some(now) {
+            return;
+        }
+        let (id, stale_callback) = (w.id, w.frame_callback);
+        trace!("wayland: window {} is {}x{} at scale {}", id.0, now.0, now.1, now.2 as f32 / 120.0);
+        // Do not wait for the old frame callback: the new size should show
+        // as soon as possible.
+        self.free_proxy(stale_callback);
+        let w = &mut self.windows[i];
+        w.frame_callback = ptr::null_mut();
+        w.announced = Some(now);
+        w.redraw = true;
+        self.events.push(Event::Resized { window: id, width: now.0, height: now.1, scale: now.2 as f32 / 120.0 });
+    }
+
+    fn announce_all(&mut self) {
+        for i in 0..self.windows.len() {
+            self.announce(i);
+        }
+    }
+
+    // -- event handling -----------------------------------------------------
+
+    fn handle(&mut self, raw: Raw) {
+        match raw.kind {
+            Kind::Registry => self.on_registry(raw),
+            Kind::WmBase => {
+                if let (p::xdg_wm_base::EV_PING, [Arg::Uint(serial)]) = (raw.opcode, raw.args.as_slice()) {
+                    self.send(self.wm_base, p::xdg_wm_base::REQ_PONG, &mut [uint(*serial)]);
+                }
+            }
+            Kind::Seat => self.on_seat(raw),
+            Kind::Pointer => self.on_pointer(raw),
+            Kind::Keyboard => self.on_keyboard(raw),
+            Kind::Output => {
+                if let (p::wl_output::EV_SCALE, [Arg::Int(scale)]) = (raw.opcode, raw.args.as_slice()) {
+                    if let Some(o) = self.outputs.iter_mut().find(|o| o.proxy == raw.proxy) {
+                        o.scale = *scale;
+                    }
+                    self.announce_all();
+                }
+            }
+            Kind::Surface => self.on_surface(raw),
+            Kind::XdgSurface => self.on_xdg_surface(raw),
+            Kind::Toplevel => self.on_toplevel(raw),
+            Kind::Buffer => self.on_buffer_release(raw.proxy),
+            Kind::FrameCallback => {
+                if let Some(i) = self.win_by(|w| w.frame_callback, raw.proxy) {
+                    trace!("wayland: frame callback for window {}", self.windows[i].id.0);
+                    self.free_proxy(raw.proxy);
+                    self.windows[i].frame_callback = ptr::null_mut();
+                }
+            }
+            Kind::FractionalScale => {
+                if let [Arg::Uint(scale)] = raw.args.as_slice()
+                    && let Some(i) = self.win_by(|w| w.fractional, raw.proxy)
+                {
+                    self.windows[i].scale120 = Some(*scale);
+                    self.announce(i);
+                }
+            }
+        }
+    }
+
+    fn on_registry(&mut self, raw: Raw) {
+        match (raw.opcode, raw.args.as_slice()) {
+            (p::wl_registry::EV_GLOBAL, [Arg::Uint(name), Arg::Str(interface), Arg::Uint(version)]) => {
+                let (name, version) = (*name, *version);
+                // Binds a global at the lowest of: the server's version, the
+                // newest version this code handles, the table's version.
+                let bind = |table: *const wl_interface, max: u32| {
+                    // SAFETY: `table` is a valid static interface table.
+                    let (table_version, table_name) = unsafe { ((*table).version as u32, (*table).name) };
+                    let v = version.min(max).min(table_version);
+                    // wl_registry.bind(name: uint, interface: string, version: uint, id: new_id)
+                    let args = &mut [uint(name), wl_argument { s: table_name }, uint(v), new_id()];
+                    self.send_new(self.registry, p::wl_registry::REQ_BIND, table, Some(v), args)
+                };
+                match interface.as_str() {
+                    "wl_compositor" if self.compositor.is_null() => self.compositor = bind(self.core.compositor, 6),
+                    "wl_shm" if self.shm.is_null() => self.shm = bind(self.core.shm, 1),
+                    "xdg_wm_base" if self.wm_base.is_null() => {
+                        self.wm_base = bind(&p::xdg_wm_base::INTERFACE.0, 6);
+                        self.listen(self.wm_base, Kind::WmBase);
+                    }
+                    "wl_seat" if self.seat.is_null() => {
+                        // Version 8 has high-resolution wheel events. Newer
+                        // versions add events we do not need.
+                        self.seat = bind(self.core.seat, 8);
+                        self.listen(self.seat, Kind::Seat);
+                    }
+                    "wl_output" => {
+                        let proxy = bind(self.core.output, 4);
+                        if !proxy.is_null() {
+                            self.listen(proxy, Kind::Output);
+                            self.outputs.push(Output { proxy, global: name, scale: 1 });
+                        }
+                    }
+                    "wp_viewporter" if self.viewporter.is_null() => {
+                        self.viewporter = bind(&p::wp_viewporter::INTERFACE.0, 1);
+                    }
+                    "wp_fractional_scale_manager_v1" if self.fractional_manager.is_null() => {
+                        self.fractional_manager = bind(&p::wp_fractional_scale_manager_v1::INTERFACE.0, 1);
+                    }
+                    "zxdg_decoration_manager_v1" if self.decoration_manager.is_null() => {
+                        self.decoration_manager = bind(&p::zxdg_decoration_manager_v1::INTERFACE.0, 1);
+                    }
+                    "wp_cursor_shape_manager_v1" if self.cursor_manager.is_null() => {
+                        self.cursor_manager = bind(&p::wp_cursor_shape_manager_v1::INTERFACE.0, 1);
+                    }
+                    _ => {}
+                }
+            }
+            (p::wl_registry::EV_GLOBAL_REMOVE, [Arg::Uint(name)]) => {
+                if let Some(i) = self.outputs.iter().position(|o| o.global == *name) {
+                    let o = self.outputs.remove(i);
+                    for w in &mut self.windows {
+                        w.outputs.retain(|&x| x != o.proxy);
+                    }
+                    self.free_proxy(o.proxy);
+                    self.announce_all();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_seat(&mut self, raw: Raw) {
+        let (p::wl_seat::EV_CAPABILITIES, [Arg::Uint(caps)]) = (raw.opcode, raw.args.as_slice()) else { return };
+        let (has_pointer, has_keyboard) = (caps & 1 != 0, caps & 2 != 0);
+        if has_pointer && self.pointer.is_null() {
+            self.pointer = self.send_new(self.seat, p::wl_seat::REQ_GET_POINTER, self.core.pointer, None, &mut [new_id()]);
+            self.listen(self.pointer, Kind::Pointer);
+            if !self.cursor_manager.is_null() {
+                // wp_cursor_shape_manager_v1.get_pointer(id: new_id, pointer: object)
+                self.cursor_device = self.send_new(
+                    self.cursor_manager,
+                    p::wp_cursor_shape_manager_v1::REQ_GET_POINTER,
+                    &p::wp_cursor_shape_device_v1::INTERFACE.0,
+                    None,
+                    &mut [new_id(), obj(self.pointer)],
+                );
+            }
+        } else if !has_pointer && !self.pointer.is_null() {
+            self.drop_pointer();
+        }
+        if has_keyboard && self.keyboard.is_null() {
+            self.keyboard = self.send_new(self.seat, p::wl_seat::REQ_GET_KEYBOARD, self.core.keyboard, None, &mut [new_id()]);
+            self.listen(self.keyboard, Kind::Keyboard);
+        } else if !has_keyboard && !self.keyboard.is_null() {
+            self.drop_keyboard();
+        }
+    }
+
+    fn drop_pointer(&mut self) {
+        self.send_destroy(self.cursor_device, p::wp_cursor_shape_device_v1::REQ_DESTROY);
+        self.cursor_device = ptr::null_mut();
+        if self.version(self.pointer) >= 3 {
+            self.send_destroy(self.pointer, p::wl_pointer::REQ_RELEASE);
+        } else {
+            self.free_proxy(self.pointer);
+        }
+        self.pointer = ptr::null_mut();
+        if let Some(window) = self.pointer_focus.take() {
+            self.events.push(Event::PointerLeft { window });
+        }
+    }
+
+    fn drop_keyboard(&mut self) {
+        if self.version(self.keyboard) >= 3 {
+            self.send_destroy(self.keyboard, p::wl_keyboard::REQ_RELEASE);
+        } else {
+            self.free_proxy(self.keyboard);
+        }
+        self.keyboard = ptr::null_mut();
+        self.repeat = None;
+        if let Some(window) = self.keyboard_focus.take() {
+            self.events.push(Event::Focused { window, focused: false });
+        }
+    }
+
+    fn on_pointer(&mut self, raw: Raw) {
+        use p::wl_pointer as ev;
+        match (raw.opcode, raw.args.as_slice()) {
+            (ev::EV_ENTER, [Arg::Uint(serial), Arg::Obj(surface), Arg::Fixed(x), Arg::Fixed(y)]) => {
+                self.enter_serial = *serial;
+                self.pointer_pos = (*x, *y);
+                self.pointer_focus = self.win_by(|w| w.surface, *surface).map(|i| self.windows[i].id);
+                if let Some(window) = self.pointer_focus {
+                    self.apply_cursor(window);
+                    self.events.push(Event::PointerMoved { window, x: *x, y: *y });
+                }
+            }
+            (ev::EV_LEAVE, _) => {
+                if let Some(window) = self.pointer_focus.take() {
+                    self.events.push(Event::PointerLeft { window });
+                }
+            }
+            (ev::EV_MOTION, [Arg::Uint(_time), Arg::Fixed(x), Arg::Fixed(y)]) => {
+                self.pointer_pos = (*x, *y);
+                if let Some(window) = self.pointer_focus {
+                    self.events.push(Event::PointerMoved { window, x: *x, y: *y });
+                }
+            }
+            (ev::EV_BUTTON, [Arg::Uint(_serial), Arg::Uint(_time), Arg::Uint(button), Arg::Uint(state)]) => {
+                if let Some(window) = self.pointer_focus {
+                    let (x, y) = self.pointer_pos;
+                    self.events.push(Event::PointerButton {
+                        window,
+                        x,
+                        y,
+                        button: mouse_button(*button),
+                        pressed: *state == 1,
+                        mods: self.mods,
+                    });
+                }
+            }
+            (ev::EV_AXIS, [Arg::Uint(_time), Arg::Uint(axis), Arg::Fixed(value)]) if *axis < 2 => {
+                self.axis.px[*axis as usize] += *value;
+                // Seats older than version 5 have no frame event.
+                if self.version(self.pointer) < 5 {
+                    self.flush_axis();
+                }
+            }
+            (ev::EV_AXIS_DISCRETE, [Arg::Uint(axis), Arg::Int(steps)]) if *axis < 2 => {
+                self.axis.discrete[*axis as usize] += *steps;
+            }
+            (ev::EV_AXIS_VALUE120, [Arg::Uint(axis), Arg::Int(value)]) if *axis < 2 => {
+                self.axis.v120[*axis as usize] += *value;
+            }
+            (ev::EV_FRAME, _) => self.flush_axis(),
+            _ => {}
+        }
+    }
+
+    fn flush_axis(&mut self) {
+        let (dx, dy) = std::mem::take(&mut self.axis).deltas();
+        if let Some(window) = self.pointer_focus
+            && (dx != 0.0 || dy != 0.0)
+        {
+            self.events.push(Event::Wheel { window, dx, dy, mods: self.mods });
+        }
+    }
+
+    fn on_keyboard(&mut self, raw: Raw) {
+        use p::wl_keyboard as ev;
+        match (raw.opcode, raw.args.as_slice()) {
+            (ev::EV_KEYMAP, [Arg::Uint(format), Arg::Fd(fd), Arg::Uint(size)]) => {
+                // Format 1 is xkb text. Format 0 means "no keymap".
+                if *format == 1
+                    && let Ok(text) = read_mapped(fd, *size as usize)
+                {
+                    self.xkb.set_keymap(&text);
+                    self.mods = self.xkb.modifiers();
+                    trace!("wayland: keymap loaded ({} bytes)", text.len());
+                }
+            }
+            (ev::EV_ENTER, [Arg::Uint(_serial), Arg::Obj(surface), Arg::Array(_keys)]) => {
+                self.keyboard_focus = self.win_by(|w| w.surface, *surface).map(|i| self.windows[i].id);
+                if let Some(window) = self.keyboard_focus {
+                    self.events.push(Event::Focused { window, focused: true });
+                }
+            }
+            (ev::EV_LEAVE, _) => {
+                self.repeat = None;
+                self.xkb.reset_compose();
+                if let Some(window) = self.keyboard_focus.take() {
+                    self.events.push(Event::Focused { window, focused: false });
+                }
+            }
+            (ev::EV_KEY, [Arg::Uint(_serial), Arg::Uint(_time), Arg::Uint(key), Arg::Uint(state)]) => {
+                let Some(window) = self.keyboard_focus else { return };
+                // Wayland sends evdev codes. xkb keycodes are 8 higher.
+                let keycode = *key + 8;
+                if *state == 1 {
+                    self.key_pressed(window, keycode, false);
+                    if self.repeat_rate > 0 && self.xkb.repeats(keycode) {
+                        let delay = Duration::from_millis(self.repeat_delay.max(0) as u64);
+                        self.repeat = Some(Repeat { window, keycode, next: Instant::now() + delay });
+                    }
+                } else if *state == 0 {
+                    let (key, _) = self.xkb.key(keycode);
+                    self.events.push(Event::Key { window, key, pressed: false, repeat: false, mods: self.mods });
+                    if self.repeat.as_ref().is_some_and(|r| r.keycode == keycode) {
+                        self.repeat = None;
+                    }
+                }
+            }
+            (ev::EV_MODIFIERS, [Arg::Uint(_serial), Arg::Uint(depressed), Arg::Uint(latched), Arg::Uint(locked), Arg::Uint(group)]) => {
+                self.xkb.update_mask(*depressed, *latched, *locked, *group);
+                self.mods = self.xkb.modifiers();
+            }
+            (ev::EV_REPEAT_INFO, [Arg::Int(rate), Arg::Int(delay)]) => {
+                self.repeat_rate = *rate;
+                self.repeat_delay = *delay;
+                if *rate <= 0 {
+                    self.repeat = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_surface(&mut self, raw: Raw) {
+        use p::wl_surface as ev;
+        let Some(i) = self.win_by(|w| w.surface, raw.proxy) else { return };
+        match (raw.opcode, raw.args.as_slice()) {
+            (ev::EV_ENTER, [Arg::Obj(output)]) => {
+                if !self.windows[i].outputs.contains(output) {
+                    self.windows[i].outputs.push(*output);
+                }
+            }
+            (ev::EV_LEAVE, [Arg::Obj(output)]) => self.windows[i].outputs.retain(|o| o != output),
+            (ev::EV_PREFERRED_BUFFER_SCALE, [Arg::Int(scale)]) => self.windows[i].preferred_scale = Some(*scale),
+            _ => return,
+        }
+        self.announce(i);
+    }
+
+    fn on_toplevel(&mut self, raw: Raw) {
+        use p::xdg_toplevel as ev;
+        let Some(i) = self.win_by(|w| w.toplevel, raw.proxy) else { return };
+        match (raw.opcode, raw.args.as_slice()) {
+            (ev::EV_CONFIGURE, [Arg::Int(width), Arg::Int(height), Arg::Array(_states)]) => {
+                // 0 means "you choose": keep the size we have.
+                if *width > 0 && *height > 0 {
+                    self.windows[i].pending_size = Some((*width as u32, *height as u32));
+                }
+            }
+            (ev::EV_CLOSE, _) => self.events.push(Event::CloseRequested { window: self.windows[i].id }),
+            _ => {}
+        }
+    }
+
+    fn on_xdg_surface(&mut self, raw: Raw) {
+        let Some(i) = self.win_by(|w| w.xdg_surface, raw.proxy) else { return };
+        let (p::xdg_surface::EV_CONFIGURE, [Arg::Uint(serial)]) = (raw.opcode, raw.args.as_slice()) else { return };
+        self.send(raw.proxy, p::xdg_surface::REQ_ACK_CONFIGURE, &mut [uint(*serial)]);
+        let w = &mut self.windows[i];
+        if let Some((width, height)) = w.pending_size.take() {
+            (w.width, w.height) = (width, height);
+        }
+        w.configured = true;
+        trace!("wayland: configure serial {} for window {} -> {}x{}", serial, w.id.0, w.width, w.height);
+        self.announce(i);
+    }
+
+    fn on_buffer_release(&mut self, proxy: *mut wl_proxy) {
+        for wi in 0..self.windows.len() {
+            if let Some(bi) = self.windows[wi].buffers.iter().position(|b| b.proxy == proxy) {
+                if self.windows[wi].buffers[bi].stale {
+                    let b = self.windows[wi].buffers.remove(bi);
+                    self.destroy_buffer(b);
+                } else {
+                    self.windows[wi].buffers[bi].busy = false;
+                }
+                return;
+            }
+        }
+    }
+
+    // -- cursors ------------------------------------------------------------
+
+    /// Shows the cursor of `window` if the pointer is inside it.
+    fn apply_cursor(&self, window: WindowId) {
+        if self.pointer_focus != Some(window) || self.cursor_device.is_null() {
+            return;
+        }
+        let Some(i) = self.win_index(window) else { return };
+        // wp_cursor_shape_device_v1.set_shape(serial: uint, shape: uint)
+        let args = &mut [uint(self.enter_serial), uint(cursor_shape(self.windows[i].cursor))];
+        self.send(self.cursor_device, p::wp_cursor_shape_device_v1::REQ_SET_SHAPE, args);
+    }
+
+    // -- buffers ------------------------------------------------------------
+
+    fn destroy_buffer(&self, b: ShmBuffer) {
+        self.send_destroy(b.proxy, p::wl_buffer::REQ_DESTROY);
+        // `b.map` unmaps the memory when it drops here.
+    }
+
+    /// Returns the index of a free buffer of the given size for window `i`.
+    /// Makes one if needed. Buffers of other sizes are thrown away.
+    fn acquire_buffer(&mut self, i: usize, width: u32, height: u32) -> Result<usize, Error> {
+        let old = std::mem::take(&mut self.windows[i].buffers);
+        let mut keep = Vec::with_capacity(old.len());
+        for mut b in old {
+            if b.width == width && b.height == height {
+                keep.push(b);
+            } else if b.busy {
+                b.stale = true;
+                keep.push(b);
+            } else {
+                self.destroy_buffer(b);
+            }
+        }
+        self.windows[i].buffers = keep;
+        if let Some(bi) = self.windows[i].buffers.iter().position(|b| !b.busy && !b.stale) {
+            return Ok(bi);
+        }
+        if self.windows[i].buffers.len() >= MAX_BUFFERS {
+            return Err(Error("present: the compositor has not released any buffer".into()));
+        }
+        let stride = width as usize * 4;
+        let len = stride * height as usize;
+        let (map, fd) = ShmMap::new(len)?;
+        // wl_shm.create_pool(id: new_id, fd: fd, size: int)
+        let pool = self.send_new(
+            self.shm,
+            p::wl_shm::REQ_CREATE_POOL,
+            self.core.shm_pool,
+            None,
+            &mut [new_id(), wl_argument { h: fd.as_raw_fd() }, int(len as i32)],
+        );
+        // wl_shm_pool.create_buffer(id, offset: int, width: int, height: int, stride: int, format: uint)
+        let proxy = self.send_new(
+            pool,
+            p::wl_shm_pool::REQ_CREATE_BUFFER,
+            self.core.buffer,
+            None,
+            &mut [new_id(), int(0), int(width as i32), int(height as i32), int(stride as i32), uint(SHM_FORMAT_ARGB8888)],
+        );
+        // The buffer keeps the memory alive. The pool object and our fd are
+        // not needed any more (libwayland made its own copy of the fd).
+        self.send_destroy(pool, p::wl_shm_pool::REQ_DESTROY);
+        drop(fd);
+        if proxy.is_null() {
+            return Err(Error("present: cannot create a wl_buffer".into()));
+        }
+        self.listen(proxy, Kind::Buffer);
+        trace!("wayland: new {}x{} shm buffer for window {}", width, height, self.windows[i].id.0);
+        self.windows[i].buffers.push(ShmBuffer { proxy, map, width, height, busy: false, stale: false });
+        Ok(self.windows[i].buffers.len() - 1)
+    }
+
+    // -- windows ------------------------------------------------------------
+
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<(), Error> {
+        if self.dead {
+            return Err(self.lost_error());
+        }
+        let surface = self.send_new(self.compositor, p::wl_compositor::REQ_CREATE_SURFACE, self.core.surface, None, &mut [new_id()]);
+        // xdg_wm_base.get_xdg_surface(id: new_id, surface: object)
+        let xdg_surface = self.send_new(
+            self.wm_base,
+            p::xdg_wm_base::REQ_GET_XDG_SURFACE,
+            &p::xdg_surface::INTERFACE.0,
+            None,
+            &mut [new_id(), obj(surface)],
+        );
+        let toplevel =
+            self.send_new(xdg_surface, p::xdg_surface::REQ_GET_TOPLEVEL, &p::xdg_toplevel::INTERFACE.0, None, &mut [new_id()]);
+        let mut win = Win {
+            id,
+            surface,
+            xdg_surface,
+            toplevel,
+            viewport: ptr::null_mut(),
+            fractional: ptr::null_mut(),
+            decoration: ptr::null_mut(),
+            width: desc.width.max(1),
+            height: desc.height.max(1),
+            pending_size: None,
+            configured: false,
+            scale120: None,
+            preferred_scale: None,
+            outputs: Vec::new(),
+            announced: None,
+            buffers: Vec::new(),
+            frame_callback: ptr::null_mut(),
+            redraw: false,
+            cursor: CursorIcon::Default,
+        };
+        if surface.is_null() || xdg_surface.is_null() || toplevel.is_null() {
+            self.destroy_window_objects(&mut win);
+            return Err(Error("cannot create Wayland surface objects".into()));
+        }
+        self.listen(surface, Kind::Surface);
+        self.listen(xdg_surface, Kind::XdgSurface);
+        self.listen(toplevel, Kind::Toplevel);
+
+        let title = cstring(&desc.title);
+        let app_id = cstring(&desc.app_id);
+        self.send(toplevel, p::xdg_toplevel::REQ_SET_TITLE, &mut [wl_argument { s: title.as_ptr() }]);
+        self.send(toplevel, p::xdg_toplevel::REQ_SET_APP_ID, &mut [wl_argument { s: app_id.as_ptr() }]);
+        if !desc.resizable {
+            let (w, h) = (int(win.width as i32), int(win.height as i32));
+            self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [w, h]);
+            self.send(toplevel, p::xdg_toplevel::REQ_SET_MAX_SIZE, &mut [w, h]);
+        }
+        if !self.decoration_manager.is_null() {
+            // zxdg_decoration_manager_v1.get_toplevel_decoration(id: new_id, toplevel: object)
+            win.decoration = self.send_new(
+                self.decoration_manager,
+                p::zxdg_decoration_manager_v1::REQ_GET_TOPLEVEL_DECORATION,
+                &p::zxdg_toplevel_decoration_v1::INTERFACE.0,
+                None,
+                &mut [new_id(), obj(toplevel)],
+            );
+            // Mode 2 = server side.
+            self.send(win.decoration, p::zxdg_toplevel_decoration_v1::REQ_SET_MODE, &mut [uint(2)]);
+        }
+        if !self.viewporter.is_null() {
+            // wp_viewporter.get_viewport(id: new_id, surface: object)
+            win.viewport = self.send_new(
+                self.viewporter,
+                p::wp_viewporter::REQ_GET_VIEWPORT,
+                &p::wp_viewport::INTERFACE.0,
+                None,
+                &mut [new_id(), obj(surface)],
+            );
+            if !win.viewport.is_null() && !self.fractional_manager.is_null() {
+                // wp_fractional_scale_manager_v1.get_fractional_scale(id: new_id, surface: object)
+                win.fractional = self.send_new(
+                    self.fractional_manager,
+                    p::wp_fractional_scale_manager_v1::REQ_GET_FRACTIONAL_SCALE,
+                    &p::wp_fractional_scale_v1::INTERFACE.0,
+                    None,
+                    &mut [new_id(), obj(surface)],
+                );
+                self.listen(win.fractional, Kind::FractionalScale);
+            }
+        }
+        // A commit without a buffer asks the compositor for the first configure.
+        self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
+        self.windows.push(win);
+
+        // Wait for that configure, so the caller sees the real size at once.
+        for _ in 0..8 {
+            if self.win_index(id).is_none_or(|i| self.windows[i].configured) {
+                break;
+            }
+            if let Err(e) = self.roundtrip() {
+                self.destroy_window(id);
+                return Err(e);
+            }
+        }
+        match self.win_index(id) {
+            Some(i) if self.windows[i].configured => Ok(()),
+            _ => {
+                self.destroy_window(id);
+                Err(Error("the compositor did not configure the window".into()))
+            }
+        }
+    }
+
+    /// Destroys the protocol objects of a window, children first.
+    fn destroy_window_objects(&self, w: &mut Win) {
+        self.free_proxy(w.frame_callback);
+        self.send_destroy(w.decoration, p::zxdg_toplevel_decoration_v1::REQ_DESTROY);
+        self.send_destroy(w.fractional, p::wp_fractional_scale_v1::REQ_DESTROY);
+        self.send_destroy(w.viewport, p::wp_viewport::REQ_DESTROY);
+        self.send_destroy(w.toplevel, p::xdg_toplevel::REQ_DESTROY);
+        self.send_destroy(w.xdg_surface, p::xdg_surface::REQ_DESTROY);
+        self.send_destroy(w.surface, p::wl_surface::REQ_DESTROY);
+        for b in w.buffers.drain(..) {
+            self.destroy_buffer(b);
+        }
+        w.frame_callback = ptr::null_mut();
+        w.decoration = ptr::null_mut();
+        w.fractional = ptr::null_mut();
+        w.viewport = ptr::null_mut();
+        w.toplevel = ptr::null_mut();
+        w.xdg_surface = ptr::null_mut();
+        w.surface = ptr::null_mut();
+    }
+
+    fn destroy_window(&mut self, id: WindowId) {
+        let Some(i) = self.win_index(id) else { return };
+        let mut w = self.windows.remove(i);
+        self.destroy_window_objects(&mut w);
+        if self.pointer_focus == Some(id) {
+            self.pointer_focus = None;
+        }
+        if self.keyboard_focus == Some(id) {
+            self.keyboard_focus = None;
+        }
+        if self.repeat.as_ref().is_some_and(|r| r.window == id) {
+            self.repeat = None;
+        }
+        self.flush();
+        trace!("wayland: window {} destroyed", id.0);
+    }
+
+    fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        if self.dead {
+            return Err(self.lost_error());
+        }
+        let i = self.win_index(id).ok_or_else(|| Error("present: the window is closed".into()))?;
+        let w = &self.windows[i];
+        let (surface, viewport) = (w.surface, w.viewport);
+        let (logical_w, logical_h) = (w.width, w.height);
+        let scale120 = self.scale120(w);
+        let int_scale = self.integer_scale(w);
+
+        // Without a viewport the buffer size must be a multiple of the
+        // integer scale. Pad with transparent pixels if it is not.
+        let (buf_w, buf_h) = if viewport.is_null() {
+            (width.next_multiple_of(int_scale), height.next_multiple_of(int_scale))
+        } else {
+            (width, height)
+        };
+        let bi = self.acquire_buffer(i, buf_w, buf_h)?;
+        let buffer = &self.windows[i].buffers[bi];
+        let proxy = buffer.proxy;
+        debug_assert!(buffer.map.len() >= buf_w as usize * buf_h as usize * 4);
+        for row in 0..height as usize {
+            let src = &pixels[row * stride as usize..][..width as usize];
+            // SAFETY: the mapping holds buf_w * buf_h pixels and
+            // width <= buf_w, row < height <= buf_h. It is page aligned, so
+            // aligned for u32. `src` cannot overlap our private mapping.
+            unsafe {
+                let dst = (buffer.map.as_mut_ptr() as *mut u32).add(row * buf_w as usize);
+                ptr::copy_nonoverlapping(src.as_ptr(), dst, width as usize);
+            }
+        }
+
+        // wl_surface.attach(buffer: object, x: int, y: int)
+        self.send(surface, p::wl_surface::REQ_ATTACH, &mut [obj(proxy), int(0), int(0)]);
+        if !viewport.is_null() {
+            // The viewport shows the buffer at the logical size, whatever
+            // the buffer size is. When the app used `ceil(logical * scale)`
+            // and the compositor expects the rounded size, crop to the
+            // rounded size. Then one buffer pixel is one screen pixel.
+            let expected = crate::physical_size(logical_w, logical_h, scale120 as f32 / 120.0);
+            let (crop_w, crop_h) = (round_scale120(logical_w, scale120), round_scale120(logical_h, scale120));
+            let crop = (width, height) == expected && crop_w <= width && crop_h <= height;
+            let source = if crop { [0.0, 0.0, crop_w as f64, crop_h as f64] } else { [-1.0; 4] };
+            self.send(viewport, p::wp_viewport::REQ_SET_SOURCE, &mut source.map(fixed));
+            self.send(viewport, p::wp_viewport::REQ_SET_DESTINATION, &mut [int(logical_w as i32), int(logical_h as i32)]);
+        } else if self.version(surface) >= 3 {
+            self.send(surface, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(int_scale as i32)]);
+        }
+        // Damage everything: (x, y, width, height).
+        let all = &mut [int(0), int(0), int(i32::MAX), int(i32::MAX)];
+        if self.version(surface) >= 4 {
+            self.send(surface, p::wl_surface::REQ_DAMAGE_BUFFER, all);
+        } else {
+            self.send(surface, p::wl_surface::REQ_DAMAGE, all);
+        }
+        // Ask to be told when the compositor wants the next frame. This
+        // paces `request_redraw`.
+        if self.windows[i].frame_callback.is_null() {
+            let cb = self.send_new(surface, p::wl_surface::REQ_FRAME, self.core.callback, None, &mut [new_id()]);
+            self.listen(cb, Kind::FrameCallback);
+            self.windows[i].frame_callback = cb;
+        }
+        self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
+        self.windows[i].buffers[bi].busy = true;
+        self.flush();
+        trace!("wayland: present {}x{} on window {} ({} buffers)", width, height, id.0, self.windows[i].buffers.len());
+        Ok(())
+    }
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        // Windows hold an `Rc` to us, so none is left by now. Be safe anyway.
+        for mut w in std::mem::take(&mut self.windows) {
+            self.destroy_window_objects(&mut w);
+        }
+        // Free our side of every remaining object. The server frees its
+        // side when the connection closes.
+        let proxies = [
+            self.cursor_device,
+            self.pointer,
+            self.keyboard,
+            self.seat,
+            self.cursor_manager,
+            self.decoration_manager,
+            self.fractional_manager,
+            self.viewporter,
+            self.wm_base,
+            self.shm,
+            self.compositor,
+            self.registry,
+        ];
+        let outputs = std::mem::take(&mut self.outputs);
+        for proxy in proxies.into_iter().chain(outputs.into_iter().map(|o| o.proxy)) {
+            self.free_proxy(proxy);
+        }
+        // SAFETY: the display is valid and no proxy is used after this.
+        // The capture queue and the library are still alive: they are
+        // fields and drop after this function.
+        unsafe {
+            (self.wl.wl_display_flush)(self.display);
+            (self.wl.wl_display_disconnect)(self.display);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backend and window objects
+// ---------------------------------------------------------------------------
+
+pub struct WaylandBackend {
+    conn: Rc<RefCell<Conn>>,
+    wake: Arc<WakeFd>,
+}
+
+impl WaylandBackend {
+    pub fn connect() -> Result<WaylandBackend, Error> {
+        let wl = WaylandLib::load(&["libwayland-client.so.0", "libwayland-client.so"])?;
+        let xkb = Keyboard::new()?;
+        let table = |name: &CStr| wl.lib.symbol(name).map(|p| p as *const wl_interface);
+        let core = CoreInterfaces {
+            registry: table(c"wl_registry_interface")?,
+            compositor: table(c"wl_compositor_interface")?,
+            surface: table(c"wl_surface_interface")?,
+            shm: table(c"wl_shm_interface")?,
+            shm_pool: table(c"wl_shm_pool_interface")?,
+            buffer: table(c"wl_buffer_interface")?,
+            seat: table(c"wl_seat_interface")?,
+            pointer: table(c"wl_pointer_interface")?,
+            keyboard: table(c"wl_keyboard_interface")?,
+            output: table(c"wl_output_interface")?,
+            callback: table(c"wl_callback_interface")?,
+        };
+        let wake = WakeFd::new()?;
+        // SAFETY: null means "use WAYLAND_DISPLAY / WAYLAND_SOCKET".
+        let display = unsafe { (wl.wl_display_connect)(ptr::null()) };
+        if display.is_null() {
+            let name = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
+            return Err(Error(format!(
+                "cannot connect to the Wayland display {name:?}: {}",
+                std::io::Error::last_os_error()
+            )));
+        }
+        // From here `Conn::drop` cleans up on every error path.
+        let mut conn = Conn {
+            display,
+            core,
+            registry: ptr::null_mut(),
+            compositor: ptr::null_mut(),
+            shm: ptr::null_mut(),
+            wm_base: ptr::null_mut(),
+            seat: ptr::null_mut(),
+            viewporter: ptr::null_mut(),
+            fractional_manager: ptr::null_mut(),
+            decoration_manager: ptr::null_mut(),
+            cursor_manager: ptr::null_mut(),
+            pointer: ptr::null_mut(),
+            keyboard: ptr::null_mut(),
+            cursor_device: ptr::null_mut(),
+            outputs: Vec::new(),
+            windows: Vec::new(),
+            events: Vec::new(),
+            pointer_focus: None,
+            pointer_pos: (0.0, 0.0),
+            enter_serial: 0,
+            axis: AxisFrame::default(),
+            keyboard_focus: None,
+            mods: Modifiers::default(),
+            repeat: None,
+            repeat_rate: 25,
+            repeat_delay: 600,
+            dead: false,
+            wake: wake.clone(),
+            xkb,
+            capture: Capture::new(),
+            wl,
+        };
+        // wl_display.get_registry(registry: new_id)
+        conn.registry = conn.send_new(display, p::wl_display::REQ_GET_REGISTRY, conn.core.registry, None, &mut [new_id()]);
+        if conn.registry.is_null() {
+            return Err(Error("cannot create the Wayland registry".into()));
+        }
+        conn.listen(conn.registry, Kind::Registry);
+        // First round trip: the list of globals (we bind them as they come).
+        // Second: the first events of those globals (seat capabilities,
+        // output scales).
+        conn.roundtrip()?;
+        conn.roundtrip()?;
+        for (proxy, name) in [(conn.compositor, "wl_compositor"), (conn.shm, "wl_shm"), (conn.wm_base, "xdg_wm_base")] {
+            if proxy.is_null() {
+                return Err(Error(format!("the Wayland compositor does not support {name}")));
+            }
+        }
+        trace!(
+            "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {})",
+            !conn.viewporter.is_null(),
+            !conn.fractional_manager.is_null(),
+            !conn.decoration_manager.is_null(),
+            !conn.cursor_manager.is_null()
+        );
+        Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake })
+    }
+}
+
+impl BackendImpl for WaylandBackend {
+    fn kind(&self) -> Backend {
+        Backend::Wayland
+    }
+
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
+        self.conn.borrow_mut().create_window(id, desc)?;
+        Ok(Box::new(WaylandWindow { conn: self.conn.clone(), id }))
+    }
+
+    fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event> {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut conn = self.conn.borrow_mut();
+        let mut woken = false;
+        // Even with a zero timeout we look at the socket once.
+        let mut polled = false;
+        loop {
+            conn.dispatch_pending();
+            conn.collect_redraws();
+            let now = Instant::now();
+            conn.fire_repeat(now);
+            if !conn.events.is_empty() || woken {
+                break;
+            }
+            let mut wait = deadline.map(|d| d.saturating_duration_since(now));
+            if polled && wait.is_some_and(|w| w.is_zero()) {
+                break;
+            }
+            if let Some(r) = &conn.repeat {
+                let until = r.next.saturating_duration_since(now);
+                wait = Some(wait.map_or(until, |w| w.min(until)));
+            }
+            woken = conn.poll(wait);
+            polled = true;
+        }
+        std::mem::take(&mut conn.events)
+    }
+
+    fn inject(&mut self, event: Event) {
+        self.conn.borrow_mut().events.push(event);
+    }
+
+    fn waker(&self) -> Arc<dyn WakeImpl> {
+        self.wake.clone()
+    }
+}
+
+struct WaylandWindow {
+    conn: Rc<RefCell<Conn>>,
+    id: WindowId,
+}
+
+impl WindowImpl for WaylandWindow {
+    fn id(&self) -> WindowId {
+        self.id
+    }
+
+    fn size(&self) -> (u32, u32, f32) {
+        let conn = self.conn.borrow();
+        match conn.win_index(self.id) {
+            Some(i) => {
+                let w = &conn.windows[i];
+                (w.width, w.height, conn.scale120(w) as f32 / 120.0)
+            }
+            None => (1, 1, 1.0),
+        }
+    }
+
+    fn set_title(&mut self, title: &str) {
+        let conn = self.conn.borrow();
+        if let Some(i) = conn.win_index(self.id) {
+            let title = cstring(title);
+            conn.send(conn.windows[i].toplevel, p::xdg_toplevel::REQ_SET_TITLE, &mut [wl_argument { s: title.as_ptr() }]);
+            conn.flush();
+        }
+    }
+
+    fn set_cursor(&mut self, cursor: CursorIcon) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && conn.windows[i].cursor != cursor
+        {
+            conn.windows[i].cursor = cursor;
+            conn.apply_cursor(self.id);
+            conn.flush();
+        }
+    }
+
+    fn request_redraw(&mut self) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id) {
+            conn.windows[i].redraw = true;
+        }
+    }
+
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
+    }
+
+    fn raw_handle(&self) -> RawHandle {
+        let conn = self.conn.borrow();
+        let surface = conn.win_index(self.id).map_or(ptr::null_mut(), |i| conn.windows[i].surface);
+        RawHandle::Wayland { display: conn.display.cast(), surface: surface.cast() }
+    }
+}
+
+impl Drop for WaylandWindow {
+    fn drop(&mut self) {
+        self.conn.borrow_mut().destroy_window(self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_shapes_match_the_protocol() {
+        assert_eq!(cursor_shape(CursorIcon::Default), 1);
+        assert_eq!(cursor_shape(CursorIcon::Pointer), 4);
+        assert_eq!(cursor_shape(CursorIcon::Crosshair), 8);
+        assert_eq!(cursor_shape(CursorIcon::Text), 9);
+        assert_eq!(cursor_shape(CursorIcon::Move), 13);
+        assert_eq!(cursor_shape(CursorIcon::NotAllowed), 15);
+        assert_eq!(cursor_shape(CursorIcon::Grab), 16);
+        assert_eq!(cursor_shape(CursorIcon::Grabbing), 17);
+        assert_eq!(cursor_shape(CursorIcon::ResizeHorizontal), 26);
+        assert_eq!(cursor_shape(CursorIcon::ResizeVertical), 27);
+        assert_eq!(cursor_shape(CursorIcon::ResizeNesw), 28);
+        assert_eq!(cursor_shape(CursorIcon::ResizeNwse), 29);
+    }
+
+    #[test]
+    fn evdev_buttons() {
+        assert_eq!(mouse_button(0x110), MouseButton::Left);
+        assert_eq!(mouse_button(0x111), MouseButton::Right);
+        assert_eq!(mouse_button(0x112), MouseButton::Middle);
+        assert_eq!(mouse_button(0x113), MouseButton::Other(0x113));
+    }
+
+    #[test]
+    fn fractional_scale_rounding() {
+        // 120 = scale 1, 150 = 1.25, 180 = 1.5.
+        assert_eq!(round_scale120(800, 120), 800);
+        assert_eq!(round_scale120(801, 150), 1001); // 1001.25
+        assert_eq!(round_scale120(803, 150), 1004); // 1003.75
+        assert_eq!(round_scale120(101, 180), 152); // 151.5 rounds up
+        assert_eq!(round_scale120(0, 120), 1);
+        // The rounded size never exceeds the `ceil` size that apps present.
+        for w in 1..3000u32 {
+            for s in [120u32, 135, 150, 165, 180, 210, 240, 360] {
+                let ceil = crate::physical_size(w, 1, s as f32 / 120.0).0;
+                assert_eq!(ceil as u64, (w as u64 * s as u64).div_ceil(120), "{w} at {s}");
+                assert!(round_scale120(w, s) <= ceil);
+            }
+        }
+    }
+
+    #[test]
+    fn wheel_deltas() {
+        // Touchpad: pixel values pass through. Axis 0 is vertical.
+        let f = AxisFrame { px: [12.5, -3.0], ..AxisFrame::default() };
+        assert_eq!(f.deltas(), (-3.0, 12.5));
+        // Wheel with value120: one notch down, half a notch left.
+        let f = AxisFrame { px: [15.0, -7.5], v120: [120, -60], discrete: [0, 0] };
+        assert_eq!(f.deltas(), (-WHEEL_NOTCH_PX / 2.0, WHEEL_NOTCH_PX));
+        // Old seats: discrete steps.
+        let f = AxisFrame { px: [-30.0, 0.0], v120: [0, 0], discrete: [-2, 0] };
+        assert_eq!(f.deltas(), (0.0, -2.0 * WHEEL_NOTCH_PX));
+    }
+
+    #[test]
+    fn interface_tables_are_consistent() {
+        let t = &p::xdg_toplevel::INTERFACE.0;
+        assert_eq!(t.method_count, 14);
+        assert_eq!(t.event_count, 4);
+        // SAFETY: the tables are static and hold `*_count` entries.
+        unsafe {
+            assert_eq!(CStr::from_ptr(t.name), c"xdg_toplevel");
+            let m = &*t.methods.add(p::xdg_toplevel::REQ_SET_TITLE as usize);
+            assert_eq!(CStr::from_ptr(m.name), c"set_title");
+            assert_eq!(CStr::from_ptr(m.signature), c"s");
+            let e = &*t.events.add(p::xdg_toplevel::EV_CONFIGURE as usize);
+            assert_eq!(CStr::from_ptr(e.signature), c"iia");
+            let s = &p::xdg_surface::INTERFACE.0;
+            let m = &*s.methods.add(p::xdg_surface::REQ_ACK_CONFIGURE as usize);
+            assert_eq!(CStr::from_ptr(m.name), c"ack_configure");
+        }
+    }
+}

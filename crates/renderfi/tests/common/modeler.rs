@@ -25,6 +25,7 @@ pub fn load(ui: &mut Ui, theme: &str, lang: &str) -> NodeId {
     }
     ui.set_stylesheet("modeler", &read("modeler.css")).unwrap_or_else(|e| panic!("modeler.css: {e:?}"));
     ui.set_language_text(lang, &read(&format!("lang/{lang}.lang")));
+    ui.set_data("status.args", "name=Cube; verts=8");
     let root = ui.load_markup(&read("modeler.rfml")).unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     root

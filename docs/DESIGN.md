@@ -125,6 +125,33 @@ A scriptable editor is one use case, not the product. The core supports it with:
   plugins: it is sandboxed, any language can target it, and WAMR's interpreter
   and ahead-of-time compiler work on iOS.
 
+### 2.4.1 Reactive data (fine grained)
+
+- Markup binds a property to a data path: `text={scene.selected}`,
+  `width={layout.panel}`. `Ui::set_data(path, value)` stores the value and
+  sets exactly the bound properties, through the normal `set` path, so value
+  conversion and errors behave as usual.
+- There is no virtual tree and no diffing. The tree is retained, so a
+  change goes straight to the properties that use it, like SolidJS signals.
+  This is the fastest model and needs no framework on top.
+- Next: lists bound to data (`each={scene.nodes}` with a template and keys),
+  computed values, and setting data from other threads through `Remote`.
+
+### 2.4.2 Built-in behaviour
+
+- `input`: a one-line text field with caret, selection, typing,
+  Backspace/Delete, word moves (Ctrl), Home/End, Shift to extend, mouse
+  click and drag, scrolling to keep the caret visible, and `on-change` /
+  `on-submit` actions. The app owns the clipboard (`selected_text`,
+  `insert_text`).
+- `splitter`: drag to resize the node named in `resizes`, clamped by that
+  node's `min-*` and `max-*`. This is the first piece of docking.
+- Input never calls app code. It returns named actions (`on-click="save"`),
+  the same in every language.
+- Paint-only changes (hover colors, color transitions, theme colors) keep the
+  layout: styles are recomputed, and layout runs only if a layout-relevant
+  value changed.
+
 ### 2.5 Layout conventions
 
 - Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing
@@ -204,11 +231,22 @@ older or equal minor version.
   thread count and SIMD level, which makes it the reference for golden tests,
   headless CI and the AI self-check loop, and the fallback when no GPU is
   available.
-- **GPU backends.** Vulkan (Windows, Linux, Android) and Metal (macOS, iOS) first,
-  then D3D12, with GLES 3 as a possible Android fallback. There is no wgpu: a thin
-  rendering layer of our own. UI shaders (fewer than 10) are written once in GLSL,
-  compiled to SPIR-V, translated offline to MSL and DXIL, and compiled to C for
-  fatmap with `fm-spirvc`.
+- **GPU backends render everything natively.** fatmap is only the
+  reference: CI, headless rendering, golden tests, and machines without a
+  usable GPU.
+  | OS | backend |
+  |---|---|
+  | Linux | Vulkan |
+  | Windows | D3D12 |
+  | macOS, iOS | Metal |
+  | Android | Vulkan (GLES 3 fallback for old drivers) |
+
+  There is no wgpu: each backend is thin. The API-neutral work lives once in
+  `rf-render::gpu`: display list → instanced quads (rounded rects and borders
+  drawn with SDF in the shader), glyph and path atlases (rasterized by
+  fatmap, uploaded), and clips. A backend only uploads and draws. UI shaders
+  are written once in GLSL, compiled to SPIR-V offline (`.spv` files are
+  checked in), and translated to MSL/DXIL for Metal/D3D12.
 - **Hybrid.** On GPU backends, fatmap rasterizes glyphs, icons and complex paths
   into atlases on worker threads and the GPU composites them. That removes the
   need for a GPU path renderer early on.

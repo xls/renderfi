@@ -14,7 +14,8 @@
 pub mod generated;
 
 use generated::*;
-use renderfi::{Atom, Error, Kind, Length, NodeId, Op, Remote, TypeId, Ui, Value};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use std::collections::VecDeque;
 use renderfi::{LengthUnit, Registry};
 use std::cell::{RefCell, UnsafeCell};
 use std::ffi::{CString, c_char, c_void};
@@ -41,6 +42,9 @@ struct CContext {
     remote: Remote,
     registry: Arc<Registry>,
     types: Vec<TypeC>,
+    /// Owner thread only: actions waiting for rfNextAction, and the one last
+    /// returned (it keeps the name string alive).
+    actions: UnsafeCell<(VecDeque<Action>, Option<Action>)>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -59,6 +63,8 @@ impl CContext {
 }
 
 thread_local! {
+    /// Message of the last failed call on this thread (rfGetLastError).
+    static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
     /// Open transactions of this thread, per context.
     static TX: RefCell<Vec<(usize, renderfi::Transaction)>> = const { RefCell::new(Vec::new()) };
 }
@@ -74,6 +80,26 @@ fn err(e: &Error) -> RfResult {
         Error::ReadOnly => RF_ERROR_READ_ONLY,
         Error::Cycle => RF_ERROR_CYCLE,
     }
+}
+
+/// Remember `msg` for rfGetLastError and return `code`.
+fn fail(code: RfResult, msg: impl Into<String>) -> RfResult {
+    LAST_ERROR.with(|e| *e.borrow_mut() = msg.into());
+    code
+}
+
+fn fail_diags(d: &[renderfi::Diagnostic]) -> RfResult {
+    let msg: Vec<String> = d.iter().map(|d| format!("{}:{}: {}", d.pos.line, d.pos.col, d.message)).collect();
+    fail(RF_ERROR_PARSE, msg.join("\n"))
+}
+
+/// The UI, for owner-thread functions. Err is the result code to return.
+unsafe fn owner_ui<'a>(context: RfContext) -> Result<(&'a CContext, &'a mut Ui), RfResult> {
+    let c = unsafe { ctx_ref(context) }.ok_or(RF_ERROR_INVALID_HANDLE)?;
+    if !c.is_owner() {
+        return Err(RF_ERROR_WRONG_THREAD);
+    }
+    Ok((c, unsafe { c.ui() }))
 }
 
 fn guard(f: impl FnOnce() -> RfResult) -> RfResult {
@@ -278,6 +304,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             remote,
             registry,
             types,
+            actions: UnsafeCell::new((VecDeque::new(), None)),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -617,6 +644,204 @@ pub unsafe extern "C" fn rfRenderToPng(context: RfContext, pInfo: *const RfRende
             Ok(_) => RF_SUCCESS,
             Err(_) => RF_ERROR_IO,
         }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetLastError(_context: RfContext, pMessage: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    if pMessage.is_null() || pLength.is_null() {
+        return RF_ERROR_INVALID_ARGUMENT;
+    }
+    LAST_ERROR.with(|e| {
+        let e = e.borrow();
+        unsafe {
+            *pMessage = e.as_ptr() as *const c_char;
+            *pLength = e.len();
+        }
+    });
+    RF_SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadMarkup(context: RfContext, source: *const c_char, sourceLength: usize, pRoot: *mut RfNode) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let (Some(src), false) = (unsafe { str_arg(source, sourceLength) }, pRoot.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        match ui.load_markup(src) {
+            Ok(root) => {
+                unsafe { *pRoot = root.0 };
+                RF_SUCCESS
+            }
+            Err(d) => fail_diags(&d),
+        }
+    })
+}
+
+/// Shared body of the functions that take two strings.
+unsafe fn two_strings(context: RfContext, a: (*const c_char, usize), b: (*const c_char, usize), f: impl FnOnce(&mut Ui, &str, &str) -> RfResult) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        match (unsafe { str_arg(a.0, a.1) }, unsafe { str_arg(b.0, b.1) }) {
+            (Some(x), Some(y)) => f(ui, x, y),
+            _ => RF_ERROR_INVALID_ARGUMENT,
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetStylesheet(context: RfContext, name: *const c_char, nameLength: usize, css: *const c_char, cssLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (name, nameLength), (css, cssLength), |ui, n, c| match ui.set_stylesheet(n, c) {
+            Ok(()) => RF_SUCCESS,
+            Err(d) => fail_diags(&d),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetLanguageText(context: RfContext, code: *const c_char, codeLength: usize, table: *const c_char, tableLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (code, codeLength), (table, tableLength), |ui, c, t| {
+            ui.set_language_text(c, t);
+            RF_SUCCESS
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfAddSvg(context: RfContext, name: *const c_char, nameLength: usize, source: *const c_char, sourceLength: usize) -> RfResult {
+    unsafe {
+        two_strings(context, (name, nameLength), (source, sourceLength), |ui, n, src| match ui.add_svg(n, src) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_PARSE, format!("{}:{}: {}", e.line, e.col, e.message)),
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, pathLength: usize, pValue: *const RfValue) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let (Some(p), false) = (unsafe { str_arg(path, pathLength) }, pValue.is_null()) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(v) = value_from_c(unsafe { &*pValue }) else { return RF_ERROR_INVALID_ARGUMENT };
+        match ui.set_data(p, v).first() {
+            None => RF_SUCCESS,
+            Some((_, e)) => fail(err(e), format!("a property bound to '{p}' rejected the value: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfBind(context: RfContext, node: RfNode, property: RfAtom, path: *const c_char, pathLength: usize) -> RfResult {
+    guard(|| {
+        let (c, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(p) = (unsafe { str_arg(path, pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(prop) = c.remote.atom_name(Atom(property)) else { return RF_ERROR_UNKNOWN_PROPERTY };
+        match ui.bind(NodeId(node), &prop, p) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(err(&e), e.to_string()),
+        }
+    })
+}
+
+fn input_from_c(e: &RfInputEvent) -> Option<Input> {
+    let mods = Modifiers {
+        shift: e.modifiers & RF_MODIFIER_SHIFT_BIT != 0,
+        ctrl: e.modifiers & RF_MODIFIER_CTRL_BIT != 0,
+        alt: e.modifiers & RF_MODIFIER_ALT_BIT != 0,
+        logo: e.modifiers & RF_MODIFIER_LOGO_BIT != 0,
+    };
+    let button = match e.button {
+        0 => PointerButton::Primary,
+        1 => PointerButton::Secondary,
+        2 => PointerButton::Middle,
+        n => PointerButton::Other(n as u16),
+    };
+    let key = || -> Option<Key> {
+        Some(match e.key {
+            RF_KEY_CHARACTER => Key::Char(char::from_u32(e.character)?),
+            RF_KEY_ENTER => Key::Enter,
+            RF_KEY_TAB => Key::Tab,
+            RF_KEY_BACKSPACE => Key::Backspace,
+            RF_KEY_DELETE => Key::Delete,
+            RF_KEY_ESCAPE => Key::Escape,
+            RF_KEY_LEFT => Key::Left,
+            RF_KEY_RIGHT => Key::Right,
+            RF_KEY_UP => Key::Up,
+            RF_KEY_DOWN => Key::Down,
+            RF_KEY_HOME => Key::Home,
+            RF_KEY_END => Key::End,
+            RF_KEY_PAGE_UP => Key::PageUp,
+            RF_KEY_PAGE_DOWN => Key::PageDown,
+            other => Key::Other(other as u32),
+        })
+    };
+    Some(match e.r#type {
+        RF_INPUT_POINTER_MOVE => Input::PointerMove { x: e.x, y: e.y },
+        RF_INPUT_POINTER_DOWN => Input::PointerDown { x: e.x, y: e.y, button, mods },
+        RF_INPUT_POINTER_UP => Input::PointerUp { x: e.x, y: e.y, button },
+        RF_INPUT_POINTER_LEAVE => Input::PointerLeave,
+        RF_INPUT_WHEEL => Input::Wheel { dx: e.dx, dy: e.dy },
+        RF_INPUT_KEY_DOWN => Input::Key { key: key()?, pressed: true, mods },
+        RF_INPUT_KEY_UP => Input::Key { key: key()?, pressed: false, mods },
+        RF_INPUT_TEXT => Input::Text(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
+        _ => return None,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfInput(context: RfContext, pEvent: *const RfInputEvent) -> RfResult {
+    guard(|| {
+        let (c, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pEvent.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let Some(input) = input_from_c(unsafe { &*pEvent }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let actions = ui.input(input);
+        unsafe { (*c.actions.get()).0.extend(actions) };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction) -> RfResult {
+    guard(|| {
+        let (c, _) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pAction.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let q = unsafe { &mut *c.actions.get() };
+        let Some(a) = q.0.pop_front() else { return RF_EMPTY };
+        let event = match a.event {
+            "press" => RF_ACTION_PRESS,
+            "release" => RF_ACTION_RELEASE,
+            "change" => RF_ACTION_CHANGE,
+            "submit" => RF_ACTION_SUBMIT,
+            _ => RF_ACTION_CLICK,
+        };
+        unsafe {
+            *pAction = RfAction { event, name: a.name.as_ptr() as *const c_char, nameLength: a.name.len(), node: a.node.0, target: a.target.0 };
+        }
+        q.1 = Some(a); // keep the name alive for the caller
+        RF_SUCCESS
     })
 }
 

@@ -52,6 +52,7 @@ typedef enum RfResult {
     RF_SUCCESS = 0, /* The call succeeded. */
     RF_INCOMPLETE = 1, /* The output array was too small; the count holds the number written. */
     RF_QUEUED = 2, /* Called off the owner thread: the change was queued for the next frame. */
+    RF_EMPTY = 3, /* Nothing to return (for example no more actions). */
     RF_ERROR_INVALID_ARGUMENT = -1, /* A pointer was NULL or a value out of range. */
     RF_ERROR_INVALID_HANDLE = -2, /* A context or node handle is invalid or was destroyed. */
     RF_ERROR_WRONG_THREAD = -3, /* An owner-thread function was called from another thread. */
@@ -63,6 +64,7 @@ typedef enum RfResult {
     RF_ERROR_CYCLE = -9, /* The operation would make a node its own ancestor. */
     RF_ERROR_READ_ONLY = -10, /* The property is computed by the engine and cannot be set. */
     RF_ERROR_INTERNAL = -11, /* An internal error (a bug was caught at the API boundary). */
+    RF_ERROR_PARSE = -12, /* Markup, CSS or SVG could not be parsed; rfGetLastError has the details. */
     RF_RESULT_MAX_ENUM = 0x7FFFFFFF
 } RfResult;
 
@@ -74,6 +76,59 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
+
+/* Kind of an RfInputEvent. */
+typedef enum RfInputType {
+    RF_INPUT_POINTER_MOVE = 0, /* x, y */
+    RF_INPUT_POINTER_DOWN = 1, /* x, y, button, modifiers */
+    RF_INPUT_POINTER_UP = 2, /* x, y, button */
+    RF_INPUT_POINTER_LEAVE = 3,
+    RF_INPUT_WHEEL = 4, /* dx, dy (positive dy scrolls content up) */
+    RF_INPUT_KEY_DOWN = 5, /* key, modifiers */
+    RF_INPUT_KEY_UP = 6, /* key, modifiers */
+    RF_INPUT_TEXT = 7, /* text + textLength: committed text (typing, IME) */
+    RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfInputType;
+
+/* Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character. */
+typedef enum RfKey {
+    RF_KEY_UNKNOWN = 0,
+    RF_KEY_CHARACTER = 1,
+    RF_KEY_ENTER = 2,
+    RF_KEY_TAB = 3,
+    RF_KEY_BACKSPACE = 4,
+    RF_KEY_DELETE = 5,
+    RF_KEY_ESCAPE = 6,
+    RF_KEY_LEFT = 7,
+    RF_KEY_RIGHT = 8,
+    RF_KEY_UP = 9,
+    RF_KEY_DOWN = 10,
+    RF_KEY_HOME = 11,
+    RF_KEY_END = 12,
+    RF_KEY_PAGE_UP = 13,
+    RF_KEY_PAGE_DOWN = 14,
+    RF_KEY_MAX_ENUM = 0x7FFFFFFF
+} RfKey;
+
+/* Modifier keys held during an input event. */
+typedef enum RfModifierFlagBits {
+    RF_MODIFIER_SHIFT_BIT = 0x00000001,
+    RF_MODIFIER_CTRL_BIT = 0x00000002,
+    RF_MODIFIER_ALT_BIT = 0x00000004,
+    RF_MODIFIER_LOGO_BIT = 0x00000008, /* Super / Command / Windows. */
+    RF_MODIFIER_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
+} RfModifierFlagBits;
+typedef uint32_t RfModifierFlags;
+
+/* What triggered an RfAction. */
+typedef enum RfActionEvent {
+    RF_ACTION_CLICK = 0, /* on-click */
+    RF_ACTION_PRESS = 1, /* on-press */
+    RF_ACTION_RELEASE = 2, /* on-release */
+    RF_ACTION_CHANGE = 3, /* on-change (input edited) */
+    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input) */
+    RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
+} RfActionEvent;
 
 /* Kind of an RfValue. */
 typedef enum RfValueType {
@@ -126,6 +181,30 @@ typedef struct RfRect {
     float width;
     float height;
 } RfRect;
+
+/* One input event in logical pixels. Fields not used by the type are ignored. */
+typedef struct RfInputEvent {
+    RfInputType type;
+    float x;
+    float y;
+    float dx;
+    float dy;
+    uint32_t button; /* 0 = primary, 1 = secondary, 2 = middle. */
+    RfKey key;
+    uint32_t character; /* Unicode code point for RF_KEY_CHARACTER. */
+    RfModifierFlags modifiers;
+    const char* text; /* RF_INPUT_TEXT: UTF-8. */
+    size_t textLength;
+} RfInputEvent;
+
+/* Something the user did that the app may act on (see the on-* properties). */
+typedef struct RfAction {
+    RfActionEvent event;
+    const char* name; /* The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate. */
+    size_t nameLength;
+    RfNode node; /* The node with the handler. */
+    RfNode target; /* The deepest node under the pointer. */
+} RfAction;
 
 /* Parameters for rfCreateContext. */
 typedef struct RfContextCreateInfo {
@@ -193,6 +272,15 @@ typedef RfResult (RF_CALL *PFN_rfSetProperty)(RfContext context, RfNode node, Rf
 typedef RfResult (RF_CALL *PFN_rfGetProperty)(RfContext context, RfNode node, RfAtom property, RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfUpdate)(RfContext context, float width, float height);
 typedef RfResult (RF_CALL *PFN_rfGetLayout)(RfContext context, RfNode node, RfRect* pRect);
+typedef RfResult (RF_CALL *PFN_rfGetLastError)(RfContext context, const char** pMessage, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfLoadMarkup)(RfContext context, const char* source, size_t sourceLength, RfNode* pRoot);
+typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
+typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
+typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
+typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
 
 /* Version of the implementation, as RF_MAKE_API_VERSION. [thread: free] */
@@ -282,6 +370,54 @@ RF_API RfResult RF_CALL rfUpdate(RfContext context, float width, float height);
  * pRect (out)
  */
 RF_API RfResult RF_CALL rfGetLayout(RfContext context, RfNode node, RfRect* pRect);
+
+/* The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call. [thread: free]
+ * pMessage (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfGetLastError(RfContext context, const char** pMessage, size_t* pLength);
+
+/* Build markup into a new detached node tree. Its <style> blocks become a stylesheet. [thread: owner]
+ * source (in, len=sourceLength)
+ * pRoot (out)
+ */
+RF_API RfResult RF_CALL rfLoadMarkup(RfContext context, const char* source, size_t sourceLength, RfNode* pRoot);
+
+/* Add or replace a named stylesheet (replacing keeps its cascade position: themes). [thread: owner]
+ * name (in, len=nameLength)
+ * css (in, len=cssLength)
+ */
+RF_API RfResult RF_CALL rfSetStylesheet(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
+
+/* Use a language table given as 'key = value' lines for text-key properties. [thread: owner]
+ * code (in, len=codeLength)
+ * table (in, len=tableLength)
+ */
+RF_API RfResult RF_CALL rfSetLanguageText(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+
+/* Register an SVG under a name for <svg src='name'/>. [thread: owner]
+ * name (in, len=nameLength)
+ * source (in, len=sourceLength)
+ */
+RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
+
+/* Set a data value; every property bound to the path ({path} in markup) updates. [thread: owner]
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfSetData(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
+
+/* Bind a node property to a data path. [thread: owner]
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
+
+/* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
+RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
+
+/* Take the next queued action, or RF_EMPTY. [thread: owner]
+ * pAction (out)
+ */
+RF_API RfResult RF_CALL rfNextAction(RfContext context, RfAction* pAction);
 
 /* Update and render the root headlessly (CPU backend) into a PNG. [thread: owner] */
 RF_API RfResult RF_CALL rfRenderToPng(RfContext context, const RfRenderToPngInfo* pInfo);

@@ -39,8 +39,13 @@
           background-color: #8a8f9a; border-width: 2; border-color: #ffa040 }
 .view.active .object { border-radius: 10 }
 
+/* splitters: drag to resize the inspector and the animator */
+.splitter-x { width: 4; flex-shrink: 0; cursor: ew-resize; background-color: var(--bg) }
+.splitter-y { height: 4; flex-shrink: 0; cursor: ns-resize; background-color: var(--bg) }
+.splitter-x:hover, .splitter-y:hover { background-color: var(--accent) }
+
 /* inspector */
-.inspector { width: 320; flex-direction: column; padding: 6; gap: 4; background-color: var(--panel); overflow: scroll }
+.inspector { width: 320; min-width: 200; max-width: 600; flex-shrink: 0; flex-direction: column; padding: 6; gap: 4; background-color: var(--panel); overflow: scroll }
 .section { height: 24; flex-shrink: 0; flex-direction: row; align-items: center; padding: 0 8; gap: 6;
            background-color: var(--header); border-radius: 3; font-weight: bold; cursor: pointer }
 .section-body { flex-direction: column; flex-shrink: 0; padding: 6 8; gap: 4 }
@@ -57,8 +62,12 @@
          font-family: mono; font-size: 11 }
 .field:hover { border-color: var(--accent) }
 
+.search { height: 22; padding: 0 6; margin: 0 0 4 0; border-radius: 3; background-color: var(--field);
+          border-width: 1; border-color: var(--line); justify-content: center; cursor: text; overflow: hidden }
+.search:hover, .search:focus { border-color: var(--accent) }
+
 /* animator */
-.animator { height: 190; flex-direction: column; background-color: var(--panel) }
+.animator { height: 190; min-height: 80; max-height: 500; flex-direction: column; background-color: var(--panel) }
 .anim-bar { height: 30; flex-direction: row; align-items: center; gap: 6; padding: 0 8; background-color: var(--header) }
 .frame { font-family: mono; margin: 0 12 }
 .anim-body { flex-grow: 1; flex-direction: row; min-height: 0 }

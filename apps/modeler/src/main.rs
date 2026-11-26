@@ -1,0 +1,258 @@
+//! The markup modeler in a real window: hover, click, scroll, themes, languages.
+//!
+//!   cargo run --release -p modeler
+//!
+//! Keys: T = switch theme, L = switch language, Esc = quit.
+//! Click tools, buttons, views, outliner rows and keyframes; click section
+//! headers to open and close them; scroll the inspector with the wheel.
+//!
+//! This file is the app. renderfi itself has no OS code: the example maps
+//! rf-platform events to renderfi input and shows the rendered pixels.
+
+#[path = "../../../crates/renderfi/tests/common/modeler.rs"]
+mod modeler;
+
+use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui, Value, atoms};
+use rf_platform as pf;
+use std::time::Instant;
+
+fn main() {
+    let mut platform = match pf::Platform::new() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("cannot open a window: {e}");
+            std::process::exit(1);
+        }
+    };
+    let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), ..Default::default() };
+    let mut window = platform.create_window(&desc).expect("create window");
+    println!("backend: {:?}", platform.backend());
+
+    let mut ui = Ui::new();
+    let mut app = App { theme: "dark", lang: "en" };
+    modeler::load(&mut ui, app.theme, app.lang);
+
+    let mut surface: Option<Surface> = None;
+    let mut dirty = true;
+    let mut force = true;
+    let mut last_cursor = pf::CursorIcon::Default;
+    let auto_close = std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok());
+    let started = Instant::now();
+
+    'run: loop {
+        // wake up for running transitions; otherwise sleep until an event
+        let timeout = if ui.is_animating() {
+            Some(std::time::Duration::from_millis(4))
+        } else {
+            auto_close.map(|_| std::time::Duration::from_millis(50))
+        };
+        let _ = dirty;
+        for event in platform.wait_events(timeout) {
+            let actions = match event {
+                pf::Event::CloseRequested { .. } => break 'run,
+                pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
+                    force = true;
+                    Vec::new()
+                }
+                pf::Event::PointerMoved { x, y, .. } => ui.input(Input::PointerMove { x, y }),
+                pf::Event::PointerLeft { .. } => ui.input(Input::PointerLeave),
+                pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
+                    let button = match button {
+                        pf::MouseButton::Left => PointerButton::Primary,
+                        pf::MouseButton::Right => PointerButton::Secondary,
+                        pf::MouseButton::Middle => PointerButton::Middle,
+                        pf::MouseButton::Other(n) => PointerButton::Other(n),
+                    };
+                    ui.input(if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
+                }
+                pf::Event::Wheel { dx, dy, .. } => ui.input(Input::Wheel { dx, dy }),
+                pf::Event::Key { key, pressed, mods, .. } => {
+                    // app shortcuts only while no text field is being edited
+                    if pressed && ui.editing().is_none() {
+                        match key {
+                            pf::Key::Escape => break 'run,
+                            pf::Key::Char('t') => app.switch_theme(&mut ui),
+                            pf::Key::Char('l') => app.switch_language(&mut ui),
+                            _ => {}
+                        }
+                    }
+                    match map_key(&key) {
+                        Some(k) => ui.input(Input::Key { key: k, pressed, mods: map_mods(mods) }),
+                        None => Vec::new(),
+                    }
+                }
+                pf::Event::Text { text, .. } if ui.editing().is_some() => ui.input(Input::Text(text)),
+                _ => Vec::new(),
+            };
+            for a in actions {
+                app.handle(&mut ui, &a);
+            }
+        }
+        if let Some(ms) = auto_close {
+            if started.elapsed().as_millis() as u64 >= ms {
+                break;
+            }
+        }
+        // render only when the picture would change (idle = no work)
+        let (pw, ph) = window.physical_size();
+        let scale = window.scale();
+        dirty = force || ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        if !dirty {
+            continue;
+        }
+        force = false;
+        if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
+            surface = Some(Surface::new(pw.max(1), ph.max(1)));
+        }
+        let s = surface.as_mut().unwrap();
+        let t = Instant::now();
+        let stats = ui.render_into(s, scale);
+        let (pixels, stride) = s.pixels();
+        if let Err(e) = window.present(pixels, pw, ph, stride) {
+            eprintln!("present failed: {e}");
+        }
+        if std::env::var("RF_VERBOSE").is_ok() {
+            println!(
+                "frame {}x{} @{scale}: layout {} us (relayout {}), render {} us, total {} us",
+                pw, ph, stats.layout_micros, stats.relayout, stats.render_micros, t.elapsed().as_micros()
+            );
+        }
+        let cursor = cursor_icon(&ui);
+        if cursor != last_cursor {
+            window.set_cursor(cursor);
+            last_cursor = cursor;
+        }
+        for w in ui.take_warnings() {
+            eprintln!("warning: {w}");
+        }
+    }
+}
+
+fn map_mods(m: pf::Modifiers) -> Modifiers {
+    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+}
+
+fn map_key(k: &pf::Key) -> Option<Key> {
+    Some(match k {
+        pf::Key::Char(c) => Key::Char(*c),
+        pf::Key::Enter => Key::Enter,
+        pf::Key::Tab => Key::Tab,
+        pf::Key::Backspace => Key::Backspace,
+        pf::Key::Delete => Key::Delete,
+        pf::Key::Escape => Key::Escape,
+        pf::Key::Left => Key::Left,
+        pf::Key::Right => Key::Right,
+        pf::Key::Up => Key::Up,
+        pf::Key::Down => Key::Down,
+        pf::Key::Home => Key::Home,
+        pf::Key::End => Key::End,
+        pf::Key::PageUp => Key::PageUp,
+        pf::Key::PageDown => Key::PageDown,
+        _ => return None,
+    })
+}
+
+fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
+    let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
+    match &*name {
+        "pointer" => pf::CursorIcon::Pointer,
+        "text" => pf::CursorIcon::Text,
+        "move" => pf::CursorIcon::Move,
+        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
+        "ns-resize" => pf::CursorIcon::ResizeVertical,
+        "grab" => pf::CursorIcon::Grab,
+        "grabbing" => pf::CursorIcon::Grabbing,
+        "not-allowed" => pf::CursorIcon::NotAllowed,
+        "crosshair" => pf::CursorIcon::Crosshair,
+        _ => pf::CursorIcon::Default,
+    }
+}
+
+struct App {
+    theme: &'static str,
+    lang: &'static str,
+}
+
+impl App {
+    fn switch_theme(&mut self, ui: &mut Ui) {
+        self.theme = if self.theme == "dark" { "light" } else { "dark" };
+        modeler::set_theme(ui, self.theme);
+    }
+
+    fn switch_language(&mut self, ui: &mut Ui) {
+        self.lang = if self.lang == "en" { "de" } else { "en" };
+        let text = std::fs::read_to_string(modeler::dir().join(format!("lang/{}.lang", self.lang))).unwrap();
+        ui.set_language_text(self.lang, &text);
+    }
+
+    /// App logic: what the named actions from the markup do.
+    fn handle(&mut self, ui: &mut Ui, a: &Action) {
+        let name = &*a.name;
+        if name == "outliner.filter" {
+            // show only rows whose label contains the search text
+            let query = match ui.get(a.node, atoms::TEXT) {
+                Ok(Value::String(s)) => s.to_lowercase(),
+                _ => String::new(),
+            };
+            for row in ui.find_by_class("row") {
+                let label = ui.context().node(row).and_then(|n| n.children.first().copied());
+                let text = label.and_then(|l| ui.get(l, atoms::TEXT).ok()).and_then(|v| v.as_str().map(str::to_lowercase)).unwrap_or_default();
+                let _ = ui.set(row, "display", if text.contains(&query) { "flex" } else { "none" });
+            }
+            return;
+        }
+        if a.event != "click" {
+            return;
+        }
+        if let Some(section) = name.strip_prefix("toggle.") {
+            if let Some(body) = ui.find(section) {
+                let closed = ui.toggle_class(body, "closed").unwrap_or(false);
+                // the arrow is the header's first child
+                if let Some(arrow) = ui.context().node(a.node).and_then(|n| n.children.first().copied()) {
+                    let _ = ui.set(arrow, atoms::TEXT, if closed { "▸" } else { "▾" });
+                }
+            }
+        } else if name.starts_with("tool.") {
+            // the same tool can be active in the toolbar and the tool column
+            for class in ["tool", "button"] {
+                for n in ui.find_by_class(class) {
+                    if on_click(ui, n).as_deref().is_some_and(|v| v.starts_with("tool.")) {
+                        let _ = ui.set_class(n, "active", on_click(ui, n).as_deref() == Some(name));
+                    }
+                }
+            }
+        } else if name == "view.focus" {
+            select_one(ui, "view", "active", a.node);
+        } else if name == "select" {
+            select_one(ui, "row", "selected", a.node);
+            // the status bar is bound to this data path
+            let label = ui.context().node(a.node).and_then(|n| n.children.first().copied());
+            let text = label.and_then(|l| ui.get(l, atoms::TEXT).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            let verts = text.len() * 4; // demo value
+            ui.set_data("status.args", format!("name={text}; verts={verts}"));
+        } else if name == "key.select" {
+            select_one(ui, "key", "selected", a.node);
+        } else if name.starts_with("shading.") {
+            for n in ui.find_by_class("button") {
+                if on_click(ui, n).as_deref().is_some_and(|v| v.starts_with("shading.")) {
+                    let _ = ui.set_class(n, "active", n == a.node);
+                }
+            }
+        }
+        println!("action: {name}");
+    }
+}
+
+fn on_click(ui: &Ui, n: NodeId) -> Option<String> {
+    match ui.context().get_set(n, atoms::ON_CLICK) {
+        Some(Value::String(s)) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+/// Give `flag` to `chosen` and take it from every other node with `class`.
+fn select_one(ui: &mut Ui, class: &str, flag: &str, chosen: NodeId) {
+    for n in ui.find_by_class(class) {
+        let _ = ui.set_class(n, flag, n == chosen);
+    }
+}

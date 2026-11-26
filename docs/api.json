@@ -11,6 +11,7 @@
       {"name": "RF_SUCCESS", "value": 0, "doc": "The call succeeded."},
       {"name": "RF_INCOMPLETE", "value": 1, "doc": "The output array was too small; the count holds the number written."},
       {"name": "RF_QUEUED", "value": 2, "doc": "Called off the owner thread: the change was queued for the next frame."},
+      {"name": "RF_EMPTY", "value": 3, "doc": "Nothing to return (for example no more actions)."},
       {"name": "RF_ERROR_INVALID_ARGUMENT", "value": -1, "doc": "A pointer was NULL or a value out of range."},
       {"name": "RF_ERROR_INVALID_HANDLE", "value": -2, "doc": "A context or node handle is invalid or was destroyed."},
       {"name": "RF_ERROR_WRONG_THREAD", "value": -3, "doc": "An owner-thread function was called from another thread."},
@@ -21,13 +22,54 @@
       {"name": "RF_ERROR_IO", "value": -8, "doc": "A file could not be read or written."},
       {"name": "RF_ERROR_CYCLE", "value": -9, "doc": "The operation would make a node its own ancestor."},
       {"name": "RF_ERROR_READ_ONLY", "value": -10, "doc": "The property is computed by the engine and cannot be set."},
-      {"name": "RF_ERROR_INTERNAL", "value": -11, "doc": "An internal error (a bug was caught at the API boundary)."}
+      {"name": "RF_ERROR_INTERNAL", "value": -11, "doc": "An internal error (a bug was caught at the API boundary)."},
+      {"name": "RF_ERROR_PARSE", "value": -12, "doc": "Markup, CSS or SVG could not be parsed; rfGetLastError has the details."}
     ]},
     {"kind": "enum", "name": "RfStructureType", "type": "int32_t", "doc": "Identifies extensible structs (sType).", "values": [
       {"name": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "value": 1, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TYPE_INFO", "value": 2, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "value": 3, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "value": 4, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
+      {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
+      {"name": "RF_INPUT_POINTER_DOWN", "value": 1, "doc": "x, y, button, modifiers"},
+      {"name": "RF_INPUT_POINTER_UP", "value": 2, "doc": "x, y, button"},
+      {"name": "RF_INPUT_POINTER_LEAVE", "value": 3, "doc": ""},
+      {"name": "RF_INPUT_WHEEL", "value": 4, "doc": "dx, dy (positive dy scrolls content up)"},
+      {"name": "RF_INPUT_KEY_DOWN", "value": 5, "doc": "key, modifiers"},
+      {"name": "RF_INPUT_KEY_UP", "value": 6, "doc": "key, modifiers"},
+      {"name": "RF_INPUT_TEXT", "value": 7, "doc": "text + textLength: committed text (typing, IME)"}
+    ]},
+    {"kind": "enum", "name": "RfKey", "type": "int32_t", "doc": "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.", "values": [
+      {"name": "RF_KEY_UNKNOWN", "value": 0, "doc": ""},
+      {"name": "RF_KEY_CHARACTER", "value": 1, "doc": ""},
+      {"name": "RF_KEY_ENTER", "value": 2, "doc": ""},
+      {"name": "RF_KEY_TAB", "value": 3, "doc": ""},
+      {"name": "RF_KEY_BACKSPACE", "value": 4, "doc": ""},
+      {"name": "RF_KEY_DELETE", "value": 5, "doc": ""},
+      {"name": "RF_KEY_ESCAPE", "value": 6, "doc": ""},
+      {"name": "RF_KEY_LEFT", "value": 7, "doc": ""},
+      {"name": "RF_KEY_RIGHT", "value": 8, "doc": ""},
+      {"name": "RF_KEY_UP", "value": 9, "doc": ""},
+      {"name": "RF_KEY_DOWN", "value": 10, "doc": ""},
+      {"name": "RF_KEY_HOME", "value": 11, "doc": ""},
+      {"name": "RF_KEY_END", "value": 12, "doc": ""},
+      {"name": "RF_KEY_PAGE_UP", "value": 13, "doc": ""},
+      {"name": "RF_KEY_PAGE_DOWN", "value": 14, "doc": ""}
+    ]},
+    {"kind": "flags", "name": "RfModifierFlags", "type": "uint32_t", "doc": "Modifier keys held during an input event.", "values": [
+      {"name": "RF_MODIFIER_SHIFT_BIT", "value": 1, "doc": ""},
+      {"name": "RF_MODIFIER_CTRL_BIT", "value": 2, "doc": ""},
+      {"name": "RF_MODIFIER_ALT_BIT", "value": 4, "doc": ""},
+      {"name": "RF_MODIFIER_LOGO_BIT", "value": 8, "doc": "Super / Command / Windows."}
+    ]},
+    {"kind": "enum", "name": "RfActionEvent", "type": "int32_t", "doc": "What triggered an RfAction.", "values": [
+      {"name": "RF_ACTION_CLICK", "value": 0, "doc": "on-click"},
+      {"name": "RF_ACTION_PRESS", "value": 1, "doc": "on-press"},
+      {"name": "RF_ACTION_RELEASE", "value": 2, "doc": "on-release"},
+      {"name": "RF_ACTION_CHANGE", "value": 3, "doc": "on-change (input edited)"},
+      {"name": "RF_ACTION_SUBMIT", "value": 4, "doc": "on-submit (Enter in an input)"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -66,6 +108,26 @@
       {"name": "y", "type": "float", "array": null, "doc": ""},
       {"name": "width", "type": "float", "array": null, "doc": ""},
       {"name": "height", "type": "float", "array": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfInputEvent", "sType": null, "doc": "One input event in logical pixels. Fields not used by the type are ignored.", "fields": [
+      {"name": "type", "type": "RfInputType", "array": null, "doc": ""},
+      {"name": "x", "type": "float", "array": null, "doc": ""},
+      {"name": "y", "type": "float", "array": null, "doc": ""},
+      {"name": "dx", "type": "float", "array": null, "doc": ""},
+      {"name": "dy", "type": "float", "array": null, "doc": ""},
+      {"name": "button", "type": "uint32_t", "array": null, "doc": "0 = primary, 1 = secondary, 2 = middle."},
+      {"name": "key", "type": "RfKey", "array": null, "doc": ""},
+      {"name": "character", "type": "uint32_t", "array": null, "doc": "Unicode code point for RF_KEY_CHARACTER."},
+      {"name": "modifiers", "type": "RfModifierFlags", "array": null, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "doc": "RF_INPUT_TEXT: UTF-8."},
+      {"name": "textLength", "type": "size_t", "array": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfAction", "sType": null, "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
+      {"name": "event", "type": "RfActionEvent", "array": null, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "doc": "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."},
+      {"name": "nameLength", "type": "size_t", "array": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "array": null, "doc": "The node with the handler."},
+      {"name": "target", "type": "RfNode", "array": null, "doc": "The deepest node under the pointer."}
     ]},
     {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
@@ -197,6 +259,59 @@
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfGetLastError", "returns": "RfResult", "thread": "free", "doc": "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pMessage", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadMarkup", "returns": "RfResult", "thread": "owner", "doc": "Build markup into a new detached node tree. Its <style> blocks become a stylesheet.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "doc": ""},
+      {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRoot", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetStylesheet", "returns": "RfResult", "thread": "owner", "doc": "Add or replace a named stylesheet (replacing keeps its cascade position: themes).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "css", "type": "const char*", "dir": "in", "len": "cssLength", "optional": false, "doc": ""},
+      {"name": "cssLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetLanguageText", "returns": "RfResult", "thread": "owner", "doc": "Use a language table given as 'key = value' lines for text-key properties.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "code", "type": "const char*", "dir": "in", "len": "codeLength", "optional": false, "doc": ""},
+      {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "table", "type": "const char*", "dir": "in", "len": "tableLength", "optional": false, "doc": ""},
+      {"name": "tableLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAddSvg", "returns": "RfResult", "thread": "owner", "doc": "Register an SVG under a name for <svg src='name'/>.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "doc": ""},
+      {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetData", "returns": "RfResult", "thread": "owner", "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfBind", "returns": "RfResult", "thread": "owner", "doc": "Bind a node property to a data path.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfInput", "returns": "RfResult", "thread": "owner", "doc": "Feed an input event. Actions it triggers are read with rfNextAction.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pEvent", "type": "const RfInputEvent*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNextAction", "returns": "RfResult", "thread": "owner", "doc": "Take the next queued action, or RF_EMPTY.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pInfo", "type": "const RfRenderToPngInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
@@ -257,6 +372,16 @@
     ]},
     {"kind": "nodeType", "name": "svg", "base": "node", "doc": "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color."}
+    ]},
+    {"kind": "nodeType", "name": "input", "base": "text", "doc": "A single-line text field. The typed text is its text property.", "properties": [
+      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Shown, faded, while the text is empty."},
+      {"name": "on-change", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent after each edit."},
+      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed."}
+    ]},
+    {"kind": "nodeType", "name": "splitter", "base": "box", "doc": "A bar you drag to resize another node (panels, docks).", "properties": [
+      {"name": "resizes", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of the node to resize."},
+      {"name": "axis", "kind": "enum", "values": ["horizontal", "vertical"], "default": "horizontal", "flags": [], "doc": "horizontal changes the width, vertical the height."},
+      {"name": "invert", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller."}
     ]}
   ]
 }

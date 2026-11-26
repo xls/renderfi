@@ -5,7 +5,7 @@
 #[path = "../tests/common/modeler.rs"]
 mod modeler;
 
-use renderfi::Ui;
+use renderfi::{Input, Ui};
 
 fn main() {
     std::fs::create_dir_all("out").ok();
@@ -20,6 +20,17 @@ fn main() {
             "{path}: load {load_us} us, {} nodes, cascade+style+layout {} us, render {} us",
             s.nodes, s.layout_micros, s.render_micros
         );
+        // hover across the toolbar: styles change, layout should be kept
+        let t = std::time::Instant::now();
+        let mut relayouts = 0;
+        for i in 0..200 {
+            ui.input(Input::PointerMove { x: 20.0 + (i % 40) as f32 * 8.0, y: 45.0 });
+            if ui.update(1600.0, 1000.0).relayout {
+                relayouts += 1;
+            }
+            ui.display_list();
+        }
+        println!("  hover: {:.1} us per move (style + display list), {relayouts} relayouts in 200 moves", t.elapsed().as_micros() as f64 / 200.0);
         for w in ui.take_warnings() {
             println!("  warning: {w}");
         }
