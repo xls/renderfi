@@ -896,8 +896,18 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | Idle | zero work |
 
 `tree-view` with 100,000 items ten levels deep, all open (a 400x800
-view, 49 row nodes; `cargo run --release -p rf-widgets --example
+view, 50 row nodes; `cargo run --release -p rf-widgets --example
 tree_bench`; each step includes the update and a new display list):
+
+Rows can come from a template (`tree-template`: any markup and widgets
+with `{item.field}` bindings, under resizable, sortable `tree-columns`).
+A row node is built once and has its own data scope; showing another item
+in it is `set_data` for the fields that differ, the same binding as
+`repeat`. Edits of bound properties are written back to the item's fields
+(the view compares the properties with what it set) and reported with
+`on-edit`. With four widgets per row (1350 nodes in all) a wheel step
+takes about 0.8 ms, a jump 1.2 ms; almost all of it is the engine's style
+and layout pass over the row nodes, which incremental layout will cut.
 
 | Operation | Time |
 |---|---|

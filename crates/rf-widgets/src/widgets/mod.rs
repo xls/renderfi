@@ -100,6 +100,9 @@ pub(crate) mod action {
     /// Press, click, double-click and drag on tree-view rows.
     pub const TREE: &str = "widget:tree";
     pub const TREE_RENAME: &str = "widget:tree-rename";
+    /// A click on a tree-column (sorting) and a drag of its right edge.
+    pub const TREE_COLUMN: &str = "widget:tree-column";
+    pub const TREE_GRIP: &str = "widget:tree-column-grip";
     /// `on-key` of the widgets and popups: keys from the focused node.
     pub const KEY: &str = "widget:key";
     /// `on-hover` of the widgets with a tooltip.
@@ -119,6 +122,7 @@ pub const TOOLTIP_DELAY: f64 = 0.5;
 /// Icons the widgets use, registered as `<svg src="rf-...">`.
 const ICONS: &[(&str, &str)] = &[
     ("rf-check", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 L6.5 11.5 L12.5 4.5"/></svg>"#),
+    ("rf-up", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10 L8 6 L12 10"/></svg>"#),
     ("rf-down", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6 L8 10 L12 6"/></svg>"#),
     ("rf-left", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4 L6 8 L10 12"/></svg>"#),
     ("rf-right", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 L10 8 L6 12"/></svg>"#),
@@ -257,7 +261,11 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
-    tree_view::register(ctx)
+    tree_view::register(ctx)?;
+    // markup keeps the children of a tree-template for the rows
+    let template = type_id(ui, "tree-template")?;
+    ui.add_template_type(template);
+    Ok(())
 }
 
 /// The widget types that take part in input and syncing.
@@ -481,6 +489,14 @@ impl Widgets {
                 self.cancel_rename(ui);
                 return std::mem::take(&mut self.out);
             }
+            // a tree-view with a row template: Escape and Tab between the
+            // tree and the widgets in its rows
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.popup.is_none() && ui.editing().is_none() && self.tree_escape(ui) => {
+                return std::mem::take(&mut self.out);
+            }
+            Input::Key { key: Key::Tab, pressed: true, mods } if !mods.ctrl && self.tree_tab(ui, !mods.shift) => {
+                return std::mem::take(&mut self.out);
+            }
             // menu-item shortcuts, while no text is typed, no popup is open
             // and no tree-view takes the letter for its type-ahead
             Input::Key { key, pressed: true, mods }
@@ -490,10 +506,17 @@ impl Widgets {
             }
             _ => {}
         }
+        let tab_from = matches!(event, Input::Key { key: Key::Tab, pressed: true, .. }).then(|| ui.focused());
         let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
+        if let Some(before) = tab_from {
+            self.tree_tab_landed(ui, before);
+        }
         // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
         self.rename_ended(ui);
+        // what the user changed in a template row is in the model before
+        // the app sees the actions; column headers follow the scrolling
+        self.trees_after_input(ui);
         rest.append(&mut self.out);
         rest
     }
@@ -553,6 +576,8 @@ impl Widgets {
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
+            (action::TREE_COLUMN, "click") => self.tree_column_sort(ui, a),
+            (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
             // any other name: a composite widget's own action
             _ => self.composite_action(ui, a),
         };

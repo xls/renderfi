@@ -21,6 +21,8 @@ enum Part {
     Row,
     Twirl,
     Toggle(usize),
+    /// A widget of a template row: the press is its own business.
+    Widget,
 }
 
 impl TreeView {
@@ -180,6 +182,10 @@ impl Widgets {
     /// Keys for a focused tree-view. Returns true if one was used.
     pub(crate) fn tree_key(&mut self, ui: &mut Ui, node: NodeId, key: &Key, mods: Modifiers) -> Result<bool, Error> {
         let Some(ti) = self.tree_index(node) else { return Ok(false) };
+        // a key that a widget in a row did not use is not for the rows
+        if ui.focused() != Some(node) {
+            return Ok(false);
+        }
         let tn = self.n.tree;
         let rh = {
             let t = &self.trees[ti];
@@ -246,8 +252,7 @@ impl Widgets {
             _ => return Ok(false),
         };
         self.changed_selection(ui, ti, changed);
-        let r = self.trees[ti].frame(ui, &tn);
-        r.map(|_| true)
+        self.tree_frame(ui, ti).map(|_| true)
     }
 
     /// Send `on-change` when `changed`.
@@ -260,7 +265,7 @@ impl Widgets {
 
     /// Queue an action of tree `ti` named by its property `prop`, and keep
     /// `event` for [`Widgets::tree_event`].
-    fn tree_emit(&mut self, ui: &Ui, ti: usize, prop: Atom, event: &'static str, detail: TreeEvent, at: Option<(f32, f32)>) {
+    pub(super) fn tree_emit(&mut self, ui: &Ui, ti: usize, prop: Atom, event: &'static str, detail: TreeEvent, at: Option<(f32, f32)>) {
         let t = &mut self.trees[ti];
         if let Some(mut a) = action_for(ui, t.node, prop, event) {
             if let Some((x, y)) = at {
@@ -277,6 +282,7 @@ impl Widgets {
         let Some(view) = crate::tree::closest(ui, a.node, tn.view) else { return Ok(()) };
         let Some(ti) = self.tree_index(view) else { return Ok(()) };
         // which row and part
+        let in_widget = self.tree_row_widget(ui, ti, a.target, a.node);
         let hit = {
             let t = &self.trees[ti];
             t.slot_by_node(a.node).map(|(slot, i)| {
@@ -284,6 +290,8 @@ impl Widgets {
                     Part::Twirl
                 } else if let Some(k) = slot.toggles.iter().position(|&n| n == a.target) {
                     Part::Toggle(k)
+                } else if in_widget {
+                    Part::Widget
                 } else {
                     Part::Row
                 };
@@ -307,7 +315,7 @@ impl Widgets {
                         let open = t.is_open(t.rows[i].id);
                         t.set_row_open(i, !open, a.mods.shift);
                     }
-                    (0, Part::Toggle(_)) => {}
+                    (0, Part::Toggle(_) | Part::Widget) => {}
                     (0, Part::Row) => {
                         t.pressed = Some(t.rows[i].id);
                         let changed = t.select_by_pointer(i, a.mods);
@@ -401,7 +409,7 @@ impl Widgets {
             }
             _ => {}
         }
-        self.trees[ti].frame(ui, &tn).map(|_| ())
+        self.tree_frame(ui, ti).map(|_| ())
     }
 
     /// While dragging: scroll near the edges and open closed items the
@@ -449,6 +457,7 @@ impl Widgets {
             let edge = near_edge.then_some(now + 1.0 / 60.0);
             d.wake = edge.into_iter().chain(d.hover.map(|(_, since)| since + AUTO_EXPAND)).reduce(f64::min);
         }
+        self.tree_after(ui, ti);
         changed
     }
 
@@ -469,7 +478,6 @@ impl Widgets {
     pub(crate) fn start_rename(&mut self, ui: &mut Ui, ti: usize, item: ItemId) -> Result<(), Error> {
         self.commit_rename(ui)?;
         self.commit_edit(ui)?;
-        let tn = self.n.tree;
         let t = &mut self.trees[ti];
         if !t.model.contains(item) || t.index_of(item).is_none() {
             return Ok(());
@@ -479,8 +487,8 @@ impl Widgets {
         t.stale = true;
         let label = t.model.item(item).label.clone();
         ui.set(t.editor, atoms::TEXT, label)?;
-        t.frame(ui, &tn)?;
         let (editor, node) = (t.editor, t.node);
+        self.tree_frame(ui, ti)?;
         ui.focus(Some(editor));
         self.rename = Some(node);
         Ok(())
@@ -507,7 +515,7 @@ impl Widgets {
         t.stale = true;
         let tn = self.n.tree;
         self.tree_emit(ui, ti, tn.on_rename, "rename", TreeEvent::Rename { item: id, old }, None);
-        self.trees[ti].frame(ui, &tn).map(|_| ())
+        self.tree_frame(ui, ti).map(|_| ())
     }
 
     /// Throw the typed name away (Escape).
@@ -519,14 +527,13 @@ impl Widgets {
     /// Hide the rename field; the keyboard goes back to the tree-view.
     fn end_rename(&mut self, ui: &mut Ui) -> Result<(), Error> {
         let Some(ti) = self.rename.take().and_then(|n| self.tree_index(n)) else { return Ok(()) };
-        let tn = self.n.tree;
         let t = &mut self.trees[ti];
         t.renaming = None;
         t.stale = true;
         if ui.focused() == Some(t.editor) || ui.editing() == Some(t.editor) {
             ui.focus(Some(t.node));
         }
-        t.frame(ui, &tn).map(|_| ())
+        self.tree_frame(ui, ti).map(|_| ())
     }
 
     /// Keep the typed name when the field lost the keyboard (a click

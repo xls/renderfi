@@ -371,6 +371,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `on-rename` | | an item was renamed (`rename`) |
 | `on-move` | | items were dropped (`move`). The app applies the move |
 | `on-context-menu` | | a right click (`context-menu`): open a menu at the action's `x`, `y` |
+| `on-edit` | | the user changed a widget in a template row (`edit`); the payload is the item id |
+| `on-sort` | | the user clicked a column with a `sort` key (`sort`); the payload is the key. The app sorts |
 
 **The model.** The items live in a `TreeModel` that you own and give to the view with `widgets.set_tree_model(&mut ui, tree, model)`. Change it later through `widgets.tree_model_mut(tree)`: the view follows at the next `widgets.frame`. `tree_model(tree)` reads it, `tree_visible(tree)` lists the rows in order.
 
@@ -380,6 +382,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `add(parent, label)`, `add_with_icon(parent, label, svg_name)` | add an item as the last child (`None`: a root). Returns its `ItemId` |
 | `remove(id)` | remove an item and everything inside it |
 | `item(id)`, `item_mut(id)` | read it, or change `label`, `icon`, `expanded`, `flags` and `data` (a number of yours, like an object id) |
+| `set_field(id, name, value)`, `item(id).field(name)` | named values of an item, for the bindings of a row template (below) |
+| `sort_by(\|a, b\| ...)` | sort the children of every item (for a click on a column) |
 | `roots()`, `children_of(parent)`, `parent(id)`, `depth(id)`, `preorder()`, `len()` | read the structure |
 | `set_expanded(id, on)`, `set_expanded_all(id, on)` | open or close one item, or a whole subtree |
 | `selected()`, `is_selected(id)`, `set_selected(id, on)`, `select_only(id)`, `clear_selection()`, `active()`, `set_active(id)` | the selection and the active item |
@@ -404,6 +408,8 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 | `Rename { item, old }` | `item` has its new label. `old` was the label before |
 | `Move(TreeMove)` | items were dropped (`items`, `target`, `position`: `Before`, `After` or `Into`). **Nothing changed yet**: call `model.apply_move(&m)` |
 | `ContextMenu { item }` | a right click, on an item (now selected) or on empty space |
+| `Edit { item, field }` | a widget in a template row was changed: `field` of `item` has the new value |
+| `Sort { column, key, descending }` | a click on column number `column`. **Nothing is sorted yet**: sort the model, for example with `sort_by` |
 
 Style it with CSS: `tree-body`, `tree-row` (classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`), `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-toggle` (class `off`), `tree-drop-line`, `tree-rename`. Rows have the role `treeitem` with `level`, `expanded` and `selected`. Register item icons with `ui.add_svg`.
 
@@ -473,6 +479,94 @@ pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action)
     ui.set_data("tree.status", format!("selected: {}", names.join(", ")));
 }
 ```
+
+### Row templates and columns: widgets in every row
+
+Put a `tree-template` in the tree-view and every row is built from its markup instead of the fixed twirl, icon, label and toggles. It takes any markup and widgets. `{item.x}` binds a property to field `x` of the row's item: `label`, `icon` and `id` are the item's own, every other name is a field you set with `model.set_field(id, name, value)`. A missing field leaves the widget at its default.
+
+```rust
+// from: crates/renderfi/examples/guide_tree.rs#tree-table
+/// A layer panel: every row is built from the template. `{item.x}` shows
+/// field `x` of the row's item; the k-th `tree-cell` is under the k-th column.
+const LAYERS: &str = r##"
+<box class="app">
+  <tree-view id="layers" class="card grow" row-height="26" on-edit="layer.edit" on-sort="layer.sort">
+    <tree-columns>
+      <tree-column sort="label">Layer</tree-column>
+      <tree-column width="34">On</tree-column>
+      <tree-column width="96">Blend</tree-column>
+      <tree-column id="by-opacity" width="84" sort="opacity">Opacity</tree-column>
+    </tree-columns>
+    <tree-template>
+      <tree-cell><tree-indent/><tree-twirl/><tree-icon/><tree-label/></tree-cell>
+      <tree-cell><checkbox checked={item.visible}/></tree-cell>
+      <tree-cell><select class="grow" value={item.blend}>
+        <option value="normal">Normal</option><option value="add">Add</option><option value="multiply">Multiply</option>
+      </select></tree-cell>
+      <tree-cell><number-field class="grow" value={item.opacity} min="0" max="100" step="5" precision="0" unit=" %"/></tree-cell>
+    </tree-template>
+  </tree-view>
+</box>"##;
+
+/// The fields of an item are what the bindings of its row show.
+pub fn layer_model() -> TreeModel {
+    let mut model = TreeModel::new();
+    let comp = model.add(None, "Comp 1");
+    model.set_expanded(comp, true);
+    for (name, blend, opacity) in [("Comp 1", "normal", 100.0), ("Title", "normal", 100.0), ("Glow", "add", 60.0), ("Footage", "normal", 100.0), ("Shadow", "multiply", 35.0)] {
+        let id = if name == "Comp 1" { comp } else { model.add(Some(comp), name) };
+        model.set_field(id, "visible", true);
+        model.set_field(id, "blend", blend);
+        model.set_field(id, "opacity", opacity);
+    }
+    model
+}
+
+/// The view writes an edit into the item's field before the app sees the
+/// action. The action's payload is the item id; the event has the field.
+pub fn layer_action(widgets: &mut Widgets, tree: NodeId, a: &Action) -> Option<String> {
+    match (&*a.name, widgets.tree_event(tree).cloned()) {
+        ("layer.edit", Some(TreeEvent::Edit { item, field })) => {
+            let item = widgets.tree_model(tree)?.item(item);
+            let value = match item.field(&field)? {
+                Value::Bool(b) => b.to_string(),
+                Value::Float(f) => f.to_string(),
+                other => other.as_str()?.to_string(),
+            };
+            Some(format!("{}: {field} = {value}", item.label))
+        }
+        ("layer.sort", Some(TreeEvent::Sort { key, descending, .. })) => {
+            // the view only asks: sort the model the way your data needs
+            let number = |i: &rf_widgets::tree_view::Item| i.field(&key).and_then(Value::as_f32).unwrap_or(0.0);
+            widgets.tree_model_mut(tree)?.sort_by(|a, b| {
+                let order = if &*key == "label" { a.label.cmp(&b.label) } else { number(a).total_cmp(&number(b)) };
+                if descending { order.reverse() } else { order }
+            });
+            Some(format!("sort by {key}, descending: {descending}"))
+        }
+        _ => None,
+    }
+}
+```
+
+- **The parts the view fills.** `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label` and `tree-toggle` (the k-th one is toggle k of the model) work in a template as they do in the built-in row: the view sets them from the item. Leave out what you do not want. Renaming in place needs a `tree-label`.
+- **Rows are reused.** The template is built once per row node, about as many as fit on screen. While scrolling, a row node shows another item: the view sets only the fields that differ. This is the same data binding as `repeat`, so no node is built or destroyed.
+- **Edits go back.** When the user changes a bound property (checks the box, chooses in the select, types a number), the view writes the new value into the item's field and sends `on-edit` (event `"edit"`, payload: the item id, `TreeEvent::Edit { item, field }`). The model has the value before your code sees any action of that input. A widget's own action (its `on-change`) still comes; `widgets.tree_item_at(&ui, action.node)` gives the tree-view and the item of the row it is in. Changes you make to the model are not edits.
+- **Pointer.** A press on a widget in a row (anything that can take the focus) belongs to the widget: it does not select the row, start a drag or rename.
+- **Keys.** With the focus on the tree-view the arrow keys move between rows as before. Tab goes into the widgets of the active item's row, then through them; Tab after the last one leaves the tree-view, Shift+Tab before the first one goes back to it. Escape in a row widget also goes back to the tree-view. Keys in a row widget are the widget's: typing in a field does not search items. Do not put an `id` on nodes in a template (it would be there once per row).
+- **Popups.** A select or color picker opened from a row closes when the tree-view scrolls. When a row node gets another item (a far scroll, a changed model), a popup from it closes and the focus goes from its widgets to the tree-view.
+
+**Columns.** A `tree-columns` child is a header that stays at the top while the rows scroll. Each `tree-column` in it sizes one `tree-cell` of every row: the k-th cell is as wide as the k-th column. A column with a `width` has that width; one without takes the room that is left. The user drags the right edge of a column to resize it (your code may also set `width`). A click on a column with a `sort` key sets its `order` to `asc`, then `desc` (an arrow shows it; other columns lose theirs) and sends `on-sort`: the view sorts nothing itself, so sort the model in your handler.
+
+| | attribute | meaning |
+|---|---|---|
+| `tree-column` | `width` | pixels. Not set: the room that is left |
+| | `sort` | the key sent with `on-sort`. Empty: a click does nothing |
+| | `order` | `asc` or `desc` while the rows are sorted by this column. Set by the view on a click |
+
+Style them with CSS: `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell`, and `tree-template` (never shown). Give `tree-columns` the padding and gap of `tree-row` so the header lines up with the cells; the default look does.
+
+Speed: with 100 000 items and four widgets per row a wheel step costs about 0.8 ms (0.15 ms with the built-in rows); nearly all of it is the style and layout pass over the row nodes (`cargo run --release -p rf-widgets --example tree_bench`).
 
 ## Your own widget types
 
