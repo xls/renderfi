@@ -372,11 +372,16 @@ impl Gpu {
     }
 
     pub fn create_image_view(&self, image: VkImage, format: VkFormat) -> Result<VkImageView, Error> {
-        self.create_view(image, format, VK_IMAGE_ASPECT_COLOR_BIT)
+        self.create_view(image, format, COLOR_RANGE)
     }
 
-    fn create_view(&self, image: VkImage, format: VkFormat, aspect: VkFlags) -> Result<VkImageView, Error> {
-        let range = VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE };
+    /// A view of only the first mip level of a color image: what a frame
+    /// draws into when the image has more levels.
+    pub fn create_first_level_view(&self, image: VkImage, format: VkFormat) -> Result<VkImageView, Error> {
+        self.create_view(image, format, level_range(0, 1))
+    }
+
+    fn create_view(&self, image: VkImage, format: VkFormat, range: VkImageSubresourceRange) -> Result<VkImageView, Error> {
         let info = VkImageViewCreateInfo { image, viewType: VK_IMAGE_VIEW_TYPE_2D, format, subresourceRange: range, ..Default::default() };
         let mut view = VK_NULL_HANDLE;
         check("vkCreateImageView", unsafe { (self.fns.vkCreateImageView)(self.device, &info, null(), &mut view) })?;
@@ -388,14 +393,24 @@ impl Gpu {
         self.create_attachment(width, height, format, usage, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
     }
 
-    /// A 2D image with `samples` per pixel. `aspect`: color or depth.
+    /// A 2D image with `samples` per pixel and one mip level. `aspect`: color or depth.
     pub fn create_attachment(&self, width: u32, height: u32, format: VkFormat, usage: VkFlags, samples: VkFlags, aspect: VkFlags) -> Result<Image, Error> {
+        self.create_image_with(width, height, format, usage, samples, aspect, 1)
+    }
+
+    /// A 2D color image with `levels` mip levels. Its view shows all of them.
+    pub fn create_mipmapped_image(&self, width: u32, height: u32, format: VkFormat, usage: VkFlags, levels: u32) -> Result<Image, Error> {
+        self.create_image_with(width, height, format, usage, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT, levels)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_image_with(&self, width: u32, height: u32, format: VkFormat, usage: VkFlags, samples: VkFlags, aspect: VkFlags, levels: u32) -> Result<Image, Error> {
         let f = &self.fns;
         let info = VkImageCreateInfo {
             imageType: VK_IMAGE_TYPE_2D,
             format,
             extent: VkExtent3D { width, height, depth: 1 },
-            mipLevels: 1,
+            mipLevels: levels,
             arrayLayers: 1,
             samples,
             tiling: VK_IMAGE_TILING_OPTIMAL,
@@ -411,7 +426,7 @@ impl Gpu {
             unsafe { (f.vkGetImageMemoryRequirements)(self.device, img.image, &mut req) };
             img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)?;
             check("vkBindImageMemory", unsafe { (f.vkBindImageMemory)(self.device, img.image, img.memory, 0) })?;
-            img.view = self.create_view(img.image, format, aspect)?;
+            img.view = self.create_view(img.image, format, VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE })?;
             Ok(())
         })();
         match made {
@@ -445,6 +460,11 @@ impl Gpu {
 
     /// Record a layout change of a whole image (`aspect`: color or depth).
     pub fn transition_aspect(&self, cmd: VkCommandBuffer, image: VkImage, aspect: VkFlags, old: VkImageLayout, new: VkImageLayout) {
+        self.transition_range(cmd, image, VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE }, old, new)
+    }
+
+    /// Record a layout change of a part of an image (some mip levels).
+    pub fn transition_range(&self, cmd: VkCommandBuffer, image: VkImage, range: VkImageSubresourceRange, old: VkImageLayout, new: VkImageLayout) {
         const DEPTH_STAGES: VkFlags = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         const DEPTH_ACCESS: VkFlags = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         // what uses the image in each layout: (pipeline stage, access)
@@ -468,16 +488,21 @@ impl Gpu {
             srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
             dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
             image,
-            subresourceRange: VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE },
+            subresourceRange: range,
             ..Default::default()
         };
         unsafe { (self.fns.vkCmdPipelineBarrier)(cmd, src_stage, dst_stage, 0, 0, null(), 0, null(), 1, &barrier) };
     }
 }
 
-/// The whole of a color image with one mip level.
+/// The whole of a color image: every mip level.
 pub const COLOR_RANGE: VkImageSubresourceRange =
-    VkImageSubresourceRange { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, baseMipLevel: 0, levelCount: 1, baseArrayLayer: 0, layerCount: 1 };
+    VkImageSubresourceRange { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, baseMipLevel: 0, levelCount: VK_REMAINING_MIP_LEVELS, baseArrayLayer: 0, layerCount: 1 };
+
+/// `count` mip levels of a color image, from level `first`.
+pub const fn level_range(first: u32, count: u32) -> VkImageSubresourceRange {
+    VkImageSubresourceRange { baseMipLevel: first, levelCount: count, ..COLOR_RANGE }
+}
 pub const COLOR_LAYERS: VkImageSubresourceLayers =
     VkImageSubresourceLayers { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, mipLevel: 0, baseArrayLayer: 0, layerCount: 1 };
 

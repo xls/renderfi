@@ -10,7 +10,7 @@ mod common;
 
 use common::{CLEAR, Limits, compare_surfaces, renderer};
 use rf_render::scene3d::Scene3d;
-use rf_render::soft3d::{IDENTITY4, Mesh, Soft3d, look_at, orthographic, perspective, rotate_yx};
+use rf_render::soft3d::{IDENTITY4, Mesh, Soft3d, look_at, mat_mul, orthographic, perspective, rotate_yx};
 use rf_render::{DisplayList, FatmapRenderer, Fill, Image, Rect, Surface};
 use rf_text::FontCollection;
 use std::sync::Arc;
@@ -32,7 +32,14 @@ fn scene(aspect: f32, turn: f32, ortho: bool) -> Scene3d {
     s.unlit(&Arc::new(Mesh::line([-6.0, 0.001, 0.0], [6.0, 0.001, 0.0], [0.0, 0.0, 1.0], 0.06)), IDENTITY4, 0xFFB0_4048);
     let mut model = rotate_yx(turn, 0.15);
     model[13] = 1.01;
-    s.lit(&Arc::new(Mesh::cube(1.0)), model, 0xFFB0_B6C0);
+    let cube = Arc::new(Mesh::cube(1.0));
+    s.lit(&cube, model, 0xFFB0_B6C0);
+    // a slab: the cube made thin, long and turned. Its faces are lit right
+    // only with the normal matrix (one axis is stretched more than another).
+    let stretch = [0.25, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 1.6, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut slab = mat_mul(&rotate_yx(turn + 0.5, -0.5), &stretch);
+    (slab[12], slab[13], slab[14]) = (-2.6, 1.2, 0.5);
+    s.lit(&cube, slab, 0xFFE0_A040);
     s
 }
 
@@ -161,6 +168,64 @@ fn mesh3d_matches_soft3d() {
         let want = cpu(&framed(soft(&s, 320, 240), 320.0, 240.0), 360, 280);
         compare_surfaces(name, &want, &got, EDGES_3D);
     }
+}
+
+/// Lines one pixel wide in `color` on black, 256 x 256 pixels.
+fn thin_lines(color: u32) -> DisplayList {
+    let mut dl = DisplayList::new();
+    for i in 0..128 {
+        dl.rect(Rect::new(i as f32 * 2.0, 0.0, 1.0, 256.0), 0.0, Fill::Solid(color));
+    }
+    dl
+}
+
+#[test]
+fn a_target_shown_smaller_is_read_from_its_mipmaps() {
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = FontCollection::new();
+    gpu.create_target("lines", 256, 256).unwrap();
+    gpu.render_to_target("lines", &thin_lines(0xFFFF_FFFF), &fonts, 1.0, 0xFF00_0000).unwrap();
+    // at a fifth of its size, also half transparent and inside a turn that animates
+    let show = |image: Arc<Image>| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 220.0, 80.0), 0.0, Fill::Solid(0xFF18_1A1E));
+        dl.image(Rect::new(10.0, 10.0, 51.0, 51.0), image.clone());
+        dl.image_with_opacity(Rect::new(70.0, 10.0, 51.0, 51.0), image.clone(), 0.5);
+        let (s, c) = (0.5f32 * 0.2, 0.866f32 * 0.2); // 30 degrees, a fifth of the size
+        dl.push_transform([c, s, -s, c, 170.0, 10.0], true);
+        dl.image(Rect::new(0.0, 0.0, 256.0, 256.0), image);
+        dl.pop_transform();
+        dl
+    };
+    let gray = |picture: &Surface, x: u32, y: u32| {
+        let p = picture.pixel(x, y);
+        ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF)
+    };
+    let mut lines = Surface::new(256, 256);
+    FatmapRenderer::new(0).render(&thin_lines(0xFFFF_FFFF), &fonts, &mut lines, 1.0, 0xFF00_0000);
+    let want = cpu(&show(image_of(&lines)), 220, 80);
+    let got = gpu.render_to_surface(&show(Arc::new(Image::target("lines", 256, 256))), &fonts, 220, 80, 1.0, CLEAR).unwrap();
+    compare_surfaces("target-mipmaps", &want, &got, Limits { exact: 6, edge_fraction: 0.05, worst: 140 });
+    // an even gray: without mipmaps most lines are skipped and stripes show
+    for (x, y) in [(15, 15), (30, 40), (55, 20), (42, 33), (165, 40), (175, 55), (170, 30)] {
+        let (r, g, b) = gray(&got, x, y);
+        assert!((0x78..=0x88).contains(&r) && (r, g) == (g, b), "an even gray at {x},{y}: {r:#x} {g:#x} {b:#x}");
+    }
+    // half transparent over the dark background
+    let (r, _, _) = gray(&got, 95, 35);
+    assert!((0x44..=0x54).contains(&r), "{r:#x}");
+
+    // new content: the mipmaps are made again
+    gpu.render_to_target("lines", &thin_lines(0xFFFF_0000), &fonts, 1.0, 0xFF00_0000).unwrap();
+    let got = gpu.render_to_surface(&show(Arc::new(Image::target("lines", 256, 256))), &fonts, 220, 80, 1.0, CLEAR).unwrap();
+    let (r, g, b) = gray(&got, 30, 40);
+    assert!((0x78..=0x88).contains(&r) && g == 0 && b == 0, "red lines: {r:#x} {g:#x} {b:#x}");
+
+    // shown at its size the target is read as it is, line for line
+    let mut dl = DisplayList::new();
+    dl.image(Rect::new(0.0, 0.0, 256.0, 256.0), Arc::new(Image::target("lines", 256, 256)));
+    let got = gpu.render_to_surface(&dl, &fonts, 256, 256, 1.0, CLEAR).unwrap();
+    assert_eq!((got.pixel(100, 100), got.pixel(101, 100)), (0xFFFF_0000, 0xFF00_0000));
 }
 
 #[test]

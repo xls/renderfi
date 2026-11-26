@@ -10,6 +10,14 @@
 //! [`TARGET_PAGE`]` | index` into [`Builder::targets`]. The backend binds the
 //! target's texture (with linear filtering) where the color page goes.
 //!
+//! **Mipmaps.** A target's texture has all mip levels, but only the first
+//! one is drawn into. A frame that shows a target smaller than it is
+//! ([`Builder::targets_minified`]) needs the smaller levels: the backend
+//! makes them on the GPU once after each fill
+//! (`TargetTable::fill_shown`), and the instance asks the shader to read
+//! them (trilinear filtering). A target shown at its size or larger never
+//! pays for this.
+//!
 //! [`RenderTargets`] is the API every GPU backend offers to make and fill
 //! targets. A frame that shows no target pays nothing for any of this.
 
@@ -34,19 +42,37 @@ impl Builder {
         &self.targets
     }
 
+    /// For each of [`targets`](Self::targets): the frame shows the target
+    /// smaller than its texture, so the texture's mipmaps must be up to date.
+    pub fn targets_minified(&self) -> &[bool] {
+        &self.targets_minified
+    }
+
     /// Add the quad that shows the target of `image` in `rect`: device
     /// pixels, or local pixels when `local` is `KIND_LOCAL` (else 0).
-    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32) {
+    /// `tint` is white with the opacity as alpha.
+    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32, tint: u32) {
         let name = image.target_name();
         let index = match self.targets.iter().position(|t| t.target_name() == name) {
             Some(i) => i,
             None => {
                 self.targets.push(image.clone());
+                self.targets_minified.push(false);
                 self.targets.len() - 1
             }
         };
-        let instance = Instance { rect, kind: KIND_TARGET | local, ..Instance::default() };
-        self.push(instance, Some((PageFormat::Bgra8, TARGET_PAGE | index as u32)));
+        // the size on screen: the transform's axes say how much it scales
+        let (mut width, mut height) = (rect[2] - rect[0], rect[3] - rect[1]);
+        if local != 0 {
+            let t = self.clips[self.top().0].transform;
+            (width, height) = (width * t[0].hypot(t[1]), height * t[2].hypot(t[3]));
+        }
+        // more than a rounding error smaller
+        let minified = image.width as f32 > width + 1.0 || image.height as f32 > height + 1.0;
+        let instance = Instance { rect, radius: if minified { 1.0 } else { 0.0 }, color0: tint, kind: KIND_TARGET | local, ..Instance::default() };
+        if self.push(instance, Some((PageFormat::Bgra8, TARGET_PAGE | index as u32))) {
+            self.targets_minified[index] |= minified;
+        }
     }
 }
 

@@ -10,6 +10,7 @@ mod fatmap;
 mod fatmap_text;
 pub mod glyph;
 pub mod gpu;
+pub mod mip;
 pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
@@ -200,6 +201,11 @@ pub fn invert(t: &Transform) -> Option<Transform> {
     Some([a, b, c, d, -(a * t[4] + c * t[5]), -(b * t[4] + d * t[5])])
 }
 
+/// True when `t` only moves: no turn, no scale.
+pub fn only_moves(t: &Transform) -> bool {
+    t[..4] == IDENTITY[..4]
+}
+
 /// True when `t` keeps the x and y axes apart (only scales and moves).
 pub fn is_axis_aligned(t: &Transform) -> bool {
     t[1] == 0.0 && t[2] == 0.0
@@ -265,8 +271,10 @@ pub enum Cmd {
     /// (filtered) instead of drawing sharp ones for a transform it sees once.
     PushTransform { transform: Transform, animating: bool },
     PopTransform,
-    /// An image scaled into `rect`.
-    Image { rect: Rect, image: Arc<Image> },
+    /// An image scaled into `rect`. `opacity` (0 to 1) multiplies its pixels.
+    /// An image shown smaller than it is, is read from smaller copies of
+    /// itself (mipmaps), so it does not flicker.
+    Image { rect: Rect, image: Arc<Image>, opacity: f32 },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
     /// box (offset and spread applied); the blur reaches outside it.
     Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
@@ -347,8 +355,12 @@ impl DisplayList {
         }
     }
     pub fn image(&mut self, rect: Rect, image: Arc<Image>) {
-        if !rect.is_empty() && image.width > 0 && image.height > 0 {
-            self.cmds.push(Cmd::Image { rect, image });
+        self.image_with_opacity(rect, image, 1.0);
+    }
+    /// An image with `opacity` (0 to 1) applied to its pixels.
+    pub fn image_with_opacity(&mut self, rect: Rect, image: Arc<Image>, opacity: f32) {
+        if !rect.is_empty() && image.width > 0 && image.height > 0 && opacity > 0.0 {
+            self.cmds.push(Cmd::Image { rect, image, opacity: opacity.min(1.0) });
         }
     }
     pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {

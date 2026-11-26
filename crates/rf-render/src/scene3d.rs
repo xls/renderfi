@@ -15,8 +15,8 @@ pub const AMBIENT: f32 = 0.25;
 pub struct Draw3d {
     /// Shared: GPU backends upload a mesh once and find it again by pointer.
     pub mesh: Arc<Mesh>,
-    /// Model to world. Lighting expects a rotation, a translation and a
-    /// uniform scale.
+    /// Model to world. Any matrix: lighting uses the normal matrix, so a
+    /// model stretched along one axis is lit right.
     pub model: Mat4,
     /// Straight alpha 0xAARRGGBB.
     pub color: u32,

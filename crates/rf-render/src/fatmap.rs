@@ -137,13 +137,51 @@ pub struct FatmapRenderer {
     paths: HashMap<u64, (Path2D, u64)>,
     /// Shadow images, with the frame they were last used in.
     shadows: HashMap<ShadowKey, (Surface, u64)>,
-    /// App images by id: (version, surface, frame last used).
-    images: HashMap<u64, (u64, Surface, u64)>,
+    /// App images by id.
+    images: HashMap<u64, CachedImage>,
     frame: u64,
     stats: RenderStats,
 }
 
 unsafe impl Send for FatmapRenderer {}
+
+/// The pixels of an app image as fatmap draws them.
+struct CachedImage {
+    version: u64,
+    surface: Surface,
+    /// Smaller copies (`crate::mip`), made when the image is first shown
+    /// that small: the image halved once, twice, and so on.
+    levels: Vec<Surface>,
+    /// The frame that drew it last.
+    used: u64,
+}
+
+/// A surface with the given pixels (`width * height`, rows top to bottom).
+fn surface_of(width: u32, height: u32, pixels: &[u32]) -> Surface {
+    let mut surface = Surface::new(width.max(1), height.max(1));
+    let (dst, stride) = surface.pixels_mut();
+    for (y, row) in pixels.chunks(width.max(1) as usize).enumerate() {
+        let o = y * stride as usize;
+        dst[o..o + row.len()].copy_from_slice(row);
+    }
+    surface
+}
+
+impl CachedImage {
+    /// The surface to draw when the image is shown `width x height` device
+    /// pixels: the image, or the smaller copy that fits.
+    fn shown_at(&mut self, image: &crate::Image, width: f32, height: f32) -> *const fm::fm_surface {
+        let level = crate::mip::level_for(image.width, image.height, width, height) as usize;
+        while self.levels.len() < level {
+            let from = self.levels.last().unwrap_or(&self.surface);
+            let (w, h) = (from.width(), from.height());
+            let pixels: Vec<u32> = from.rows().flat_map(|row| row[..w as usize].iter().copied()).collect();
+            let half = crate::mip::halve(w, h, &pixels);
+            self.levels.push(surface_of(half.width, half.height, &half.pixels));
+        }
+        if level == 0 { self.surface.raw } else { self.levels[level - 1].raw }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RenderStats {
@@ -191,6 +229,7 @@ impl FatmapRenderer {
             keep_images: Vec::new(),
             keep_paints: KeptPaints::new(),
             transforms: Vec::new(),
+            unmoved_grid: 0,
             glyphs: 0,
             commands: 0,
         };
@@ -219,7 +258,7 @@ impl FatmapRenderer {
         }
         // forget images not drawn for a while
         let keep_after = self.frame.saturating_sub(120);
-        self.images.retain(|_, (_, _, used)| *used >= keep_after);
+        self.images.retain(|_, image| image.used >= keep_after);
         if self.shadows.len() > 64 {
             let keep_after = self.frame.saturating_sub(120);
             self.shadows.retain(|_, (_, used)| *used >= keep_after);
@@ -253,9 +292,13 @@ impl FatmapRenderer {
                             fm::fm2d_save(ctx);
                             fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
                             let outer = *pass.transforms.last().expect("not empty");
+                            if pass.unmoved_grid == pass.transforms.len() {
+                                pass.unmoved_grid += 1;
+                            }
                             pass.transforms.push(crate::mul(&outer, &t));
                             self.draw(pass, &list.cmds, (0.0, 0.0));
                             pass.transforms.pop();
+                            pass.unmoved_grid = pass.unmoved_grid.min(pass.transforms.len());
                             fm::fm2d_restore(ctx);
                         }
                     }
@@ -299,9 +342,13 @@ impl FatmapRenderer {
                         match pass.transforms.last() {
                             None => self.text.draw(ctx, fonts, *color, glyphs, render, scale, pass.lcd, pass.size, (dx, dy), &mut pass.keep_images),
                             Some(t) => match crate::glyph::moved(glyphs, t, scale) {
-                                // only moved: still on the pixel grid (gray: the GPU's
-                                // shader for transforms has no LCD text)
-                                Some(moved) => self.text.draw(ctx, fonts, *color, &moved, render, scale, false, pass.size, (0.0, 0.0), &mut pass.keep_images),
+                                // Only moved: still on the pixel grid. LCD text stays
+                                // LCD when no transform around it turns, scales or
+                                // animates (the GPU builder has the same rule).
+                                Some(moved) => {
+                                    let lcd = pass.lcd && pass.unmoved_grid == pass.transforms.len();
+                                    self.text.draw(ctx, fonts, *color, &moved, render, scale, lcd, pass.size, (0.0, 0.0), &mut pass.keep_images)
+                                }
                                 None => {
                                     pass.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t));
                                     self.text.draw_color_transformed(ctx, fonts, *color, glyphs, t, scale, &mut pass.keep_images);
@@ -336,38 +383,40 @@ impl FatmapRenderer {
                         fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
                     }
                     Cmd::PopClip => fm::fm2d_restore(ctx),
-                    Cmd::PushTransform { transform: t, .. } => {
+                    Cmd::PushTransform { transform: t, animating } => {
                         let t = [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy];
                         fm::fm2d_save(ctx);
                         fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
                         let outer = pass.transforms.last().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
+                        if pass.unmoved_grid == pass.transforms.len() && crate::only_moves(&t) && !animating {
+                            pass.unmoved_grid += 1;
+                        }
                         pass.transforms.push(crate::mul(&outer, &t));
                     }
                     Cmd::PopTransform => {
                         if pass.transforms.pop().is_some() {
+                            pass.unmoved_grid = pass.unmoved_grid.min(pass.transforms.len());
                             fm::fm2d_restore(ctx);
                         }
                     }
                     // a render target without CPU pixels: only a GPU can show it
                     Cmd::Image { image, .. } if image.pixels.is_empty() => {}
-                    Cmd::Image { rect, image } => {
+                    Cmd::Image { rect, image, opacity } => {
                         let rect = &at(rect);
                         let frame = self.frame;
-                        let entry = self.images.entry(image.id()).or_insert_with(|| (0, Surface::new(image.width.max(1), image.height.max(1)), frame));
-                        if entry.0 != image.version() || entry.1.width() != image.width || entry.1.height() != image.height {
-                            // new pixels: copy them into the cached surface
-                            if entry.1.width() != image.width || entry.1.height() != image.height {
-                                entry.1 = Surface::new(image.width.max(1), image.height.max(1));
-                            }
-                            let (dst, stride) = entry.1.pixels_mut();
-                            for (y, row) in image.pixels.chunks(image.width as usize).enumerate() {
-                                let o = y * stride as usize;
-                                dst[o..o + row.len()].copy_from_slice(row);
-                            }
-                            entry.0 = image.version();
+                        let entry = self.images.entry(image.id()).or_insert_with(|| CachedImage { version: 0, surface: Surface::new(1, 1), levels: Vec::new(), used: frame });
+                        if entry.version != image.version() {
+                            // new pixels
+                            (entry.surface, entry.version) = (surface_of(image.width, image.height, &image.pixels), image.version());
+                            entry.levels.clear();
                         }
-                        entry.2 = frame;
-                        fm::fm2d_draw_image_scaled(ctx, entry.1.raw, rect.x, rect.y, rect.width, rect.height);
+                        entry.used = frame;
+                        // the size on screen: the transform's axes say how much it scales
+                        let (sx, sy) = pass.transforms.last().map_or((scale, scale), |t| (t[0].hypot(t[1]), t[2].hypot(t[3])));
+                        let surface = entry.shown_at(image, rect.width * sx, rect.height * sy);
+                        fm::fm2d_set_global_alpha(ctx, *opacity);
+                        fm::fm2d_draw_image_scaled(ctx, surface, rect.x, rect.y, rect.width, rect.height);
+                        fm::fm2d_set_global_alpha(ctx, 1.0);
                     }
                     Cmd::Shadow { rect, radius, blur, color } => {
                         let rect = &at(rect);
@@ -422,6 +471,9 @@ struct Pass<'a> {
     /// The open `PushTransform`s: logical pixels inside each one to device
     /// pixels. Empty for nearly every command.
     transforms: Vec<Transform>,
+    /// How many of `transforms`, counted from the first, only move and do
+    /// not animate: inside them the pixel grid is still the screen's.
+    unmoved_grid: usize,
     glyphs: usize,
     commands: usize,
 }

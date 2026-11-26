@@ -694,11 +694,11 @@ impl Painter<'_> {
     pub fn image(&mut self, name: &str, rect: Rect) -> bool {
         match self.images.get(name) {
             Some(img) => {
-                let img = img.clone();
+                let (img, opacity) = (img.clone(), self.opacity);
                 if self.simple {
-                    self.dl.image(self.map(rect), img);
+                    self.dl.image_with_opacity(self.map(rect), img, opacity);
                 } else {
-                    self.turned(|dl| dl.image(rect, img));
+                    self.turned(|dl| dl.image_with_opacity(rect, img, opacity));
                 }
                 true
             }

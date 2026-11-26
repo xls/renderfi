@@ -179,13 +179,20 @@ impl Gpu {
         Ok(())
     }
 
-    /// A 2D texture. `samples` > 1 makes it multisampled. `storage`: a
-    /// `MTLStorageMode`, or `None` for the system's default (shared with
-    /// the CPU on Apple GPUs, managed on Intel Macs).
+    /// A 2D texture with one mip level. `samples` > 1 makes it
+    /// multisampled. `storage`: a `MTLStorageMode`, or `None` for the
+    /// system's default (shared with the CPU on Apple GPUs, managed on
+    /// Intel Macs).
     pub fn texture(&self, format: usize, width: u32, height: u32, usage: usize, samples: usize, storage: Option<usize>) -> Result<Obj, Error> {
+        self.texture_with(format, width, height, usage, samples, storage, false)
+    }
+
+    /// `texture`; with `mipmapped` it has all mip levels down to one pixel.
+    #[allow(clippy::too_many_arguments)]
+    pub fn texture_with(&self, format: usize, width: u32, height: u32, usage: usize, samples: usize, storage: Option<usize>, mipmapped: bool) -> Result<Obj, Error> {
         unsafe {
             let d = msg![Id: class!("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
-                format => usize, width as usize => usize, height as usize => usize, false => bool];
+                format => usize, width as usize => usize, height as usize => usize, mipmapped => bool];
             msg![(): d, "setUsage:", usage => usize];
             if samples > 1 {
                 msg![(): d, "setTextureType:", TEXTURE_2D_MULTISAMPLE => usize];

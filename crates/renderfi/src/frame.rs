@@ -2223,7 +2223,8 @@ impl FrameState {
                             if cut {
                                 dl.push_clip(content, 0.0);
                             }
-                            dl.image(snapped(r), p.clone());
+                            // app pixels and render targets take the node's opacity too
+                            dl.image_with_opacity(snapped(r), p.clone(), op);
                             if cut {
                                 dl.pop_clip();
                             }

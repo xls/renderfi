@@ -7,9 +7,12 @@
 // sync with this file (the list is at its head).
 
 layout(push_constant) uniform Push {
-    mat4 mvp;   // model to clip space: y up, depth 0..1
-    vec4 color; // straight alpha
-    vec4 light; // xyz: light direction in model space; w: 1 = lit, 0 = unlit
+    mat4 mvp;       // model to clip space: y up, depth 0..1
+    vec4 color;     // straight alpha
+    // xyz: a row of the normal matrix (mesh normals to world space, so a
+    // model stretched along one axis is lit right). w: one part of the
+    // light's unit direction in world space; all three 0 = unlit.
+    vec4 normal[3];
 } push;
 
 layout(location = 0) in vec3 in_position;
@@ -23,8 +26,11 @@ const float AMBIENT = 0.25;
 
 void main() {
     // the formula of rf_render::soft3d::brightness
-    float lit = AMBIENT + (1.0 - AMBIENT) * max(-dot(in_normal, push.light.xyz), 0.0);
-    float k = mix(1.0, lit, push.light.w);
+    vec3 world = vec3(dot(push.normal[0].xyz, in_normal), dot(push.normal[1].xyz, in_normal), dot(push.normal[2].xyz, in_normal));
+    world /= max(length(world), 1e-12);
+    vec3 light = vec3(push.normal[0].w, push.normal[1].w, push.normal[2].w);
+    float lit = AMBIENT + (1.0 - AMBIENT) * max(-dot(world, light), 0.0);
+    float k = dot(light, light) > 0.0 ? lit : 1.0;
     v_color = vec4(push.color.rgb * k * push.color.a, push.color.a);
     gl_Position = push.mvp * vec4(in_position, 1.0);
     gl_Position.y = -gl_Position.y; // Vulkan's y points down

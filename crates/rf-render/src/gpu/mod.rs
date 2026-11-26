@@ -80,18 +80,23 @@
 //!   rounded clip keeps its round corners; outer rounded clips act as plain
 //!   rectangles.
 //! - Clips and transforms: a clip pushed inside a transform is exact. Clips
-//!   from outside a transform stay exact too, except that a rounded clip
-//!   keeps its corners only through transforms that scale and move, and a
-//!   clip that is itself rotated acts as its bounding box inside a further
-//!   nested transform.
+//!   from outside a transform stay exact too. The innermost rounded clip
+//!   keeps its corners through every transform: its entry says in which
+//!   pixels the clip was pushed ([`Clip::round_space`]) and the shader
+//!   looks at the rounded rectangle from there. A plain clip that is itself
+//!   rotated acts as its bounding box inside a further nested transform.
 //! - Only the first 65536 clip entries can have a transform; what is drawn
 //!   through a later one does not show.
-//! - An image inside a rotation is filtered from its untransformed pixels, and
-//!   the tiles of an image larger than an atlas page show a seam there.
-//! - Text: see `crate::glyph`. LCD text needs `Builder::set_lcd`. Text inside
-//!   a transform is gray, not hinted and has no contrast correction, like
-//!   fatmap's; there glyphs sit at 4 positions per pixel while fatmap uses
-//!   the exact position, so edges differ by a fraction of a pixel.
+//! - An image inside a rotation is filtered from its untransformed pixels.
+//!   The tiles of an image larger than an atlas page carry one texel of
+//!   their neighbors and say which edges they share (`KIND_JOIN_*`), so no
+//!   seam shows.
+//! - Text: see `crate::glyph`. LCD text needs `Builder::set_lcd`. A
+//!   transform that only moves and does not animate is no transform here:
+//!   its commands are moved, text stays hinted and LCD. Text inside any
+//!   other transform is gray, not hinted and has no contrast correction,
+//!   like fatmap's; there glyphs sit at 4 positions per pixel while fatmap
+//!   uses the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
 mod backend;
@@ -100,11 +105,12 @@ mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
 pub use backend::{
-    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, plan_uploads, read_back,
+    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, mipmap_quads,
+    plan_uploads, read_back,
 };
 pub use backend::{
-    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, mesh_vertices, premultiplied_rgba,
-    straight_rgba,
+    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, TargetWork, mesh_vertices,
+    premultiplied_rgba, straight_rgba,
 };
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
@@ -133,6 +139,19 @@ pub const KIND_LCD: u32 = 5;
 /// local pixels of the group's transform, not in device pixels.
 pub const KIND_LOCAL: u32 = 0x100;
 
+/// Flags added to `KIND_COLOR | KIND_LOCAL` for a tile of a large image: the
+/// tile shares this edge with the next tile. The atlas holds one more row
+/// or column of texels past such an edge (the neighbor's), so filtering
+/// goes on across it, and a pixel on the edge belongs to one tile only.
+pub const KIND_JOIN_LEFT: u32 = 0x400;
+pub const KIND_JOIN_TOP: u32 = 0x800;
+pub const KIND_JOIN_RIGHT: u32 = 0x1000;
+pub const KIND_JOIN_BOTTOM: u32 = 0x2000;
+
+/// White: the tint of a sprite or target that is drawn as it is. Its alpha
+/// is the opacity of an image.
+const UNTINTED: u32 = 0xFFFF_FFFF;
+
 /// "This batch uses no page of this format."
 pub const NO_PAGE: u32 = u32::MAX;
 
@@ -146,11 +165,13 @@ pub struct Instance {
     /// x0, y0, x1, y1 in device pixels (local pixels with `KIND_LOCAL`).
     pub rect: [f32; 4],
     /// Corner radius in device pixels (rectangles). For glyphs: the exponent
-    /// applied to the coverage (`glyph::coverage_gamma`), 0 = none.
+    /// applied to the coverage (`glyph::coverage_gamma`), 0 = none. For a
+    /// render target: 1 = read it with its mipmaps, 0 = the full size only.
     pub radius: f32,
     /// Border width in device pixels, 0 = no border (rectangles only).
     pub border_width: f32,
-    /// Fill at the top edge, or the tint of a mask sprite.
+    /// Fill at the top edge, or the tint of a sprite or a render target
+    /// (white with the opacity as alpha for color sprites and targets).
     pub color0: u32,
     /// Fill at the bottom edge (the same as `color0` when solid).
     pub color1: u32,
@@ -164,7 +185,7 @@ pub struct Instance {
 }
 
 /// One entry of the clip table: the clip and the transform of a group of
-/// instances (80 bytes, five `vec4` in a shader).
+/// instances (112 bytes, seven `vec4` in a shader).
 ///
 /// "Local pixels" are the pixels before the transform. Without a transform
 /// they are the device pixels.
@@ -174,8 +195,9 @@ pub struct Clip {
     /// Device pixels: intersection of all clip rectangles on the stack
     /// (of their bounding boxes where they are rotated): x0, y0, x1, y1.
     pub bounds: [f32; 4],
-    /// Local pixels: the innermost rounded clip rectangle (the viewport or
-    /// [`EVERYTHING`] if none).
+    /// The innermost rounded clip rectangle (the viewport if none), in the
+    /// pixels it was pushed in: see `round_space`. For a group without a
+    /// transform those are the device pixels.
     pub round: [f32; 4],
     /// Local pixels: intersection of the clips that are exact only there.
     /// Not used without a transform (`bounds` is exact then).
@@ -188,6 +210,14 @@ pub struct Clip {
     pub radius: f32,
     /// 1 when there is a transform, else 0.
     pub transformed: f32,
+    /// Device pixels to the pixels of `round`: a b c d of a [`Transform`].
+    /// A rounded clip keeps its corners through any transform pushed after
+    /// it, because the shader looks at it in its own pixels.
+    pub round_space: [f32; 4],
+    /// e f of `round_space`.
+    pub round_offset: [f32; 2],
+    /// Fills the entry up to seven `vec4`.
+    pub spare: [f32; 2],
 }
 
 /// A clip rectangle that cuts nothing.
@@ -252,7 +282,7 @@ pub fn as_bytes<T: Copy>(data: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
 }
 
-const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 80);
+const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 112);
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuilderOptions {
@@ -307,12 +337,22 @@ pub struct Builder {
     clip_stack: Vec<(u32, Space)>,
     /// Scratch list for the sprites of one path.
     path_sprites: Vec<(Region, [i32; 2])>,
+    /// Scratch list for the tiles of one image.
+    image_tiles: Vec<sprites::Tile>,
     /// The backend can draw `KIND_LCD` into the next target.
     lcd: bool,
     /// The render targets this frame shows (see `target.rs`).
     targets: Vec<std::sync::Arc<crate::Image>>,
-    /// How many `PushTransform` are open.
+    /// For each of `targets`: the frame shows it smaller than it is.
+    targets_minified: Vec<bool>,
+    /// How many `PushTransform` that turn, scale or animate are open.
     transform_depth: u32,
+    /// The open `PushTransform`s. `Some`: one that only moves, with the
+    /// offset to go back to when it closes. `None`: any other.
+    open_transforms: Vec<Option<(f32, f32)>>,
+    /// Moves the commands outside every transform (logical pixels): the
+    /// offsets of nested lists and of transforms that only move.
+    offset: (f32, f32),
     stats: BuildStats,
 }
 
@@ -328,9 +368,13 @@ impl Builder {
             batches: Vec::new(),
             clip_stack: Vec::new(),
             path_sprites: Vec::new(),
+            image_tiles: Vec::new(),
             lcd: false,
             targets: Vec::new(),
+            targets_minified: Vec::new(),
             transform_depth: 0,
+            open_transforms: Vec::new(),
+            offset: (0.0, 0.0),
             stats: BuildStats::default(),
         }
     }
@@ -382,6 +426,7 @@ impl Builder {
         self.clips.clear();
         self.clip_stack.clear();
         self.targets.clear();
+        self.targets_minified.clear();
         let viewport = [0.0, 0.0, width as f32, height as f32];
         self.clips.push(Clip {
             bounds: viewport,
@@ -391,12 +436,17 @@ impl Builder {
             offset: [0.0; 2],
             radius: 0.0,
             transformed: 0.0,
+            round_space: [1.0, 0.0, 0.0, 1.0],
+            round_offset: [0.0; 2],
+            spare: [0.0; 2],
         });
         self.clip_stack.push((0, Space::Device));
         self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
 
         self.transform_depth = 0;
-        self.walk(&list.cmds, (0.0, 0.0), fonts, scale);
+        self.open_transforms.clear();
+        self.offset = (0.0, 0.0);
+        self.walk(&list.cmds, fonts, scale);
         rf_trace::counter!("instances", self.instances.len());
         rf_trace::counter!("glyphs", glyph_count(&list.cmds));
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
@@ -414,18 +464,19 @@ impl Builder {
         self.frame()
     }
 
-    /// Add the instances of `cmds`, moved by `offset` (logical pixels). A
-    /// nested list (`Cmd::List`) is a call of this function with its offset
-    /// added: its commands are read where they are, not copied. The offset
-    /// moves what is outside every transform; inside one, coordinates
-    /// belong to the transform, so an offset there is one more transform.
-    fn walk(&mut self, cmds: &[Cmd], offset: (f32, f32), fonts: &FontCollection, scale: f32) {
+    /// Add the instances of `cmds`, moved by `self.offset` (logical pixels).
+    /// A nested list (`Cmd::List`) is a call of this function with its
+    /// offset added: its commands are read where they are, not copied. The
+    /// offset moves what is outside every transform; inside one,
+    /// coordinates belong to the transform, so an offset there is one more
+    /// transform. A transform that only moves is an offset too.
+    fn walk(&mut self, cmds: &[Cmd], fonts: &FontCollection, scale: f32) {
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
         for cmd in cmds {
             let before = last_rect.take();
             let (group, space) = self.top();
-            let off = if self.transform_depth == 0 { offset } else { (0.0, 0.0) };
+            let off = if self.transform_depth == 0 { self.offset } else { (0.0, 0.0) };
             // `KIND_LOCAL` for shapes the shader transforms, else nothing
             let local = if space == Space::Device { 0 } else { KIND_LOCAL };
             match cmd {
@@ -443,17 +494,34 @@ impl Builder {
                     }
                     if *radius > 0.0 {
                         (clip.round, clip.radius) = (r, clamp_radius(rect, *radius) * scale);
+                        // the pixels this clip is in: device pixels, or the group's local ones
+                        let back = if parent.transformed == 0.0 { IDENTITY } else { invert(&parent.matrix()).unwrap_or(IDENTITY) };
+                        (clip.round_space, clip.round_offset) = ([back[0], back[1], back[2], back[3]], [back[4], back[5]]);
                     }
                     self.clip_stack.push((self.clips.len() as u32, space));
                     self.clips.push(clip);
                 }
-                Cmd::PushTransform { transform: t, animating } => self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], *animating, scale),
+                // Only moved, for good, with no other transform around: the
+                // commands inside are moved, like a nested list. They stay on
+                // the pixel grid and need nothing from the shaders.
+                Cmd::PushTransform { transform: t, animating: false } if self.transform_depth == 0 && crate::only_moves(t) => {
+                    self.open_transforms.push(Some(self.offset));
+                    self.offset = (off.0 + t[4], off.1 + t[5]);
+                }
+                Cmd::PushTransform { transform: t, animating } => {
+                    self.open_transforms.push(None);
+                    self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], *animating, scale)
+                }
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();
                     }
                 }
-                Cmd::PopTransform => self.pop_transform(),
+                Cmd::PopTransform => match self.open_transforms.pop() {
+                    Some(Some(offset)) => self.offset = offset,
+                    Some(None) => self.pop_transform(),
+                    None => {}
+                },
                 _ if space == Space::Hidden => {}
                 Cmd::Rect { rect, radius, fill } => {
                     let (color0, color1) = match *fill {
@@ -525,7 +593,7 @@ impl Builder {
                     if fill_color == Some(None) || stroke_color == Some(None) {
                         // a gradient: fatmap draws fill and stroke in color into one sprite
                         self.sprites.path(path, &device, PathPart::Color(fill.clone(), stroke.clone()), &visible, &mut sprites);
-                        self.push_sprites(&mut sprites, KIND_COLOR | local, 0);
+                        self.push_sprites(&mut sprites, KIND_COLOR | local, UNTINTED);
                     } else {
                         if let (Some((_, rule)), Some(Some(color))) = (fill, fill_color) {
                             self.sprites.path(path, &device, PathPart::Fill(*rule), &visible, &mut sprites);
@@ -538,28 +606,29 @@ impl Builder {
                     }
                     self.path_sprites = sprites;
                 }
-                Cmd::Image { rect, image } => {
+                Cmd::Image { rect, image, opacity } => {
                     // whole pixels: the shader copies texels 1:1. A transform that
-                    // only scales and moves is applied here: scaled once, sharp.
+                    // only scales and moves, and stays, is applied here: scaled
+                    // once, sharp. (One that animates would scale the image
+                    // again in every frame.)
                     let clip = &self.clips[group];
                     let mut r = device_rect(rect, off, scale);
                     let mut local = local;
-                    if local != 0 && is_axis_aligned(&clip.matrix()) {
+                    if space == Space::Fixed && is_axis_aligned(&clip.matrix()) {
                         (r, local) = (device_box(&r, clip), 0);
                     }
                     let r = r.map(f32::round);
+                    let tint = crate::with_opacity(UNTINTED, *opacity);
                     if image.target_name().is_some() {
-                        self.push_target(image, r, local);
+                        self.push_target(image, r, local, tint);
                         continue;
                     }
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
-                    let mut tiles = std::mem::take(&mut self.path_sprites);
-                    self.sprites.image(image, w, h, &mut tiles);
-                    for (_, at) in tiles.iter_mut() {
-                        *at = [r[0] as i32 + at[0], r[1] as i32 + at[1]];
+                    if local == 0 {
+                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint);
+                    } else {
+                        self.push_filtered_image(image, r, w, h, tint);
                     }
-                    self.push_sprites(&mut tiles, KIND_COLOR | local, 0);
-                    self.path_sprites = tiles;
                 }
                 Cmd::Shadow { rect, radius, blur, color } => {
                     let sigma = crate::shadow::sigma(*blur * scale);
@@ -586,12 +655,53 @@ impl Builder {
     #[inline(never)]
     fn walk_nested(&mut self, list: &DisplayList, offset: (f32, f32), fonts: &FontCollection, scale: f32) {
         if self.transform_depth == 0 {
-            self.walk(&list.cmds, offset, fonts, scale);
+            let outer = std::mem::replace(&mut self.offset, offset);
+            self.walk(&list.cmds, fonts, scale);
+            self.offset = outer;
         } else {
             self.push_transform(&[1.0, 0.0, 0.0, 1.0, offset.0, offset.1], false, scale);
-            self.walk(&list.cmds, (0.0, 0.0), fonts, scale);
+            self.walk(&list.cmds, fonts, scale);
             self.pop_transform();
         }
+    }
+
+    /// An image read through a transform, with filtering. `r` is its box in
+    /// local pixels, `width x height`.
+    ///
+    /// Its sprite has the size of the box. When the transform shows the
+    /// image at half that size or less, the sprite is the box halved as
+    /// often as fits (`crate::mip`), and a group of its own maps the
+    /// sprite's pixels to the box. Sizes change in steps of two only, so an
+    /// image that shrinks or grows draws few new sprites.
+    #[inline(never)]
+    fn push_filtered_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, tint: u32) {
+        let t = self.clips[self.top().0].transform;
+        let level = crate::mip::level_for(width, height, width as f32 * t[0].hypot(t[1]), height as f32 * t[2].hypot(t[3]));
+        if level == 0 {
+            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint);
+        }
+        let (w, h) = ((width >> level).max(1), (height >> level).max(1));
+        self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
+        if self.top().1 != Space::Hidden {
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint);
+        }
+        self.pop_transform();
+    }
+
+    /// The tiles of an image `width x height` device pixels with its top
+    /// left corner at `at`. Kept out of `walk`, like `walk_nested`.
+    #[inline(never)]
+    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32) {
+        let mut tiles = std::mem::take(&mut self.image_tiles);
+        tiles.clear();
+        self.sprites.image(image, width, height, &mut tiles);
+        for tile in &tiles {
+            // Texel for pixel, each pixel is in one tile: nothing to join.
+            // Filtered through a transform, the shader needs the shared edges.
+            let joined = if local == 0 { 0 } else { tile.joined };
+            self.push_sprite(tile.region, [at[0] + tile.at[0], at[1] + tile.at[1]], KIND_COLOR | local | joined, tint, 0.0);
+        }
+        self.image_tiles = tiles;
     }
 
     /// The frame made by the last `build`.
@@ -608,19 +718,24 @@ impl Builder {
     /// Open a transform group: a new clip entry that carries the matrix.
     /// Kept out of `build`, like everything only transforms need, so that
     /// loop stays small and fast.
-    #[inline(never)]
     fn push_transform(&mut self, t: &Transform, animating: bool, scale: f32) {
+        self.push_device_transform(&[t[0], t[1], t[2], t[3], t[4] * scale, t[5] * scale], animating)
+    }
+
+    /// `push_transform` for a transform that moves by device pixels.
+    #[inline(never)]
+    fn push_device_transform(&mut self, t: &Transform, animating: bool) {
         self.transform_depth += 1;
         let (group, space) = self.top();
         let parent = self.clips[group];
-        let t = [t[0], t[1], t[2], t[3], t[4] * scale, t[5] * scale];
+        let t = *t;
         let matrix = mul(&parent.matrix(), &t);
         let space = match space {
             Space::Hidden => Space::Hidden,
             _ if invert(&matrix).is_none() || !matrix.iter().all(|v| v.is_finite()) => Space::Hidden,
             // the shaders pack the index of an entry with a transform into 16 bits
             _ if self.clips.len() >= 1 << 16 => Space::Hidden,
-            Space::Device if t == IDENTITY => Space::Device,
+            Space::Device if t == IDENTITY && !animating => Space::Device,
             Space::Animating => Space::Animating,
             _ if animating => Space::Animating,
             _ => Space::Fixed,
@@ -630,27 +745,17 @@ impl Builder {
             self.clip_stack.push((group as u32, space));
             return;
         }
-        // The clips so far are rectangles in the parent's pixels. A
-        // transform that only scales and moves keeps them rectangles.
-        let (mut round, mut inner, mut radius) = (EVERYTHING, EVERYTHING, 0.0);
-        if let Some(back) = invert(&t).filter(|_| is_axis_aligned(&t)) {
-            let into = |r: &[f32; 4]| bounding_box(r, &back);
-            round = into(&parent.round);
-            radius = parent.radius * (back[0] * back[3]).abs().sqrt();
-            if parent.transformed != 0.0 {
-                inner = into(&parent.local);
-            }
+        // The plain clips so far are rectangles in the parent's pixels. A
+        // transform that only scales and moves keeps them rectangles. (The
+        // rounded clip stays in the pixels it was pushed in.)
+        let mut inner = EVERYTHING;
+        if parent.transformed != 0.0
+            && let Some(back) = invert(&t).filter(|_| is_axis_aligned(&t))
+        {
+            inner = bounding_box(&parent.local, &back);
         }
         self.clip_stack.push((self.clips.len() as u32, space));
-        self.clips.push(Clip {
-            bounds: parent.bounds,
-            round,
-            local: inner,
-            transform: [matrix[0], matrix[1], matrix[2], matrix[3]],
-            offset: [matrix[4], matrix[5]],
-            radius,
-            transformed: 1.0,
-        });
+        self.clips.push(Clip { local: inner, transform: [matrix[0], matrix[1], matrix[2], matrix[3]], offset: [matrix[4], matrix[5]], transformed: 1.0, ..parent });
     }
 
     fn pop_transform(&mut self) {
@@ -673,7 +778,8 @@ impl Builder {
         let kind = if run.is_lcd() { KIND_LCD } else { KIND_MASK | local };
         for g in glyphs {
             if g.font.is_color() {
-                self.push_color_glyph(g, color, fonts, scale, local);
+                // (a colour glyph is placed by itself: the run's offset is added here)
+                self.push_color_glyph(&crate::GlyphInstance { x: g.x + offset.0, y: g.y + offset.1, ..*g }, color, fonts, scale, local);
                 continue;
             }
             let (key, [x, y]) = run.place(g);
@@ -689,7 +795,7 @@ impl Builder {
     fn push_color_glyph(&mut self, g: &crate::GlyphInstance, color: u32, fonts: &FontCollection, scale: f32, local: u32) {
         let (key, [x, y]) = crate::color_glyph::place(fonts, g, scale, color);
         let s = self.sprites.color_glyph(key, fonts);
-        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_COLOR | local, 0, 0.0);
+        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_COLOR | local, UNTINTED, 0.0);
     }
 
     /// Glyphs inside a transform that stays: sharp sprites drawn for it.
@@ -774,7 +880,7 @@ impl Builder {
             return;
         }
         let (x, y) = (at[0] as f32, at[1] as f32);
-        let format = if kind & !KIND_LOCAL == KIND_MASK { PageFormat::A8 } else { PageFormat::Bgra8 };
+        let format = if kind & 0xFF == KIND_MASK { PageFormat::A8 } else { PageFormat::Bgra8 };
         let instance = Instance {
             rect: [x, y, x + region.width as f32, y + region.height as f32],
             radius: gamma,

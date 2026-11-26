@@ -41,6 +41,7 @@
 //   - texelFetch               Texture2D.Load
 //   - textureLod               SampleLevel with a linear sampler (s0). In
 //                              Vulkan the sampler comes with the texture.
+//   - textureGrad              SampleGrad with the same sampler
 //   - gl_FragCoord             SV_Position (the pixel center, like GLSL)
 //   - `step` (a variable)      is `row_step` (step is an HLSL function)
 //   - `Clip.round`             is `round_rect` (round is an HLSL function)
@@ -98,6 +99,8 @@ struct Clip {
     float4 local;
     float4 transform;
     float4 rest;
+    float4 round_space;
+    float4 round_rest;
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]
@@ -124,6 +127,7 @@ static const uint KIND_LCD = 5u;    // LCD text: u_color holds a coverage per ch
 static const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 static const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 static const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
+static const uint KIND_JOIN_SHIFT = 10u;     // four bits from here: a tile shares its left, top, right, bottom edge
 
 // Text coverage with its contrast exponent (see rf-render/src/glyph.rs).
 // `gamma` is 0 for none: path masks, and text whose color needs none.
@@ -217,9 +221,20 @@ float shadow_alpha(float2 p, float4 r, float radius, float sigma) {
 }
 
 // A render target, stretched over the rectangle: its color at the position
-// `at`. Texel for pixel when the sizes are equal.
-float4 target_color(float2 at) {
-    return u_color.SampleLevel(u_linear, (at - v_rect.xy) / (v_rect.zw - v_rect.xy), 0.0);
+// `at`, times the tint. Texel for pixel when the sizes are equal. A target
+// shown smaller than it is (v_shape.x is 1) is read from its mipmaps
+// (trilinear): `dx` and `dy` say how far `at` moves from one pixel to the
+// next, across and down.
+float4 target_color(float2 at, float2 dx, float2 dy) {
+    float2 size = v_rect.zw - v_rect.xy;
+    float2 uv = (at - v_rect.xy) / size;
+    float4 color;
+    if (v_shape.x > 0.0) {
+        color = u_color.SampleGrad(u_linear, uv, dx / size, dy / size);
+    } else {
+        color = u_color.SampleLevel(u_linear, uv, 0.0);
+    }
+    return color * v_color0;
 }
 
 #ifdef TRANSFORMS
@@ -262,7 +277,17 @@ float local_round_coverage(float2 q, float4 r, float radius) {
 
 // A sprite read at a local position with bilinear filtering. Texels outside
 // the sprite count as empty, so neighbors in the atlas never show.
+//
+// A tile of a large image shares edges with other tiles (KIND_JOIN_SHIFT).
+// Past such an edge the atlas holds one more texel, the next tile's, and
+// the filter reads it. A pixel on the edge is drawn by the one tile its
+// center is in. So the tiles join with no seam.
 float4 filtered(Texture2D page, float2 q) {
+    uint join = v_kind >> KIND_JOIN_SHIFT;
+    int4 joined = int4(join & 1u, (join >> 1u) & 1u, (join >> 2u) & 1u, (join >> 3u) & 1u); // left top right bottom
+    if ((joined.x != 0 && q.x < v_rect.x) || (joined.y != 0 && q.y < v_rect.y) || (joined.z != 0 && q.x >= v_rect.z) || (joined.w != 0 && q.y >= v_rect.w)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
     float2 f = q - v_rect.xy - 0.5; // in texels from the sprite's first texel center
     int2 base = int2(floor(f));
     float2 w = f - floor(f);
@@ -272,7 +297,7 @@ float4 filtered(Texture2D page, float2 q) {
     for (int i = 0; i < 4; i++) {
         int2 o = int2(i & 1, i >> 1);
         int2 t = base + o;
-        if (all(t >= int2(0, 0)) && all(t < size)) {
+        if (all(t >= -joined.xy) && all(t < size + joined.zw)) {
             float2 k = lerp(1.0 - w, w, float2(o));
             sum += page.Load(int3(origin + t, 0)) * (k.x * k.y);
         }
@@ -294,9 +319,9 @@ float4 transformed(float2 p) {
         if (kind == KIND_MASK) {
             color = v_color0 * text_coverage(u_mask.Load(int3(int2(p) + v_texel, 0)).r, v_shape.x);
         } else if (kind == KIND_TARGET) {
-            color = target_color(p);
+            color = target_color(p, float2(1.0, 0.0), float2(0.0, 1.0));
         } else {
-            color = u_color.Load(int3(int2(p) + v_texel, 0));
+            color = u_color.Load(int3(int2(p) + v_texel, 0)) * v_color0;
         }
     } else if (kind == KIND_RECT) {
         float radius = v_shape.x;
@@ -318,11 +343,17 @@ float4 transformed(float2 p) {
         float4 box = v_rect + float4(reach, reach, -reach, -reach);
         color = v_color0 * (sigma < 0.01 ? local_round_coverage(q, box, v_shape.x) : shadow_alpha(q, box, v_shape.x, sigma));
     } else if (kind == KIND_TARGET) {
-        color = target_color(q) * local_round_coverage(q, v_rect, 0.0);
+        color = target_color(q, inverse.xy, inverse.zw) * local_round_coverage(q, v_rect, 0.0);
     } else {
-        color = filtered(u_color, q);
+        color = filtered(u_color, q) * v_color0;
     }
-    float inside = min(local_round_coverage(q, clip.local, 0.0), local_round_coverage(q, v_clip_round, v_clip_radius));
+    float inside = local_round_coverage(q, clip.local, 0.0);
+    // The rounded clip is in the pixels it was pushed in. A transform pushed
+    // after it does not change them: look at the clip from there, so its
+    // corners stay round at any angle.
+    inverse = clip.round_space;
+    float2 in_round = inverse.xy * p.x + inverse.zw * p.y + clip.round_rest.xy;
+    inside = min(inside, local_round_coverage(in_round, v_clip_round, v_clip_radius));
     return color * min(inside, box_coverage(p, v_clip_bounds));
 }
 
@@ -380,9 +411,9 @@ PsOut main(PsIn input) {
         float reach = 3.0 * sigma + 1.0;
         color = v_color0 * shadow_alpha(p, v_rect + float4(reach, reach, -reach, -reach), v_shape.x, sigma);
     } else if (v_kind == KIND_TARGET) {
-        color = target_color(p);
+        color = target_color(p, float2(1.0, 0.0), float2(0.0, 1.0));
     } else {
-        color = u_color.Load(int3(int2(p) + v_texel, 0));
+        color = u_color.Load(int3(int2(p) + v_texel, 0)) * v_color0; // the tint: white with the opacity
     }
     float clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     output.out_color = color * clip;
