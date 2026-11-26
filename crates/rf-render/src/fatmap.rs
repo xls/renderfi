@@ -1,5 +1,7 @@
 //! fatmap backend: the display list on the CPU, multithreaded and deterministic.
 
+use crate::effect::{self, BlendMode, FilterOp, Layer, Matrix3d};
+use crate::effect_cpu::{self, Edge, Pixels};
 use crate::{Cmd, DisplayList, Fill, FillRule, LineCap, LineJoin, Paint, PathVerb, Rect, Spread, StrokeStyle, Transform};
 use fatmap_sys as fm;
 use rf_text::{FontCollection, OutlineSink};
@@ -228,39 +230,9 @@ impl FatmapRenderer {
         rf_trace::zone!("cpu.render");
         self.frame += 1;
         self.text.begin_frame();
-        let mut pass = Pass {
-            ctx: std::ptr::null_mut(),
-            fonts,
-            scale,
-            // LCD text needs an opaque target
-            lcd: clear.is_some_and(|c| c >> 24 == 0xFF),
-            size: (target.width(), target.height()),
-            keep_paths: Vec::new(),
-            keep_images: Vec::new(),
-            keep_paints: KeptPaints::new(),
-            transforms: Vec::new(),
-            unmoved_grid: 0,
-            glyphs: 0,
-            commands: 0,
-        };
-        unsafe {
-            let ctx = fm::fm2d_create(target.raw());
-            pass.ctx = ctx;
-            if !self.executor.is_null() {
-                fm::fm2d_set_executor(ctx, self.executor);
-                fm::fm2d_set_deferred(ctx, 1);
-            }
-            if let Some(clear) = clear {
-                fm::fm2d_clear(ctx, clear);
-            }
-            fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
-            self.draw(&mut pass, &list.cmds, (0.0, 0.0));
-            fm::fm2d_flush(ctx);
-            fm::fm2d_destroy(ctx);
-            for p in pass.keep_paints.drain(..) {
-                fm::fm2d_paint_release(p);
-            }
-        }
+        // LCD text needs an opaque target
+        let mut pass = Pass::new(target.raw(), fonts, scale, clear.is_some_and(|c| c >> 24 == 0xFF));
+        unsafe { self.run_pass(&mut pass, &list.cmds, (0.0, 0.0), clear) };
         let (commands, glyphs) = (pass.commands, pass.glyphs);
         drop(pass);
         // forget paths not drawn for a while (their owners were dropped or hidden)
@@ -279,6 +251,260 @@ impl FatmapRenderer {
         self.stats = RenderStats { commands, glyphs, cached_glyphs: self.text.len(), micros: t0.elapsed().as_micros() };
     }
 
+    /// Make a canvas on the pass's target, draw `cmds` (moved by `offset`)
+    /// and finish all drawing.
+    ///
+    /// # Safety
+    /// `pass.target` must be a live surface.
+    unsafe fn run_pass(&mut self, pass: &mut Pass, cmds: &[Cmd], offset: (f32, f32), clear: Option<u32>) {
+        unsafe {
+            let ctx = fm::fm2d_create(pass.target);
+            pass.ctx = ctx;
+            if !self.executor.is_null() {
+                fm::fm2d_set_executor(ctx, self.executor);
+                fm::fm2d_set_deferred(ctx, 1);
+            }
+            if let Some(clear) = clear {
+                fm::fm2d_clear(ctx, clear);
+            }
+            fm::fm2d_set_transform(ctx, pass.scale, 0.0, 0.0, pass.scale, 0.0, 0.0);
+            self.draw(pass, cmds, offset);
+            fm::fm2d_flush(ctx);
+            fm::fm2d_destroy(ctx);
+            for p in pass.keep_paints.drain(..) {
+                fm::fm2d_paint_release(p);
+            }
+        }
+    }
+
+    /// Draw `cmds` into a new transparent surface `width x height` (a layer,
+    /// a mask, a picture to warp). `scale`: its pixels per logical pixel.
+    /// `offset` moves the commands (logical pixels). Text is gray there.
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_into(&mut self, parent: &mut Pass, cmds: &[Cmd], width: u32, height: u32, scale: f32, offset: (f32, f32)) -> Surface {
+        let mut target = Surface::new(width, height);
+        let mut pass = Pass::new(target.raw(), parent.fonts, scale, false);
+        unsafe { self.run_pass(&mut pass, cmds, offset, Some(0)) };
+        parent.commands += pass.commands;
+        parent.glyphs += pass.glyphs;
+        target
+    }
+
+    /// A layer: draw `content` into a picture of its own, filter and mask
+    /// it, then draw it into the pass with the opacity and the blend mode.
+    /// `d` moves the layer (logical pixels, zero inside a transform).
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_layer(&mut self, pass: &mut Pass, layer: &Layer, content: &[Cmd], d: (f32, f32)) {
+        if layer.opacity <= 0.0 {
+            return;
+        }
+        let ops: &[FilterOp] = layer.filter.as_deref().unwrap_or(&[]);
+        // Without a transform the picture is in device pixels. Inside one it
+        // is in the transform's local pixels, as large as the transform
+        // shows them (an animating one: as large as without it).
+        let flat = pass.transforms.is_empty();
+        let s = match pass.transforms.last() {
+            None => pass.scale,
+            Some(_) if pass.animating.iter().any(|a| *a) => pass.scale,
+            Some(t) => t[0].hypot(t[1]).max(t[2].hypot(t[3])),
+        };
+        let b = &layer.bounds;
+        let bounds = [(b.x + d.0) * s, (b.y + d.1) * s, (b.x + d.0 + b.width) * s, (b.y + d.1 + b.height) * s];
+        let cut = if flat { pass.clips.last().copied() } else { None };
+        let Some([x0, y0, x1, y1]) = effect_cpu::layer_rect(bounds, ops, s, cut) else { return };
+        let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+        let offset = (d.0 - x0 as f32 / s, d.1 - y0 as f32 / s);
+        unsafe {
+            let mut picture = self.draw_into(pass, content, w, h, s, offset);
+            if !ops.is_empty() || layer.mask.is_some() {
+                let mut pixels = pixels_of(&picture);
+                if !ops.is_empty() {
+                    pixels = effect_cpu::apply_filter(&pixels, ops, s, Edge::Transparent);
+                }
+                if let Some(mask) = &layer.mask {
+                    let mask = self.draw_into(pass, &mask.cmds, w, h, s, offset);
+                    effect_cpu::multiply_alpha(&mut pixels, &pixels_of(&mask));
+                }
+                picture = surface_of(w, h, &pixels.data);
+            }
+            let ctx = pass.ctx;
+            fm::fm2d_save(ctx);
+            fm::fm2d_set_global_alpha(ctx, layer.opacity.min(1.0));
+            fm::fm2d_set_composite_op(ctx, blend_op(layer.blend));
+            if flat {
+                fm::fm2d_reset_transform(ctx);
+                fm::fm2d_draw_image(ctx, picture.raw, x0 as f32, y0 as f32);
+            } else {
+                fm::fm2d_draw_image_scaled(ctx, picture.raw, x0 as f32 / s, y0 as f32 / s, w as f32 / s, h as f32 / s);
+            }
+            fm::fm2d_set_global_alpha(ctx, 1.0);
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
+            fm::fm2d_restore(ctx);
+            pass.keep_images.push(picture);
+        }
+    }
+
+    /// `Cmd::Backdrop`: filter the pixels drawn so far under the rounded
+    /// box `rect` (already moved) and put them back.
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_backdrop(&mut self, pass: &mut Pass, rect: &Rect, radius: f32, ops: &[FilterOp]) {
+        // the box in device pixels (its bounding box inside a transform),
+        // and how long a logical pixel is there
+        let (device, s) = match pass.transforms.last() {
+            None => (Rect::new(rect.x * pass.scale, rect.y * pass.scale, rect.width * pass.scale, rect.height * pass.scale), pass.scale),
+            Some(t) => (crate::map_rect(t, rect), t[0].hypot(t[1]).max(t[2].hypot(t[3]))),
+        };
+        let clip = *pass.clips.last().expect("the target is always there");
+        let Some([x0, y0, x1, y1]) = effect_cpu::backdrop_rect([device.x, device.y, device.x + device.width, device.y + device.height], clip) else { return };
+        unsafe {
+            let ctx = pass.ctx;
+            // the pixels are only there after a flush
+            fm::fm2d_flush(ctx);
+            let behind = read_region(pass.target, [x0, y0, x1, y1]);
+            let filtered = effect_cpu::apply_filter(&behind, ops, s, Edge::Clamp);
+            let picture = surface_of(filtered.width, filtered.height, &filtered.data);
+            fm::fm2d_save(ctx);
+            fm::fm2d_begin_path(ctx);
+            if radius > 0.0 {
+                let r = clamp_radius(rect, radius);
+                fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+            } else {
+                fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
+            }
+            fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
+            fm::fm2d_reset_transform(ctx);
+            // replace, do not draw over: the filtered pixels may be less opaque
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_COPY);
+            fm::fm2d_draw_image(ctx, picture.raw, x0 as f32, y0 as f32);
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
+            fm::fm2d_restore(ctx);
+            pass.keep_images.push(picture);
+        }
+    }
+
+    /// Draw `cmds` through the 2D transform `t` (logical pixels inside it to
+    /// device pixels). `matrix` is the 4 x 4 matrix `t` came from, not made
+    /// flat: children that keep 3D multiply with it.
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_transformed(&mut self, pass: &mut Pass, cmds: &[Cmd], t: &Transform, matrix: Matrix3d, animating: bool) {
+        unsafe {
+            fm::fm2d_save(pass.ctx);
+            fm::fm2d_set_transform(pass.ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
+            pass.push_space(*t, Some(matrix), animating);
+            self.draw(pass, cmds, (0.0, 0.0));
+            pass.pop_space();
+            fm::fm2d_restore(pass.ctx);
+        }
+    }
+
+    /// The commands inside a `PushTransform3d` whose matrix is `matrix`
+    /// (logical pixels inside it to device pixels, not made flat).
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_3d(&mut self, pass: &mut Pass, cmds: &[Cmd], matrix: &Matrix3d, backface_hidden: bool, animating: bool) {
+        let h = effect::homography(matrix);
+        if (backface_hidden && effect::faces_away(&h)) || effect::invert_homography(&h).is_none() {
+            return;
+        }
+        if let Some(t) = effect::homography_to_2d(&h) {
+            // no perspective: the plain 2D way, sharp
+            return unsafe { self.draw_transformed(pass, cmds, &t, *matrix, animating) };
+        }
+        // With perspective: runs of commands are drawn flat and warped.
+        // A child that keeps 3D (`flatten: false`, not inside a clip or a
+        // layer) is drawn by itself with the two matrices multiplied.
+        let (mut run, mut i, mut clips) = (0, 0, 0usize);
+        while i < cmds.len() {
+            match &cmds[i] {
+                Cmd::PushTransform3d { matrix: child, flatten: false, backface_hidden, animating: child_animating } if clips == 0 => {
+                    let end = crate::matching_pop(cmds, i);
+                    unsafe {
+                        self.warp(pass, &cmds[run..i], &h);
+                        self.draw_3d(pass, &cmds[i + 1..end], &effect::mul3d(matrix, child), *backface_hidden, animating || *child_animating);
+                    }
+                    i = end + 1;
+                    run = i.min(cmds.len());
+                    continue;
+                }
+                Cmd::PushLayer(_) | Cmd::PushTransform { .. } | Cmd::PushTransform3d { .. } => i = crate::matching_pop(cmds, i),
+                Cmd::PushClip { .. } => clips += 1,
+                Cmd::PopClip => clips = clips.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+        }
+        unsafe { self.warp(pass, &cmds[run.min(cmds.len())..], &h) };
+    }
+
+    /// Draw `cmds` flat into a picture and draw that picture through the
+    /// homography `h` (logical pixels of `cmds` to device pixels): each
+    /// device pixel is mapped back to the picture and read with bilinear
+    /// filtering. Nothing behind the eye is drawn.
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn warp(&mut self, pass: &mut Pass, cmds: &[Cmd], h: &effect::Homography) {
+        let (Some(b), Some(back)) = (crate::bounds_of(cmds), effect::invert_homography(h)) else { return };
+        let clip = *pass.clips.last().expect("the target is always there");
+        // where the picture's corners land
+        let corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])].map(|(x, y)| effect::map_point3d(h, x, y));
+        let mut device = clip;
+        let mut s = pass.scale;
+        if let [Some(p0), Some(p1), Some(p2), Some(p3)] = corners {
+            let pts = [p0, p1, p2, p3];
+            let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+            for p in pts {
+                (lo, hi) = ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1)));
+            }
+            device = [lo.0, lo.1, hi.0, hi.1];
+            // as sharp as its longest edge on screen needs
+            let len = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+            let across = len(p0, p1).max(len(p3, p2)) / (b[2] - b[0]).max(1e-6);
+            let down = len(p0, p3).max(len(p1, p2)) / (b[3] - b[1]).max(1e-6);
+            s = across.max(down).clamp(pass.scale / 16.0, pass.scale * 16.0);
+        }
+        let Some([x0, y0, x1, y1]) = effect_cpu::backdrop_rect(device, clip) else { return };
+        // the flat picture, at most 4096 pixels long
+        s = s.min(4096.0 / (b[2] - b[0]).max(b[3] - b[1]));
+        let (px, py) = ((b[0] * s).floor(), (b[1] * s).floor());
+        let (pw, ph) = ((((b[2] * s).ceil() - px) as u32).clamp(1, 4096), (((b[3] * s).ceil() - py) as u32).clamp(1, 4096));
+        unsafe {
+            let flat = self.draw_into(pass, cmds, pw, ph, s, (-px / s, -py / s));
+            let flat = pixels_of(&flat);
+            let mut out = Pixels::new((x1 - x0) as u32, (y1 - y0) as u32);
+            for y in 0..out.height {
+                for x in 0..out.width {
+                    let (lx, ly, lw) = effect::homography_point(&back, (x0 + x as i32) as f32 + 0.5, (y0 + y as i32) as f32 + 0.5);
+                    if lw.abs() < 1e-12 {
+                        continue;
+                    }
+                    let (lx, ly) = (lx / lw, ly / lw);
+                    if effect::homography_point(h, lx, ly).2 <= 1e-6 {
+                        continue; // behind the eye
+                    }
+                    let c = effect_cpu::bilinear(&flat, lx * s - px - 0.5, ly * s - py - 0.5, Edge::Transparent);
+                    out.data[(y * out.width + x) as usize] = effect_cpu::pack(c);
+                }
+            }
+            let picture = surface_of(out.width, out.height, &out.data);
+            let ctx = pass.ctx;
+            fm::fm2d_save(ctx);
+            fm::fm2d_reset_transform(ctx);
+            fm::fm2d_draw_image(ctx, picture.raw, x0 as f32, y0 as f32);
+            fm::fm2d_restore(ctx);
+            pass.keep_images.push(picture);
+        }
+    }
+
     /// Draw `cmds` moved by `offset` (logical pixels). A nested list
     /// (`Cmd::List`) is drawn by a call of this function with its offset
     /// added: nothing is copied. The offset moves what is outside every
@@ -290,7 +516,12 @@ impl FatmapRenderer {
         let (ctx, fonts, scale) = (pass.ctx, pass.fonts, pass.scale);
         pass.commands += cmds.len();
         unsafe {
-            for cmd in cmds {
+            // commands before this index were drawn already (a layer's content)
+            let mut skip_to = 0;
+            for (i, cmd) in cmds.iter().enumerate() {
+                if i < skip_to {
+                    continue;
+                }
                 let (dx, dy) = if pass.transforms.is_empty() { offset } else { (0.0, 0.0) };
                 let at = |r: &Rect| Rect::new(r.x + dx, r.y + dy, r.width, r.height);
                 match cmd {
@@ -307,10 +538,9 @@ impl FatmapRenderer {
                             if pass.unmoved_grid == pass.transforms.len() {
                                 pass.unmoved_grid += 1;
                             }
-                            pass.transforms.push(crate::mul(&outer, &t));
+                            pass.push_space(crate::mul(&outer, &t), None, false);
                             self.draw(pass, &list.cmds, (0.0, 0.0));
-                            pass.transforms.pop();
-                            pass.unmoved_grid = pass.unmoved_grid.min(pass.transforms.len());
+                            pass.pop_space();
                             fm::fm2d_restore(ctx);
                         }
                     }
@@ -393,8 +623,29 @@ impl FatmapRenderer {
                             fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
                         }
                         fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
+                        pass.push_clip(rect);
                     }
-                    Cmd::PopClip => fm::fm2d_restore(ctx),
+                    Cmd::PopClip => {
+                        fm::fm2d_restore(ctx);
+                        if pass.clips.len() > 1 {
+                            pass.clips.pop();
+                        }
+                    }
+                    Cmd::PushLayer(layer) => {
+                        let end = crate::matching_pop(cmds, i);
+                        skip_to = end + 1;
+                        self.draw_layer(pass, layer, &cmds[i + 1..end], (dx, dy));
+                    }
+                    Cmd::PopLayer => {}
+                    Cmd::Backdrop { rect, radius, filter } => self.draw_backdrop(pass, &at(rect), *radius, filter),
+                    Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {
+                        let end = crate::matching_pop(cmds, i);
+                        skip_to = end + 1;
+                        let outer = pass.matrix();
+                        let outer = if *flatten { effect::flatten3d(&outer) } else { outer };
+                        let matrix = effect::mul3d(&outer, &effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix));
+                        self.draw_3d(pass, &cmds[i + 1..end], &matrix, *backface_hidden, *animating);
+                    }
                     Cmd::PushTransform { transform: t, animating } => {
                         let t = [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy];
                         fm::fm2d_save(ctx);
@@ -403,11 +654,10 @@ impl FatmapRenderer {
                         if pass.unmoved_grid == pass.transforms.len() && crate::only_moves(&t) && !animating {
                             pass.unmoved_grid += 1;
                         }
-                        pass.transforms.push(crate::mul(&outer, &t));
+                        pass.push_space(crate::mul(&outer, &t), None, *animating);
                     }
                     Cmd::PopTransform => {
-                        if pass.transforms.pop().is_some() {
-                            pass.unmoved_grid = pass.unmoved_grid.min(pass.transforms.len());
+                        if pass.pop_space() {
                             fm::fm2d_restore(ctx);
                         }
                     }
@@ -470,6 +720,8 @@ impl FatmapRenderer {
 
 /// What drawing one display list needs besides the renderer's caches.
 struct Pass<'a> {
+    /// The surface the pass draws into.
+    target: *mut fm::fm_surface,
     ctx: *mut fm::fm2d_ctx,
     fonts: &'a FontCollection,
     scale: f32,
@@ -486,8 +738,114 @@ struct Pass<'a> {
     /// How many of `transforms`, counted from the first, only move and do
     /// not animate: inside them the pixel grid is still the screen's.
     unmoved_grid: usize,
+    /// For each of `transforms`: the 4 x 4 matrix it came from, when that
+    /// has more than the 2D transform says (a `PushTransform3d`).
+    matrices: Vec<Option<Matrix3d>>,
+    /// For each of `transforms`: it changes from frame to frame.
+    animating: Vec<bool>,
+    /// The open clips: for each, the device pixels (x0, y0, x1, y1) that all
+    /// clips so far leave (bounding boxes where they are turned). The first
+    /// one is the target. Layers and backdrops are cut to the last one.
+    clips: Vec<[f32; 4]>,
     glyphs: usize,
     commands: usize,
+}
+
+impl<'a> Pass<'a> {
+    fn new(target: *mut fm::fm_surface, fonts: &'a FontCollection, scale: f32, lcd: bool) -> Pass<'a> {
+        let size = unsafe { ((*target).width as u32, (*target).height as u32) };
+        Pass {
+            target,
+            ctx: std::ptr::null_mut(),
+            fonts,
+            scale,
+            lcd,
+            size,
+            keep_paths: Vec::new(),
+            keep_images: Vec::new(),
+            keep_paints: KeptPaints::new(),
+            transforms: Vec::new(),
+            unmoved_grid: 0,
+            matrices: Vec::new(),
+            animating: Vec::new(),
+            clips: vec![[0.0, 0.0, size.0 as f32, size.1 as f32]],
+            glyphs: 0,
+            commands: 0,
+        }
+    }
+
+    /// Open a transform: `t` maps the logical pixels inside it to device pixels.
+    fn push_space(&mut self, t: Transform, matrix: Option<Matrix3d>, animating: bool) {
+        self.transforms.push(t);
+        self.matrices.push(matrix);
+        self.animating.push(animating);
+    }
+
+    /// Close the innermost transform. False when none is open.
+    fn pop_space(&mut self) -> bool {
+        self.matrices.pop();
+        self.animating.pop();
+        let open = self.transforms.pop().is_some();
+        self.unmoved_grid = self.unmoved_grid.min(self.transforms.len());
+        open
+    }
+
+    /// Logical pixels to device pixels as a 4 x 4 matrix, not made flat.
+    fn matrix(&self) -> Matrix3d {
+        match (self.matrices.last(), self.transforms.last()) {
+            (Some(Some(m)), _) => *m,
+            (_, Some(t)) => effect::from_2d(t),
+            _ => effect::from_2d(&[self.scale, 0.0, 0.0, self.scale, 0.0, 0.0]),
+        }
+    }
+
+    /// A clip was pushed: `rect` in logical pixels (already moved).
+    fn push_clip(&mut self, rect: &Rect) {
+        let t = self.transforms.last().copied().unwrap_or([self.scale, 0.0, 0.0, self.scale, 0.0, 0.0]);
+        let r = crate::map_rect(&t, rect);
+        let top = *self.clips.last().expect("the target is always there");
+        let (x0, y0) = (top[0].max(r.x), top[1].max(r.y));
+        self.clips.push([x0, y0, top[2].min(r.x + r.width).max(x0), top[3].min(r.y + r.height).max(y0)]);
+    }
+}
+
+/// The pixels of a surface.
+fn pixels_of(surface: &Surface) -> Pixels {
+    let w = surface.width();
+    Pixels { width: w, height: surface.height(), data: surface.rows().flat_map(|row| row[..w as usize].iter().copied()).collect() }
+}
+
+/// The pixels x0, y0, x1, y1 of a surface (inside it).
+///
+/// # Safety
+/// `surface` must be live and nothing may draw into it during the call.
+unsafe fn read_region(surface: *const fm::fm_surface, r: [i32; 4]) -> Pixels {
+    let s = unsafe { &*surface };
+    let (w, h) = ((r[2] - r[0]) as usize, (r[3] - r[1]) as usize);
+    let mut out = Pixels::new(w as u32, h as u32);
+    for y in 0..h {
+        let row = unsafe { std::slice::from_raw_parts((s.data as *const u8).add((r[1] as usize + y) * s.stride as usize) as *const u32, s.width as usize) };
+        out.data[y * w..(y + 1) * w].copy_from_slice(&row[r[0] as usize..r[2] as usize]);
+    }
+    out
+}
+
+/// fatmap's operator for a blend mode (the W3C formulas).
+fn blend_op(mode: BlendMode) -> std::ffi::c_int {
+    match mode {
+        BlendMode::Normal => fm::FM_OP_SRC_OVER,
+        BlendMode::Multiply => fm::FM_OP_MULTIPLY,
+        BlendMode::Screen => fm::FM_OP_SCREEN,
+        BlendMode::Overlay => fm::FM_OP_OVERLAY,
+        BlendMode::Darken => fm::FM_OP_DARKEN,
+        BlendMode::Lighten => fm::FM_OP_LIGHTEN,
+        BlendMode::ColorDodge => fm::FM_OP_COLOR_DODGE,
+        BlendMode::ColorBurn => fm::FM_OP_COLOR_BURN,
+        BlendMode::HardLight => fm::FM_OP_HARD_LIGHT,
+        BlendMode::SoftLight => fm::FM_OP_SOFT_LIGHT,
+        BlendMode::Difference => fm::FM_OP_DIFFERENCE,
+        BlendMode::Exclusion => fm::FM_OP_EXCLUSION,
+    }
 }
 
 impl Drop for FatmapRenderer {

@@ -539,6 +539,16 @@ impl Builder {
                     self.open_transforms.push(None);
                     self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + off.0, t[5] + off.1], *animating, scale)
                 }
+                // M2: the GPU builder has no effects yet. A layer's content is
+                // drawn without the effect and a backdrop filter is left out.
+                Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } => {}
+                // M3: no perspective yet, only the 2D part of the matrix.
+                Cmd::PushTransform3d { matrix, animating, .. } => {
+                    let h = crate::effect::homography(matrix);
+                    let w = if h[8] != 0.0 { h[8] } else { 1.0 };
+                    self.open_transforms.push(None);
+                    self.push_transform(&[h[0] / w, h[1] / w, h[3] / w, h[4] / w, h[6] / w + off.0, h[7] / w + off.1], *animating, scale)
+                }
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();

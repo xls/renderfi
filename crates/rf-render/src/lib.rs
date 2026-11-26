@@ -6,6 +6,10 @@
 //! glyphs into atlas draws.
 
 pub mod color_glyph;
+pub mod effect;
+pub mod effect_cpu;
+#[cfg(test)]
+mod effect_tests;
 mod fatmap;
 mod fatmap_text;
 pub mod glyph;
@@ -16,6 +20,7 @@ pub mod shadow;
 pub mod soft3d;
 pub mod svg;
 
+pub use effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer, Matrix3d};
 pub use fatmap::{FatmapRenderer, Surface};
 pub use glyph::{Smoothing, SubpixelOrder, TextRender};
 
@@ -305,6 +310,35 @@ pub enum Cmd {
     /// ([`DisplayList::flatten`]). Clips and transforms open at this point
     /// apply to it. `list` should close every clip and transform it opens.
     List { list: Arc<DisplayList>, offset: (f32, f32) },
+    /// Draw everything up to the matching `PopLayer` into a picture of its
+    /// own, then put that picture here with the layer's filter, mask,
+    /// opacity and blend mode (see [`Layer`]). Layers nest, and work inside
+    /// transforms and around them. Clips and transforms opened inside must
+    /// be closed inside, and a push and its pop must be in the same list.
+    /// Text inside a layer is gray (no LCD): the picture is not opaque.
+    PushLayer(Box<Layer>),
+    PopLayer,
+    /// CSS `backdrop-filter`: filter what is drawn so far under the rounded
+    /// box `rect`, in place. What comes after is drawn over the result.
+    /// The filter reads only pixels under the box (edges repeat).
+    Backdrop { rect: Rect, radius: f32, filter: Filter },
+    /// [`Cmd::PushTransform`] with a 4 x 4 matrix (CSS 3D transforms),
+    /// closed by `PopTransform`.
+    ///
+    /// - `flatten: true` (the usual case): the matrix applies to the flat
+    ///   picture of what is around the push (CSS `transform-style: flat` on
+    ///   the parent). `false`: the matrix is multiplied with the 4 x 4
+    ///   matrix of the `PushTransform3d` around it before anything is made
+    ///   flat (a child of a `preserve-3d` element). That works for a push
+    ///   that sits directly inside the other one, not inside a clip or a
+    ///   layer between them. A renderer does not sort by depth: the list's
+    ///   order is the paint order.
+    /// - `backface_hidden`: nothing inside is drawn while the plane shows
+    ///   its back (CSS `backface-visibility: hidden`).
+    /// - `animating`: as for `PushTransform`.
+    ///
+    /// Text inside a transform with perspective is gray and filtered.
+    PushTransform3d { matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool },
 }
 
 impl Cmd {
@@ -328,7 +362,20 @@ impl Cmd {
                 transform[5] += dy;
             }
             Cmd::List { offset, .. } => *offset = (offset.0 + dx, offset.1 + dy),
-            Cmd::PopClip | Cmd::PopTransform => {}
+            Cmd::Backdrop { rect, .. } => {
+                rect.x += dx;
+                rect.y += dy;
+            }
+            Cmd::PushLayer(layer) => {
+                layer.bounds.x += dx;
+                layer.bounds.y += dy;
+                if let Some(mask) = layer.mask.take() {
+                    // the mask's commands are shared: move them as a nested list
+                    layer.mask = Some(Arc::new(DisplayList { cmds: vec![Cmd::List { list: mask, offset: (dx, dy) }] }));
+                }
+            }
+            Cmd::PushTransform3d { matrix, .. } => *matrix = effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix),
+            Cmd::PopClip | Cmd::PopTransform | Cmd::PopLayer => {}
         }
         c
     }
@@ -400,6 +447,24 @@ impl DisplayList {
     pub fn pop_transform(&mut self) {
         self.cmds.push(Cmd::PopTransform);
     }
+    /// Open a layer (see [`Cmd::PushLayer`]). Close it with `pop_layer`.
+    pub fn push_layer(&mut self, layer: Layer) {
+        self.cmds.push(Cmd::PushLayer(Box::new(layer)));
+    }
+    pub fn pop_layer(&mut self) {
+        self.cmds.push(Cmd::PopLayer);
+    }
+    /// Filter what is drawn so far under the rounded box (see [`Cmd::Backdrop`]).
+    pub fn backdrop(&mut self, rect: Rect, radius: f32, filter: Filter) {
+        if !rect.is_empty() && !filter.is_empty() {
+            self.cmds.push(Cmd::Backdrop { rect, radius, filter });
+        }
+    }
+    /// Open a 3D transform (see [`Cmd::PushTransform3d`]). Close it with
+    /// `pop_transform`.
+    pub fn push_transform3d(&mut self, matrix: Matrix3d, flatten: bool, backface_hidden: bool, animating: bool) {
+        self.cmds.push(Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating });
+    }
     /// Draw `list` here, moved by `offset`, without copying its commands
     /// (see [`Cmd::List`]).
     pub fn list(&mut self, list: Arc<DisplayList>, offset: (f32, f32)) {
@@ -429,7 +494,7 @@ impl DisplayList {
                     list.flatten_into(out, (0.0, 0.0), transforms);
                     out.pop_transform();
                 }
-                Cmd::PushTransform { .. } => {
+                Cmd::PushTransform { .. } | Cmd::PushTransform3d { .. } => {
                     out.cmds.push(c.moved(dx, dy));
                     *transforms += 1;
                 }
@@ -451,6 +516,134 @@ impl DisplayList {
     pub fn is_empty(&self) -> bool {
         self.cmds.is_empty()
     }
+}
+
+/// The index of the command that closes the push at `cmds[open]` (a
+/// `PushLayer`, `PushTransform` or `PushTransform3d`), or `cmds.len()` when
+/// nothing closes it.
+pub fn matching_pop(cmds: &[Cmd], open: usize) -> usize {
+    let layer = matches!(cmds[open], Cmd::PushLayer(_));
+    let mut depth = 0usize;
+    for (i, c) in cmds.iter().enumerate().skip(open) {
+        match c {
+            Cmd::PushLayer(_) if layer => depth += 1,
+            Cmd::PushTransform { .. } | Cmd::PushTransform3d { .. } if !layer => depth += 1,
+            Cmd::PopLayer if layer => depth -= 1,
+            Cmd::PopTransform if !layer => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0 {
+            return i;
+        }
+    }
+    cmds.len()
+}
+
+/// A box (x0, y0, x1, y1, logical pixels) around everything `cmds` can
+/// draw, or `None` when they draw nothing. It may be larger than needed
+/// (text is estimated from its size, clips are not looked at), never smaller.
+pub fn bounds_of(cmds: &[Cmd]) -> Option<[f32; 4]> {
+    let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    // the open transforms: local coordinates to the coordinates of `cmds`
+    let mut spaces: Vec<effect::Homography> = Vec::new();
+    add_bounds(cmds, (0.0, 0.0), &mut spaces, &mut b);
+    (b[0] < b[2] && b[1] < b[3]).then_some(b)
+}
+
+/// So large that it stands for "everywhere".
+const FAR: f32 = 1.0e7;
+
+fn add_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homography>, b: &mut [f32; 4]) {
+    for c in cmds {
+        let (dx, dy) = if spaces.is_empty() { offset } else { (0.0, 0.0) };
+        let mut add = |r: [f32; 4], spaces: &[effect::Homography]| {
+            let mut r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
+            if let Some(h) = spaces.last() {
+                let corners = [(r[0], r[1]), (r[2], r[1]), (r[0], r[3]), (r[2], r[3])].map(|(x, y)| effect::map_point3d(h, x, y));
+                r = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+                for corner in corners {
+                    // a corner behind the eye: the shape can reach anywhere
+                    let (x, y) = corner.unwrap_or((FAR, FAR));
+                    let (nx, ny) = if corner.is_some() { (x, y) } else { (-FAR, -FAR) };
+                    r = [r[0].min(nx), r[1].min(ny), r[2].max(x), r[3].max(y)];
+                }
+            }
+            *b = [b[0].min(r[0].max(-FAR)), b[1].min(r[1].max(-FAR)), b[2].max(r[2].min(FAR)), b[3].max(r[3].min(FAR))];
+        };
+        let of = |r: &Rect, grow: f32| [r.x - grow, r.y - grow, r.x + r.width + grow, r.y + r.height + grow];
+        match c {
+            Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::Image { rect, .. } | Cmd::Backdrop { rect, .. } => add(of(rect, 0.0), spaces),
+            Cmd::Shadow { rect, blur, .. } => add(of(rect, shadow::reach(shadow::sigma(*blur))), spaces),
+            Cmd::Glyphs { glyphs, .. } => {
+                for g in glyphs {
+                    add([g.x - g.size, g.y - 1.5 * g.size, g.x + 2.0 * g.size, g.y + g.size], spaces);
+                }
+            }
+            Cmd::Path { path, transform, stroke, .. } => {
+                let grow = stroke.as_ref().map_or(0.0, |(_, st)| st.width * st.miter_limit.max(1.0));
+                let mut p = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+                let mut point = |x: f32, y: f32| p = [p[0].min(x), p[1].min(y), p[2].max(x), p[3].max(y)];
+                for v in &path.verbs {
+                    match *v {
+                        PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => point(x, y),
+                        PathVerb::QuadTo(a, b, x, y) => {
+                            point(a, b);
+                            point(x, y)
+                        }
+                        PathVerb::CubicTo(a, b, c, d, x, y) => {
+                            point(a, b);
+                            point(c, d);
+                            point(x, y)
+                        }
+                        PathVerb::Close => {}
+                    }
+                }
+                if p[0] <= p[2] {
+                    let r = map_rect(transform, &Rect::new(p[0] - grow, p[1] - grow, p[2] - p[0] + 2.0 * grow, p[3] - p[1] + 2.0 * grow));
+                    add(of(&r, 0.0), spaces);
+                }
+            }
+            Cmd::PushLayer(layer) => {
+                // what a filter adds around the content (the content itself follows)
+                if let Some(f) = &layer.filter {
+                    add(of(&layer.bounds, effect_cpu::filter_reach(f, 1.0) as f32), spaces);
+                }
+            }
+            Cmd::PushTransform { transform, .. } => {
+                let t = effect::homography(&effect::from_2d(&[transform[0], transform[1], transform[2], transform[3], transform[4] + dx, transform[5] + dy]));
+                spaces.push(spaces.last().map_or(t, |outer| mul_homography(outer, &t)));
+            }
+            Cmd::PushTransform3d { matrix, .. } => {
+                let t = effect::homography(&effect::mul3d(&effect::translate3d(dx, dy, 0.0), matrix));
+                spaces.push(spaces.last().map_or(t, |outer| mul_homography(outer, &t)));
+            }
+            Cmd::PopTransform => {
+                spaces.pop();
+            }
+            Cmd::List { list, offset: o } => {
+                if spaces.is_empty() {
+                    add_bounds(&list.cmds, (dx + o.0, dy + o.1), spaces, b);
+                } else {
+                    let t = effect::homography(&effect::translate3d(o.0, o.1, 0.0));
+                    spaces.push(mul_homography(spaces.last().expect("not empty"), &t));
+                    add_bounds(&list.cmds, (0.0, 0.0), spaces, b);
+                    spaces.pop();
+                }
+            }
+            Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PopLayer => {}
+        }
+    }
+}
+
+/// Multiply two homographies: `m` after `n`.
+pub(crate) fn mul_homography(m: &effect::Homography, n: &effect::Homography) -> effect::Homography {
+    let mut out = [0.0; 9];
+    for col in 0..3 {
+        for row in 0..3 {
+            out[col * 3 + row] = (0..3).map(|k| m[k * 3 + row] * n[col * 3 + k]).sum();
+        }
+    }
+    out
 }
 
 /// Multiply a straight-alpha color's alpha by `opacity`.

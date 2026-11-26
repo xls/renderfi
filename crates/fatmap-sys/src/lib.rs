@@ -35,6 +35,16 @@ pub const FM_OP_SRC_OVER: c_int = 0;
 pub const FM_OP_LIGHTER: c_int = 8;
 pub const FM_OP_COPY: c_int = 9;
 pub const FM_OP_MULTIPLY: c_int = 12;
+pub const FM_OP_SCREEN: c_int = 13;
+pub const FM_OP_OVERLAY: c_int = 14;
+pub const FM_OP_DARKEN: c_int = 15;
+pub const FM_OP_LIGHTEN: c_int = 16;
+pub const FM_OP_COLOR_DODGE: c_int = 17;
+pub const FM_OP_COLOR_BURN: c_int = 18;
+pub const FM_OP_HARD_LIGHT: c_int = 19;
+pub const FM_OP_SOFT_LIGHT: c_int = 20;
+pub const FM_OP_DIFFERENCE: c_int = 21;
+pub const FM_OP_EXCLUSION: c_int = 22;
 
 #[repr(C)]
 #[derive(Debug)]

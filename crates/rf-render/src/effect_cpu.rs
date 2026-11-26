@@ -1,0 +1,400 @@
+//! The effects on pixels, in plain Rust. This file is the definition: the
+//! CPU renderer calls these functions and the GPU shaders do the same steps,
+//! so the two pictures can be compared.
+//!
+//! Pixels are premultiplied 0xAARRGGBB. Every step works in floats and rounds
+//! to 8 bits per channel at its end, like a pass into an 8 bit texture.
+//!
+//! # The steps
+//!
+//! **Colour matrix** ([`color_matrix`]): divide the colour by the alpha,
+//! apply the matrix, cut to 0..1, multiply by the new alpha.
+//!
+//! **Blur** ([`blur`]) with standard deviation `sigma` in pixels:
+//! 1. `k` = [`blur_levels`]: the smallest `k` with `sigma / 2^k <= 4`.
+//! 2. Halve the picture `k` times ([`halve`]): each new pixel is the mean
+//!    of a 2 x 2 block.
+//! 3. A Gaussian with `sigma' = sigma / 2^k` across, then down
+//!    ([`gaussian`]): taps at whole pixels from `-r` to `r`,
+//!    `r = ceil(3 sigma')`, weights `exp(-i^2 / (2 sigma'^2))` divided by
+//!    their sum.
+//! 4. Read the small picture back at the full size with bilinear filtering
+//!    ([`enlarge`]).
+//!
+//! A pixel outside the picture counts as transparent ([`Edge::Transparent`],
+//! CSS `filter`) or as the nearest pixel inside ([`Edge::Clamp`],
+//! `backdrop-filter`).
+//!
+//! **Drop shadow** ([`drop_shadow`]): the alpha of the picture times the
+//! shadow colour, blurred, moved by whole pixels, with the picture over it.
+//!
+//! **Blend** ([`blend`]): the W3C formulas for the separable modes.
+
+use crate::effect::{BlendMode, ColorMatrix, FilterOp};
+
+/// A picture: `width * height` premultiplied 0xAARRGGBB pixels, row by row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u32>,
+}
+
+/// What a pixel outside the picture counts as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Transparent,
+    Clamp,
+}
+
+/// A pixel as four floats: b, g, r, a (0 to 255).
+pub type Px = [f32; 4];
+
+fn unpack(p: u32) -> Px {
+    [(p & 0xFF) as f32, ((p >> 8) & 0xFF) as f32, ((p >> 16) & 0xFF) as f32, (p >> 24) as f32]
+}
+
+/// Four floats (b, g, r, a, 0 to 255) as a pixel, rounded.
+pub fn pack(p: Px) -> u32 {
+    let c = |v: f32| (v + 0.5).clamp(0.0, 255.0) as u32;
+    c(p[0]) | (c(p[1]) << 8) | (c(p[2]) << 16) | (c(p[3]) << 24)
+}
+
+impl Pixels {
+    pub fn new(width: u32, height: u32) -> Pixels {
+        Pixels { width, height, data: vec![0; width as usize * height as usize] }
+    }
+
+    /// The pixel at (x, y), which may be outside.
+    fn at(&self, x: i32, y: i32, edge: Edge) -> Px {
+        let (w, h) = (self.width as i32, self.height as i32);
+        if w == 0 || h == 0 {
+            return [0.0; 4];
+        }
+        let inside = x >= 0 && y >= 0 && x < w && y < h;
+        match edge {
+            Edge::Transparent if !inside => [0.0; 4],
+            _ => unpack(self.data[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize]),
+        }
+    }
+
+    pub fn pixel(&self, x: u32, y: u32) -> u32 {
+        self.data[(y * self.width + x) as usize]
+    }
+}
+
+/// How often a blur with `sigma` (pixels) halves the picture first.
+pub fn blur_levels(sigma: f32) -> u32 {
+    let mut k = 0;
+    while sigma / (1u32 << k) as f32 > 4.0 && k < 12 {
+        k += 1;
+    }
+    k
+}
+
+/// A blur with less than this standard deviation (pixels) changes nothing.
+pub const MIN_BLUR: f32 = 0.05;
+
+/// How many pixels past the picture a blur with `sigma` can change: the
+/// taps of the Gaussian in full size pixels, and one small pixel for the
+/// bilinear read.
+pub fn blur_reach(sigma: f32) -> u32 {
+    if sigma < MIN_BLUR {
+        return 0;
+    }
+    let k = blur_levels(sigma);
+    ((3.0 * sigma / (1u32 << k) as f32).ceil() as u32 + 1) << k
+}
+
+/// How many device pixels past its input a filter can draw. `scale` is
+/// device pixels per logical pixel (filter lengths are logical).
+pub fn filter_reach(ops: &[FilterOp], scale: f32) -> u32 {
+    ops.iter()
+        .map(|op| match *op {
+            FilterOp::Blur(sigma) => blur_reach(sigma * scale),
+            FilterOp::Color(_) => 0,
+            FilterOp::DropShadow { dx, dy, blur, .. } => blur_reach(blur * scale) + shadow_offset(dx, dy, scale).map(i32::unsigned_abs).into_iter().max().unwrap_or(0),
+        })
+        .sum()
+}
+
+/// The most halvings any blur of the filter does. A layer's picture starts
+/// at a device pixel that is a multiple of `2^this`, so the 2 x 2 blocks sit
+/// at the same place however the layer is cut.
+pub fn filter_levels(ops: &[FilterOp], scale: f32) -> u32 {
+    ops.iter()
+        .map(|op| match *op {
+            FilterOp::Blur(sigma) => blur_levels(sigma * scale),
+            FilterOp::DropShadow { blur, .. } => blur_levels(blur * scale),
+            FilterOp::Color(_) => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// A pixel edge this close to a whole number counts as on it.
+const SNAP: f32 = 0.01;
+
+/// The whole pixels a layer's picture covers: x0, y0, x1, y1, or `None`
+/// when nothing of it can show.
+///
+/// - `bounds`: the layer's bounds in the picture's pixels. They are grown
+///   to whole pixels, then by the filter's reach (`filter_reach`).
+/// - `cut`: the clip in the same pixels (`None`: do not cut). The picture
+///   is cut to the clip grown to whole pixels and by the reach, so what
+///   shows inside the clip is the same as without the cut.
+/// - Then the top left corner moves up and left to a multiple of
+///   `2^filter_levels`: a blur halves the same 2 x 2 blocks however the
+///   layer was cut.
+/// - A picture is at most 8192 pixels wide and high.
+pub fn layer_rect(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
+    let reach = filter_reach(ops, scale) as i32;
+    let whole = |r: [f32; 4]| [(r[0] + SNAP).floor() as i32 - reach, (r[1] + SNAP).floor() as i32 - reach, (r[2] - SNAP).ceil() as i32 + reach, (r[3] - SNAP).ceil() as i32 + reach];
+    if !bounds.iter().all(|v| v.is_finite() && v.abs() < 1.0e9) {
+        return None;
+    }
+    let mut r = whole(bounds);
+    if let Some(cut) = cut {
+        let c = whole(cut);
+        r = [r[0].max(c[0]), r[1].max(c[1]), r[2].min(c[2]), r[3].min(c[3])];
+    }
+    if r[0] >= r[2] || r[1] >= r[3] {
+        return None;
+    }
+    let block = 1 << filter_levels(ops, scale);
+    (r[0], r[1]) = (r[0] - r[0].rem_euclid(block), r[1] - r[1].rem_euclid(block));
+    Some([r[0], r[1], r[2].min(r[0] + 8192), r[3].min(r[1] + 8192)])
+}
+
+/// The whole pixels a backdrop filter reads and writes: the box (`device`,
+/// x0, y0, x1, y1 in device pixels) cut to `clip`, grown to whole pixels.
+/// `None` when nothing is left.
+pub fn backdrop_rect(device: [f32; 4], clip: [f32; 4]) -> Option<[i32; 4]> {
+    let r = [device[0].max(clip[0]), device[1].max(clip[1]), device[2].min(clip[2]), device[3].min(clip[3])];
+    if !r.iter().all(|v| v.is_finite()) || r[0] >= r[2] || r[1] >= r[3] {
+        return None;
+    }
+    let r = [(r[0] + SNAP).floor() as i32, (r[1] + SNAP).floor() as i32, (r[2] - SNAP).ceil() as i32, (r[3] - SNAP).ceil() as i32];
+    (r[0] < r[2] && r[1] < r[3]).then_some(r)
+}
+
+/// The offset of a drop shadow in whole device pixels.
+pub fn shadow_offset(dx: f32, dy: f32, scale: f32) -> [i32; 2] {
+    [(dx * scale).round() as i32, (dy * scale).round() as i32]
+}
+
+/// Half the size (rounded up): each pixel is the mean of a 2 x 2 block.
+pub fn halve(p: &Pixels, edge: Edge) -> Pixels {
+    let mut out = Pixels::new(p.width.div_ceil(2), p.height.div_ceil(2));
+    for y in 0..out.height as i32 {
+        for x in 0..out.width as i32 {
+            let mut sum = [0.0; 4];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let v = p.at(2 * x + dx, 2 * y + dy, edge);
+                sum = std::array::from_fn(|i| sum[i] + v[i]);
+            }
+            out.data[(y * out.width as i32 + x) as usize] = pack(sum.map(|v| v * 0.25));
+        }
+    }
+    out
+}
+
+/// The weights of the Gaussian for the taps 0 to `r` (the same on both sides).
+pub fn gaussian_weights(sigma: f32) -> Vec<f32> {
+    let r = (3.0 * sigma).ceil() as i32;
+    let w: Vec<f32> = (0..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
+    let sum: f32 = w[0] + 2.0 * w[1..].iter().sum::<f32>();
+    w.into_iter().map(|v| v / sum).collect()
+}
+
+/// One pass of the Gaussian: across (`down` false) or down.
+fn gaussian_pass(p: &Pixels, weights: &[f32], down: bool, edge: Edge) -> Pixels {
+    let mut out = Pixels::new(p.width, p.height);
+    let r = weights.len() as i32 - 1;
+    for y in 0..p.height as i32 {
+        for x in 0..p.width as i32 {
+            let mut sum = [0.0; 4];
+            for i in -r..=r {
+                let v = if down { p.at(x, y + i, edge) } else { p.at(x + i, y, edge) };
+                let w = weights[i.unsigned_abs() as usize];
+                sum = std::array::from_fn(|c| sum[c] + v[c] * w);
+            }
+            out.data[(y * p.width as i32 + x) as usize] = pack(sum);
+        }
+    }
+    out
+}
+
+/// A Gaussian blur at the picture's own size: across, then down.
+pub fn gaussian(p: &Pixels, sigma: f32, edge: Edge) -> Pixels {
+    let weights = gaussian_weights(sigma);
+    gaussian_pass(&gaussian_pass(p, &weights, false, edge), &weights, true, edge)
+}
+
+/// Read `small` (the picture halved `levels` times) back at `width x
+/// height` with bilinear filtering.
+pub fn enlarge(small: &Pixels, levels: u32, width: u32, height: u32, edge: Edge) -> Pixels {
+    let mut out = Pixels::new(width, height);
+    let f = 1.0 / (1u32 << levels) as f32;
+    for y in 0..height {
+        for x in 0..width {
+            out.data[(y * width + x) as usize] = pack(bilinear(small, (x as f32 + 0.5) * f - 0.5, (y as f32 + 0.5) * f - 0.5, edge));
+        }
+    }
+    out
+}
+
+/// The picture at (x, y), where whole numbers are pixel centers.
+pub fn bilinear(p: &Pixels, x: f32, y: f32, edge: Edge) -> [f32; 4] {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (x0, y0) = (x0 as i32, y0 as i32);
+    let (a, b, c, d) = (p.at(x0, y0, edge), p.at(x0 + 1, y0, edge), p.at(x0, y0 + 1, edge), p.at(x0 + 1, y0 + 1, edge));
+    std::array::from_fn(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy)
+}
+
+/// A Gaussian blur with standard deviation `sigma` in pixels (see the
+/// module text). The result has the size of `p`.
+pub fn blur(p: &Pixels, sigma: f32, edge: Edge) -> Pixels {
+    if sigma < MIN_BLUR || p.data.is_empty() {
+        return p.clone();
+    }
+    let levels = blur_levels(sigma);
+    if levels == 0 {
+        return gaussian(p, sigma, edge);
+    }
+    let mut small = halve(p, edge);
+    for _ in 1..levels {
+        small = halve(&small, edge);
+    }
+    let small = gaussian(&small, sigma / (1u32 << levels) as f32, edge);
+    enlarge(&small, levels, p.width, p.height, edge)
+}
+
+/// The colour matrix on one premultiplied pixel.
+pub fn color_matrix_pixel(m: &ColorMatrix, p: u32) -> u32 {
+    let [b, g, r, a] = unpack(p);
+    let straight = if a > 0.0 { [(r / a).min(1.0), (g / a).min(1.0), (b / a).min(1.0), a / 255.0] } else { [0.0; 4] };
+    let [r, g, b, a] = m.apply(straight);
+    pack([b * a * 255.0, g * a * 255.0, r * a * 255.0, a * 255.0])
+}
+
+/// The colour matrix on every pixel.
+pub fn color_matrix(p: &mut Pixels, m: &ColorMatrix) {
+    for px in &mut p.data {
+        *px = color_matrix_pixel(m, *px);
+    }
+}
+
+/// The matrix that turns a picture into its shadow: the picture's alpha
+/// times `color` (straight alpha 0xAARRGGBB).
+pub fn shadow_matrix(color: u32) -> ColorMatrix {
+    let ch = |shift: u32| ((color >> shift) & 0xFF) as f32 / 255.0;
+    let mut m = [0.0; 20];
+    (m[4], m[9], m[14], m[18]) = (ch(16), ch(8), ch(0), ch(24));
+    ColorMatrix(m)
+}
+
+/// Premultiplied `src` over `dst`.
+pub fn over(src: u32, dst: u32) -> u32 {
+    let (s, d) = (unpack(src), unpack(dst));
+    let k = 1.0 - s[3] / 255.0;
+    pack(std::array::from_fn(|i| s[i] + d[i] * k))
+}
+
+/// CSS `drop-shadow()`: `sigma` in pixels, `offset` in whole pixels.
+pub fn drop_shadow(p: &Pixels, offset: [i32; 2], sigma: f32, color: u32, edge: Edge) -> Pixels {
+    let mut shadow = p.clone();
+    color_matrix(&mut shadow, &shadow_matrix(color));
+    let shadow = blur(&shadow, sigma, edge);
+    let mut out = Pixels::new(p.width, p.height);
+    for y in 0..p.height as i32 {
+        for x in 0..p.width as i32 {
+            let under = pack(shadow.at(x - offset[0], y - offset[1], Edge::Transparent));
+            let i = (y * p.width as i32 + x) as usize;
+            out.data[i] = over(p.data[i], under);
+        }
+    }
+    out
+}
+
+/// The whole filter on `p`. `scale`: pixels of `p` per logical pixel.
+pub fn apply_filter(p: &Pixels, ops: &[FilterOp], scale: f32, edge: Edge) -> Pixels {
+    let mut out = p.clone();
+    for op in ops {
+        match *op {
+            FilterOp::Blur(sigma) => out = blur(&out, sigma * scale, edge),
+            FilterOp::Color(m) => color_matrix(&mut out, &m),
+            FilterOp::DropShadow { dx, dy, blur, color } => out = drop_shadow(&out, shadow_offset(dx, dy, scale), blur * scale, color, edge),
+        }
+    }
+    out
+}
+
+/// Multiply every pixel of `p` by the alpha of the same pixel of `mask`.
+pub fn multiply_alpha(p: &mut Pixels, mask: &Pixels) {
+    for (px, m) in p.data.iter_mut().zip(&mask.data) {
+        let k = (m >> 24) as f32 / 255.0;
+        *px = pack(unpack(*px).map(|v| v * k));
+    }
+}
+
+/// The blend function B(cb, cs) of a mode on one channel, 0 to 1 (W3C
+/// Compositing and Blending Level 1). `cb` is the colour below.
+pub fn blend_channel(mode: BlendMode, cb: f32, cs: f32) -> f32 {
+    let screen = |a: f32, b: f32| a + b - a * b;
+    let hard_light = |cb: f32, cs: f32| if cs <= 0.5 { cb * 2.0 * cs } else { screen(cb, 2.0 * cs - 1.0) };
+    match mode {
+        BlendMode::Normal => cs,
+        BlendMode::Multiply => cb * cs,
+        BlendMode::Screen => screen(cb, cs),
+        BlendMode::Overlay => hard_light(cs, cb),
+        BlendMode::Darken => cb.min(cs),
+        BlendMode::Lighten => cb.max(cs),
+        BlendMode::ColorDodge => {
+            if cb <= 0.0 {
+                0.0
+            } else if cs >= 1.0 {
+                1.0
+            } else {
+                (cb / (1.0 - cs)).min(1.0)
+            }
+        }
+        BlendMode::ColorBurn => {
+            if cb >= 1.0 {
+                1.0
+            } else if cs <= 0.0 {
+                0.0
+            } else {
+                1.0 - ((1.0 - cb) / cs).min(1.0)
+            }
+        }
+        BlendMode::HardLight => hard_light(cb, cs),
+        BlendMode::SoftLight => {
+            if cs <= 0.5 {
+                cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+            } else {
+                let d = if cb <= 0.25 { ((16.0 * cb - 12.0) * cb + 4.0) * cb } else { cb.sqrt() };
+                cb + (2.0 * cs - 1.0) * (d - cb)
+            }
+        }
+        BlendMode::Difference => (cb - cs).abs(),
+        BlendMode::Exclusion => cb + cs - 2.0 * cb * cs,
+    }
+}
+
+/// Premultiplied `src` blended onto premultiplied `dst` with `mode`:
+/// `co = cs (1 - ab) + cb (1 - as) + as ab B(Cb, Cs)`, `ao = as + ab - as ab`
+/// (small letters premultiplied, capitals straight).
+pub fn blend(mode: BlendMode, src: u32, dst: u32) -> u32 {
+    let (s, d) = (unpack(src).map(|v| v / 255.0), unpack(dst).map(|v| v / 255.0));
+    let (sa, da) = (s[3], d[3]);
+    let mut out = [0.0; 4];
+    for i in 0..3 {
+        let cs = if sa > 0.0 { (s[i] / sa).min(1.0) } else { 0.0 };
+        let cb = if da > 0.0 { (d[i] / da).min(1.0) } else { 0.0 };
+        out[i] = s[i] * (1.0 - da) + d[i] * (1.0 - sa) + sa * da * blend_channel(mode, cb, cs);
+    }
+    out[3] = sa + da - sa * da;
+    pack(out.map(|v| v * 255.0))
+}
