@@ -400,3 +400,34 @@ Inside a frame the work is parallel: after the changes are applied the tree is r
 
 - `apps/modeler`: a 3D editor with docking, menus, number fields, a timeline and four 3D views (GPU render targets). Its UI is in `examples/modeler`.
 - `apps/vterm` and `crates/rf-term`: a terminal emulator. `rf-term` has no dependencies and knows nothing about drawing (parser, screen, keys, selection, a pty). `vterm` shows its screen with renderfi nodes and a canvas. It is a good example of a custom view with a lot of changing content, of the clipboard and of input methods.
+
+## Fonts and lines in the terminal
+
+`vterm` uses the system's monospace font, as other terminals do: the family is `RF_TERM_FONT`, else the CSS variable `--term-font-family` (default `monospace`), found with `fc-match` (or by file name in the usual font folders); the bundled Noto Sans Mono is the last fallback. The size is in points, like ghostty: `RF_TERM_FONT_SIZE`, else `--term-font-size` (default 9; px = pt * 96 / 72, times the screen scale). The cell is the advance of `M` and the font's ascent + descent + line gap, each rounded to whole device pixels (JetBrains Mono at 9 pt: 7 x 16 pixels at scale 1). Bold and italic text use the family's bold and italic files (`FontSet::mono_bold`, `mono_italic`, `mono_bold_italic`, picked by `font-weight` and `font-style`).
+
+Box drawing (U+2500..257F), block elements, Powerline separators (U+E0B0..E0BF) and braille are drawn as shapes on a `canvas` per row, snapped to device pixels, so lines join with no gaps between cells and rows at any scale. Icons from Nerd Fonts (private use characters) are one cell wide, or two when a space follows.
+
+## Images in the terminal
+
+`vterm` shows images that programs print, in all three common protocols, at full device resolution:
+
+- **kitty graphics protocol** (`ESC _G ... ESC \`): PNG and any other format rf-image reads (`f=100`: JPEG, QOI, BMP, ...), raw RGB and RGBA (`f=24`, `f=32`), chunks (`m=1`), ids and numbers, placements with cell sizes, source rectangles, pixel offsets and z-index (under the text or even under cell backgrounds), `C=1`, delete commands and replies. Data comes inline, from a file (`t=f`), a temporary file (`t=t`, deleted after reading) or shared memory (`t=s`, the fastest path).
+- **iTerm2 inline images** (`OSC 1337 ; File=...`, also the multipart form): any rf-image format, with `width` and `height` in cells, pixels, percent or `auto`.
+- **sixel** (`DCS q`): decoded while it is parsed.
+
+Compression: kitty's `o=z` (zlib) works with every format and transfer path; it is inflated by rf-image's inflate on a worker thread. iTerm2 and sixel have no compression of their own; compressed formats (PNG, JPEG, QOI) are the way to send less there.
+
+The terminal reports its real cell size in device pixels (the pty's pixel size, and `CSI 14 t` / `CSI 16 t` / `CSI 18 t`), so a program that sizes images in pixels gets them 1:1 on the screen, crisp on HiDPI. Images are decoded off the UI thread (`Ui::load_image_async`), scroll with the text into the history, have no nodes while they are off the screen, and all of them together stay under a memory budget (320 MB, the oldest go first). A 3840x2160 PNG sent through the kitty protocol takes about 20 ms of parsing on the UI thread (spread over frames) and 90 ms of decoding on a worker; raw RGBA in shared memory shows in about 11 ms (`cargo run --release -p vterm --example images_bench`).
+
+To try it, run `cargo run --release -p vterm` and then, in its shell, any of:
+
+```sh
+kitten icat photo.png          # kitty (kitty's own tool)
+timg -pk photo.jpg             # kitty protocol; -pi for iTerm2, -ps for sixel
+chafa -f kitty photo.png       # or -f iterm, -f sixels
+img2sixel photo.png            # sixel (libsixel)
+imgcat photo.png               # iTerm2's script
+viu photo.png                  # picks the kitty protocol
+```
+
+Without a window, `cargo run --release -p vterm --example headless` writes `out/vterm-images.png` with one image per protocol.
