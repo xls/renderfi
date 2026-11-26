@@ -20,7 +20,7 @@ const MULTI_CLICK: Duration = Duration::from_millis(400);
 
 impl Vterm {
     /// The program wants the mouse (and Shift is not held to select anyway).
-    fn reporting(&self, mods: Mods) -> bool {
+    pub fn reporting(&self, mods: Mods) -> bool {
         self.term.screen.modes.mouse != rf_term::MouseMode::Off && !mods.shift
     }
 

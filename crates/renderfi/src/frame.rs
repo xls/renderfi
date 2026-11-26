@@ -670,6 +670,95 @@ impl<'a> Adapter<'a> {
     }
 }
 
+// Native widgets that place their children (native.rs).
+impl Adapter<'_> {
+    fn text_env(&self) -> crate::native::TextEnv<'_> {
+        crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }
+    }
+
+    fn set(&self, node: NodeId, layout: L::Layout) {
+        let mut tree = self;
+        L::LayoutTree::set_layout(&mut tree, node, layout);
+    }
+
+    /// Give `node` and everything under it an empty box.
+    fn hide(&self, node: NodeId) {
+        self.set(node, L::Layout::default());
+        for &c in self.ctx.node(node).map_or(&[][..], |n| &n.children) {
+            self.hide(c);
+        }
+    }
+
+    /// The node has its box: if its widget places the children, ask it
+    /// where they go and lay out what is inside each of them.
+    fn place_children(&self, node: NodeId) {
+        let Some(hook) = self.native.filter(|n| n.places(node)) else { return };
+        let (Some(cs), Some(r)) = (self.computed(node), self.rect(node)) else { return };
+        // inside a hidden subtree: nothing to place (the children have no boxes)
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if self.computed(n).is_some_and(|c| c.layout.display == L::Display::None) {
+                return;
+            }
+            cur = self.ctx.node(n).and_then(|n| n.parent);
+        }
+        // the content box, from the corner of the border box
+        let content = content_box(Rect::new(0.0, 0.0, r.width, r.height), &cs.layout);
+        let size = crate::native::Size::new(content.width, content.height);
+        let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return };
+        let (mut right, mut bottom) = (0.0f32, 0.0f32);
+        let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
+        for (&child, rect) in children.iter().zip(rects) {
+            let shown = self.computed(child).is_some_and(|c| c.layout.display != L::Display::None);
+            let Some(rc) = rect.filter(|rc| shown && rc.x.is_finite() && rc.y.is_finite()) else {
+                self.hide(child);
+                continue;
+            };
+            let mut tree = self;
+            L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, L::Size { width: Some(content.width), height: Some(content.height) });
+            if let Some(Some(l)) = self.out.borrow_mut().get_mut(child.index().unwrap()) {
+                l.rect.x = content.x + rc.x;
+                l.rect.y = content.y + rc.y;
+                right = right.max(rc.x + l.rect.width);
+                bottom = bottom.max(rc.y + l.rect.height);
+            }
+        }
+        // what a scroll container scrolls over: from the padding box to
+        // the furthest child, plus the padding after it
+        let (b, p) = (cs.layout.border, cs.layout.padding);
+        if let Some(Some(l)) = self.out.borrow_mut().get_mut(node.index().unwrap()) {
+            l.content_size = L::Size { width: content.x - b.left + right + px(p.right), height: content.y - b.top + bottom + px(p.bottom) };
+        }
+    }
+}
+
+impl crate::native::ChildSizer for Adapter<'_> {
+    fn child_size(&self, child: NodeId, available: crate::native::Size) -> crate::native::Size {
+        if self.computed(child).is_none() {
+            return crate::native::Size::default();
+        }
+        let room = |v: f32| match v {
+            v if v.is_infinite() => L::AvailableSpace::MaxContent,
+            v if v > 0.0 => L::AvailableSpace::Definite(v),
+            _ => L::AvailableSpace::MinContent,
+        };
+        let s = L::measure_node(&self, child, L::Size { width: room(available.width), height: room(available.height) });
+        crate::native::Size::new(s.width, s.height)
+    }
+}
+
+/// Is `node` somewhere below `ancestor`?
+fn is_under(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+    let mut cur = ctx.node(node).and_then(|n| n.parent);
+    while let Some(p) = cur {
+        if p == ancestor {
+            return true;
+        }
+        cur = ctx.node(p).and_then(|n| n.parent);
+    }
+    false
+}
+
 /// True if `node` is of type `ty` or derives from it.
 fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
     match (ctx.node(node), ty) {
@@ -700,6 +789,12 @@ impl L::LayoutTree for &Adapter<'_> {
         if is_kind(self.ctx, node, self.types.text) {
             return 0;
         }
+        // so is a native widget that places its children itself
+        if let Some(n) = &self.native
+            && n.places(node)
+        {
+            return 0;
+        }
         self.ctx.node(node).map_or(0, |n| n.children.len())
     }
     fn child(&self, node: NodeId, index: usize) -> NodeId {
@@ -715,7 +810,7 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         // native widgets (native.rs) measure themselves; results are cached
         if let Some(n) = &self.native
-            && let Some(size) = n.measure(self.ctx, node, self.computed(node), crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }, known, available)
+            && let Some(size) = n.measure(self.ctx, node, self.computed(node), self.text_env(), *self, known, available)
         {
             return Some(size);
         }
@@ -1303,7 +1398,7 @@ impl FrameState {
             out: RefCell::new(vec![None; styles.len()]),
             inline: RefCell::default(),
             text_cache: &self.text_cache,
-            native: inputs.native.map(|store| crate::native::LayoutHook { store, vars: &self.vars, scale: self.pixel_scale, now: inputs.now, focused: inputs.focused }),
+            native: inputs.native.map(|store| crate::native::LayoutHook::new(store, &self.vars, self.pixel_scale, inputs.now, inputs.focused)),
         };
         L::compute_layout(
             &mut &adapter,
@@ -1315,6 +1410,18 @@ impl FrameState {
         // this can change the layout inside a box.
         for &t in &boxed {
             adapter.final_text(t);
+        }
+        // Native widgets that place their children: parents first too. A
+        // text node with boxes under such a widget gets its size only now.
+        if adapter.native.is_some_and(|n| n.placing) {
+            for &id in &self.order {
+                if adapter.native.is_some_and(|n| n.places(id)) {
+                    adapter.place_children(id);
+                    for &t in boxed.iter().filter(|&&t| is_under(ctx, t, id)) {
+                        adapter.final_text(t);
+                    }
+                }
+            }
         }
         (adapter.out.into_inner(), adapter.inline.into_inner())
     }
@@ -1559,6 +1666,43 @@ impl FrameState {
             }
         }
         (x, y)
+    }
+
+    /// Hook for native widgets (native.rs): the other way of `point_in`.
+    /// The box in the window around `r`, a rectangle in the content box of
+    /// `node`, with the scrolling and the transforms at and above the node.
+    pub(crate) fn rect_out(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, r: Rect) -> Rect {
+        let mut chain = vec![node];
+        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
+            chain.push(p);
+        }
+        let mut off = (0.0, 0.0);
+        let mut turns: Vec<Transform> = Vec::new();
+        let mut origin = (0.0, 0.0);
+        for &id in chain.iter().rev() {
+            let Some(l) = self.layout(id) else { continue };
+            match l.placement(off) {
+                None => {}
+                Some(Placement::Offset(moved)) => off = moved,
+                Some(Placement::Matrix(m)) => turns.push(m),
+            }
+            if id == node {
+                origin = (l.content.x - off.0, l.content.y - off.1);
+            } else if l.style.paint.clip
+                && let Some(s) = scroll.get(&id)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        let (x0, y0, x1, y1) = (origin.0 + r.x, origin.1 + r.y, origin.0 + r.x + r.width, origin.1 + r.y + r.height);
+        if turns.is_empty() {
+            return Rect::new(x0, y0, r.width, r.height);
+        }
+        // the innermost transform first, as the picture is drawn
+        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| turns.iter().rev().fold((x, y), |(x, y), m| rf_render::map_point(m, x, y)));
+        let min = corners.iter().fold((f32::MAX, f32::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+        let max = corners.iter().fold((f32::MIN, f32::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
+        Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
     }
 
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {

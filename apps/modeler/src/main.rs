@@ -15,6 +15,9 @@
 //! headers to open and close them; scroll the properties with the wheel.
 //! Drag a tab to move its panel: onto an edge of an area to split it, onto
 //! the middle to add a tab. Drag the bars between areas to resize them.
+//! Drop files from a file manager on the outliner to add them as objects;
+//! drag outliner rows out of the window to drop their names as text in
+//! another app.
 //! The widgets (rf-widgets): menus in the menu bar, a right-click menu in
 //! the views, number fields (drag, click to type), sliders, a color picker,
 //! checkboxes, the shading select and tooltips. Chosen menu items and
@@ -56,6 +59,8 @@ fn main() {
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+    // screen readers (Orca): off until one runs
+    let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
     let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None };
@@ -108,7 +113,19 @@ fn main() {
                     force = true;
                     Vec::new()
                 }
-                pf::Event::PointerMoved { x, y, .. } => input(&mut ui, &mut widgets, Input::PointerMove { x, y }),
+                pf::Event::PointerMoved { x, y, .. } => {
+                    // an outliner row dragged out of the window: its name goes
+                    // to the other app as text
+                    let tree = modeler::outliner_node(&ui);
+                    let from_tree = ui.dragging().is_some_and(|n| ui.context().tree().is_ancestor(tree, n));
+                    if from_tree && rf_app::outside(&window, x, y) {
+                        let names: Vec<String> = widgets.tree_model(tree).map(|m| m.selected().iter().map(|&i| m.item(i).label.clone()).collect()).unwrap_or_default();
+                        let data = pf::MimeData::from_text(&names.join("\n"));
+                        rf_app::start_drag_out(&mut ui, &mut window, data, &[pf::DragAction::Copy], None)
+                    } else {
+                        input(&mut ui, &mut widgets, Input::PointerMove { x, y })
+                    }
+                }
                 pf::Event::PointerLeft { .. } => input(&mut ui, &mut widgets, Input::PointerLeave),
                 pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
                     let button = map_button(button);
@@ -163,6 +180,20 @@ fn main() {
                 pf::Event::Text { text, .. } if ui.editing().is_some() => input(&mut ui, &mut widgets, Input::Text(text)),
                 pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
                 pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
+                // drags from other apps: the UI finds the node that takes them
+                e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
+                    let actions = rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default();
+                    rf_app::answer_drag(&ui, &mut window, &e);
+                    actions
+                }
+                pf::Event::DragEnded { action, .. } => {
+                    println!("drag out of the window ended: {action:?}");
+                    Vec::new()
+                }
+                pf::Event::Focused { focused, .. } => {
+                    access.set_window(&desc.title, focused);
+                    Vec::new()
+                }
                 _ => Vec::new(),
             };
             for a in actions {
@@ -175,6 +206,13 @@ fn main() {
             }
             if app.quit {
                 break 'run;
+            }
+        }
+        // what a screen reader asked for, as if the user did it
+        let asked = access.actions(&mut ui);
+        for a in widgets.handle_all(&mut ui, asked) {
+            if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
+                app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
             }
         }
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
@@ -193,6 +231,7 @@ fn main() {
         // waveforms, film strips and curves are made for the zoom and the size
         let timeline_changed = timeline.frame(&mut ui, &scene);
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
+        access.update(&ui, dirty);
         if !dirty {
             continue;
         }
@@ -386,6 +425,17 @@ impl App {
                 }
             }
             ("rename" | "toggle", _) => println!("outliner: {:?}", widgets.tree_event(tree)),
+            // files dropped from another app: one object per file
+            ("files", "drop") => {
+                let Some(m) = widgets.tree_model_mut(tree) else { return };
+                let Some(&scene) = m.roots().first() else { return };
+                for path in a.payload.as_str().unwrap_or_default().lines() {
+                    let name = std::path::Path::new(path).file_name().map_or(path.into(), |n| n.to_string_lossy());
+                    let item = m.add_with_icon(Some(scene), name.to_string(), "ol-mesh");
+                    m.set_flag(item, 0, true);
+                    println!("outliner: added {path}");
+                }
+            }
             ("menu", _) => {
                 if let Some(menu) = ui.find("outliner-menu") {
                     widgets.open_context_menu(ui, menu, a.x, a.y).expect("context menu");

@@ -10,6 +10,7 @@
 
 pub mod boxdraw;
 pub mod demo;
+pub mod dropped;
 pub mod fonts;
 pub mod images;
 mod input;
@@ -45,8 +46,9 @@ pub enum KeyResult {
 /// Something only the app can do, from [`Vterm::take_requests`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    /// Put text on the clipboard (the program asked, with OSC 52).
-    SetClipboard(String),
+    /// Put text on the clipboard, or with `primary` on the primary
+    /// selection (the program asked, with OSC 52; targets `p` and `s` are primary).
+    SetClipboard { text: String, primary: bool },
     /// Ask the platform for the clipboard's text and give the answer to
     /// [`Vterm::clipboard_text`] (the program asked, with OSC 52).
     ReadClipboard,
@@ -142,6 +144,8 @@ impl Vterm {
     /// Make the view (the UI's root) and a terminal that fits `width x height`.
     pub fn new(ui: &mut Ui, width: f32, height: f32) -> Vterm {
         let mut view = TermView::new(ui);
+        // drops from other apps: renderfi finds this handler and asks for files or text
+        let _ = ui.set(view.root, renderfi::atoms::ON_DROP, dropped::DROP_ACTION);
         let (cols, rows) = view.layout(ui, width, height);
         let mut vt = Vterm {
             term: Terminal::new(cols, rows, SCROLLBACK),
@@ -241,7 +245,7 @@ impl Vterm {
         self.term.feed(bytes);
         for r in self.term.screen.take_clipboard_requests() {
             match r {
-                ClipboardRequest::Set { text, .. } => self.requests.push(Request::SetClipboard(text)),
+                ClipboardRequest::Set { text, target } => self.requests.push(Request::SetClipboard { text, primary: matches!(target, b'p' | b's') }),
                 ClipboardRequest::Get { target } => {
                     self.waiters.push_back(Waiter::Osc52(target));
                     self.requests.push(Request::ReadClipboard);

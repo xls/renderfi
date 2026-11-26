@@ -85,7 +85,9 @@ fn shift_selects_while_the_program_has_the_mouse() {
 fn osc52_goes_through_requests_and_reading_is_off_by_default() {
     let (_ui, mut vt) = setup();
     vt.feed(b"\x1b]52;c;aGVsbG8=\x07");
-    assert_eq!(vt.take_requests(), [Request::SetClipboard("hello".into())]);
+    assert_eq!(vt.take_requests(), [Request::SetClipboard { text: "hello".into(), primary: false }]);
+    vt.feed(b"\x1b]52;p;aGk=\x07");
+    assert_eq!(vt.take_requests(), [Request::SetClipboard { text: "hi".into(), primary: true }]);
     // a read is ignored by default
     assert!(vt.feed(b"\x1b]52;c;?\x07").is_empty());
     assert!(vt.take_requests().is_empty());

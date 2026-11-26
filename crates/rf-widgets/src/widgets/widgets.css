@@ -103,6 +103,12 @@ tree-row.selected tree-icon, tree-row.active tree-icon { color: var(--selection-
 tree-toggle { color: var(--muted, #9aa0aa) }
 tree-toggle.off { opacity: 0.45 }
 tree-toggle:hover { color: var(--fg, #d8dbe0); opacity: 1 }
+tree-cell { gap: 2 }
+tree-columns { padding: 0 4 0 2; gap: 2; background-color: var(--header, #2f3238); color: var(--muted, #9aa0aa) }
+tree-column { height: 100%; padding: 0 6 0 4; gap: 2 }
+tree-column:hover { color: var(--fg, #d8dbe0) }
+.tree-column-arrow { width: 12; height: 12; flex-shrink: 0 }
+tree-column-grip:hover { background-color: var(--accent, #4a8cff) }
 tree-drop-line { border-radius: 1; background-color: var(--accent, #4a8cff) }
 tree-rename { height: 18; padding: 0 4; justify-content: center; overflow: hidden; border-radius: 3; border-width: 1;
               border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }

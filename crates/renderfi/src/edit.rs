@@ -389,10 +389,11 @@ impl Ui {
     }
 
     /// Where the caret is, in window coordinates (logical): the place for an
-    /// input method's candidate window. While no field is edited, the area
-    /// set with [`Ui::set_ime_area`], else None.
+    /// input method's candidate window. For a focused native widget: the
+    /// area it gave with `WidgetCx::set_ime_area`. Else, while no field is
+    /// edited, the area set with [`Ui::set_ime_area`]; else None.
     pub fn ime_area(&self) -> Option<crate::Rect> {
-        let Some(e) = self.input.edit else { return self.input.ime_area };
+        let Some(e) = self.input.edit else { return self.native_ime_area().or(self.input.ime_area) };
         let l = self.frame.layout(e.node)?;
         let b = l.field.as_ref()?;
         let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(e.caret + self.input.preedit.len()) };

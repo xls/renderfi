@@ -17,7 +17,7 @@ mod native;
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
 use std::collections::VecDeque;
-use renderfi::{LengthUnit, Registry};
+use renderfi::LengthUnit;
 use std::cell::{RefCell, UnsafeCell};
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -31,9 +31,44 @@ struct PropC {
     enum_atoms: Vec<RfAtom>,
 }
 
+/// What the reflection functions hand out pointers into, per type.
 struct TypeC {
+    /// Keeps the default values (their strings) alive.
+    info: Arc<renderfi::TypeInfo>,
     doc: CString,
     props: Vec<PropC>,
+}
+
+impl TypeC {
+    fn new(info: &Arc<renderfi::TypeInfo>) -> Box<TypeC> {
+        Box::new(TypeC {
+            info: info.clone(),
+            doc: CString::new(info.doc.replace('\0', "")).unwrap(),
+            props: info
+                .props
+                .iter()
+                .map(|p| PropC {
+                    doc: CString::new(p.doc.replace('\0', "")).unwrap(),
+                    enum_atoms: match &p.kind {
+                        Kind::Enum(v) => v.iter().map(|a| a.0).collect(),
+                        _ => Vec::new(),
+                    },
+                })
+                .collect(),
+        })
+    }
+}
+
+/// The C view of the type registry, kept in step with the registry all
+/// threads share (`Remote::registry`). Entries are boxed and never freed
+/// while the context lives, so pointers handed out stay valid.
+#[derive(Default)]
+#[allow(clippy::vec_box)] // boxed so that the entries never move
+struct TypeTable {
+    /// By type id - 1.
+    types: Vec<Box<TypeC>>,
+    /// Entries of types that were registered again.
+    retired: Vec<Box<TypeC>>,
 }
 
 struct CContext {
@@ -41,8 +76,7 @@ struct CContext {
     owner: ThreadId,
     ui: UnsafeCell<Ui>,
     remote: Remote,
-    registry: Arc<Registry>,
-    types: Vec<TypeC>,
+    types: std::sync::RwLock<TypeTable>,
     /// Owner thread only: actions waiting for rfNextAction, and the one last
     /// returned (it keeps the name string alive).
     actions: UnsafeCell<(VecDeque<Action>, Option<Action>)>,
@@ -65,6 +99,34 @@ impl CContext {
     fn is_busy(&self) -> bool {
         self.busy.load(std::sync::atomic::Ordering::Relaxed) != 0
     }
+    /// The entry of a type, for the reflection functions. Types registered
+    /// since the last call (on the owner thread, in any way) are added
+    /// first. The reference is valid as long as the context.
+    fn type_c(&self, ty: RfTypeId) -> Option<&TypeC> {
+        let registry = self.remote.registry();
+        let info = registry.get(TypeId(ty))?;
+        let i = ty as usize - 1;
+        let fresh = |t: &TypeTable| t.types.get(i).is_some_and(|c| Arc::ptr_eq(&c.info, info));
+        if !fresh(&self.types.read().unwrap()) {
+            let mut t = self.types.write().unwrap();
+            for id in registry.ids() {
+                let (j, info) = (id.0 as usize - 1, registry.get(id)?);
+                match t.types.get(j) {
+                    Some(c) if Arc::ptr_eq(&c.info, info) => {}
+                    Some(_) => {
+                        let old = std::mem::replace(&mut t.types[j], TypeC::new(info));
+                        t.retired.push(old);
+                    }
+                    None => t.types.push(TypeC::new(info)),
+                }
+            }
+        }
+        let t = self.types.read().unwrap();
+        let c: *const TypeC = &**t.types.get(i)?;
+        // SAFETY: the box is never freed or moved while `self` lives.
+        Some(unsafe { &*c })
+    }
+
     /// Only call after `is_owner()`.
     #[allow(clippy::mut_from_ref)]
     unsafe fn ui(&self) -> &mut Ui {
@@ -292,35 +354,13 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
         if info.loadDefaultFonts == 0 {
             *ui.fonts_mut() = renderfi::FontCollection::new();
         }
-        let registry = ui.context().registry_snapshot();
-        let types = registry
-            .ids()
-            .map(|id| {
-                let t = registry.get(id).unwrap();
-                TypeC {
-                    doc: CString::new(t.doc.replace('\0', "")).unwrap(),
-                    props: t
-                        .props
-                        .iter()
-                        .map(|p| PropC {
-                            doc: CString::new(p.doc.replace('\0', "")).unwrap(),
-                            enum_atoms: match &p.kind {
-                                Kind::Enum(v) => v.iter().map(|a| a.0).collect(),
-                                _ => Vec::new(),
-                            },
-                        })
-                        .collect(),
-                }
-            })
-            .collect();
         let remote = ui.remote();
         let c = Box::new(CContext {
             magic: MAGIC,
             owner: std::thread::current().id(),
             ui: UnsafeCell::new(ui),
             remote,
-            registry,
-            types,
+            types: Default::default(),
             actions: UnsafeCell::new((VecDeque::new(), None)),
             dump: UnsafeCell::new(String::new()),
             busy: Default::default(),
@@ -399,7 +439,7 @@ pub unsafe extern "C" fn rfEnumerateTypes(context: RfContext, pCount: *mut u32, 
         if pCount.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        let total = c.registry.len() as u32;
+        let total = c.remote.registry().len() as u32;
         if pTypes.is_null() {
             unsafe { *pCount = total };
             return RF_SUCCESS;
@@ -487,7 +527,7 @@ pub unsafe extern "C" fn rfFindType(context: RfContext, name: RfAtom, pType: *mu
         if pType.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        match c.registry.find(Atom(name)) {
+        match c.remote.find_type(Atom(name)) {
             Some(t) => {
                 unsafe { *pType = t.0 };
                 RF_SUCCESS
@@ -504,8 +544,8 @@ pub unsafe extern "C" fn rfGetTypeInfo(context: RfContext, r#type: RfTypeId, pIn
         if pInfo.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        let Some(t) = c.registry.get(TypeId(r#type)) else { return RF_ERROR_UNKNOWN_TYPE };
-        let tc = &c.types[r#type as usize - 1];
+        let Some(tc) = c.type_c(r#type) else { return RF_ERROR_UNKNOWN_TYPE };
+        let t = &tc.info;
         unsafe {
             *pInfo = RfTypeInfo {
                 sType: RF_STRUCTURE_TYPE_TYPE_INFO,
@@ -527,9 +567,9 @@ pub unsafe extern "C" fn rfGetPropertyInfo(context: RfContext, r#type: RfTypeId,
         if pInfo.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        let Some(t) = c.registry.get(TypeId(r#type)) else { return RF_ERROR_UNKNOWN_TYPE };
-        let Some(p) = t.props.get(index as usize) else { return RF_ERROR_INVALID_ARGUMENT };
-        let pc = &c.types[r#type as usize - 1].props[index as usize];
+        let Some(tc) = c.type_c(r#type) else { return RF_ERROR_UNKNOWN_TYPE };
+        let Some(p) = tc.info.props.get(index as usize) else { return RF_ERROR_INVALID_ARGUMENT };
+        let pc = &tc.props[index as usize];
         unsafe {
             *pInfo = RfPropertyInfo {
                 sType: RF_STRUCTURE_TYPE_PROPERTY_INFO,
@@ -593,10 +633,9 @@ pub unsafe extern "C" fn rfCreateNode(context: RfContext, typeName: RfAtom, pNod
         if pNode.is_null() {
             return RF_ERROR_INVALID_ARGUMENT;
         }
-        // built-in types are known on every thread; types registered later
-        // (rfRegisterType) only on the owner thread for now
-        let registered = || c.is_owner() && !c.is_busy() && unsafe { c.ui() }.context().registry().find(Atom(typeName)).is_some();
-        if c.registry.find(Atom(typeName)).is_none() && !registered() {
+        // every thread sees the types registered so far (rfRegisterType
+        // itself is an owner call)
+        if c.remote.find_type(Atom(typeName)).is_none() {
             return RF_ERROR_UNKNOWN_TYPE;
         }
         // reserve the id now so it is usable immediately, wherever the op goes
@@ -1279,6 +1318,9 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "enter" => RF_ACTION_ENTER,
             "leave" => RF_ACTION_LEAVE,
             "emit" => RF_ACTION_EMIT,
+            "drop-enter" => RF_ACTION_DROP_ENTER,
+            "drop-leave" => RF_ACTION_DROP_LEAVE,
+            "drop" => RF_ACTION_DROP,
             _ => RF_ACTION_CLICK,
         };
         unsafe {

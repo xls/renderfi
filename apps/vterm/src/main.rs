@@ -8,9 +8,12 @@
 //!   records from the start).
 //! - Drag with the left button to select; double click selects a word,
 //!   triple click a line, Alt+drag a rectangle, Shift+click extends. Hold
-//!   Shift when the program uses the mouse. The wheel and
-//!   Shift+PageUp/PageDown scroll the history.
+//!   Shift when the program uses the mouse. The selection is also the
+//!   primary selection: the middle button pastes it (here and in other
+//!   apps). The wheel and Shift+PageUp/PageDown scroll the history.
 //! - Ctrl+click opens a link (OSC 8, or a URL in the text).
+//! - Drop files from a file manager to type their paths (quoted), or drop
+//!   text to type it.
 //! - `--install-terminfo` installs the `rf-term` terminfo entry into
 //!   `~/.terminfo`; the shell then gets `TERM=rf-term`.
 //! - Settings: `RF_TERM_WORD_CHARS`, `RF_TERM_OPEN_LINKS=0`,
@@ -66,6 +69,10 @@ fn main() {
     window.set_ime_allowed(true);
     let verbose = std::env::var("RF_VERBOSE").is_ok();
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+    // screen readers (Orca): off until one runs; they read the rows as text
+    let mut access = rf_app::accessibility(&platform, &desc.title);
+    let mut title = desc.title.clone();
+    let mut window_focused = true;
 
     let mut ui = Ui::new();
     for f in vterm::add_fallback_fonts(&mut ui) {
@@ -171,7 +178,11 @@ fn main() {
             match event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
-                pf::Event::Focused { focused, .. } => send(vt.set_focused(focused)),
+                pf::Event::Focused { focused, .. } => {
+                    window_focused = focused;
+                    access.set_window(&title, focused);
+                    send(vt.set_focused(focused));
+                }
                 pf::Event::PointerMoved { x, y, .. } => {
                     pointer = (x, y);
                     send(&vt.pointer_move(&ui, x, y, mods));
@@ -180,8 +191,20 @@ fn main() {
                 pf::Event::PointerButton { x, y, button, pressed, mods: m, .. } => {
                     mods = map_mods(m);
                     let Some(b) = map_button(button) else { continue };
+                    if pressed && b == MouseButton::Middle && !vt.reporting(mods) {
+                        // middle click: paste the primary selection
+                        window.request_clipboard_data(pf::Selection::Primary, &[pf::mime::TEXT]);
+                        continue;
+                    }
                     let bytes = if pressed { vt.pointer_down(&ui, b, x, y, mods) } else { vt.pointer_up(&ui, b, x, y, mods) };
                     send(&bytes);
+                    if !pressed
+                        && b == MouseButton::Left
+                        && let Some(text) = vt.selected_text()
+                    {
+                        // a new selection is the primary selection
+                        window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text(&text));
+                    }
                 }
                 pf::Event::Wheel { dy, mods: m, .. } => send(&vt.wheel(&ui, dy, pointer.0, pointer.1, map_mods(m))),
                 pf::Event::Key { key, pressed, repeat, mods: m, .. } => {
@@ -207,6 +230,17 @@ fn main() {
                 pf::Event::Text { text, .. } => send(&vt.text(&text)),
                 pf::Event::ImePreedit { text, .. } => vt.set_preedit(&text),
                 pf::Event::Clipboard { text, .. } => send(&vt.clipboard_text(text.as_deref())),
+                pf::Event::ClipboardData { data: Some(item), .. } => send(&vt.paste(&item.text().unwrap_or_default())),
+                e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
+                    let actions = rf_app::map_event(&e).map(|i| ui.input(i)).unwrap_or_default();
+                    rf_app::answer_drag(&ui, &mut window, &e);
+                    for a in actions.iter().filter(|a| a.event == "drop") {
+                        let files = ui.drop_data().is_some_and(|(mime, _)| pf::same_mime(mime, pf::mime::URI_LIST));
+                        let text = vterm::dropped::dropped_text(a.payload.as_str().unwrap_or_default(), files);
+                        send(&vt.paste(&text));
+                    }
+                }
+                _ => {}
             }
             if input {
                 blink_on = true;
@@ -236,7 +270,8 @@ fn main() {
         let feed_us = t_feed.elapsed().as_micros();
         for r in vt.take_requests() {
             match r {
-                Request::SetClipboard(text) => window.set_clipboard(&text),
+                Request::SetClipboard { text, primary: false } => window.set_clipboard(&text),
+                Request::SetClipboard { text, primary: true } => window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text(&text)),
                 Request::ReadClipboard => window.request_clipboard(),
                 Request::OpenUrl(url) => {
                     if let Err(e) = vterm::links::open(&url) {
@@ -248,10 +283,13 @@ fn main() {
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
             break;
         }
-        if let Some(title) = vt.term.screen.take_title() {
-            let title = if title.is_empty() { "vterm".to_string() } else { title.to_string() };
+        if let Some(t) = vt.term.screen.take_title() {
+            title = if t.is_empty() { "vterm".to_string() } else { t.to_string() };
             window.set_title(&title);
+            access.set_window(&title, window_focused);
         }
+        // the terminal has no actions; a focus request needs nothing more
+        access.actions(&mut ui);
         let icon = if vt.hover().is_some() { pf::CursorIcon::Pointer } else { pf::CursorIcon::Text };
         if icon != cursor_icon {
             cursor_icon = icon;
@@ -275,7 +313,9 @@ fn main() {
         let synced = vt.sync(&mut ui);
         let sync_us = t_sync.elapsed().as_micros();
         let profiler_changed = profiler.frame(&mut ui);
-        if !ui.needs_render(lw, lh) && !profiler_changed && !force {
+        let drew = ui.needs_render(lw, lh) || profiler_changed || force;
+        access.update(&ui, drew);
+        if !drew {
             continue;
         }
         let layout = ui.stats();

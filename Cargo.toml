@@ -20,10 +20,13 @@ members = [
     "crates/rf-image",
     "crates/rf-vulkan",
     "crates/rf-term",
+    "crates/rf-dbus",
+    "crates/rf-access",
     "crates/rf-app",
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
+    "apps/multiwindow",
 ]
 
 [workspace.package]
