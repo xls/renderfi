@@ -67,7 +67,7 @@ pub fn speech(seconds: f64, seed: u32) -> Audio {
         let tone = (std::f64::consts::TAU * pitch * t).sin() * 0.6 + (std::f64::consts::TAU * pitch * 2.7 * t).sin() * 0.3;
         // the voice wobbles a few times per second
         let wobble = 0.72 + 0.28 * (std::f64::consts::TAU * 5.5 * t).sin();
-        samples.push(((tone * 0.8 + rng.next() as f64 * 0.2) * level * wobble).clamp(-1.0, 1.0) as f32);
+        samples.push(((tone * 1.1 + rng.next() as f64 * 0.25) * level * wobble).clamp(-1.0, 1.0) as f32);
     }
     Audio::new(RATE, samples)
 }

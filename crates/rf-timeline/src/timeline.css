@@ -214,6 +214,12 @@ tl-graph-handle:hover { background-color: #ffffff }
 .tl-playhead-head { width: 13; height: 18; flex-shrink: 0; margin: 3 0 0 0 }
 .tl-playhead-line { width: 1; flex-grow: 1; margin: -3 0 0 0; background-color: var(--tl-accent, var(--accent, #4a8cff)) }
 
+/* narrow windows: time gets more room, the Mode and Track Matte columns go */
+@media (max-width: 1000px) {
+  .tl-left { width: 400 }
+  .tl-mode, .tl-t, .tl-matte, .tl-search-box { display: none }
+}
+
 /* ---- colors of the drawings ---------------------------------------------- */
 /* Curves and grids are drawn in code with the `color` of these nodes. */
 .tl-colors { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none }

@@ -19,6 +19,7 @@ cargo run --release -p modeler                          # the modeler in a windo
 RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference renderer
 cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
 cargo run --release -p renderfi --example viewport3d    # a CPU 3D view inside a UI -> out/viewport3d.png
+cargo run --release -p rf-timeline --example timeline   # the timeline editor: PNGs of both modes, timings
 cargo run --release -p rf-platform --example window     # raw window + input test
 ```
 
@@ -29,6 +30,19 @@ In the modeler:
 - Drag the bars between areas to resize them.
 - **Ctrl+Space** maximizes the hovered area; **R** resets the layout.
 - Type in the outliner search box to filter its rows.
+- The Timeline panel is a timeline editor in the style of After Effects
+  and Final Cut Pro (`crates/rf-timeline`):
+  - drag in the ruler to scrub; **Play** runs the animation; the Frame
+    field and the playhead show the same frame;
+  - click keyframes (Shift or Ctrl adds), drag a box around them, drag
+    them in time (they snap to frames, the playhead and markers);
+  - right-click a key to set its interpolation (**F9**: easy ease),
+    **Delete** removes keys;
+  - **Ctrl+wheel** zooms at the pointer, the wheel pans; drag the ends of
+    the bar above the ruler, the zoom slider or the scrollbar;
+  - **Graph Editor** shows the value curves: drag keys and bezier handles;
+  - open a layer with its arrow; drag the blue values; use the Mode and
+    Parent lists and the eye, audio, solo and lock switches.
 - Scroll the panels with the wheel.
 - **T** switches the theme, **L** the language, **Esc** quits.
 
@@ -86,7 +100,8 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
 | `crates/rf-platform` | windows and input: Wayland, X11, headless |
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
-| `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, tooltip |
+| `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, time ruler, tooltip |
+| `crates/rf-timeline` | a timeline editor on rf-widgets: a data model with keyframe evaluation, layers and keys, a graph editor, audio waveforms, video film strips |
 | `apps/modeler` | the modeler demo app |
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |

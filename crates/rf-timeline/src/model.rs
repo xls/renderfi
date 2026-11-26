@@ -446,8 +446,8 @@ impl Property {
         if a.interp_out == Interp::Linear && b.interp_in == Interp::Linear {
             let u = (time - a.time) / (b.time - a.time);
             let mut v = a.value;
-            for d in 0..self.dims {
-                v[d] = a.value[d] + (b.value[d] - a.value[d]) * u;
+            for (d, out) in v.iter_mut().enumerate().take(self.dims) {
+                *out += (b.value[d] - a.value[d]) * u;
             }
             return v;
         }

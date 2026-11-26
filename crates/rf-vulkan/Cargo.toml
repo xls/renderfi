@@ -11,6 +11,7 @@ rf-text = { path = "../rf-text" }
 
 [dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }
+rf-timeline = { path = "../rf-timeline" }
 renderfi = { path = "../renderfi" }
 # only for examples/window.rs: the library takes raw window handles
 rf-platform = { path = "../rf-platform" }

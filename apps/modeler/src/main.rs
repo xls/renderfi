@@ -14,6 +14,11 @@
 //! the views, number fields (drag, click to type), sliders, a color picker,
 //! checkboxes, the shading select and tooltips. Chosen menu items and
 //! changed values are printed.
+//! The Timeline panel (rf-timeline): layers with keyframes, a graph
+//! editor, audio and video clips. Drag in the ruler to scrub, drag keys,
+//! right-click a key for its interpolation (F9: easy ease), Ctrl+wheel
+//! zooms, the wheel pans. Play runs the animation; the Frame field and
+//! the playhead show the same frame.
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set.
 //!
@@ -29,9 +34,10 @@ mod modeler;
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui, Value, atoms};
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+use rf_timeline::{Timeline, TimelineView};
 use rf_widgets::dock::Dock;
 use rf_widgets::{Widgets, check, color, number, select, slider};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn main() {
     let mut platform = match pf::Platform::new() {
@@ -48,14 +54,14 @@ fn main() {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
-    let mut app = App { theme: "dark", lang: "en", quit: false };
-    modeler::load(&mut ui, app.theme, app.lang);
+    let mut app = App { theme: "dark", lang: "en", quit: false, playing: None };
+    // the widgets (menus, fields, popups, tooltips), and the timeline
+    // panel with the animation it shows
+    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, app.theme, app.lang);
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
     let first_layout = dock.save(&ui);
-    // the other widgets: menus, fields, popups, tooltips
-    let mut widgets = Widgets::new(&mut ui).expect("widgets");
     if let Ok(layout) = std::env::var("RF_LAYOUT")
         && let Err(e) = dock.restore(&mut ui, &layout)
     {
@@ -69,24 +75,30 @@ fn main() {
     let started = Instant::now();
 
     'run: loop {
-        // wake up for running transitions and waiting tooltips; otherwise
-        // sleep until an event
-        let tooltip = widgets.wake_at().map(|t| std::time::Duration::from_secs_f64((t - ui.now()).max(0.0)));
+        // wake up for running transitions, waiting tooltips and the next
+        // frame of the playing animation; otherwise sleep until an event
+        let tooltip = widgets.wake_at().map(|t| Duration::from_secs_f64((t - ui.now()).max(0.0)));
+        let play = app.playing.map(|next| next.saturating_duration_since(Instant::now()));
         let timeout = if ui.is_animating() {
-            Some(std::time::Duration::from_millis(4))
+            Some(Duration::from_millis(4))
         } else {
-            [tooltip, auto_close.map(|_| std::time::Duration::from_millis(50))].into_iter().flatten().min()
+            [tooltip, play, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
         };
         let _ = dirty;
-        for event in platform.wait_events(timeout) {
+        let events = platform.wait_events(timeout);
+        app.play(&mut ui, &widgets, &mut timeline, &mut scene);
+        for event in events {
+            // the timeline takes the wheel over it and its own actions; the
+            // rest goes through the widgets as before
+            let mut input = |ui: &mut Ui, widgets: &mut Widgets, event: Input| timeline.input(ui, widgets, &mut scene, event);
             let actions = match event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                     force = true;
                     Vec::new()
                 }
-                pf::Event::PointerMoved { x, y, .. } => widgets.input(&mut ui, Input::PointerMove { x, y }),
-                pf::Event::PointerLeft { .. } => widgets.input(&mut ui, Input::PointerLeave),
+                pf::Event::PointerMoved { x, y, .. } => input(&mut ui, &mut widgets, Input::PointerMove { x, y }),
+                pf::Event::PointerLeft { .. } => input(&mut ui, &mut widgets, Input::PointerLeave),
                 pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
                     let button = match button {
                         pf::MouseButton::Left => PointerButton::Primary,
@@ -94,14 +106,18 @@ fn main() {
                         pf::MouseButton::Middle => PointerButton::Middle,
                         pf::MouseButton::Other(n) => PointerButton::Other(n),
                     };
-                    widgets.input(&mut ui, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
+                    input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
-                pf::Event::Wheel { dx, dy, .. } => widgets.input(&mut ui, Input::Wheel { dx, dy }),
+                pf::Event::Wheel { dx, dy, .. } => input(&mut ui, &mut widgets, Input::Wheel { dx, dy }),
                 pf::Event::Key { key, pressed, mods, .. } => {
-                    // Shift held during a number-field drag makes it fine
+                    // Shift held during a number-field drag makes it fine;
+                    // Ctrl held over the timeline makes the wheel zoom
                     let mut m = map_mods(mods);
-                    if key == pf::Key::Shift {
-                        m.shift = pressed;
+                    match key {
+                        pf::Key::Shift => m.shift = pressed,
+                        pf::Key::Control => m.ctrl = pressed,
+                        pf::Key::Alt => m.alt = pressed,
+                        _ => {}
                     }
                     ui.set_modifiers(m);
                     // app shortcuts only while no text field is being edited
@@ -132,19 +148,22 @@ fn main() {
                         }
                     }
                     match map_key(&key) {
-                        Some(k) => widgets.input(&mut ui, Input::Key { key: k, pressed, mods: map_mods(mods) }),
+                        Some(k) => input(&mut ui, &mut widgets, Input::Key { key: k, pressed, mods: map_mods(mods) }),
                         None => Vec::new(),
                     }
                 }
-                pf::Event::Text { text, .. } if ui.editing().is_some() => widgets.input(&mut ui, Input::Text(text)),
-                pf::Event::ImePreedit { text, .. } => widgets.input(&mut ui, Input::ImePreedit(text)),
+                pf::Event::Text { text, .. } if ui.editing().is_some() => input(&mut ui, &mut widgets, Input::Text(text)),
+                pf::Event::ImePreedit { text, .. } => input(&mut ui, &mut widgets, Input::ImePreedit(text)),
                 pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
                 _ => Vec::new(),
             };
             for a in actions {
                 if !dock.handle(&mut ui, &a) {
-                    app.handle(&mut ui, &mut widgets, &a);
+                    app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
                 }
+            }
+            for e in timeline.take_events() {
+                app.timeline_event(&mut ui, &scene, e);
             }
             if app.quit {
                 break 'run;
@@ -161,7 +180,9 @@ fn main() {
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
-        dirty = dock.frame(&mut ui) || widgets_changed || changed || force;
+        // waveforms, film strips and curves are made for the zoom and the size
+        let timeline_changed = timeline.frame(&mut ui, &scene);
+        dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || force;
         if !dirty {
             continue;
         }
@@ -301,6 +322,8 @@ struct App {
     lang: &'static str,
     /// File > Quit was chosen.
     quit: bool,
+    /// While the animation plays: when the next frame is due.
+    playing: Option<Instant>,
 }
 
 impl App {
@@ -315,9 +338,45 @@ impl App {
         ui.set_language_text(self.lang, &text);
     }
 
+    /// Show a frame of the animation: the timeline and the Frame field.
+    fn show_frame(&mut self, ui: &mut Ui, widgets: &Widgets, timeline: &mut TimelineView, scene: &mut Timeline, frame: f64) {
+        timeline.set_playhead(ui, widgets, scene, frame).expect("timeline");
+        set_frame_field(ui, scene.playhead);
+    }
+
+    /// While playing: show the next frame when it is due. The work area loops.
+    fn play(&mut self, ui: &mut Ui, widgets: &Widgets, timeline: &mut TimelineView, scene: &mut Timeline) {
+        let Some(due) = self.playing else { return };
+        let now = Instant::now();
+        if now < due {
+            return;
+        }
+        let (first, last) = scene.work_area;
+        let next = if scene.playhead >= last || scene.playhead < first { first } else { scene.playhead + 1.0 };
+        self.show_frame(ui, widgets, timeline, scene, next);
+        // keep the pace; after a long stop start counting from now
+        let step = Duration::from_secs_f64(1.0 / scene.fps);
+        self.playing = Some(if now > due + 4 * step { now + step } else { due + step });
+    }
+
+    /// The user did something in the timeline (it changed `scene` itself).
+    fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: rf_timeline::Event) {
+        match e {
+            rf_timeline::Event::Playhead(frame) => set_frame_field(ui, frame),
+            rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
+            e => println!("timeline: {e:?} ({} keys selected)", scene.selected_keys()),
+        }
+    }
+
     /// App logic: what the named actions from the markup do.
-    fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
+    fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, a: &Action) {
         let name = &*a.name;
+        if name == "anim.frame" && a.event == "change" {
+            // the Frame field: the timeline shows the same frame
+            let frame = number::value(ui, a.node);
+            self.show_frame(ui, widgets, timeline, scene, frame);
+            return;
+        }
         if a.event == "change" {
             self.changed(ui, a);
             return;
@@ -373,8 +432,13 @@ impl App {
             let text = label.and_then(|l| ui.get(l, atoms::TEXT).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             let verts = text.len() * 4; // demo value
             ui.set_data("status.args", format!("name={text}; verts={verts}"));
-        } else if name == "key.select" {
-            select_one(ui, "key", "selected", a.node);
+        } else if name == "anim.start" {
+            self.show_frame(ui, widgets, timeline, scene, scene.work_area.0);
+        } else if name == "anim.end" {
+            self.show_frame(ui, widgets, timeline, scene, scene.work_area.1);
+        } else if name == "anim.play" {
+            self.playing = if self.playing.is_some() { None } else { Some(Instant::now()) };
+            let _ = ui.set_class(a.node, "active", self.playing.is_some());
         } else if name == "file.quit" {
             self.quit = true;
         } else if name == "object.smooth" {
@@ -393,23 +457,16 @@ impl App {
             "material.color" => color::to_hex(color::value(ui, a.node)),
             "material.metallic" | "material.roughness" => format!("{:.2}", slider::value(ui, a.node)),
             "snap" | "modifier.bevel" | "modifier.subdivision" => format!("{}", check::checked(ui, a.node)),
-            "anim.frame" => {
-                // the frame field, the ruler and the playhead show the same frame
-                let frame = number::value(ui, a.node);
-                if let Some(field) = ui.find("frame") {
-                    let _ = number::set_value(ui, field, frame);
-                }
-                if let Some(ruler) = ui.find("ruler") {
-                    let _ = ui.set(ruler, "value", frame);
-                }
-                if let Some(head) = ui.find_by_class("playhead").first() {
-                    let _ = ui.set(*head, atoms::LEFT, renderfi::Length::percent(((frame - 1.0) / 249.0 * 100.0) as f32));
-                }
-                format!("{frame}")
-            }
             _ => format!("{}", number::value(ui, a.node)),
         };
         println!("change: {name} {id} = {value}");
+    }
+}
+
+/// Show a frame in the Frame field of the animator bar.
+fn set_frame_field(ui: &mut Ui, frame: f64) {
+    if let Some(field) = ui.find("frame") {
+        let _ = number::set_value(ui, field, frame);
     }
 }
 

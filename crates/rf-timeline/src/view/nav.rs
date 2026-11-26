@@ -122,8 +122,11 @@ impl TimelineView {
         }
     }
 
-    /// The lanes are always as far down as the layer list.
+    /// The lanes are always as far down as the layer list, and the list
+    /// never further than its rows reach (rows can go away).
     pub(super) fn sync_scroll(&mut self, ui: &mut Ui) {
+        let y = ui.scroll_offset(self.n.names).1;
+        ui.set_scroll_offset(self.n.names, 0.0, y);
         let y = ui.scroll_offset(self.n.names).1;
         if ui.scroll_offset(self.n.lanes) != (0.0, y) {
             ui.set_scroll_offset(self.n.lanes, 0.0, y);

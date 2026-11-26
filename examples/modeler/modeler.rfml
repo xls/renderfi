@@ -147,41 +147,19 @@
         </dock-split>
       </dock-split>
 
-      <dock-area size="190">
+      <dock-area size="372">
         <dock-panel id="animator" class="animator" title="Timeline" title-key="panel.timeline">
           <box class="anim-bar">
             <box class="button" on-click="anim.start" label-key="anim.start"><text>|&lt;</text></box>
-            <box class="button active" on-click="anim.play"><text text-key="anim.play">Play</text></box>
+            <box class="button" on-click="anim.play"><text text-key="anim.play">Play</text></box>
             <box class="button" on-click="anim.end" label-key="anim.end"><text>&gt;|</text></box>
             <text class="frame-label" text-key="anim.frame.label">Frame</text>
-            <number-field id="frame" class="frame" value="48" min="1" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
+            <number-field id="frame" class="frame" value="62" min="0" max="250" step="1" precision="0" speed="0.25" on-change="anim.frame" tooltip="Current frame" tooltip-key="tip.frame"/>
             <text class="frame-total" text-key="anim.frame.total" text-args="total=250">/ 250</text>
             <box class="spacer"/>
           </box>
-          <box class="anim-body">
-            <box class="track-names">
-              <box class="track-name"><text>Cube · Location</text></box>
-              <box class="track-name"><text>Cube · Rotation</text></box>
-              <box class="track-name"><text>Camera · Focal</text></box>
-            </box>
-            <box class="tracks">
-              <time-ruler id="ruler" start="1" end="250" fps="24" value="48" format="timecode" on-change="anim.frame" tooltip="Drag to scrub" tooltip-key="tip.scrub"/>
-              <box class="track odd">
-                <box class="key" style="left: 4%" on-click="key.select"/>
-                <box class="key selected" style="left: 31%" on-click="key.select"/>
-                <box class="key" style="left: 72%" on-click="key.select"/>
-              </box>
-              <box class="track">
-                <box class="key" style="left: 12%" on-click="key.select"/>
-                <box class="key" style="left: 55%" on-click="key.select"/>
-              </box>
-              <box class="track odd">
-                <box class="key" style="left: 22%" on-click="key.select"/>
-                <box class="key" style="left: 88%" on-click="key.select"/>
-              </box>
-              <box class="playhead"/>
-            </box>
-          </box>
+          <!-- The timeline (rf-timeline): the app fills it with TimelineView::new. -->
+          <timeline id="timeline"/>
         </dock-panel>
       </dock-area>
     </dock-split>

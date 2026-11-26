@@ -83,21 +83,13 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .search:hover, .search:focus { border-color: var(--accent) }
 
 /* animator */
-.anim-bar { height: 30; flex-direction: row; align-items: center; gap: 6; padding: 0 8; background-color: var(--header) }
+.anim-bar { height: 30; flex-shrink: 0; flex-direction: row; align-items: center; gap: 6; padding: 0 8; background-color: var(--header) }
 .frame-label { margin: 0 0 0 12; color: var(--muted) }
 .frame { width: 64 }
 .frame-total { font-family: mono; color: var(--muted) }
 .shading { width: 130 }
-.anim-body { flex-grow: 1; flex-direction: row; min-height: 0 }
-.track-names { width: 160; flex-direction: column; padding: 22 0 0 0; background-color: var(--bg) }
-.track-name { height: 24; padding: 0 8; align-items: center }
-.tracks { flex-grow: 1; flex-direction: column; overflow: hidden }
-.track { height: 24 }
-.track-name:first-child, .track.odd { background-color: #ffffff06 }
-.key { position: absolute; top: 7; width: 10; height: 10; border-radius: 5; background-color: #c8ccd4;
-       border-width: 1; border-color: #00000080; cursor: pointer }
-.key:hover, .key.selected { background-color: #ffa040 }
-.playhead { position: absolute; left: 19.2%; top: 0; bottom: 0; width: 2; background-color: var(--accent) }
+/* the timeline (rf-timeline) fills the panel under the bar */
+#timeline { flex-grow: 1; min-height: 0 }
 
 /* narrow windows: the side column (outliner, properties) gets smaller */
 @media (max-width: 900px) {

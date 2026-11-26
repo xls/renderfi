@@ -22,3 +22,5 @@ rf-svg = { path = "../rf-svg" }
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
 rf-widgets = { path = "../rf-widgets" }
+# The modeler's timeline panel.
+rf-timeline = { path = "../rf-timeline" }
