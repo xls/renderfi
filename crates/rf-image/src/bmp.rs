@@ -162,7 +162,7 @@ pub(crate) fn decode_dib(
             .get(start..)
             .ok_or_else(|| corrupt(FORMAT, "missing embedded image"))?;
         return if h.compression == BI_JPEG {
-            crate::jpeg::decode_with(payload, cancel)
+            crate::jpeg::decode_with(payload, &crate::provider::DecodeOptions::with_cancel(cancel.clone()))
         } else {
             crate::png::decode_with(payload, &DecodeOptions::with_cancel(cancel.clone()))
         };

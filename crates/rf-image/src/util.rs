@@ -87,6 +87,31 @@ pub(crate) fn le32(data: &[u8], pos: usize) -> Option<u32> {
     Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+/// Decode PackBits (Apple RLE, used by PSD and TIFF) into `dst`, returning
+/// the bytes written. Stops when `dst` is full or `src` ends.
+pub(crate) fn packbits_into(src: &[u8], dst: &mut [u8]) -> usize {
+    let (mut i, mut o) = (0, 0);
+    while i < src.len() && o < dst.len() {
+        let n = src[i] as i8;
+        i += 1;
+        if n >= 0 {
+            let len = (n as usize + 1).min(dst.len() - o).min(src.len() - i);
+            dst[o..o + len].copy_from_slice(&src[i..i + len]);
+            i += n as usize + 1;
+            o += len;
+        } else if n != -128 {
+            let len = ((1 - isize::from(n)) as usize).min(dst.len() - o);
+            let Some(&b) = src.get(i) else {
+                break;
+            };
+            dst[o..o + len].fill(b);
+            i += 1;
+            o += len;
+        }
+    }
+    o
+}
+
 /// True CMYK (0 = no ink) to RGB with the simple formula.
 pub(crate) fn cmyk_to_rgb(c: u8, m: u8, y: u8, k: u8) -> [u8; 3] {
     let kk = 255 - u32::from(k);

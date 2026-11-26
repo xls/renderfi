@@ -246,7 +246,7 @@ fn decode(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
                 }
                 let src = c.take(len)?;
                 let dst = &mut planes[row * row_bytes..(row + 1) * row_bytes];
-                if packbits_into(src, dst) != row_bytes {
+                if util::packbits_into(src, dst) != row_bytes {
                     return Err(corrupt(FORMAT, "short RLE row"));
                 }
             }
@@ -387,30 +387,6 @@ fn decode(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
             crate::deep::linear_to_image(w, ht, &rgba, options.tone_map)
         }
     }
-}
-
-/// Decode PackBits into `dst`, returning the bytes written.
-fn packbits_into(src: &[u8], dst: &mut [u8]) -> usize {
-    let (mut i, mut o) = (0, 0);
-    while i < src.len() && o < dst.len() {
-        let n = src[i] as i8;
-        i += 1;
-        if n >= 0 {
-            let len = (n as usize + 1).min(dst.len() - o).min(src.len() - i);
-            dst[o..o + len].copy_from_slice(&src[i..i + len]);
-            i += n as usize + 1;
-            o += len;
-        } else if n != -128 {
-            let len = ((1 - isize::from(n)) as usize).min(dst.len() - o);
-            let Some(&b) = src.get(i) else {
-                break;
-            };
-            dst[o..o + len].fill(b);
-            i += 1;
-            o += len;
-        }
-    }
-    o
 }
 
 /// Undo ZIP-with-prediction (horizontal delta per row) for 8 and 16 bits.

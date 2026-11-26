@@ -119,6 +119,22 @@ impl<'a> Tiff<'a> {
         Some((entries, next))
     }
 
+    /// True for little-endian (`II`) data.
+    pub(crate) fn little_endian(&self) -> bool {
+        self.le
+    }
+
+    /// The raw value bytes of an entry.
+    pub(crate) fn bytes(&self, e: &Entry) -> Option<&'a [u8]> {
+        let n = type_size(e.typ).checked_mul(e.count as usize)?;
+        self.data.get(e.value_at..e.value_at.checked_add(n)?)
+    }
+
+    /// All values of an integer entry.
+    pub(crate) fn values(&self, e: &Entry) -> Option<Vec<u32>> {
+        (0..e.count).map(|i| self.value(e, i)).collect()
+    }
+
     /// Value `index` of an integer entry (BYTE, SHORT, LONG and signed kinds).
     pub(crate) fn value(&self, e: &Entry, index: u32) -> Option<u32> {
         if index >= e.count {

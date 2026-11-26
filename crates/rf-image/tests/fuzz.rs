@@ -59,14 +59,15 @@ fn mutate(rng: &mut Rng, src: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Seed files: every fixture plus small hand-made files of the other formats.
+/// Seed files: every fixture in tests/data (a new format's fixtures are
+/// fuzzed by just adding them) plus small hand-made files of the other formats.
 fn seeds() -> Vec<(String, Vec<u8>)> {
     let dir = format!("{}/tests/data", env!("CARGO_MANIFEST_DIR"));
     let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| [".png", ".jpg", ".gif", ".webp", ".tif", ".tiff", ".dds"].iter().any(|e| n.ends_with(e)))
+        .filter(|n| ![".py", ".sh", ".md"].iter().any(|e| n.ends_with(e)))
         .map(|n| (n.clone(), data(&n)))
         .collect();
     out.sort();

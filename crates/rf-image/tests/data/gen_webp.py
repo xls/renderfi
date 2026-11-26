@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Make the WebP test files and their reference images.
 
-Needs ImageMagick 7 (with libwebp) and ffmpeg. Run from this folder:
+Needs ImageMagick 7 (with libwebp). Run from this folder:
     python3 gen_webp.py
 Still images are encoded by magick. Animations are put together here
 from single frames (so offsets, blend and dispose are what we choose),
-and the reference frames come from ffmpeg's animated WebP decoder,
-stacked top to bottom in one PNG.
+and the reference frames are magick's composited frames (libwebp decodes
+each frame), stacked top to bottom in one PNG. (ffmpeg's animated WebP
+decoder uses its own VP8 decoder and colour conversion, so its lossy
+frames differ from libwebp by a few levels.)
 """
 
 import os
@@ -69,11 +71,8 @@ def animation(name, w, h, frames, loops=0, bg=0xFF0000FF):
         body += chunk(b"ANMF", head + frame_bits(src, *opts))
     with open(name, "wb") as f:
         f.write(riff(body))
-    # ffmpeg composites like libwebp: transparent start, no background colour.
-    pattern = os.path.join(TMP, "r%02d.png")
-    run("ffmpeg", "-y", "-c:v", "webp_anim", "-i", name, "-fps_mode", "passthrough", "-pix_fmt", "rgba", pattern)
-    refs = [os.path.join(TMP, "r%02d.png" % (i + 1)) for i in range(len(frames))]
-    magick(*refs, "-append", "-strip", "-define", "png:compression-level=9", name.replace(".webp", "_ref.png"))
+    # magick starts transparent and ignores the background colour too.
+    magick(name, "-coalesce", "-append", "-strip", "-define", "png:compression-level=9", name.replace(".webp", "_ref.png"))
 
 
 def src(name, *args):

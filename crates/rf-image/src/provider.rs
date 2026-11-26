@@ -240,6 +240,7 @@ impl Registry {
         r.add_decoder(Arc::new(IcoDecoder));
         r.add_decoder(Arc::new(QoiDecoder));
         r.add_decoder(Arc::new(PsdDecoder));
+        r.add_decoder(Arc::new(TiffDecoder));
         r.add_decoder(Arc::new(HdrDecoder));
         r.add_decoder(Arc::new(DdsDecoder));
         r.add_decoder(Arc::new(WebpDecoder));

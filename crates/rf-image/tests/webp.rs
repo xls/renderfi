@@ -19,19 +19,15 @@ const FILES: [&str; 9] = [
     "anim_lossy.webp",
 ];
 
-/// Every channel of the premultiplied pixels within `tol`; returns the
-/// largest difference.
-fn compare(got: &ImageBuf, want: &ImageBuf, tol: u32, what: &str) -> u32 {
+/// Every channel of the premultiplied pixels must be within `tol`.
+fn compare(got: &ImageBuf, want: &ImageBuf, tol: u32, what: &str) {
     assert_eq!((got.width(), got.height()), (want.width(), want.height()), "{what}: size");
-    let mut worst = 0;
     for (i, (&g, &w)) in got.pixels().iter().zip(want.pixels()).enumerate() {
         for s in [0, 8, 16, 24] {
             let d = ((g >> s) & 255).abs_diff((w >> s) & 255);
-            worst = worst.max(d);
             assert!(d <= tol, "{what}: pixel ({}, {}): got {g:08X}, want {w:08X}", i as u32 % want.width(), i as u32 / want.width());
         }
     }
-    worst
 }
 
 fn reference(name: &str) -> ImageBuf {
@@ -48,11 +44,10 @@ fn lossless_matches_libwebp_exactly() {
 }
 
 #[test]
-fn lossy_matches_libwebp() {
+fn lossy_matches_libwebp_exactly() {
     for name in ["lossy.webp", "lossy_alpha.webp"] {
         let img = still(&data(name), name);
-        let worst = compare(&img, &reference(name), 2, name);
-        eprintln!("{name}: largest difference {worst}");
+        compare(&img, &reference(name), 0, name);
     }
 }
 
@@ -62,7 +57,7 @@ fn animations_match_libwebp() {
     // libwebp blends frames with straight alpha and an approximate
     // division; our canvas blends premultiplied pixels exactly, so blended
     // pixels may differ by 1.
-    for (name, tol) in [("anim_ll.webp", 1), ("anim_lossy.webp", 2)] {
+    for (name, tol) in [("anim_ll.webp", 1), ("anim_lossy.webp", 1)] {
         let bytes = data(name);
         let src = Source::from_bytes(&bytes, Some(name.into()));
         let opts = DecodeOptions::default();

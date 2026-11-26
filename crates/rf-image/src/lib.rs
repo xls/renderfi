@@ -17,6 +17,7 @@
 //! | `qoi` | Quite OK Image |
 //! | `psd` | Photoshop PSD/PSB composite image |
 //! | `hdr` | Radiance HDR (tone mapped to 8 bits) |
+//! | `tiff` | baseline TIFF (first image): strips and tiles, none/LZW/PackBits/Deflate, predictors, 1 to 16-bit and float samples, gray, RGB, palette, CMYK, alpha, planar, orientation, ICC; 16-bit as deep output |
 //! | `dds` | DirectDraw Surface: uncompressed and float layouts, BC1 to BC7 (BC6H as HDR) |
 //! | `webp` | lossless (VP8L) and lossy (VP8) with alpha, animation, ICC profile, EXIF orientation |
 //!
@@ -50,6 +51,7 @@ mod psd;
 mod qoi;
 mod texture;
 mod tga;
+mod tiff;
 mod util;
 mod webp;
 
@@ -80,6 +82,7 @@ pub mod decoders {
     pub use crate::psd::PsdDecoder;
     pub use crate::qoi::QoiDecoder;
     pub use crate::tga::TgaDecoder;
+    pub use crate::tiff::TiffDecoder;
     pub use crate::webp::WebpDecoder;
 }
 
