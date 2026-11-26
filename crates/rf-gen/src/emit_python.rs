@@ -26,7 +26,7 @@ fn ct(t: &CType, spec: &Spec) -> String {
     }
     .to_string();
     let is_enum = spec.enums().any(|e| e.name == t.base);
-    let base = if is_enum { format!("{}", t.base) } else { base };
+    let base = if is_enum { t.base.clone() } else { base };
     match (t.ptr, t.base.as_str()) {
         (0, _) => base,
         // const char* -> c_char_p would stop at NUL; strings here are pointer + length
