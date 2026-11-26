@@ -98,6 +98,14 @@ public:
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
     RfResult setImage(std::string_view name, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount) { return check(ctx_, rfSetImage(ctx_, name.data(), name.size(), width, height, pPixels, pixelCount), "rfSetImage"); }
+    /// Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.
+    RfResult createTarget(std::string_view name, uint32_t width, uint32_t height) { return check(ctx_, rfCreateTarget(ctx_, name.data(), name.size(), width, height), "rfCreateTarget"); }
+    /// Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.
+    RfResult resizeTarget(std::string_view name, uint32_t width, uint32_t height) { return check(ctx_, rfResizeTarget(ctx_, name.data(), name.size(), width, height), "rfResizeTarget"); }
+    /// Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.
+    RfResult destroyTarget(std::string_view name) { return check(ctx_, rfDestroyTarget(ctx_, name.data(), name.size()), "rfDestroyTarget"); }
+    /// Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.
+    RfResult renderNodeToTarget(std::string_view name, RfNode node, float scale, uint32_t clearColor) { return check(ctx_, rfRenderNodeToTarget(ctx_, name.data(), name.size(), node, scale, clearColor), "rfRenderNodeToTarget"); }
     /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
     RfResult setDrawing(std::string_view name, const RfDrawCommand* pCommands, size_t commandCount) { return check(ctx_, rfSetDrawing(ctx_, name.data(), name.size(), pCommands, commandCount), "rfSetDrawing"); }
     /// Set a data value; every property bound to the path ({path} in markup) updates.

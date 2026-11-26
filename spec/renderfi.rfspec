@@ -429,6 +429,39 @@ fn rfSetImage -> RfResult thread=owner "Set or update the pixels of <image src='
   in size_t pixelCount "Must be width * height."
 end
 
+# Render targets. Native custom renderers (a callback with the GPU's device,
+# command buffer and image) are Rust-only for now: rf_render::gpu::RenderTargets.
+fn rfCreateTarget -> RfResult thread=owner "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in uint32_t width "Device pixels, at least 1."
+  in uint32_t height "Device pixels, at least 1."
+end
+
+fn rfResizeTarget -> RfResult thread=owner "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in uint32_t width ""
+  in uint32_t height ""
+end
+
+fn rfDestroyTarget -> RfResult thread=owner "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+end
+
+fn rfRenderNodeToTarget -> RfResult thread=owner "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in RfNode node ""
+  in float scale "Device pixels per logical pixel."
+  in uint32_t clearColor "Background of the target, straight alpha 0xAARRGGBB."
+end
+
 fn rfSetDrawing -> RfResult thread=owner "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."
   in RfContext context ""
   in const char* name len=nameLength ""
@@ -624,8 +657,8 @@ type repeat : box "Builds its children once per row of a data list (each={list.p
   prop row-height float 0 flags=layout "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."
 end
 
-type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set."
-  prop src string "" flags=layout "Name given to Ui::set_image."
+type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set."
+  prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
 end
 
