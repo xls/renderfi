@@ -867,3 +867,25 @@ fn accessibility_tree() {
     assert!(lines[5].starts_with("textbox \"Search\" value=\"abc\""), "{d}");
     assert_eq!(lines.len(), 6, "plain boxes and decorative svg are left out: {d}");
 }
+
+#[test]
+fn data_from_other_threads() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(r#"<box><text id="status" text={job.status}>idle</text><repeat each={files}><text text={item.name}/></repeat></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let sender = ui.data_sender();
+    std::thread::spawn(move || {
+        sender.set("job.status", "loading");
+        sender.set_list("files", vec![Row::new("a").with("name", "a.png"), Row::new("b").with("name", "b.png")]);
+        sender.set("job.status", "done");
+    })
+    .join()
+    .unwrap();
+    let status = ui.find("status").unwrap();
+    assert_eq!(ui.get(status, "text").unwrap(), Value::from("idle"), "nothing before the frame");
+    ui.update(300.0, 200.0);
+    assert_eq!(ui.get(status, "text").unwrap(), Value::from("done"));
+    assert_eq!(ui.list_keys("files"), ["a", "b"]);
+}

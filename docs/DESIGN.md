@@ -146,8 +146,10 @@ A scriptable editor is one use case, not the product. The core supports it with:
   The repeat is as tall as all rows, so scrolling works. 100k rows: a
   scroll step (build rows coming into view, layout, display list) is
   about 0.14 ms.
-- Next: computed values, and setting data from other threads through
-  `Remote`.
+- Other threads: `ui.data_sender()` gives a `DataSender` (`Clone + Send`);
+  its `set` and `set_list` are applied in order at the start of the next
+  `update`.
+- Next: computed values.
 
 ### 2.4.2 Built-in behaviour
 

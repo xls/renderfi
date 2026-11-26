@@ -27,7 +27,7 @@ mod vectors;
 
 pub use access::AccessNode;
 pub use builder::{Builder, NodeRef};
-pub use data::Row;
+pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{
@@ -347,6 +347,7 @@ impl Ui {
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         self.ctx.apply_pending();
+        self.apply_sent_data();
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),

@@ -54,8 +54,32 @@ impl Row {
     }
 }
 
+/// A queued data change from another thread.
+enum DataOp {
+    Set(String, Value),
+    List(String, Vec<Row>),
+}
+
+/// Sends data changes from any thread. They are applied in order at the
+/// start of the next `Ui::update`. Cheap to clone.
+#[derive(Clone)]
+pub struct DataSender {
+    queue: Arc<std::sync::Mutex<Vec<DataOp>>>,
+}
+
+impl DataSender {
+    pub fn set(&self, path: impl Into<String>, value: impl Into<Value>) {
+        self.queue.lock().unwrap().push(DataOp::Set(path.into(), value.into()));
+    }
+    pub fn set_list(&self, path: impl Into<String>, rows: Vec<Row>) {
+        self.queue.lock().unwrap().push(DataOp::List(path.into(), rows));
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DataStore {
+    /// Changes sent from other threads, applied at the next update.
+    queue: Arc<std::sync::Mutex<Vec<DataOp>>>,
     values: HashMap<String, Value>,
     /// path -> properties that show it
     bindings: HashMap<String, Vec<(NodeId, Atom)>>,
@@ -287,6 +311,25 @@ impl Ui {
             self.sync_repeats(p);
         }
         !changed_paths.is_empty()
+    }
+
+    /// A sender for data changes from other threads (see [`DataSender`]).
+    pub fn data_sender(&self) -> DataSender {
+        DataSender { queue: self.data.queue.clone() }
+    }
+
+    /// Apply data sent from other threads. Called by `update`.
+    pub(crate) fn apply_sent_data(&mut self) {
+        let ops = std::mem::take(&mut *self.data.queue.lock().unwrap());
+        for op in ops {
+            let errors = match op {
+                DataOp::Set(p, v) => self.set_data(&p, v),
+                DataOp::List(p, rows) => self.set_list(&p, rows),
+            };
+            for (n, e) in errors {
+                self.frame.warn(format!("data from another thread: node {n:?}: {e}"));
+            }
+        }
     }
 
     /// Number of live bindings (for tests and the inspector).
