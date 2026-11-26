@@ -272,9 +272,10 @@ textDocument/didOpen => notify textDocument/publishDiagnostics {"uri":"$uri","ve
 }
 
 #[test]
-fn semantic_tokens_full_then_delta() {
+fn semantic_tokens_full_then_delta_and_inlay_hints() {
     let script = r#"
-initialize => result {"capabilities":{"textDocumentSync":2,"semanticTokensProvider":{"legend":{"tokenTypes":["function","variable"],"tokenModifiers":[]},"full":{"delta":true}}}}
+initialize => result {"capabilities":{"textDocumentSync":2,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["function","variable"],"tokenModifiers":[]},"full":{"delta":true}}}}
+textDocument/inlayHint => result [{"position":{"line":1,"character":5},"label":[{"value":": "},{"value":"i32"}],"paddingLeft":true}]
 textDocument/semanticTokens/full => result {"resultId":"1","data":[0,3,4,0,0,1,4,1,1,0]}
 textDocument/semanticTokens/full/delta => result {"resultId":"2","edits":[{"start":8,"deleteCount":1,"data":[0]}]}
 "#;
@@ -291,6 +292,10 @@ textDocument/semanticTokens/full/delta => result {"resultId":"2","edits":[{"star
     let delta = f.wait_sent("textDocument/semanticTokens/full/delta", 1);
     assert_eq!(delta.get("params").get("previousResultId").as_str(), Some("1"));
     f.wait("the delta", |f| tokens(f).get(1).is_some_and(|t| t.kind == rf_syntax::Kind::Function));
+    // inlay hints are kept for the editor (it does not draw them yet)
+    f.wait("hints", |f| code::with_doc(&mut f.t.ui, ed, |d| !d.hints.is_empty()).unwrap());
+    let hints = code::with_doc(&mut f.t.ui, ed, |d| d.hints.clone()).unwrap();
+    assert_eq!((hints[0].at, hints[0].label.as_str()), (rf_widgets::code::Pos::new(1, 5), " : i32"));
 }
 
 #[test]
