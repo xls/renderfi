@@ -127,6 +127,7 @@ version = "0.1.0"
 name = "rf-term"
 version = "0.1.0"
 dependencies = [
+ "rf-image",
  "rf-trace",
 ]
 
