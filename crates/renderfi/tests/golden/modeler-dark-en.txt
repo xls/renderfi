@@ -100,23 +100,23 @@ box #root [0 0 1600x1000]
           dock-panel #viewport .views [50 86 1226x516] title="Viewport" title-key="panel.viewport"
             box .views-row [52 88 1222x255]
               view-pane #view-top .view [52 88 610x255] mode="Orthographic" picture="view-top-3d" title="Top"
-                image .picture [53 89 608x253] fit=fill src="view-top-3d"
+                image #view-top-3d .picture [53 89 608x253] fit=fill src="view-top-3d"
                 box .title-bar [61 95 106x15]
                   text .name [61 95 22x15] text="Top"
                   text .mode [91 95 76x15] text="Orthographic"
               view-pane #view-front .view [664 88 610x255] mode="Orthographic" picture="view-front-3d" title="Front"
-                image .picture [665 89 608x253] fit=fill src="view-front-3d"
+                image #view-front-3d .picture [665 89 608x253] fit=fill src="view-front-3d"
                 box .title-bar [673 95 117x15]
                   text .name [673 95 33x15] text="Front"
                   text .mode [714 95 76x15] text="Orthographic"
             box .views-row [52 345 1222x255]
               view-pane #view-right .view [52 345 610x255] mode="Orthographic" picture="view-right-3d" title="Right"
-                image .picture [53 346 608x253] fit=fill src="view-right-3d"
+                image #view-right-3d .picture [53 346 608x253] fit=fill src="view-right-3d"
                 box .title-bar [61 352 117x15]
                   text .name [61 352 33x15] text="Right"
                   text .mode [102 352 76x15] text="Orthographic"
               view-pane #view-persp .view .active [664 345 610x255] mode="User Persp · Solid" on-drag="view.drag" picture="view-persp-3d" title="Perspective"
-                image .picture [665 346 608x253] fit=fill src="view-persp-3d"
+                image #view-persp-3d .picture [665 346 608x253] fit=fill src="view-persp-3d"
                 box .title-bar [673 352 177x15]
                   text .name [673 352 70x15] text="Perspective"
                   text .mode [751 352 99x15] text="User Persp · Solid"

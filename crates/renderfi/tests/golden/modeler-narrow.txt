@@ -100,23 +100,23 @@ box #root [0 0 860x640]
           dock-panel #viewport .views [50 86 566x156] title="Viewport" title-key="panel.viewport"
             box .views-row [52 88 562x75]
               view-pane #view-top .view [52 88 280x75] mode="Orthographic" picture="view-top-3d" title="Top"
-                image .picture [53 89 278x73] fit=fill src="view-top-3d"
+                image #view-top-3d .picture [53 89 278x73] fit=fill src="view-top-3d"
                 box .title-bar [61 95 106x15]
                   text .name [61 95 22x15] text="Top"
                   text .mode [91 95 76x15] text="Orthographic"
               view-pane #view-front .view [334 88 280x75] mode="Orthographic" picture="view-front-3d" title="Front"
-                image .picture [335 89 278x73] fit=fill src="view-front-3d"
+                image #view-front-3d .picture [335 89 278x73] fit=fill src="view-front-3d"
                 box .title-bar [343 95 117x15]
                   text .name [343 95 33x15] text="Front"
                   text .mode [384 95 76x15] text="Orthographic"
             box .views-row [52 165 562x75]
               view-pane #view-right .view [52 165 280x75] mode="Orthographic" picture="view-right-3d" title="Right"
-                image .picture [53 166 278x73] fit=fill src="view-right-3d"
+                image #view-right-3d .picture [53 166 278x73] fit=fill src="view-right-3d"
                 box .title-bar [61 172 117x15]
                   text .name [61 172 33x15] text="Right"
                   text .mode [102 172 76x15] text="Orthographic"
               view-pane #view-persp .view .active [334 165 280x75] mode="User Persp · Solid" on-drag="view.drag" picture="view-persp-3d" title="Perspective"
-                image .picture [335 166 278x73] fit=fill src="view-persp-3d"
+                image #view-persp-3d .picture [335 166 278x73] fit=fill src="view-persp-3d"
                 box .title-bar [343 172 177x15]
                   text .name [343 172 70x15] text="Perspective"
                   text .mode [421 172 99x15] text="User Persp · Solid"
