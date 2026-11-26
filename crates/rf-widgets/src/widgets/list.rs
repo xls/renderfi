@@ -5,7 +5,7 @@
 
 use super::{Anchor, Popup, PopupBody, Widgets, parts};
 use crate::tree::{children, copy_props, is, parent};
-use renderfi::{Error, Key, NodeId, Ui, Value, atoms};
+use renderfi::{Atom, Error, Key, NodeId, Ui, Value, atoms};
 
 /// An open popup list.
 pub(crate) struct List {
@@ -88,8 +88,16 @@ impl Widgets {
                 let mark = parts::icon(ui, row, 0, "rf-check", "popup-check")?;
                 ui.set(mark, atoms::OPACITY, if on { 1.0 } else { 0.0 })?;
             }
+            // an icon of the source (a toolbar button) shows in the row too
+            if let Some(src_icon) = find_type(ui, src, self.n.pack.svg) {
+                let name = ui.context().get_set(src_icon, atoms::SRC).cloned().unwrap_or(Value::Null);
+                let at = children(ui, row).len();
+                let icon = parts::add(ui, row, at, "svg", "popup-icon")?;
+                ui.set(icon, atoms::SRC, name)?;
+            }
             let text = ui.add(Some(row), "popup-text", "")?;
-            copy_props(ui, src, text, &[(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY), (atoms::TEXT_ARGS, atoms::TEXT_ARGS)])?;
+            let (from, pairs) = self.row_text(ui, src);
+            copy_props(ui, from, text, &pairs)?;
             if let Some(Value::String(s)) = ui.context().get_set(src, self.n.shortcut).cloned() {
                 ui.add(Some(row), "box", "flex-grow: 1")?;
                 let key = ui.add(Some(row), "popup-text", "")?;
@@ -127,6 +135,8 @@ impl Widgets {
             self.combo_choose(ui, owner, src)
         } else if let Some(super::WidgetKind::Custom(i)) = crate::tree::type_of(ui, owner).and_then(|ty| self.custom.kind(ty)) {
             self.composite_call(ui, i, owner, |w, cx| w.picked(cx, src)).unwrap_or(Ok(()))
+        } else if let Some(r) = self.pack_choose(ui, owner, src) {
+            r
         } else {
             self.emit(ui, src, atoms::ON_CLICK, "click");
             Ok(())
@@ -194,6 +204,38 @@ impl Widgets {
         debug_assert!(r.is_ok(), "popup key: {r:?}");
         true
     }
+}
+
+impl Widgets {
+    /// Where the text of a row comes from: the source's text, else its
+    /// label, else its tooltip, else the first text inside it (a toolbar
+    /// button in an overflow menu).
+    fn row_text(&self, ui: &Ui, src: NodeId) -> (NodeId, [(Atom, Atom); 3]) {
+        let set = |a: Atom| matches!(ui.context().get_set(src, a), Some(Value::String(s)) if !s.is_empty());
+        let args = (atoms::TEXT_ARGS, atoms::TEXT_ARGS);
+        let text = [(atoms::TEXT, atoms::TEXT), (atoms::TEXT_KEY, atoms::TEXT_KEY), args];
+        if set(atoms::TEXT) || set(atoms::TEXT_KEY) {
+            (src, text)
+        } else if set(atoms::LABEL) || set(atoms::LABEL_KEY) {
+            (src, [(atoms::LABEL, atoms::TEXT), (atoms::LABEL_KEY, atoms::TEXT_KEY), args])
+        } else if set(self.n.tooltip) || set(self.n.tooltip_key) {
+            (src, [(self.n.tooltip, atoms::TEXT), (self.n.tooltip_key, atoms::TEXT_KEY), args])
+        } else {
+            (find_type(ui, src, self.n.pack.text).unwrap_or(src), text)
+        }
+    }
+}
+
+/// The first node of type `ty` inside `root` (not `root` itself), in tree order.
+fn find_type(ui: &Ui, root: NodeId, ty: renderfi::TypeId) -> Option<NodeId> {
+    let mut stack: Vec<NodeId> = children(ui, root).iter().rev().copied().collect();
+    while let Some(n) = stack.pop() {
+        if is(ui, n, ty) {
+            return Some(n);
+        }
+        stack.extend(children(ui, n).iter().rev());
+    }
+    None
 }
 
 impl List {

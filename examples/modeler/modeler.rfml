@@ -39,12 +39,14 @@
     </menu>
   </menu-bar>
 
-  <box class="toolbar">
-    <button class="button" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"><text text-key="tool.select">Select</text></button>
-    <button class="button active" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"><text text-key="tool.move">Move</text></button>
-    <button class="button" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
-    <button class="button" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
-    <box class="separator"/>
+  <!-- A toolbar (rf-widgets): one Tab stop, arrow keys, the tool buttons are
+       one group (one is checked), and what does not fit goes into a » menu. -->
+  <toolbar class="toolbar" label="Tools" label-key="panel.tools" on-change="tool">
+    <button class="button" group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"><text text-key="tool.select">Select</text></button>
+    <button class="button" group="tool" checked on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"><text text-key="tool.move">Move</text></button>
+    <button class="button" group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"><text text-key="tool.rotate">Rotate</text></button>
+    <button class="button" group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"><text text-key="tool.scale">Scale</text></button>
+    <toolbar-separator class="separator"/>
     <toggle id="snap" on-change="snap" text-key="tool.snap" tooltip="Snap to the grid while moving" tooltip-key="tip.snap">Snap</toggle>
     <box class="spacer"/>
     <select id="shading" class="shading" value="solid" on-change="shading" tooltip="Viewport shading" tooltip-key="tip.shading">
@@ -53,7 +55,7 @@
       <option value="material" text-key="shading.material">Material</option>
       <option value="rendered" text-key="shading.rendered">Rendered</option>
     </select>
-  </box>
+  </toolbar>
 
   <!-- The work area is a dock (rf-widgets): drag a tab to move its panel,
        drag the bars between areas to resize them. -->
@@ -62,12 +64,15 @@
       <dock-split axis="row">
         <dock-area size="46">
           <dock-panel id="tools" class="tools" title="Tools" title-key="panel.tools" hide-tab>
-            <button class="tool" on-click="tool.select" tooltip="Select" tooltip-key="tool.select" label-key="tool.select"><svg class="icon" src="select"/></button>
-            <button class="tool active" on-click="tool.move" tooltip="Move" tooltip-key="tool.move" label-key="tool.move"><svg class="icon" src="move"/></button>
-            <button class="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate" label-key="tool.rotate"><svg class="icon" src="rotate"/></button>
-            <button class="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale" label-key="tool.scale"><svg class="icon" src="scale"/></button>
-            <button class="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
-            <button class="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife" label-key="tool.knife"><svg class="icon" src="knife"/></button>
+            <!-- a vertical toolbar: Up/Down move, tooltips show at the side -->
+            <toolbar class="tool-column" orientation="vertical" label="Tools" label-key="panel.tools" on-change="tool">
+              <button class="tool" group="tool" on-click="tool.select" tooltip="Select" tooltip-key="tool.select" label-key="tool.select"><svg class="icon" src="select"/></button>
+              <button class="tool" group="tool" checked on-click="tool.move" tooltip="Move" tooltip-key="tool.move" label-key="tool.move"><svg class="icon" src="move"/></button>
+              <button class="tool" group="tool" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate" label-key="tool.rotate"><svg class="icon" src="rotate"/></button>
+              <button class="tool" group="tool" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale" label-key="tool.scale"><svg class="icon" src="scale"/></button>
+              <button class="tool" group="tool" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude" label-key="tool.extrude"><svg class="icon" src="extrude"/></button>
+              <button class="tool" group="tool" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife" label-key="tool.knife"><svg class="icon" src="knife"/></button>
+            </toolbar>
           </dock-panel>
         </dock-area>
 

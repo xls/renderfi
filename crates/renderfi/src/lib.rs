@@ -573,7 +573,14 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
+        let e = self.input.edit?;
+        if self.is_password(e.node) {
+            // the layout holds one dot per character
+            let text = self.ctx.get_set(e.node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+            let at = |i| frame::mask_offset(text, i);
+            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0 });
+        }
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).

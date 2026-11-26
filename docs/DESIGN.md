@@ -166,7 +166,12 @@ A scriptable editor is one use case, not the product. The core supports it with:
   Backspace/Delete, word moves (Ctrl), Home/End, Shift to extend, mouse
   click and drag, scrolling to keep the caret visible, and `on-change` /
   `on-submit` actions. The app owns the clipboard (`selected_text`,
-  `insert_text`).
+  `insert_text`). `password` shows a dot per character: the layout holds
+  the dots and the editing core maps offsets between the text and the
+  dots (in `layout_offset` / `text_offset`, where the IME composition is
+  mapped too). A password is never given to `selected_text`, its
+  accessible value is dots, word moves go to the ends, and input methods
+  are off.
 - `textarea` (a kind of `input`): a multi-line text field. Both share one
   editing core (`edit.rs`); an input is a field with one line.
   - Text: lines wrap to the width (`white-space: nowrap` or `pre` keeps
@@ -284,6 +289,10 @@ OS:
 - **Trees**: the roles `tree` and `treeitem`, and the properties `level`
   (1 for top-level items), `expanded` (`none`, `true`, `false`) and
   `selected` on any node. The `tree-view` widget sets them on its rows.
+- **More roles** for the second widget pack: `radio` and `radiogroup`
+  (a radio reads as one item and is `checked` or not), `progressbar`
+  (with `value-text`), `separator`, `link`, `navigation`, `region` and
+  `searchbox` (a text field like `textbox`).
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -1089,17 +1098,34 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
    and decoding without blocking the UI.
 3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
    per visible row with a `span` per color run, absolute boxes for cell
-   backgrounds, lines and the cursor; only changed rows are touched.
+   backgrounds and the cursor; only changed rows are touched.
    200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
-   (plain lines) to 4 ms (a new color every 4 cells); see
+   (plain lines) to 4.3 ms (a new color every 4 cells); typing (one row
+   changes) about 1 ms, most of it a full relayout of the 3200 nodes, so
+   incremental layout in the core will help most; see
    `cargo run --release -p vterm --example bench`.
    The font is the system's monospace font at a size in points, and the
    cell comes from its metrics rounded to device pixels, as in ghostty;
    box drawing, blocks, Powerline and braille are shapes on a per-row
-   canvas, snapped to device pixels, so lines have no gaps.
+   canvas, snapped to device pixels, so lines have no gaps; underlines
+   (single, double, curly, dotted, dashed, in their own color) and
+   strikethrough are drawn there too.
+   Daily use: reflow on resize (soft-wrapped lines wrap again in the screen
+   and the history; the cursor and image anchors stay on their text; the
+   alternate screen is not reflowed), selection by word, line and
+   rectangle, OSC 52 (reading off by default), OSC 8 links and URLs
+   (Ctrl+click opens http, https, file and mailto with `xdg-open`, no
+   shell), the kitty keyboard protocol (legacy stays the default), IME
+   pre-edit at the cursor (`Ui::set_ime_area` gives the candidate window
+   the cursor cell), synchronized output (mode 2026, with a timeout), and
+   an `rf-term` terminfo entry (`vterm --install-terminfo`). The terminal
+   asks the app for clipboard and link actions as requests, so tests use
+   no real clipboard. Rare cell attributes (underline color, link,
+   placeholder position) live in a table indexed by 16 bits of the cell,
+   so a cell stays 16 bytes. Pty writes run on their own thread.
    Images: the kitty graphics protocol (PNG and any rf-image format, raw
    RGB/RGBA, zlib, chunks, files and shared memory, placements, z-index,
-   delete), iTerm2 inline images and sixel. rf-term keeps images and
+   delete, unicode placeholders for tmux), iTerm2 inline images and sixel. rf-term keeps images and
    placements (anchored to cells: they scroll into the history and are
    erased as in kitty and xterm; each screen has its own; a byte budget
    drops the oldest) and gives new image data to the app, which decodes it
@@ -1236,6 +1262,14 @@ also opens the viewer.
      (modal on core focus scopes, `confirm`, `prompt`, stacking), toasts,
      combo-box, date-picker and time-picker (calendar math in plain Rust,
      English and German language tables)
+   - the second widget pack: toolbar (roving focus, exclusive groups, an
+     overflow menu, tooltips at the side of vertical ones), tabs (scroll
+     arrows, a sliding indicator, closable), accordion (bodies slide with
+     `height: auto` transitions), radio groups and segmented controls,
+     progress and spinner, breadcrumbs (collapse into a menu), search
+     field (debounced) and password field. They share one roving focus
+     helper, one fitting helper for bars with an overflow button, the
+     popup list of menus, and the tooltip code.
    - the app kit: undo and redo (the modeler's panels, timeline keys and
      outliner), form validation with `:user-invalid`, numbers and dates
      per language (§2.4.5)

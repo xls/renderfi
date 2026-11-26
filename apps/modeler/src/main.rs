@@ -13,7 +13,8 @@
 //! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
 //! select, F2 or a double-click renames, drag rows to move them, type to
 //! jump to an item, right-click for its menu; it holds a "Big collection"
-//! of 10,000 items. Click tools, buttons, views and keyframes.
+//! of 10,000 items. Click tools (or Tab to a toolbar and use the arrow
+//! keys), buttons, views and keyframes.
 //! The Properties panel is a property-grid on a schema (Transform,
 //! Material, Modifiers): click the headers to open and close them, drag or
 //! type numbers, Up/Down go from row to row, right-click a row to copy,
@@ -428,11 +429,11 @@ impl App {
             return;
         }
         if name.starts_with("tool.") {
-            // the same tool can be active in the toolbar and the tool column
+            // the toolbar checked the tool; the tool column shows it too (and the other way)
             for class in ["tool", "button"] {
                 for n in ui.find_by_class(class) {
-                    if on_click(ui, n).as_deref().is_some_and(|v| v.starts_with("tool.")) {
-                        let _ = ui.set_class(n, "active", on_click(ui, n).as_deref() == Some(name));
+                    if on_click(ui, n).as_deref() == Some(name) {
+                        let _ = rf_widgets::toolbar::set_checked(ui, n);
                     }
                 }
             }
@@ -551,6 +552,8 @@ impl App {
         let value = match name {
             "shading" => format!("{} (option {:?})", select::value(ui, a.node), select::index(ui, a.node)),
             "snap" => format!("{}", check::checked(ui, a.node)),
+            // a toolbar's group: the target is the checked button
+            "tool" => on_click(ui, a.target).unwrap_or_default(),
             _ => format!("{}", number::value(ui, a.node)),
         };
         println!("change: {name} {id} = {value}");
