@@ -550,7 +550,7 @@ impl Widgets {
         let Some(i) = self.dialogs.iter().position(|d| d.node == dialog && d.backdrop.is_none() && d.closing.is_none()) else { return Ok(()) };
         let Some(r) = screen_rect(ui, dialog) else { return Ok(()) };
         if a.event == "drag-start" {
-            self.dialogs[i].drag_from = (r.x - a.dx, r.y - a.dy);
+            self.dialogs[i].drag_from = (r.x, r.y);
         }
         let Some((_, view)) = root_rect(ui) else { return Ok(()) };
         let (fx, fy) = self.dialogs[i].drag_from;

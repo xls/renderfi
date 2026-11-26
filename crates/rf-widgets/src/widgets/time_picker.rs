@@ -180,7 +180,7 @@ impl Widgets {
                 }
             }
             Key::Char(c) if field == Field::AmPm && matches!(c.to_ascii_lowercase(), 'a' | 'p') => {
-                let pm = c.to_ascii_lowercase() == 'p';
+                let pm = c.eq_ignore_ascii_case(&'p');
                 Time { hour: h % 12 + if pm { 12 } else { 0 }, ..cur }
             }
             Key::Char(c) if c.is_ascii_digit() && field != Field::AmPm => {

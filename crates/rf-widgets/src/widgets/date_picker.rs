@@ -24,7 +24,7 @@
 
 use super::date::{Date, Weekday};
 use super::{Anchor, Names, Popup, PopupBody, Widgets, action, lang, parts};
-use crate::tree::{add_type, children, flag, number, parent, prop, screen_rect, string, type_id};
+use crate::tree::{add_type, flag, number, parent, prop, screen_rect, string, type_id};
 use renderfi::{Atom, Context, Error, Key, Kind, Modifiers, NodeId, TypeId, Ui, Value, atoms};
 
 pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
@@ -44,7 +44,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("tooltip-key", "Language key of the tooltip."),
         ])?;
     add_type(ctx, "date-input", "input", "The text field of a date-picker. Made by the widget.",
-        &[("on-submit", action::DATE_SUBMIT), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
+        &[("on-submit", action::DATE_INPUT), ("on-change", action::DATE_INPUT), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
     add_type(ctx, "date-button", "svg", "The button of a date-picker that opens the calendar. Made by the widget.",
         &[("on-click", action::DATE_BUTTON), ("focusable", "false"), ("cursor", "pointer"), ("role", "button"), ("label", "Calendar")], vec![])?;
     let cell = [("on-click", action::CALENDAR), ("focusable", "false"), ("cursor", "pointer"), ("text-align", "center")];
@@ -333,15 +333,12 @@ impl Widgets {
         }
     }
 
-    /// Enter in the field.
-    pub(crate) fn date_submit(&mut self, ui: &mut Ui, input: NodeId) -> Result<(), Error> {
-        match parent(ui, input) {
-            Some(picker) => {
-                self.field = Some(picker);
-                self.date_commit(ui, picker)
-            }
-            None => Ok(()),
-        }
+    /// Typing in the field ("change": keep it when the field loses the
+    /// focus) or Enter ("submit": keep it now).
+    pub(crate) fn date_typed(&mut self, ui: &mut Ui, input: NodeId, submit: bool) -> Result<(), Error> {
+        let Some(picker) = parent(ui, input) else { return Ok(()) };
+        self.field = Some(picker);
+        if submit { self.date_commit(ui, picker) } else { Ok(()) }
     }
 
     /// Keys while the field is typed in: Down opens the calendar.
@@ -358,7 +355,7 @@ impl Widgets {
 
     /// A click on the calendar button.
     pub(crate) fn date_button(&mut self, ui: &mut Ui, button: NodeId) -> Result<(), Error> {
-        match parent(ui, button).filter(|&p| children(ui, p).first().is_some()) {
+        match parent(ui, button) {
             Some(picker) => self.open_calendar(ui, picker),
             None => Ok(()),
         }

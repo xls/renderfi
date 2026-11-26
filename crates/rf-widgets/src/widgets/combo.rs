@@ -132,7 +132,9 @@ impl Widgets {
             ui.set(o, self.n.value, v)?;
             ui.set(o, atoms::TEXT, t)?;
         }
-        if self.combo_open(combo) {
+        // show them while the list is open or the user types
+        let typing = ui.editing().is_some() && ui.editing() == children(ui, combo).first().copied();
+        if self.combo_open(combo) || typing {
             self.combo_suggest(ui, combo, true)?;
         }
         Ok(())

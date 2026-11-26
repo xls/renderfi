@@ -1,5 +1,6 @@
 //! Form and editor widgets: select, menus, checkbox, toggle, slider,
-//! number field, color picker, tooltips and plain buttons.
+//! number field, color picker, tooltips and plain buttons; dialogs,
+//! toasts, combo-box, date-picker and time-picker.
 //!
 //! # Use
 //!
@@ -117,8 +118,9 @@ pub(crate) mod action {
     pub const TOAST_CLOSE: &str = "widget:toast-close";
     pub const COMBO_INPUT: &str = "widget:combo-input";
     pub const COMBO_ARROW: &str = "widget:combo-arrow";
-    pub const DATE_SUBMIT: &str = "widget:date-submit";
     pub const DATE_BUTTON: &str = "widget:date-button";
+    /// Typing and Enter in the field of a date-picker.
+    pub const DATE_INPUT: &str = "widget:date-input";
     /// Clicks in the calendar of a date-picker.
     pub const CALENDAR: &str = "widget:calendar";
 }
@@ -664,7 +666,7 @@ impl Widgets {
             }
             (action::COMBO_ARROW, "click") => self.combo_arrow(ui, a.node),
             (action::DATE_BUTTON, "click") => self.date_button(ui, a.node),
-            (action::DATE_SUBMIT, "submit") => self.date_submit(ui, a.node),
+            (action::DATE_INPUT, "submit" | "change") => self.date_typed(ui, a.node, a.event == "submit"),
             (action::CALENDAR, "click") => self.calendar_click(ui, a.node),
             _ => Ok(()),
         };

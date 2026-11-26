@@ -851,7 +851,10 @@ later, for example by porting more of pandite.
    - block flow and Grid, pixel snapping
    - accessibility tree, debug overlay
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
-     number field, colour picker, tooltip, time ruler, tree-view)
+     number field, colour picker, tooltip, time ruler, tree-view), dialogs
+     (modal on core focus scopes, `confirm`, `prompt`, stacking), toasts,
+     combo-box, date-picker and time-picker (calendar math in plain Rust,
+     English and German language tables)
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**
