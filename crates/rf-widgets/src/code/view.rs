@@ -957,7 +957,7 @@ impl CodeEditor {
         }
         let (offset, pos) = self.hit(cx, x, y);
         // past the end of the line: nothing there
-        if pos.col >= self.doc.line(pos.line).len() && self.doc.line(pos.line).len() > 0 && {
+        if pos.col >= self.doc.line(pos.line).len() && !self.doc.line(pos.line).is_empty() && {
             let style = self.style;
             let lay = |t: &str| cx.text_layout(t, &style, None);
             let w = self.meas(&lay).x(pos.line, self.doc.line(pos.line), pos.col);

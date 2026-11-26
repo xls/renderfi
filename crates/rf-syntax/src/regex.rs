@@ -336,19 +336,17 @@ impl Parser<'_> {
             }
             first = false;
             let lo = match c {
-                '\\' => match self.escape(self.peek().ok_or(Error { pos: self.pos, msg: "missing ']'".into() })?) {
-                    Ok(e) => {
-                        self.bump();
-                        match e {
-                            Esc::Char(c) => c,
-                            Esc::Class(cr) => {
-                                r.extend(cr);
-                                continue;
-                            }
+                '\\' => {
+                    let e = self.escape(self.peek().ok_or(Error { pos: self.pos, msg: "missing ']'".into() })?)?;
+                    self.bump();
+                    match e {
+                        Esc::Char(c) => c,
+                        Esc::Class(cr) => {
+                            r.extend(cr);
+                            continue;
                         }
                     }
-                    Err(e) => return Err(e),
-                },
+                }
                 c => c,
             };
             // a range a-z (a '-' before ']' is a literal)
@@ -874,6 +872,7 @@ enum Frame {
 }
 
 impl Prog {
+    #[allow(clippy::too_many_arguments)]
     fn add(&self, list: &mut Threads, stack: &mut Vec<Frame>, pc: u32, caps: &mut [usize], at: usize, flags: u8, next: Option<char>) {
         let n = self.slots;
         stack.push(Frame::Explore(pc));

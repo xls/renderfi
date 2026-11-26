@@ -288,7 +288,9 @@ mod tests {
         assert_eq!((0..g.len()).map(|i| g.get(i)).collect::<Vec<_>>(), vec![9]);
     }
 
-    fn doc<'a>(lines: &'a [String]) -> impl FnMut(usize) -> std::iter::Map<std::slice::Iter<'a, String>, fn(&String) -> &str> + 'a {
+    type Lines<'a> = std::iter::Map<std::slice::Iter<'a, String>, fn(&String) -> &str>;
+
+    fn doc<'a>(lines: &'a [String]) -> impl FnMut(usize) -> Lines<'a> + 'a {
         move |i| lines[i..].iter().map(String::as_str as fn(&String) -> &str)
     }
 
@@ -329,7 +331,7 @@ mod tests {
         let mut fresh = Highlighter::new(crate::grammar("rust").unwrap(), lines.len());
         fresh.update(1001, usize::MAX, doc(&lines));
         for i in 0..lines.len() {
-            assert_eq!(h.ends.get(i) == UNKNOWN, false);
+            assert_ne!(h.ends.get(i), UNKNOWN);
             assert_eq!(h.stacks[h.ends.get(i) as usize], fresh.stacks[fresh.ends.get(i) as usize], "line {i}");
         }
     }

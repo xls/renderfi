@@ -260,11 +260,9 @@ fn hover_shows_the_diagnostic_and_asks_the_app() {
         idle(&mut t, 0.0);
         idle(&mut t, 0.6);
         idle(&mut t, 0.0);
-        if let Some(CodeEvent::Hover { offset }) = code::take_events(&mut t.ui, ed).into_iter().find(|e| matches!(e, CodeEvent::Hover { .. })) {
-            if offset == 4 {
-                asked = Some(dx);
-                break;
-            }
+        if let Some(CodeEvent::Hover { offset: 4 }) = code::take_events(&mut t.ui, ed).into_iter().find(|e| matches!(e, CodeEvent::Hover { .. })) {
+            asked = Some(dx);
+            break;
         }
     }
     assert!(asked.is_some(), "a hover request for the x");

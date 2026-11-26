@@ -209,7 +209,7 @@ impl Doc {
                     if depth + b.1 <= 0 {
                         // up to the line before the closing one, unless the
                         // closing line has code before its bracket
-                        let closes_first = text.trim_start().starts_with(|c: char| matches!(c, '}' | ')' | ']'));
+                        let closes_first = text.trim_start().starts_with(['}', ')', ']']);
                         let end = if closes_first { l - 1 } else { l };
                         return (end > line).then_some(end);
                     }

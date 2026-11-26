@@ -117,7 +117,7 @@ impl Doc {
                     let indent = if p.col < indent.len() { indent[..p.col].to_string() } else { indent };
                     let before = line[..p.col].trim_end();
                     let opens = before.chars().next_back().is_some_and(|ch| indent_after.contains(&ch));
-                    let closes = opens && next.is_some_and(|n| pairs.iter().any(|pr| Some(pr.0) == before.chars().next_back() && pr.1 == n));
+                    let closes = opens && next.is_some_and(|n| pairs.iter().any(|pr| before.ends_with(pr.0) && pr.1 == n));
                     let inner = if opens { format!("{indent}{unit}") } else { indent.clone() };
                     // spaces before the caret on the old line go
                     let a2 = a - (line[..p.col].len() - line[..p.col].trim_end_matches([' ', '\t']).len()).min(p.col - indent.len().min(p.col));

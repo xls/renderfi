@@ -256,7 +256,7 @@ impl Demo {
             return out;
         }
         if let Some(path) = name.strip_prefix("close:").filter(|_| a.event == "click") {
-            self.close(ui, &path.to_string());
+            self.close(ui, path);
             return out;
         }
         match (name, a.event) {
