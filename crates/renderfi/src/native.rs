@@ -659,6 +659,54 @@ impl Painter<'_> {
         }
     }
 
+    /// Draw text in several colors: `runs` holds (end byte, color) in
+    /// order, each run from the end of the one before (syntax colors).
+    /// Bytes past the last run take its color. One shaping, one glyph run
+    /// per color change.
+    pub fn draw_text_runs(&mut self, layout: &TextLayout, x: f32, y: f32, runs: &[(usize, u32)]) {
+        let Some(&(_, last)) = runs.last() else { return };
+        let t = if self.simple { self.cur } else { IDENTITY };
+        let glyph = |g: &rf_text::PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] };
+        let flush = |p: &mut Self, color: u32, glyphs: Vec<GlyphInstance>| {
+            let color = p.color(color);
+            if p.simple {
+                p.dl.glyphs(color, glyphs);
+            } else {
+                p.turned(|dl| dl.glyphs(color, glyphs));
+            }
+        };
+        let (mut run, mut cur, mut out) = (0, None, Vec::new());
+        for g in &layout.inner.glyphs {
+            // glyphs follow the text order, so the run only moves forward
+            // (a cluster before the current run, as a ligature may give, keeps it)
+            while run + 1 < runs.len() && runs[run].0 <= g.cluster {
+                run += 1;
+            }
+            let color = if runs[run].0 > g.cluster { runs[run].1 } else { last };
+            if cur.is_some_and(|c| c != color) {
+                flush(self, cur.unwrap(), std::mem::take(&mut out));
+            }
+            cur = Some(color);
+            out.push(glyph(g));
+        }
+        if let Some(c) = cur {
+            flush(self, c, out);
+        }
+    }
+
+    /// Draw an image the widget keeps itself (pixels it makes, such as a
+    /// minimap) scaled into `rect`. Keep the `Arc` between paints and make
+    /// a changed picture with `Image::next`: backends keep the upload by
+    /// the image's id and version.
+    pub fn draw_image(&mut self, image: &Arc<Image>, rect: Rect) {
+        if self.simple {
+            self.dl.image(self.map(rect), image.clone());
+        } else {
+            let img = image.clone();
+            self.turned(|dl| dl.image(rect, img));
+        }
+    }
+
     /// Shape text (the same as [`WidgetCx::text_layout`]).
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
@@ -1729,6 +1777,15 @@ impl Ui {
         }
         if let Some(n) = new {
             self.native_event(n, &Event::FocusIn);
+        }
+    }
+
+    /// Text for the focused native widget (pasted text when no field is
+    /// edited: hook in `insert_text`).
+    pub(crate) fn native_text(&mut self, s: &str) -> Vec<Action> {
+        match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
+            Some(f) if self.native_event(f, &Event::Text(s.to_string())) == Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
         }
     }
 

@@ -496,11 +496,13 @@ impl Ui {
         }
     }
 
-    /// Replace the selection with `s` (typing, paste). An input drops line
+    /// Replace the selection with `s` (typing, paste); with no field being
+    /// edited, a focused native widget gets it as `Event::Text`. An input drops line
     /// breaks and control characters; a textarea keeps line breaks (as
     /// `\n`) and tabs.
     pub fn insert_text(&mut self, s: &str) -> Vec<Action> {
-        let Some(e) = self.edit_state() else { return Vec::new() };
+        // (a focused native widget, such as a code editor, gets it as text)
+        let Some(e) = self.edit_state() else { return self.native_text(s) };
         let clean: String = if self.is_textarea(e.node) {
             s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect()
         } else {

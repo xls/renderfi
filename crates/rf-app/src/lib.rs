@@ -117,8 +117,8 @@ impl AppWindow {
                 ui.set_modifiers(m);
                 map_event(event).map(|i| ui.input(i)).unwrap_or_default()
             }
-            // typed text only goes to a text field
-            pf::Event::Text { .. } if ui.editing().is_none() => Vec::new(),
+            // typed text only goes to a text field or a native widget (a code editor)
+            pf::Event::Text { .. } if ui.editing().is_none() && !ui.native_focused() => Vec::new(),
             pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
             _ => {
                 let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
@@ -146,7 +146,7 @@ impl AppWindow {
         if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
-        self.window.set_ime_allowed(self.ui.editing().is_some());
+        self.window.set_ime_allowed(self.ui.editing().is_some() || self.ui.native_focused());
         if let Some(r) = self.ui.ime_area() {
             self.window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
         }
