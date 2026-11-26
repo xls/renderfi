@@ -27,6 +27,9 @@
 //! The widgets (rf-widgets): menus in the menu bar, a right-click menu in
 //! the views, the Frame number field, the shading select and tooltips.
 //! Chosen menu items and changed values are printed.
+//! File > Open… and File > Save use the system's file dialogs (rf-services):
+//! Save writes the panel layout to a file and shows a notification whose
+//! "Show folder" button opens the folder; Open loads a saved layout.
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set.
 //! `RF_RECORD=<file>` writes the input as a script that a test can play
@@ -88,6 +91,9 @@ fn main() {
     // panel (rf-timeline) with the animation it shows
     let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
     let mut app = App::new(&ui, &scene);
+    // file dialogs and notifications (File > Open…, File > Save): nothing
+    // runs until first used; answers wake the loop
+    app.files = Some(Files::new(rf_app::services(&platform, rf_services::Options::new("renderfi.modeler", &desc.title)), rf_app::parent_window(&window)));
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
@@ -254,6 +260,10 @@ fn main() {
                 break 'run;
             }
         }
+        // answers of file dialogs and notifications
+        if let Some(f) = &mut app.files {
+            f.events(&mut ui, &mut dock);
+        }
         // what a screen reader asked for, as if the user did it
         let asked = access.actions(&mut ui);
         for a in widgets.handle_all(&mut ui, asked) {
@@ -329,6 +339,8 @@ struct App {
     /// The field "Paste value" was chosen for: it gets the clipboard text when it arrives.
     paste_into: Option<String>,
     want_paste: bool,
+    /// File > Open… and File > Save (None in tests: no system services).
+    files: Option<Files>,
 }
 
 impl App {
@@ -336,7 +348,7 @@ impl App {
     fn new(ui: &Ui, scene: &Timeline) -> App {
         let mut views = views::Views::new();
         views.set_frame(scene.playhead);
-        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui, scene) }
+        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui, scene), files: None }
     }
 
     fn switch_theme(&mut self, ui: &mut Ui) {
@@ -457,6 +469,14 @@ impl App {
             let _ = ui.set_class(a.node, "active", self.playing.is_some());
         } else if name == "file.quit" {
             self.quit = true;
+        } else if name == "file.open"
+            && let Some(f) = &mut self.files
+        {
+            f.open();
+        } else if name == "file.save"
+            && let Some(f) = &mut self.files
+        {
+            f.save();
         } else if name == "object.smooth" {
             // a menu item with a check mark: flip it
             let _ = check::set_checked(ui, a.node, !check::checked(ui, a.node));
@@ -566,6 +586,69 @@ impl App {
             _ => format!("{}", number::value(ui, a.node)),
         };
         println!("change: {name} {id} = {value}");
+    }
+}
+
+/// File > Open… and File > Save with the system's dialogs (rf-services).
+/// A "scene" here is the panel layout: Save writes it to a file and shows
+/// a notification with a button that opens the folder; Open loads it back.
+struct Files {
+    services: rf_services::Services,
+    parent: rf_services::ParentWindow,
+    open: Option<rf_services::RequestId>,
+    save: Option<rf_services::RequestId>,
+    /// The last "saved" notification and the file it is about.
+    saved: Option<(rf_services::RequestId, std::path::PathBuf)>,
+}
+
+impl Files {
+    fn new(services: rf_services::Services, parent: rf_services::ParentWindow) -> Files {
+        Files { services, parent, open: None, save: None, saved: None }
+    }
+
+    fn dialog(&self, title: &str) -> rf_services::FileDialog {
+        rf_services::FileDialog::new(title).filter("Panel layouts", &["*.layout"]).filter("All files", &["*"]).parent(self.parent.clone())
+    }
+
+    fn open(&mut self) {
+        self.open = Some(self.services.open_files(&self.dialog("Open a layout")));
+    }
+
+    fn save(&mut self) {
+        self.save = Some(self.services.save_file(&self.dialog("Save the layout").name("modeler.layout")));
+    }
+
+    fn events(&mut self, ui: &mut Ui, dock: &mut Dock) {
+        use rf_services::Event;
+        for e in self.services.take_events() {
+            match e {
+                Event::Files { request, paths } if Some(request) == self.open => {
+                    let Some(path) = paths.first() else { continue }; // cancelled
+                    match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| dock.restore(ui, t.trim()).map_err(|e| e.to_string())) {
+                        Ok(()) => println!("opened {}", path.display()),
+                        Err(e) => eprintln!("cannot open {}: {e}", path.display()),
+                    }
+                }
+                Event::Files { request, paths } if Some(request) == self.save => {
+                    let Some(path) = paths.first() else { continue };
+                    if let Err(e) = std::fs::write(path, dock.save(ui)) {
+                        eprintln!("cannot save {}: {e}", path.display());
+                        continue;
+                    }
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let n = rf_services::Notification::new("Layout saved", &name).icon("document-save").action("show", "Show folder");
+                    self.saved = Some((self.services.notify(&n), path.clone()));
+                }
+                Event::NotificationAction { request, action } if action == "show" && self.saved.as_ref().is_some_and(|s| s.0 == request) => {
+                    let folder = self.saved.as_ref().and_then(|s| s.1.parent()).map(std::path::Path::to_path_buf).unwrap_or_default();
+                    if let Err(e) = self.services.open_path(&folder) {
+                        eprintln!("{e}");
+                    }
+                }
+                Event::Failed { error, .. } => eprintln!("{error}"),
+                _ => {}
+            }
+        }
     }
 }
 
