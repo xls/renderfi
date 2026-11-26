@@ -378,6 +378,20 @@ impl Ui {
         }
     }
 
+    /// Click `node` without a pointer, as screen readers and automation
+    /// do: it gets the focus (when it can take it) and its `on-click`
+    /// action (or the nearest one above it) is returned, as a real click
+    /// would give it.
+    pub fn activate(&mut self, node: NodeId) -> Vec<Action> {
+        let Some(r) = self.frame.layout(node).map(|l| l.rect) else { return Vec::new() };
+        if let Some(f) = self.focusable_at(node) {
+            self.focus(Some(f));
+        }
+        let mut out = std::mem::take(&mut self.input.pending);
+        self.bubble(node, atoms::ON_CLICK, "click", (r.x + r.width / 2.0, r.y + r.height / 2.0), &mut out);
+        out
+    }
+
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
         self.set_state_chain_single(old, node, state::FOCUS);

@@ -27,11 +27,9 @@ struct Echo {
     count: u32,
 }
 
-static ECHO_IFACES: [&Interface; 1] = [&ECHO];
-
 impl Object for Echo {
-    fn interfaces(&self, path: &str) -> Option<&'static [&'static Interface]> {
-        (path == "/echo").then_some(&ECHO_IFACES)
+    fn interfaces(&self, path: &str) -> Option<Vec<&'static Interface>> {
+        (path == "/echo").then(|| vec![&ECHO])
     }
     fn call(&mut self, c: &Call) -> Result<Vec<Value>, Fault> {
         match c.member {

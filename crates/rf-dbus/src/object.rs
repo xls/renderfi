@@ -96,7 +96,7 @@ impl Call<'_> {
 pub trait Object {
     /// The interfaces of the object at `path`, None when there is none
     /// (the standard interfaces are added by [`dispatch`]).
-    fn interfaces(&self, path: &str) -> Option<&'static [&'static Interface]>;
+    fn interfaces(&self, path: &str) -> Option<Vec<&'static Interface>>;
 
     /// The names of the child nodes of `path`, for introspection.
     fn children(&self, _path: &str) -> Vec<String> {
@@ -262,11 +262,9 @@ mod tests {
         total: i32,
     }
 
-    static CALC_IFACES: [&Interface; 1] = [&CALC];
-
     impl Object for Calc {
-        fn interfaces(&self, path: &str) -> Option<&'static [&'static Interface]> {
-            (path == "/calc").then_some(&CALC_IFACES)
+        fn interfaces(&self, path: &str) -> Option<Vec<&'static Interface>> {
+            (path == "/calc").then(|| vec![&CALC])
         }
         fn children(&self, path: &str) -> Vec<String> {
             if path == "/" { vec!["calc".into()] } else { Vec::new() }

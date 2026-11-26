@@ -1,0 +1,16 @@
+[package]
+name = "rf-access"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Screen reader bridges for renderfi's accessibility tree: AT-SPI2 on Linux, others later"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-util = { path = "../rf-util" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rf-dbus = { path = "../rf-dbus" }
+
+[dev-dependencies]
+rf-dbus = { path = "../rf-dbus" }
