@@ -21,6 +21,7 @@ mod pool;
 pub mod canvas;
 mod animate;
 mod builder;
+mod component;
 mod data;
 mod edit;
 mod textfield;
@@ -128,6 +129,8 @@ pub struct Ui {
     assets: assets::Assets,
     /// What tools keep: source positions, live style edits (inspect.rs).
     tools: inspect::ToolState,
+    /// Markup components: definitions and instances (component.rs).
+    components: component::Components,
 }
 
 impl Ui {
@@ -165,6 +168,7 @@ impl Ui {
             schemas: Default::default(),
             assets: Default::default(),
             tools: Default::default(),
+            components: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -229,12 +233,16 @@ impl Ui {
 
     // ---- building ---------------------------------------------------------
 
-    /// Create a node of type `ty`, apply CSS declarations, append it to `parent`.
+    /// Create a node of type `ty`, apply CSS declarations, append it to
+    /// `parent`. A component type gets its template at once.
     pub fn add(&mut self, parent: Option<NodeId>, ty: &str, style: &str) -> Result<NodeId, Error> {
         let n = self.ctx.create(ty)?;
         self.set_style(n, style)?;
         if let Some(p) = parent {
-            self.ctx.append_child(p, n)?;
+            self.append_child(p, n)?;
+        }
+        if self.ctx.node(n).is_some_and(|x| self.components.is_defined(x.ty)) {
+            self.component_attach(n);
         }
         Ok(n)
     }
@@ -246,8 +254,12 @@ impl Ui {
         Ok(n)
     }
 
+    /// Set a property. On a component instance, the nodes bound to the
+    /// prop show the new value at once.
     pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
-        self.ctx.set(node, prop, value)
+        self.ctx.set(node, prop, value)?;
+        self.sync_component(node); // (one map lookup when there are components)
+        Ok(())
     }
 
     /// A property's value. The `text` of a field is its current text even
@@ -278,12 +290,19 @@ impl Ui {
         Ok(())
     }
 
+    /// Make `child` the last child of `parent`. The child of a component
+    /// instance goes to the slot its `slot` property names.
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
-        self.ctx.append_child(parent, child)
+        self.insert_child(parent, usize::MAX, child)
     }
 
-    /// Move `child` to position `index` among `parent`'s children (a large index appends).
+    /// Move `child` to position `index` among `parent`'s children (a large
+    /// index appends). For a component instance the index counts its
+    /// light children (see [`Ui::component_children`]).
     pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> Result<(), Error> {
+        if self.ctx.node(child).is_some() && self.component_insert(parent, index, child) {
+            return Ok(());
+        }
         self.ctx.insert_child(parent, index, child)
     }
 
@@ -540,6 +559,7 @@ impl Ui {
         self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
         self.prune_sources(); // of destroyed nodes (inspect.rs)
+        self.sync_components(); // markup components (component.rs): new instances, changed props
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
@@ -825,3 +845,5 @@ mod scroll_tests;
 mod tests;
 #[cfg(test)]
 mod rtl_tests;
+#[cfg(test)]
+mod component_tests;

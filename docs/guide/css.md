@@ -42,6 +42,8 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
+| `:host`, `:host(.x)` | `:host(.wide) .title` | in a component's `<style scoped>`: the component node ([components](components.md#scoped-style)) |
+| `::part(name)` | `card::part(subtitle)` | a node inside a component with `part="name"`, styled from outside ([components](components.md#scoped-style)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
 | list | `.a, .b` | |
@@ -66,7 +68,7 @@ input:user-invalid { border-color: #e5534b }
 .btn.primary:hover { background-color: #6aa0ff }
 ```
 
-**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
+**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements other than `::part()` (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
 
 ```css bad
 .a:not(.b) { color: #ff0000 }
@@ -78,9 +80,9 @@ input:user-invalid { border-color: #e5534b }
 ```
 
 ```text
-1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading; the rule was skipped
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading, :host; the rule was skipped
 2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
-3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
+3:3: pseudo-elements like '::before' are not supported (only ::part(name)); use a real child element; the rule was skipped
 4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
 6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes, @import; it is not supported yet
 ```

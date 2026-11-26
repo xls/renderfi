@@ -5,7 +5,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         svg .ins-pick-icon [995 11 14x14] src="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 14 14\"><path d=\"M1 1h9v2H3v7H1z\" fill=\"#d8dbe0\"/><path d=\"M5 5l8 3-3.4 1.2L8.4 13z\" fill=\"#d8dbe0\"/></svg>"
       text .ins-title [1023 9.5 63x17] text="Inspector"
       box .ins-crumb-box [1096 7 154x22]
-        text .ins-crumb [1096 11 225x14] text="button.button  120 x 25  markup:52"
+        text .ins-crumb [1096 11 225x14] text="button.button  120 x 25  markup:54"
       box .ins-btn .ins-dock [1256 7 45x22] label="Dock as a panel of the app" on-click="rf-inspector:dock" role=button
         text [1264 10.5 29x15] text="Dock"
       box .ins-btn .ins-detach [1307 7 56x22] on-click="rf-inspector:detach" role=button
@@ -116,7 +116,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box #ins-r39 .ins-btn [1333 436.8 56x22] on-click="rf-inspector:do" role=button
           text [1341 440.8 40x14] text="Revert"
       text .ins-head [981 458.8 418x22] text="As a CSS diff"
-      text .ins-diff .note [981 480.8 418x14] text="/* markup:52 */"
+      text .ins-diff .note [981 480.8 418x14] text="/* markup:54 */"
       text .ins-diff [981 494.8 418x14] text="element.style /* button.button */ {"
       text .ins-diff .add [981 508.8 418x14] text="+  width: 120px;"
       text .ins-diff [981 522.8 418x14] text="}"

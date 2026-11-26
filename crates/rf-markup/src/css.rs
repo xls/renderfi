@@ -15,7 +15,7 @@ pub(crate) fn parse_stylesheet_at(src: &str, base: Pos, spans: Option<u32>) -> (
     p.offset = spans.unwrap_or(0) as usize;
     let mut rules = Vec::new();
     p.parse_rules(None, None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, spans: p.spans.map(Box::new) }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0, spans: p.spans.map(Box::new) }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).

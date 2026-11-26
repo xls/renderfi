@@ -1,0 +1,22 @@
+<!-- Cards made from one component. The page's own rules style the page and
+     the children it puts in the cards; the card's look is in card.rfml. -->
+<box id="page">
+  <link rel="component" href="badge.rfml"/>
+  <link rel="component" href="card.rfml"/>
+  <style>
+    #page { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 12; padding: 16; background-color: #1d1f23; color: #d8dbe0;
+            --accent: #e0a040 }
+    .note { font-size: 12 }
+    /* reach a marked part of every card from outside */
+    card::part(subtitle) { color: #a0b4d0 }
+  </style>
+  <card id="mercury" title="Mercury" image="mercury" subtitle="Closest to the Sun" on-visit="planet.visit"/>
+  <card id="earth" class="chosen" title="Earth" image="earth" subtitle="Home" moons="1" on-visit="planet.visit">
+    <text class="note">Seven billion people, one Moon.</text>
+    <badge slot="actions" label="Photos" on-tap="planet.photos"/>
+  </card>
+  <card id="mars" title="Mars" image="mars" subtitle="The red planet" moons="2" on-visit="planet.visit">
+    <text class="note">Fourth planet.</text>
+    <text class="note">Olympus Mons is three times as high as Everest.</text>
+  </card>
+</box>

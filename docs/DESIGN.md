@@ -1052,7 +1052,82 @@ box, so moving it lays out one node.
 - **A native widget** (§2.4.4): one node that measures, paints and
   handles input itself, for content too large or too free for nodes.
 
+A **markup component** (§2.8.1) is the first way made reusable: a node
+type whose look is a template in markup. It can take the second or third
+way's code too: `Widgets::attach_composite`, or `base=` a native type.
+
 Guide: `docs/guide/widgets.md`, "Composite widgets".
+
+### 2.8.1 Markup components (`renderfi/src/component.rs`)
+
+`<component name="card" props="title count:int=0" actions="visit">` with
+a template, used as `<card title="Mars">...</card>`. Guide:
+`docs/guide/components.md`.
+
+- **A real type.** Defining a component goes through `Context::add_type`
+  (the path of `rfRegisterType`): props are reflected properties with
+  kinds and defaults, actions are `on-<name>` properties and reflected
+  events, other attributes of `<component>` (`role`, `focusable`,
+  `class`...) are new defaults of the base type's properties. So CSS,
+  reflection, the inspector, accessibility, rf-testkit and the C API need
+  nothing new. `TypeInfo::component` marks the type.
+- **A prototype, copied.** The template is built once with the normal
+  markup builder (so every markup rule holds), then snapshotted into
+  prepared nodes: type, converted and sorted properties, children, data
+  bindings to replay. An instance is `Context::create_prepared` per node:
+  no parsing, no coercion. 10,000 cards load in 15 ms against 44 ms for
+  the same trees written out in markup.
+- **Bindings.** `{prop}` in attributes and text is found when the
+  component is defined; the attribute leaves the template and becomes a
+  binding (node, property, pieces, a bit mask of the props it reads). An
+  instance keeps the props' last values; a change sets only the bindings
+  whose mask has a changed prop. `Ui::set` applies at once; every other
+  path (data bindings, transactions, the C API) at the next `update`,
+  which looks only at the changed nodes (`Tree::changed`).
+- **Slots without slot nodes.** Light children (the page's nodes) are
+  moved into the slot's parent at the slot's place; a slot is only an
+  item in its parent's list of children in the prototype. So layout,
+  inheritance and painting see the flat tree, as browsers do, with no
+  `display: contents`. Fallbacks are made with the instance and kept
+  aside while a slot is filled.
+- **Scoped style is two numbers.** `Node::host` is the instance whose
+  template made a node (null for the page and for slotted children). A
+  `<style scoped>` sheet has `Stylesheet::scope` = the component's type
+  id. In rf-markup, a rule of scope S matches only elements whose scope
+  (`Element::scope`, the host's type id) is S; its ancestor walk skips
+  other scopes and ends at the host, which only `:host` matches.
+  `::part(name)` matches a node with `part` whose host the compound
+  matches, from the host's scope. Rules are ordered by a layer above
+  specificity: `:host` rules, then normal rules, then `::part` rules, so
+  the outside wins as in shadow DOM. No selector is rewritten; the cost
+  for a page without components is one compare per rule match.
+- **Actions.** `on-click="@visit"` inside a template is renamed when it
+  leaves `Ui::input`/`take_actions`: it becomes the instance's `on-visit`
+  value with the instance as its node, through nested instances.
+- **Sources.** Strings (`load_components`, `rfLoadComponents`), inline
+  `<component>` in markup, files and bundles (`<link rel="component">`,
+  `load_components_file`), included files, and URLs: a link's name gets a
+  placeholder type at once; attributes it does not know are kept aside;
+  when the file arrives the type is registered again (same id) and every
+  node of it becomes an instance. Hot reload defines the file again and
+  remakes each instance in place: same host node, same props, same light
+  children.
+- **Code.** A component can derive from a native type (`base=`; a script
+  host registers that type with `rfRegisterType` and a callback table),
+  or get a `Composite` with `Widgets::attach_composite`. A future
+  script host needs no more than that: it defines components with
+  `rfLoadComponents`, reacts to their actions and sets their props.
+- **Skins (planned).** Widget skinning can use components as part
+  templates: a widget that builds its parts (`Composite::build`, or the
+  built-in widgets' part builders) looks up a component registered as the
+  skin for `(widget type, part name)` and, when there is one, makes the
+  part with `Ui::add(parent, skin, "")` instead of its own node, then
+  sets the skin's props from `sync`. The part keeps `part="..."` so
+  `slider::part(thumb)` keeps working. Everything this needs exists:
+  components are types, `Ui::add` makes instances, props are properties.
+- **Limits.** No `<repeat>` or `<include>` inside a template yet (they
+  can be passed in a slot), no component deriving from a component, and
+  `!important` is not turned round between scopes.
 ### 2.9 UI tests (rf-testkit)
 
 `rf-testkit` drives an app in tests like a user, in the spirit of

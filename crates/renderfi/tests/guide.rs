@@ -40,6 +40,9 @@ mod guide_assets;
 #[path = "../examples/guide_composite.rs"]
 mod guide_composite;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_components.rs"]
+mod guide_components;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
@@ -105,6 +108,10 @@ fn example_appkit() {
 #[test]
 fn example_forms() {
     guide_forms::main();
+}
+#[test]
+fn example_components() {
+    guide_components::main();
 }
 #[test]
 fn example_rtl() {

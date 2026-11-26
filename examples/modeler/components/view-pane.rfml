@@ -1,0 +1,17 @@
+<!-- One 3D view of the modeler: the picture the app renders (an image by
+     name, which is also its id) with its title on top. Used as
+     <view-pane class="view" title="Top" mode="Orthographic" picture="view-top-3d"/>.
+     The look of the frame (.view, .view.active) is in modeler.css: outside
+     rules style the instance. A click focuses the view, a press may open
+     its context menu. -->
+<component name="view-pane" props="title mode picture" role="group" on-click="view.focus" on-press="view.press">
+  <style scoped>
+    /* the 3D picture fills the view; the title sits on top */
+    .picture { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none }
+    .title-bar { position: absolute; left: 8; top: 6; flex-direction: row; gap: 8 }
+    .name { font-weight: bold }
+    .mode { color: var(--muted) }
+  </style>
+  <image class="picture" id="{picture}" src="{picture}" fit="fill"/>
+  <box class="title-bar"><text class="name">{title}</text><text class="mode">{mode}</text></box>
+</component>

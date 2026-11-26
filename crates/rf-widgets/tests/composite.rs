@@ -310,3 +310,54 @@ fn destroyed_widgets_are_forgotten() {
     assert_eq!(t.ui.get(part(&t.ui, c, 0).unwrap(), "text"), Ok(Value::from("2")));
     assert_eq!(calls.nodes.load(Ordering::Relaxed), 2);
 }
+
+// ---- a markup component with composite behavior ------------------------------------
+
+/// The code of `<stepper>`: its look is a markup component, `+` adds one.
+struct Stepper;
+
+impl Composite for Stepper {
+    fn build(&self, _: &mut Ui, _: NodeId) -> Result<(), Error> {
+        unreachable!("the template makes the parts")
+    }
+    fn sync(&self, _: &mut Ui, _: NodeId) -> Result<(), Error> {
+        Ok(()) // the template's bindings show the props
+    }
+    fn action(&mut self, cx: &mut CompositeCx, a: &Action) -> Result<(), Error> {
+        if &*a.name == "widget:stepper-plus" && a.event == "click" {
+            let v = value(cx.ui, cx.node());
+            cx.ui.set(cx.node(), "value", v + 1.0)?;
+            cx.changed();
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_markup_component_gets_composite_behavior() {
+    let mut ui = Ui::with_threads(1);
+    rf_widgets::register(&mut ui).unwrap();
+    let types = ui
+        .load_components(
+            r#"<component name="stepper" props="value:float=0 label" actions="change" role="spinbutton" style="flex-direction: row">
+                 <text class="label">{label}</text>
+                 <text class="value" part="value" style="width: 40">{value}</text>
+                 <box class="plus" on-click="widget:stepper-plus" style="width: 20; height: 20"/>
+               </component>"#,
+        )
+        .unwrap();
+    let mut w = Widgets::new(&mut ui).unwrap();
+    w.attach_composite(&mut ui, types[0], Stepper).unwrap();
+    let root = ui.load_markup(r#"<box><stepper id="s" label="Copies" value="2" on-change="copies.changed"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let mut t = rf_testkit::TestApp::new(ui, w, (W, H));
+    t.expect_no_problems();
+    // rf-testkit finds the component by type, role and the parts inside it
+    assert_eq!(t.text(&rf_testkit::css("stepper .value")), "2");
+    assert_eq!(t.count(&rf_testkit::role("spinbutton")), 1);
+    let plus = t.node(&rf_testkit::css("stepper .plus"));
+    let actions = t.click(t.center_of(plus));
+    assert_eq!(Test::names(&actions), ["copies.changed/change"]);
+    assert_eq!(actions[0].node, t.by_id("s"));
+    assert_eq!(t.text(&rf_testkit::css("stepper .value")), "3");
+}

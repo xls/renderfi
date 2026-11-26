@@ -130,6 +130,12 @@ public:
     RfResult setAssetDirectory(std::string_view path) { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
     /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.
     RfNode loadMarkupFile(std::string_view path) { RfNode pRoot{}; check(ctx_, rfLoadMarkupFile(ctx_, path.data(), path.size(), &pRoot), "rfLoadMarkupFile"); return pRoot; }
+    /// Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template.
+    RfResult loadComponents(std::string_view source) { return check(ctx_, rfLoadComponents(ctx_, source.data(), source.size()), "rfLoadComponents"); }
+    /// Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing.
+    RfResult loadComponentsFile(std::string_view path) { return check(ctx_, rfLoadComponentsFile(ctx_, path.data(), path.size()), "rfLoadComponentsFile"); }
+    /// The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo.
+    std::vector<RfTypeId> enumerateComponents() { uint32_t pCount = 0; check(ctx_, rfEnumerateComponents(ctx_, &pCount, nullptr), "rfEnumerateComponents"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateComponents(ctx_, &pCount, out.data()), "rfEnumerateComponents"); out.resize(pCount); return out; }
     /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
     RfResult setStylesheetFile(std::string_view name, std::string_view path) { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
     /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.

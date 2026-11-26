@@ -1112,6 +1112,12 @@ impl NativeStore {
         self.slots[i] = Some(slot);
     }
 
+    /// Types were registered again (a base may have changed): find the
+    /// factories again.
+    pub(crate) fn types_changed(&mut self) {
+        self.by_type.clear();
+    }
+
     /// The factory for a node type (its own or a base type's).
     fn factory(&mut self, ctx: &Context, ty: TypeId) -> Option<Arc<Factory>> {
         let reg = ctx.registry();
@@ -1430,7 +1436,9 @@ impl Ui {
     /// Actions made outside `input` (by native widgets during `update`,
     /// by hover): the same ones the next `input` call would return.
     pub fn take_actions(&mut self) -> Vec<Action> {
-        std::mem::take(&mut self.input.pending)
+        let mut out = std::mem::take(&mut self.input.pending);
+        self.route_component_actions(&mut out);
+        out
     }
 
     /// Run an accessibility action on a virtual node of a native widget

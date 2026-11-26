@@ -162,7 +162,7 @@ impl Expander<'_> {
             }
         };
         self.files.push(path.clone());
-        let sub = match rf_markup::parse_document_with(&text, self.ui.parse_options()) {
+        let mut sub = match rf_markup::parse_document_with(&text, self.ui.parse_options()) {
             Ok(d) => d,
             Err(diags) => {
                 for d in &diags {
@@ -172,6 +172,12 @@ impl Expander<'_> {
                 return;
             }
         };
+        // the included file's components are defined, not built
+        if let Err(diags) = self.ui.take_components(&mut sub, Some(&path)) {
+            for d in &diags {
+                self.ui.assets_warn(at(Some(&path), d.pos, &d.message));
+            }
+        }
         self.chain.push(path.clone());
         self.out.files.push((self.out.nodes.len(), path.clone()));
         for &r in &sub.roots {
@@ -181,7 +187,7 @@ impl Expander<'_> {
         self.chain.pop();
         // (rules of the file's <style> blocks are noted as this file's)
         self.included_sheets.extend(sub.stylesheets.into_iter().map(|s| {
-            let mut own = Stylesheet { imports: s.imports.clone(), ..Default::default() };
+            let mut own = Stylesheet { imports: s.imports.clone(), scope: s.scope, ..Default::default() };
             own.append(&s, Some(&path));
             own
         }));
@@ -280,7 +286,8 @@ impl Ui {
 
     /// Build markup `text` from file `path` as children of `parent`.
     fn build_file_into(&mut self, parent: NodeId, text: &str, path: &str) -> Result<(), String> {
-        let doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        let mut doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        self.take_components(&mut doc, Some(path)).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         let mut chain = self.assets.chain.clone();
         chain.push(path.to_string());
         self.assets.chain = chain;

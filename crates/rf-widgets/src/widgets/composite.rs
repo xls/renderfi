@@ -144,6 +144,9 @@ struct Entry {
     ty: TypeId,
     /// The `parts-built` property.
     built: Atom,
+    /// False when the parts come from elsewhere (a markup component's
+    /// template, see `Widgets::attach_composite`): `build` is not called.
+    builds: bool,
     /// None while one of its `&mut self` callbacks runs.
     widget: Option<Box<dyn Composite>>,
     /// The nodes of the type, found at the last sync of the tree.
@@ -175,7 +178,7 @@ impl Registry {
         let e = &self.entries[i as usize];
         // while a callback of the type runs, it syncs its nodes itself
         let Some(w) = &e.widget else { return Ok(()) };
-        if ui.get(node, e.built) != Ok(Value::Bool(true)) {
+        if e.builds && ui.get(node, e.built) != Ok(Value::Bool(true)) {
             w.build(ui, node)?;
             ui.set(node, e.built, true)?;
         }
@@ -240,9 +243,28 @@ impl Widgets {
             }
         }
         let ty = crate::tree::add_type(ctx, name, base, "A composite widget.", &all, props)?;
-        let built = ctx.intern("parts-built");
+        self.add_composite(ui, ty, Box::new(widget), true);
+        Ok(ty)
+    }
+
+    /// Give a type that exists already the behavior `widget`: most often a
+    /// markup component (`ui.load_components`), whose template makes the
+    /// parts, so [`Composite::build`] is not called. Its props are the
+    /// state; [`Composite::sync`], actions (`on-click="widget:..."` in the
+    /// template), keys, popups and frames work as for
+    /// [`Widgets::register_composite`]. The type keeps its properties and
+    /// defaults; give it `on-key="widget:key"` in its `<component>` to
+    /// get keys.
+    pub fn attach_composite(&mut self, ui: &mut Ui, ty: TypeId, widget: impl Composite) -> Result<(), Error> {
+        ui.context().registry().get(ty).ok_or(Error::UnknownType)?;
+        self.add_composite(ui, ty, Box::new(widget), false);
+        Ok(())
+    }
+
+    fn add_composite(&mut self, ui: &mut Ui, ty: TypeId, widget: Box<dyn Composite>, builds: bool) {
+        let built = ui.context().intern("parts-built");
         let reg = &mut self.custom;
-        let entry = Entry { ty, built, widget: Some(Box::new(widget)), nodes: Vec::new() };
+        let entry = Entry { ty, built, builds, widget: Some(widget), nodes: Vec::new() };
         let i = match reg.entries.iter().position(|e| e.ty == ty) {
             Some(i) => {
                 reg.entries[i] = entry;
@@ -259,7 +281,6 @@ impl Widgets {
         reg.by_type[ty.0 as usize] = i as u32 + 1;
         // the next frame looks at the whole tree again
         self.seen = u64::MAX;
-        Ok(ty)
     }
 
     /// Run a `&mut self` callback of composite type `i` for `node`.

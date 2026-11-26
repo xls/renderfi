@@ -99,25 +99,25 @@ box #root [0 0 1600x1000] dir=rtl
             dock-max [324 70 10x10]
           dock-panel #viewport .views [324 86 1226x516] title="Viewport" title-key="panel.viewport"
             box .views-row [326 88 1222x255]
-              box #view-top .view [938 88 610x255] on-click="view.focus" on-press="view.press"
-                image #view-top-3d .view-3d [939 89 608x253] fit=fill src="view-top-3d"
-                box .view-title [947 95 106x15]
+              view-pane #view-top .view [938 88 610x255] mode="Orthographic" picture="view-top-3d" title="Top"
+                image #view-top-3d .picture [939 89 608x253] fit=fill src="view-top-3d"
+                box .title-bar [947 95 106x15]
                   text .name [1031 95 22x15] text="Top"
                   text .mode [947 95 76x15] text="Orthographic"
-              box #view-front .view [326 88 610x255] on-click="view.focus" on-press="view.press"
-                image #view-front-3d .view-3d [327 89 608x253] fit=fill src="view-front-3d"
-                box .view-title [335 95 117x15]
+              view-pane #view-front .view [326 88 610x255] mode="Orthographic" picture="view-front-3d" title="Front"
+                image #view-front-3d .picture [327 89 608x253] fit=fill src="view-front-3d"
+                box .title-bar [335 95 117x15]
                   text .name [419 95 33x15] text="Front"
                   text .mode [335 95 76x15] text="Orthographic"
             box .views-row [326 345 1222x255]
-              box #view-right .view [938 345 610x255] on-click="view.focus" on-press="view.press"
-                image #view-right-3d .view-3d [939 346 608x253] fit=fill src="view-right-3d"
-                box .view-title [947 352 117x15]
+              view-pane #view-right .view [938 345 610x255] mode="Orthographic" picture="view-right-3d" title="Right"
+                image #view-right-3d .picture [939 346 608x253] fit=fill src="view-right-3d"
+                box .title-bar [947 352 117x15]
                   text .name [1031 352 33x15] text="Right"
                   text .mode [947 352 76x15] text="Orthographic"
-              box #view-persp .view .active [326 345 610x255] on-click="view.focus" on-drag="view.drag" on-press="view.press"
-                image #view-persp-3d .view-3d [327 346 608x253] fit=fill src="view-persp-3d"
-                box .view-title [335 352 177x15]
+              view-pane #view-persp .view .active [326 345 610x255] mode="User Persp · Solid" on-drag="view.drag" picture="view-persp-3d" title="Perspective"
+                image #view-persp-3d .picture [327 346 608x253] fit=fill src="view-persp-3d"
+                box .title-bar [335 352 177x15]
                   text .name [442 352 70x15] text="Perspective"
                   text .mode [335 352 99x15] text="User Persp · Solid"
         dock-handle [320 64 4x538]
