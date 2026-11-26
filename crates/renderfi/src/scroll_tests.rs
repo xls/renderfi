@@ -346,6 +346,18 @@ fn keys_glide_the_scroll_view() {
     assert_eq!(at(&mut ui, 2.0, l).1, 500.0);
     key(&mut ui, Key::Home);
     assert_eq!(at(&mut ui, 3.0, l).1, 0.0);
+    key(&mut ui, Key::Char(' '));
+    assert_eq!(at(&mut ui, 4.0, l).1, 87.5, "Space is a page");
+    // Space on something clickable presses it; it does not scroll
+    ui.set(rows[0], "on-click", "row").unwrap();
+    ui.update(200.0, 200.0);
+    key(&mut ui, Key::Char(' '));
+    assert_eq!(ui.scroll_target(l).1, 87.5);
+    // a key handler nearer than the scroll container takes the keys
+    ui.set(rows[0], "on-key", "row.key").unwrap();
+    ui.update(200.0, 200.0);
+    let actions = key(&mut ui, Key::PageDown);
+    assert_eq!((actions.len(), ui.scroll_target(l).1), (1, 87.5));
 }
 
 #[test]

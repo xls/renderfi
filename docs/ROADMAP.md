@@ -40,7 +40,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | CSS filters (`blur`, `backdrop-filter`), masks, blend modes | planned |
 | `clip-path`, borders per side, `outline`, dashed borders | planned |
 | Incremental layout and style reuse | in progress |
-| Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | planned |
+| Scroll physics: kinetic scrolling, overscroll, scroll snapping, smooth scroll | done (X11 smooth scrolling through XInput2, and gliding inside native widgets: later) |
 | Video playback (OS decoders: VA-API/GStreamer via syslib, Media Foundation, AVFoundation) | later |
 | Audio output (PipeWire/ALSA, WASAPI, CoreAudio) | later |
 | PDF viewing (render pages to images) | later |

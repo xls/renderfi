@@ -302,6 +302,61 @@ A scriptable editor is one use case, not the product. The core supports it with:
   `Ui::drop_accept` is the type to ask the window for. `Input::PointerCancel`
   ends a press and its drags when the system takes the pointer (an OS drag
   out of the window). No cost while no drag runs.
+- Scroll physics (`renderfi/src/scroll.rs`, guide: scrolling.md). Every
+  `overflow: scroll` node gets them; native widgets get each scroll as it
+  comes (`Event::Wheel`).
+  - Input: `Input::Scroll { dx, dy, source }` and `Input::ScrollPhase(..)`.
+    The platform says what made a wheel event (`rf_platform::WheelSource`):
+    macOS from `hasPreciseScrollingDeltas`, Wayland from `axis_source` and
+    `axis_value120`, Windows guesses (whole 120 steps are a wheel), X11
+    core buttons are a wheel (no XInput2 yet). Fingers down and up come as
+    `Event::ScrollPhase`: macOS (with the system's momentum phases) and
+    Wayland (`axis_source` finger, then `axis_stop`). An unknown source
+    counts as a notch from 24 px. `Input::Wheel` stays: it moves at once.
+  - Wheel notches glide to their target in 120 ms (ease out). A notch
+    adds to the target of the running glide, and notches less than 150 ms
+    apart go 25% further each (up to 3 times), so a fast spin speeds up.
+  - Touchpads move the view by exactly their deltas, on one container per
+    gesture (the first that could move, latched at the first move). When
+    the fingers leave, the speed of the last 100 ms starts a fling:
+    exponential decay, `to - v * tau * e^(-t / tau)` with tau 0.35 s, so
+    it travels `v * tau`. A touch stops it. With macOS momentum the system
+    flings, renderfi follows its deltas.
+  - Rubber band (`ScrollConfig::rubber_band`, on by default on macOS): past
+    an edge a touchpad pulls with growing resistance, at most 40% of the
+    view; letting go, a critically damped spring brings it back. A fling
+    that hits an edge bounces on the same spring (its speed is capped so
+    the band stretches no further than by hand). The offset itself is past
+    the edge meanwhile (`Ui::scroll_offset` can be below 0); virtual lists
+    and the scroll bar clamp it.
+  - Chaining: a container that cannot move further hands the scroll to
+    the one around it, unless its `overscroll-behavior` is `contain` or
+    `none` (`none` also has no rubber band). Notches chain by where running
+    glides will end.
+  - Snapping: `scroll-snap-type` (x, y, both; mandatory or proximity, 30%
+    of the view), `scroll-snap-align` on items (start, center, end) and
+    `scroll-padding`. A fling's end is moved to the nearest snap position
+    (its speed changes, the curve stays). After a wheel burst (150 ms after
+    the last event; the loop sleeps until then with `next_frame_in`), the
+    view springs to the nearest snap position in the burst's direction.
+    Snap positions are found by walking the container's built items, so a
+    virtual list costs only its built rows.
+  - From code: `Ui::scroll_to(node, ScrollOptions)`,
+    `Ui::scroll_into_view(node, ScrollIntoView { block, inline, behavior })`
+    (all containers around the node, nearest first), `scroll_target`.
+    `scroll-behavior: smooth` makes them glide (150 to 350 ms by distance).
+    C: `rfScrollTo`, `rfScrollIntoView`. Keys (arrows, Page Up/Down, Space,
+    Home, End) glide the container around the focused node when no `on-key`
+    handler is nearer; in a snapping container they go to the next snap
+    position.
+  - Reduced motion (`Ui::set_reduced_motion`, set by rf-app from
+    `Platform::appearance()`): no glide, fling or bounce; jumps instead.
+  - Cost: each motion is a closed-form curve of `Ui::now`, so the frame
+    rate does not change the result and tests set the time. A scroll frame
+    only writes offsets and makes a new display list: no style, no layout
+    (tested: `FrameStats::styled == 0`, `relayout == false`). Hover follows
+    when a motion ends, not on every frame. While nothing moves
+    `is_animating` is false and the loop sleeps.
 
 ### 2.4.3 Accessibility
 
@@ -858,6 +913,10 @@ without old quirks such as floats or table layout.
     popups or follow the pointer) sees the box before the transform.
 - **Also now:** code reads custom properties with `Ui::css_var(node,
   "--name")`, so palettes for canvas drawings or a terminal live in CSS.
+- **Also now:** CSS Scroll Snap (`scroll-snap-type`, `scroll-snap-align`
+  with one or two values, `scroll-padding`), `overscroll-behavior` (one
+  value for both axes) and `scroll-behavior` (§2.4.2, scroll physics). Not
+  handled: `scroll-margin`, `scroll-snap-stop`, the `-x`/`-y` longhands.
 - **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
 
@@ -1995,6 +2054,12 @@ takes about 0.24 ms, a jump 0.7 ms, a click to select 0.18 ms.
 | Up / Down key | about 0.05 ms |
 | Collapse or expand an item with 90,000 rows inside | about 0.5 ms |
 | Filter on or off | about 0.5 ms |
+| A frame of a touchpad fling (3000 px/s, 60 Hz, until it rests) | about 0.023 ms average, 0.09 ms worst (template rows: 0.066, 0.35) |
+
+The modeler's outliner with all 10,107 rows open, flung with a touchpad
+(`--example modeler_markup`): about 0.05 ms per frame on average, 0.19 ms
+at worst (a frame where rows come into view and are laid out); the
+others do no style or layout work.
 
 ## 10. Build notes
 
