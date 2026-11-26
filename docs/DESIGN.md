@@ -232,6 +232,15 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - Press, release and click actions carry the modifier keys, like key and
   drag actions. `Ui::modifiers` gives them for wheel events. Function keys
   are `Key::F(n)`.
+- Drops from other apps: the app turns the window's drag events into
+  `Input::DropEnter`, `DropMove`, `DropLeave` and `Drop`. The nearest node
+  under the pointer whose `on-drop` takes one of the offered types
+  (`drop-accept`: `files`, `text`, `uri`, `html`, `image` or MIME types)
+  is the drop target: it gets `:drop-target` and `drop-enter`,
+  `drop-leave` and `drop` actions (payload: file paths or text).
+  `Ui::drop_accept` is the type to ask the window for. `Input::PointerCancel`
+  ends a press and its drags when the system takes the pointer (an OS drag
+  out of the window). No cost while no drag runs.
 
 ### 2.4.3 Accessibility
 
@@ -778,6 +787,43 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
 
+### 6.1.1 Data between apps, and several windows
+
+- **Formats.** Clipboard, primary selection and drag and drop move
+  `MimeData`: the same data in several MIME types. One pure module
+  (`backend/clipboard.rs`) does the format work for every backend: the
+  names to offer (text also under the old X11 names), the bytes to send
+  for a requested name, which offer to take for what the app wants, and
+  the event the received bytes become. Backends only move bytes.
+- **Primary selection** (middle-click paste): `Selection::Primary`, on
+  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`.
+- **Drag and drop in.** The platform sends `DragEnter` (with the offered
+  types), `DragMove`, `DragLeave`, and `Drop` with the data of the
+  accepted type. The app answers each enter and move with
+  `accept_drop(type, copy or move)`; in renderfi apps the UI decides:
+  `on-drop` and `drop-accept` in the markup, `Ui::drop_accept`, and the
+  `:drop-target` state for feedback. Wayland: `wl_data_device` enter,
+  motion, leave and drop, `wl_data_offer` accept, set_actions, receive and
+  finish. X11: XDND version 5 (status after every position, finished
+  after the data is read).
+- **Drag and drop out.** A UI drag that leaves the window becomes a system
+  drag (`start_drag` with the data and an icon) while the button is still
+  held; the UI gets `PointerCancel`, the app gets `DragEnded` with the
+  action. Wayland: `wl_data_device.start_drag` with a `wl_data_source` and
+  an icon surface; X11: an XDND source with a pointer grab.
+- **Several windows.** One `Platform`, any number of windows, one `Ui` per
+  window (simple: each window has its own layout, focus and hover). Every
+  event names its window. The GPU renderers of all windows share one
+  Vulkan device (`VulkanRenderer::share_device`), each with its own
+  swapchain and glyph atlas. `rf_app::AppWindow` is the per-window glue.
+- **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
+  `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
+  window placed and flipped by us, with a pointer and keyboard grab.
+- Tests use the headless backend only: it keeps its own clipboards, records
+  `accept_drop` and `start_drag`, and `inject_drop` delivers what the
+  window accepted. The protocol parsing (Wayland events, XDND messages) is
+  pure code with unit tests. No test touches the desktop or its clipboard.
+
 ### 6.2 Image files
 
 `rf-image` decodes image files with no dependencies. Its design follows
@@ -971,6 +1017,8 @@ also opens the viewer.
    - data bindings, keyed and virtual lists, the immediate-style builder
 3. **Interaction and native rendering**
    - Wayland and X11 windows, clipboard and IME
+   - drag and drop in and out, clipboard formats (HTML, PNG, file
+     lists), the primary selection, several windows, popups
    - the Vulkan backend
    - input: hover, focus, Tab, keys, drag, double-click, dismiss
    - text fields, rich text, `box-shadow`

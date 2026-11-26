@@ -20,6 +20,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "multiwindow"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "nodegraph"
 version = "0.1.0"
 dependencies = [
@@ -111,6 +120,9 @@ dependencies = [
 [[package]]
 name = "rf-platform"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-profiler"

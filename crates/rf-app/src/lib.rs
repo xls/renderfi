@@ -5,17 +5,128 @@
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
-//!   have nothing to do between the two.
+//!   have nothing to do between the two (drags from other apps included).
+//! - [`answer_drag`]: tell the window whether the UI takes a drag (after
+//!   the UI saw the event), [`start_drag_out`]: turn a UI drag into a drag
+//!   to other apps.
+//! - [`Renderer::for_window`]: another window's renderer on the same GPU.
+//! - [`AppWindow`]: a window with its own `Ui` and renderer, for apps with
+//!   several windows (one `Ui` per window).
+//! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
-use renderfi::{Input, Key, Modifiers, PointerButton, Surface, Ui};
+use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
+/// several windows (a tool palette, popups) keep one per window: feed each
+/// event to the window it names ([`AppWindow::event`]), then
+/// [`AppWindow::draw`] every window. Windows share one GPU device.
+pub struct AppWindow {
+    /// Declared before the window, so it is dropped (and its GPU surface
+    /// freed) first.
+    pub renderer: Renderer,
+    pub window: pf::Window,
+    pub ui: Ui,
+    /// Draw at the next `draw` even if the UI did not change.
+    pub force: bool,
+    last_cursor: pf::CursorIcon,
+}
+
+impl AppWindow {
+    /// Opens a window that shows `ui`. `share`: a renderer of another
+    /// window, to use the same GPU device (`None` for the first window).
+    pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
+        let window = platform.create_window(desc)?;
+        let renderer = match share {
+            Some(r) => r.for_window(&window),
+            None => Renderer::new(&window),
+        };
+        Ok(AppWindow { renderer, window, ui, force: true, last_cursor: pf::CursorIcon::Default })
+    }
+
+    pub fn id(&self) -> pf::WindowId {
+        self.window.id()
+    }
+
+    /// Gives one event to the UI and returns its actions: input, drags
+    /// from other apps (accepted or refused for the node under the
+    /// pointer), pasted text for a text field, and a frame after a resize.
+    /// Events of other windows are ignored. Quit, close and app shortcuts
+    /// are the app's: look at the event first.
+    pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
+        if event.window() != self.id() {
+            return Vec::new();
+        }
+        let ui = &mut self.ui;
+        match event {
+            pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
+                self.force = true;
+                Vec::new()
+            }
+            pf::Event::Key { key, pressed, mods, .. } => {
+                // a lone modifier has no UI key: tell the UI anyway (drags read it)
+                let mut m = map_mods(*mods);
+                match key {
+                    pf::Key::Shift => m.shift = *pressed,
+                    pf::Key::Control => m.ctrl = *pressed,
+                    pf::Key::Alt => m.alt = *pressed,
+                    _ => {}
+                }
+                ui.set_modifiers(m);
+                map_event(event).map(|i| ui.input(i)).unwrap_or_default()
+            }
+            // typed text only goes to a text field
+            pf::Event::Text { .. } if ui.editing().is_none() => Vec::new(),
+            pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
+            _ => {
+                let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
+                answer_drag(ui, &mut self.window, event);
+                actions
+            }
+        }
+    }
+
+    /// Updates the UI and draws when the picture changed (or `force` is
+    /// set). Then the cursor and the input method follow the UI. Returns
+    /// true when it drew. An idle window costs nothing.
+    pub fn draw(&mut self) -> bool {
+        let (pw, ph) = self.window.physical_size();
+        let scale = self.window.scale();
+        if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
+            return false;
+        }
+        self.force = false;
+        if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
+            eprintln!("render failed: {e}");
+        }
+        self.window.set_ime_allowed(self.ui.editing().is_some());
+        if let Some(r) = self.ui.ime_area() {
+            self.window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
+        }
+        let cursor = cursor_icon(&self.ui);
+        if cursor != self.last_cursor {
+            self.window.set_cursor(cursor);
+            self.last_cursor = cursor;
+        }
+        for w in self.ui.take_warnings() {
+            eprintln!("warning: {w}");
+        }
+        true
+    }
+
+    /// How long the loop may sleep for this window: a short time while an
+    /// animation runs, else `None` (until an event).
+    pub fn timeout(&self) -> Option<std::time::Duration> {
+        self.ui.is_animating().then(|| std::time::Duration::from_millis(8))
+    }
+}
 
 /// The GPU renderer, or the CPU one as a fallback.
 pub enum Renderer {
@@ -36,7 +147,28 @@ impl Renderer {
                 return Renderer::Cpu { surface: None };
             }
         };
-        let mut gpu = Box::new(gpu);
+        Renderer::on_window(Box::new(gpu), window)
+    }
+
+    /// A renderer for another window. With Vulkan it shares this one's
+    /// device (one GPU device for all windows, a swapchain per window);
+    /// otherwise it is a CPU renderer too. Declare it after its window.
+    pub fn for_window(&self, window: &pf::Window) -> Renderer {
+        match self {
+            Renderer::Gpu { gpu, .. } => match gpu.share_device(&VulkanOptions::default()) {
+                Ok(g) => Renderer::on_window(Box::new(g), window),
+                Err(e) => {
+                    eprintln!("no second Vulkan renderer ({e}); using the CPU renderer");
+                    Renderer::Cpu { surface: None }
+                }
+            },
+            Renderer::Cpu { .. } => Renderer::Cpu { surface: None },
+        }
+    }
+
+    /// `gpu` drawing into `window`, or the CPU renderer when the window
+    /// has no Vulkan surface.
+    fn on_window(mut gpu: Box<VulkanRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
@@ -158,8 +290,58 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
         pf::Event::Text { text, .. } => Input::Text(text.clone()),
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
+        pf::Event::DragEnter { x, y, mimes, .. } => Input::DropEnter { x: *x, y: *y, mimes: mimes.clone() },
+        pf::Event::DragMove { x, y, .. } => Input::DropMove { x: *x, y: *y },
+        pf::Event::DragLeave { .. } | pf::Event::Drop { data: None, .. } => Input::DropLeave,
+        pf::Event::Drop { x, y, data: Some(item), .. } => Input::Drop { x: *x, y: *y, mime: item.mime.clone(), data: item.bytes.clone() },
         _ => return None,
     })
+}
+
+/// After the UI saw a `DragEnter` or `DragMove`: accept the drag in the
+/// format the node under the pointer takes (`on-drop` with `drop-accept`),
+/// or refuse it. Does nothing for other events, so call it for every event.
+pub fn answer_drag(ui: &Ui, window: &mut pf::Window, event: &pf::Event) {
+    if matches!(event, pf::Event::DragEnter { .. } | pf::Event::DragMove { .. }) {
+        window.accept_drop(ui.drop_accept().as_deref(), pf::DragAction::Copy);
+    }
+}
+
+/// True when (x, y) is outside the window: a UI drag that gets there can
+/// become a drag to other apps ([`start_drag_out`]).
+pub fn outside(window: &pf::Window, x: f32, y: f32) -> bool {
+    let (w, h, _) = window.size();
+    x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32
+}
+
+/// Turns the running UI drag into a drag of `data` to other apps (or other
+/// windows): starts it on the window and tells the UI that the system has
+/// the pointer now. Returns the UI's `drag-cancel` action. The end comes as
+/// `Event::DragEnded`.
+pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, actions: &[pf::DragAction], icon: Option<&pf::DragIcon>) -> Vec<Action> {
+    window.start_drag(data, actions, icon);
+    ui.input(Input::PointerCancel)
+}
+
+/// A PNG file of premultiplied 0xAARRGGBB pixels (`width * height`, rows
+/// top to bottom), for `MimeData::with_png`. It is written by fatmap's PNG
+/// writer through a file in the temp directory. Decode PNGs with
+/// `renderfi::rf_image::decode`.
+pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Vec<u8>> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    if width == 0 || height == 0 || pixels.len() < width as usize * height as usize {
+        return Err(std::io::Error::other("encode_png: the pixels do not fill the size"));
+    }
+    let mut s = Surface::new(width, height);
+    let (dst, stride) = s.pixels_mut();
+    for (row, src) in pixels.chunks_exact(width as usize).take(height as usize).enumerate() {
+        dst[row * stride as usize..][..width as usize].copy_from_slice(src);
+    }
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let path = std::env::temp_dir().join(format!("rf-png-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let result = s.write_png(&path).and_then(|_| std::fs::read(&path));
+    let _ = std::fs::remove_file(&path);
+    result
 }
 
 /// Give a window event to the profiler before the app uses it: one line at
@@ -218,4 +400,92 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_round_trip() {
+        let pixels = [0xffff_0000, 0xff00_ff00, 0x8000_0080, 0x0000_0000, 0xff00_00ff, 0xffff_ffff];
+        let png = encode_png(&pixels, 3, 2).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        let img = renderfi::rf_image::decode(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (3, 2));
+        assert_eq!(img.pixels(), pixels);
+        assert!(encode_png(&pixels, 4, 2).is_err());
+    }
+
+    #[test]
+    fn drag_events_become_drop_input() {
+        let w = pf::WindowId(1);
+        let enter = pf::Event::DragEnter { window: w, x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into()] };
+        assert_eq!(map_event(&enter), Some(Input::DropEnter { x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into()] }));
+        assert_eq!(map_event(&pf::Event::DragMove { window: w, x: 3.0, y: 4.0 }), Some(Input::DropMove { x: 3.0, y: 4.0 }));
+        assert_eq!(map_event(&pf::Event::DragLeave { window: w }), Some(Input::DropLeave));
+        let item = pf::DataItem::new("text/plain;charset=utf-8", "hi");
+        let drop = pf::Event::Drop { window: w, x: 5.0, y: 6.0, action: pf::DragAction::Copy, data: Some(item) };
+        assert_eq!(map_event(&drop), Some(Input::Drop { x: 5.0, y: 6.0, mime: "text/plain;charset=utf-8".into(), data: b"hi".to_vec() }));
+        let failed = pf::Event::Drop { window: w, x: 5.0, y: 6.0, action: pf::DragAction::Copy, data: None };
+        assert_eq!(map_event(&failed), Some(Input::DropLeave));
+    }
+
+    #[test]
+    fn the_ui_answers_drags_over_the_window() {
+        let mut platform = pf::Platform::headless();
+        let mut window = platform.create_window(&pf::WindowDesc { width: 200, height: 100, ..Default::default() }).unwrap();
+        let mut ui = Ui::new();
+        let root = ui.load_markup(r#"<box style="width: 200; height: 100"><box id="zone" style="width: 100; height: 100" on-drop="open"/></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(200.0, 100.0);
+        let id = window.id();
+        let mimes = vec!["text/uri-list".to_string(), "UTF8_STRING".to_string()];
+        let feed = |ui: &mut Ui, window: &mut pf::Window, e: pf::Event| {
+            let actions = map_event(&e).map(|i| ui.input(i)).unwrap_or_default();
+            answer_drag(ui, window, &e);
+            actions
+        };
+        let a = feed(&mut ui, &mut window, pf::Event::DragEnter { window: id, x: 50.0, y: 50.0, mimes });
+        assert_eq!(a.iter().map(|a| a.event).collect::<Vec<_>>(), ["drop-enter"]);
+        assert_eq!(window.drag_state().unwrap().accepted, Some(("text/uri-list".into(), pf::DragAction::Copy)));
+        // outside the zone: refused
+        feed(&mut ui, &mut window, pf::Event::DragMove { window: id, x: 150.0, y: 50.0 });
+        assert_eq!(window.drag_state().unwrap().accepted, None);
+        feed(&mut ui, &mut window, pf::Event::DragMove { window: id, x: 20.0, y: 50.0 });
+        // the drop brings the accepted format
+        platform.inject_drop(id, 20.0, 50.0, &pf::MimeData::new().with_paths(&["/tmp/a b.txt"]).with_text("x"));
+        let events = platform.wait_events(Some(std::time::Duration::ZERO));
+        let drop = events.into_iter().find(|e| matches!(e, pf::Event::Drop { .. })).unwrap();
+        let a = feed(&mut ui, &mut window, drop);
+        assert_eq!((a[0].event, a[0].payload.as_str()), ("drop", Some("/tmp/a b.txt")));
+        assert!(outside(&window, -1.0, 5.0) && outside(&window, 5.0, 100.0) && !outside(&window, 199.0, 99.0));
+    }
+
+    #[test]
+    fn app_windows_take_only_their_events() {
+        let mut platform = pf::Platform::headless();
+        let ui = |markup: &str| {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(markup).unwrap();
+            ui.set_root(root).unwrap();
+            ui
+        };
+        let desc = |w, h| pf::WindowDesc { width: w, height: h, ..Default::default() };
+        let mut main = AppWindow::open(&mut platform, &desc(300, 200), ui(r#"<box style="width: 300; height: 200" on-click="main.click"/>"#), None).unwrap();
+        let mut tools = AppWindow::open(&mut platform, &desc(100, 100), ui(r#"<box style="width: 100; height: 100" on-click="tools.click"/>"#), Some(&main.renderer)).unwrap();
+        for e in platform.wait_events(Some(std::time::Duration::ZERO)) {
+            assert!(main.event(&e).is_empty() && tools.event(&e).is_empty());
+        }
+        assert!(main.draw() && tools.draw());
+        assert!(!main.draw() && !tools.draw(), "idle windows do not draw");
+        let click = |w: pf::WindowId, pressed| pf::Event::PointerButton { window: w, x: 10.0, y: 10.0, button: pf::MouseButton::Left, pressed, mods: pf::Modifiers::default() };
+        let (m, t) = (main.id(), tools.id());
+        let mut names = Vec::new();
+        for e in [click(t, true), click(t, false), click(m, true), click(m, false)] {
+            names.extend(main.event(&e).into_iter().chain(tools.event(&e)).filter(|a| a.event == "click").map(|a| a.name.to_string()));
+        }
+        assert_eq!(names, ["tools.click", "main.click"]);
+        assert!(main.window.last_frame().is_some() && tools.window.last_frame().is_some());
+    }
 }

@@ -171,6 +171,12 @@ pub const RF_ACTION_ENTER: RfActionEvent = 12;
 pub const RF_ACTION_LEAVE: RfActionEvent = 13;
 /// Sent by a native widget (rfWidgetEmit): name and payload are the widget's
 pub const RF_ACTION_EMIT: RfActionEvent = 14;
+/// on-drop: a drag from another app or window moved onto the node
+pub const RF_ACTION_DROP_ENTER: RfActionEvent = 15;
+/// on-drop: the drag moved off the node, left the window or was dropped elsewhere
+pub const RF_ACTION_DROP_LEAVE: RfActionEvent = 16;
+/// on-drop: dropped on the node; payload is the file paths (one per line) or the text
+pub const RF_ACTION_DROP: RfActionEvent = 17;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;

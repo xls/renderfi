@@ -87,7 +87,10 @@
       {"name": "RF_ACTION_KEY", "value": 11, "doc": "on-key: key and character say which key"},
       {"name": "RF_ACTION_ENTER", "value": 12, "doc": "on-hover: the pointer entered the node"},
       {"name": "RF_ACTION_LEAVE", "value": 13, "doc": "on-hover: the pointer left the node"},
-      {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"}
+      {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
+      {"name": "RF_ACTION_DROP_ENTER", "value": 15, "doc": "on-drop: a drag from another app or window moved onto the node"},
+      {"name": "RF_ACTION_DROP_LEAVE", "value": 16, "doc": "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
+      {"name": "RF_ACTION_DROP", "value": 17, "doc": "on-drop: dropped on the node; payload is the file paths (one per line) or the text"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -830,7 +833,9 @@
       {"name": "on-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent for key presses while the node (or a child) has the focus."},
       {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
       {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
-      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."}
+      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."},
+      {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."},
+      {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [

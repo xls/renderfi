@@ -151,6 +151,9 @@ typedef enum RfActionEvent {
     RF_ACTION_ENTER = 12, /* on-hover: the pointer entered the node */
     RF_ACTION_LEAVE = 13, /* on-hover: the pointer left the node */
     RF_ACTION_EMIT = 14, /* Sent by a native widget (rfWidgetEmit): name and payload are the widget's */
+    RF_ACTION_DROP_ENTER = 15, /* on-drop: a drag from another app or window moved onto the node */
+    RF_ACTION_DROP_LEAVE = 16, /* on-drop: the drag moved off the node, left the window or was dropped elsewhere */
+    RF_ACTION_DROP = 17, /* on-drop: dropped on the node; payload is the file paths (one per line) or the text */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
