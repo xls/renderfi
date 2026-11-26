@@ -644,7 +644,7 @@ impl Ui {
 
     /// Move `bit` from the `old` nodes to the `new` nodes. Returns the nodes
     /// whose state changed.
-    fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> Vec<NodeId> {
+    pub(crate) fn update_bits(&mut self, old: Vec<NodeId>, new: Vec<NodeId>, bit: u32) -> Vec<NodeId> {
         let mut changed = Vec::new();
         for n in &old {
             if !new.contains(n)
@@ -671,7 +671,7 @@ impl Ui {
     /// `bit` state changed and that some rule can react to, with their
     /// subtrees. Pressing gives :active to the whole ancestor chain, but
     /// usually only the pressed button has an :active rule.
-    fn restyle(&mut self, changed: &[NodeId], bit: u32) {
+    pub(crate) fn restyle(&mut self, changed: &[NodeId], bit: u32) {
         let Some(index) = &self.style_index else { return };
         if changed.is_empty() {
             return;

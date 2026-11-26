@@ -182,8 +182,10 @@ pub const ATOMS: &[&str] = &[
     "text-args",
     "svg",
     "src",
-    "input",
     "placeholder",
+    "on-load",
+    "on-error",
+    "input",
     "placeholder-key",
     "on-change",
     "on-submit",
@@ -203,6 +205,7 @@ pub const ATOMS: &[&str] = &[
     "contain",
     "cover",
     "fill",
+    "include",
     "canvas",
 ];
 
@@ -384,28 +387,31 @@ pub mod atoms {
     pub const TEXT_ARGS: Atom = Atom(173);
     pub const SVG: Atom = Atom(174);
     pub const SRC: Atom = Atom(175);
-    pub const INPUT: Atom = Atom(176);
-    pub const PLACEHOLDER: Atom = Atom(177);
-    pub const PLACEHOLDER_KEY: Atom = Atom(178);
-    pub const ON_CHANGE: Atom = Atom(179);
-    pub const ON_SUBMIT: Atom = Atom(180);
-    pub const TEXTAREA: Atom = Atom(181);
-    pub const TAB_INSERTS: Atom = Atom(182);
-    pub const RESIZES: Atom = Atom(183);
-    pub const AXIS: Atom = Atom(184);
-    pub const HORIZONTAL: Atom = Atom(185);
-    pub const VERTICAL: Atom = Atom(186);
-    pub const INVERT: Atom = Atom(187);
-    pub const SPAN: Atom = Atom(188);
-    pub const B: Atom = Atom(189);
-    pub const CODE: Atom = Atom(190);
-    pub const REPEAT: Atom = Atom(191);
-    pub const ROW_HEIGHT: Atom = Atom(192);
-    pub const FIT: Atom = Atom(193);
-    pub const CONTAIN: Atom = Atom(194);
-    pub const COVER: Atom = Atom(195);
-    pub const FILL: Atom = Atom(196);
-    pub const CANVAS: Atom = Atom(197);
+    pub const PLACEHOLDER: Atom = Atom(176);
+    pub const ON_LOAD: Atom = Atom(177);
+    pub const ON_ERROR: Atom = Atom(178);
+    pub const INPUT: Atom = Atom(179);
+    pub const PLACEHOLDER_KEY: Atom = Atom(180);
+    pub const ON_CHANGE: Atom = Atom(181);
+    pub const ON_SUBMIT: Atom = Atom(182);
+    pub const TEXTAREA: Atom = Atom(183);
+    pub const TAB_INSERTS: Atom = Atom(184);
+    pub const RESIZES: Atom = Atom(185);
+    pub const AXIS: Atom = Atom(186);
+    pub const HORIZONTAL: Atom = Atom(187);
+    pub const VERTICAL: Atom = Atom(188);
+    pub const INVERT: Atom = Atom(189);
+    pub const SPAN: Atom = Atom(190);
+    pub const B: Atom = Atom(191);
+    pub const CODE: Atom = Atom(192);
+    pub const REPEAT: Atom = Atom(193);
+    pub const ROW_HEIGHT: Atom = Atom(194);
+    pub const FIT: Atom = Atom(195);
+    pub const CONTAIN: Atom = Atom(196);
+    pub const COVER: Atom = Atom(197);
+    pub const FILL: Atom = Atom(198);
+    pub const INCLUDE: Atom = Atom(199);
+    pub const CANVAS: Atom = Atom(200);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -522,7 +528,10 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.",
         props: &[
-            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color." },
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color." },
+            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "A registered SVG name shown while src is loading." },
+            BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
+            BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
         ],
     },
     BuiltinType {
@@ -592,8 +601,21 @@ pub static TYPES: &[BuiltinType] = &[
         base: Some("node"),
         doc: "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.",
         props: &[
-            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Name given to Ui::set_image or Ui::create_target." },
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread." },
+            BuiltinProp { name: "placeholder", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "A registered image name shown while src is loading." },
+            BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
+            BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
             BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, category: "", doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+        ],
+    },
+    BuiltinType {
+        name: "include",
+        base: Some("box"),
+        doc: "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then.",
+        props: &[
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Asset path or URL of the markup file." },
+            BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the file has loaded." },
+            BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the file cannot be loaded." },
         ],
     },
     BuiltinType {

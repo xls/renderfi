@@ -45,8 +45,9 @@ The built-in types:
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
-| `svg` | A vector image (an SVG subset). | `src` |
-| `image` | Pixels the app provides. | `src`, `fit` |
+| `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
+| `image` | Pixels the app provides, or an image file. | `src`, `fit`, `placeholder`, `on-load`, `on-error` |
+| `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
 | `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
@@ -164,6 +165,16 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 - `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`.
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
+- When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
+
+### Files: include and link
+
+With [asset files](assets.md), markup can use other files:
+
+- `<link rel="stylesheet" href="app.css"/>` adds a stylesheet file, in document order with the `<style>` blocks (a later one wins). `on-load` and `on-error` work here too.
+- `<include src="panels/outliner.rfml"/>` puts the markup of that file in place of the `include`. A file that includes itself (or a cycle) is reported and skipped. A URL that must be waited for keeps an `include` node that gets the content when it arrives.
+
+Problems with these files are warnings with the file and line, never load errors.
 
 ### splitter
 
@@ -482,7 +493,7 @@ Rules to know:
 
 ## Hot reload
 
-`ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. See [the cookbook](cookbook.md#hot-reload).
+`ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. Markup loaded with `ui.load_markup_file(path)` from a folder does this by itself when the file changes: see [files and hot reload](assets.md#hot-reload) and [the cookbook](cookbook.md#hot-reload).
 
 ## The same tree in code
 

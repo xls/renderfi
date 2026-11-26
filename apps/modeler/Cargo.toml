@@ -6,6 +6,9 @@ license.workspace = true
 description = "The renderfi modeler demo in a native window"
 publish = false
 
+[build-dependencies]
+rf-bundle = { path = "../../crates/rf-bundle" }
+
 [dependencies]
 renderfi = { path = "../../crates/renderfi" }
 rf-render = { path = "../../crates/rf-render" }

@@ -191,6 +191,10 @@ pub const RF_ACTION_DROP_ENTER: RfActionEvent = 15;
 pub const RF_ACTION_DROP_LEAVE: RfActionEvent = 16;
 /// on-drop: dropped on the node; payload is the file paths (one per line) or the text
 pub const RF_ACTION_DROP: RfActionEvent = 17;
+/// on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)
+pub const RF_ACTION_LOAD: RfActionEvent = 18;
+/// on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)
+pub const RF_ACTION_ERROR: RfActionEvent = 19;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -823,6 +827,12 @@ pub type PFN_rfGetLastError = unsafe extern "C" fn(RfContext, *mut *const c_char
 pub type PFN_rfLoadMarkup = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetAssetBundle = unsafe extern "C" fn(RfContext, *const u8, usize) -> RfResult;
+pub type PFN_rfSetAssetDirectory = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfLoadMarkupFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
 pub type PFN_rfCreateTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
@@ -923,6 +933,12 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfLoadMarkup = rfLoadMarkup;
         const _: $crate::generated::PFN_rfSetStylesheet = rfSetStylesheet;
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
+        const _: $crate::generated::PFN_rfSetAssetBundle = rfSetAssetBundle;
+        const _: $crate::generated::PFN_rfSetAssetDirectory = rfSetAssetDirectory;
+        const _: $crate::generated::PFN_rfLoadMarkupFile = rfLoadMarkupFile;
+        const _: $crate::generated::PFN_rfSetStylesheetFile = rfSetStylesheetFile;
+        const _: $crate::generated::PFN_rfLoadLanguageFile = rfLoadLanguageFile;
+        const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
         const _: $crate::generated::PFN_rfCreateTarget = rfCreateTarget;
@@ -1022,6 +1038,12 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfLoadMarkup", "owner"),
     ("rfSetStylesheet", "owner"),
     ("rfSetLanguageText", "owner"),
+    ("rfSetAssetBundle", "owner"),
+    ("rfSetAssetDirectory", "owner"),
+    ("rfLoadMarkupFile", "owner"),
+    ("rfSetStylesheetFile", "owner"),
+    ("rfLoadLanguageFile", "owner"),
+    ("rfAssetsPending", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
     ("rfCreateTarget", "owner"),

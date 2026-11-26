@@ -33,8 +33,11 @@ pub fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modeler")
 }
 
-fn read(rel: &str) -> String {
-    std::fs::read_to_string(dir().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+/// A file of the modeler's assets: the app's bundle, or examples/modeler
+/// on disk when the Ui has no assets yet (tests).
+fn read(ui: &Ui, rel: &str) -> String {
+    let bytes = ui.read_asset(rel).unwrap_or_else(|| panic!("{rel}: not in the assets"));
+    String::from_utf8(bytes).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 /// Build the modeler with a theme ("dark", "light") and a language ("en", "de").
@@ -57,19 +60,22 @@ pub fn load_sized(ui: &mut Ui, theme: &str, lang: &str, width: f32, height: f32)
 
 /// Build the modeler and give back its parts, for apps that take input.
 pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
+    if !ui.has_assets() {
+        ui.set_assets(renderfi::DirAssets::new(dir()));
+    }
     set_theme(ui, theme);
     // every icons/<name>.svg becomes <svg src="name"/>
-    let mut icons: Vec<_> = std::fs::read_dir(dir().join("icons")).unwrap().flatten().map(|e| e.path()).collect();
-    icons.sort();
-    for p in icons {
-        let name = p.file_stem().unwrap().to_string_lossy().to_string();
-        ui.add_svg(&name, &std::fs::read_to_string(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {e:?}", p.display()));
+    for p in ui.asset_list("icons") {
+        let name = p.trim_start_matches("icons/").trim_end_matches(".svg").to_string();
+        let svg = read(ui, &p);
+        ui.add_svg(&name, &svg).unwrap_or_else(|e| panic!("{p}: {e:?}"));
     }
     // the widgets' default look first, so modeler.css can change it
     ui.set_stylesheet("widgets", widgets::STYLE).unwrap_or_else(|e| panic!("widgets: {e:?}"));
     ui.set_stylesheet("timeline", timeline::STYLE).unwrap_or_else(|e| panic!("timeline: {e:?}"));
-    ui.set_stylesheet("modeler", &read("modeler.css")).unwrap_or_else(|e| panic!("modeler.css: {e:?}"));
-    ui.set_language_text(lang, &read(&format!("lang/{lang}.lang")));
+    // from files: with RF_ASSETS_DIR they reload when edited
+    ui.set_stylesheet_file("modeler", "modeler.css").unwrap_or_else(|e| panic!("{e}"));
+    ui.load_language_file(lang, &format!("lang/{lang}.lang")).unwrap_or_else(|e| panic!("{e}"));
     ui.set_data("status.args", "name=Cube; verts=8");
     // the 3D views show app pixels; the app renders them (apps/modeler/src/views.rs)
     for v in ["top", "front", "right", "persp"] {
@@ -79,7 +85,8 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     widgets::dock::register(ui).expect("dock types");
     widgets::register(ui).expect("widget types");
     timeline::register(ui).expect("timeline types");
-    let root = ui.load_markup(&read("modeler.rfml")).unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
+    // not load_markup_file: the app keeps node ids, so markup changes need a restart
+    let root = ui.load_markup(&read(ui, "modeler.rfml")).unwrap_or_else(|e| panic!("modeler.rfml: {e:#?}"));
     ui.set_root(root).unwrap();
     // add the tab strips and the handles. This `Dock` is dropped: an app that
     // takes input makes its own with `Dock::attach` (see apps/modeler).
@@ -192,5 +199,5 @@ pub fn dock_node(ui: &Ui) -> NodeId {
 
 /// Swap the theme. The theme slot keeps its place in the cascade.
 pub fn set_theme(ui: &mut Ui, theme: &str) {
-    ui.set_stylesheet("theme", &read(&format!("themes/{theme}.css"))).unwrap_or_else(|e| panic!("{theme}.css: {e:?}"));
+    ui.set_stylesheet_file("theme", &format!("themes/{theme}.css")).unwrap_or_else(|e| panic!("{e}"));
 }

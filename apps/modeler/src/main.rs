@@ -37,6 +37,11 @@
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
+
+// region: include-assets
+// The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+// endregion
 mod views;
 
 use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
@@ -66,6 +71,11 @@ fn main() {
     let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
+    // region: use-assets
+    // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
+    // reads the files from disk instead and reloads CSS, languages and icons live
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
+    // endregion
     let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false };
     // the widgets (menus, fields, popups, tooltips), and the timeline
     // panel (rf-timeline) with the animation it shows
@@ -308,8 +318,7 @@ impl App {
 
     fn switch_language(&mut self, ui: &mut Ui) {
         self.lang = if self.lang == "en" { "de" } else { "en" };
-        let text = std::fs::read_to_string(modeler::dir().join(format!("lang/{}.lang", self.lang))).unwrap();
-        ui.set_language_text(self.lang, &text);
+        ui.load_language_file(self.lang, &format!("lang/{}.lang", self.lang)).expect("language file");
     }
 
     /// Show a frame of the animation: the timeline, the Frame field and the 3D views.
