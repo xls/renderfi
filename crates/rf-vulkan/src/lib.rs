@@ -383,8 +383,24 @@ impl VulkanRenderer {
         scale: f32,
         clear: u32,
     ) -> Result<Surface, Error> {
+        self.render_to_surface_with_overlay(list, None, fonts, width, height, scale, clear)
+    }
+
+    /// [`VulkanRenderer::render_to_surface`] with a tool's picture on top
+    /// (see [`VulkanRenderer::present_with_overlay`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_surface_with_overlay(
+        &mut self,
+        list: &DisplayList,
+        overlay: Option<Overlay>,
+        fonts: &FontCollection,
+        width: u32,
+        height: u32,
+        scale: f32,
+        clear: u32,
+    ) -> Result<Surface, Error> {
         let mut surface = Surface::new(width, height); // also checks the size
-        self.draw_offscreen(list, fonts, width, height, scale, clear, true)?;
+        self.draw_offscreen_with_overlay(list, overlay, fonts, width, height, scale, clear, true)?;
         let t0 = Instant::now();
         let bytes = width as usize * height as usize * 4;
         let source = &self.offscreen.as_ref().expect("made by draw_offscreen").readback.bytes()[..bytes];

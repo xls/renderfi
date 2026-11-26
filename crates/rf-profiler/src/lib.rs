@@ -233,6 +233,7 @@ pub struct OverlayFrame<'a> {
 #[derive(Clone, Copy)]
 struct Nodes {
     outer: NodeId,
+    panel: NodeId,
     bars: NodeId,
     flame: NodeId,
     table: NodeId,
@@ -662,7 +663,8 @@ impl Profiler {
     }
 
     /// A part of the viewer, once it was opened: `"bars"`, `"flame"`,
-    /// `"table"`, `"counters"`, `"ruler"`, `"path"`, or `"window"` for all
+    /// `"table"`, `"counters"`, `"ruler"`, `"path"`, `"panel"` (the box with
+    /// all parts in it), or `"window"` for all
     /// of it. Over the app the node is in [`Profiler::ui`], docked in the app's UI.
     pub fn node(&self, part: &str) -> Option<NodeId> {
         let n = self.view.nodes?;
@@ -674,6 +676,7 @@ impl Profiler {
             "ruler" => n.ruler,
             "path" => n.path,
             "window" => n.outer,
+            "panel" => n.panel,
             _ => return None,
         })
     }
@@ -725,6 +728,7 @@ impl View {
         let part = |class: &str| find_class(ui, outer, class).ok_or(Error::InvalidArgument("a part of the profiler is missing"));
         let nodes = Nodes {
             outer,
+            panel: part("pf-window")?,
             bars: part("pf-bars")?,
             flame: part("pf-flame")?,
             table: part("pf-table")?,
