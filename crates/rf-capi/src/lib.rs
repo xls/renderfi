@@ -338,7 +338,7 @@ fn kind_to_c(k: &Kind) -> RfValueType {
 
 /// Route one change: into this thread's open transaction, directly (owner), or queued.
 fn submit(c: &CContext, op: Op) -> RfResult {
-    submit_ops(c, std::iter::once(op)).map_or_else(|e| err(&e.error), |r| r)
+    submit_ops(c, std::iter::once(op)).unwrap_or_else(|e| err(&e.error))
 }
 
 /// Route changes as one transaction, like `submit`. Err: the op that

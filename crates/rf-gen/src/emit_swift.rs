@@ -179,9 +179,7 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
                 arrays.push((l.clone(), name.clone()));
                 args.push(a);
                 // put the count argument in place
-                let mut ca = Arg::default();
-                ca.pass = vec![n];
-                args.push(ca);
+                args.push(Arg { pass: vec![n], ..Default::default() });
                 i += 1;
                 // the count must follow the array right away
                 if next.map(|x| &x.name) != Some(l) {
@@ -227,8 +225,7 @@ fn wrap(spec: &Spec, f: &Func, skip_first: bool) -> Option<Vec<Arg>> {
             continue;
         }
         // an out array sized by an in array's count
-        if p.dir == Dir::Out && p.ty.ptr == 1 && p.len.is_some() {
-            let l = p.len.as_ref().unwrap();
+        if let Some(l) = p.len.as_ref().filter(|_| p.dir == Dir::Out && p.ty.ptr == 1) {
             let arr = arrays.iter().find(|(c, _)| c == l)?.1.clone();
             let raw = imported(&CType { is_const: false, base: p.ty.base.clone(), ptr: 0 }, spec)?;
             a.pre.push(format!("var {local} = [{raw}](repeating: {raw}(), count: {arr}.count)"));

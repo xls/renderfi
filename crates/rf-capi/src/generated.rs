@@ -1436,6 +1436,7 @@ macro_rules! rf_check_signatures {
 #[macro_export]
 macro_rules! rf_proc_table {
     () => {
+        #[allow(clippy::useless_transmute)] // the functions without parameters already have the type
         static PROC_TABLE: &[(&str, $crate::generated::RfVoidFunction)] = &[
             ("rfAcceptDrop", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAcceptDrop, unsafe extern "C" fn()>(rfAcceptDrop) })),
             ("rfAccessAddAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfAccessAddAction, unsafe extern "C" fn()>(rfAccessAddAction) })),

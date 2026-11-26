@@ -123,7 +123,7 @@ pub fn capi(spec: &Spec) -> String {
         names.sort_unstable();
         o.push_str("/// `PROC_TABLE`: every exported function by name, sorted (for rfGetProcAddress).\n");
         o.push_str("/// Invoke once next to `rf_check_signatures!`.\n");
-        o.push_str("#[macro_export]\nmacro_rules! rf_proc_table {\n    () => {\n        static PROC_TABLE: &[(&str, $crate::generated::RfVoidFunction)] = &[\n");
+        o.push_str("#[macro_export]\nmacro_rules! rf_proc_table {\n    () => {\n        #[allow(clippy::useless_transmute)] // the functions without parameters already have the type\n        static PROC_TABLE: &[(&str, $crate::generated::RfVoidFunction)] = &[\n");
         for n in names {
             let _ = writeln!(o, "            (\"{n}\", Some(unsafe {{ std::mem::transmute::<$crate::generated::PFN_{n}, unsafe extern \"C\" fn()>({n}) }})),");
         }
