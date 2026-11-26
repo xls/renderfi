@@ -564,9 +564,9 @@ impl Animator {
         running
     }
 
-    /// The node has a running transition or keyframe animation.
-    pub fn is_active(&self, node: NodeId) -> bool {
-        self.tracks.contains_key(&node) || self.playing.contains_key(&node)
+    /// The nodes with a running transition or keyframe animation.
+    pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.tracks.keys().chain(self.playing.keys()).copied()
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {
