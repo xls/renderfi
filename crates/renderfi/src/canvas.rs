@@ -96,6 +96,9 @@ impl Drawing {
 #[derive(Debug)]
 pub(crate) struct Prepared {
     items: Vec<Item>,
+    /// The items as display-list commands at 0,0 with full opacity: frames
+    /// share this list (`Cmd::List`) instead of making the commands again.
+    list: Arc<DisplayList>,
 }
 
 /// A path with its fill color or its stroke (color, width).
@@ -138,7 +141,11 @@ impl Prepared {
             }
             verbs.push(v);
         }
-        Prepared { items }
+        let mut p = Prepared { items, list: Arc::default() };
+        let mut list = DisplayList::new();
+        p.draw_with(&mut list, rf_render::IDENTITY, 1.0);
+        p.list = Arc::new(list);
+        p
     }
 
     /// Draw into `dl`, at the top left of `content`, clipped to it.
@@ -147,7 +154,11 @@ impl Prepared {
             return;
         }
         dl.push_clip(content, 0.0);
-        self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        if opacity >= 1.0 {
+            dl.list(self.list.clone(), (content.x, content.y));
+        } else {
+            self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        }
         dl.pop_clip();
     }
 

@@ -178,30 +178,87 @@ impl FatmapRenderer {
     pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
         let t0 = std::time::Instant::now();
         self.frame += 1;
-        let mut glyph_count = 0;
         self.text.begin_frame();
-        // LCD text needs an opaque target
-        let lcd = clear >> 24 == 0xFF;
-        let size = (target.width(), target.height());
-        // paths, images and paints referenced by deferred commands stay alive until the flush
-        let mut keep_paths: Vec<Path2D> = Vec::new();
-        let mut keep_images: Vec<Surface> = Vec::new();
-        let mut keep_paints = KeptPaints::new();
+        let mut pass = Pass {
+            ctx: std::ptr::null_mut(),
+            fonts,
+            scale,
+            // LCD text needs an opaque target
+            lcd: clear >> 24 == 0xFF,
+            size: (target.width(), target.height()),
+            keep_paths: Vec::new(),
+            keep_images: Vec::new(),
+            keep_paints: KeptPaints::new(),
+            transforms: Vec::new(),
+            glyphs: 0,
+            commands: 0,
+        };
         unsafe {
             let ctx = fm::fm2d_create(target.raw());
+            pass.ctx = ctx;
             if !self.executor.is_null() {
                 fm::fm2d_set_executor(ctx, self.executor);
                 fm::fm2d_set_deferred(ctx, 1);
             }
             fm::fm2d_clear(ctx, clear);
             fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
-            // The open `PushTransform`s: logical pixels inside each one to
-            // device pixels. Empty for nearly every command.
-            let mut transforms: Vec<Transform> = Vec::new();
+            self.draw(&mut pass, &list.cmds, (0.0, 0.0));
+            fm::fm2d_flush(ctx);
+            fm::fm2d_destroy(ctx);
+            for p in pass.keep_paints.drain(..) {
+                fm::fm2d_paint_release(p);
+            }
+        }
+        let (commands, glyphs) = (pass.commands, pass.glyphs);
+        drop(pass);
+        // forget paths not drawn for a while (their owners were dropped or hidden)
+        if self.paths.len() > 256 {
+            let keep_after = self.frame.saturating_sub(120);
+            self.paths.retain(|_, (_, used)| *used >= keep_after);
+        }
+        // forget images not drawn for a while
+        let keep_after = self.frame.saturating_sub(120);
+        self.images.retain(|_, (_, _, used)| *used >= keep_after);
+        if self.shadows.len() > 64 {
+            let keep_after = self.frame.saturating_sub(120);
+            self.shadows.retain(|_, (_, used)| *used >= keep_after);
+        }
+        self.stats = RenderStats { commands, glyphs, cached_glyphs: self.text.len(), micros: t0.elapsed().as_micros() };
+    }
 
-            for cmd in &list.cmds {
+    /// Draw `cmds` moved by `offset` (logical pixels). A nested list
+    /// (`Cmd::List`) is drawn by a call of this function with its offset
+    /// added: nothing is copied. The offset moves what is outside every
+    /// transform; inside one, coordinates belong to the transform.
+    ///
+    /// # Safety
+    /// `pass.ctx` must be a live fatmap canvas.
+    unsafe fn draw(&mut self, pass: &mut Pass, cmds: &[Cmd], offset: (f32, f32)) {
+        let (ctx, fonts, scale) = (pass.ctx, pass.fonts, pass.scale);
+        pass.commands += cmds.len();
+        unsafe {
+            for cmd in cmds {
+                let (dx, dy) = if pass.transforms.is_empty() { offset } else { (0.0, 0.0) };
+                let at = |r: &Rect| Rect::new(r.x + dx, r.y + dy, r.width, r.height);
                 match cmd {
+                    Cmd::List { list, offset: o } => {
+                        pass.commands -= 1; // the list's commands count, not the reference to it
+                        if pass.transforms.is_empty() {
+                            self.draw(pass, &list.cmds, (dx + o.0, dy + o.1));
+                        } else {
+                            // inside a transform the offset is one more transform
+                            let t = [1.0, 0.0, 0.0, 1.0, o.0, o.1];
+                            fm::fm2d_save(ctx);
+                            fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
+                            let outer = *pass.transforms.last().expect("not empty");
+                            pass.transforms.push(crate::mul(&outer, &t));
+                            self.draw(pass, &list.cmds, (0.0, 0.0));
+                            pass.transforms.pop();
+                            fm::fm2d_restore(ctx);
+                        }
+                    }
                     Cmd::Rect { rect, radius, fill } => {
+                        let rect = &at(rect);
                         match *fill {
                             Fill::Solid(c) => fm::fm2d_set_fill_color(ctx, c),
                             Fill::VerticalGradient(a, b) => {
@@ -209,7 +266,7 @@ impl FatmapRenderer {
                                 fm::fm2d_paint_add_stop(p, 0.0, a);
                                 fm::fm2d_paint_add_stop(p, 1.0, b);
                                 fm::fm2d_set_fill_paint(ctx, p);
-                                keep_paints.push(p);
+                                pass.keep_paints.push(p);
                             }
                         }
                         if *radius <= 0.0 {
@@ -222,6 +279,7 @@ impl FatmapRenderer {
                         }
                     }
                     Cmd::Border { rect, radius, width, color } => {
+                        let rect = &at(rect);
                         let w = width.min(rect.width / 2.0).min(rect.height / 2.0);
                         let p = Path2D::new();
                         let ro = clamp_radius(rect, *radius);
@@ -233,31 +291,35 @@ impl FatmapRenderer {
                         }
                         fm::fm2d_set_fill_color(ctx, *color);
                         fm::fm2d_fill_path(ctx, p.0, fm::FM_FILL_EVENODD);
-                        keep_paths.push(p);
+                        pass.keep_paths.push(p);
                     }
                     Cmd::Glyphs { color, glyphs, render } => {
-                        match transforms.last() {
-                            None => self.text.draw(ctx, fonts, *color, glyphs, render, scale, lcd, size, &mut keep_images),
+                        match pass.transforms.last() {
+                            None => self.text.draw(ctx, fonts, *color, glyphs, render, scale, pass.lcd, pass.size, (dx, dy), &mut pass.keep_images),
                             Some(t) => match crate::glyph::moved(glyphs, t, scale) {
                                 // only moved: still on the pixel grid (gray: the GPU's
                                 // shader for transforms has no LCD text)
-                                Some(moved) => self.text.draw(ctx, fonts, *color, &moved, render, scale, false, size, &mut keep_images),
-                                None => keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t)),
+                                Some(moved) => self.text.draw(ctx, fonts, *color, &moved, render, scale, false, pass.size, (0.0, 0.0), &mut pass.keep_images),
+                                None => pass.keep_paths.push(self.text.draw_outlines(ctx, fonts, *color, glyphs, t)),
                             },
                         }
-                        glyph_count += glyphs.len();
+                        pass.glyphs += glyphs.len();
                     }
                     Cmd::Path { path, transform, fill, stroke } => {
                         let id = path.id();
                         let entry = self.paths.entry(id).or_insert_with(|| (build_path(&path.verbs), 0));
                         entry.1 = self.frame;
-                        let t = match transforms.last() {
-                            None => transform.map(|v| v * scale),
+                        let t = match pass.transforms.last() {
+                            None => {
+                                let t = transform;
+                                [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy].map(|v| v * scale)
+                            }
                             Some(outer) => crate::mul(outer, transform),
                         };
-                        draw_path(ctx, &entry.0, &t, fill.as_ref(), stroke.as_ref(), &mut keep_paints);
+                        draw_path(ctx, &entry.0, &t, fill.as_ref(), stroke.as_ref(), &mut pass.keep_paints);
                     }
                     Cmd::PushClip { rect, radius } => {
+                        let rect = &at(rect);
                         fm::fm2d_save(ctx);
                         fm::fm2d_begin_path(ctx);
                         if *radius > 0.0 {
@@ -270,19 +332,21 @@ impl FatmapRenderer {
                     }
                     Cmd::PopClip => fm::fm2d_restore(ctx),
                     Cmd::PushTransform { transform: t, .. } => {
+                        let t = [t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy];
                         fm::fm2d_save(ctx);
                         fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
-                        let outer = transforms.last().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
-                        transforms.push(crate::mul(&outer, t));
+                        let outer = pass.transforms.last().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
+                        pass.transforms.push(crate::mul(&outer, &t));
                     }
                     Cmd::PopTransform => {
-                        if transforms.pop().is_some() {
+                        if pass.transforms.pop().is_some() {
                             fm::fm2d_restore(ctx);
                         }
                     }
                     // a render target without CPU pixels: only a GPU can show it
                     Cmd::Image { image, .. } if image.pixels.is_empty() => {}
                     Cmd::Image { rect, image } => {
+                        let rect = &at(rect);
                         let frame = self.frame;
                         let entry = self.images.entry(image.id()).or_insert_with(|| (0, Surface::new(image.width.max(1), image.height.max(1)), frame));
                         if entry.0 != image.version() || entry.1.width() != image.width || entry.1.height() != image.height {
@@ -301,11 +365,12 @@ impl FatmapRenderer {
                         fm::fm2d_draw_image_scaled(ctx, entry.1.raw, rect.x, rect.y, rect.width, rect.height);
                     }
                     Cmd::Shadow { rect, radius, blur, color } => {
+                        let rect = &at(rect);
                         // The shadow is an image in device pixels. Its box is snapped to
                         // whole pixels (a blur hides it), unless a transform moves it anyway.
                         let sigma = crate::shadow::sigma(blur * scale);
                         let reach = crate::shadow::reach(sigma).ceil();
-                        let snap = |v: f32| if transforms.is_empty() { v.round() } else { v };
+                        let snap = |v: f32| if pass.transforms.is_empty() { v.round() } else { v };
                         let (x0, y0) = (snap(rect.x * scale), snap(rect.y * scale));
                         let (bw, bh) = ((rect.width * scale).round().max(1.0), (rect.height * scale).round().max(1.0));
                         let (w, h) = ((bw + 2.0 * reach) as u32, (bh + 2.0 * reach) as u32);
@@ -318,7 +383,7 @@ impl FatmapRenderer {
                         let entry = self.shadows.entry(key).or_insert_with(|| (shadow_image(w, h, reach, r, sigma, *color), frame));
                         entry.1 = frame;
                         fm::fm2d_save(ctx);
-                        match transforms.last() {
+                        match pass.transforms.last() {
                             None => fm::fm2d_reset_transform(ctx),
                             // the image's pixels are logical pixels times `scale`
                             Some(t) => fm::fm2d_set_transform(ctx, t[0] / scale, t[1] / scale, t[2] / scale, t[3] / scale, t[4], t[5]),
@@ -328,38 +393,32 @@ impl FatmapRenderer {
                     }
                 }
             }
-            fm::fm2d_flush(ctx);
-            fm::fm2d_destroy(ctx);
-            for p in keep_paints {
-                fm::fm2d_paint_release(p);
-            }
         }
-        drop(keep_paths);
-        drop(keep_images);
-        // forget paths not drawn for a while (their owners were dropped or hidden)
-        if self.paths.len() > 256 {
-            let keep_after = self.frame.saturating_sub(120);
-            self.paths.retain(|_, (_, used)| *used >= keep_after);
-        }
-        // forget images not drawn for a while
-        let keep_after = self.frame.saturating_sub(120);
-        self.images.retain(|_, (_, _, used)| *used >= keep_after);
-        if self.shadows.len() > 64 {
-            let keep_after = self.frame.saturating_sub(120);
-            self.shadows.retain(|_, (_, used)| *used >= keep_after);
-        }
-        self.stats = RenderStats {
-            commands: list.cmds.len(),
-            glyphs: glyph_count,
-            cached_glyphs: self.text.len(),
-            micros: t0.elapsed().as_micros(),
-        };
     }
 
     /// Drop cached glyphs (e.g. after fonts are unloaded).
     pub fn clear_cache(&mut self) {
         self.text.clear();
     }
+}
+
+/// What drawing one display list needs besides the renderer's caches.
+struct Pass<'a> {
+    ctx: *mut fm::fm2d_ctx,
+    fonts: &'a FontCollection,
+    scale: f32,
+    /// LCD text can be drawn (the target is opaque).
+    lcd: bool,
+    size: (u32, u32),
+    // paths, images and paints referenced by deferred commands stay alive until the flush
+    keep_paths: Vec<Path2D>,
+    keep_images: Vec<Surface>,
+    keep_paints: KeptPaints,
+    /// The open `PushTransform`s: logical pixels inside each one to device
+    /// pixels. Empty for nearly every command.
+    transforms: Vec<Transform>,
+    glyphs: usize,
+    commands: usize,
 }
 
 impl Drop for FatmapRenderer {
@@ -576,5 +635,28 @@ mod tests {
         FatmapRenderer::new(1).render(&dl, &fonts, &mut a, 1.0, 0xFF20_2020);
         FatmapRenderer::new(0).render(&dl, &fonts, &mut b, 1.0, 0xFF20_2020);
         assert_eq!(a.hash(), b.hash());
+    }
+
+    #[test]
+    fn nested_lists_draw_like_their_commands_copied_and_moved() {
+        let mut fonts = FontCollection::new();
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSans-Regular.ttf")).unwrap();
+        let font = fonts.add(rf_text::Font::from_bytes(data).unwrap());
+        let dl = crate::gpu::tests::nested_lists(&fonts, font);
+        let flat = dl.flatten();
+        for (scale, threads) in [(1.0, 1), (1.5, 1), (1.0, 0)] {
+            let mut a = Surface::new(400, 300);
+            let mut b = Surface::new(400, 300);
+            let mut r = FatmapRenderer::new(threads);
+            r.render(&dl, &fonts, &mut a, scale, 0xFF20_2020);
+            assert_eq!(r.stats().commands, dl.total_len());
+            FatmapRenderer::new(threads).render(&flat, &fonts, &mut b, scale, 0xFF20_2020);
+            assert_eq!(a.hash(), b.hash(), "scale {scale}, threads {threads}");
+        }
+        // every copy shows: the list at (10, 5) and the one under the transform that moves
+        let mut s = Surface::new(400, 300);
+        FatmapRenderer::new(1).render(&dl, &fonts, &mut s, 1.0, 0xFF20_2020);
+        assert_ne!(s.pixel(30, 20), 0xFF20_2020);
+        assert_ne!(s.pixel(260, 200), 0xFF20_2020);
     }
 }
