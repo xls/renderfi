@@ -14,7 +14,9 @@ rf-app-kit = { path = "path/to/renderfi/crates/rf-app-kit" }
 
 ### Commands and the stack
 
-A command is one change the user made. It can apply and revert itself, and it has a label for the Edit menu. The stack keeps the commands that were done and the ones that were undone. Your document is the context `C` the commands change; the stack never looks inside it.
+A command is one change the user made. It can apply and revert itself, and it has a label for the Edit menu. The stack keeps the commands that were done and the ones that were undone.
+
+The **context** is what commands change; the stack never looks inside it. For a document you own, `UndoStack<Owned<Doc>>` gives every command a `&mut Doc`. When the parts an editor changes live in different variables (a `Ui`, the widgets, a model), name them with the `Context` trait: `type Of<'a> = Parts<'a>`, a struct of borrows made for each `undo(&mut Parts { .. })` call. The modeler does this (`apps/modeler/src/history.rs`).
 
 ```rust
 // from: crates/renderfi/examples/guide_appkit.rs#command
@@ -39,7 +41,7 @@ impl Move {
     }
 }
 
-impl Command<Drawing> for Move {
+impl Command<Owned<Drawing>> for Move {
     fn apply(&mut self, d: &mut Drawing) {
         (d.shapes[self.shape].1, d.shapes[self.shape].2) = self.to;
     }
@@ -69,7 +71,7 @@ impl Command<Drawing> for Move {
 
 pub fn commands() {
     let mut doc = Drawing { shapes: vec![("Cube".into(), 0.0, 0.0), ("Light".into(), 5.0, 5.0)] };
-    let mut stack: UndoStack<Drawing> = UndoStack::new();
+    let mut stack: UndoStack<Owned<Drawing>> = UndoStack::new();
     stack.set_limit(Limit { steps: 200, bytes: 16 << 20 });
     stack.set_merge_window(Duration::from_millis(800));
 
@@ -105,7 +107,8 @@ pub fn commands() {
 | `push(cx, cmd)` | Apply a command and keep it. |
 | `record(cmd)` | Keep a command whose change already happened (a widget changed its value itself). |
 | `undo(cx)`, `redo(cx)` | Revert the newest step, apply the step undone last. False when there is nothing to do. |
-| `undo_label()`, `redo_label()` | `Some("Move Cube")`: for the menu. |
+| `undo_label()`, `redo_label()` | `Some("Move Cube")`: for the menu. A label can also be a language key (`undo.move = Move {name}`), with its placeholders from `Command::label_args`; `history::shown_label` and the Edit menu show it in the active language, also after a language switch. |
+| `undo_command()`, `redo_command()` | The next step itself. |
 | `begin(label)`, `commit()`, `cancel(cx)` | A transaction: the commands in between are one step. `cancel` reverts them. Transactions nest. |
 | `seal()` | The newest step takes no more merges (call it when a drag ends). |
 | `set_merge_window(d)` | Commands with the same `merge_key` merge when they come within `d` of each other (default 1 s). |
@@ -148,13 +151,13 @@ const EDITOR: &str = r##"
 /// An editor whose only document is the UI's data and widgets: undo comes for free.
 pub struct Editor {
     pub h: Harness,
-    pub stack: UndoStack<Ui>,
+    pub stack: UndoStack<Owned<Ui>>,
     pub tracker: ValueTracker,
     pub menu: UndoMenu,
 }
 
 impl Editor {
-    pub fn new() -> Editor {
+    pub fn open() -> Editor {
         let mut ui = base_ui();
         ui.set_data("box.width", 120.0);
         let h = Harness::new(ui, EDITOR, (420.0, 200.0));
@@ -193,10 +196,10 @@ impl Editor {
 ```
 
 - While a text field is being edited, Ctrl+Z goes to the field's own undo (menu shortcuts are off while typing). When the field is left, its whole edit is one step of the app's stack.
-- `SetValue::property(ui, node, prop, value, label)` and `SetValue::data(ui, path, value, label)` are commands you can push yourself. They work with any context that implements `HasUi` (a `Ui`, or your document struct that owns one).
+- `SetValue::property(ui, node, prop, value, label)` and `SetValue::data(ui, path, value, label)` are commands you can push yourself. They work with any context whose `Of<'a>` implements `HasUi` (`Owned<Ui>`, or your parts struct that holds the `Ui`).
 - After undo, read values again from the UI or the data store: the commands change only those.
 
-The modeler (`apps/modeler`) uses one stack for property edits (through the tracker), timeline key edits and outliner moves (its own commands).
+The modeler (`apps/modeler`) uses one stack for property edits (through the tracker), timeline key edits (snapshots of the keys, taken when rf-timeline reports `KeysChanged` or `ValueChanged`; a key drag merges into one step) and outliner moves (`TreeModel::position` before, `restore_positions` to undo). Its labels are language keys, so Edit > Undo reads "Rückgängig: Camera verschieben" after switching to German. Its tests (`apps/modeler/src/tests.rs`) drive all three with real input, headless.
 
 ## Form validation
 

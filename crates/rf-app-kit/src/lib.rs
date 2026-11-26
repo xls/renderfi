@@ -28,7 +28,7 @@ pub mod undo;
 pub use form::{Forms, Message};
 pub use history::{HasUi, SetValue, Target, UndoMenu, ValueTracker};
 pub use pattern::Pattern;
-pub use undo::{Command, Group, Limit, UndoStack};
+pub use undo::{Command, Context, Group, Limit, Owned, UndoStack};
 
 /// Register the node types of this crate (`form`, `field-error`). Call it
 /// once before loading markup that uses them.

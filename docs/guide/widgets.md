@@ -148,6 +148,7 @@ A drop-down list. A click opens the list under it (above if there is no room). K
 | `placeholder` | shown when no option has the value |
 | `on-change` | action name |
 | `option` `value` | what the select stores. Default: the option's text |
+| `required`, `validate` | form validation: an option must be chosen; app validators by name ([App kit](app-kit.md#form-validation)) |
 
 Options can come from data:
 
@@ -211,8 +212,11 @@ A number like in Blender. Drag left or right to change it (hold Shift for ten ti
 | `precision` | 3 | digits after the point |
 | `unit` | empty | text after the number |
 | `text`, `text-key` | empty | a label on the left |
+| `validate` | empty | form validation: app validators by name ([App kit](app-kit.md#form-validation)) |
 
-The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)`.
+The number is written the active language's way: `1,25 m` when the language table has `locale.decimal = ,` (see [App kit](app-kit.md#numbers-and-dates)). Typed numbers can use a point or a comma.
+
+The field has the class `editing` while typing. Helpers: `number::value`, `number::set_value`, `number::format_number(v, precision, unit)` (English), `number::format_number_in(&ui.locale(), v, precision, unit)`.
 
 ## checkbox and toggle
 
@@ -225,7 +229,7 @@ The field has the class `editing` while typing. Helpers: `number::value`, `numbe
 </box>
 ```
 
-Attributes: `text`, `text-key` (or the content), `on-change`, `checked`, `disabled`. Helpers: `check::checked(ui, node) -> bool`, `check::set_checked(ui, node, on)`.
+Attributes: `text`, `text-key` (or the content), `on-change`, `checked`, `disabled`, and for forms `required` (it must be checked, like "I agree") and `validate`. Helpers: `check::checked(ui, node) -> bool`, `check::set_checked(ui, node, on)`.
 Menu items with `checked` use the same helpers.
 
 ## color-picker
@@ -272,6 +276,7 @@ Choosing an item closes the menu and sends the item's `on-click` action (event `
 | `context-menu` | holds `menu-item`s. Hidden until the app opens it |
 
 **Shortcuts.** `shortcut="Shift+Ctrl+Z"` shows that text in the menu and triggers the item when the key is pressed, whether its menu is open or not.
+An item can have several, separated by commas: `shortcut="Shift+Ctrl+Z, Ctrl+Y"`. Any of them triggers it; the menu shows the first (`Ctrl+,` is the comma key).
 Modifiers are `Ctrl`, `Shift`, `Alt`, `Cmd` (also `Super`, `Meta`). Keys are one character or `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F24`.
 Shortcuts work while no text is typed and no popup is open. Disabled items are skipped. `rf_widgets::widgets::shortcut::parse(text)` shows how a text is read.
 

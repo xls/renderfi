@@ -3,7 +3,7 @@
 
 use renderfi::{Action, Input, Key, Modifiers, Ui, Value, atoms};
 use rf_app_kit::history::{self, UndoMenu, ValueTracker};
-use rf_app_kit::{SetValue, UndoStack};
+use rf_app_kit::{Owned, SetValue, UndoStack};
 use rf_widgets::{Widgets, number, slider};
 
 const APP: &str = r#"
@@ -26,7 +26,7 @@ const APP: &str = r#"
 struct T {
     ui: Ui,
     w: Widgets,
-    stack: UndoStack<Ui>,
+    stack: UndoStack<Owned<Ui>>,
     tracker: ValueTracker,
     menu: UndoMenu,
 }
@@ -165,7 +165,7 @@ fn set_value_commands_merge_and_save() {
     let root = ui.load_markup(r#"<box><text id="t" text={doc.name}/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let t = ui.find("t").unwrap();
-    let mut stack: UndoStack<Ui> = UndoStack::new();
+    let mut stack: UndoStack<Owned<Ui>> = UndoStack::new();
     let a = SetValue::data(&ui, "doc.name", "Cube", "Rename");
     stack.push(&mut ui, a);
     stack.mark_clean();

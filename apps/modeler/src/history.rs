@@ -1,0 +1,236 @@
+//! Undo in the modeler: one stack (rf-app-kit) for
+//!
+//! - property edits in the panels (number fields, sliders, the color, the
+//!   checkboxes and the toolbar's select and toggle), recorded by a
+//!   `ValueTracker` with no code per field;
+//! - keyframe edits in the timeline (moved, added, removed keys, changed
+//!   values), as snapshots of the keys taken when rf-timeline reports them;
+//! - outliner moves (rows dragged in the tree-view).
+//!
+//! Edit > Undo and Redo show the step ("Undo Location") and work with
+//! Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (their menu-item shortcuts). Labels are
+//! language keys (`undo.move-item = Move {name}`), so the menu follows a
+//! language switch.
+
+use renderfi::{Action, NodeId, Ui};
+use rf_app_kit::history::{self, HasUi, UndoMenu, ValueTracker};
+use rf_app_kit::{Command, Context, UndoStack};
+use rf_timeline::{Keyframe, Timeline, TimelineView, Vector};
+use rf_widgets::Widgets;
+use rf_widgets::tree_view::{ItemId, TreeMove};
+use std::any::Any;
+
+/// The parts of the modeler that commands change, borrowed for one call.
+pub struct Parts<'a> {
+    pub ui: &'a mut Ui,
+    pub widgets: &'a mut Widgets,
+    pub timeline: &'a mut TimelineView,
+    pub scene: &'a mut Timeline,
+}
+
+impl HasUi for Parts<'_> {
+    fn ui(&mut self) -> &mut Ui {
+        self.ui
+    }
+}
+
+/// The undo context of the modeler: its commands get [`Parts`].
+pub struct Modeler;
+
+impl Context for Modeler {
+    type Of<'a> = Parts<'a>;
+}
+
+/// The keys and static values of every property of every track.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keys(Vec<Vec<(Vec<Keyframe>, Vector)>>);
+
+impl Keys {
+    pub fn of(scene: &Timeline) -> Keys {
+        Keys(scene.tracks.iter().map(|t| t.properties.iter().map(|p| (p.keys().to_vec(), p.value)).collect()).collect())
+    }
+
+    fn restore(&self, p: &mut Parts) {
+        for (track, props) in p.scene.tracks.iter_mut().zip(&self.0) {
+            for (prop, (keys, value)) in track.properties.iter_mut().zip(props) {
+                prop.set_keys(keys.clone());
+                prop.value = *value;
+            }
+        }
+        let r = p.timeline.sync(p.ui, p.widgets, p.scene);
+        debug_assert!(r.is_ok(), "timeline sync: {r:?}");
+    }
+
+    fn bytes(&self) -> usize {
+        self.0.iter().flatten().map(|(k, _)| std::mem::size_of_val(k.as_slice()) + 64).sum()
+    }
+}
+
+/// A timeline edit: the keys before and after. A drag of keys sends many
+/// changes; they merge into one step.
+pub struct KeysEdit {
+    before: Keys,
+    after: Keys,
+    /// A language key and its placeholder values.
+    label: &'static str,
+    args: String,
+}
+
+impl Command<Modeler> for KeysEdit {
+    fn apply(&mut self, p: &mut Parts) {
+        self.after.restore(p);
+    }
+    fn revert(&mut self, p: &mut Parts) {
+        self.before.restore(p);
+    }
+    fn label(&self) -> &str {
+        self.label
+    }
+    fn label_args(&self) -> &str {
+        &self.args
+    }
+    fn merge_key(&self) -> Option<u64> {
+        Some(0x7469_6d65) // timeline edits in a row
+    }
+    fn merge(&mut self, next: &dyn Any) -> bool {
+        match next.downcast_ref::<KeysEdit>() {
+            Some(n) if (n.label, &n.args) == (self.label, &self.args) => {
+                self.after = n.after.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+    fn is_noop(&self) -> bool {
+        self.before == self.after
+    }
+    fn size(&self) -> usize {
+        self.before.bytes() + self.after.bytes()
+    }
+}
+
+/// Items moved in the outliner. Undo puts them back where they were.
+pub struct MoveItems {
+    tree: NodeId,
+    mv: TreeMove,
+    before: Vec<(ItemId, Option<ItemId>, usize)>,
+    label: &'static str,
+    args: String,
+}
+
+impl Command<Modeler> for MoveItems {
+    fn apply(&mut self, p: &mut Parts) {
+        if let Some(m) = p.widgets.tree_model_mut(self.tree) {
+            m.apply_move(&self.mv);
+        }
+    }
+    fn revert(&mut self, p: &mut Parts) {
+        if let Some(m) = p.widgets.tree_model_mut(self.tree) {
+            m.restore_positions(&self.before);
+        }
+    }
+    fn label(&self) -> &str {
+        self.label
+    }
+    fn label_args(&self) -> &str {
+        &self.args
+    }
+}
+
+/// The modeler's undo history and its Edit menu.
+pub struct History {
+    pub stack: UndoStack<Modeler>,
+    tracker: ValueTracker,
+    menu: UndoMenu,
+    /// The timeline's keys after the last recorded edit.
+    keys: Keys,
+}
+
+impl History {
+    /// Watch the panels' widgets. Not undoable: the Frame field (the
+    /// playhead) and the outliner's search box.
+    pub fn new(ui: &Ui, scene: &Timeline) -> History {
+        let mut tracker = ValueTracker::new();
+        if let Some(root) = ui.context().root() {
+            tracker.watch(ui, root);
+        }
+        for n in ui.find("frame").into_iter().chain(ui.find_by_class("search")) {
+            tracker.unwatch(ui, n);
+        }
+        History { stack: UndoStack::new(), tracker, menu: UndoMenu::new(ui), keys: Keys::of(scene) }
+    }
+
+    /// An action of the app. Undo and redo are done here (true: taken);
+    /// a widget's change is recorded and still goes to the app (false).
+    pub fn action(&mut self, p: &mut Parts, a: &Action) -> bool {
+        if history::handle_action(&mut self.stack, p, a) {
+            // the timeline may have changed back: the next edit starts here
+            self.keys = Keys::of(p.scene);
+            return true;
+        }
+        if a.event == "change"
+            && let Some(cmd) = self.tracker.change(p.ui, a, field_label(&a.name))
+        {
+            self.stack.record(cmd);
+        }
+        false
+    }
+
+    /// The timeline changed the scene itself: keep the keys before and after.
+    pub fn timeline_event(&mut self, scene: &Timeline, e: &rf_timeline::Event) {
+        let (label, args) = match e {
+            rf_timeline::Event::KeysChanged => ("undo.keys", String::new()),
+            rf_timeline::Event::ValueChanged { track, property } => {
+                let name = scene.tracks.get(*track).and_then(|t| t.properties.get(*property)).map_or("", |p| p.name.as_str());
+                ("undo.value", format!("name={name}"))
+            }
+            _ => return,
+        };
+        let after = Keys::of(scene);
+        let before = std::mem::replace(&mut self.keys, after.clone());
+        self.stack.record(KeysEdit { before, after, label, args });
+    }
+
+    /// Move outliner items (the tree-view asked for it) as an undoable step.
+    pub fn move_items(&mut self, p: &mut Parts, tree: NodeId, mv: TreeMove) {
+        let Some(m) = p.widgets.tree_model(tree) else { return };
+        if !m.can_move(&mv) {
+            return;
+        }
+        let before = mv.items.iter().map(|&i| (i, m.position(i).0, m.position(i).1)).collect();
+        let (label, args) = match mv.items.as_slice() {
+            [one] => ("undo.move-item", format!("name={}", m.item(*one).label.replace([';', '='], " "))),
+            many => ("undo.move-items", format!("n={}", many.len())),
+        };
+        self.stack.seal();
+        self.stack.push(p, MoveItems { tree, mv, before, label, args });
+        self.stack.seal();
+    }
+
+    /// A new press: the next change is a new step (a drag ended).
+    pub fn seal(&mut self) {
+        self.stack.seal();
+    }
+
+    /// Once per frame, after the update: values the app set from code are
+    /// read again, and the Edit menu shows the stack.
+    pub fn frame(&mut self, ui: &mut Ui) {
+        self.tracker.frame(ui);
+        self.menu.update(ui, &self.stack);
+    }
+}
+
+/// The label of a panel field's step: a language key ("field.location").
+/// None: the widget's own accessible name.
+fn field_label(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "transform.location" => "field.location",
+        "transform.rotation" => "field.rotation",
+        "transform.scale" => "field.scale",
+        "material.color" => "field.color",
+        "material.metallic" => "field.metallic",
+        "material.roughness" => "field.roughness",
+        "shading" => "tip.shading",
+        _ => return None,
+    })
+}

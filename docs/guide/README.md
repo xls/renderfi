@@ -30,6 +30,7 @@ rf-widgets = { path = "path/to/renderfi/crates/rf-widgets" }   # forms, menus, d
 rf-platform = { path = "path/to/renderfi/crates/rf-platform" } # a window (optional)
 rf-vulkan = { path = "path/to/renderfi/crates/rf-vulkan" }     # the GPU renderer (optional)
 rf-app = { path = "path/to/renderfi/crates/rf-app" }           # window glue: Vulkan or CPU renderer, key and button mapping (optional)
+rf-app-kit = { path = "path/to/renderfi/crates/rf-app-kit" }   # undo and redo, form validation (optional)
 ```
 
 ### 1. A PNG, with no window
@@ -178,10 +179,11 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, and docking |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
+| [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
-| [cookbook.md](cookbook.md) | 29 complete recipes: forms, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests |
+| [cookbook.md](cookbook.md) | 33 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
 More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm` and `crates/rf-term` (a terminal emulator).

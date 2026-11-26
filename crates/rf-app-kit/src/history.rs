@@ -13,7 +13,8 @@
 //! - [`handle_action`]: the `edit.undo` and `edit.redo` actions (menu
 //!   items, and their shortcuts Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y).
 
-use crate::undo::{Command, UndoStack};
+use crate::undo::{Command, Context, UndoStack};
+use renderfi::locale::fill;
 use renderfi::{Action, Atom, NodeId, Ui, Value, atoms};
 use std::any::Any;
 use std::hash::{Hash, Hasher};
@@ -25,7 +26,7 @@ pub const REDO: &str = "edit.redo";
 
 /// A context that holds a `Ui`, so the commands here work with any
 /// context: a `Ui` itself, or your document struct that owns one.
-pub trait HasUi: 'static {
+pub trait HasUi {
     fn ui(&mut self) -> &mut Ui;
 }
 
@@ -37,7 +38,7 @@ impl HasUi for Ui {
 
 /// Undo or redo for an `edit.undo` or `edit.redo` action. Returns true if
 /// the action was one of them (whether or not there was something to do).
-pub fn handle_action<C: 'static>(stack: &mut UndoStack<C>, cx: &mut C, a: &Action) -> bool {
+pub fn handle_action<C: Context>(stack: &mut UndoStack<C>, cx: &mut C::Of<'_>, a: &Action) -> bool {
     match &*a.name {
         UNDO => {
             stack.undo(cx);
@@ -66,6 +67,7 @@ pub struct SetValue {
     pub target: Target,
     pub before: Value,
     pub after: Value,
+    /// A text, or a language key (see `Command::label`).
     pub label: String,
 }
 
@@ -95,11 +97,14 @@ impl SetValue {
     }
 }
 
-impl<C: HasUi> Command<C> for SetValue {
-    fn apply(&mut self, cx: &mut C) {
+impl<C: Context> Command<C> for SetValue
+where
+    for<'a> C::Of<'a>: HasUi,
+{
+    fn apply(&mut self, cx: &mut C::Of<'_>) {
         self.write(cx.ui(), &self.after);
     }
-    fn revert(&mut self, cx: &mut C) {
+    fn revert(&mut self, cx: &mut C::Of<'_>) {
         self.write(cx.ui(), &self.before);
     }
     fn label(&self) -> &str {
@@ -269,18 +274,27 @@ fn default_label(ui: &Ui, node: NodeId) -> String {
         .unwrap_or_default()
 }
 
+/// A step's label in the active language: the translation of its label
+/// (when the label is a language key) with its placeholders filled, else
+/// the label as it is.
+pub fn shown_label<C: Context>(ui: &Ui, cmd: &dyn Command<C>) -> String {
+    let label = cmd.label();
+    fill(ui.translate(label).unwrap_or(label), cmd.label_args(), &ui.locale()).into_owned()
+}
+
 /// Keeps the Undo and Redo menu items in step with an [`UndoStack`].
 ///
 /// It finds the `menu-item`s (or any nodes) whose `on-click` is
 /// [`UNDO`] and [`REDO`]. Each is disabled when there is nothing to undo
-/// or redo; otherwise its text gets the step's label: the language key
-/// `edit.undo.named` (`Undo {action}`) and `edit.redo.named` with
-/// `text-args="action=Move Cube"`, and the plain text "Undo Move Cube"
-/// for languages without the key. Disabled items also ignore their
-/// shortcut.
+/// or redo (then it also ignores its shortcut); otherwise it reads
+/// "Undo Move Cube": the item's language key with `.named` added
+/// (`edit.undo.named = Rückgängig: {action}`), else its own text and the
+/// label. The label is shown in the active language (see
+/// [`shown_label`]), also after the language changes.
 pub struct UndoMenu {
     items: [Option<Item>; 2],
-    seen: Option<u64>,
+    /// The stack's version and the language at the last update.
+    seen: Option<(u64, Option<String>)>,
 }
 
 /// A menu item and its own text.
@@ -307,29 +321,33 @@ impl UndoMenu {
         (self.items[0].as_ref().map(|i| i.node), self.items[1].as_ref().map(|i| i.node))
     }
 
-    /// Show the stack's state. Cheap when the stack did not change.
-    pub fn update<C: 'static>(&mut self, ui: &mut Ui, stack: &UndoStack<C>) {
-        if self.seen == Some(stack.version()) {
+    /// Show the stack's state. Cheap when neither the stack nor the
+    /// language changed.
+    pub fn update<C: Context>(&mut self, ui: &mut Ui, stack: &UndoStack<C>) {
+        let now = (stack.version(), ui.language().map(str::to_string));
+        if self.seen.as_ref() == Some(&now) {
             return;
         }
-        self.seen = Some(stack.version());
-        for (item, label) in self.items.iter().zip([stack.undo_label(), stack.redo_label()]) {
+        self.seen = Some(now);
+        for (item, cmd) in self.items.iter().zip([stack.undo_command(), stack.redo_command()]) {
             let Some(item) = item else { continue };
             let n = item.node;
-            let _ = ui.set(n, atoms::DISABLED, label.is_none());
-            match label {
-                Some(label) => {
-                    // text-args reads `name=value; ...`
-                    let label = label.replace([';', '='], " ");
-                    let _ = ui.set(n, atoms::TEXT, format!("{} {label}", item.text));
-                    let key = if item.key.is_empty() { String::new() } else { format!("{}.named", item.key) };
-                    let _ = ui.set(n, atoms::TEXT_KEY, key);
-                    let _ = ui.set(n, atoms::TEXT_ARGS, format!("action={label}"));
+            let _ = ui.set(n, atoms::DISABLED, cmd.is_none());
+            match cmd {
+                Some(cmd) => {
+                    let action = shown_label(ui, cmd);
+                    let named = if item.key.is_empty() { None } else { ui.translate(&format!("{}.named", item.key)) };
+                    let text = match named {
+                        Some(t) => t.replace("{action}", &action),
+                        None => format!("{} {action}", ui.translate(&item.key).unwrap_or(&item.text)),
+                    };
+                    // the whole text is made here; the item's own key would replace it
+                    let _ = ui.set(n, atoms::TEXT_KEY, Value::Null);
+                    let _ = ui.set(n, atoms::TEXT, text);
                 }
                 None => {
                     let _ = ui.set(n, atoms::TEXT, item.text.as_str());
                     let _ = ui.set(n, atoms::TEXT_KEY, item.key.as_str());
-                    let _ = ui.set(n, atoms::TEXT_ARGS, Value::Null);
                 }
             }
         }

@@ -3,7 +3,9 @@
 //!   cargo run --release -p modeler
 //!
 //! Keys: menu shortcuts (Ctrl+N/O/S/Q, Ctrl+Z, X in a view...) as shown in
-//! the menus; T = switch theme, L = switch language, Esc = quit,
+//! the menus; Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo panel edits,
+//! timeline key edits and outliner moves (Edit > Undo names the step,
+//! see history.rs); T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
 //! R = back to the first panel layout, Ctrl+Shift+P = the profiler
 //! (frame times, a flame chart of every frame, counters; `RF_PROFILE=1`
@@ -35,6 +37,9 @@
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
+mod history;
+#[cfg(test)]
+mod tests;
 mod views;
 
 use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
@@ -63,11 +68,10 @@ fn main() {
     let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
-    let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None };
     // the widgets (menus, fields, popups, tooltips), and the timeline
     // panel (rf-timeline) with the animation it shows
-    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, app.theme, app.lang);
-    app.views.set_frame(scene.playhead);
+    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
+    let mut app = App::new(&ui, &scene);
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
@@ -129,6 +133,9 @@ fn main() {
                 pf::Event::PointerLeft { .. } => input(&mut ui, &mut widgets, Input::PointerLeave),
                 pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
                     let button = map_button(button);
+                    if pressed {
+                        app.history.seal(); // a new press, a new undo step
+                    }
                     input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
                 pf::Event::Wheel { dx, dy, .. } => input(&mut ui, &mut widgets, Input::Wheel { dx, dy }),
@@ -228,6 +235,8 @@ fn main() {
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
+        // Edit > Undo and Redo follow the history
+        app.history.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
         let timeline_changed = timeline.frame(&mut ui, &scene);
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
@@ -274,9 +283,18 @@ struct App {
     drag_last: (f32, f32),
     /// While the animation plays: when the next frame is due.
     playing: Option<Instant>,
+    /// Undo and redo: panel edits, timeline keys, outliner moves.
+    history: history::History,
 }
 
 impl App {
+    /// The app for a loaded modeler (dark, English).
+    fn new(ui: &Ui, scene: &Timeline) -> App {
+        let mut views = views::Views::new();
+        views.set_frame(scene.playhead);
+        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, history: history::History::new(ui, scene) }
+    }
+
     fn switch_theme(&mut self, ui: &mut Ui) {
         self.theme = if self.theme == "dark" { "light" } else { "dark" };
         modeler::set_theme(ui, self.theme);
@@ -319,6 +337,8 @@ impl App {
 
     /// The user did something in the timeline (it changed `scene` itself).
     fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: rf_timeline::Event) {
+        // key edits are undoable
+        self.history.timeline_event(scene, &e);
         match e {
             rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, frame),
             rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
@@ -329,6 +349,12 @@ impl App {
     /// App logic: what the named actions from the markup do.
     fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, timeline: &mut TimelineView, scene: &mut Timeline, a: &Action) {
         let name = &*a.name;
+        // Edit > Undo and Redo; panel changes are recorded and go on below
+        let mut parts = history::Parts { ui, widgets, timeline, scene };
+        if self.history.action(&mut parts, a) {
+            return;
+        }
+        let history::Parts { ui, widgets, timeline, scene } = parts;
         if name == "anim.frame" && a.event == "change" {
             // the Frame field: the timeline shows the same frame
             let frame = number::value(ui, a.node);
@@ -336,7 +362,7 @@ impl App {
             return;
         }
         if name.starts_with("outliner.") {
-            self.outliner(ui, widgets, a);
+            self.outliner(history::Parts { ui, widgets, timeline, scene }, a);
             return;
         }
         if a.event == "change" {
@@ -398,7 +424,8 @@ impl App {
     }
 
     /// The outliner (a tree-view with a TreeModel) and its search box.
-    fn outliner(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
+    fn outliner(&mut self, parts: history::Parts, a: &Action) {
+        let history::Parts { ui, widgets, timeline, scene } = parts;
         let tree = modeler::outliner_node(ui);
         let name = a.name.strip_prefix("outliner.").unwrap_or_default();
         match (name, a.event) {
@@ -416,12 +443,11 @@ impl App {
                 println!("outliner: {} selected", m.selection().len());
             }
             ("move", _) => {
-                // the tree only asks; the app moves the items in its model
-                if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned()
-                    && let Some(model) = widgets.tree_model_mut(tree)
-                {
-                    model.apply_move(&m);
+                // the tree only asks; the app moves the items in its model,
+                // as a step that can be undone
+                if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned() {
                     println!("outliner: moved {} item(s) {:?}", m.items.len(), m.position);
+                    self.history.move_items(&mut history::Parts { ui, widgets, timeline, scene }, tree, m);
                 }
             }
             ("rename" | "toggle", _) => println!("outliner: {:?}", widgets.tree_event(tree)),

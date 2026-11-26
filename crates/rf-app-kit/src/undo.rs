@@ -16,23 +16,61 @@
 //!   [`UndoStack::is_dirty`] says whether there are unsaved changes, also
 //!   after undoing back to the saved state.
 //!
-//! The context `C` is what commands change: your document, a `Ui`, or a
-//! struct that holds both. The stack never looks inside it.
+//! The context is what commands change: your document, a `Ui`, or both.
+//! The stack never looks inside it. [`Context`] names its type: for a
+//! document you own, use `UndoStack<Owned<Doc>>` and commands get a
+//! `&mut Doc`. When the parts live in different variables, a context can
+//! be a struct of borrows made for each call (see [`Context`]).
 
 use std::any::Any;
+use std::marker::PhantomData;
 use std::time::{Duration, Instant};
+
+/// Names the type that commands change, given to them for each call as
+/// `&mut C::Of<'_>`. It may borrow:
+///
+/// ```
+/// # use rf_app_kit::undo::Context;
+/// struct Scene { names: Vec<String> }
+/// struct Selection { items: Vec<usize> }
+/// /// The parts an editor's commands change, borrowed for one call.
+/// struct Parts<'a> { scene: &'a mut Scene, selection: &'a mut Selection }
+/// struct Editor;
+/// impl Context for Editor {
+///     type Of<'a> = Parts<'a>;
+/// }
+/// // stack.undo(&mut Parts { scene: &mut scene, selection: &mut selection });
+/// ```
+pub trait Context: 'static {
+    type Of<'a>;
+}
+
+/// The context for a value you own: commands of `UndoStack<Owned<Doc>>`
+/// get a `&mut Doc`.
+pub struct Owned<T>(PhantomData<fn() -> T>);
+
+impl<T: 'static> Context for Owned<T> {
+    type Of<'a> = T;
+}
 
 /// One change that can be undone.
 ///
 /// `Command<C>: Any`, so [`Command::merge`] can look at the concrete type
 /// of the next command with `next.downcast_ref::<Self>()`.
-pub trait Command<C>: Any {
+pub trait Command<C: Context>: Any {
     /// Make the change (again, for redo).
-    fn apply(&mut self, cx: &mut C);
+    fn apply(&mut self, cx: &mut C::Of<'_>);
     /// Take the change back.
-    fn revert(&mut self, cx: &mut C);
-    /// What the menu shows after "Undo": "Move Cube".
+    fn revert(&mut self, cx: &mut C::Of<'_>);
+    /// What the menu shows after "Undo": "Move Cube". It can be a language
+    /// key instead (`undo.move`): a menu shows its translation when the
+    /// active language has the key, with [`Command::label_args`] filled in.
     fn label(&self) -> &str;
+    /// Placeholder values for a label that is a language key, like
+    /// `text-args`: "name=Cube".
+    fn label_args(&self) -> &str {
+        ""
+    }
     /// Commands with the same key may merge into one step (see
     /// [`Command::merge`]). None: never merge.
     fn merge_key(&self) -> Option<u64> {
@@ -74,18 +112,18 @@ impl Default for Limit {
 }
 
 /// Commands that are done and undone as one step: a transaction.
-pub struct Group<C> {
+pub struct Group<C: Context> {
     pub label: String,
     pub commands: Vec<Box<dyn Command<C>>>,
 }
 
-impl<C: 'static> Command<C> for Group<C> {
-    fn apply(&mut self, cx: &mut C) {
+impl<C: Context> Command<C> for Group<C> {
+    fn apply(&mut self, cx: &mut C::Of<'_>) {
         for c in &mut self.commands {
             c.apply(cx);
         }
     }
-    fn revert(&mut self, cx: &mut C) {
+    fn revert(&mut self, cx: &mut C::Of<'_>) {
         for c in self.commands.iter_mut().rev() {
             c.revert(cx);
         }
@@ -101,7 +139,7 @@ impl<C: 'static> Command<C> for Group<C> {
     }
 }
 
-struct Step<C> {
+struct Step<C: Context> {
     cmd: Box<dyn Command<C>>,
     /// When it last took a command (merging is measured from here).
     at: Instant,
@@ -110,7 +148,7 @@ struct Step<C> {
 }
 
 /// Done and undone commands. See the [module docs](self).
-pub struct UndoStack<C> {
+pub struct UndoStack<C: Context> {
     done: Vec<Step<C>>,
     /// The next one to redo is last.
     undone: Vec<Step<C>>,
@@ -124,13 +162,13 @@ pub struct UndoStack<C> {
     version: u64,
 }
 
-impl<C: 'static> Default for UndoStack<C> {
+impl<C: Context> Default for UndoStack<C> {
     fn default() -> Self {
         UndoStack::new()
     }
 }
 
-impl<C: 'static> UndoStack<C> {
+impl<C: Context> UndoStack<C> {
     /// An empty stack: [`Limit::default`], a merge window of one second,
     /// and clean (nothing to save).
     pub fn new() -> UndoStack<C> {
@@ -155,12 +193,12 @@ impl<C: 'static> UndoStack<C> {
     // ---- adding ---------------------------------------------------------------
 
     /// Apply a command and keep it.
-    pub fn push(&mut self, cx: &mut C, cmd: impl Command<C>) {
+    pub fn push(&mut self, cx: &mut C::Of<'_>, cmd: impl Command<C>) {
         self.push_boxed(cx, Box::new(cmd));
     }
 
     /// Like [`UndoStack::push`] for a boxed command.
-    pub fn push_boxed(&mut self, cx: &mut C, mut cmd: Box<dyn Command<C>>) {
+    pub fn push_boxed(&mut self, cx: &mut C::Of<'_>, mut cmd: Box<dyn Command<C>>) {
         cmd.apply(cx);
         self.record_at(cmd, Instant::now());
     }
@@ -243,7 +281,7 @@ impl<C: 'static> UndoStack<C> {
     }
 
     /// End the innermost transaction and revert its commands.
-    pub fn cancel(&mut self, cx: &mut C) {
+    pub fn cancel(&mut self, cx: &mut C::Of<'_>) {
         if let Some(mut group) = self.open.pop() {
             group.revert(cx);
         }
@@ -258,7 +296,7 @@ impl<C: 'static> UndoStack<C> {
 
     /// Revert the newest step. Open transactions are committed first.
     /// Returns false when there is nothing to undo.
-    pub fn undo(&mut self, cx: &mut C) -> bool {
+    pub fn undo(&mut self, cx: &mut C::Of<'_>) -> bool {
         while self.in_transaction() {
             self.commit();
         }
@@ -271,7 +309,7 @@ impl<C: 'static> UndoStack<C> {
     }
 
     /// Apply the step undone last. Returns false when there is nothing to redo.
-    pub fn redo(&mut self, cx: &mut C) -> bool {
+    pub fn redo(&mut self, cx: &mut C::Of<'_>) -> bool {
         let Some(mut step) = self.undone.pop() else { return false };
         step.cmd.apply(cx);
         self.done.push(step);
@@ -295,6 +333,16 @@ impl<C: 'static> UndoStack<C> {
     /// The label of the step [`UndoStack::redo`] would apply.
     pub fn redo_label(&self) -> Option<&str> {
         self.undone.last().map(|s| s.cmd.label())
+    }
+
+    /// The step [`UndoStack::undo`] would revert.
+    pub fn undo_command(&self) -> Option<&dyn Command<C>> {
+        self.done.last().map(|s| &*s.cmd)
+    }
+
+    /// The step [`UndoStack::redo`] would apply.
+    pub fn redo_command(&self) -> Option<&dyn Command<C>> {
+        self.undone.last().map(|s| &*s.cmd)
     }
 
     /// Labels of the done steps, oldest first (for a history panel).
@@ -369,7 +417,7 @@ impl<C: 'static> UndoStack<C> {
 }
 
 /// Merge `next` into `last` if they have the same key and `last` agrees.
-fn merge_into<C: 'static>(last: Option<&mut Box<dyn Command<C>>>, next: &dyn Command<C>) -> bool {
+fn merge_into<C: Context>(last: Option<&mut Box<dyn Command<C>>>, next: &dyn Command<C>) -> bool {
     let Some(last) = last else { return false };
     match (last.merge_key(), next.merge_key()) {
         (Some(a), Some(b)) if a == b => last.merge(next as &dyn Any),
@@ -401,7 +449,7 @@ mod tests {
         }
     }
 
-    impl Command<Doc> for Set {
+    impl Command<Owned<Doc>> for Set {
         fn apply(&mut self, d: &mut Doc) {
             d.values.insert(self.key, self.after);
         }
@@ -429,13 +477,13 @@ mod tests {
     }
 
     /// Push (apply and keep) a change now.
-    fn p(stack: &mut UndoStack<Doc>, doc: &mut Doc, key: &'static str, v: i32) {
+    fn p(stack: &mut UndoStack<Owned<Doc>>, doc: &mut Doc, key: &'static str, v: i32) {
         let c = Set::new(doc, key, v);
         stack.push(doc, c);
     }
 
     /// Apply and record a change made at `at`.
-    fn set(stack: &mut UndoStack<Doc>, doc: &mut Doc, key: &'static str, v: i32, at: Instant) {
+    fn set(stack: &mut UndoStack<Owned<Doc>>, doc: &mut Doc, key: &'static str, v: i32, at: Instant) {
         let mut c = Set::new(doc, key, v);
         c.apply(doc);
         stack.record_at(Box::new(c), at);
@@ -443,7 +491,7 @@ mod tests {
 
     #[test]
     fn undo_redo_and_labels() {
-        let (mut s, mut d) = (UndoStack::new(), Doc::default());
+        let (mut s, mut d) = (UndoStack::<Owned<Doc>>::new(), Doc::default());
         assert!(!s.can_undo() && !s.undo(&mut d) && !s.redo(&mut d));
         p(&mut s, &mut d, "x", 1);
         s.seal();
@@ -463,7 +511,7 @@ mod tests {
 
     #[test]
     fn merging_in_a_time_window() {
-        let (mut s, mut d) = (UndoStack::new(), Doc::default());
+        let (mut s, mut d) = (UndoStack::<Owned<Doc>>::new(), Doc::default());
         let t0 = Instant::now();
         let ms = |n| t0 + Duration::from_millis(n);
         // a drag: many changes of x, each soon after the last
@@ -495,7 +543,7 @@ mod tests {
 
     #[test]
     fn transactions() {
-        let (mut s, mut d) = (UndoStack::new(), Doc::default());
+        let (mut s, mut d) = (UndoStack::<Owned<Doc>>::new(), Doc::default());
         s.begin("Move Cube");
         p(&mut s, &mut d, "x", 1);
         p(&mut s, &mut d, "y", 2);
@@ -525,7 +573,7 @@ mod tests {
 
     #[test]
     fn limits() {
-        let (mut s, mut d) = (UndoStack::new(), Doc::default());
+        let (mut s, mut d) = (UndoStack::<Owned<Doc>>::new(), Doc::default());
         s.set_merge_window(Duration::ZERO);
         s.set_limit(Limit { steps: 3, bytes: usize::MAX });
         for v in 1..=5 {
@@ -547,7 +595,7 @@ mod tests {
 
     #[test]
     fn clean_and_dirty() {
-        let (mut s, mut d) = (UndoStack::new(), Doc::default());
+        let (mut s, mut d) = (UndoStack::<Owned<Doc>>::new(), Doc::default());
         s.set_merge_window(Duration::ZERO);
         assert!(!s.is_dirty());
         p(&mut s, &mut d, "x", 1);

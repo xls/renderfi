@@ -10,7 +10,7 @@ use common::{Harness, base_ui};
 use renderfi::locale::{Date, DateTime, Digits, Locale};
 use renderfi::{Action, Key, Modifiers, Ui, Value, atoms};
 use rf_app_kit::history::{self, UndoMenu, ValueTracker};
-use rf_app_kit::{Command, Forms, Limit, Message, UndoStack};
+use rf_app_kit::{Command, Forms, Limit, Message, Owned, UndoStack};
 use std::any::Any;
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ impl Move {
     }
 }
 
-impl Command<Drawing> for Move {
+impl Command<Owned<Drawing>> for Move {
     fn apply(&mut self, d: &mut Drawing) {
         (d.shapes[self.shape].1, d.shapes[self.shape].2) = self.to;
     }
@@ -73,7 +73,7 @@ impl Command<Drawing> for Move {
 
 pub fn commands() {
     let mut doc = Drawing { shapes: vec![("Cube".into(), 0.0, 0.0), ("Light".into(), 5.0, 5.0)] };
-    let mut stack: UndoStack<Drawing> = UndoStack::new();
+    let mut stack: UndoStack<Owned<Drawing>> = UndoStack::new();
     stack.set_limit(Limit { steps: 200, bytes: 16 << 20 });
     stack.set_merge_window(Duration::from_millis(800));
 
@@ -125,13 +125,13 @@ const EDITOR: &str = r##"
 /// An editor whose only document is the UI's data and widgets: undo comes for free.
 pub struct Editor {
     pub h: Harness,
-    pub stack: UndoStack<Ui>,
+    pub stack: UndoStack<Owned<Ui>>,
     pub tracker: ValueTracker,
     pub menu: UndoMenu,
 }
 
 impl Editor {
-    pub fn new() -> Editor {
+    pub fn open() -> Editor {
         let mut ui = base_ui();
         ui.set_data("box.width", 120.0);
         let h = Harness::new(ui, EDITOR, (420.0, 200.0));
@@ -170,7 +170,7 @@ impl Editor {
 // endregion
 
 fn undo_editor() {
-    let mut e = Editor::new();
+    let mut e = Editor::open();
     let ctrl = Modifiers { ctrl: true, ..Default::default() };
     let a = e.h.press_on("width", Key::Up);
     e.handle(a);
