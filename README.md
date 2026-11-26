@@ -112,6 +112,7 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-text` | OpenType parsing, kerning, rich-text layout, hit testing |
 | `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`), CPU 3D views (`soft3d`) |
 | `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
+| `crates/rf-d3d12` | Direct3D 12 backend (Windows; written, not yet run: see `docs/platforms/windows.md`) |
 | `crates/rf-platform` | windows and input: Wayland, X11, headless |
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
 | `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, time ruler, tooltip |

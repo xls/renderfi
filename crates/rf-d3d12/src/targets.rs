@@ -313,9 +313,14 @@ mod tests {
     /// (Here, because only this crate has Direct3D bindings to draw with.)
     #[test]
     fn a_custom_renderer_fills_its_target() {
-        let Ok(mut gpu) = D3d12Renderer::new(&D3d12Options::default()) else {
-            eprintln!("SKIPPED: no Direct3D 12 device");
-            return;
+        let mut gpu = match D3d12Renderer::new(&D3d12Options::default()) {
+            Ok(gpu) => gpu,
+            // a shader that does not compile is our bug, not a missing GPU
+            Err(e @ Error::Shader(_)) => panic!("{e}"),
+            Err(e) => {
+                eprintln!("SKIPPED: no Direct3D 12 device ({e})");
+                return;
+            }
         };
         let device = Expected(gpu.gpu.device.as_raw());
         let calls = Arc::new(AtomicU32::new(0));
