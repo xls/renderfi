@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 0)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 1)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -908,6 +908,9 @@ typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char*
 typedef RfResult (RF_CALL *PFN_rfSetAssetBundle)(RfContext context, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetAssetDirectory)(RfContext context, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfLoadMarkupFile)(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
+typedef RfResult (RF_CALL *PFN_rfLoadComponents)(RfContext context, const char* source, size_t sourceLength);
+typedef RfResult (RF_CALL *PFN_rfLoadComponentsFile)(RfContext context, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfEnumerateComponents)(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
 typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
@@ -1296,6 +1299,22 @@ RF_API RfResult RF_CALL rfSetAssetDirectory(RfContext context, const char* path,
  * pRoot (out)
  */
 RF_API RfResult RF_CALL rfLoadMarkupFile(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
+
+/* Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. [thread: owner]
+ * source (in, len=sourceLength): Markup with <component> elements.
+ */
+RF_API RfResult RF_CALL rfLoadComponents(RfContext context, const char* source, size_t sourceLength);
+
+/* Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing. [thread: owner]
+ * path (in, len=pathLength): Path in the assets, like 'ui/card.rfml'.
+ */
+RF_API RfResult RF_CALL rfLoadComponentsFile(RfContext context, const char* path, size_t pathLength);
+
+/* The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo. [thread: owner]
+ * pCount (inout)
+ * pTypes (out, len=pCount, optional)
+ */
+RF_API RfResult RF_CALL rfEnumerateComponents(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
 
 /* Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings. [thread: owner]
  * name (in, len=nameLength)

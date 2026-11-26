@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002000 // 0.2.0
+public let headerVersion: UInt32 = 0x00002001 // 0.2.1
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -814,6 +814,30 @@ public final class Context {
         let res__ = try check(rfLoadMarkupFile(handle, path_, path_.count - 1, &pRoot_), "rfLoadMarkupFile")
         _ = res__
         return Node(pRoot_)
+    }
+
+    /// Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template.
+    @discardableResult public func loadComponents(_ source: String) throws -> Int32 {
+        let source_ = Array(source.utf8CString)
+        let res__ = try check(rfLoadComponents(handle, source_, source_.count - 1), "rfLoadComponents")
+        return res__
+    }
+
+    /// Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing.
+    @discardableResult public func loadComponentsFile(_ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try check(rfLoadComponentsFile(handle, path_, path_.count - 1), "rfLoadComponentsFile")
+        return res__
+    }
+
+    /// The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo.
+    public func enumerateComponents() throws -> [RfTypeId] {
+        var pCount_: UInt32 = 0
+        _ = try check(rfEnumerateComponents(handle, &pCount_, nil), "rfEnumerateComponents")
+        var buf__ = [RfTypeId](repeating: RfTypeId(), count: Int(pCount_))
+        let res__ = try check(rfEnumerateComponents(handle, &pCount_, &buf__), "rfEnumerateComponents")
+        _ = res__
+        return Array(buf__.prefix(Int(pCount_)))
     }
 
     /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.

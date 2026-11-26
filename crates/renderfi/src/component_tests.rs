@@ -71,6 +71,8 @@ fn a_component_is_a_reflected_type() {
     assert_eq!(prop("tint").default, Value::Color(0xFFFF_0000));
     assert_eq!(prop("size").kind.name(), "enum");
     assert_eq!(prop("on-visit").kind, Kind::String);
+    let visit = ui.context().lookup_atom("visit").unwrap();
+    assert!(info.events.iter().any(|e| e.name == visit && e.handler == ui.context().lookup_atom("on-visit").unwrap()));
     // `role` is a new default of the base type's property
     assert_eq!(prop("role").default, Value::Atom(ui.context().lookup_atom("group").unwrap()));
     // a name that is a type already is refused
