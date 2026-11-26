@@ -8,7 +8,7 @@ mod common;
 
 use common::{DARK, Harness, LIGHT};
 use renderfi::{Input, Modifiers, PointerButton};
-use rf_timeline::{Mode, demo};
+use rf_timeline::{GraphKind, Mode, demo};
 use std::time::Instant;
 
 const W: f32 = 1600.0;
@@ -66,6 +66,12 @@ fn shots(theme: &str, css: &str) {
     h.click_with(h.center(keys[1]), shift);
     h.move_to(h.center(keys[3]));
     h.png(&format!("out/timeline-curve-{theme}.png"));
+
+    // the same as a speed graph, with the influence handles of a key
+    h.view.set_graph_kind(&mut h.ui, &h.model, GraphKind::Speed).unwrap();
+    let keys = h.nodes_of_type("tl-graph-key");
+    h.click(h.center(keys[1]));
+    h.png(&format!("out/timeline-speed-{theme}.png"));
 }
 
 /// Layout times of the common steps, on a timeline with 400 keys.

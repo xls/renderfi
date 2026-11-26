@@ -29,7 +29,7 @@ impl Driver for ModelerApp {
 
     fn frame(&mut self, ui: &mut Ui) -> bool {
         let Modeler { widgets, timeline, scene, .. } = &mut self.m;
-        widgets.frame(ui) | timeline.frame(ui, scene) | self.dock.frame(ui)
+        widgets.frame(ui) | timeline.frame(ui, widgets, scene) | self.dock.frame(ui)
     }
 
     fn wake_at(&self) -> Option<f64> {

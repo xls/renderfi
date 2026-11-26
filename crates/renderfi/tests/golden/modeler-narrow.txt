@@ -294,11 +294,11 @@ box #root [0 0 860x640]
                   svg .tl-search-icon [0 298 0x0] src="tl-search"
                   input .tl-search [0 298 0x0] on-change="timeline:search" placeholder="Search" placeholder-key="timeline.search"
                 box .tl-tools [112 303 86x20]
-                  button .tl-tool [112 303 20x20] on-click="timeline:tool" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"
+                  button .tl-tool .tl-shy-btn [112 303 20x20] checked=false on-click="timeline:hide-shy" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"
                     svg [115 306 14x14] src="tl-shy"
-                  button .tl-tool [134 303 20x20] on-click="timeline:tool" tooltip="Frame blending" tooltip-key="timeline.tip.blend"
+                  button .tl-tool .tl-blend-btn [134 303 20x20] checked=false on-click="timeline:frame-blending" tooltip="Frame blending" tooltip-key="timeline.tip.blend"
                     svg [137 306 14x14] src="tl-blend"
-                  button .tl-tool [156 303 20x20] on-click="timeline:tool" tooltip="Motion blur" tooltip-key="timeline.tip.blur"
+                  button .tl-tool .tl-blur-btn [156 303 20x20] checked=false on-click="timeline:motion-blur" tooltip="Motion blur" tooltip-key="timeline.tip.blur"
                     svg [159 306 14x14] src="tl-blur"
                   button .tl-tool .tl-snap-btn [178 303 20x20] checked=true on-click="timeline:snap" tooltip="Snap keys to the playhead and markers" tooltip-key="timeline.tip.snap"
                     svg [181 306 14x14] src="tl-snap"
@@ -318,7 +318,8 @@ box #root [0 0 860x640]
                   svg .tl-col-icon [56 330 14x14] src="tl-lock"
                 box .tl-label .tl-col-label [78 331.5 11x11]
                 text .tl-num [95 330.5 16x13] text="#"
-                text .tl-col-name [151 330.5 123x13] text="Layer Name" text-key="timeline.col.name" shown="Layer Name"
+                text .tl-col-name [151 330.5 101x13] text="Layer Name" text-key="timeline.col.name" shown="Layer Name"
+                svg .tl-col-icon .tl-shy [258 330 14x14] src="tl-shy"
                 text .tl-mode .tl-col [0 328 0x0] text="Mode" text-key="timeline.col.mode" shown="Mode"
                 text .tl-t .tl-col [0 328 0x0] text="T"
                 text .tl-matte .tl-col [0 328 0x0] text="Track Matte" text-key="timeline.col.matte" shown="Track Matte"
@@ -334,8 +335,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 351 16x14] text="1"
                   svg .tl-twirl [115 351 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl-open"
                   svg .tl-type [133 351 14x14] src="tl-type-text"
-                  box .tl-name [151 351 123x14]
+                  box .tl-name [151 351 101x14]
                     text [151 351 22x14] text="Title"
+                  svg .tl-switch .tl-shy [258 351 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [0 346 0x0] label="Mode" on-change="timeline:mode" value="Normal"
                     select-text [0 346 0x0] text="Normal"
                     svg .select-arrow [0 346 0x0] src="rf-down"
@@ -359,7 +361,7 @@ box #root [0 0 860x640]
                     option [0 346 0x0] text="2. Mask" value="1"
                     option [0 346 0x0] text="3. Camera Rig" value="2"
                     option [0 346 0x0] text="4. Background" value="3"
-                  svg .tl-whip [278 351 14x14] src="tl-whip"
+                  svg .tl-whip [278 351 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [296 349 96x18] label="Parent" on-change="timeline:parent" value=""
                     select-text [303 351.5 70x13] text=""
                     svg .select-arrow [377 352 12x12] src="rf-down"
@@ -421,8 +423,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 422 16x14] text="2"
                   svg .tl-twirl [115 422 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl-open"
                   svg .tl-type [133 422 14x14] src="tl-type-shape"
-                  box .tl-name [151 422 123x14]
+                  box .tl-name [151 422 101x14]
                     text [151 422 28x14] text="Mask"
+                  svg .tl-switch .tl-shy [258 422 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [0 417 0x0] label="Mode" on-change="timeline:mode" value="Screen"
                     select-text [0 417 0x0] text="Screen"
                     svg .select-arrow [0 417 0x0] src="rf-down"
@@ -446,7 +449,7 @@ box #root [0 0 860x640]
                     option [0 417 0x0] text="1. Title" value="0"
                     option [0 417 0x0] text="3. Camera Rig" value="2"
                     option [0 417 0x0] text="4. Background" value="3"
-                  svg .tl-whip [278 422 14x14] src="tl-whip"
+                  svg .tl-whip [278 422 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [296 420 96x18] label="Parent" on-change="timeline:parent" value="2"
                     select-text [303 422.5 70x13] text="3. Camera Rig"
                     svg .select-arrow [377 423 12x12] src="rf-down"
@@ -500,8 +503,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 493 16x14] text="3"
                   svg .tl-twirl [115 493 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 493 14x14] src="tl-type-null"
-                  box .tl-name [151 493 123x14]
+                  box .tl-name [151 493 101x14]
                     text [151 493 60x14] text="Camera Rig"
+                  svg .tl-switch .tl-shy [258 493 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [0 488 0x0] label="Mode" on-change="timeline:mode" value="Normal"
                     select-text [0 488 0x0] text="Normal"
                     svg .select-arrow [0 488 0x0] src="rf-down"
@@ -525,7 +529,7 @@ box #root [0 0 860x640]
                     option [0 488 0x0] text="1. Title" value="0"
                     option [0 488 0x0] text="2. Mask" value="1"
                     option [0 488 0x0] text="4. Background" value="3"
-                  svg .tl-whip [278 493 14x14] src="tl-whip"
+                  svg .tl-whip [278 493 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [296 491 96x18] label="Parent" on-change="timeline:parent" value=""
                     select-text [303 493.5 70x13] text=""
                     svg .select-arrow [377 494 12x12] src="rf-down"
@@ -543,8 +547,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 518 16x14] text="4"
                   svg .tl-twirl [115 518 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 518 14x14] src="tl-type-solid"
-                  box .tl-name [151 518 123x14]
+                  box .tl-name [151 518 101x14]
                     text [151 518 63x14] text="Background"
+                  svg .tl-switch .tl-shy [258 518 14x14] checked=false label="Shy" on-click="timeline:shy" src="tl-shy"
                   select .tl-mode [0 513 0x0] label="Mode" on-change="timeline:mode" value="Normal"
                     select-text [0 513 0x0] text="Normal"
                     svg .select-arrow [0 513 0x0] src="rf-down"
@@ -568,7 +573,7 @@ box #root [0 0 860x640]
                     option [0 513 0x0] text="1. Title" value="0"
                     option [0 513 0x0] text="2. Mask" value="1"
                     option [0 513 0x0] text="3. Camera Rig" value="2"
-                  svg .tl-whip [278 518 14x14] src="tl-whip"
+                  svg .tl-whip [278 518 14x14] label="Pick whip: drag onto a layer to make it the parent" on-drag="timeline:whip" src="tl-whip"
                   select .tl-parent [296 516 96x18] label="Parent" on-change="timeline:parent" value=""
                     select-text [303 518.5 70x13] text=""
                     svg .select-arrow [377 519 12x12] src="rf-down"
@@ -586,8 +591,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 572 16x14] text="5"
                   svg .tl-twirl .tl-empty [115 572 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 572 14x14] src="tl-type-footage"
-                  box .tl-name [151 572 123x14]
+                  box .tl-name [151 572 101x14]
                     text [151 572 69x14] text="Interview-HD"
+                  box .tl-shy [258 572 14x14]
                   box .tl-mode .tl-meter [0 538 0x0]
                     box .tl-meter-fill [0 538 0x0] width=69%
                   box .tl-t [0 538 0x0]
@@ -604,8 +610,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 645 16x14] text="6"
                   svg .tl-twirl .tl-empty [115 645 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 645 14x14] src="tl-type-audio"
-                  box .tl-name [151 645 123x14]
+                  box .tl-name [151 645 101x14]
                     text [151 645 92x14] text="Special People-SD"
+                  box .tl-shy [258 645 14x14]
                   box .tl-mode .tl-meter [0 621 0x0]
                     box .tl-meter-fill [0 621 0x0] width=35%
                   box .tl-t [0 621 0x0]
@@ -622,8 +629,9 @@ box #root [0 0 860x640]
                   text .tl-num [95 708 16x14] text="7"
                   svg .tl-twirl .tl-empty [115 708 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
                   svg .tl-type [133 708 14x14] src="tl-type-audio"
-                  box .tl-name [151 708 123x14]
+                  box .tl-name [151 708 101x14]
                     text [151 708 52x14] text="Untitled-7"
+                  box .tl-shy [258 708 14x14]
                   box .tl-mode .tl-meter [0 684 0x0]
                     box .tl-meter-fill [0 684 0x0] width=0%
                   box .tl-t [0 684 0x0]
@@ -710,9 +718,9 @@ box #root [0 0 860x640]
                     box .tl-work-line [408.35547 336 357.03125x2]
                     box .tl-work-handle .tl-start [408.35547 336 6x8] on-drag="timeline:work-start"
                     box .tl-work-handle .tl-end [759.3867 336 6x8] on-drag="timeline:work-end"
-                  button .tl-marker [492.11328 334 11x11] color=#e0a030ff left=20.703125% tooltip="Intro"
+                  button .tl-marker [492.11328 334 11x11] color=#e0a030ff left=20.703125% on-drag="timeline:marker" tooltip="Intro"
                     svg [492.11328 334 11x11] src="tl-marker"
-                  button .tl-marker [670.6289 334 11x11] color=#d05050ff left=59.765625% tooltip="Drop"
+                  button .tl-marker [670.6289 334 11x11] color=#d05050ff left=59.765625% on-drag="timeline:marker" tooltip="Drop"
                     svg [670.6289 334 11x11] src="tl-marker"
               box .tl-view [403 346 457x250]
                 box .tl-lanes [403 346 457x250] on-click="timeline:lanes" on-drag="timeline:lanes"
@@ -781,6 +789,8 @@ box #root [0 0 860x640]
                   box .tl-graph-labels [403 346 0x0]
                   box .tl-scaled .tl-graph-world [403 346 0x0] left=-0% width=100%
                   box .tl-graph-tools [403 346 0x0]
+                    button .tl-tool .tl-graph-kind [403 346 0x0] on-click="timeline:graph-kind" tooltip="Speed graph (off: value graph)" tooltip-key="timeline.tip.speed"
+                      svg [403 346 0x0] src="tl-speed"
                     button .tl-tool [403 346 0x0] on-click="timeline:fit" tooltip="Fit all curves to the view" tooltip-key="timeline.tip.fit"
                       svg [403 346 0x0] src="tl-fit"
                 box .tl-marquee [403 346 0x0] display=none

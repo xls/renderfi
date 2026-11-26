@@ -50,13 +50,41 @@ impl Interp {
     }
 }
 
-/// A bezier handle: the offset of the control point from its key.
+/// A bezier handle: the offset of the control point from its key, per
+/// value of the property. Each value has its own time offset, so the x
+/// and y of a Position (or a Scale) can ease in their own way.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Handle {
     /// Frames. Negative for an in handle, positive for an out handle.
-    pub dt: f64,
-    /// Value offset, per value of the property.
+    pub dt: Vector,
+    /// Value offset.
     pub dv: Vector,
+}
+
+impl Handle {
+    /// A handle with the same time offset for every value.
+    pub fn new(dt: f64, dv: &[f64]) -> Handle {
+        Handle { dt: [dt; MAX_DIMS], dv: vector(dv) }
+    }
+
+    /// The slope of value `d` (value per frame). A handle with no time
+    /// offset counts as a very short one.
+    pub fn slope(&self, d: usize) -> f64 {
+        let dt = self.dt[d];
+        self.dv[d] / if dt.abs() < 1e-6 { 1e-6f64.copysign(dt) } else { dt }
+    }
+}
+
+/// The speed into or out of a key and how far its handle reaches, as in
+/// After Effects' Keyframe Velocity dialog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ease {
+    /// Value per frame. For one value it has a sign (going down is
+    /// negative); for several values it is the length of the velocity.
+    pub speed: f64,
+    /// How far the handle reaches towards the other key: 0..1 of the time
+    /// between them (1/3 is a plain curve, 0.75 a strong ease).
+    pub influence: f64,
 }
 
 /// A value at a time, and how the curve arrives and leaves.
@@ -71,6 +99,11 @@ pub struct Keyframe {
     pub handle_in: Handle,
     /// Used when `interp_out` is [`Interp::Bezier`].
     pub handle_out: Handle,
+    /// Continuous bezier: the in and out handles stay on one line, so
+    /// moving one moves the other. False is a broken tangent: each handle
+    /// moves alone. Easy ease and auto bezier keys act as continuous too
+    /// (see [`Property::linked`]).
+    pub continuous: bool,
     pub selected: bool,
     /// Stays the same when keys move and are sorted again.
     id: u32,
@@ -86,6 +119,7 @@ impl Keyframe {
             interp_out: Interp::Linear,
             handle_in: Handle::default(),
             handle_out: Handle::default(),
+            continuous: false,
             selected: false,
             id: 0,
         }
@@ -110,8 +144,14 @@ impl Keyframe {
     pub fn bezier(mut self, handle_in: (f64, f64), handle_out: (f64, f64)) -> Keyframe {
         self.interp_in = Interp::Bezier;
         self.interp_out = Interp::Bezier;
-        self.handle_in = Handle { dt: handle_in.0, dv: vector(&[handle_in.1]) };
-        self.handle_out = Handle { dt: handle_out.0, dv: vector(&[handle_out.1]) };
+        self.handle_in = Handle::new(handle_in.0, &[handle_in.1]);
+        self.handle_out = Handle::new(handle_out.0, &[handle_out.1]);
+        self
+    }
+
+    /// Make the tangent continuous (see [`Keyframe::continuous`]).
+    pub fn smooth(mut self) -> Keyframe {
+        self.continuous = true;
         self
     }
 
@@ -147,23 +187,56 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// The four bezier points of value `d`: (times, values).
+    pub fn points(&self, d: usize) -> ([f64; 4], [f64; 4]) {
+        let (v0, v1) = (self.v0[d], self.v1[d]);
+        ([self.t0, self.t0 + self.out.dt[d], self.t1 + self.inn.dt[d], self.t1], [v0, v0 + self.out.dv[d], v1 + self.inn.dv[d], v1])
+    }
+
+    /// Run `f(d, s, times, values)` for every value, with `s` the curve's
+    /// parameter at `time`. Values with the same handle times share one solve.
+    fn each_dim(&self, time: f64, dims: usize, mut f: impl FnMut(usize, f64, &[f64; 4], &[f64; 4])) {
+        let mut last: Option<([f64; 4], f64)> = None;
+        for d in 0..dims {
+            let (x, v) = self.points(d);
+            let s = match last {
+                Some((lx, s)) if lx == x => s,
+                _ => solve(x[0], x[1], x[2], x[3], time),
+            };
+            last = Some((x, s));
+            f(d, s, &x, &v);
+        }
+    }
+
     /// The values at `time` (inside the segment).
     pub fn at(&self, time: f64, dims: usize) -> Vector {
         if self.hold {
             return self.v0;
         }
-        let span = self.t1 - self.t0;
-        if span <= 0.0 {
+        if self.t1 - self.t0 <= 0.0 {
             return self.v1;
         }
-        // the curve's parameter where its time is `time`
-        let (x1, x2) = (self.t0 + self.out.dt, self.t1 + self.inn.dt);
-        let s = solve(self.t0, x1, x2, self.t1, time);
-        let mut v = self.v0;
-        for (d, out) in v.iter_mut().enumerate().take(dims) {
-            *out = cubic(self.v0[d], self.v0[d] + self.out.dv[d], self.v1[d] + self.inn.dv[d], self.v1[d], s);
+        let mut out = self.v0;
+        self.each_dim(time, dims, |d, s, _, v| out[d] = cubic(v[0], v[1], v[2], v[3], s));
+        out
+    }
+
+    /// The velocity at `time` (inside the segment): value per frame, per value.
+    pub fn velocity(&self, time: f64, dims: usize) -> Vector {
+        let mut out = [0.0; MAX_DIMS];
+        if self.hold || self.t1 - self.t0 <= 0.0 {
+            return out;
         }
-        v
+        self.each_dim(time, dims, |d, s, x, v| {
+            let slope = |s: f64| (cubic_slope(v[0], v[1], v[2], v[3], s), cubic_slope(x[0], x[1], x[2], x[3], s));
+            let (mut dv, mut dx) = slope(s);
+            if dx.abs() < 1e-9 {
+                // a handle with no time offset: the speed right next to the key
+                (dv, dx) = slope(if s < 0.5 { 1e-4 } else { 1.0 - 1e-4 });
+            }
+            out[d] = if dx.abs() < 1e-12 { 0.0 } else { dv / dx };
+        });
+        out
     }
 }
 
@@ -171,6 +244,12 @@ impl Segment {
 pub fn cubic(p0: f64, p1: f64, p2: f64, p3: f64, s: f64) -> f64 {
     let r = 1.0 - s;
     r * r * r * p0 + 3.0 * r * r * s * p1 + 3.0 * r * s * s * p2 + s * s * s * p3
+}
+
+/// The slope of [`cubic`] at `s`: how fast it changes with `s`.
+pub fn cubic_slope(p0: f64, p1: f64, p2: f64, p3: f64, s: f64) -> f64 {
+    let r = 1.0 - s;
+    3.0 * (r * r * (p1 - p0) + 2.0 * r * s * (p2 - p1) + s * s * (p3 - p2))
 }
 
 /// The `s` where the bezier through `x0..x3` (never going back) is `x`.
@@ -184,8 +263,7 @@ fn solve(x0: f64, x1: f64, x2: f64, x3: f64, x: f64) -> f64 {
             break;
         }
         if err > 0.0 { hi = s } else { lo = s }
-        let r = 1.0 - s;
-        let slope = 3.0 * r * r * (x1 - x0) + 6.0 * r * s * (x2 - x1) + 3.0 * s * s * (x3 - x2);
+        let slope = cubic_slope(x0, x1, x2, x3, s);
         let next = if slope.abs() > 1e-12 { s - err / slope } else { -1.0 };
         s = if next > lo && next < hi { next } else { (lo + hi) / 2.0 };
     }
@@ -404,7 +482,7 @@ impl Property {
             for (d, out) in dv.iter_mut().enumerate() {
                 *out = f(d);
             }
-            Handle { dt: span / 3.0, dv }
+            Handle { dt: [span / 3.0; MAX_DIMS], dv }
         };
         Some(match if out { k.interp_out } else { k.interp_in } {
             Interp::Linear | Interp::Hold => scaled(&|d| (other.value[d] - k.value[d]) / 3.0),
@@ -414,9 +492,12 @@ impl Property {
                 scaled(&|d| slope[d] * span / 3.0)
             }
             Interp::Bezier => {
-                let h = if out { k.handle_out } else { k.handle_in };
+                let mut h = if out { k.handle_out } else { k.handle_in };
                 // a handle never reaches past the other key, so time never goes back
-                Handle { dt: if out { h.dt.clamp(0.0, span) } else { h.dt.clamp(span, 0.0) }, dv: h.dv }
+                for dt in &mut h.dt {
+                    *dt = if out { dt.clamp(0.0, span) } else { dt.clamp(span, 0.0) };
+                }
+                h
             }
         })
     }
@@ -460,6 +541,145 @@ impl Property {
             return v;
         }
         self.segment(i).map_or(a.value, |s| s.at(time, self.dims))
+    }
+
+    /// The velocity at `time`: value per frame, per value. Zero outside the keys.
+    pub fn velocity(&self, time: f64) -> Vector {
+        let n = self.keys.len();
+        if n < 2 || time < self.keys[0].time || time > self.keys[n - 1].time {
+            return [0.0; MAX_DIMS];
+        }
+        // the segment that starts at or before `time` (at the last key: the one before it)
+        let i = (self.keys.partition_point(|k| k.time <= time) - 1).min(n - 2);
+        self.segment(i).map_or([0.0; MAX_DIMS], |s| s.velocity(time, self.dims))
+    }
+
+    /// One number for a velocity: the value itself for one value (with
+    /// its sign), the length for several.
+    pub fn speed_of(&self, velocity: &Vector) -> f64 {
+        if self.dims == 1 { velocity[0] } else { velocity[..self.dims].iter().map(|v| v * v).sum::<f64>().sqrt() }
+    }
+
+    /// The speed at `time` (see [`Property::speed_of`]), as the speed graph shows it.
+    pub fn speed(&self, time: f64) -> f64 {
+        self.speed_of(&self.velocity(time))
+    }
+
+    /// The smallest and largest speed over the whole curve. None without two keys.
+    pub fn speed_range(&self) -> Option<(f64, f64)> {
+        let mut r: Option<(f64, f64)> = None;
+        for i in 0..self.keys.len().saturating_sub(1) {
+            let Some(s) = self.segment(i) else { continue };
+            for step in 0..=16 {
+                let v = self.speed_of(&s.velocity(s.t0 + (s.t1 - s.t0) * step as f64 / 16.0, self.dims));
+                r = Some(r.map_or((v, v), |r| (r.0.min(v), r.1.max(v))));
+            }
+        }
+        r
+    }
+
+    /// The speed and influence of key `i` towards the next key (`out`) or
+    /// from the key before. None at the ends.
+    pub fn ease(&self, i: usize, out: bool) -> Option<Ease> {
+        let h = self.handle(i, out)?;
+        let other = if out { i + 1 } else { i - 1 };
+        let span = (self.keys[other].time - self.keys[i].time).abs().max(1e-9);
+        let held = self.keys[i.min(other)].interp_out == Interp::Hold;
+        let mut slopes = [0.0; MAX_DIMS];
+        for (d, s) in slopes.iter_mut().enumerate().take(self.dims) {
+            *s = if held { 0.0 } else { h.slope(d) };
+        }
+        let influence = h.dt[..self.dims].iter().map(|dt| dt.abs()).sum::<f64>() / self.dims as f64 / span;
+        Some(Ease { speed: self.speed_of(&slopes), influence })
+    }
+
+    /// Give key `i` this speed and influence on one side; that side becomes
+    /// [`Interp::Bezier`]. With `link` the other side takes the same
+    /// velocity and keeps its influence, and the key becomes continuous.
+    /// For several values the velocity keeps its direction (or points to
+    /// the other key when it was zero).
+    pub fn set_ease(&mut self, i: usize, out: bool, ease: Ease, link: bool) {
+        let Some(h) = self.handle(i, out) else { return };
+        let other = if out { i + 1 } else { i - 1 };
+        let span = self.keys[other].time - self.keys[i].time;
+        let mut slopes = [0.0; MAX_DIMS];
+        if self.dims == 1 {
+            slopes[0] = ease.speed;
+        } else {
+            // the direction of the velocity now, else of the line to the other key, else x
+            let mut dir = [0.0; MAX_DIMS];
+            for (d, v) in dir.iter_mut().enumerate().take(self.dims) {
+                *v = h.slope(d);
+            }
+            if self.speed_of(&dir) < 1e-12 {
+                for (d, v) in dir.iter_mut().enumerate().take(self.dims) {
+                    *v = (self.keys[other].value[d] - self.keys[i].value[d]) / span;
+                }
+            }
+            let mut length = self.speed_of(&dir);
+            if length < 1e-12 {
+                (dir, length) = ([1.0, 0.0, 0.0, 0.0], 1.0);
+            }
+            for (s, v) in slopes.iter_mut().zip(dir).take(self.dims) {
+                *s = v / length * ease.speed;
+            }
+        }
+        let dt = ease.influence.clamp(0.001, 1.0) * span;
+        let mut handle = Handle { dt: [dt; MAX_DIMS], dv: [0.0; MAX_DIMS] };
+        for (dv, s) in handle.dv.iter_mut().zip(slopes).take(self.dims) {
+            *dv = s * dt;
+        }
+        self.put_handle(i, out, handle);
+        self.link_other(i, out, link, &slopes, 0..self.dims);
+    }
+
+    /// True if moving one handle of key `i` should move the other: it has
+    /// keys on both sides, both sides are curves, and it is continuous or
+    /// uses no plain [`Interp::Bezier`] (easy ease and auto bezier are smooth).
+    pub fn linked(&self, i: usize) -> bool {
+        let Some(k) = self.keys.get(i) else { return false };
+        let curve = |x: Interp| matches!(x, Interp::Bezier | Interp::EasyEase | Interp::AutoBezier);
+        let smooth = k.continuous || (k.interp_in != Interp::Bezier && k.interp_out != Interp::Bezier);
+        i > 0 && i + 1 < self.keys.len() && curve(k.interp_in) && curve(k.interp_out) && smooth
+    }
+
+    /// Move one handle of key `i`, for value `dim`, to (`dt`, `dv`); that
+    /// side becomes [`Interp::Bezier`]. With `link` the other handle turns
+    /// to stay on one line with it (its time offset stays) and the key
+    /// becomes continuous; without, the key's tangent is broken.
+    pub fn set_handle(&mut self, i: usize, out: bool, dim: usize, (dt, dv): (f64, f64), link: bool) {
+        let Some(mut h) = self.handle(i, out).filter(|_| dim < self.dims) else { return };
+        h.dt[dim] = if out { dt.max(0.0) } else { dt.min(0.0) };
+        h.dv[dim] = dv;
+        self.put_handle(i, out, h);
+        let mut slopes = [0.0; MAX_DIMS];
+        slopes[dim] = h.slope(dim);
+        self.link_other(i, out, link, &slopes, dim..dim + 1);
+    }
+
+    /// Make one side of key `i` a bezier with this handle.
+    fn put_handle(&mut self, i: usize, out: bool, h: Handle) {
+        let k = &mut self.keys[i];
+        if out {
+            (k.interp_out, k.handle_out) = (Interp::Bezier, h);
+        } else {
+            (k.interp_in, k.handle_in) = (Interp::Bezier, h);
+        }
+    }
+
+    /// After one side of key `i` changed: with `link`, the other side takes
+    /// `slopes` for the values in `dims` and keeps its time offsets, and
+    /// the key is continuous; without, the key is broken.
+    fn link_other(&mut self, i: usize, out: bool, link: bool, slopes: &Vector, dims: std::ops::Range<usize>) {
+        let Some(mut other) = self.handle(i, !out).filter(|_| link) else {
+            self.keys[i].continuous = false;
+            return;
+        };
+        for d in dims {
+            other.dv[d] = slopes[d] * other.dt[d];
+        }
+        self.put_handle(i, !out, other);
+        self.keys[i].continuous = true;
     }
 
     /// Set the interpolation of the selected keys (`None` keeps a side).
@@ -705,6 +925,8 @@ pub struct Track {
     pub matte: Option<usize>,
     /// Index of the parent track.
     pub parent: Option<usize>,
+    /// The shy switch: not in the list while [`Timeline::hide_shy`] is on.
+    pub shy: bool,
     /// A clip joined to the main clip (the first video track): shown with a thin line up to it.
     pub connected: bool,
     pub properties: Vec<Property>,
@@ -730,6 +952,7 @@ impl Track {
             preserve_transparency: false,
             matte: None,
             parent: None,
+            shy: false,
             connected: false,
             properties: Vec::new(),
             markers: Vec::new(),
@@ -788,11 +1011,17 @@ pub struct Timeline {
     pub work_area: (f64, f64),
     pub markers: Vec<Marker>,
     pub tracks: Vec<Track>,
+    /// Shy layers are not in the list.
+    pub hide_shy: bool,
+    /// Frame blending is on for the composition (the renderer acts on it).
+    pub frame_blending: bool,
+    /// Motion blur is on for the composition (the renderer acts on it).
+    pub motion_blur: bool,
 }
 
 impl Timeline {
     pub fn new(fps: f64, start: f64, end: f64) -> Timeline {
-        Timeline { fps, start, end, playhead: start, work_area: (start, end), markers: Vec::new(), tracks: Vec::new() }
+        Timeline { fps, start, end, playhead: start, work_area: (start, end), markers: Vec::new(), tracks: Vec::new(), hide_shy: false, frame_blending: false, motion_blur: false }
     }
 
     /// Frames from start to end.
@@ -925,7 +1154,7 @@ mod tests {
     #[test]
     fn bezier_handles_never_reach_past_the_next_key() {
         let p = prop(vec![Keyframe::new(0.0, &[0.0]).bezier((0.0, 0.0), (500.0, 0.0)), Keyframe::new(10.0, &[10.0])]);
-        assert_eq!(p.handle(0, true).unwrap().dt, 10.0);
+        assert_eq!(p.handle(0, true).unwrap().dt[0], 10.0);
         // still one value per time
         let mut last = -1.0;
         for f in 0..=100 {
@@ -994,7 +1223,84 @@ mod tests {
         p.set_interp(0, None, Some(Interp::Bezier));
         p.set_interp(1, Some(Interp::Bezier), None);
         assert!(near(p.evaluate(7.0)[0], before));
-        assert_eq!(p.keys()[0].handle_out.dt, 10.0);
+        assert_eq!(p.keys()[0].handle_out.dt[0], 10.0);
+    }
+
+    #[test]
+    fn velocity_is_the_slope_of_the_value() {
+        let ease = Interp::EasyEase;
+        let p = prop(vec![Keyframe::new(0.0, &[0.0]).interp(ease), Keyframe::new(20.0, &[40.0]).interp(Interp::AutoBezier), Keyframe::new(30.0, &[10.0]).interp(ease)]);
+        for t in [1.0, 5.0, 10.0, 19.0, 21.0, 25.0, 29.0] {
+            let numeric = (p.evaluate(t + 1e-4)[0] - p.evaluate(t - 1e-4)[0]) / 2e-4;
+            assert!((p.speed(t) - numeric).abs() < 1e-3, "{t}: {} {numeric}", p.speed(t));
+        }
+        // easy ease stops at its keys; outside the keys nothing moves
+        assert!(p.speed(0.0).abs() < 1e-9 && p.speed(30.0).abs() < 1e-9 && p.speed(-5.0) == 0.0);
+        // a linear segment has the same speed everywhere; going down is negative
+        let lin = prop(vec![Keyframe::new(0.0, &[10.0]), Keyframe::new(10.0, &[0.0])]);
+        assert_eq!((lin.speed(3.0), lin.ease(0, true).unwrap().speed), (-1.0, -1.0));
+        let (lo, hi) = p.speed_range().unwrap();
+        assert!(lo < -2.0 && hi > 2.0 && lo < 0.0, "{lo} {hi}");
+        // several values: the length of the velocity
+        let pos = Property::new("pos", 2).keys_from([Keyframe::new(0.0, &[0.0, 0.0]), Keyframe::new(10.0, &[30.0, 40.0])]);
+        assert!(near(pos.speed(5.0), 5.0));
+    }
+
+    #[test]
+    fn each_value_has_its_own_handle_time() {
+        let mut a = Keyframe::new(0.0, &[0.0, 0.0]).interp(Interp::Bezier);
+        let mut b = Keyframe::new(30.0, &[90.0, 90.0]).interp(Interp::Bezier);
+        // x eases strongly, y hardly
+        a.handle_out = Handle { dt: [25.0, 5.0, 0.0, 0.0], dv: [0.0; MAX_DIMS] };
+        b.handle_in = Handle { dt: [-25.0, -5.0, 0.0, 0.0], dv: [0.0; MAX_DIMS] };
+        let p = Property::new("scale", 2).keys_from([a, b]);
+        let v = p.evaluate(5.0);
+        assert!(v[0] < v[1], "x is slower at the start: {v:?}");
+        assert!(near(p.evaluate(15.0)[0], 45.0) && near(p.evaluate(15.0)[1], 45.0));
+        // the same as two one-value properties
+        let one = |dt: f64| prop(vec![Keyframe::new(0.0, &[0.0]).bezier((0.0, 0.0), (dt, 0.0)), Keyframe::new(30.0, &[90.0]).bezier((-dt, 0.0), (0.0, 0.0))]);
+        assert!(near(v[0], one(25.0).evaluate(5.0)[0]) && near(v[1], one(5.0).evaluate(5.0)[0]));
+    }
+
+    #[test]
+    fn ease_sets_speed_and_influence() {
+        let auto = Interp::AutoBezier;
+        let mut p = prop(vec![Keyframe::new(0.0, &[0.0]), Keyframe::new(10.0, &[10.0]).interp(auto), Keyframe::new(30.0, &[0.0])]);
+        assert!(p.linked(1) && !p.linked(0), "auto bezier in the middle is linked; an end key is not");
+        p.set_ease(1, true, Ease { speed: 2.0, influence: 0.5 }, true);
+        let (out, inn) = (p.ease(1, true).unwrap(), p.ease(1, false).unwrap());
+        assert!(near(out.speed, 2.0) && near(out.influence, 0.5));
+        assert!(near(inn.speed, 2.0), "the other side takes the speed: {inn:?}");
+        assert!(near(inn.influence, 1.0 / 3.0), "and keeps its influence");
+        assert!(p.keys()[1].continuous && p.linked(1));
+        assert!(near(p.speed(10.0 + 1e-6), 2.0) && near(p.speed(10.0 - 1e-6), 2.0));
+        // not linked: only that side, and the tangent is broken
+        p.set_ease(1, false, Ease { speed: -1.0, influence: 0.2 }, false);
+        assert!(near(p.ease(1, false).unwrap().speed, -1.0) && near(p.ease(1, true).unwrap().speed, 2.0));
+        assert!(!p.keys()[1].continuous && !p.linked(1));
+        // several values keep the direction of the velocity
+        let mut pos = Property::new("pos", 2).keys_from([Keyframe::new(0.0, &[0.0, 0.0]), Keyframe::new(10.0, &[30.0, 40.0])]);
+        pos.set_ease(0, true, Ease { speed: 10.0, influence: 0.25 }, false);
+        let h = pos.keys()[0].handle_out;
+        assert!(near(h.slope(0), 6.0) && near(h.slope(1), 8.0), "{h:?}");
+    }
+
+    #[test]
+    fn a_linked_handle_turns_the_other_one() {
+        let ease = Interp::EasyEase;
+        let mut p = prop(vec![Keyframe::new(0.0, &[0.0]), Keyframe::new(10.0, &[10.0]).interp(ease), Keyframe::new(40.0, &[0.0])]);
+        p.set_handle(1, true, 0, (6.0, 12.0), true);
+        let k = &p.keys()[1];
+        assert_eq!((k.interp_in, k.interp_out), (Interp::Bezier, Interp::Bezier));
+        assert!(near(k.handle_in.slope(0), 2.0) && near(k.handle_in.dt[0], -10.0 / 3.0), "same line, own length: {:?}", k.handle_in);
+        // broken: the other side stays
+        let inn = k.handle_in;
+        p.set_handle(1, true, 0, (6.0, -12.0), false);
+        assert_eq!(p.keys()[1].handle_in, inn);
+        assert!(!p.linked(1), "a broken bezier key moves its handles alone");
+        // an out handle never points back in time
+        p.set_handle(1, true, 0, (-5.0, 1.0), false);
+        assert_eq!(p.keys()[1].handle_out.dt[0], 0.0);
     }
 
     #[test]
