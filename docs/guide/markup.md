@@ -68,10 +68,17 @@ Every type has the properties of `box` (below). Types are matched by their exact
 ### text and rich text
 
 `text` shows its `text` property. Content in the tag is the same thing.
-Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight` and `font-family`.
+Inside, `<span>`, `<b>`, `<i>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style` and `font-family`. Pieces do not nest: for bold italic use one `<span>` with both properties.
 
 ```html
-<text style="font-size: 14">Plain, <b>bold</b>, <code>mono</code> and <span style="color: #ffa040">orange</span>.</text>
+<text style="font-size: 14">Plain, <b>bold</b>, <i>italic</i>, <code>mono</code>, <span style="color: #ffa040">orange</span>
+  and <span style="font-weight: bold; font-style: italic">bold italic</span>.</text>
+```
+
+Emoji and text in any script can go straight into the markup. With only the built-in fonts they show as empty boxes: call `ui.enable_system_fonts()` (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)).
+
+```html
+<text>Done 🎉 Three files saved, one skipped ⚠️. 日本語, 한국어, Ελληνικά.</text>
 ```
 
 Any other child of a `text` flows in the text like a word (HTML `inline-block`). It can be a box, an `svg`, an `image` or a widget.

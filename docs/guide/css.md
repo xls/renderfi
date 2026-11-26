@@ -131,7 +131,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `color` | color | `#e6e6e6` | yes |
 | `font-size` | number (pixels) | `13` | yes |
 | `font-weight` | `normal`, `bold` | `normal` | yes |
-| `font-family` | `sans`, `mono` | `sans` | yes |
+| `font-style` | `normal`, `italic`, `oblique` | `normal` | yes |
+| `font-family` | a list of families: `sans`, `mono`, or names like `"Noto Serif", serif` (see [Fonts, emoji and other scripts](#fonts-emoji-and-other-scripts)) | `sans` | yes |
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
 | `text-align` | `start`, `center`, `end` | `start` | yes |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
@@ -298,6 +299,76 @@ LCD smoothing uses the red, green and blue stripes of the screen's pixels as ext
 
 Set them on `:root` for the whole app. A theme can override them like any other rule.
 
+### Fonts, emoji and other scripts
+
+Two fonts are built in: `sans` (Noto Sans, regular and bold) and `mono` (Noto Sans Mono). With only these a UI looks the same on every machine. A bold or italic face that is missing is made from the regular one (bolder strokes, a slant), so `font-weight: bold` and `font-style: italic` always do something.
+
+`ui.enable_system_fonts()` adds the fonts installed on the machine. It is off by default and cheap to turn on: the list of fonts is read (from a cache file) the first time it is needed, and a font file is opened the first time one of its glyphs is used. Text that the built-in fonts cover costs nothing extra. With system fonts on:
+
+- **Missing characters** come from the best installed font, one character at a time: other scripts (Chinese, Japanese, Korean, Arabic, Hebrew, Thai, ...), symbols and emoji. The choice looks at the style (sans, serif or mono, weight, italic) and prefers a font made for that script.
+- **Emoji** are drawn in colour by the system's emoji font (Noto Color Emoji, Twemoji and others; layered `COLR`, bitmap `CBDT` and `sbix`, and `SVG` fonts all work). They ignore `color` but follow `opacity`. `U+FE0F` after a symbol asks for the emoji form, `U+FE0E` for the text form.
+- **`font-family`** can name any installed family, and the CSS generic families `serif`, `cursive`, `fantasy`, `emoji`, `math`, `system-ui`. The first family of the list that exists is used. `sans-serif` and `monospace` are the built-in fonts.
+- **Bold and italic** use real faces of the family when the system has them.
+
+```css
+.article { font-family: "Noto Serif", "DejaVu Serif", serif; font-size: 16 }
+.code { font-family: "JetBrains Mono", monospace }
+.quote { font-style: italic }
+.label { font-family: sans; font-weight: bold }
+```
+
+A font the app ships: `ui.fonts_mut().add(Font::from_bytes(bytes)?)`, then name its family in `font-family`. It works without system fonts. An emoji font added this way and put in the fallback chain (`fonts_mut().set_fallbacks`) gives the same emoji on every machine.
+
+Text is handled in **grapheme clusters** (Unicode UAX #29): a letter with its accents, a flag (two code points), a family emoji (seven code points joined by `U+200D`), a thumb with a skin tone. A cluster is one glyph or one group, a line never breaks inside it, and in an `input` or `textarea` the caret, the selection, Backspace and Delete treat it as one character. The same functions are public as `renderfi::rf_text::grapheme` for your own text code.
+
+```rust
+// from: crates/renderfi/examples/guide_api.rs#api-fonts
+/// System fonts: emoji in colour, other scripts, families by name.
+pub fn fonts_and_emoji() {
+    let mut ui = Ui::new();
+    // Off by default: with only the built-in fonts a UI looks the same on every machine.
+    // Turning it on costs nothing until a character or a family needs an installed font.
+    ui.enable_system_fonts();
+    let root = ui
+        .load_markup(
+            r##"<box style="flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0">
+                  <text style="font-size: 20">Saved 🎉 <b>3 files</b>, <i>1 skipped</i> ⚠️</text>
+                  <text>A family 👨‍👩‍👧‍👦, a flag 🇯🇵 and a thumb 👍🏽 are one character each. 日本語 works too.</text>
+                  <text style='font-family: "Noto Serif", serif'>A serif family, when one is installed.</text>
+                  <input id="name" text="Zoë 👩‍💻" style="width: 160; padding: 4 6; background-color: #15171b"/>
+                </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(480.0, 170.0);
+
+    // The caret steps over whole characters (grapheme clusters), however many bytes they are.
+    let field = ui.find("name").unwrap();
+    ui.focus(Some(field));
+    ui.input(Input::Key { key: renderfi::Key::End, pressed: true, mods: Default::default() });
+    ui.input(Input::Key { key: renderfi::Key::Backspace, pressed: true, mods: Default::default() }); // the whole "woman at a computer"
+    ui.input(Input::Key { key: renderfi::Key::Backspace, pressed: true, mods: Default::default() }); // the space
+    ui.input(Input::Key { key: renderfi::Key::Backspace, pressed: true, mods: Default::default() }); // "ë"
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("Zo"));
+
+    // The same rules are there for your own text code.
+    use renderfi::rf_text::grapheme;
+    let flags = "🇩🇪🇯🇵";
+    assert_eq!(grapheme::graphemes(flags).count(), 2);
+    assert_eq!(grapheme::next_boundary(flags, 0), 8);
+
+    let picture = ui.render(480, 170, 1.0); // or `ui.render_to_png(path, 480, 170, 1.0)`
+    assert_eq!(picture.width(), 480);
+    // What was found. The list is read on first use and kept in a cache file.
+    if let Some(index) = ui.fonts().system_index() {
+        println!("{} installed font faces", index.faces().len());
+    }
+    assert!(ui.take_warnings().is_empty());
+}
+```
+
+Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter), font weights other than normal and bold, `@font-face`, variable font axes. On Windows and macOS only the font folders are scanned.
+
 ### Transform
 
 `transform` moves, turns and scales a node and everything in it. It changes what is painted and where the pointer hits. It never changes the layout: the neighbors stay where they are.
@@ -370,8 +441,8 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `padding-left` and other per-side forms | unknown property | `padding: t r b l` |
 | `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
 | `font-weight: 600` | error | `normal` or `bold` |
-| `font-family: Arial` | error | `sans` or `mono` |
-| `font-style`, `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | `<b>`, `<code>` for weight and mono |
+| `font-family: Arial` | **silently** the built-in `sans` unless system fonts are on and Arial is installed | `ui.enable_system_fonts()`, and end the list with `sans` or `mono` |
+| `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | not supported |
 | `color: navy`, `hsl()`, `currentColor` | error | hex or `rgb()` |
 | `opacity: 50%` | error | `0.5` |
 | `position: fixed`, `sticky` | error | `absolute` in the root |

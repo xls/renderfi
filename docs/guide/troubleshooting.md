@@ -265,6 +265,10 @@ pub fn stylesheet_errors_change_nothing() {
 | an image looks wrong or empty | pixels are premultiplied `0xAARRGGBB` with `width * height` values, rows from the top |
 | a `canvas` is empty | it has no size of its own: give it a `width` and `height`. Coordinates start at the top left of its content box |
 
+### emoji or foreign text shows as empty boxes
+
+The built-in fonts cover Latin, Greek and Cyrillic. Everything else comes from the fonts of the system, which are off by default: call `ui.enable_system_fonts()` once after `Ui::new()`. If boxes remain, no installed font has the character (install an emoji font such as Noto Color Emoji, or a font for the script), or ship a font file and add it with `ui.fonts_mut().add(..)`. A `font-family` name that is not installed gives no warning: the next family of the list is used, and `sans` at the end.
+
 ## Clicks and keys do nothing
 
 | symptom | cause and fix |
