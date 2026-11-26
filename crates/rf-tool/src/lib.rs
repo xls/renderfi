@@ -291,6 +291,12 @@ impl Placement {
         std::mem::take(&mut self.wants_panel).then_some(Mode::Panel)
     }
 
+    /// The toolbar's Dock button: ask the app for a panel
+    /// ([`Placement::take_request`]). An app without panels never answers.
+    pub fn ask_panel(&mut self) {
+        self.wants_panel = true;
+    }
+
     /// The toolbar's Detach / Attach button: into the own window, or back
     /// where the tool came from. Done at the next [`Placement::take_move`].
     pub fn detach(&mut self) {

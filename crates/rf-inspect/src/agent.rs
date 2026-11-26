@@ -45,7 +45,7 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("CSS.getMatchedStylesForNode", "nodeId", "inlineStyle (the node's own values), matchedCSSRules in cascade order (weakest first) and inherited rules. Every property says if it is overridden, disabled or edited, and where it is in its file."),
     ("CSS.getComputedStyleForNode", "nodeId", "Every style property with its computed value."),
     ("CSS.setProperty", "styleId, name, value, important?", "A live edit: change or add one property of a rule or of a node. Returns editId."),
-    ("CSS.toggleProperty", "styleId, name, disabled", "A live edit: switch a property off, or on again."),
+    ("CSS.toggleProperty", "styleId, name, disabled", "A live edit: switch a property off, or on again (a value edited before is kept)."),
     ("CSS.setStyleText", "styleId, text", "Replace the declarations of a rule or node with CSS text ('color: red; width: 10px'): properties left out are switched off."),
     ("CSS.addRule", "selector", "Add an empty rule as the last one of the cascade. Returns its styleId."),
     ("CSS.getEdits", "", "The live edits: editId, styleId, name, value or disabled."),
@@ -676,16 +676,10 @@ impl Agent {
             "CSS.toggleProperty" => {
                 let target = style_target(ui, p.str("styleId")?)?;
                 let name = p.str("name")?;
-                if p.flag("disabled", true) {
-                    let id = ui.edit_style(&target, name, EditChange::Disable).map_err(|e| Error::failed(format!("{name}: {e}")))?;
-                    return done(Ok(Json::obj([("editId", id.into())])));
-                }
-                // on again: the edit that switched it off goes
-                let off = ui.style_edits().iter().find(|e| e.target == target && e.name == name && e.change == EditChange::Disable).map(|e| e.id);
-                if let Some(id) = off {
-                    ui.revert_style_edit(id);
-                }
-                done(Ok(empty()))
+                // (on again: a value that was edited before is still there)
+                let change = if p.flag("disabled", true) { EditChange::Disable } else { EditChange::Enable };
+                let id = ui.edit_style(&target, name, change).map_err(|e| Error::failed(format!("{name}: {e}")))?;
+                done(Ok(Json::obj([("editId", id.into())])))
             }
             "CSS.setStyleText" => {
                 let target = style_target(ui, p.str("styleId")?)?;
@@ -712,10 +706,12 @@ impl Agent {
             "CSS.getEdits" => {
                 let edits = ui.style_edits().iter().map(|e| {
                     let mut j = Json::obj([("editId", e.id.into()), ("styleId", style_id(ui, &e.target).into()), ("name", e.name.as_str().into())]);
-                    match (&e.target, &e.change) {
-                        (_, EditChange::Disable) => j.set("disabled", true),
-                        (_, EditChange::Set { value, important }) => j.set("value", value.as_str()).set("important", *important),
-                    };
+                    if let Some((value, important)) = &e.value {
+                        j.set("value", value.as_str()).set("important", *important);
+                    }
+                    if e.disabled {
+                        j.set("disabled", true);
+                    }
                     match &e.target {
                         StyleTarget::Rule { selectors, sheet, .. } => j.set("selector", selectors.as_str()).set("styleSheetId", sheet.as_str()),
                         StyleTarget::Node(n) => j.set("nodeId", node_id(*n)),

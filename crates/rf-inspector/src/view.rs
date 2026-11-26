@@ -15,8 +15,8 @@ const MARKUP: &str = r##"
     <box class="ins-bar">
       <box class="ins-btn ins-pick" role="button" label="Pick an element in the app" on-click="rf-inspector:pick"><svg class="ins-pick-icon"/></box>
       <text class="ins-title">Inspector</text>
-      <text class="ins-crumb"></text>
-      <box class="ins-grow"/>
+      <box class="ins-crumb-box"><text class="ins-crumb"></text></box>
+      <box class="ins-btn ins-dock" role="button" label="Dock as a panel of the app" on-click="rf-inspector:dock"><text>Dock</text></box>
       <box class="ins-btn ins-detach" role="button" on-click="rf-inspector:detach"><text class="ins-detach-text">Detach</text></box>
       <box class="ins-btn ins-close" role="button" label="Close the inspector" on-click="rf-inspector:close"><text>×</text></box>
     </box>
@@ -311,6 +311,7 @@ impl View {
             match (c.name.as_str(), c.target, c.event) {
                 ("close", _, "click") => close = true,
                 ("detach", _, "click") => place.detach(),
+                ("dock", _, "click") => place.ask_panel(),
                 ("pick", _, "click") => {
                     let on = !agent.pick_mode();
                     agent.set_pick_mode(app, on);
@@ -379,7 +380,7 @@ impl View {
     // ---- what the app shows --------------------------------------------------------------
 
     /// Ask the agent for everything the panel shows now.
-    pub fn gather(&mut self, agent: &mut Agent, app: &mut Ui) {
+    pub fn gather(&mut self, agent: &mut Agent, app: &mut Ui, docked: bool) {
         self.seen = agent.versions(app);
         self.dirty = false;
         self.changed = true;
@@ -387,7 +388,8 @@ impl View {
         if self.selected.is_none_or(|n| app.context().node(n).is_none()) {
             self.selected = app.context().root();
         }
-        let skip = self.nodes.map(|n| n.outer.0).filter(|&o| app.context().node(NodeId(o)).is_some());
+        // a panel of the app leaves its own nodes out of the tree
+        let skip = self.nodes.map(|n| n.outer.0).filter(|_| docked);
         self.rows.clear();
         if let Some(root) = app.context().root()
             && let Ok(j) = agent.call(app, "DOM.describeNode", &obj(&[("nodeId", root.0.into())]))
@@ -517,7 +519,7 @@ impl View {
             let toggle = refs.len() - 1;
             let class = if selected == Some(row.node) { "ins-row sel" } else { "ins-row" };
             let open = self.expanded.contains(&row.node);
-            b.node("box").key(row.node).class(class).id(&format!("ins-r{select}")).set("role", "treeitem").on_click("rf-inspector:do").style(&format!("padding-left: {}", 4 + row.depth * 12)).children(|b| {
+            b.node("box").key(row.node).class(class).id(&format!("ins-r{select}")).set("role", "treeitem").on_click("rf-inspector:do").style(&format!("padding: 0 8 0 {}", 4 + row.depth * 12)).children(|b| {
                 let arrow = b.node("box").key("arrow").class("ins-arrow");
                 if row.children > 0 {
                     arrow.id(&format!("ins-r{toggle}")).on_click("rf-inspector:do").children(|b| {
@@ -574,8 +576,7 @@ impl View {
                 b.node("box").key(format!("{name}/{i}")).class(&class).children(|b| {
                     refs.push(Ref::Check { style: style_id.clone(), name: name.clone(), disabled: off });
                     b.node("box").key("check").class(if off { "ins-check" } else { "ins-check on" }).id(&format!("ins-r{}", refs.len() - 1)).set("role", "checkbox").set("checked", !off).set("label", format!("use {name}")).on_click("rf-inspector:do");
-                    b.text(&name).key("name").class("ins-prop");
-                    b.text(":").key("colon").class("ins-colon");
+                    b.text(&format!("{name}:")).key("name").class("ins-prop");
                     self.field(b, refs, Ref::Value { style: style_id.clone(), name: name.clone(), important: flag("important") }, "ins-value", &value, "");
                     if flag("important") {
                         b.text("!important").key("flag").class("ins-flag");

@@ -63,20 +63,29 @@ pub enum StyleTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditChange {
-    /// Give the property this value (change it, or add it).
+    /// Give the property this value (change it, or add it). A property
+    /// that was switched off is on again.
     Set { value: String, important: bool },
-    /// Take the property's declarations out, as an inspector's checkbox does.
+    /// Switch the property's declarations off, as an inspector's checkbox
+    /// does. A value given before is kept for [`EditChange::Enable`].
     Disable,
+    /// Switch the property on again.
+    Enable,
 }
 
-/// One live style edit ([`Ui::edit_style`]).
+/// One live style edit ([`Ui::edit_style`]): what was done to one
+/// property of one target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleEdit {
     pub id: u32,
     pub target: StyleTarget,
     /// The property name.
     pub name: String,
-    pub change: EditChange,
+    /// The value given, and whether it is `!important`. `None`: the
+    /// property keeps the value it had (it was only switched off).
+    pub value: Option<(String, bool)>,
+    /// The property is switched off.
+    pub disabled: bool,
     /// A node's value before its first edit (`None`: it was not set).
     previous: Option<Value>,
 }
@@ -320,22 +329,20 @@ impl Ui {
     /// disabled ones, and added ones at the end.
     fn lay_edits(&self, target: &StyleTarget, decls: &mut Vec<StyleDecl>) {
         for e in self.tools.edits.iter().filter(|e| e.target == *target) {
+            let state = if e.disabled { DeclState::Disabled } else { DeclState::Active };
             let mut found = false;
             for d in decls.iter_mut().filter(|d| d.name == e.name) {
                 found = true;
-                d.edit = Some(e.id);
-                match &e.change {
-                    EditChange::Disable => d.state = DeclState::Disabled,
-                    EditChange::Set { value, important } => {
-                        if *value != d.value {
-                            d.original = Some(std::mem::replace(&mut d.value, value.clone()));
-                        }
-                        d.important = *important;
+                (d.edit, d.state) = (Some(e.id), state);
+                if let Some((value, important)) = &e.value {
+                    if *value != d.value {
+                        d.original = Some(std::mem::replace(&mut d.value, value.clone()));
                     }
+                    d.important = *important;
                 }
             }
-            if let (false, EditChange::Set { value, important }) = (found, &e.change) {
-                decls.push(StyleDecl { name: e.name.clone(), value: value.clone(), important: *important, state: DeclState::Active, edit: Some(e.id), original: None, line: 0, column: 0, span: None });
+            if let (false, Some((value, important))) = (found, &e.value) {
+                decls.push(StyleDecl { name: e.name.clone(), value: value.clone(), important: *important, state, edit: Some(e.id), original: None, line: 0, column: 0, span: None });
             }
         }
     }
@@ -355,9 +362,12 @@ impl Ui {
             let original = edit.and_then(|e| e.previous.as_ref()).map(|v| css_text(self, v)).filter(|o| *o != css_text(self, value));
             declarations.push(StyleDecl { name: name.to_string(), value: css_text(self, value), important: false, state: DeclState::Active, edit: edit.map(|e| e.id), original, line: 0, column: 0, span: None });
         }
-        for e in self.tools.edits.iter().filter(|e| e.target == target && e.change == EditChange::Disable) {
-            let value = e.previous.as_ref().map(|v| css_text(self, v)).unwrap_or_default();
-            declarations.push(StyleDecl { name: e.name.clone(), value, important: false, state: DeclState::Disabled, edit: Some(e.id), original: None, line: 0, column: 0, span: None });
+        // (a value that is switched off is not set on the node: it is listed from the edit)
+        for e in self.tools.edits.iter().filter(|e| e.target == target && e.disabled) {
+            let was = e.previous.as_ref().map(|v| css_text(self, v));
+            let value = e.value.as_ref().map(|v| v.0.clone()).or_else(|| was.clone()).unwrap_or_default();
+            let original = was.filter(|w| *w != value && e.value.is_some());
+            declarations.push(StyleDecl { name: e.name.clone(), value, important: false, state: DeclState::Disabled, edit: Some(e.id), original, line: 0, column: 0, span: None });
         }
         declarations.retain(|d| keep(&d.name));
         let source = self.node_source(node);
@@ -446,12 +456,13 @@ impl Ui {
             let Some(s) = self.sheets.iter().position(|(n, _)| n == sheet) else { continue };
             let Some(r) = find_rule(&sheets[s], selectors, media, *nth) else { continue };
             let decls = &mut sheets[s].rules[r].declarations;
-            match &e.change {
-                EditChange::Disable => decls.retain(|d| d.name != e.name),
-                EditChange::Set { value, important } => match decls.iter_mut().rev().find(|d| d.name == e.name) {
+            match &e.value {
+                _ if e.disabled => decls.retain(|d| d.name != e.name),
+                Some((value, important)) => match decls.iter_mut().rev().find(|d| d.name == e.name) {
                     Some(d) => (d.value, d.important) = (value.clone(), *important),
                     None => decls.push(Declaration { name: e.name.clone(), value: value.clone(), important: *important, pos: Pos::default() }),
                 },
+                None => {}
             }
         }
     }
@@ -470,12 +481,14 @@ impl Ui {
     }
 
     /// Change a style while the app runs: set a property of a rule or of a
-    /// node (changing or adding it), or switch a property off. The app
-    /// shows it at the next frame; only the nodes the rule matches are
+    /// node (changing or adding it), or switch a property off and on. The
+    /// app shows it at the next frame; only the nodes the rule matches are
     /// styled again. The stylesheets keep what was loaded: the edit is kept
     /// in a list ([`Ui::style_edits`]) that is laid over them, also after a
-    /// hot reload of the file. A second edit of the same property of the
-    /// same target replaces the first. Returns the edit's id.
+    /// hot reload of the file. There is one edit per property of a target:
+    /// a second change goes into the same edit. Returns the edit's id (an
+    /// edit that changes nothing any more, a property switched on again
+    /// with its own value, is taken off the list).
     ///
     /// Errors: an unknown property, a value the property cannot take, a
     /// rule or node that does not exist.
@@ -487,7 +500,16 @@ impl Ui {
             return Err(Error::UnknownProperty);
         }
         let old = self.tools.edits.iter().position(|e| e.target == *target && e.name == name);
-        let mut previous = old.and_then(|i| self.tools.edits[i].previous.clone());
+        // the edit as it is after this change
+        let mut edit = match old {
+            Some(i) => self.tools.edits[i].clone(),
+            None => StyleEdit { id: 0, target: target.clone(), name: name.to_string(), value: None, disabled: false, previous: None },
+        };
+        match &change {
+            EditChange::Set { value, important } => (edit.value, edit.disabled) = (Some((value.clone(), *important)), false),
+            EditChange::Disable => edit.disabled = true,
+            EditChange::Enable => edit.disabled = false,
+        }
         match target {
             StyleTarget::Rule { sheet, selectors, media, nth } => {
                 let s = self.sheets.iter().find(|(n, _)| n == sheet).ok_or(Error::InvalidArgument("no stylesheet with that name"))?;
@@ -506,22 +528,29 @@ impl Ui {
             StyleTarget::Node(node) => {
                 let atom = atom.ok_or(Error::InvalidArgument("a node has no CSS variables of its own; set them in a rule"))?;
                 if old.is_none() {
-                    previous = self.ctx.get_set(*node, atom).cloned();
+                    edit.previous = self.ctx.get_set(*node, atom).cloned();
                 }
-                match &change {
-                    EditChange::Set { value, .. } => self.ctx.set(*node, atom, value.as_str())?,
-                    EditChange::Disable => self.ctx.set(*node, atom, Value::Null)?,
-                }
+                // what the node has now: nothing while switched off, else the given value, else what it had
+                let now = match (&edit.value, edit.disabled) {
+                    (_, true) => Value::Null,
+                    (Some((value, _)), false) => Value::from(value.as_str()),
+                    (None, false) => edit.previous.clone().unwrap_or(Value::Null),
+                };
+                self.ctx.set(*node, atom, now)?;
             }
         }
         let id = match old {
+            // on again with its own value: the edit changes nothing any more
+            Some(i) if edit.value.is_none() && !edit.disabled => self.tools.edits.remove(i).id,
             Some(i) => {
-                self.tools.edits[i].change = change;
+                self.tools.edits[i] = edit;
                 self.tools.edits[i].id
             }
+            None if edit.value.is_none() && !edit.disabled => 0,
             None => {
                 self.tools.next_edit += 1;
-                self.tools.edits.push(StyleEdit { id: self.tools.next_edit, target: target.clone(), name: name.to_string(), change, previous });
+                edit.id = self.tools.next_edit;
+                self.tools.edits.push(edit);
                 self.tools.next_edit
             }
         };

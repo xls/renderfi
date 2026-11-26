@@ -489,7 +489,7 @@ impl Inspector {
         let due = now - self.refreshed >= REFRESH || now < self.refreshed;
         if self.view.dirty || (versions != self.view.seen && due) {
             self.refreshed = now;
-            self.view.gather(&mut self.agent, app);
+            self.view.gather(&mut self.agent, app, self.place.parent.is_some());
         }
         // a panel of the app: the row under the app's pointer marks its node
         if self.place.parent.is_some() {
@@ -553,6 +553,12 @@ impl Inspector {
             return None;
         }
         Some(Duration::from_secs_f64((REFRESH - (app.now() - self.refreshed)).clamp(0.0, REFRESH)))
+    }
+
+    /// The warnings of the inspector's own UI (problems in its markup or
+    /// styles), for tests. A panel of the app warns through the app's UI.
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        self.own.as_mut().map(Ui::take_warnings).unwrap_or_default()
     }
 
     /// A part of the panel, once it was opened, for apps and tests:

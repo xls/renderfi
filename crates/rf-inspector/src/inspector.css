@@ -13,7 +13,9 @@
 
 .ins-bar { flex-direction: row; align-items: center; flex-shrink: 0; gap: 6; height: 34; padding: 0 8; background-color: var(--header, #2f3238) }
 .ins-title { font-size: 13; font-weight: bold; margin: 0 4 0 2; flex-shrink: 0 }
-.ins-crumb { color: var(--muted, #9aa0aa); font-family: mono; font-size: 11; white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden }
+/* what is selected: it takes the room that is left, and is cut there */
+.ins-crumb-box { flex-direction: row; align-items: center; flex-grow: 1; flex-basis: 0; min-width: 0; height: 22; overflow: hidden }
+.ins-crumb { color: var(--muted, #9aa0aa); font-family: mono; font-size: 11; white-space: nowrap; flex-shrink: 0 }
 .ins-grow { flex-grow: 1 }
 .ins-btn { height: 22; padding: 0 8; flex-shrink: 0; justify-content: center; align-items: center; border-radius: 5; background-color: var(--button, #383b42); cursor: pointer; white-space: nowrap }
 .ins-btn:hover { background-color: var(--button-hover, #454953) }
@@ -21,12 +23,14 @@
 .ins-btn.on { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
 .ins-pick { width: 26; padding: 0 }
 .ins-pick > svg { width: 14; height: 14 }
+/* a panel of the app cannot be docked again */
+.ins-docked .ins-dock { display: none }
 .ins-close { width: 22; padding: 0; font-size: 16; background-color: rgba(0, 0, 0, 0) }
 .ins-rule-line { height: 1; flex-shrink: 0; background-color: var(--line, #3a3d44) }
 
 /* the element tree */
 .ins-tree { flex-direction: column; flex-grow: 2; flex-basis: 0; min-height: 80; overflow: scroll; padding: 4 0; font-family: mono; font-size: 11 }
-.ins-row { flex-direction: row; align-items: center; flex-shrink: 0; height: 18; gap: 3; padding: 0 8 0 0; white-space: nowrap; cursor: default }
+.ins-row { flex-direction: row; align-items: center; flex-shrink: 0; height: 18; white-space: nowrap; cursor: default }
 .ins-row:hover { background-color: var(--button, #383b42) }
 .ins-row.sel { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
 .ins-arrow { width: 14; height: 18; flex-shrink: 0; justify-content: center; align-items: center }
@@ -34,7 +38,7 @@
 .ins-tag { color: #e0a3c1; flex-shrink: 0 }
 .ins-id { color: #f3b86b; flex-shrink: 0 }
 .ins-class { color: #8fc7ff; flex-shrink: 0 }
-.ins-snip { color: var(--muted, #9aa0aa); flex-shrink: 1; min-width: 0; overflow: hidden }
+.ins-snip { color: var(--muted, #9aa0aa); margin: 0 0 0 5; flex-shrink: 0 }
 .ins-row.sel > text { color: var(--accent-fg, #ffffff) }
 .ins-more { color: var(--muted, #9aa0aa); height: 18; flex-shrink: 0 }
 
