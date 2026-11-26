@@ -1,6 +1,7 @@
 /* The C code of docs/guide/c-and-bindings.md. Build and run: scripts/check_guide.sh */
 #include <renderfi/renderfi.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -116,6 +117,58 @@ static void* worker(void* p) {
 }
 /* endregion */
 
+/* region: c-more */
+/* A render target: a texture that <image src="thumb"/> shows. The node is drawn into it (UI to texture)
+   before the next frame. Sizes are in device pixels. */
+static int thumbnail(RfContext ctx, RfNode node) {
+    CHECK(rfCreateTarget(ctx, "thumb", 5, 160, 100));
+    CHECK(rfRenderNodeToTarget(ctx, "thumb", 5, node, 1.0f, 0xFF000000u));
+    return 0;
+}
+
+/* Decode an image file you have in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in
+   <image src="name"/>. RF_ERROR_PARSE on a bad file: rfGetLastError has the reason. */
+static int load_image_file(RfContext ctx, const char* name, const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return 1;
+    static unsigned char buf[1 << 20];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    CHECK(rfLoadImage(ctx, name, strlen(name), buf, n));
+    return 0;
+}
+
+/* Your own widget type, usable in markup by name: a "knob" with a value property, defaults for the
+   base type (size, look, a drag handler) and a role. Its events come back as actions. */
+static int register_knob(RfContext ctx) {
+    RfPropertyDesc props[1]; memset(props, 0, sizeof props);
+    props[0].name = "value"; props[0].nameLength = 5;
+    props[0].valueType = RF_VALUE_TYPE_FLOAT;
+    props[0].flags = RF_PROPERTY_PAINT_BIT;
+    props[0].defaultValue.type = RF_VALUE_TYPE_FLOAT; props[0].defaultValue.number[0] = 0.5;
+    props[0].doc = "0 to 1"; props[0].docLength = 6;
+
+    const char* defaults[][2] = { { "width", "24px" }, { "height", "24px" }, { "border-radius", "12" },
+                                  { "background-color", "#4a8cff" }, { "on-drag", "knob.turn" }, { "role", "slider" } };
+    RfField fields[6];
+    for (int i = 0; i < 6; i++) { /* a string default is parsed like CSS text */
+        memset(&fields[i], 0, sizeof fields[i]);
+        fields[i].name = defaults[i][0]; fields[i].nameLength = strlen(defaults[i][0]);
+        fields[i].value = string_value(defaults[i][1]);
+    }
+    RfTypeCreateInfo info; memset(&info, 0, sizeof info);
+    info.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    info.name = "knob"; info.nameLength = 4;
+    info.base = "box"; info.baseLength = 3;
+    info.doc = "A round knob."; info.docLength = 13;
+    info.pProperties = props; info.propertyCount = 1;
+    info.pDefaults = fields; info.defaultCount = 6;
+    RfTypeId type;
+    CHECK(rfRegisterType(ctx, &info, &type));
+    return 0;
+}
+/* endregion */
+
 int main(void) {
     RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
     RfContext ctx;
@@ -138,6 +191,12 @@ int main(void) {
     RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 480, 300, 1.0f };
     CHECK(rfRenderToPng(ctx, &ri)); /* updates first: the worker's node is in the picture */
     printf("wrote %s\n", out);
+    if (thumbnail(ctx, root)) return 1;
+    if (load_image_file(ctx, "snap", out)) return 1; /* the PNG we just wrote */
+    if (register_knob(ctx)) return 1;
+    const char* knob_markup = "<knob id='gain' value='0.8'/>";
+    RfNode knob;
+    CHECK(rfLoadMarkup(ctx, knob_markup, strlen(knob_markup), &knob));
     rfDestroyContext(ctx);
     return 0;
 }

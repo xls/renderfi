@@ -6,13 +6,14 @@
 mod common;
 
 use common::{Harness, base_ui};
-use renderfi::{Input, Key, Modifiers, PointerButton, Row, Ui, Value};
+use renderfi::{Input, Key, Kind, Modifiers, PointerButton, PropDesc, Row, Ui, Value, flags};
 use rf_widgets::dock::{Dock, Zone};
 use rf_widgets::widgets::shortcut;
 use rf_widgets::{Widgets, check, color, number, select, slider};
 
 pub fn main() {
     wiring_demo();
+    knob_demo();
     values_demo();
     select_demo();
     ruler_demo();
@@ -200,4 +201,50 @@ fn dock_demo() {
     dock_api(&mut h.ui, &mut dock);
     h.frame();
     h.no_problems("dock-api");
+}
+
+// region: custom-widget
+/// Your own widget type: a `box` with a `value` property and defaults for its size, look, cursor
+/// and handler. Markup can use it by name, CSS can still change every default, and its events come
+/// back as actions like those of any node. (From C: `rfRegisterType`.)
+pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
+    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let defaults: [(&str, Value); 6] = [
+        ("width", "24px".into()),
+        ("height", "24px".into()),
+        ("border-radius", "12".into()),
+        ("background-color", "#4a8cff".into()),
+        ("on-drag", "knob.turn".into()), // a default handler: every knob sends this action when dragged
+        ("role", "slider".into()),
+    ];
+    ui.context_mut().add_type("knob", "box", "A round knob you drag up and down.", &defaults, vec![value])?;
+    Ok(())
+}
+
+/// The app turns the value. The knob has no code of its own: it is a node type.
+pub fn knob_action(ui: &mut Ui, a: &renderfi::Action, start: &mut f32) {
+    if &*a.name != "knob.turn" {
+        return;
+    }
+    if a.event == "drag-start" {
+        *start = ui.get(a.node, "value").ok().and_then(|v| v.as_f32()).unwrap_or(0.5);
+    }
+    let v = (*start - a.dy * 0.01).clamp(0.0, 1.0);
+    ui.set(a.node, "value", v).unwrap();
+    ui.set(a.node, "opacity", 0.3 + 0.7 * v).unwrap(); // show it
+}
+// endregion
+
+fn knob_demo() {
+    let mut ui = base_ui();
+    register_knob(&mut ui).unwrap();
+    let mut h = Harness::new(ui, r#"<box class="app"><knob id="gain" value="0.8"/></box>"#, (200.0, 100.0));
+    let gain = h.ui.find("gain").unwrap();
+    assert_eq!(h.ui.get(gain, "value"), Ok(Value::Float(0.8)));
+    let (mut start, from) = (0.0, h.center("gain"));
+    for a in h.drag(from, (from.0, from.1 - 30.0)) {
+        knob_action(&mut h.ui, &a, &mut start);
+    }
+    assert!(h.ui.get(gain, "value").unwrap().as_f32().unwrap() > 0.99);
+    h.no_problems("knob");
 }
