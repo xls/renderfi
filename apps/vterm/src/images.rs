@@ -100,16 +100,19 @@ impl ImageView {
         self.images.values().filter(|(_, s)| s.is_none()).count()
     }
 
-    /// Show the placements of `screen` that are in view.
+    /// Show the placements of `screen` that are in view, and the images of
+    /// kitty unicode placeholder cells.
     pub fn sync(&mut self, ui: &mut Ui, screen: &Screen, m: Metrics) {
         let placements = screen.graphics().placements();
-        if placements.is_empty() && self.shown.iter().all(Vec::is_empty) {
+        // placeholder placements have view rows already
+        let placeholders = screen.placeholder_placements();
+        if placements.is_empty() && placeholders.is_empty() && self.shown.iter().all(Vec::is_empty) {
             return;
         }
         let offset = if screen.is_alt_screen() { 0 } else { screen.view_offset() as i64 };
         let rows = screen.rows() as i64;
         let mut want: [Vec<(u64, Geometry, i32)>; 3] = Default::default();
-        for p in placements {
+        for (p, offset) in placements.iter().map(|p| (p, offset)).chain(placeholders.iter().map(|p| (p, 0))) {
             let (r0, r1) = p.visible_rows();
             if r1 + offset <= 0 || r0 + offset >= rows {
                 continue;

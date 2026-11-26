@@ -21,6 +21,9 @@ pub struct AccessNode {
     /// Accessible name: `label`, a label next to it, or (leaf-like roles
     /// only) the text inside.
     pub name: String,
+    /// Read after the name: the text of the node named by `described-by`
+    /// (an error message, a hint). Empty when there is none.
+    pub description: String,
     /// For text fields: the current text.
     pub value: Option<String>,
     /// A text field with more than one line (a textarea).
@@ -46,8 +49,9 @@ impl Ui {
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
         rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
-        let node = self.access_role(root).and_then(|r| self.access_node(root, r));
-        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)));
+        let active = self.active_descendant();
+        let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
+        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
         kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
         match node {
             Some(mut n) => {
@@ -60,6 +64,7 @@ impl Ui {
                 virtual_id: 0,
                 role: "group".into(),
                 name: String::new(),
+                description: String::new(),
                 value: None,
                 multiline: false,
                 bounds: self.layout(root).map_or_else(Rect::default, |l| l.rect),
@@ -76,6 +81,13 @@ impl Ui {
     }
 
     /// One line per node, indented: `button "Save" [x y w h] (click)`.
+    /// The accessible name of one node, as in [`Ui::accessibility_tree`]
+    /// (call `update` first). Empty when it has none.
+    pub fn accessible_name(&self, node: NodeId) -> String {
+        let role = self.access_role(node).unwrap_or_else(|| "group".into());
+        self.access_node(node, role, None).map(|n| n.name).unwrap_or_default()
+    }
+
     pub fn dump_accessibility(&self) -> String {
         fn walk(n: &AccessNode, depth: usize, out: &mut String) {
             let _ = write!(out, "{}{}", "  ".repeat(depth), n.role);
@@ -84,6 +96,9 @@ impl Ui {
             }
             if let Some(v) = &n.value {
                 let _ = write!(out, " value={v:?}");
+            }
+            if !n.description.is_empty() {
+                let _ = write!(out, " description={:?}", n.description);
             }
             if n.multiline {
                 out.push_str(" multiline");
@@ -123,27 +138,37 @@ impl Ui {
         out
     }
 
+    /// The item named by the focused node's `active-descendant`: screen
+    /// readers read it as focused.
+    fn active_descendant(&self) -> Option<NodeId> {
+        let f = self.focused().or(self.editing())?;
+        self.own_string(f, atoms::ACTIVE_DESCENDANT).and_then(|id| self.ctx.find_by_id(&id))
+    }
+
     /// The accessible nodes below `node`. Inside a leaf (`in_leaf`), plain
-    /// text is left out: it is already the leaf's name or value.
-    fn access_children(&self, node: NodeId, in_leaf: bool) -> Vec<AccessNode> {
+    /// text is left out: it is already the leaf's name or value. Inert
+    /// nodes, and nodes outside the active focus scope, are left out.
+    fn access_children(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
         let mut out = Vec::new();
         let Some(n) = self.ctx.node(node) else { return out };
+        let scope = self.modal_scope();
         for &c in &n.children {
-            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span);
-            if !visible {
+            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert);
+            let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
+            if !visible || outside {
                 continue;
             }
             match self.access_role(c) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);
-                    if let Some(mut a) = self.access_node(c, role) {
-                        a.children = self.access_children(c, leaf);
+                    if let Some(mut a) = self.access_node(c, role, active) {
+                        a.children = self.access_children(c, leaf, active);
                         a.children.extend(self.native_access(c)); // the parts inside a native widget (native.rs)
                         out.push(a);
                     }
                 }
-                None => out.extend(self.access_children(c, in_leaf)),
+                None => out.extend(self.access_children(c, in_leaf, active)),
             }
         }
         out
@@ -189,7 +214,8 @@ impl Ui {
     }
 
     /// The accessible node for `node` with its `role` (from `access_role`).
-    fn access_node(&self, node: NodeId, role: String) -> Option<AccessNode> {
+    /// `active`: the focused node's active descendant.
+    fn access_node(&self, node: NodeId, role: String, active: Option<NodeId>) -> Option<AccessNode> {
         let l = self.layout(node)?;
         let mut actions = Vec::new();
         if self.has_handler(node, atoms::ON_CLICK) {
@@ -205,7 +231,11 @@ impl Ui {
         if is_input {
             actions.push("edit");
         }
-        let value = if is_input { Some(self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string()) } else { self.own_string(node, atoms::VALUE_TEXT) };
+        let field_text = || {
+            let t = self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+            if self.is_password(node) { crate::frame::mask_text(t) } else { t.to_string() }
+        };
+        let value = if is_input { Some(field_text()) } else { self.own_string(node, atoms::VALUE_TEXT) };
         // label-key (translated) or label first. A node with a value is not
         // named by the text inside (that is the value): a label next to it
         // names it, else an input's placeholder. Containers are not named
@@ -214,13 +244,13 @@ impl Ui {
             .translated(node, atoms::LABEL_KEY, atoms::LABEL)
             .or_else(|| match value {
                 Some(_) => self.labelling_sibling(node).or_else(|| if is_input { self.translated(node, atoms::PLACEHOLDER_KEY, atoms::PLACEHOLDER) } else { None }),
-                None if named_by_content(&role) => Some(self.text_inside(node)),
+                None if named_by_content(&role) => Some(self.text_content(node)),
                 None => None,
             })
             .unwrap_or_default();
         let checked = match self.ctx.get_set(node, atoms::CHECKED).cloned().or_else(|| self.ctx.type_default(node, atoms::CHECKED)) {
             Some(Value::Bool(b)) => Some(b),
-            _ if matches!(role.as_str(), "checkbox" | "switch") => Some(false),
+            _ if matches!(role.as_str(), "checkbox" | "switch" | "radio") => Some(false),
             _ => None,
         };
         let expanded = match self.ctx.get_set(node, atoms::EXPANDED) {
@@ -232,15 +262,23 @@ impl Ui {
             Some(Value::Int(i)) => (*i).clamp(0, u32::MAX as i64) as u32,
             _ => 0,
         };
+        // described-by names a node (an error message) by id; a hidden one says nothing
+        let description = self
+            .own_string(node, atoms::DESCRIBED_BY)
+            .and_then(|id| self.find(&id))
+            .filter(|&d| self.layout(d).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))
+            .map(|d| self.text_content(d))
+            .unwrap_or_default();
         Some(AccessNode {
             node,
             virtual_id: 0,
             role,
             name,
+            description,
             value,
             multiline: self.is_textarea(node),
             bounds: l.rect,
-            focused: self.focused() == Some(node) || self.editing() == Some(node),
+            focused: self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node),
             disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),
             checked,
             expanded,
@@ -263,12 +301,14 @@ impl Ui {
         let at = kids.iter().position(|&c| c == node)?;
         let prev = kids[..at].iter().rev().copied().find(|&c| self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))?;
         let is_text = self.is_type(prev, atoms::TEXT) && !self.is_type(prev, atoms::INPUT) && !self.has_handler(prev, atoms::ON_CLICK);
-        let t = if is_text { self.text_inside(prev) } else { String::new() };
+        let t = if is_text { self.text_content(prev) } else { String::new() };
         (!t.is_empty()).then_some(t)
     }
 
-    /// The text shown inside a node (its own and its descendants', in order).
-    fn text_inside(&self, node: NodeId) -> String {
+    /// The text shown inside a node: its own and its descendants', in tree
+    /// order, translated, joined by spaces. Hidden (`display: none`) parts
+    /// are left out. Tests and screen readers read text with this.
+    pub fn text_content(&self, node: NodeId) -> String {
         let mut parts: Vec<String> = Vec::new();
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {
@@ -297,11 +337,11 @@ impl Ui {
 /// Roles named by the text inside them when they have no label.
 /// Containers (lists, menus, toolbars, groups) are not.
 fn named_by_content(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
+    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "radio" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
 }
 
 /// Roles read as one item: the text inside is their name or value, so it
 /// is not listed again as children.
 fn is_leaf(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "combobox" | "spinbutton")
+    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "radio" | "link" | "combobox" | "spinbutton")
 }

@@ -13,10 +13,11 @@
 //!       text                    the characters: one span per run of one color and style;
 //!                               a character the mono font lacks, a wide one or an
 //!                               icon goes in an inline box exactly 1 or 2 cells wide
-//!       canvas.layer            box drawing, blocks, Powerline, braille (crate::boxdraw)
-//!       box.layer               underline and strikethrough lines
+//!       canvas.layer            box drawing, blocks, Powerline, braille, and
+//!                               underlines (all styles) and strikethrough (crate::boxdraw)
 //!     box.images                images over the text
 //!     box.cursor                absolute; a block shows the character under it
+//!     box.preedit               absolute: the input method's text at the cursor
 //! ```
 //!
 //! [`TermView::sync`] compares each visible line (cells and selection) with
@@ -37,15 +38,31 @@
 //! Icons (private use characters, as in Nerd Fonts) are drawn one cell
 //! wide, or two when the next cell is a space, as kitty and wezterm do.
 
-use crate::boxdraw;
+use crate::boxdraw::{self, LineKind, LineRun};
 use crate::images::ImageView;
+use crate::links::Hover;
 use renderfi::{Length, NodeId, Ui, Value, atoms};
 use rf_term::selection::Selection;
-use rf_term::{Cell, Color, CursorShape, Screen, flags};
+use rf_term::{Cell, Color, CursorShape, Row, Screen, UnderlineStyle, flags};
 use std::collections::HashMap;
+
+/// What is drawn over the screen's cells: the selection, the link under
+/// the mouse and the input method's text.
+#[derive(Clone, Copy)]
+pub struct Overlay<'a> {
+    pub selection: Option<&'a Selection>,
+    pub hover: Option<&'a Hover>,
+    pub preedit: &'a str,
+    /// The window has the focus (the cursor is filled).
+    pub focused: bool,
+}
 
 /// The theme stylesheet.
 pub const THEME_CSS: &str = include_str!("../theme.css");
+
+/// The app's asset files: only theme.css, in the binary (path, 0 = stored
+/// as is, size, bytes), for `renderfi::BundleAssets::new`.
+pub static ASSETS: &[(&str, u8, u32, &[u8])] = &[("theme.css", 0, THEME_CSS.len() as u32, THEME_CSS.as_bytes())];
 
 /// Colors of the terminal, straight 0xAARRGGBB.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +71,7 @@ pub struct Palette {
     pub bg: u32,
     pub selection_bg: u32,
     pub selection_fg: Option<u32>,
+    pub cursor: u32,
     pub ansi: [u32; 16],
 }
 
@@ -71,10 +89,11 @@ impl Palette {
             *c = color(&format!("--ansi-{i}"), DEFAULT_ANSI[i]);
         }
         let selection_fg = ui.css_var(node, "--selection-fg").map(|_| color("--selection-fg", 0xFFFF_FFFF));
-        Palette { fg: color("--term-fg", 0xFFD0_D0D0), bg: color("--term-bg", 0xFF00_0000), selection_bg: color("--selection-bg", 0xFF44_4444), selection_fg, ansi }
+        let fg = color("--term-fg", 0xFFD0_D0D0);
+        Palette { fg, bg: color("--term-bg", 0xFF00_0000), selection_bg: color("--selection-bg", 0xFF44_4444), selection_fg, cursor: color("--cursor", fg), ansi }
     }
 
-    fn color(&self, c: Color, default: u32) -> u32 {
+    pub fn color(&self, c: Color, default: u32) -> u32 {
         match c {
             Color::Default => default,
             Color::Indexed(i @ 0..=15) => self.ansi[i as usize],
@@ -148,7 +167,9 @@ struct RowPlan {
     /// Background runs: first cell, cells, color.
     bgs: Vec<(usize, usize, u32)>,
     /// Lines: first cell, cells, color, strike (else underline).
-    lines: Vec<(usize, usize, u32, bool)>,
+    lines: Vec<LineRun>,
+    /// Cells of the row under the hovered link (only filled while one is hovered).
+    hovered: Vec<bool>,
 }
 
 /// Text style bits.
@@ -157,23 +178,25 @@ const ITALIC: u8 = 2;
 
 enum PlanPiece {
     Run(String, u32, u8),
-    Boxed(char, u32, u8, usize),
+    /// One character or grapheme cluster (an emoji sequence, a letter with
+    /// marks) in a box of whole cells: text, color, style, cells.
+    Boxed(String, u32, u8, usize),
 }
 
 struct RowView {
     row: NodeId,
     bg_layer: NodeId,
     text: NodeId,
-    line_layer: NodeId,
     /// The name of the drawing of the row's canvas (box drawing).
     drawing: String,
     /// The drawing is not empty.
     drawn: bool,
     pieces: Vec<Piece>,
     bgs: Vec<NodeId>,
-    lines: Vec<NodeId>,
     /// What the row shows now: the cells and the selected columns.
     cells: Vec<Cell>,
+    /// The cluster texts the cells point to.
+    clusters: Vec<Box<str>>,
     sel: Option<(usize, usize)>,
     valid: bool,
 }
@@ -182,6 +205,8 @@ struct RowView {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SyncStats {
     pub rows_changed: usize,
+    /// Synchronized output holds the picture: nothing was changed.
+    pub held: bool,
 }
 
 /// The terminal's nodes in a renderfi tree.
@@ -190,6 +215,13 @@ pub struct TermView {
     grid: NodeId,
     cursor: NodeId,
     cursor_text: NodeId,
+    preedit: NodeId,
+    preedit_text: NodeId,
+    preedit_line: NodeId,
+    /// The input method text and cell shown now.
+    preedit_shown: (String, Option<(usize, usize)>),
+    /// The link underlined now.
+    hover_shown: Option<Hover>,
     /// Holds the background rows.
     bgs: NodeId,
     pub images: ImageView,
@@ -211,7 +243,7 @@ pub struct TermView {
 }
 
 /// What the cursor shows: column, row, cells wide, shape, focused, character.
-type CursorKey = (usize, usize, usize, CursorShape, bool, char);
+type CursorKey = (usize, usize, usize, CursorShape, bool, String);
 
 /// Index of the first row among the grid's children (after the layers under them).
 const ROWS_AT: usize = 3;
@@ -219,7 +251,12 @@ const ROWS_AT: usize = 3;
 impl TermView {
     /// Load the theme and make the nodes. The view becomes the root.
     pub fn new(ui: &mut Ui) -> TermView {
-        ui.set_stylesheet("vterm-theme", THEME_CSS).expect("theme.css parses");
+        // from the assets when the app has them (RF_ASSETS_DIR=apps/vterm reloads it live)
+        if ui.read_asset("theme.css").is_some() {
+            ui.set_stylesheet_file("vterm-theme", "theme.css").expect("theme.css");
+        } else {
+            ui.set_stylesheet("vterm-theme", THEME_CSS).expect("theme.css parses");
+        }
         let add = |ui: &mut Ui, parent: Option<NodeId>, ty: &str, class: &str| {
             let n = ui.add(parent, ty, "").expect("node");
             if !class.is_empty() {
@@ -236,6 +273,10 @@ impl TermView {
         let over_text = add(ui, Some(grid), "box", "images");
         let cursor = add(ui, Some(grid), "box", "cursor");
         let cursor_text = add(ui, Some(cursor), "text", "");
+        let preedit = add(ui, Some(grid), "box", "preedit");
+        let preedit_text = add(ui, Some(preedit), "text", "");
+        let preedit_line = add(ui, Some(preedit), "box", "preedit-line");
+        ui.set(preedit, atoms::OPACITY, 0.0f32).expect("opacity");
         ui.set(cursor, atoms::OPACITY, 0.0f32).expect("opacity");
         ui.set_root(root).expect("root");
         // decoders for the terminal's raw image data (kitty RGB, RGBA, zlib)
@@ -246,6 +287,11 @@ impl TermView {
             grid,
             cursor,
             cursor_text,
+            preedit,
+            preedit_text,
+            preedit_line,
+            preedit_shown: (String::new(), None),
+            hover_shown: None,
             bgs,
             images,
             rows: Vec::new(),
@@ -302,9 +348,7 @@ impl TermView {
         let var = |ui: &Ui, env: &str, name: &str| std::env::var(env).ok().filter(|v| !v.trim().is_empty()).or_else(|| ui.css_var(self.root, name).map(|v| v.trim().trim_matches('"').to_string()));
         let family = var(ui, "RF_TERM_FONT", "--term-font-family").unwrap_or_else(|| "monospace".into());
         if self.family.as_ref() != Some(&family) {
-            if let Some(faces) = crate::fonts::find_family(&family) {
-                crate::fonts::use_faces(ui, &faces);
-            }
+            crate::fonts::use_family(ui, &family);
             self.family = Some(family);
         }
         let points = var(ui, "RF_TERM_FONT_SIZE", "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(9.0);
@@ -366,21 +410,35 @@ impl TermView {
         self.blink_on = on;
     }
 
-    /// Make the nodes show `screen` (and the selection). Only rows whose
-    /// cells or selection changed are touched.
-    pub fn sync(&mut self, ui: &mut Ui, screen: &Screen, selection: Option<&Selection>, focused: bool) -> SyncStats {
+    /// Make the nodes show `screen` and what is over it. Only rows whose
+    /// cells or selection changed are touched (all rows when the link
+    /// under the mouse changes).
+    pub fn sync(&mut self, ui: &mut Ui, screen: &Screen, over: &Overlay) -> SyncStats {
         let (Some(m), Some(pal)) = (self.metrics, self.palette) else { return SyncStats::default() };
         let (cols, nrows) = (screen.cols(), screen.rows());
         self.resize_rows(ui, nrows, m);
+        if self.hover_shown.as_ref() != over.hover {
+            self.hover_shown = over.hover.cloned();
+            for r in &mut self.rows {
+                r.valid = false;
+            }
+        }
         let mono = ui.font_set().map(|s| s.mono);
         let origin = ui.layout(self.grid).map_or((0.0, 0.0), |l| (l.content.x, l.content.y));
         let mut stats = SyncStats::default();
         for y in 0..nrows {
             let line = screen.view_line(y);
-            let sel = selection.and_then(|s| s.cols_on(screen.line_number(y), cols));
+            let number = screen.line_number(y);
+            let sel = over.selection.and_then(|s| s.cols_on(number, cols));
             let cells = &line.cells[..line.cells.len().min(cols)];
             let rv = &self.rows[y];
-            if rv.valid && rv.sel == sel && rv.cells.len() == cols && rv.cells[..cells.len()] == *cells && rv.cells[cells.len()..].iter().all(|c| *c == Cell::default()) {
+            let same = rv.valid
+                && rv.sel == sel
+                && rv.cells.len() == cols
+                && rv.cells[..cells.len()] == *cells
+                && rv.cells[cells.len()..].iter().all(|c| *c == Cell::default())
+                && rv.clusters == line.clusters();
+            if same {
                 continue;
             }
             stats.rows_changed += 1;
@@ -391,19 +449,55 @@ impl TermView {
                     None => true,
                 })
             };
-            plan_row(&mut self.plan, cells, cols, sel, &pal, has_glyph);
-            let geometry = boxdraw::RowGeometry { origin: (origin.0, origin.1 + y as f32 * m.cell_h), cell_w: m.cell_w, cell_h: m.cell_h, scale: self.images.scale, light: self.line_px };
+            self.plan.hovered.clear();
+            if let Some(h) = over.hover {
+                self.plan.hovered.extend(cells.iter().enumerate().map(|(x, c)| h.covers(number, x, screen.extra(&c.attr).link)));
+            }
+            plan_row(&mut self.plan, screen, line, cols, sel, &pal, has_glyph);
+            let geometry = boxdraw::RowGeometry { origin: (origin.0, origin.1 + y as f32 * m.cell_h), cell_w: m.cell_w, cell_h: m.cell_h, scale: self.images.scale, light: self.line_px, baseline: m.baseline };
             apply_row(ui, &mut self.rows[y], &self.plan, m, &geometry);
             let rv = &mut self.rows[y];
             rv.cells.clear();
             rv.cells.extend_from_slice(cells);
             rv.cells.resize(cols, Cell::default());
+            rv.clusters.clear();
+            rv.clusters.extend_from_slice(line.clusters());
             rv.sel = sel;
             rv.valid = true;
         }
-        self.sync_cursor(ui, screen, focused, m);
+        self.sync_cursor(ui, screen, over.focused, m);
+        self.sync_preedit(ui, screen, over.preedit, m);
         self.images.sync(ui, screen, m);
         stats
+    }
+
+    /// The input method's text at the cursor: a box over the cells with
+    /// the text underlined.
+    fn sync_preedit(&mut self, ui: &mut Ui, screen: &Screen, text: &str, m: Metrics) {
+        let at = if text.is_empty() { None } else { screen.view_cursor().or(Some(screen.cursor())) };
+        if self.preedit_shown.0 == text && self.preedit_shown.1 == at {
+            return;
+        }
+        self.preedit_shown = (text.to_string(), at);
+        let Some((x, y)) = at else {
+            let _ = ui.set(self.preedit, atoms::OPACITY, 0.0f32);
+            return;
+        };
+        let cells: usize = text.chars().map(rf_term::char_width).sum::<usize>().max(1);
+        let _ = ui.set(self.preedit, atoms::LEFT, Length::px(x as f32 * m.cell_w));
+        let _ = ui.set(self.preedit, atoms::TOP, Length::px(y as f32 * m.cell_h));
+        let _ = ui.set(self.preedit, atoms::WIDTH, Length::px(cells as f32 * m.cell_w));
+        let _ = ui.set(self.preedit, atoms::HEIGHT, Length::px(m.cell_h));
+        let thin = (self.line_px / self.images.scale).max(1.0 / self.images.scale);
+        let _ = ui.set(self.preedit_line, atoms::TOP, Length::px((m.baseline + thin * 1.5).min(m.cell_h - thin)));
+        let _ = ui.set(self.preedit_line, atoms::HEIGHT, Length::px(thin));
+        let _ = ui.set(self.preedit_text, atoms::TEXT, text);
+        let _ = ui.set(self.preedit, atoms::OPACITY, 1.0f32);
+    }
+
+    /// The input method's text shown now (for tests).
+    pub fn preedit_shown(&self) -> Option<(&str, (usize, usize))> {
+        self.preedit_shown.1.map(|at| (self.preedit_shown.0.as_str(), at))
     }
 
     fn resize_rows(&mut self, ui: &mut Ui, n: usize, m: Metrics) {
@@ -429,25 +523,27 @@ impl TermView {
             let _ = ui.set(canvas, atoms::CLASS, "layer");
             let drawing = format!("vterm-row-{}", next_drawing());
             let _ = ui.set(canvas, atoms::SRC, drawing.as_str());
-            let line_layer = ui.add(Some(row), "box", "").expect("layer");
-            let _ = ui.set(line_layer, atoms::CLASS, "layer");
-            self.rows.push(RowView { row, bg_layer, text, line_layer, drawing, drawn: false, pieces: Vec::new(), bgs: Vec::new(), lines: Vec::new(), cells: Vec::new(), sel: None, valid: false });
+            self.rows.push(RowView { row, bg_layer, text, drawing, drawn: false, pieces: Vec::new(), bgs: Vec::new(), cells: Vec::new(), clusters: Vec::new(), sel: None, valid: false });
         }
     }
 
     fn sync_cursor(&mut self, ui: &mut Ui, screen: &Screen, focused: bool, m: Metrics) {
         let shown = screen.view_cursor().map(|(x, y)| {
-            let cell = screen.view_line(y).cells.get(x).copied().unwrap_or_default();
+            let line = screen.view_line(y);
+            let cell = line.cells.get(x).copied().unwrap_or_default();
             let wide = if cell.attr.has(flags::WIDE) { 2 } else { 1 };
-            let ch = if cell.attr.has(flags::HIDDEN) { ' ' } else { cell.ch };
-            (x, y, wide, screen.modes.cursor_shape, focused, ch)
+            let mut text = String::new();
+            if !cell.attr.has(flags::HIDDEN) && cell.ch != ' ' {
+                line.push_text(&cell, &mut text);
+            }
+            (x, y, wide, screen.modes.cursor_shape, focused, text)
         });
         let key = shown.filter(|_| self.blink_on || !focused);
-        if self.cursor_shown == Some(key) {
+        if self.cursor_shown.as_ref() == Some(&key) {
             return;
         }
-        self.cursor_shown = Some(key);
-        let Some((x, y, wide, shape, focused, ch)) = key else {
+        self.cursor_shown = Some(key.clone());
+        let Some((x, y, wide, shape, focused, text)) = key else {
             let _ = ui.set(self.cursor, atoms::OPACITY, 0.0f32);
             return;
         };
@@ -465,7 +561,7 @@ impl TermView {
         let _ = ui.set(self.cursor, atoms::HEIGHT, Length::px(ch_h));
         let _ = ui.set_class(self.cursor, "hollow", !focused);
         // a focused block shows the character under it in the cursor's text color
-        let text = if block && focused && ch != ' ' { ch.to_string() } else { String::new() };
+        let text = if block && focused { text } else { String::new() };
         let _ = ui.set(self.cursor_text, atoms::TEXT, text);
         let _ = ui.set(self.cursor, atoms::OPACITY, 1.0f32);
     }
@@ -482,8 +578,17 @@ fn is_icon(c: char) -> bool {
     matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0x10FFFF)
 }
 
+/// Add a line run, joining it to the last one of its kind when they touch.
+fn push_line(lines: &mut Vec<LineRun>, l: LineRun) {
+    match lines.iter_mut().rev().find(|r| r.kind == l.kind) {
+        Some(r) if r.color == l.color && r.col + r.cells == l.col => r.cells += l.cells,
+        _ => lines.push(l),
+    }
+}
+
 /// Turn a line's cells into runs of text, backgrounds, lines and shapes.
-fn plan_row(plan: &mut RowPlan, cells: &[Cell], cols: usize, sel: Option<(usize, usize)>, pal: &Palette, mut has_glyph: impl FnMut(char) -> bool) {
+fn plan_row(plan: &mut RowPlan, screen: &Screen, line: &Row, cols: usize, sel: Option<(usize, usize)>, pal: &Palette, mut has_glyph: impl FnMut(char) -> bool) {
+    let cells = &line.cells[..line.cells.len().min(cols)];
     plan.pieces.clear();
     plan.bgs.clear();
     plan.lines.clear();
@@ -519,16 +624,23 @@ fn plan_row(plan: &mut RowPlan, cells: &[Cell], cols: usize, sel: Option<(usize,
                 _ => plan.bgs.push((x, w, bg)),
             }
         }
-        for (flag, strike) in [(flags::UNDERLINE, false), (flags::STRIKE, true)] {
-            if a.has(flag) {
-                match plan.lines.iter_mut().rev().find(|l| l.3 == strike) {
-                    Some((start, n, c, _)) if *c == fg && *start + *n == x => *n += w,
-                    _ => plan.lines.push((x, w, fg, strike)),
-                }
-            }
+        // underlines (the link under the mouse too) and strikethrough
+        let hovered = plan.hovered.get(x).copied().unwrap_or(false);
+        let underline = a.underline().or(hovered.then_some(UnderlineStyle::Single));
+        if let Some(style) = underline {
+            let color = match screen.extra(&a).underline {
+                Color::Default => fg,
+                c => pal.color(c, fg),
+            };
+            push_line(&mut plan.lines, LineRun { col: x, cells: w, color, kind: LineKind::Underline(style) });
+        }
+        if a.has(flags::STRIKE) {
+            push_line(&mut plan.lines, LineRun { col: x, cells: w, color: fg, kind: LineKind::Strike });
         }
         let style = if a.has(flags::BOLD) { BOLD } else { 0 } | if a.has(flags::ITALIC) { ITALIC } else { 0 };
-        let ch = if a.has(flags::HIDDEN) { ' ' } else { cell.ch };
+        // hidden text, and kitty image placeholders (the image is drawn instead)
+        // (a cell with a grapheme cluster: its first character decides)
+        let ch = if a.has(flags::HIDDEN) || cell.ch == rf_term::PLACEHOLDER { ' ' } else if a.has(flags::CLUSTER) { line.first_char(cell) } else { cell.ch };
         if x < text_done_to {
             x += w;
             continue;
@@ -540,12 +652,15 @@ fn plan_row(plan: &mut RowPlan, cells: &[Cell], cols: usize, sel: Option<(usize,
         } else if ch == ' ' {
             // spaces join any run: their color does not show
             run.push(' ');
-        } else if w == 2 || is_icon(ch) || (!ch.is_ascii() && !has_glyph(ch)) {
-            // a wide character, an icon, or one from a fallback font with
-            // another advance: an inline box keeps the grid
+        } else if w == 2 || a.has(flags::CLUSTER) || is_icon(ch) || (!ch.is_ascii() && !has_glyph(ch)) {
+            // a wide character, a grapheme cluster, an icon, or a character
+            // from a fallback font with another advance: an inline box
+            // keeps the grid
             let cells_wide = if is_icon(ch) && cells.get(x + 1).is_some_and(|n| n.ch == ' ' && n.attr.flags & (flags::WIDE | flags::SPACER) == 0) { 2 } else { w };
             flush(plan, &mut run, &mut run_color, run_style);
-            plan.pieces.push(PlanPiece::Boxed(ch, fg, style, cells_wide));
+            let mut text = String::new();
+            line.push_text(cell, &mut text);
+            plan.pieces.push(PlanPiece::Boxed(text, fg, style, cells_wide));
             text_done_to = x + cells_wide;
         } else {
             if run_color.is_some_and(|c| c != fg) || (run_color.is_some() && run_style != style) {
@@ -604,10 +719,9 @@ fn apply_row(ui: &mut Ui, rv: &mut RowView, plan: &RowPlan, m: Metrics, geometry
                 let _ = ui.set(n, atoms::COLOR, Value::Color(*color));
                 set_style(ui, n, *style);
             }
-            (PlanPiece::Boxed(ch, color, style, cells), Piece::Boxed(b, t)) => {
+            (PlanPiece::Boxed(text, color, style, cells), Piece::Boxed(b, t)) => {
                 let _ = ui.set(b, atoms::WIDTH, Length::px(*cells as f32 * m.cell_w));
-                let mut buf = [0u8; 4];
-                let _ = ui.set(t, atoms::TEXT, &*ch.encode_utf8(&mut buf));
+                let _ = ui.set(t, atoms::TEXT, text.as_str());
                 let _ = ui.set(t, atoms::COLOR, Value::Color(*color));
                 set_style(ui, t, *style);
             }
@@ -619,21 +733,17 @@ fn apply_row(ui: &mut Ui, rv: &mut RowView, plan: &RowPlan, m: Metrics, geometry
             Piece::Span(n) | Piece::Boxed(n, _) => n,
         });
     }
-    // box drawing and friends: one drawing per row, only when it has some
-    if !plan.shapes.is_empty() || rv.drawn {
+    // box drawing, underlines and friends: one drawing per row, only when it has some
+    let has = !plan.shapes.is_empty() || !plan.lines.is_empty();
+    if has || rv.drawn {
         let mut d = renderfi::canvas::Drawing::new();
-        boxdraw::draw_row(&mut d, &plan.shapes, geometry);
+        boxdraw::draw_row(&mut d, &plan.shapes, &plan.lines, geometry);
         ui.set_drawing(&rv.drawing, &d);
-        rv.drawn = !plan.shapes.is_empty();
+        rv.drawn = has;
     }
-    // backgrounds and lines
+    // backgrounds
     let bgs = plan.bgs.iter().map(|&(x, n, c)| (x as f32 * m.cell_w, n as f32 * m.cell_w, 0.0, m.cell_h, c));
     sync_boxes(ui, rv.bg_layer, &mut rv.bgs, bgs);
-    let thin = 1.0 / geometry.scale * (geometry.light).max(1.0);
-    let underline_y = (m.baseline + thin * 1.5).min(m.cell_h - thin);
-    let strike_y = (m.cell_h * 0.5).round();
-    let lines = plan.lines.iter().map(|&(x, n, c, strike)| (x as f32 * m.cell_w, n as f32 * m.cell_w, if strike { strike_y } else { underline_y }, thin, c));
-    sync_boxes(ui, rv.line_layer, &mut rv.lines, lines);
 }
 /// Absolute boxes in `layer`: (left, width, top, height, color) each.
 fn sync_boxes(ui: &mut Ui, layer: NodeId, nodes: &mut Vec<NodeId>, rects: impl Iterator<Item = (f32, f32, f32, f32, u32)>) {

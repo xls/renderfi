@@ -153,6 +153,7 @@ fn runtime_registered_types_are_first_class() {
                 default: Value::Float(0.0),
                 flags: flags::PAINT | flags::ANIMATABLE,
                 doc: "Degrees".into(),
+                category: "Color".into(),
             }],
         })
         .unwrap();
@@ -278,7 +279,7 @@ fn transform_is_part_of_the_computed_style() {
     // a value that cannot be used is skipped with a warning
     ctx.set(a, "transform", "skew(10deg)").unwrap();
     let mut warnings = Vec::new();
-    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &|_| None, &mut warnings);
+    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &mut warnings);
     assert!(cs.paint.transform.is_none());
     assert!(warnings.len() == 1 && warnings[0].contains("skew"), "{warnings:?}");
 }

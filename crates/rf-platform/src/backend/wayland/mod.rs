@@ -29,10 +29,39 @@
 //! out use the same pipes. Writing relies on SIGPIPE being ignored, as Rust
 //! programs do by default (a C host must do the same).
 //!
+//! The drag icon is drawn at the window's scale; a viewport shows it at
+//! its logical size (any scale), else the buffer scale does (integer
+//! scales). See `data_device::icon_layout`. The compositor picks the drag
+//! action from the modifier keys itself.
+//!
 //! # Popups
 //!
 //! `xdg_popup` with an `xdg_positioner`: below the anchor rectangle, and
-//! the compositor flips or slides it to keep it on the screen.
+//! the compositor flips or slides it to keep it on the screen (in the
+//! output under the anchor). What the compositor asks of us, and how we
+//! follow it:
+//!
+//! - The parent must be mapped (have shown a buffer) before the popup.
+//!   A popup of a parent that has not drawn yet is queued: its surface
+//!   exists, but `xdg_popup` is made and committed only when the parent
+//!   shows a frame (`present`, `Window::frame_presented` after a GPU frame,
+//!   or the parent's `wl_surface.enter`). Until its configure,
+//!   `Window::is_ready` is false and `present` drops frames, because a
+//!   buffer before the first configure kills the connection.
+//! - A grab needs the serial of a recent press (we keep the serial of the
+//!   input that came before `create_window`). Without one we do not ask,
+//!   because the compositor would close the popup at once.
+//! - The parent of a grabbing popup must be a toplevel or a grabbing popup.
+//!   So a sub-menu of a grabbing menu grabs too, and a popup on a popup
+//!   without a grab never grabs (`popup_grab`).
+//! - With a grab the compositor closes popups on presses anywhere
+//!   (`popup_done`), often all nested grabbing popups at once. Without
+//!   one we close them on presses in our other windows (by the pointer
+//!   focus); presses in other apps are not sent to us, so they cannot.
+//! - Popups must be destroyed newest first; the app drops them in that
+//!   order (a protocol error otherwise).
+//! - The compositor may also close a popup for its own reasons (a
+//!   workspace switch, the screen locks): `popup_done` too.
 //!
 //! # Input method
 //!
@@ -47,7 +76,7 @@
 //! - No client-side decorations. We ask for server-side ones
 //!   (xdg-decoration). A compositor without that protocol shows no title bar.
 //! - Without `wp_cursor_shape_v1` the cursor is left as it is.
-//! - No touch. The drag icon is not scaled for the output.
+//! - No touch.
 
 mod data_device;
 mod ffi;
@@ -113,8 +142,9 @@ enum Kind {
     PrimaryOffer,
     PrimarySource,
     Popup,
+    Exported,
 }
-const KINDS: [Kind; 20] = [
+const KINDS: [Kind; 21] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -135,6 +165,7 @@ const KINDS: [Kind; 20] = [
     Kind::PrimaryOffer,
     Kind::PrimarySource,
     Kind::Popup,
+    Kind::Exported,
 ];
 
 impl Kind {
@@ -337,6 +368,27 @@ fn mouse_button(code: u32) -> MouseButton {
 /// Size in buffer pixels that the compositor expects for a logical length
 /// at a scale given in 1/120 steps: rounded half up, as the
 /// fractional-scale protocol says.
+/// Whether a popup takes an `xdg_popup` grab. `wanted`: the app asked for
+/// it; `parent_grab`: `None` for a normal parent window, else whether the
+/// parent popup grabs; `can`: there is a seat and an input serial.
+///
+/// The protocol's rules: the parent of a grabbing popup must be a normal
+/// window or a grabbing popup (else the connection dies), and a grab
+/// without a recent input serial is refused (the popup closes at once).
+/// Sub-menus of a grabbing menu always grab, so the input moves into them.
+fn popup_grab(wanted: bool, parent_grab: Option<bool>, can: bool) -> bool {
+    let grab = match parent_grab {
+        None => wanted,
+        Some(parent) => parent,
+    };
+    grab && can
+}
+
+/// The xdg-desktop-portal's name for an exported surface handle.
+fn portal_handle(handle: &str) -> String {
+    format!("wayland:{handle}")
+}
+
 fn round_scale120(logical: u32, scale120: u32) -> u32 {
     ((logical as u64 * scale120 as u64 + 60) / 120).max(1) as u32
 }
@@ -432,8 +484,22 @@ struct Win {
     xdg_surface: *mut wl_proxy,
     /// Null for popups.
     toplevel: *mut wl_proxy,
-    /// `xdg_popup` of a popup, else null.
+    /// `xdg_popup` of a popup, else null (also while it is queued).
     popup: *mut wl_proxy,
+    /// A popup: its parent, and whether it holds an `xdg_popup` grab.
+    popup_of: Option<(WindowId, bool)>,
+    /// A popup that waits for its parent's first frame, with the input
+    /// serial for its grab (see `open_queued_popups`).
+    queued: Option<(crate::Popup, u32)>,
+    /// A buffer was committed (by `present`, a GPU swapchain, or the
+    /// compositor shows the surface on an output).
+    mapped: bool,
+    /// `CloseRequested` was sent (a popup is closed only once).
+    close_sent: bool,
+    /// `zxdg_exported_v2` of a toplevel, once `export_handle` asked.
+    exported: *mut wl_proxy,
+    /// Its handle for other processes, as `wayland:<handle>`.
+    export_handle: Option<String>,
     /// Null when the compositor has no viewporter.
     viewport: *mut wl_proxy,
     fractional: *mut wl_proxy,
@@ -499,6 +565,8 @@ struct Conn {
     fractional_manager: *mut wl_proxy,
     decoration_manager: *mut wl_proxy,
     cursor_manager: *mut wl_proxy,
+    /// `zxdg_exporter_v2` (xdg-foreign), or null.
+    exporter: *mut wl_proxy,
     pointer: *mut wl_proxy,
     keyboard: *mut wl_proxy,
     cursor_device: *mut wl_proxy,
@@ -967,6 +1035,13 @@ impl Conn {
             Kind::PrimarySource => self.on_source(Proto::Primary, raw),
             Kind::TextInput => self.on_text_input(raw),
             Kind::Popup => self.on_popup(raw),
+            Kind::Exported => {
+                if let (p::zxdg_exported_v2::EV_HANDLE, [Arg::Str(handle)]) = (raw.opcode, raw.args.as_slice())
+                    && let Some(i) = self.win_by(|w| w.exported, raw.proxy)
+                {
+                    self.windows[i].export_handle = Some(portal_handle(handle));
+                }
+            }
         }
     }
 
@@ -978,7 +1053,7 @@ impl Conn {
                 self.windows[i].pending_size = Some((*width as u32, *height as u32));
             }
             // dismissed (a click outside): the app closes it
-            (ev::EV_POPUP_DONE, _) => self.events.push(Event::CloseRequested { window: self.windows[i].id }),
+            (ev::EV_POPUP_DONE, _) => self.close_window(i),
             _ => {}
         }
     }
@@ -1017,6 +1092,9 @@ impl Conn {
                             self.listen(proxy, Kind::Output);
                             self.outputs.push(Output { proxy, global: name, scale: 1, subpixel: Subpixel::Unknown });
                         }
+                    }
+                    "zxdg_exporter_v2" if self.exporter.is_null() => {
+                        self.exporter = bind(&p::zxdg_exporter_v2::INTERFACE.0, 1);
                     }
                     "wp_viewporter" if self.viewporter.is_null() => {
                         self.viewporter = bind(&p::wp_viewporter::INTERFACE.0, 1);
@@ -1180,6 +1258,7 @@ impl Conn {
                 if *state == 1 {
                     self.button_serial = *serial;
                     self.buttons_down += 1;
+                    self.close_popups_on_press();
                 } else {
                     self.buttons_down = self.buttons_down.saturating_sub(1);
                 }
@@ -1291,6 +1370,8 @@ impl Conn {
                 if !self.windows[i].outputs.contains(output) {
                     self.windows[i].outputs.push(*output);
                 }
+                // on an output means mapped (also for frames we did not commit)
+                self.set_mapped(i);
             }
             (ev::EV_LEAVE, [Arg::Obj(output)]) => self.windows[i].outputs.retain(|o| o != output),
             (ev::EV_PREFERRED_BUFFER_SCALE, [Arg::Int(scale)]) => self.windows[i].preferred_scale = Some(*scale),
@@ -1522,9 +1603,11 @@ impl Conn {
         if self.dead {
             return Err(self.lost_error());
         }
+        // A popup opens at once when its parent shows a frame; else it is
+        // queued until then (the protocol wants the parent mapped first).
         let parent = match desc.popup {
             Some(pp) => match self.win_index(pp.parent) {
-                Some(pi) => Some((pp, self.windows[pi].xdg_surface)),
+                Some(pi) => Some((pp, self.windows[pi].mapped)),
                 None => return Err(Error(format!("popup: the parent window {} is closed", pp.parent.0))),
             },
             None => None,
@@ -1539,19 +1622,22 @@ impl Conn {
             &mut [new_id(), obj(surface)],
         );
         let (width, height) = (desc.width.max(1), desc.height.max(1));
-        let (toplevel, popup) = match parent {
-            None => {
-                let t = self.send_new(xdg_surface, p::xdg_surface::REQ_GET_TOPLEVEL, &p::xdg_toplevel::INTERFACE.0, None, &mut [new_id()]);
-                (t, ptr::null_mut())
-            }
-            Some((pp, parent_xdg)) => (ptr::null_mut(), self.create_popup(xdg_surface, parent_xdg, &pp, width, height)),
+        let toplevel = match parent {
+            None => self.send_new(xdg_surface, p::xdg_surface::REQ_GET_TOPLEVEL, &p::xdg_toplevel::INTERFACE.0, None, &mut [new_id()]),
+            Some(_) => ptr::null_mut(),
         };
         let mut win = Win {
             id,
             surface,
             xdg_surface,
             toplevel,
-            popup,
+            popup: ptr::null_mut(),
+            popup_of: desc.popup.map(|pp| (pp.parent, false)),
+            queued: desc.popup.map(|pp| (pp, self.input_serial)),
+            mapped: false,
+            close_sent: false,
+            exported: ptr::null_mut(),
+            export_handle: None,
             viewport: ptr::null_mut(),
             fractional: ptr::null_mut(),
             decoration: ptr::null_mut(),
@@ -1570,14 +1656,13 @@ impl Conn {
             ime_allowed: false,
             ime_area: None,
         };
-        if surface.is_null() || xdg_surface.is_null() || (toplevel.is_null() && popup.is_null()) {
+        if surface.is_null() || xdg_surface.is_null() || (toplevel.is_null() && parent.is_none()) {
             self.destroy_window_objects(&mut win);
             return Err(Error("cannot create Wayland surface objects".into()));
         }
         self.listen(surface, Kind::Surface);
         self.listen(xdg_surface, Kind::XdgSurface);
         self.listen(toplevel, Kind::Toplevel);
-        self.listen(popup, Kind::Popup);
 
         let title = cstring(&desc.title);
         let app_id = cstring(&desc.app_id);
@@ -1587,11 +1672,6 @@ impl Conn {
             let (w, h) = (int(win.width as i32), int(win.height as i32));
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MIN_SIZE, &mut [w, h]);
             self.send(toplevel, p::xdg_toplevel::REQ_SET_MAX_SIZE, &mut [w, h]);
-        }
-        if let Some((pp, _)) = parent.filter(|(pp, _)| pp.grab) {
-            // xdg_popup.grab(seat: object, serial: uint): menus take the input
-            self.send(popup, p::xdg_popup::REQ_GRAB, &mut [obj(self.seat), uint(self.input_serial)]);
-            trace!("wayland: popup grab for window {} (parent {})", id.0, pp.parent.0);
         }
         if !self.decoration_manager.is_null() && !toplevel.is_null() {
             // zxdg_decoration_manager_v1.get_toplevel_decoration(id: new_id, toplevel: object)
@@ -1626,9 +1706,20 @@ impl Conn {
                 self.listen(win.fractional, Kind::FractionalScale);
             }
         }
-        // A commit without a buffer asks the compositor for the first configure.
-        self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
         self.windows.push(win);
+        match parent {
+            None => {
+                // A commit without a buffer asks the compositor for the first configure.
+                self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
+            }
+            Some((_, true)) => self.open_popup(self.windows.len() - 1),
+            Some((pp, false)) => {
+                // `Window::is_ready` is false until the parent shows a frame
+                trace!("wayland: popup window {} waits for the first frame of window {}", id.0, pp.parent.0);
+                self.flush();
+                return Ok(());
+            }
+        }
 
         // Wait for that configure, so the caller sees the real size at once.
         for _ in 0..8 {
@@ -1645,6 +1736,102 @@ impl Conn {
             _ => {
                 self.destroy_window(id);
                 Err(Error("the compositor did not configure the window".into()))
+            }
+        }
+    }
+
+    /// The handle of window `id` for other processes (the portal's file
+    /// dialogs), `wayland:<handle>`: its toplevel is exported with
+    /// xdg-foreign once, then the handle is cached. A popup gives its
+    /// toplevel's handle. `None` without `zxdg_exporter_v2`.
+    fn export_handle(&mut self, id: WindowId) -> Option<String> {
+        let mut i = self.win_index(id)?;
+        // up to the toplevel (the parent chain is short)
+        for _ in 0..self.windows.len() {
+            let Some((parent, _)) = self.windows[i].popup_of else { break };
+            i = self.win_index(parent)?;
+        }
+        if self.exporter.is_null() || self.windows[i].toplevel.is_null() || self.dead {
+            return None;
+        }
+        if self.windows[i].exported.is_null() {
+            // zxdg_exporter_v2.export_toplevel(id: new_id, surface: object)
+            let args = &mut [new_id(), obj(self.windows[i].surface)];
+            let exported = self.send_new(self.exporter, p::zxdg_exporter_v2::REQ_EXPORT_TOPLEVEL, &p::zxdg_exported_v2::INTERFACE.0, None, args);
+            self.listen(exported, Kind::Exported);
+            self.windows[i].exported = exported;
+        }
+        let window = self.windows[i].id;
+        // the handle comes as the first event of the new object
+        for _ in 0..4 {
+            let w = self.win_index(window)?;
+            if self.windows[w].export_handle.is_some() || self.windows[w].exported.is_null() {
+                break;
+            }
+            self.roundtrip().ok()?;
+        }
+        self.win_index(window).and_then(|w| self.windows[w].export_handle.clone())
+    }
+
+    /// Opens the `xdg_popup` of queued popup `i` (its parent is mapped)
+    /// and commits, which asks for the first configure.
+    fn open_popup(&mut self, i: usize) {
+        let Some((pp, serial)) = self.windows[i].queued.take() else { return };
+        let Some(pi) = self.win_index(pp.parent) else { return };
+        let parent = &self.windows[pi];
+        let grab = popup_grab(pp.grab, parent.popup_of.map(|(_, g)| g), serial != 0 && !self.seat.is_null());
+        let (parent_xdg, w) = (parent.xdg_surface, &self.windows[i]);
+        let popup = self.create_popup(w.xdg_surface, parent_xdg, &pp, w.width, w.height);
+        let (id, surface) = (w.id, w.surface);
+        if popup.is_null() {
+            self.close_window(i);
+            return;
+        }
+        self.listen(popup, Kind::Popup);
+        if grab {
+            // xdg_popup.grab(seat: object, serial: uint): menus take the input
+            self.send(popup, p::xdg_popup::REQ_GRAB, &mut [obj(self.seat), uint(serial)]);
+        }
+        trace!("wayland: popup window {} opens (parent {}, grab: {grab})", id.0, pp.parent.0);
+        let w = &mut self.windows[i];
+        w.popup = popup;
+        w.popup_of = Some((pp.parent, grab));
+        self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
+        self.flush();
+    }
+
+    /// Window `i` showed its first frame: open the popups that wait for it.
+    fn set_mapped(&mut self, i: usize) {
+        if std::mem::replace(&mut self.windows[i].mapped, true) {
+            return;
+        }
+        let id = self.windows[i].id;
+        while let Some(c) = self.windows.iter().position(|w| w.queued.is_some_and(|(pp, _)| pp.parent == id)) {
+            self.open_popup(c);
+        }
+    }
+
+    /// Asks the app to close window `i` (once).
+    fn close_window(&mut self, i: usize) {
+        let w = &mut self.windows[i];
+        if !std::mem::replace(&mut w.close_sent, true) {
+            self.events.push(Event::CloseRequested { window: w.id });
+        }
+    }
+
+    /// A button press: popups without an `xdg_popup` grab close when the
+    /// press is not in them or in their sub-popups (the compositor closes
+    /// grabbing ones itself). Presses in other apps are not seen here.
+    fn close_popups_on_press(&mut self) {
+        let popups: Vec<(WindowId, WindowId)> = self.windows.iter().filter_map(|w| Some((w.id, w.popup_of?.0))).collect();
+        if popups.is_empty() {
+            return;
+        }
+        for id in super::popup::popups_to_close(&popups, self.pointer_focus) {
+            if let Some(i) = self.win_index(id)
+                && self.windows[i].popup_of.is_some_and(|(_, grab)| !grab)
+            {
+                self.close_window(i);
             }
         }
     }
@@ -1673,6 +1860,7 @@ impl Conn {
     /// Destroys the protocol objects of a window, children first.
     fn destroy_window_objects(&self, w: &mut Win) {
         self.free_proxy(w.frame_callback);
+        self.send_destroy(w.exported, p::zxdg_exported_v2::REQ_DESTROY);
         self.send_destroy(w.decoration, p::zxdg_toplevel_decoration_v1::REQ_DESTROY);
         self.send_destroy(w.fractional, p::wp_fractional_scale_v1::REQ_DESTROY);
         self.send_destroy(w.viewport, p::wp_viewport::REQ_DESTROY);
@@ -1684,6 +1872,7 @@ impl Conn {
             self.destroy_buffer(b);
         }
         w.frame_callback = ptr::null_mut();
+        w.exported = ptr::null_mut();
         w.decoration = ptr::null_mut();
         w.fractional = ptr::null_mut();
         w.viewport = ptr::null_mut();
@@ -1697,6 +1886,12 @@ impl Conn {
         let Some(i) = self.win_index(id) else { return };
         let mut w = self.windows.remove(i);
         self.destroy_window_objects(&mut w);
+        // popups still waiting for this window never open: close them
+        for c in 0..self.windows.len() {
+            if self.windows[c].queued.is_some_and(|(pp, _)| pp.parent == id) {
+                self.close_window(c);
+            }
+        }
         if self.pointer_focus == Some(id) {
             self.pointer_focus = None;
         }
@@ -1721,6 +1916,11 @@ impl Conn {
         }
         let i = self.win_index(id).ok_or_else(|| Error("present: the window is closed".into()))?;
         let w = &self.windows[i];
+        if !w.configured {
+            // a queued popup (`Window::is_ready`): a buffer now would break
+            // the protocol. Its first configure asks for a frame again.
+            return Ok(());
+        }
         let (surface, viewport) = (w.surface, w.viewport);
         let (logical_w, logical_h) = (w.width, w.height);
         let scale120 = self.scale120(w);
@@ -1780,6 +1980,7 @@ impl Conn {
         }
         self.send(surface, p::wl_surface::REQ_COMMIT, &mut []);
         self.windows[i].buffers[bi].busy = true;
+        self.set_mapped(i);
         self.flush();
         trace!("wayland: present {}x{} on window {} ({} buffers)", width, height, id.0, self.windows[i].buffers.len());
         Ok(())
@@ -1809,6 +2010,7 @@ impl Drop for Conn {
             self.keyboard,
             self.seat,
             self.cursor_manager,
+            self.exporter,
             self.decoration_manager,
             self.fractional_manager,
             self.viewporter,
@@ -1884,6 +2086,7 @@ impl WaylandBackend {
             fractional_manager: ptr::null_mut(),
             decoration_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
+            exporter: ptr::null_mut(),
             pointer: ptr::null_mut(),
             keyboard: ptr::null_mut(),
             cursor_device: ptr::null_mut(),
@@ -2091,6 +2294,24 @@ impl WindowImpl for WaylandWindow {
         let surface = conn.win_index(self.id).map_or(ptr::null_mut(), |i| conn.windows[i].surface);
         RawHandle::Wayland { display: conn.display.cast(), surface: surface.cast() }
     }
+
+    fn export_handle(&self) -> Option<String> {
+        self.conn.borrow_mut().export_handle(self.id)
+    }
+
+    fn ready(&self) -> bool {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).is_some_and(|i| conn.windows[i].configured)
+    }
+
+    fn presented(&mut self) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id)
+            && conn.windows[i].configured
+        {
+            conn.set_mapped(i);
+        }
+    }
 }
 
 impl Drop for WaylandWindow {
@@ -2117,6 +2338,35 @@ mod tests {
         assert_eq!(cursor_shape(CursorIcon::ResizeVertical), 27);
         assert_eq!(cursor_shape(CursorIcon::ResizeNesw), 28);
         assert_eq!(cursor_shape(CursorIcon::ResizeNwse), 29);
+    }
+
+    #[test]
+    fn exported_handles_are_named_for_the_portal() {
+        assert_eq!(portal_handle("a1b2-c3"), "wayland:a1b2-c3");
+        let e = &p::zxdg_exported_v2::INTERFACE.0;
+        assert_eq!((e.method_count, e.event_count), (1, 1));
+        let x = &p::zxdg_exporter_v2::INTERFACE.0;
+        // SAFETY: the tables are static and hold `*_count` entries.
+        unsafe {
+            assert_eq!(CStr::from_ptr(x.name), c"zxdg_exporter_v2");
+            let m = &*x.methods.add(p::zxdg_exporter_v2::REQ_EXPORT_TOPLEVEL as usize);
+            assert_eq!((CStr::from_ptr(m.name), CStr::from_ptr(m.signature)), (c"export_toplevel", c"no"));
+            let ev = &*e.events.add(p::zxdg_exported_v2::EV_HANDLE as usize);
+            assert_eq!((CStr::from_ptr(ev.name), CStr::from_ptr(ev.signature)), (c"handle", c"s"));
+        }
+    }
+
+    #[test]
+    fn popup_grabs_follow_the_protocol() {
+        // on a normal window: as asked
+        assert!(popup_grab(true, None, true));
+        assert!(!popup_grab(false, None, true));
+        // a sub-menu of a grabbing menu always grabs
+        assert!(popup_grab(false, Some(true), true));
+        // never a grab on a popup without one (a protocol error)
+        assert!(!popup_grab(true, Some(false), true));
+        // no input serial: no grab (the compositor would close it at once)
+        assert!(!popup_grab(true, None, false));
     }
 
     #[test]

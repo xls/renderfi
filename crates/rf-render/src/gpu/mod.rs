@@ -14,7 +14,7 @@
 //! - **atlas** ([`Builder::atlas`]): CPU pixels of the sprite pages and the
 //!   region of each page that changed.
 //!
-//! # What a backend does (Vulkan now, Metal and D3D12 later)
+//! # What a backend does (rf-vulkan, rf-metal; D3D12 later)
 //!
 //! Per frame:
 //! 1. `let frame = builder.build(list, fonts, width, height, scale);`
@@ -94,10 +94,18 @@
 //!   the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
+mod backend;
 mod sprites;
 mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
+pub use backend::{
+    Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, draw_count, draws, plan_uploads, read_back,
+};
+pub use backend::{
+    CachedMesh, FrameStats, MESH_VERTEX_SIZE, MeshCache, MeshPush, PipelineKind, TargetFill, TargetState, TargetTable, mesh_vertices, premultiplied_rgba,
+    straight_rgba,
+};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
@@ -687,10 +695,24 @@ impl Builder {
         let mut run = GlyphRun::new(render, scale, lcd).with_offset(offset);
         let kind = if run.is_lcd() { KIND_LCD } else { KIND_MASK | local };
         for g in glyphs {
+            if g.font.is_color() {
+                self.push_color_glyph(g, color, fonts, scale, local);
+                continue;
+            }
             let (key, [x, y]) = run.place(g);
             let s = self.sprites.glyph(key, fonts);
             self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], kind, color, gamma);
         }
+    }
+
+    /// A colour glyph (an emoji): a sprite of the colour pages, on whole
+    /// pixels, never hinted or LCD-filtered. Inside a transform (`local` =
+    /// `KIND_LOCAL`) the upright sprite is read through it.
+    #[inline(never)]
+    fn push_color_glyph(&mut self, g: &crate::GlyphInstance, color: u32, fonts: &FontCollection, scale: f32, local: u32) {
+        let (key, [x, y]) = crate::color_glyph::place(fonts, g, scale, color);
+        let s = self.sprites.color_glyph(key, fonts);
+        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_COLOR | local, 0, 0.0);
     }
 
     /// Glyphs inside a transform that stays: sharp sprites drawn for it.
@@ -699,6 +721,10 @@ impl Builder {
         let m = self.clips[self.top().0].matrix();
         let aligned = is_axis_aligned(&m);
         for g in glyphs {
+            if g.font.is_color() {
+                self.push_color_glyph(g, color, fonts, scale, KIND_LOCAL);
+                continue;
+            }
             let size = g.size * scale;
             let (ox, oy) = map_point(&m, g.x * scale, g.y * scale);
             let (x, sub_x) = split_subpixel(ox);

@@ -12,9 +12,13 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-app-kit",
+ "rf-bundle",
  "rf-platform",
  "rf-profiler",
  "rf-render",
+ "rf-services",
+ "rf-testkit",
  "rf-timeline",
  "rf-widgets",
 ]
@@ -34,6 +38,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-bundle",
  "rf-platform",
  "rf-widgets",
 ]
@@ -43,13 +48,19 @@ name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-app",
+ "rf-app-kit",
+ "rf-bundle",
+ "rf-charts",
  "rf-core",
+ "rf-http",
  "rf-image",
  "rf-layout",
+ "rf-markdown",
  "rf-markup",
  "rf-platform",
  "rf-render",
  "rf-svg",
+ "rf-testkit",
  "rf-text",
  "rf-timeline",
  "rf-trace",
@@ -73,10 +84,28 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-d3d12",
+ "rf-metal",
  "rf-platform",
  "rf-profiler",
+ "rf-services",
  "rf-trace",
  "rf-vulkan",
+]
+
+[[package]]
+name = "rf-app-kit"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
+]
+
+[[package]]
+name = "rf-bundle"
+version = "0.1.0"
+dependencies = [
+ "rf-image",
 ]
 
 [[package]]
@@ -88,10 +117,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-charts"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-timeline",
+]
+
+[[package]]
 name = "rf-core"
 version = "0.1.0"
 dependencies = [
  "rf-layout",
+]
+
+[[package]]
+name = "rf-d3d12"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-syslib",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -103,12 +153,30 @@ name = "rf-gen"
 version = "0.1.0"
 
 [[package]]
+name = "rf-http"
+version = "0.1.0"
+dependencies = [
+ "rf-objc",
+ "rf-syslib",
+]
+
+[[package]]
 name = "rf-image"
 version = "0.1.0"
 
 [[package]]
 name = "rf-layout"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
+
+[[package]]
+name = "rf-markdown"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+]
 
 [[package]]
 name = "rf-markup"
@@ -118,9 +186,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-metal"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-objc",
+ "rf-render",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
+]
+
+[[package]]
+name = "rf-objc"
+version = "0.1.0"
+
+[[package]]
 name = "rf-platform"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-util",
 ]
 
@@ -140,9 +226,19 @@ name = "rf-render"
 version = "0.1.0"
 dependencies = [
  "fatmap-sys",
+ "rf-image",
+ "rf-svg",
  "rf-text",
  "rf-trace",
  "rf-util",
+]
+
+[[package]]
+name = "rf-services"
+version = "0.1.0"
+dependencies = [
+ "rf-dbus",
+ "rf-objc",
 ]
 
 [[package]]
@@ -150,11 +246,25 @@ name = "rf-svg"
 version = "0.1.0"
 
 [[package]]
+name = "rf-syslib"
+version = "0.1.0"
+
+[[package]]
 name = "rf-term"
 version = "0.1.0"
 dependencies = [
  "rf-image",
+ "rf-text",
  "rf-trace",
+]
+
+[[package]]
+name = "rf-testkit"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-layout",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -195,6 +305,7 @@ name = "rf-widgets"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-testkit",
  "rf-timeline",
  "rf-trace",
 ]

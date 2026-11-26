@@ -14,9 +14,9 @@
         <input class="tl-search" placeholder="Search" placeholder-key="timeline.search" on-change="timeline:search"/>
       </box>
       <box class="tl-tools">
-        <button class="tl-tool" on-click="timeline:tool" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"><svg src="tl-shy"/></button>
-        <button class="tl-tool" on-click="timeline:tool" tooltip="Frame blending" tooltip-key="timeline.tip.blend"><svg src="tl-blend"/></button>
-        <button class="tl-tool" on-click="timeline:tool" tooltip="Motion blur" tooltip-key="timeline.tip.blur"><svg src="tl-blur"/></button>
+        <button class="tl-tool tl-shy-btn" on-click="timeline:hide-shy" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"><svg src="tl-shy"/></button>
+        <button class="tl-tool tl-blend-btn" on-click="timeline:frame-blending" tooltip="Frame blending" tooltip-key="timeline.tip.blend"><svg src="tl-blend"/></button>
+        <button class="tl-tool tl-blur-btn" on-click="timeline:motion-blur" tooltip="Motion blur" tooltip-key="timeline.tip.blur"><svg src="tl-blur"/></button>
         <button class="tl-tool tl-snap-btn" checked on-click="timeline:snap" tooltip="Snap keys to the playhead and markers" tooltip-key="timeline.tip.snap"><svg src="tl-snap"/></button>
       </box>
       <box class="tl-grow"/>
@@ -32,6 +32,7 @@
       <box class="tl-label tl-col-label"/>
       <text class="tl-num">#</text>
       <text class="tl-col-name" text-key="timeline.col.name">Layer Name</text>
+      <svg class="tl-col-icon tl-shy" src="tl-shy"/>
       <text class="tl-mode tl-col" text-key="timeline.col.mode">Mode</text>
       <text class="tl-t tl-col">T</text>
       <text class="tl-matte tl-col" text-key="timeline.col.matte">Track Matte</text>
@@ -79,6 +80,7 @@
         <box class="tl-graph-labels"/>
         <box class="tl-scaled tl-graph-world"/>
         <box class="tl-graph-tools">
+          <button class="tl-tool tl-graph-kind" on-click="timeline:graph-kind" tooltip="Speed graph (off: value graph)" tooltip-key="timeline.tip.speed"><svg src="tl-speed"/></button>
           <button class="tl-tool" on-click="timeline:fit" tooltip="Fit all curves to the view" tooltip-key="timeline.tip.fit"><svg src="tl-fit"/></button>
         </box>
       </box>

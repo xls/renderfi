@@ -208,6 +208,35 @@ pub(super) fn accept_args(offered: &[String], mime: Option<&str>, action: DragAc
     }
 }
 
+/// How a drag icon of `size` device pixels shows at the window's scale.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct IconLayout {
+    /// The buffer size: `size`, padded to a multiple of `buffer_scale`.
+    pub buffer: (u32, u32),
+    /// For `wl_surface.set_buffer_scale` (1 with a viewport).
+    pub buffer_scale: i32,
+    /// For `wp_viewport.set_destination` (logical size), when needed.
+    pub destination: Option<(i32, i32)>,
+    /// The surface offset: minus the hotspot, in logical pixels.
+    pub offset: (i32, i32),
+}
+
+/// The icon is drawn at the window's scale (`scale120` in 1/120 steps):
+/// with a viewport it shows at `size / scale`, which works for any scale;
+/// without one at `size / int_scale` through the buffer scale.
+pub(super) fn icon_layout(size: (u32, u32), hotspot: (i32, i32), scale120: u32, int_scale: u32, viewport: bool) -> IconLayout {
+    let logical = |v: i32, s: f64| (v as f64 * 120.0 / s).round() as i32;
+    if viewport {
+        let s = scale120.max(1) as f64;
+        let destination = (scale120 != 120).then(|| (logical(size.0 as i32, s).max(1), logical(size.1 as i32, s).max(1)));
+        IconLayout { buffer: size, buffer_scale: 1, destination, offset: (-logical(hotspot.0, s), -logical(hotspot.1, s)) }
+    } else {
+        let k = int_scale.max(1);
+        let buffer = (size.0.next_multiple_of(k), size.1.next_multiple_of(k));
+        IconLayout { buffer, buffer_scale: k as i32, destination: None, offset: (-hotspot.0 / k as i32, -hotspot.1 / k as i32) }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
@@ -248,6 +277,9 @@ pub(super) struct DragOut {
     /// The action the compositor chose so far.
     pub action: u32,
     pub icon_surface: *mut wl_proxy,
+    /// Scales the icon on HiDPI screens (null without a viewporter, or at
+    /// scale 1).
+    pub icon_viewport: *mut wl_proxy,
     pub icon_buffer: Option<(*mut wl_proxy, ShmMap)>,
 }
 
@@ -279,6 +311,7 @@ impl Conn {
         if let Some((buffer, _map)) = d.icon_buffer {
             self.send_destroy(buffer, p::wl_buffer::REQ_DESTROY);
         }
+        self.send_destroy(d.icon_viewport, p::wp_viewport::REQ_DESTROY);
         self.send_destroy(d.icon_surface, p::wl_surface::REQ_DESTROY);
     }
 
@@ -290,6 +323,7 @@ impl Conn {
         out.extend(self.drop_in.take().into_iter().chain(self.dropping.take()).map(|d| d.offer.proxy));
         if let Some(d) = self.drag_out.take() {
             out.push(d.source.proxy);
+            out.push(d.icon_viewport);
             out.push(d.icon_surface);
             out.extend(d.icon_buffer.map(|b| b.0));
         }
@@ -568,30 +602,48 @@ impl Conn {
             source: Source { proxy: source, proto: Proto::Data, data },
             action: 0,
             icon_surface: ptr::null_mut(),
+            icon_viewport: ptr::null_mut(),
             icon_buffer: None,
         };
-        if let Some(icon) = icon.filter(|i| i.width > 0 && i.height > 0 && i.pixels.len() >= (i.width * i.height) as usize) {
+        let w = &self.windows[i];
+        let layout = icon.map(|icon| {
+            let viewport = !self.viewporter.is_null();
+            icon_layout((icon.width, icon.height), icon.hotspot, self.scale120(w), self.integer_scale(w), viewport)
+        });
+        if let (Some(icon), Some(layout)) = (icon.filter(|i| i.width > 0 && i.height > 0 && i.pixels.len() >= (i.width * i.height) as usize), &layout) {
             drag.icon_surface = self.send_new(self.compositor, p::wl_compositor::REQ_CREATE_SURFACE, self.core.surface, None, &mut [new_id()]);
-            match self.create_shm_buffer(icon.width, icon.height) {
+            match self.create_shm_buffer(layout.buffer.0, layout.buffer.1) {
                 Ok((buffer, map)) => {
-                    let n = (icon.width * icon.height) as usize;
-                    // SAFETY: the mapping holds width * height pixels, is page
-                    // aligned (so aligned for u32) and is ours alone.
-                    unsafe { ptr::copy_nonoverlapping(icon.pixels.as_ptr(), map.as_mut_ptr() as *mut u32, n) };
+                    let (w, bw) = (icon.width as usize, layout.buffer.0 as usize);
+                    for (row, src) in icon.pixels.chunks_exact(w).take(icon.height as usize).enumerate() {
+                        // SAFETY: the mapping holds the padded buffer (bw >= w
+                        // pixels per row, at least `height` rows), is page
+                        // aligned (so aligned for u32) and is ours alone.
+                        unsafe { ptr::copy_nonoverlapping(src.as_ptr(), (map.as_mut_ptr() as *mut u32).add(row * bw), w) };
+                    }
                     drag.icon_buffer = Some((buffer, map));
                 }
                 Err(e) => trace!("wayland: no drag icon: {e}"),
+            }
+            if let Some((dw, dh)) = layout.destination {
+                // wp_viewporter.get_viewport(id: new_id, surface: object)
+                let args = &mut [new_id(), obj(drag.icon_surface)];
+                drag.icon_viewport = self.send_new(self.viewporter, p::wp_viewporter::REQ_GET_VIEWPORT, &p::wp_viewport::INTERFACE.0, None, args);
+                self.send(drag.icon_viewport, p::wp_viewport::REQ_SET_DESTINATION, &mut [int(dw), int(dh)]);
             }
         }
         // wl_data_device.start_drag(source: ?object, origin: object, icon: ?object, serial: uint)
         let origin = self.windows[i].surface;
         let args = &mut [obj(source), obj(origin), obj(drag.icon_surface), uint(self.button_serial)];
         self.send(self.data_device, p::wl_data_device::REQ_START_DRAG, args);
-        if let (Some((buffer, _)), Some(icon)) = (&drag.icon_buffer, icon) {
+        if let (Some((buffer, _)), Some(layout)) = (&drag.icon_buffer, &layout) {
             // the icon surface has its role now: show the buffer, the hotspot
             // under the pointer
             let s = drag.icon_surface;
-            let (hx, hy) = (-icon.hotspot.0, -icon.hotspot.1);
+            let (hx, hy) = layout.offset;
+            if layout.buffer_scale > 1 && self.version(s) >= 3 {
+                self.send(s, p::wl_surface::REQ_SET_BUFFER_SCALE, &mut [int(layout.buffer_scale)]);
+            }
             if self.version(s) >= 5 {
                 self.send(s, p::wl_surface::REQ_ATTACH, &mut [obj(*buffer), int(0), int(0)]);
                 self.send(s, p::wl_surface::REQ_OFFSET, &mut [int(hx), int(hy)]);
@@ -688,5 +740,21 @@ mod tests {
         assert_eq!(accept_args(&offered, Some(crate::mime::TEXT), DragAction::Move), (Some("UTF8_STRING".into()), 3, 2));
         assert_eq!(accept_args(&offered, Some("image/png"), DragAction::Copy), (None, 0, 0));
         assert_eq!(accept_args(&offered, None, DragAction::Copy), (None, 0, 0));
+    }
+
+    #[test]
+    fn drag_icons_keep_their_size_on_hidpi_screens() {
+        // scale 1: nothing to do
+        let l = icon_layout((24, 24), (12, 12), 120, 1, true);
+        assert_eq!(l, IconLayout { buffer: (24, 24), buffer_scale: 1, destination: None, offset: (-12, -12) });
+        // a 48 px icon drawn at scale 2 shows 24 logical px wide
+        let l = icon_layout((48, 48), (24, 24), 240, 2, true);
+        assert_eq!(l, IconLayout { buffer: (48, 48), buffer_scale: 1, destination: Some((24, 24)), offset: (-12, -12) });
+        // fractional scale 1.5 with a viewport
+        let l = icon_layout((36, 30), (18, 0), 180, 2, true);
+        assert_eq!((l.destination, l.offset), (Some((24, 20)), (-12, 0)));
+        // no viewporter: the buffer scale, with the buffer padded to it
+        let l = icon_layout((47, 48), (24, 24), 240, 2, false);
+        assert_eq!(l, IconLayout { buffer: (48, 48), buffer_scale: 2, destination: None, offset: (-12, -12) });
     }
 }

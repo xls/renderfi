@@ -1,0 +1,17 @@
+[package]
+name = "rf-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desktop services for renderfi apps: file dialogs, notifications, single instance, URL schemes, opening URLs and files"
+
+[dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rf-dbus = { path = "../rf-dbus" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rf-objc = { path = "../rf-objc" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rf-dbus = { path = "../rf-dbus" }

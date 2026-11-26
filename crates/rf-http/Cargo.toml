@@ -1,0 +1,23 @@
+[package]
+name = "rf-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["curl-dynamic"]
+# Linux and other Unix: open libcurl at run time for https. A missing
+# libcurl is a normal error, not a start failure.
+curl-dynamic = []
+# Link libcurl statically. build.rs finds libcurl.a through CURL_LIB_DIR or
+# the usual paths. You provide libcurl.a and its deps: list them in
+# CURL_STATIC_DEPS, for example CURL_STATIC_DEPS="ssl crypto z nghttp2".
+curl-static = []
+# No libcurl at all: https fails with Error::Unsupported on Linux.
+no-curl = []
+
+[dependencies]
+rf-syslib = { path = "../rf-syslib" }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rf-objc = { path = "../rf-objc" }

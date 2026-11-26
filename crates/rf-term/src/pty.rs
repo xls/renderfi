@@ -1,8 +1,9 @@
 //! Pseudo terminals: run a program (the shell) with a pty as its terminal.
 //!
 //! The public API is the same on every OS. The OS code is in one module
-//! per OS below (only Linux for now: libc functions declared by hand, no
-//! crates). On other systems [`Pty::spawn`] returns `Unsupported`.
+//! below (Linux and macOS: libc functions declared by hand, no crates;
+//! the two differ only in a few numbers). On other systems [`Pty::spawn`]
+//! returns `Unsupported`.
 
 use std::fs::File;
 use std::io;
@@ -31,13 +32,30 @@ pub struct Command {
 }
 
 impl Command {
-    /// The user's shell (`$SHELL`, else `/bin/sh`) with `TERM=xterm-256color`.
-    pub fn shell() -> Command {
+    /// The user's shell (`$SHELL`, else `/bin/sh`) with the variables of
+    /// [`crate::terminfo::env`]: `TERM=rf-term` when its terminfo entry is
+    /// installed (else `xterm-256color`), `COLORTERM=truecolor`, and
+    /// `TERM_PROGRAM=app`, `TERM_PROGRAM_VERSION=version`. On macOS it is a
+    /// login shell, like in Terminal.app: apps started from the Finder have
+    /// a bare environment, and the login files set `PATH`.
+    pub fn shell(app: &str, version: &str) -> Command {
         let program = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-        Command {
-            program,
-            env: vec![("TERM".into(), "xterm-256color".into()), ("COLORTERM".into(), "truecolor".into())],
-            ..Default::default()
+        let arg0 = if cfg!(target_os = "macos") { format!("-{}", program.rsplit('/').next().unwrap_or(&program)) } else { String::new() };
+        Command { program, arg0, env: crate::terminfo::env(app, version), ..Default::default() }
+    }
+}
+
+/// Sends bytes to the program from a thread of its own; see [`Pty::writer`].
+#[derive(Clone)]
+pub struct Writer {
+    tx: std::sync::mpsc::Sender<Vec<u8>>,
+}
+
+impl Writer {
+    /// Queue bytes for the program (returns at once).
+    pub fn send(&self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            let _ = self.tx.send(bytes.to_vec());
         }
     }
 }
@@ -64,7 +82,25 @@ impl Pty {
         self.master.try_clone()
     }
 
-    /// Send bytes to the program (keys, paste).
+    /// A writer on its own thread: [`Writer::send`] never blocks, so a big
+    /// paste does not stall the caller (the UI) while the program reads
+    /// it slowly. Bytes arrive in the order sent.
+    pub fn writer(&self) -> io::Result<Writer> {
+        let mut file = self.master.try_clone()?;
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::Builder::new().name("pty writer".into()).spawn(move || {
+            use io::Write as _;
+            for bytes in rx {
+                if file.write_all(&bytes).is_err() {
+                    return;
+                }
+            }
+        })?;
+        Ok(Writer { tx })
+    }
+
+    /// Send bytes to the program (keys, paste). Blocks while the program
+    /// does not read.
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         use io::Write as _;
         (&self.master).write_all(bytes)
@@ -93,7 +129,7 @@ impl Drop for Pty {
 }
 
 /// `program` found in `PATH` (or as given when it holds a '/').
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 fn find_program(program: &str) -> Option<std::path::PathBuf> {
     if program.contains('/') {
         return Some(program.into());
@@ -102,22 +138,50 @@ fn find_program(program: &str) -> Option<std::path::PathBuf> {
     std::env::split_paths(&path).map(|d| d.join(program)).find(|p| p.is_file())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sys {
-    //! Linux: posix_openpt + fork/execve. The ioctl numbers are those of
-    //! the common Linux ABI (x86, x86_64, arm, aarch64, riscv).
+    //! Linux and macOS: posix_openpt + fork/execve. The calls are the same
+    //! on both; the flag and ioctl numbers are in `os`.
 
     use super::{Command, Size, find_program};
+    use os::*;
     use std::ffi::{CString, c_char, c_int, c_ulong, c_void};
     use std::fs::File;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd};
 
-    const O_RDWR: c_int = 0o2;
-    const O_NOCTTY: c_int = 0o400;
-    const O_CLOEXEC: c_int = 0o2000000;
-    const TIOCSCTTY: c_ulong = 0x540E;
-    const TIOCSWINSZ: c_ulong = 0x5414;
+    /// The numbers of the common Linux ABI (x86, x86_64, arm, aarch64, riscv).
+    #[cfg(target_os = "linux")]
+    mod os {
+        use std::ffi::{c_int, c_ulong};
+        pub const O_NOCTTY: c_int = 0o400;
+        pub const O_CLOEXEC: c_int = 0o2000000;
+        /// Linux takes O_CLOEXEC in posix_openpt.
+        pub const OPENPT_FLAGS: c_int = O_RDWR | O_NOCTTY | O_CLOEXEC;
+        pub const TIOCSCTTY: c_ulong = 0x540E;
+        pub const TIOCSWINSZ: c_ulong = 0x5414;
+        pub const O_RDWR: c_int = 0o2;
+    }
+
+    /// The numbers of macOS (`<sys/fcntl.h>`, `<sys/ttycom.h>`; the same on
+    /// arm64 and x86_64).
+    #[cfg(target_os = "macos")]
+    mod os {
+        use std::ffi::{c_int, c_ulong};
+        pub const O_RDWR: c_int = 0x2;
+        pub const O_NOCTTY: c_int = 0x20000;
+        pub const O_CLOEXEC: c_int = 0x1000000;
+        /// macOS only allows O_RDWR and O_NOCTTY in posix_openpt; the
+        /// close-on-exec flag is set with fcntl after.
+        pub const OPENPT_FLAGS: c_int = O_RDWR | O_NOCTTY;
+        /// `_IO('t', 97)`.
+        pub const TIOCSCTTY: c_ulong = 0x2000_7461;
+        /// `_IOW('t', 103, struct winsize)`.
+        pub const TIOCSWINSZ: c_ulong = 0x8008_7467;
+    }
+
+    const F_SETFD: c_int = 2;
+    const FD_CLOEXEC: c_int = 1;
     const SIGHUP: c_int = 1;
     const SIGPIPE: c_int = 13;
     const SIG_DFL: usize = 0;
@@ -138,6 +202,7 @@ mod sys {
         fn ptsname_r(fd: c_int, buf: *mut c_char, len: usize) -> c_int;
         fn open(path: *const c_char, flags: c_int, ...) -> c_int;
         fn close(fd: c_int) -> c_int;
+        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
         fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
         fn fork() -> c_int;
         fn setsid() -> c_int;
@@ -183,14 +248,18 @@ mod sys {
 
         // SAFETY: plain libc calls on fds we own; buffers are large enough.
         unsafe {
-            let fd = check(posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC))?;
+            let fd = check(posix_openpt(OPENPT_FLAGS))?;
             let master = File::from_raw_fd(fd);
+            if OPENPT_FLAGS & O_CLOEXEC == 0 {
+                check(fcntl(fd, F_SETFD, FD_CLOEXEC))?;
+            }
             check(grantpt(fd))?;
             check(unlockpt(fd))?;
             let mut name = [0 as c_char; 128];
             let r = ptsname_r(fd, name.as_mut_ptr(), name.len());
             if r != 0 {
-                return Err(io::Error::from_raw_os_error(r));
+                // Linux returns the error number, macOS -1 with errno set
+                return Err(if r > 0 { io::Error::from_raw_os_error(r) } else { io::Error::last_os_error() });
             }
             set_size(&master, size)?;
             let slave = check(open(name.as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC))?;
@@ -240,7 +309,7 @@ mod sys {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod sys {
     use super::{Command, Size};
     use std::fs::File;
@@ -261,7 +330,7 @@ mod sys {
     pub fn hang_up(_pid: i32) {}
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use std::io::Read;
@@ -283,5 +352,33 @@ mod tests {
         let s = String::from_utf8_lossy(&out);
         assert!(s.contains("22 77"), "{s:?}");
         assert!(s.contains("hi\x1b[1m"), "{s:?}");
+    }
+
+    #[test]
+    fn a_big_paste_does_not_block_the_sender() {
+        // the program reads nothing for a while: the pty buffer fills up
+        let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "sleep 1; head -c 4000000 >/dev/null; echo done".into()], ..Default::default() };
+        let pty = Pty::spawn(&cmd, Size { cols: 80, rows: 24, ..Default::default() }).expect("spawn sh");
+        let w = pty.writer().unwrap();
+        let t = std::time::Instant::now();
+        // raw mode is not set: lines must be short for the tty's line buffer
+        let line = [b"x".repeat(99), b"\n".to_vec()].concat();
+        for _ in 0..40_000 {
+            w.send(&line);
+        }
+        assert!(t.elapsed().as_millis() < 500, "sending took {:?}", t.elapsed());
+        let mut r = pty.reader().unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            if out.windows(4).any(|w| w == b"done") {
+                break;
+            }
+        }
+        assert!(out.windows(4).any(|w| w == b"done"));
     }
 }

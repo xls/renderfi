@@ -15,6 +15,7 @@
 
 use crate::fatmap::{Path2D, PathSink, Surface};
 use crate::{GlyphInstance, Transform};
+use crate::color_glyph::{self, ColorGlyphKey};
 use crate::glyph::{self, GlyphKey, GlyphMask, GlyphRun, TextRender, coverage_gamma, gamma_table};
 use fatmap_sys as fm;
 use rf_text::{FontCollection, FontId, GlyphId};
@@ -25,14 +26,18 @@ const MAX_GLYPH: u32 = 4096;
 /// Drop all masks when they use more bytes than this.
 const BUDGET: usize = 64 << 20;
 
-/// A glyph of a line: the device position of its mask and the mask's index.
+/// A glyph of a line: the device position of its mask and the mask's index
+/// (with `COLOR` for a colour glyph: its mask holds premultiplied pixels).
 type Placed = (i32, i32, u32);
+const COLOR: u32 = 1 << 31;
 
 /// The glyph masks of the CPU backend.
 #[derive(Default)]
 pub(crate) struct TextCache {
     /// Index into `masks`. `None`: the glyph has no pixels.
     index: FastMap<GlyphKey, Option<u32>>,
+    /// The same for colour glyphs (emoji). Their masks are in `masks` too.
+    color_index: FastMap<ColorGlyphKey, Option<u32>>,
     masks: Vec<GlyphMask>,
     bytes: usize,
     /// Scratch: the glyphs of one line.
@@ -60,6 +65,7 @@ impl TextCache {
 
     pub fn clear(&mut self) {
         self.index.clear();
+        self.color_index.clear();
         self.masks.clear();
         self.bytes = 0;
         self.outlines.clear();
@@ -82,6 +88,20 @@ impl TextCache {
             self.masks.len() as u32 - 1
         });
         self.index.insert(key, i);
+        i
+    }
+
+    #[inline(never)]
+    fn color_mask(&mut self, key: ColorGlyphKey, fonts: &FontCollection) -> Option<u32> {
+        if let Some(i) = self.color_index.get(&key) {
+            return *i;
+        }
+        let i = color_glyph::rasterize(fonts, &key, MAX_GLYPH).map(|m| {
+            self.bytes += m.pixels.len() * 4;
+            self.masks.push(m);
+            self.masks.len() as u32 - 1
+        });
+        self.color_index.insert(key, i);
         i
     }
 
@@ -122,8 +142,15 @@ impl TextCache {
                     break;
                 }
                 count += 1;
-                let Some(i) = self.mask(key, fonts) else { continue };
-                let m = &self.masks[i as usize];
+                // a colour glyph has its own key, and sits on whole pixels
+                let (i, x) = if g.font.is_color() {
+                    let (key, at) = color_glyph::place(fonts, g, scale, color);
+                    (self.color_mask(key, fonts).map(|i| i | COLOR), at[0])
+                } else {
+                    (self.mask(key, fonts), x)
+                };
+                let Some(i) = i else { continue };
+                let m = &self.masks[(i & !COLOR) as usize];
                 let (x, y) = (x + m.offset[0], y + m.offset[1]);
                 let b = &mut bounds;
                 *b = [b[0].min(x), b[1].min(y), b[2].max(x + m.width as i32), b[3].max(y + m.height as i32)];
@@ -160,10 +187,13 @@ impl TextCache {
         let run = Path2D::new();
         let t = device;
         for g in glyphs {
+            if g.font.is_color() {
+                continue; // drawn by `draw_color_transformed`
+            }
             let Some(font) = fonts.get(g.font) else { continue };
             let entry = self.outlines.entry((g.font, g.glyph)).or_insert_with(|| {
                 let p = Path2D::new();
-                font.outline(g.glyph, &mut PathSink(&p)).then_some(p)
+                fonts.outline(g.font, g.glyph, &rf_text::Fit::default(), &mut PathSink(&p)).then_some(p)
             });
             let Some(outline) = entry else { continue };
             let k = g.size / font.metrics().units_per_em.max(1) as f32;
@@ -179,17 +209,58 @@ impl TextCache {
         run
     }
 
-    /// Call `pixel(target index, mask pixel)` for every pixel of the line's
-    /// glyphs inside `b`. The target is `b` wide, rows `stride` apart.
-    fn each_pixel(&self, line: &[Placed], b: [i32; 4], stride: usize, mut pixel: impl FnMut(usize, u32)) {
-        for &(x, y, i) in line {
+    /// The colour glyphs of a run inside a transform that turns or scales:
+    /// the upright pixels of each glyph, drawn through the transform (what
+    /// the GPU backends do too). `device` maps the run's pixels to device
+    /// pixels. The images this makes are added to `keep`.
+    ///
+    /// # Safety
+    /// `ctx` must be a live fatmap canvas.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw_color_transformed(
+        &mut self,
+        ctx: *mut fm::fm2d_ctx,
+        fonts: &FontCollection,
+        color: u32,
+        glyphs: &[GlyphInstance],
+        device: &Transform,
+        scale: f32,
+        keep: &mut Vec<Surface>,
+    ) {
+        let t = device;
+        for g in glyphs.iter().filter(|g| g.font.is_color()) {
+            let (key, [x, y]) = color_glyph::place(fonts, g, scale, color);
+            let Some(i) = self.color_mask(key, fonts) else { continue };
             let m = &self.masks[i as usize];
+            let mut image = Surface::new(m.width, m.height);
+            let (pixels, stride) = image.pixels_mut();
+            for (row, src) in m.pixels.chunks(m.width as usize).enumerate() {
+                pixels[row * stride as usize..][..src.len()].copy_from_slice(src);
+            }
+            unsafe {
+                fm::fm2d_save(ctx);
+                // the image's pixels are the run's pixels times `scale`
+                fm::fm2d_set_transform(ctx, t[0] / scale, t[1] / scale, t[2] / scale, t[3] / scale, t[4], t[5]);
+                fm::fm2d_draw_image(ctx, image.raw_const(), (x + m.offset[0]) as f32, (y + m.offset[1]) as f32);
+                fm::fm2d_restore(ctx);
+            }
+            keep.push(image);
+        }
+    }
+
+    /// Call `pixel(target index, mask pixel, is a colour glyph)` for every
+    /// pixel of the line's glyphs inside `b`. The target is `b` wide, rows
+    /// `stride` apart.
+    fn each_pixel(&self, line: &[Placed], b: [i32; 4], stride: usize, mut pixel: impl FnMut(usize, u32, bool)) {
+        for &(x, y, i) in line {
+            let colored = i & COLOR != 0;
+            let m = &self.masks[(i & !COLOR) as usize];
             let (x0, x1) = (x.max(b[0]), (x + m.width as i32).min(b[2]));
             for ty in y.max(b[1])..(y + m.height as i32).min(b[3]) {
                 let from = (ty - y) as usize * m.width as usize;
                 let to = (ty - b[1]) as usize * stride;
                 for tx in x0..x1 {
-                    pixel(to + (tx - b[0]) as usize, m.pixels[from + (tx - x) as usize]);
+                    pixel(to + (tx - b[0]) as usize, m.pixels[from + (tx - x) as usize], colored);
                 }
             }
         }
@@ -204,8 +275,9 @@ impl TextCache {
             *v = premultiplied(color, gamma[coverage] as u32);
         }
         let (pixels, stride) = image.pixels_mut();
-        self.each_pixel(line, b, stride as usize, |at, mask| {
-            let src = table[(mask >> 24) as usize];
+        self.each_pixel(line, b, stride as usize, |at, mask, colored| {
+            // a colour glyph brings its own pixels
+            let src = if colored { mask } else { table[(mask >> 24) as usize] };
             let dst = pixels[at];
             // glyphs that overlap: the second one goes over the first
             let keep = 255 - (src >> 24);
@@ -225,7 +297,19 @@ impl TextCache {
         let alpha = color >> 24;
         let (left_px, stride) = left.pixels_mut();
         let (add_px, _) = add.pixels_mut();
-        self.each_pixel(line, b, stride as usize, |at, mask| {
+        self.each_pixel(line, b, stride as usize, |at, mask, colored| {
+            if colored {
+                // a colour glyph goes over what is there, the same for each channel
+                let keep = 255 - (mask >> 24);
+                let (mut l, mut a) = (0xFF00_0000, 0);
+                for shift in [16, 8, 0] {
+                    l |= div255(((left_px[at] >> shift) & 0xFF) * keep) << shift;
+                    a |= (div255(((add_px[at] >> shift) & 0xFF) * keep) + ((mask >> shift) & 0xFF)).min(255) << shift;
+                }
+                left_px[at] = l;
+                add_px[at] = a | (a >> 16).max((a >> 8) & 0xFF).max(a & 0xFF) << 24;
+                return;
+            }
             if mask & 0x00FF_FFFF == 0 {
                 return;
             }

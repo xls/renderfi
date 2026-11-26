@@ -240,7 +240,7 @@ pub fn stylesheet_errors_change_nothing() {
     let mut ui = Ui::new();
     ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
     let problems = ui.set_stylesheet("theme", ".a:not(.b) { color: blue }").unwrap_err();
-    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root; the rule was skipped");
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :drop-target, :valid, :invalid, :user-invalid, :first-child, :last-child, :root, :loading; the rule was skipped");
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
 }
 ```
@@ -264,6 +264,10 @@ pub fn stylesheet_errors_change_nothing() {
 | a blurry picture on a HiDPI screen | draw at the physical size: `ui.render_into(&mut surface, scale)` with `surface` of `ceil(logical * scale)` pixels, and `set_pixel_scale` for the GPU path. For an `image`, make pixels at the physical size too |
 | an image looks wrong or empty | pixels are premultiplied `0xAARRGGBB` with `width * height` values, rows from the top |
 | a `canvas` is empty | it has no size of its own: give it a `width` and `height`. Coordinates start at the top left of its content box |
+
+### emoji or foreign text shows as empty boxes
+
+The built-in fonts cover Latin, Greek and Cyrillic. Everything else comes from the fonts of the system, which are off by default: call `ui.enable_system_fonts()` once after `Ui::new()`. If boxes remain, no installed font has the character (install an emoji font such as Noto Color Emoji, or a font for the script), or ship a font file and add it with `ui.fonts_mut().add(..)`. A `font-family` name that is not installed gives no warning: the next family of the list is used, and `sans` at the end.
 
 ## Clicks and keys do nothing
 

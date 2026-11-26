@@ -1,0 +1,11 @@
+[package]
+name = "rf-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A headless UI test driver for renderfi apps: locators, input, waiting, assertions, screenshots and goldens"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-layout = { path = "../rf-layout" }
+rf-widgets = { path = "../rf-widgets" }

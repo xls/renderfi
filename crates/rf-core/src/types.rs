@@ -43,6 +43,8 @@ pub struct BuiltinProp {
     pub kind: PropKind,
     pub default: &'static str,
     pub flags: u32,
+    /// The group the property belongs to in tools ("Layout", "Text"...). May be empty.
+    pub category: &'static str,
     pub doc: &'static str,
 }
 
@@ -85,6 +87,9 @@ pub struct PropertyInfo {
     pub default: Value,
     pub flags: u32,
     pub doc: Arc<str>,
+    /// The group the property belongs to in tools such as a property grid
+    /// ("Layout", "Text"...). The none atom: no category.
+    pub category: Atom,
     /// Type that declared it.
     pub declared_by: TypeId,
 }
@@ -100,6 +105,8 @@ pub struct TypeInfo {
     /// atom id -> property index + 1 (0 = none). Atoms are small dense
     /// integers, so this is a plain array: lookups are O(1) with no hashing.
     slots: Vec<u32>,
+    /// The style its nodes start from, made when first needed.
+    pub(crate) style_base: std::sync::OnceLock<crate::style::StyleBase>,
 }
 
 impl TypeInfo {
@@ -127,6 +134,32 @@ pub struct PropDesc {
     pub default: Value,
     pub flags: u32,
     pub doc: String,
+    /// Optional: the group the property belongs to in tools such as a
+    /// property grid ("Layout", "Material"...). Empty: none.
+    pub category: String,
+}
+
+impl PropDesc {
+    /// A property with no flags, no doc and no category.
+    pub fn new(name: &str, kind: Kind, default: impl Into<Value>) -> PropDesc {
+        PropDesc { name: name.into(), kind, default: default.into(), flags: 0, doc: String::new(), category: String::new() }
+    }
+
+    pub fn with_flags(mut self, flags: u32) -> PropDesc {
+        self.flags = flags;
+        self
+    }
+
+    pub fn with_doc(mut self, doc: &str) -> PropDesc {
+        self.doc = doc.into();
+        self
+    }
+
+    /// Put the property in a group for tools (a property grid shows one section per category).
+    pub fn with_category(mut self, category: &str) -> PropDesc {
+        self.category = category.into();
+        self
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -157,7 +190,7 @@ impl Registry {
                     };
                     let default = coerce(&Value::from(p.default), &kind, interner)
                         .unwrap_or_else(|_| panic!("spec default of {}.{} does not parse", bt.name, p.name));
-                    PropDesc { name: p.name.into(), kind, default, flags: p.flags, doc: p.doc.into() }
+                    PropDesc { name: p.name.into(), kind, default, flags: p.flags, doc: p.doc.into(), category: p.category.into() }
                 })
                 .collect();
             let desc = TypeDesc {
@@ -202,7 +235,8 @@ impl Registry {
                 return Err(Error::InvalidArgument("property name is empty"));
             }
             let default = coerce(&p.default, &p.kind, interner)?;
-            let info = PropertyInfo { name: pname, kind: p.kind, default, flags: p.flags, doc: p.doc.into(), declared_by: id };
+            let category = interner.intern(&p.category);
+            let info = PropertyInfo { name: pname, kind: p.kind, default, flags: p.flags, doc: p.doc.into(), category, declared_by: id };
             match index.get(&pname) {
                 Some(&i) => props[i] = info, // override base default/doc
                 None => {
@@ -216,7 +250,7 @@ impl Registry {
         for (i, p) in props.iter().enumerate() {
             slots[p.name.0 as usize] = i as u32 + 1;
         }
-        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots });
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, slots, style_base: Default::default() });
         if (id.0 as usize) <= self.types.len() {
             self.types[id.0 as usize - 1] = info;
         } else {

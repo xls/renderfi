@@ -171,13 +171,19 @@ impl Harness {
     /// Render to `out/guide/<name>.png`. Fails on any warning or queued error:
     /// a recipe that styles something wrong does not pass.
     pub fn png(&mut self, name: &str) {
+        self.picture(name);
+        self.no_problems(name);
+    }
+
+    /// Like `png`, without the check: for a picture taken while loads
+    /// that may fail (and warn) are still running.
+    pub fn picture(&mut self, name: &str) {
         self.advance(0.3); // let short transitions finish
         let dir = out_dir();
         std::fs::create_dir_all(&dir).unwrap();
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
         let surface = self.ui.render(w, h, 1.0);
         surface.write_png(&dir.join(format!("{name}.png"))).unwrap();
-        self.no_problems(name);
     }
 
     pub fn no_problems(&mut self, what: &str) {
