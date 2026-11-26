@@ -373,11 +373,10 @@ impl std::error::Error for Error {}
 pub enum RawHandle {
     Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
     Xlib { display: *mut std::ffi::c_void, window: u64 },
-    /// macOS. `view` is the `NSView`, `layer` its `CAMetalLayer` (already
-    /// set as the view's layer, with `contentsScale` and `drawableSize`
-    /// kept in step with the window by the backend). Both stay valid until
-    /// the window is dropped. Use them on the main thread.
-    AppKit { view: *mut std::ffi::c_void, layer: *mut std::ffi::c_void },
+    /// macOS: the window's content view (`NSView*`) and the `NSWindow*`.
+    AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
+    /// iOS: the `UIView*` the app draws into.
+    UiKit { ui_view: *mut std::ffi::c_void },
     Headless,
 }
 

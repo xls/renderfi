@@ -1,8 +1,8 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: the GPU renderer of the window system (Vulkan on Linux;
-//!   Metal on macOS once `rf-metal` exists), else the CPU reference
-//!   renderer (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS, Vulkan
+//!   elsewhere: [`GpuRenderer`]), else the CPU reference renderer (fatmap).
+//!   `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -25,7 +25,16 @@
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
 use rf_platform as pf;
-use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// The GPU backend of this system: Metal on macOS and iOS, Vulkan elsewhere.
+/// Both have the same methods (`rf_render::gpu::Renderer`, `RenderTargets`).
+#[cfg(target_vendor = "apple")]
+pub use rf_metal::{LayerTarget as GpuTarget, MetalOptions as GpuOptions, MetalRenderer as GpuRenderer};
+#[cfg(not(target_vendor = "apple"))]
+pub use rf_vulkan::{SwapchainTarget as GpuTarget, VulkanOptions as GpuOptions, VulkanRenderer as GpuRenderer};
+
+/// Name of the GPU API behind [`GpuRenderer`].
+pub const GPU_API: &str = if cfg!(target_vendor = "apple") { "Metal" } else { "Vulkan" };
 
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
@@ -131,56 +140,37 @@ impl AppWindow {
     }
 }
 
-/// Which GPU API draws into a window. This is the one place that maps a
-/// window system to a renderer; a new GPU backend is a new variant here
-/// and a new arm in [`Renderer`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GpuApi {
-    Vulkan,
-    /// No GPU renderer for this window system (yet): the CPU renderer.
-    /// macOS is here until the Metal renderer (`rf-metal`) lands; it then
-    /// gets its own variant, made from `RawHandle::AppKit`'s `CAMetalLayer`.
-    None,
-}
-
-fn gpu_api(window: &pf::Window) -> GpuApi {
-    match window.raw_handle() {
-        pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. } => GpuApi::Vulkan,
-        pf::RawHandle::AppKit { .. } | pf::RawHandle::Headless => GpuApi::None,
-    }
-}
-
 /// The GPU renderer, or the CPU one as a fallback.
 pub enum Renderer {
-    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
+    Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
     Cpu { surface: Option<Surface> },
 }
 
 impl Renderer {
-    /// Vulkan on the window's surface, else the CPU renderer (with a note on stderr).
+    /// The GPU on the window's surface, else the CPU renderer (with a note on stderr).
     pub fn new(window: &pf::Window) -> Renderer {
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") || gpu_api(window) != GpuApi::Vulkan {
+        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
             return Renderer::Cpu { surface: None };
         }
-        let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
+        let gpu = match GpuRenderer::new(&GpuOptions::default()) {
             Ok(g) => g,
             Err(e) => {
-                eprintln!("Vulkan not available ({e}); using the CPU renderer");
+                eprintln!("{GPU_API} not available ({e}); using the CPU renderer");
                 return Renderer::Cpu { surface: None };
             }
         };
         Renderer::on_window(Box::new(gpu), window)
     }
 
-    /// A renderer for another window. With Vulkan it shares this one's
-    /// device (one GPU device for all windows, a swapchain per window);
+    /// A renderer for another window. On the GPU it shares this one's
+    /// device (one GPU device for all windows, a swapchain or layer per window);
     /// otherwise it is a CPU renderer too. Declare it after its window.
     pub fn for_window(&self, window: &pf::Window) -> Renderer {
         match self {
-            Renderer::Gpu { gpu, .. } => match gpu.share_device(&VulkanOptions::default()) {
+            Renderer::Gpu { gpu, .. } => match gpu.share_device(&GpuOptions::default()) {
                 Ok(g) => Renderer::on_window(Box::new(g), window),
                 Err(e) => {
-                    eprintln!("no second Vulkan renderer ({e}); using the CPU renderer");
+                    eprintln!("no second {GPU_API} renderer ({e}); using the CPU renderer");
                     Renderer::Cpu { surface: None }
                 }
             },
@@ -189,25 +179,33 @@ impl Renderer {
     }
 
     /// `gpu` drawing into `window`, or the CPU renderer when the window
-    /// has no Vulkan surface.
-    fn on_window(mut gpu: Box<VulkanRenderer>, window: &pf::Window) -> Renderer {
+    /// has nothing the GPU can draw to.
+    fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            #[cfg(not(target_vendor = "apple"))]
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
-            pf::RawHandle::AppKit { .. } | pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+            // SAFETY: the platform gives its live view, and windows are made
+            // and drawn on the main thread.
+            #[cfg(target_os = "macos")]
+            pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.create_view_target(ns_view) },
+            #[cfg(target_os = "ios")]
+            pf::RawHandle::UiKit { ui_view } => unsafe { gpu.create_view_target(ui_view) },
+            _ => return Renderer::Cpu { surface: None },
         };
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
             Err(e) => {
-                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
+                eprintln!("no {GPU_API} surface ({e}); using the CPU renderer");
                 Renderer::Cpu { surface: None }
             }
         }
     }
 
-    /// The GPU renderer, when Vulkan runs (for render targets: 3D views,
+    /// The GPU renderer, when one runs (for render targets: 3D views,
     /// custom renderers).
-    pub fn gpu(&mut self) -> Option<&mut VulkanRenderer> {
+    pub fn gpu(&mut self) -> Option<&mut GpuRenderer> {
         match self {
             Renderer::Gpu { gpu, .. } => Some(gpu),
             Renderer::Cpu { .. } => None,
@@ -216,7 +214,7 @@ impl Renderer {
 
     pub fn name(&self) -> String {
         match self {
-            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
+            Renderer::Gpu { gpu, .. } => format!("{GPU_API} on {}", gpu.device_name()),
             Renderer::Cpu { .. } => "CPU (fatmap)".into(),
         }
     }

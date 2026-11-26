@@ -63,11 +63,6 @@ unsafe extern "C" {
     pub fn CGImageRelease(image: *const c_void);
 }
 
-// The Metal layer class lives in QuartzCore; Metal itself is linked so the
-// layer can make a device-backed drawable for the renderer.
-#[link(name = "Metal", kind = "framework")]
-unsafe extern "C" {}
-
 /// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`: the
 /// bytes B, G, R, A, which is 0xAARRGGBB on a little-endian CPU.
 pub const BITMAP_BGRA_PREMULTIPLIED: u32 = 2 | (2 << 12);
@@ -126,9 +121,6 @@ pub const DRAG_NONE: NSUInteger = 0;
 pub const DRAG_COPY: NSUInteger = 1;
 pub const DRAG_LINK: NSUInteger = 2;
 pub const DRAG_MOVE: NSUInteger = 16;
-
-/// `kCALayerWidthSizable | kCALayerHeightSizable`.
-pub const LAYER_SIZABLE: u32 = 2 | 16;
 
 /// `NSApplicationActivationPolicyRegular`: a normal app with a Dock icon
 /// and a menu bar (the default for bundles; a bare binary needs it set).

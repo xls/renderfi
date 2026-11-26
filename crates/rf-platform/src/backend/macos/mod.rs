@@ -15,6 +15,14 @@
 //! - this file: the backend and window objects, the event loop, redraw
 //!   pacing and the CPU present path.
 //!
+//! # Pixels
+//!
+//! The view hosts one layer. For CPU frames it is a plain `CALayer` whose
+//! contents are a `CGImage` of the frame. The Metal renderer (`rf-metal`)
+//! gets the view from `RawHandle::AppKit` and puts its own `CAMetalLayer`
+//! in that place. Either way the backend only keeps the layer's scale and
+//! gravity right.
+//!
 //! # The event loop
 //!
 //! renderfi apps own their loop and call `wait_events`. AppKit wants to own
@@ -99,7 +107,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSSize, NSUInteger, Pool, YES, class, msg, msg_stret, nsstring};
+use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSUInteger, Pool, YES, class, msg, msg_stret, nsstring};
 
 use super::clipboard::{Answer, Want};
 use super::ime::Preedit;
@@ -259,13 +267,11 @@ pub(super) struct WindowState {
     pub id: WindowId,
     /// `NSWindow`, owned.
     pub window: Id,
-    /// `RfView`, owned.
+    /// `RfView`, owned. Its layer shows the frames: a plain `CALayer` for
+    /// CPU frames at first; the Metal renderer puts its `CAMetalLayer` in
+    /// its place (`-[NSView setLayer:]`). So the layer is always asked from
+    /// the view, never kept.
     pub view: Id,
-    /// `CAMetalLayer`, owned: the view's layer.
-    layer: Id,
-    /// A plain `CALayer` over the Metal layer for CPU frames; made by the
-    /// first `present`. Owned.
-    cpu_layer: Cell<Id>,
     /// The parent window and whether the popup holds a grab.
     pub popup: Option<(WindowId, bool)>,
     /// Logical width, logical height, scale.
@@ -328,10 +334,14 @@ impl WindowState {
             self.size.set(size);
             let (pw, ph) = crate::physical_size(size.0, size.1, size.2);
             trace!("macos: window {} is {}x{} at scale {} ({pw}x{ph} px)", self.id.0, size.0, size.1, size.2);
+            // One pixel of a frame is one pixel of the screen. While the
+            // window is resized, the last frame stays at the top-left
+            // corner and is not stretched. (The Metal renderer sets the
+            // same scale on its layer, and the size of its drawables.)
+            let layer = msg![Id; self.view, "layer"];
             without_animation(|| {
-                msg![(); self.layer, "setContentsScale:", scale];
-                msg![(); self.layer, "setDrawableSize:", NSSize { width: pw as CGFloat, height: ph as CGFloat }];
-                msg![(); self.cpu_layer.get(), "setContentsScale:", scale];
+                msg![(); layer, "setContentsScale:", scale];
+                msg![(); layer, "setContentsGravity:", kCAGravityTopLeft];
             });
             self.shared.push_resized(self.id, size.0, size.1, size.2);
             self.want_redraw();
@@ -353,27 +363,6 @@ impl WindowState {
         }
     }
 
-    /// The layer that shows CPU frames, made on first use.
-    unsafe fn cpu_layer(&self) -> Id {
-        let layer = self.cpu_layer.get();
-        if !layer.is_null() {
-            return layer;
-        }
-        // SAFETY: live layers; main thread.
-        unsafe {
-            let layer = rf_objc::new(class!("CALayer"));
-            without_animation(|| {
-                msg![(); layer, "setOpaque:", YES];
-                msg![(); layer, "setFrame:", msg_stret![NSRect; self.layer, "bounds"]];
-                msg![(); layer, "setAutoresizingMask:", LAYER_SIZABLE];
-                msg![(); layer, "setContentsGravity:", kCAGravityTopLeft];
-                msg![(); layer, "setContentsScale:", self.size.get().2 as CGFloat];
-                msg![(); self.layer, "addSublayer:", layer];
-            });
-            self.cpu_layer.set(layer);
-            layer
-        }
-    }
 }
 
 impl Drop for WindowState {
@@ -381,8 +370,6 @@ impl Drop for WindowState {
         // SAFETY: we own one reference of each (nil is fine).
         unsafe {
             rf_objc::release(self.last_mouse.get());
-            rf_objc::release(self.cpu_layer.get());
-            rf_objc::release(self.layer);
             rf_objc::release(self.view);
             rf_objc::release(self.window);
         }
@@ -525,20 +512,18 @@ impl BackendImpl for MacosBackend {
             msg![(); window, "setTitle:", nsstring(&desc.title).id()];
 
             let view = msg![Id; msg![Id; view::class(), "alloc"], "initWithFrame:", rect];
-            // The Metal layer is the view's own layer (a layer-hosting
-            // view: set the layer first, then wantsLayer).
-            let layer = rf_objc::new(class!("CAMetalLayer"));
+            // A layer-hosting view (set the layer first, then wantsLayer):
+            // we own what the layer shows, AppKit never draws into it.
+            let layer = rf_objc::new(class!("CALayer"));
             msg![(); layer, "setOpaque:", YES];
-            msg![(); layer, "setContentsGravity:", kCAGravityTopLeft];
             msg![(); view, "setLayer:", layer];
             msg![(); view, "setWantsLayer:", YES];
+            rf_objc::release(layer);
 
             let st = Rc::new(WindowState {
                 id,
                 window,
                 view,
-                layer,
-                cpu_layer: Cell::new(NIL),
                 popup: desc.popup.map(|p| (p.parent, p.grab)),
                 size: Cell::new((0, 0, 0.0)),
                 redraw: Cell::new(false),
@@ -725,7 +710,7 @@ impl WindowImpl for MacWindow {
             if image.is_null() {
                 return Err(Error(format!("present: no CGImage for {width}x{height}")));
             }
-            let layer = self.st.cpu_layer();
+            let layer = msg![Id; self.st.view, "layer"];
             without_animation(|| msg![(); layer, "setContents:", image as Id]);
             CGImageRelease(image);
         }
@@ -733,7 +718,7 @@ impl WindowImpl for MacWindow {
     }
 
     fn raw_handle(&self) -> RawHandle {
-        RawHandle::AppKit { view: self.st.view, layer: self.st.layer }
+        RawHandle::AppKit { ns_view: self.st.view, ns_window: self.st.window }
     }
 
     fn set_selection(&mut self, selection: Selection, data: MimeData) {

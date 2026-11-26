@@ -45,13 +45,11 @@ fn main() {
         .replace("@FM_FEATURE_SPIRV@", "0");
     write_if_changed(&cfg_dir.join("fm_config.h"), &cfg);
 
-    // RF_CHECK_ONLY=1: `cargo check` for a target this machine has no C
-    // compiler or SDK for (Windows or macOS from Linux). Nothing is compiled
-    // and nothing is linked, so the result can be type-checked but not run.
+    // `RF_CHECK_ONLY=1`: skip the C build. For `cargo check` of a target this
+    // machine has no C compiler or SDK for (Apple, Windows). Nothing links.
     println!("cargo:rerun-if-env-changed=RF_CHECK_ONLY");
     if env::var("RF_CHECK_ONLY").is_ok_and(|v| v == "1") {
-        println!("cargo:include={}", root.join("include").display());
-        println!("cargo:rerun-if-changed=build.rs");
+        println!("cargo:warning=RF_CHECK_ONLY=1: fatmap is not built; this build can only be checked, not linked");
         return;
     }
 

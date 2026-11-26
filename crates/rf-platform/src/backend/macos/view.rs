@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 use rf_objc::encoding::{BOOL, ID, NSINTEGER, NSPOINT, NSRANGE, NSRECT, NSUINTEGER, POINTER, SEL, VOID};
 use rf_objc::{
-    Bool, CGFloat, Class, ClassBuilder, Id, NIL, NO, NS_NOT_FOUND, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSUInteger, Sel, YES,
+    Bool, CGFloat, Class, ClassBuilder, Id, NIL, NO, NS_NOT_FOUND, NSInteger, NSPoint, NSRange, NSRect, NSSize, NSUInteger, Obj, Sel, YES,
     class, imp, msg, msg_stret, sel, string_from, utf16_to_byte,
 };
 
@@ -723,21 +723,22 @@ pub fn start_drag(st: &Rc<WindowState>, data: &MimeData, actions: &[DragAction],
                 let cg = cg_image(&icon.pixels, icon.width, icon.height, BITMAP_BGRA_PREMULTIPLIED);
                 let image = msg![Id; msg![Id; class!("NSImage"), "alloc"], "initWithCGImage:size:", cg, size];
                 CGImageRelease(cg);
-                (NSRect { origin, size }, rf_objc::Owned::from_owned(image))
+                (NSRect { origin, size }, Obj::owned(image))
             }
-            None => (NSRect::new(x as CGFloat, y as CGFloat, 1.0, 1.0), rf_objc::Owned::from_owned(NIL)),
+            None => (NSRect::new(x as CGFloat, y as CGFloat, 1.0, 1.0), None),
         };
-        let items: Vec<rf_objc::Owned> = writers
+        let picture = image.as_ref().map_or(NIL, Obj::id);
+        let items: Vec<Obj> = writers
             .iter()
             .enumerate()
-            .map(|(i, writer)| {
+            .filter_map(|(i, writer)| {
                 let item = msg![Id; msg![Id; class!("NSDraggingItem"), "alloc"], "initWithPasteboardWriter:", writer.id()];
                 // One picture for the whole drag: on the first item.
-                msg![(); item, "setDraggingFrame:contents:", frame, if i == 0 { image.id() } else { NIL }];
-                rf_objc::Owned::from_owned(item)
+                msg![(); item, "setDraggingFrame:contents:", frame, if i == 0 { picture } else { NIL }];
+                Obj::owned(item)
             })
             .collect();
-        let ids: Vec<Id> = items.iter().map(rf_objc::Owned::id).collect();
+        let ids: Vec<Id> = items.iter().map(Obj::id).collect();
         msg![Id; st.view, "beginDraggingSessionWithItems:event:source:", pasteboard::ns_array(&ids), event, st.view];
     }
 }

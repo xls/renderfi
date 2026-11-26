@@ -23,8 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut target = match window.raw_handle() {
         RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface)?,
         RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _)?,
-        RawHandle::AppKit { .. } => return Err("no Vulkan surface for AppKit windows (macOS uses Metal)".into()),
-        RawHandle::Headless => return Err("no window system".into()),
+        _ => return Err("no window system that Vulkan can draw to".into()),
     };
     println!("GPU: {}, window system: {:?}", gpu.device_name(), platform.backend());
 

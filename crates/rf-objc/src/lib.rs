@@ -30,6 +30,16 @@
 //! `1` would be passed as a 32-bit int. This is the one rule that makes a
 //! call sound, and the compiler cannot check it.
 //!
+//! The second form of [`msg!`] writes the C type next to each argument,
+//! with a colon after the return type:
+//!
+//! ```ignore
+//! msg![(): layer, "setPixelFormat:", format => usize];
+//! ```
+//!
+//! Both forms do the same call. Use the second where the type of the
+//! expression is not plain to see (the Metal backend uses it everywhere).
+//!
 //! Selectors and classes are looked up once per call site and cached
 //! ([`sel!`], [`class!`]).
 //!
@@ -50,7 +60,7 @@
 //!
 //! Objective-C rules apply: `alloc`/`new`/`copy` give an owned object,
 //! everything else is autoreleased. [`Pool`] is an autorelease pool for a
-//! scope; [`Owned`] releases an owned object on drop.
+//! scope; [`Obj`] holds one reference and releases it on drop.
 
 #![cfg(target_vendor = "apple")]
 
@@ -151,8 +161,6 @@ unsafe extern "C" {
     fn class_getInstanceVariable(cls: Class, name: *const c_char) -> *mut c_void;
     fn ivar_getOffset(ivar: *mut c_void) -> isize;
     fn object_getClass(obj: Id) -> Class;
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
 }
 
 // Foundation holds NSString and friends; linking it here means every user
@@ -244,11 +252,18 @@ macro_rules! class {
 /// Must be used inside `unsafe`. The receiver must be a live object (or
 /// nil), the selector must exist on it, and the Rust types of `Ret` and
 /// of the arguments must be the C types of the method. See the crate docs.
+///
+/// `msg![Ret: receiver, "selector:with:", a => TypeA, b => TypeB]` is the
+/// same call with the C type written next to each argument.
 #[macro_export]
 macro_rules! msg {
     ($ret:ty; $obj:expr, $name:literal $(, $arg:expr)* $(,)?) => {
         $crate::__send!($crate::msg_send_fn(), $crate::Id, $ret; $obj, $name $(, $arg)*)
     };
+    ($ret:ty : $obj:expr, $name:literal $(, $arg:expr => $ty:ty)* $(,)?) => {{
+        let f: unsafe extern "C" fn($crate::Id, $crate::Sel $(, $ty)*) -> $ret = ::std::mem::transmute::<*const (), _>($crate::msg_send_fn());
+        f($obj, $crate::sel!($name) $(, $arg)*)
+    }};
 }
 
 /// Like [`msg!`], for methods that return a struct larger than 16 bytes
@@ -290,23 +305,23 @@ macro_rules! __infer {
     };
 }
 
-/// An autorelease pool for a scope. Objects autoreleased while it lives
-/// are released when it drops. Pools nest; drop them in reverse order
-/// (a local variable does that).
-pub struct Pool(*mut c_void);
+/// An autorelease pool for a scope (an `NSAutoreleasePool`). Objects
+/// autoreleased while it lives are released when it drops. Pools nest;
+/// drop them in reverse order (a local variable does that).
+pub struct Pool(Id);
 
 impl Pool {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Pool {
-        // SAFETY: always allowed; the matching pop is in Drop.
-        Pool(unsafe { objc_autoreleasePoolPush() })
+        // SAFETY: a plain alloc/init; the matching drain is in Drop.
+        Pool(unsafe { new(class!("NSAutoreleasePool")) })
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        // SAFETY: the token of our own push; pools drop in stack order.
-        unsafe { objc_autoreleasePoolPop(self.0) }
+        // SAFETY: our own pool; pools drop in stack order.
+        unsafe { msg![(); self.0, "drain"] }
     }
 }
 
@@ -343,33 +358,52 @@ pub unsafe fn responds_to(obj: Id, sel: Sel) -> bool {
     unsafe { msg![Bool; obj, "respondsToSelector:", sel].get() }
 }
 
-/// An object that is released on drop (one owned reference).
-pub struct Owned(Id);
+/// An object this value holds one reference to. Never nil. Released on
+/// drop.
+pub struct Obj(Id);
 
-impl Owned {
-    /// Takes over one owned reference (from `alloc`/`new`/`copy`/`retain`).
+// SAFETY: retain and release are thread-safe, so the reference itself may
+// move to another thread. What you may *do* with the object there is up to
+// its class: Metal objects work on any thread, AppKit objects only on the
+// main thread (keep those in `!Send` state, as rf-platform does).
+unsafe impl Send for Obj {}
+
+impl Obj {
+    /// Takes over a reference the caller owns (from `new...`,
+    /// `alloc`/`init`, `copy`, or a C "Create" function). `None` for nil.
     ///
     /// # Safety
-    /// `obj` is nil or a live object, and the caller gives up one reference.
-    pub unsafe fn from_owned(obj: Id) -> Owned {
-        Owned(obj)
+    /// `id` is nil or a live object with a reference to give away.
+    pub unsafe fn owned(id: Id) -> Option<Obj> {
+        (!id.is_null()).then_some(Obj(id))
     }
-    /// Retains `obj` (an autoreleased or borrowed object) and owns that reference.
+
+    /// Keeps an object someone else owns (an autoreleased result, a
+    /// property, a pointer from the app): takes a new reference. `None`
+    /// for nil.
     ///
     /// # Safety
-    /// `obj` is nil or a live object.
-    pub unsafe fn retain(obj: Id) -> Owned {
-        Owned(unsafe { retain(obj) })
+    /// `id` is nil or a live object.
+    pub unsafe fn retained(id: Id) -> Option<Obj> {
+        if id.is_null() {
+            return None;
+        }
+        Some(Obj(unsafe { retain(id) }))
     }
+
     pub fn id(&self) -> Id {
         self.0
     }
-    pub fn is_nil(&self) -> bool {
-        self.0.is_null()
+}
+
+impl Clone for Obj {
+    fn clone(&self) -> Obj {
+        // SAFETY: we hold a reference, so the object is live.
+        Obj(unsafe { retain(self.0) })
     }
 }
 
-impl Drop for Owned {
+impl Drop for Obj {
     fn drop(&mut self) {
         // SAFETY: we own one reference.
         unsafe { release(self.0) }
@@ -377,13 +411,21 @@ impl Drop for Owned {
 }
 
 /// A new `NSString` with the text of `s`.
-pub fn nsstring(s: &str) -> Owned {
+pub fn nsstring(s: &str) -> Obj {
     const UTF8: NSUInteger = 4; // NSUTF8StringEncoding
     // SAFETY: initWithBytes copies `len` bytes; a str is valid UTF-8.
     unsafe {
         let obj = msg![Id; class!("NSString"), "alloc"];
-        Owned(msg![Id; obj, "initWithBytes:length:encoding:", s.as_ptr() as *const c_void, s.len(), UTF8])
+        Obj::owned(msg![Id; obj, "initWithBytes:length:encoding:", s.as_ptr() as *const c_void, s.len(), UTF8]).expect("NSString from valid UTF-8")
     }
+}
+
+/// The message of an `NSError`. Empty for nil.
+///
+/// # Safety
+/// `error` is nil or a live `NSError`.
+pub unsafe fn error_text(error: Id) -> String {
+    unsafe { string_from(msg![Id; error, "localizedDescription"]) }
 }
 
 /// The text of an `NSString`. Empty for nil.

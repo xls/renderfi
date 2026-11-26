@@ -12,7 +12,7 @@
 
 use std::ffi::c_void;
 
-use rf_objc::{Bool, Id, NSUInteger, Owned, class, msg, nsstring, string_from};
+use rf_objc::{Bool, Id, NSUInteger, Obj, class, msg, nsstring, string_from};
 
 use super::ffi::*;
 use crate::backend::clipboard::{self, Answer, Want};
@@ -40,7 +40,7 @@ unsafe fn array_items(array: Id) -> Vec<Id> {
 }
 
 /// The pasteboard type (an `NSString`) for a MIME type.
-unsafe fn type_for(mime_type: &str) -> Owned {
+unsafe fn type_for(mime_type: &str) -> Obj {
     // SAFETY: the constants are live NSStrings of AppKit.
     unsafe {
         let known = if same_mime(mime_type, mime::TEXT) {
@@ -54,7 +54,7 @@ unsafe fn type_for(mime_type: &str) -> Owned {
         } else {
             return nsstring(mime_type);
         };
-        Owned::retain(known)
+        Obj::retained(known).expect("AppKit's pasteboard type names exist")
     }
 }
 
@@ -152,11 +152,11 @@ unsafe fn read_uri_list(pasteboard: Id) -> Option<Vec<u8>> {
 /// `data` as objects a pasteboard can take (`NSPasteboardWriting`): one
 /// `NSPasteboardItem` with every format except files, then one `NSURL` per
 /// file or link.
-pub unsafe fn writers(data: &MimeData) -> Vec<Owned> {
+pub unsafe fn writers(data: &MimeData) -> Vec<Obj> {
     let mut out = Vec::new();
     // SAFETY: new objects and live NSStrings; main thread.
     unsafe {
-        let item = Owned::from_owned(rf_objc::new(class!("NSPasteboardItem")));
+        let Some(item) = Obj::owned(rf_objc::new(class!("NSPasteboardItem"))) else { return out };
         let mut used = false;
         for d in data.items.iter().filter(|d| !same_mime(&d.mime, mime::URI_LIST)) {
             let kind = type_for(&d.mime);
@@ -175,9 +175,7 @@ pub unsafe fn writers(data: &MimeData) -> Vec<Owned> {
                 Some(path) => msg![Id; class!("NSURL"), "fileURLWithPath:", nsstring(&path.to_string_lossy()).id()],
                 None => msg![Id; class!("NSURL"), "URLWithString:", nsstring(&uri).id()],
             };
-            if !url.is_null() {
-                out.push(Owned::retain(url));
-            }
+            out.extend(Obj::retained(url));
         }
     }
     out
@@ -188,7 +186,7 @@ pub unsafe fn write(pasteboard: Id, data: &MimeData) {
     // SAFETY: a live pasteboard; main thread.
     unsafe {
         let writers = writers(data);
-        let ids: Vec<Id> = writers.iter().map(Owned::id).collect();
+        let ids: Vec<Id> = writers.iter().map(Obj::id).collect();
         msg![isize; pasteboard, "clearContents"];
         msg![Bool; pasteboard, "writeObjects:", ns_array(&ids)];
     }
