@@ -7,6 +7,8 @@
     {"kind": "typedef", "name": "RfTypeId", "type": "uint32_t", "doc": "Reflected node type. 0 means none."},
     {"kind": "handle", "name": "RfContext", "dispatchable": true, "doc": "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."},
     {"kind": "handle", "name": "RfNode", "dispatchable": false, "doc": "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."},
+    {"kind": "handle", "name": "RfTextLayout", "dispatchable": true, "doc": "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap)."},
+    {"kind": "handle", "name": "RfChildren", "dispatchable": true, "doc": "The child nodes of a native widget during the layout callback. Valid only until the callback returns."},
     {"kind": "handle", "name": "RfWidget", "dispatchable": true, "doc": "A native widget's view of its node during one callback. Valid only until the callback returns."},
     {"kind": "handle", "name": "RfPainter", "dispatchable": true, "doc": "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."},
     {"kind": "handle", "name": "RfAccessBuilder", "dispatchable": true, "doc": "Builds the accessibility nodes inside a native widget. Valid only during the access callback."},
@@ -90,7 +92,9 @@
       {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
       {"name": "RF_ACTION_DROP_ENTER", "value": 15, "doc": "on-drop: a drag from another app or window moved onto the node"},
       {"name": "RF_ACTION_DROP_LEAVE", "value": 16, "doc": "on-drop: the drag moved off the node, left the window or was dropped elsewhere"},
-      {"name": "RF_ACTION_DROP", "value": 17, "doc": "on-drop: dropped on the node; payload is the file paths (one per line) or the text"}
+      {"name": "RF_ACTION_DROP", "value": 17, "doc": "on-drop: dropped on the node; payload is the file paths (one per line) or the text"},
+      {"name": "RF_ACTION_LOAD", "value": 18, "doc": "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
+      {"name": "RF_ACTION_ERROR", "value": 19, "doc": "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -154,6 +158,10 @@
       {"name": "width", "type": "float", "array": null, "len": null, "doc": ""},
       {"name": "height", "type": "float", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfSize", "sType": null, "doc": "A width and a height in logical pixels.", "fields": [
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfInputEvent", "sType": null, "doc": "One input event in logical pixels. Fields not used by the type are ignored.", "fields": [
       {"name": "type", "type": "RfInputType", "array": null, "len": null, "doc": ""},
       {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
@@ -197,7 +205,9 @@
       {"name": "keywords", "type": "const char*", "array": null, "len": null, "doc": "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."},
       {"name": "keywordsLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "Shown in docs and tools."},
-      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "category", "type": "const char*", "array": null, "len": null, "doc": "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."},
+      {"name": "categoryLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfTypeCreateInfo", "sType": "RF_STRUCTURE_TYPE_TYPE_CREATE_INFO", "doc": "A new node type for markup (a widget): new properties plus new defaults for the base type's properties.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -264,6 +274,20 @@
       {"name": "bold", "type": "RfBool32", "array": null, "len": null, "doc": ""},
       {"name": "monospace", "type": "RfBool32", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfTextMetrics", "sType": null, "doc": "The size of a text layout.", "fields": [
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": "Width of the widest line."},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": "Sum of the line heights."},
+      {"name": "lineCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": "Byte length of the text."}
+    ]},
+    {"kind": "struct", "name": "RfTextLine", "sType": null, "doc": "One line of a text layout. Positions are relative to the top left of the text.", "fields": [
+      {"name": "start", "type": "size_t", "array": null, "len": null, "doc": "Byte offset of the first character."},
+      {"name": "end", "type": "size_t", "array": null, "len": null, "doc": "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."},
+      {"name": "top", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "height", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "baseline", "type": "float", "array": null, "len": null, "doc": "From the top of the text, like top."},
+      {"name": "width", "type": "float", "array": null, "len": null, "doc": "Without trailing spaces."}
+    ]},
     {"kind": "callback", "name": "RfWidgetCreateFn", "returns": "void*", "doc": "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).", "params": [
       {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": "RfNativeWidgetInfo.userData"},
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": "Read the node's properties here."}
@@ -306,6 +330,13 @@
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "builder", "type": "RfAccessBuilder", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "callback", "name": "RfWidgetLayoutFn", "returns": "void", "doc": "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild).", "params": [
+      {"name": "instance", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Size of the widget's content box."},
+      {"name": "height", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfNativeWidgetInfo", "sType": "RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO", "doc": "Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
@@ -317,13 +348,63 @@
       {"name": "event", "type": "RfWidgetEventFn", "array": null, "len": null, "doc": ""},
       {"name": "cursor", "type": "RfWidgetCursorFn", "array": null, "len": null, "doc": ""},
       {"name": "propsChanged", "type": "RfWidgetPropsChangedFn", "array": null, "len": null, "doc": ""},
-      {"name": "access", "type": "RfWidgetAccessFn", "array": null, "len": null, "doc": ""}
+      {"name": "access", "type": "RfWidgetAccessFn", "array": null, "len": null, "doc": ""},
+      {"name": "layout", "type": "RfWidgetLayoutFn", "array": null, "len": null, "doc": "NULL: child nodes are laid out by the node's display (flex, grid, block)."}
     ]},
     {"kind": "struct", "name": "RfRow", "sType": null, "doc": "One row of a data list: a key unique in the list, and its fields.", "fields": [
       {"name": "key", "type": "const char*", "array": null, "len": null, "doc": ""},
       {"name": "keyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "pFields", "type": "const RfField*", "array": null, "len": "fieldCount", "doc": ""},
       {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfPropertyFieldKind", "type": "int32_t", "doc": "What a field of a property schema holds, and so which editor a property grid gives it.", "values": [
+      {"name": "RF_PROPERTY_FIELD_NUMBER", "value": 0, "doc": "A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT."},
+      {"name": "RF_PROPERTY_FIELD_INT", "value": 1, "doc": "A whole number."},
+      {"name": "RF_PROPERTY_FIELD_BOOL", "value": 2, "doc": "A checkbox."},
+      {"name": "RF_PROPERTY_FIELD_ENUM", "value": 3, "doc": "One of `options`: a drop-down list."},
+      {"name": "RF_PROPERTY_FIELD_COLOR", "value": 4, "doc": "A color picker."},
+      {"name": "RF_PROPERTY_FIELD_TEXT", "value": 5, "doc": "A text field."},
+      {"name": "RF_PROPERTY_FIELD_VEC2", "value": 6, "doc": "Two numbers in one row."},
+      {"name": "RF_PROPERTY_FIELD_VEC3", "value": 7, "doc": "Three numbers in one row."},
+      {"name": "RF_PROPERTY_FIELD_VEC4", "value": 8, "doc": "Four numbers in one row."},
+      {"name": "RF_PROPERTY_FIELD_ANGLE", "value": 9, "doc": "A number in degrees."},
+      {"name": "RF_PROPERTY_FIELD_PATH", "value": 10, "doc": "A file path: a text field and a browse button."},
+      {"name": "RF_PROPERTY_FIELD_GROUP", "value": 11, "doc": "A nested object or an array: a row with a twirl. Fields name it as their parent."}
+    ]},
+    {"kind": "flags", "name": "RfPropertyFieldFlags", "type": "uint32_t", "doc": "Options of a field of a property schema.", "values": [
+      {"name": "RF_PROPERTY_FIELD_READ_ONLY_BIT", "value": 1, "doc": "Shown, but not editable."},
+      {"name": "RF_PROPERTY_FIELD_HIDDEN_BIT", "value": 2, "doc": "Not shown."},
+      {"name": "RF_PROPERTY_FIELD_SLIDER_BIT", "value": 4, "doc": "Show a number as a slider (give it a range)."},
+      {"name": "RF_PROPERTY_FIELD_INLINE_BIT", "value": 8, "doc": "The editor takes the whole row and shows the label itself (a checkbox with its text)."},
+      {"name": "RF_PROPERTY_FIELD_COLLAPSED_BIT", "value": 16, "doc": "On the first field of a category: the category starts closed."}
+    ]},
+    {"kind": "struct", "name": "RfPropertyField", "sType": null, "doc": "One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs.", "fields": [
+      {"name": "id", "type": "const char*", "array": null, "len": null, "doc": "The name the app uses for the property. Unique in the schema."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "label", "type": "const char*", "array": null, "len": null, "doc": "Shown in the label column."},
+      {"name": "labelLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "labelKey", "type": "const char*", "array": null, "len": null, "doc": "Language key of the label, or NULL."},
+      {"name": "labelKeyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "category", "type": "const char*", "array": null, "len": null, "doc": "Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent."},
+      {"name": "categoryLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "parent", "type": "const char*", "array": null, "len": null, "doc": "The id of the GROUP field this field is inside (given earlier in the array), or NULL."},
+      {"name": "parentLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "kind", "type": "RfPropertyFieldKind", "array": null, "len": null, "doc": ""},
+      {"name": "flags", "type": "RfPropertyFieldFlags", "array": null, "len": null, "doc": ""},
+      {"name": "minValue", "type": "double", "array": null, "len": null, "doc": "Smallest number. No limits when minValue >= maxValue."},
+      {"name": "maxValue", "type": "double", "array": null, "len": null, "doc": "Largest number."},
+      {"name": "step", "type": "double", "array": null, "len": null, "doc": "Change per arrow or key press. 0: the default of the kind."},
+      {"name": "precision", "type": "int32_t", "array": null, "len": null, "doc": "Digits after the point. Negative: the default of the kind."},
+      {"name": "unit", "type": "const char*", "array": null, "len": null, "doc": "Text after a number, like ' m', or NULL."},
+      {"name": "unitLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "options", "type": "const char*", "array": null, "len": null, "doc": "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."},
+      {"name": "optionsLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "defaultValue", "type": "RfValue", "array": null, "len": null, "doc": "The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default."},
+      {"name": "visibleWhen", "type": "const char*", "array": null, "len": null, "doc": "The id of another field: this field shows only while that one has visibleValue. NULL: always."},
+      {"name": "visibleWhenLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "visibleValue", "type": "RfValue", "array": null, "len": null, "doc": "See visibleWhen."},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "Shown as a tooltip on the row, or NULL."},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -349,7 +430,8 @@
       {"name": "defaultValue", "type": "RfValue", "array": null, "len": null, "doc": "String data valid for the context's lifetime."},
       {"name": "pEnumValues", "type": "const RfAtom*", "array": null, "len": null, "doc": "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."},
       {"name": "enumValueCount", "type": "uint32_t", "array": null, "len": null, "doc": ""},
-      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."},
+      {"name": "category", "type": "RfAtom", "array": null, "len": null, "doc": "The group the property belongs to in tools ('Layout', 'Text'...), or 0."}
     ]},
     {"kind": "struct", "name": "RfRenderToPngInfo", "sType": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "doc": "Headless rendering into a PNG file.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
@@ -441,6 +523,85 @@
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetSetImeArea", "returns": "RfResult", "thread": "owner", "doc": "Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCaret", "type": "const RfRect*", "dir": "in", "len": null, "optional": true, "doc": "NULL: no caret area any more."}
+    ]},
+    {"kind": "function", "name": "rfWidgetGetChildren", "returns": "RfResult", "thread": "owner", "doc": "The child nodes of the widget's node, in tree order. Two-call idiom.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pChildren", "type": "RfNode*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetMeasureChild", "returns": "RfResult", "thread": "owner", "doc": "The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableHeight", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSize", "type": "RfSize*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenGetCount", "returns": "RfResult", "thread": "owner", "doc": "How many child nodes the widget has.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenGetNode", "returns": "RfResult", "thread": "owner", "doc": "The child at an index, in tree order.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenMeasure", "returns": "RfResult", "thread": "owner", "doc": "Like rfWidgetMeasureChild, by index.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "availableHeight", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pSize", "type": "RfSize*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfChildrenPlace", "returns": "RfResult", "thread": "owner", "doc": "Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden.", "params": [
+      {"name": "children", "type": "RfChildren", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "const RfRect*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWidgetLayoutText", "returns": "RfResult", "thread": "owner", "doc": "Shape text with the engine's fonts. The layout is valid until the callback returns.", "params": [
+      {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pStyle", "type": "const RfTextStyle*", "dir": "in", "len": null, "optional": true, "doc": "NULL: the node's computed style."},
+      {"name": "maxWidth", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Wrap lines at this width; 0: no wrapping."},
+      {"name": "pLayout", "type": "RfTextLayout*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetMetrics", "returns": "RfResult", "thread": "owner", "doc": "Width, height, line count and byte length.", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pMetrics", "type": "RfTextMetrics*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetLine", "returns": "RfResult", "thread": "owner", "doc": "Line `index` (0..lineCount).", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pLine", "type": "RfTextLine*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetCaret", "returns": "RfResult", "thread": "owner", "doc": "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start.", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "offset", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCaret", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutHitTest", "returns": "RfResult", "thread": "owner", "doc": "The byte offset of the character boundary nearest to a point (relative to the top left of the text).", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pOffset", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTextLayoutGetSelectionRects", "returns": "RfResult", "thread": "owner", "doc": "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom.", "params": [
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "start", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "end", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pRects", "type": "RfRect*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfPaintTextLayout", "returns": "RfResult", "thread": "owner", "doc": "Draw a text layout with its top left corner at (x, y).", "params": [
+      {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "layout", "type": "RfTextLayout", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "color", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Straight alpha 0xAARRGGBB."}
     ]},
     {"kind": "function", "name": "rfPaintRect", "returns": "RfResult", "thread": "owner", "doc": "A filled rectangle with optional round corners.", "params": [
       {"name": "painter", "type": "RfPainter", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -540,7 +701,7 @@
     {"kind": "function", "name": "rfCommitTransaction", "returns": "RfResult", "thread": "any", "doc": "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "doc": "Create a detached node of a registered type. The handle is valid immediately, even when queued.", "params": [
+    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "doc": "Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "typeName", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
@@ -615,6 +776,40 @@
       {"name": "table", "type": "const char*", "dir": "in", "len": "tableLength", "optional": false, "doc": ""},
       {"name": "tableLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetAssetBundle", "returns": "RfResult", "thread": "owner", "doc": "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c')."},
+      {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetAssetDirectory", "returns": "RfResult", "thread": "owner", "doc": "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "Folder (UTF-8)."},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadMarkupFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "Path in the assets, like 'ui/main.rfml'."},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRoot", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetStylesheetFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadLanguageFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "code", "type": "const char*", "dir": "in", "len": "codeLength", "optional": false, "doc": ""},
+      {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAssetsPending", "returns": "RfResult", "thread": "owner", "doc": "How many asset files are still loading (from the network or decoding).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfAddSvg", "returns": "RfResult", "thread": "owner", "doc": "Register an SVG under a name for <svg src='name'/>.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
@@ -685,6 +880,13 @@
       {"name": "pRows", "type": "const RfRow*", "dir": "in", "len": "rowCount", "optional": true, "doc": ""},
       {"name": "rowCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetPropertySchema", "returns": "RfResult", "thread": "owner", "doc": "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "The name markup uses."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pFields", "type": "const RfPropertyField*", "dir": "in", "len": "fieldCount", "optional": true, "doc": "The fields in row order. A field with a parent comes after it."},
+      {"name": "fieldCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfBind", "returns": "RfResult", "thread": "owner", "doc": "Bind a node property to a data path.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
@@ -696,7 +898,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pEvent", "type": "const RfInputEvent*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "doc": "The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited.", "params": [
+    {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "doc": "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
@@ -755,139 +957,153 @@
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
-      {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"], "default": "flex", "flags": ["layout"], "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
-      {"name": "position", "kind": "enum", "values": ["relative", "absolute"], "default": "relative", "flags": ["layout"], "doc": ""},
-      {"name": "left", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": "Inset for absolute positioning."},
-      {"name": "top", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "right", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "bottom", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "min-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "min-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "max-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "max-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "margin", "kind": "edges", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": "top right bottom left"},
-      {"name": "padding", "kind": "edges", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": "top right bottom left"},
-      {"name": "flex-direction", "kind": "enum", "values": ["row", "column", "row-reverse", "column-reverse"], "default": "row", "flags": ["layout"], "doc": ""},
-      {"name": "flex-wrap", "kind": "enum", "values": ["nowrap", "wrap"], "default": "nowrap", "flags": ["layout"], "doc": ""},
-      {"name": "justify-content", "kind": "enum", "values": ["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"], "default": "flex-start", "flags": ["layout"], "doc": ""},
-      {"name": "align-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "doc": ""},
-      {"name": "align-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "doc": ""},
-      {"name": "align-content", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"], "default": "stretch", "flags": ["layout"], "doc": ""},
-      {"name": "flex-grow", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "flex-shrink", "kind": "float", "values": [], "default": "1", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "flex-basis", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "gap", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": "Space between children (flex items, grid tracks)."},
-      {"name": "grid-template-columns", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."},
-      {"name": "grid-template-rows", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Grid rows, same syntax as grid-template-columns."},
-      {"name": "grid-auto-columns", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "doc": "Size of implicit columns."},
-      {"name": "grid-auto-rows", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "doc": "Size of implicit rows."},
-      {"name": "grid-auto-flow", "kind": "enum", "values": ["row", "column", "row-dense", "column-dense"], "default": "row", "flags": ["layout"], "doc": "How grid items without a position are placed."},
-      {"name": "grid-column", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "doc": "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'."},
-      {"name": "grid-row", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "doc": "Grid lines of an item, like grid-column."},
-      {"name": "justify-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "doc": "Inline-axis alignment of grid items."},
-      {"name": "justify-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "doc": "Inline-axis alignment of one grid item."},
-      {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "visible", "flags": ["layout", "paint"], "doc": "hidden and scroll clip the children."},
-      {"name": "background-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": ""},
-      {"name": "background-gradient-to", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": "When set, background is a vertical gradient from background-color."},
-      {"name": "border-width", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": ""},
-      {"name": "border-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": ""},
-      {"name": "border-radius", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "doc": ""},
-      {"name": "box-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it."},
-      {"name": "opacity", "kind": "float", "values": [], "default": "1", "flags": ["paint", "animatable"], "doc": ""},
-      {"name": "transform", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "doc": "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."},
-      {"name": "transform-origin", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."},
-      {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "doc": "Text color."},
-      {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},
-      {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "doc": ""},
-      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "doc": ""},
-      {"name": "font-style", "kind": "enum", "values": ["normal", "italic"], "default": "normal", "flags": ["layout", "inherited"], "doc": "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face."},
-      {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "doc": "Multiple of font-size."},
-      {"name": "letter-spacing", "kind": "float", "values": [], "default": "0", "flags": ["layout", "inherited"], "doc": "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."},
-      {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "doc": ""},
-      {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre"], "default": "normal", "flags": ["layout", "inherited"], "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."},
-      {"name": "font-smooth", "kind": "enum", "values": ["auto", "subpixel", "grayscale", "none"], "default": "auto", "flags": ["paint", "inherited"], "doc": "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."},
-      {"name": "text-rendering", "kind": "enum", "values": ["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"], "default": "auto", "flags": ["paint", "inherited"], "doc": "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."},
-      {"name": "vertical-align", "kind": "enum", "values": ["baseline", "middle", "top", "bottom"], "default": "baseline", "flags": ["layout"], "doc": "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."},
-      {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Name used by markup, scripts and tests to find the node."},
-      {"name": "class", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Space-separated class names for CSS selectors."},
-      {"name": "cursor", "kind": "enum", "values": ["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"], "default": "default", "flags": ["inherited"], "doc": "Mouse cursor shown over the node."},
-      {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "doc": "none: the node and its children ignore the pointer."},
-      {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "Disabled nodes get no input and match :disabled."},
-      {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
-      {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
-      {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
-      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
-      {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."},
-      {"name": "label-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Like label, from the active language table."},
-      {"name": "value-text", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."},
-      {"name": "level", "kind": "int", "values": [], "default": "0", "flags": [], "doc": "Accessible level of a tree item: 1 for a top-level item. 0: not set."},
-      {"name": "expanded", "kind": "enum", "values": ["none", "true", "false"], "default": "none", "flags": [], "doc": "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."},
-      {"name": "selected", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Accessible state: the item is selected (tree items, list options)."},
-      {"name": "focusable", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."},
-      {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
-      {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
-      {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."},
-      {"name": "on-double-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent on a second click on the same node within 0.4 s."},
-      {"name": "on-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent for key presses while the node (or a child) has the focus."},
-      {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
-      {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
-      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."},
-      {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."},
-      {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."},
-      {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
-      {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."}
+      {"name": "display", "kind": "enum", "values": ["flex", "block", "grid", "none", "inline", "inline-block", "inline-flex"], "default": "flex", "flags": ["layout"], "category": "Layout", "doc": "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."},
+      {"name": "position", "kind": "enum", "values": ["relative", "absolute"], "default": "relative", "flags": ["layout"], "category": "Layout", "doc": ""},
+      {"name": "left", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": "Inset for absolute positioning."},
+      {"name": "top", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "right", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "bottom", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "min-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "min-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "max-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "max-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Layout", "doc": ""},
+      {"name": "margin", "kind": "edges", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": "top right bottom left"},
+      {"name": "padding", "kind": "edges", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Layout", "doc": "top right bottom left"},
+      {"name": "flex-direction", "kind": "enum", "values": ["row", "column", "row-reverse", "column-reverse"], "default": "row", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "flex-wrap", "kind": "enum", "values": ["nowrap", "wrap"], "default": "nowrap", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "justify-content", "kind": "enum", "values": ["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"], "default": "flex-start", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "align-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "align-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "align-content", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"], "default": "stretch", "flags": ["layout"], "category": "Flex", "doc": ""},
+      {"name": "flex-grow", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Flex", "doc": ""},
+      {"name": "flex-shrink", "kind": "float", "values": [], "default": "1", "flags": ["layout", "animatable"], "category": "Flex", "doc": ""},
+      {"name": "flex-basis", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "category": "Flex", "doc": ""},
+      {"name": "gap", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Flex", "doc": "Space between children (flex items, grid tracks)."},
+      {"name": "grid-template-columns", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."},
+      {"name": "grid-template-rows", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Grid", "doc": "Grid rows, same syntax as grid-template-columns."},
+      {"name": "grid-auto-columns", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Size of implicit columns."},
+      {"name": "grid-auto-rows", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Size of implicit rows."},
+      {"name": "grid-auto-flow", "kind": "enum", "values": ["row", "column", "row-dense", "column-dense"], "default": "row", "flags": ["layout"], "category": "Grid", "doc": "How grid items without a position are placed."},
+      {"name": "grid-column", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item: '1 / 3', 'span 2', '2', '-1'."},
+      {"name": "grid-row", "kind": "string", "values": [], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Grid lines of an item, like grid-column."},
+      {"name": "justify-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "category": "Grid", "doc": "Inline-axis alignment of grid items."},
+      {"name": "justify-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "category": "Grid", "doc": "Inline-axis alignment of one grid item."},
+      {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "visible", "flags": ["layout", "paint"], "category": "Layout", "doc": "hidden and scroll clip the children."},
+      {"name": "background-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "category": "Appearance", "doc": ""},
+      {"name": "background-gradient-to", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "When set, background is a vertical gradient from background-color."},
+      {"name": "border-width", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "category": "Appearance", "doc": ""},
+      {"name": "border-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "category": "Appearance", "doc": ""},
+      {"name": "border-radius", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "category": "Appearance", "doc": ""},
+      {"name": "box-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it."},
+      {"name": "opacity", "kind": "float", "values": [], "default": "1", "flags": ["paint", "animatable"], "category": "Appearance", "doc": ""},
+      {"name": "transform", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "category": "Appearance", "doc": "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."},
+      {"name": "transform-origin", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "Appearance", "doc": "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."},
+      {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "category": "Text", "doc": "Text color."},
+      {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "category": "Text", "doc": "Pixels."},
+      {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": ""},
+      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "category": "Text", "doc": ""},
+      {"name": "font-style", "kind": "enum", "values": ["normal", "italic"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face."},
+      {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "category": "Text", "doc": "Multiple of font-size."},
+      {"name": "letter-spacing", "kind": "float", "values": [], "default": "0", "flags": ["layout", "inherited"], "category": "Text", "doc": "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."},
+      {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "category": "Text", "doc": ""},
+      {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."},
+      {"name": "font-smooth", "kind": "enum", "values": ["auto", "subpixel", "grayscale", "none"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."},
+      {"name": "text-rendering", "kind": "enum", "values": ["auto", "optimizeLegibility", "geometricPrecision", "optimizeSpeed"], "default": "auto", "flags": ["paint", "inherited"], "category": "Text", "doc": "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."},
+      {"name": "vertical-align", "kind": "enum", "values": ["baseline", "middle", "top", "bottom"], "default": "baseline", "flags": ["layout"], "category": "Text", "doc": "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."},
+      {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "category": "Identity", "doc": "Name used by markup, scripts and tests to find the node."},
+      {"name": "class", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "Identity", "doc": "Space-separated class names for CSS selectors."},
+      {"name": "cursor", "kind": "enum", "values": ["default", "pointer", "text", "move", "ew-resize", "ns-resize", "grab", "grabbing", "not-allowed", "crosshair"], "default": "default", "flags": ["inherited"], "category": "Behavior", "doc": "Mouse cursor shown over the node."},
+      {"name": "pointer-events", "kind": "enum", "values": ["auto", "none"], "default": "auto", "flags": [], "category": "Behavior", "doc": "none: the node and its children ignore the pointer."},
+      {"name": "disabled", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "Disabled nodes get no input and match :disabled."},
+      {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
+      {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
+      {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
+      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem"], "default": "auto", "flags": [], "category": "Accessibility", "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
+      {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."},
+      {"name": "label-key", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Like label, from the active language table."},
+      {"name": "value-text", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."},
+      {"name": "level", "kind": "int", "values": [], "default": "0", "flags": [], "category": "Accessibility", "doc": "Accessible level of a tree item: 1 for a top-level item. 0: not set."},
+      {"name": "expanded", "kind": "enum", "values": ["none", "true", "false"], "default": "none", "flags": [], "category": "Accessibility", "doc": "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."},
+      {"name": "selected", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Accessibility", "doc": "Accessible state: the item is selected (tree items, list options)."},
+      {"name": "inert", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Accessibility", "doc": "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows."},
+      {"name": "modal", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Accessibility", "doc": "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was."},
+      {"name": "active-descendant", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused."},
+      {"name": "focusable", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."},
+      {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
+      {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when a pointer button goes down on the node."},
+      {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when a pointer button goes up on the node."},
+      {"name": "on-double-click", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent on a second click on the same node within 0.4 s."},
+      {"name": "on-key", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent for key presses while the node (or a child) has the focus."},
+      {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
+      {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
+      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."},
+      {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."},
+      {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."},
+      {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "category": "Events", "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
+      {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [
-      {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "UTF-8 content. Shown when text-key is empty or has no translation."},
-      {"name": "text-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args."},
-      {"name": "text-args", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Placeholder values for text-key, as 'name=value; other=value'."}
+      {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "UTF-8 content. Shown when text-key is empty or has no translation."},
+      {"name": "text-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args."},
+      {"name": "text-args", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Placeholder values for text-key, as 'name=value; other=value'."}
     ]},
     {"kind": "nodeType", "name": "svg", "base": "node", "doc": "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color."}
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."},
+      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "A registered SVG name shown while src is loading."},
+      {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file has loaded."},
+      {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file cannot be loaded."}
     ]},
     {"kind": "nodeType", "name": "input", "base": "text", "doc": "A single-line text field. The typed text is its text property.", "properties": [
-      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Shown, faded, while the text is empty."},
-      {"name": "placeholder-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Like placeholder, from the active language table."},
-      {"name": "on-change", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent after each edit."},
-      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."},
-      {"name": "required", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Form validation: the text must not be empty."},
-      {"name": "min-length", "kind": "int", "values": [], "default": "0", "flags": [], "doc": "Form validation: at least this many characters (when not empty)."},
-      {"name": "max-length", "kind": "int", "values": [], "default": "0", "flags": [], "doc": "Form validation: at most this many characters. 0: no limit. Typing more is not blocked."},
-      {"name": "pattern", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."},
-      {"name": "min", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: the text must be a number, at least this one. Empty: no limit."},
-      {"name": "max", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: the text must be a number, at most this one. Empty: no limit."},
-      {"name": "validate", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: names of validators the app registered, separated by spaces."}
+      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Shown, faded, while the text is empty."},
+      {"name": "placeholder-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Like placeholder, from the active language table."},
+      {"name": "on-change", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent after each edit."},
+      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."},
+      {"name": "required", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Form validation: the text must not be empty."},
+      {"name": "min-length", "kind": "int", "values": [], "default": "0", "flags": [], "category": "", "doc": "Form validation: at least this many characters (when not empty)."},
+      {"name": "max-length", "kind": "int", "values": [], "default": "0", "flags": [], "category": "", "doc": "Form validation: at most this many characters. 0: no limit. Typing more is not blocked."},
+      {"name": "pattern", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."},
+      {"name": "min", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at least this one. Empty: no limit."},
+      {"name": "max", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at most this one. Empty: no limit."},
+      {"name": "validate", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: names of validators the app registered, separated by spaces."}
     ]},
     {"kind": "nodeType", "name": "textarea", "base": "input", "doc": "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.", "properties": [
-      {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "scroll", "flags": ["layout", "paint"], "doc": "Scrolls by default."},
-      {"name": "tab-inserts", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."}
+      {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "scroll", "flags": ["layout", "paint"], "category": "", "doc": "Scrolls by default."},
+      {"name": "tab-inserts", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."}
     ]},
     {"kind": "nodeType", "name": "splitter", "base": "box", "doc": "A bar you drag to resize another node (panels, docks).", "properties": [
-      {"name": "resizes", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of the node to resize."},
-      {"name": "axis", "kind": "enum", "values": ["horizontal", "vertical"], "default": "horizontal", "flags": [], "doc": "horizontal changes the width, vertical the height."},
-      {"name": "invert", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller."}
+      {"name": "resizes", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "id of the node to resize."},
+      {"name": "axis", "kind": "enum", "values": ["horizontal", "vertical"], "default": "horizontal", "flags": [], "category": "", "doc": "horizontal changes the width, vertical the height."},
+      {"name": "invert", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller."}
     ]},
     {"kind": "nodeType", "name": "span", "base": "node", "doc": "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only.", "properties": [
-      {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "UTF-8 content of this piece."}
+      {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "UTF-8 content of this piece."}
     ]},
     {"kind": "nodeType", "name": "b", "base": "span", "doc": "Bold rich text.", "properties": [
-      {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "bold", "flags": ["layout", "inherited"], "doc": "Bold by default."}
+      {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "bold", "flags": ["layout", "inherited"], "category": "", "doc": "Bold by default."}
     ]},
     {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
-      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "doc": "Mono by default."}
+      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "category": "", "doc": "Mono by default."}
     ]},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
-      {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
+      {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
     ]},
     {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image or Ui::create_target."},
-      {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."},
+      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "A registered image name shown while src is loading."},
+      {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file has loaded."},
+      {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the src file cannot be loaded."},
+      {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "category": "", "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
+    ]},
+    {"kind": "nodeType", "name": "include", "base": "box", "doc": "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then.", "properties": [
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Asset path or URL of the markup file."},
+      {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the file has loaded."},
+      {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Action name sent when the file cannot be loaded."}
     ]},
     {"kind": "nodeType", "name": "canvas", "base": "node", "doc": "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Name given to Ui::set_drawing."}
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["paint"], "category": "", "doc": "Name given to Ui::set_drawing."}
     ]}
   ]
 }

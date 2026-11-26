@@ -45,8 +45,9 @@ The built-in types:
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
-| `svg` | A vector image (an SVG subset). | `src` |
-| `image` | Pixels the app provides. | `src`, `fit` |
+| `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
+| `image` | Pixels the app provides, or an image file. | `src`, `fit`, `placeholder`, `on-load`, `on-error` |
+| `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
 | `repeat` | Builds its children once per row of a data list. | `each`, `row-height` |
@@ -169,6 +170,16 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 - `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`.
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
+- When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
+
+### Files: include and link
+
+With [asset files](assets.md), markup can use other files:
+
+- `<link rel="stylesheet" href="app.css"/>` adds a stylesheet file, in document order with the `<style>` blocks (a later one wins). `on-load` and `on-error` work here too.
+- `<include src="panels/outliner.rfml"/>` puts the markup of that file in place of the `include`. A file that includes itself (or a cycle) is reported and skipped. A URL that must be waited for keeps an `include` node that gets the content when it arrives.
+
+Problems with these files are warnings with the file and line, never load errors.
 
 ### splitter
 
@@ -448,17 +459,40 @@ Rules to know:
 - Escape during a drag sends `drag-cancel`.
 - A node with `on-dismiss` gets a `dismiss` for **every** press outside it, even when it is hidden with `display: none`. Create popups when they open and destroy them when they close.
 
+### Focus scopes and inert
+
+| attribute | meaning |
+|---|---|
+| `inert` | The node and everything inside it get no pointer or keyboard input, cannot take the focus and are not in the accessibility tree. It still shows. Like the HTML `inert` attribute. |
+| `modal` | The node is a focus scope, like a modal dialog. While it shows, Tab and Shift+Tab go round inside it, and everything outside it is inert. |
+
+```html
+<box style="flex-direction: column; gap: 8; padding: 8">
+  <box inert style="flex-direction: row; gap: 6"><button on-click="file.save"><text>Save (inert)</text></button></box>
+  <box modal on-key="dialog.key" style="padding: 8; gap: 6; background-color: #26282d">
+    <input id="name" text="Cube"/>
+    <button on-click="dialog.ok"><text>OK</text></button>
+  </box>
+</box>
+```
+
+- When a `modal` node shows (it is added, or `modal` is set), the focus moves to its first focusable node, unless the app has already put it inside. When it goes away (destroyed, hidden, or `modal` unset), the focus goes back to the node that had it before.
+- Only the last showing `modal` node in tree order is active, so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
+- Outside the active scope, presses hit nothing (and keep the focus), Escape dismisses only `on-dismiss` nodes inside it, and keys go to the scope's `on-key` when nothing inside has the focus.
+- `ui.is_inert(node)` and `ui.in_scope(node)` tell if a node takes input. Popups opened from inside a scope must be added inside it ([rf-widgets](widgets.md) does this).
+
 ## Accessibility attributes
 
 | attribute | meaning |
 |---|---|
-| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `none`. Default `auto`: from the type and handlers. |
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `none`. Default `auto`: from the type and handlers. |
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |
 | `level` | The level of a tree item: 1 for a top-level item. 0: not set. |
 | `expanded` | `true` or `false` for an item that can open (tree items, menus). `none`: it cannot open. |
 | `selected` | The item is selected (tree items, list options). |
+| `active-descendant` | The `id` of the item the user is on in a list that keeps the focus elsewhere: a combo box's input sets it to the highlighted suggestion, which a screen reader then reads as focused. |
 | `described-by` | The `id` of a node whose text describes this one (an error message, a hint). Screen readers read it after the name; `dump_accessibility` shows it as `description="..."`. |
 | `validity` | Set by form validation: `valid`, `invalid`, `user-invalid` (default `none`). CSS reads it as `:valid`, `:invalid` and `:user-invalid`. See [App kit](app-kit.md#form-validation). |
 
@@ -468,7 +502,7 @@ Rules to know:
 
 ## Hot reload
 
-`ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. See [the cookbook](cookbook.md#hot-reload).
+`ui.reload_markup(old_root, src)` builds `src` and, if it loads, puts it in place of `old_root` (same position, same root status). On errors the old UI stays. Markup loaded with `ui.load_markup_file(path)` from a folder does this by itself when the file changes: see [files and hot reload](assets.md#hot-reload) and [the cookbook](cookbook.md#hot-reload).
 
 ## The same tree in code
 

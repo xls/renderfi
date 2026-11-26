@@ -56,7 +56,7 @@ pub const SUBMIT: &str = "form:submit";
 /// Register `form` and `field-error`. Call it once, before loading markup
 /// that uses them (after `rf_widgets::register` if you use widgets).
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
-    let s = |name: &str, doc: &str| PropDesc { name: name.into(), kind: Kind::String, default: Value::from(""), flags: 0, doc: doc.into() };
+    let s = |name: &str, doc: &str| PropDesc::new(name, Kind::String, "").with_doc(doc);
     let ctx = ui.context_mut();
     ctx.add_type(
         "form",

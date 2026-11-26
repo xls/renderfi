@@ -528,7 +528,7 @@ fn a_property_change_restyles_only_what_it_can_reach() {
         name: "pane".into(),
         base: Some("box".into()),
         doc: "".into(),
-        props: vec![crate::PropDesc { name: "axis".into(), kind: crate::Kind::String, default: "".into(), flags: 0, doc: "".into() }],
+        props: vec![crate::PropDesc::new("axis", crate::Kind::String, "")],
     })
     .unwrap();
     let root = ui.load_markup(r#"<box><pane id="p"><box class="leaf" id="a"/><box class="leaf"/><box class="leaf"/></pane></box>"#).unwrap();
@@ -2359,6 +2359,131 @@ fn css_variables_can_be_read_by_code() {
     assert_eq!(ui.css_var(child, "--local"), Some("4"));
     assert_eq!(ui.css_var(root, "--local"), None);
     assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
+}
+
+// ---- focus scopes and inert ---------------------------------------------------
+
+const SCOPES: &str = r#"<box style="flex-direction: column">
+     <box id="a" on-click="a" on-dismiss="pop" style="width: 20; height: 20"/>
+     <box id="b" on-click="b" on-key="b.key" style="width: 20; height: 20"/>
+     <box id="area" on-press="area" style="width: 100; height: 20"/>
+   </box>"#;
+
+fn tab(ui: &mut Ui, shift: bool) -> Option<NodeId> {
+    ui.input(Input::Key { key: Key::Tab, pressed: true, mods: Modifiers { shift, ..Default::default() } });
+    ui.focused()
+}
+
+/// A modal box at the end of the root: it has two focusable children.
+fn open_modal(ui: &mut Ui, left: f32) -> (NodeId, NodeId, NodeId) {
+    let root = ui.context().root().unwrap();
+    let m = ui.add(Some(root), "box", &format!("position: absolute; left: {left}; top: 0; width: 100; height: 100; on-key: m.key; focusable: false")).unwrap();
+    ui.set(m, "modal", true).unwrap();
+    let x = ui.add(Some(m), "box", "width: 20; height: 20; on-click: x").unwrap();
+    let y = ui.add(Some(m), "box", "width: 20; height: 20; on-click: y").unwrap();
+    ui.update(400.0, 200.0);
+    (m, x, y)
+}
+
+#[test]
+fn a_modal_scope_traps_tab_and_gives_the_focus_back() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let b = ui.find("b").unwrap();
+    ui.focus(Some(b));
+    ui.update(400.0, 200.0);
+    let (m, x, y) = open_modal(&mut ui, 200.0);
+    assert_eq!(ui.modal_scope(), Some(m));
+    assert_eq!(ui.focused(), Some(x), "the scope takes the focus: its first focusable node");
+    assert_eq!([tab(&mut ui, false), tab(&mut ui, false), tab(&mut ui, true)], [Some(y), Some(x), Some(y)], "Tab goes round inside");
+    // closing it gives the focus back
+    ui.destroy(m).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.modal_scope(), None);
+    assert_eq!(ui.focused(), Some(b));
+}
+
+#[test]
+fn outside_a_modal_scope_is_inert() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (m, x, _) = open_modal(&mut ui, 200.0);
+    // no clicks, presses or dismisses outside; keys go to the scope
+    let acts = click(&mut ui, 10.0, 30.0);
+    assert!(acts.is_empty(), "{acts:?}");
+    assert_eq!(ui.hit_test(10.0, 50.0), None);
+    assert_eq!(ui.hit_test(205.0, 5.0), Some(x));
+    let acts = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
+    assert_eq!(acts.iter().map(|a| &*a.name).collect::<Vec<_>>(), ["m.key"], "Escape does not dismiss nodes outside; the scope gets the key");
+    // only the scope is in the accessibility tree
+    let dump = ui.dump_accessibility();
+    assert!(dump.contains("button [200 0 20x20] focused") && !dump.contains("[0 0 20x20]"), "{dump}");
+    // a modal that stops being modal closes the scope
+    ui.set(m, "modal", false).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!(ui.modal_scope(), None);
+    assert!(click(&mut ui, 10.0, 30.0).iter().any(|a| &*a.name == "b"));
+}
+
+#[test]
+fn scopes_stack() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (m1, _, y1) = open_modal(&mut ui, 200.0);
+    tab(&mut ui, false);
+    assert_eq!(ui.focused(), Some(y1));
+    ui.update(400.0, 200.0);
+    let (m2, x2, _) = open_modal(&mut ui, 300.0);
+    assert_eq!((ui.modal_scope(), ui.focused()), (Some(m2), Some(x2)), "the newest scope is active");
+    assert!(click(&mut ui, 225.0, 5.0).iter().all(|a| &*a.name != "y"), "the older scope is inert now");
+    ui.destroy(m2).unwrap();
+    ui.update(400.0, 200.0);
+    assert_eq!((ui.modal_scope(), ui.focused()), (Some(m1), Some(y1)), "back to the older scope and its focus");
+}
+
+#[test]
+fn inert_nodes_get_no_input() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(SCOPES).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    let (a, b) = (ui.find("a").unwrap(), ui.find("b").unwrap());
+    ui.set(root, "inert", true).unwrap();
+    ui.set(b, "inert", false).unwrap(); // inert covers the whole subtree: this does not undo it
+    ui.update(400.0, 200.0);
+    assert!(ui.is_inert(a) && ui.is_inert(b));
+    assert!(click(&mut ui, 10.0, 30.0).is_empty());
+    assert_eq!(tab(&mut ui, false), None, "nothing to focus");
+    ui.focus(Some(b));
+    let acts = ui.input(Input::Key { key: Key::Char('k'), pressed: true, mods: Modifiers::default() });
+    assert!(acts.is_empty(), "keys do not reach an inert node");
+    assert_eq!(ui.dump_accessibility().lines().count(), 1, "only the root group");
+    ui.set(root, "inert", Value::Null).unwrap();
+    ui.update(400.0, 200.0);
+    assert!(click(&mut ui, 10.0, 30.0).iter().any(|a| &*a.name == "b"));
+}
+
+#[test]
+fn active_descendant_reads_as_focused() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box><box id="field" role="combobox" focusable expanded="true" active-descendant="opt2" style="height: 20"/>
+             <box role="listbox"><text id="opt1" role="option">One</text><text id="opt2" role="option">Two</text></box></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 200.0);
+    ui.focus(ui.find("field"));
+    let dump = ui.dump_accessibility();
+    assert!(dump.lines().any(|l| l.contains("\"Two\"") && l.contains("focused")), "{dump}");
+    assert!(dump.lines().any(|l| l.contains("combobox") && l.contains("focused expanded")), "{dump}");
 }
 
 // ---- drops from other apps (on-drop) --------------------------------------------

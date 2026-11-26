@@ -86,7 +86,7 @@ fn limit(ui: &Ui, n: &Names, field: NodeId, v: f64) -> f64 {
 }
 
 /// Read typed text: the unit and spaces are optional, a comma works as a point.
-fn parse(text: &str, unit: &str) -> Option<f64> {
+pub(crate) fn parse(text: &str, unit: &str) -> Option<f64> {
     let t = text.trim();
     let t = t.strip_suffix(unit.trim()).unwrap_or(t).trim().replace(',', ".");
     t.parse::<f64>().ok().filter(|v| v.is_finite())
@@ -111,6 +111,13 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     parts::show(ui, label, has_label && !editing)?;
     let text = format_number_in(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
+    ui.set(field, atoms::VALUE_TEXT, text)
+}
+
+/// Show `text` in place of the number (a property grid shows "—" for a
+/// value that differs between objects). The next change shows the number again.
+pub(crate) fn show_text(ui: &mut Ui, field: NodeId, text: &str) -> Result<(), Error> {
+    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text)?;
     ui.set(field, atoms::VALUE_TEXT, text)
 }
 

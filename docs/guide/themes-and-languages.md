@@ -196,22 +196,22 @@ icons/*.svg       each file becomes <svg src="name"/>
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#app-files
 /// An app kept as files, like examples/modeler: `app.rfml` (markup), `app.css`, `themes/<name>.css`,
-/// `lang/<code>.lang` and `icons/<name>.svg` (each becomes `<svg src="name"/>`).
-pub fn load_app(ui: &mut Ui, dir: &Path, name: &str, theme: &str, lang: &str) -> Result<NodeId, String> {
-    let read = |rel: String| std::fs::read_to_string(dir.join(&rel)).map_err(|e| format!("{rel}: {e}"));
-    for icon in std::fs::read_dir(dir.join("icons")).into_iter().flatten().flatten() {
-        let path = icon.path();
-        let icon_name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let svg = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        ui.add_svg(&icon_name, &svg).map_err(|e| format!("{}: {e:?}", path.display()))?;
+/// `lang/<code>.lang` and `icons/<name>.svg` (each becomes `<svg src="name"/>`). `files` is a
+/// folder (`DirAssets`) or the bundle in the binary (`BundleAssets`, see assets.md).
+pub fn load_app(ui: &mut Ui, files: impl AssetSource, name: &str, theme: &str, lang: &str) -> Result<NodeId, String> {
+    ui.set_assets(files);
+    for path in ui.asset_list("icons") {
+        let icon_name = path.trim_start_matches("icons/").trim_end_matches(".svg").to_string();
+        let svg = String::from_utf8(ui.read_asset(&path).unwrap_or_default()).map_err(|e| format!("{path}: {e}"))?;
+        ui.add_svg(&icon_name, &svg).map_err(|e| format!("{path}: {e:?}"))?;
     }
     // sheets apply in the order they were added: widgets, then the app, then the theme variables
     // (variables work from any sheet, but a theme is easy to swap when it has its own slot)
     ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|e| format!("{e:?}"))?;
-    ui.set_stylesheet("app", &read(format!("{name}.css"))?).map_err(|e| format!("{name}.css: {e:?}"))?;
-    ui.set_stylesheet("theme", &read(format!("themes/{theme}.css"))?).map_err(|e| format!("{theme}.css: {e:?}"))?;
-    ui.set_language_text(lang, &read(format!("lang/{lang}.lang"))?);
-    let root = ui.load_markup(&read(format!("{name}.rfml"))?).map_err(|problems| problems.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))?;
+    ui.set_stylesheet_file("app", &format!("{name}.css"))?;
+    ui.set_stylesheet_file("theme", &format!("themes/{theme}.css"))?;
+    ui.load_language_file(lang, &format!("lang/{lang}.lang"))?;
+    let root = ui.load_markup_file(&format!("{name}.rfml")).map_err(|problems| problems.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))?;
     ui.set_root(root).map_err(|e| e.to_string())?;
     Ok(root)
 }

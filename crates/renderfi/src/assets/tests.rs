@@ -1,0 +1,434 @@
+use super::*;
+use crate::Ui;
+use std::sync::atomic::AtomicUsize;
+
+const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="red"/></svg>"#;
+
+/// A 3x2 QOI image of gray `v`.
+fn qoi(v: u8) -> Vec<u8> {
+    let mut f = b"qoif\0\0\0\x03\0\0\0\x02\x03\0".to_vec();
+    f.extend_from_slice(&[0xFE, v, v, v, 0xC4, 0, 0, 0, 0, 0, 0, 0, 1]);
+    f
+}
+
+fn bundle(files: &[(&str, &[u8])]) -> BundleAssets {
+    let files: Vec<(String, Vec<u8>)> = files.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect();
+    BundleAssets::from_rfb(rf_bundle::write_rfb(&files, true)).unwrap()
+}
+
+fn ui_with(files: &[(&str, &[u8])]) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_assets(bundle(files));
+    ui
+}
+
+fn bg(ui: &Ui, id: &str) -> u32 {
+    ui.layout(ui.find(id).unwrap()).unwrap().style.paint.background
+}
+
+fn size(ui: &Ui, id: &str) -> (f32, f32) {
+    let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+    (r.width, r.height)
+}
+
+/// Update until `done` or 5 seconds.
+fn wait(ui: &mut Ui, mut done: impl FnMut(&mut Ui) -> bool) {
+    let t = Instant::now();
+    loop {
+        ui.update(200.0, 200.0);
+        if done(ui) {
+            return;
+        }
+        assert!(t.elapsed().as_secs() < 5, "timed out");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn paths_are_normalized_and_stay_inside() {
+    assert_eq!(normalize_path("a/b.css").as_deref(), Some("a/b.css"));
+    assert_eq!(normalize_path("/a//./b.css").as_deref(), Some("a/b.css"));
+    assert_eq!(normalize_path("a/x/../b.css").as_deref(), Some("a/b.css"));
+    assert_eq!(normalize_path("../b.css"), None);
+    assert_eq!(normalize_path("a/../../b.css"), None);
+    assert_eq!(normalize_path("a\\..\\b"), None);
+    assert_eq!(normalize_path("C:/x"), None);
+    assert_eq!(normalize_path(""), None);
+    assert!(is_url("https://x.org/a.png") && is_url("app+v1://x") && !is_url("icons/a.svg") && !is_url("://x"));
+}
+
+#[test]
+fn remote_files_resolve_against_their_url_and_origin() {
+    let base = Some("https://ex.org/ui/app.rfml");
+    assert_eq!(resolve(base, "a.css").unwrap(), "https://ex.org/ui/a.css");
+    assert_eq!(resolve(base, "/icons/x.svg").unwrap(), "https://ex.org/icons/x.svg");
+    assert_eq!(resolve(base, "../../../etc/passwd").unwrap(), "https://ex.org/etc/passwd");
+    assert!(resolve(base, "https://evil.org/x.css").unwrap_err().contains("same origin"));
+    // local files may use URLs; local paths stay in the root
+    assert_eq!(resolve(None, "https://ex.org/a.png").unwrap(), "https://ex.org/a.png");
+    assert_eq!(resolve(Some("ui/app.rfml"), "/theme.css").unwrap(), "theme.css");
+    assert!(resolve(None, "../secret").is_err());
+}
+
+#[test]
+fn bundle_and_dir_sources_read_and_list() {
+    let b = bundle(&[("a.css", b"x"), ("icons/s.svg", SVG.as_bytes()), ("icons/t.svg", SVG.as_bytes())]);
+    assert_eq!(b.read("a.css").as_deref(), Some(&b"x"[..]));
+    assert_eq!(AssetSource::list(&b, "icons"), ["icons/s.svg", "icons/t.svg"]);
+    let dir = temp_dir("list");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/one.txt"), "1").unwrap();
+    std::fs::write(dir.join(".hidden"), "1").unwrap();
+    let d = DirAssets::new(&dir);
+    assert_eq!(d.list(""), ["sub/one.txt"]);
+    assert!(d.modified("sub/one.txt").is_some() && d.exists("sub/one.txt"));
+    // a chain: the first source that has a file wins
+    let c = ChainAssets::new().then(DirAssets::new(&dir)).then(b);
+    assert_eq!(c.read("sub/one.txt").as_deref(), Some(&b"1"[..]));
+    assert_eq!(c.read("a.css").as_deref(), Some(&b"x"[..]));
+    assert!(c.modified("a.css").is_none() && c.modified("sub/one.txt").is_some());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn links_imports_and_style_blocks_cascade_in_order() {
+    let mut ui = ui_with(&[
+        ("theme.css", b"#a { background-color: #ff0000 } #b { background-color: #ff0000 } #c { background-color: #ff0000 }"),
+        ("app.css", b"@import \"theme.css\";\n#b { background-color: #00ff00 }"),
+        ("late.css", b"#c { background-color: #0000ff }"),
+    ]);
+    let root = ui
+        .load_markup(
+            r#"<box><link rel="stylesheet" href="app.css"/><style>#a { background-color: #00ffff }</style>
+            <link rel="stylesheet" href="late.css"/><box id="a"/><box id="b"/><box id="c"/></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.take_warnings(), Vec::<String>::new());
+    assert_eq!(bg(&ui, "a"), 0xFF00_FFFF); // the <style> after the link wins
+    assert_eq!(bg(&ui, "b"), 0xFF00_FF00); // app.css wins over the theme it imports
+    assert_eq!(bg(&ui, "c"), 0xFF00_00FF); // the later link wins
+}
+
+#[test]
+fn stylesheet_files_import_cycles_and_errors_warn_with_path_and_line() {
+    let mut ui = ui_with(&[
+        ("a.css", b"@import \"b.css\";\n#x { background-color: #102030 }"),
+        ("b.css", b"@import \"a.css\";\n#x { width: 10 }\n#x { color: }"),
+    ]);
+    ui.set_stylesheet_file("main", "a.css").unwrap();
+    assert!(ui.set_stylesheet_file("other", "nope.css").unwrap_err().contains("not found"));
+    let root = ui.load_markup(r#"<box><box id="x"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(bg(&ui, "x"), 0xFF10_2030);
+    assert_eq!(size(&ui, "x").0, 10.0);
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.starts_with("b.css:1:1: import cycle: a.css -> b.css -> a.css")), "{w:?}");
+    assert!(w.iter().any(|w| w.starts_with("b.css:3:")), "{w:?}");
+    // set_stylesheet with @import uses the assets too
+    ui.set_stylesheet("code", "@import \"b.css\";").unwrap();
+    assert!(ui.stylesheet_names().any(|n| n == "code"));
+}
+
+#[test]
+fn includes_are_put_in_place_and_cycles_stop() {
+    let mut ui = ui_with(&[
+        ("main.rfml", br#"<box id="root"><include src="panels/one.rfml" on-load="one-ok"/><include src="panels/loop.rfml"/><include src="missing.rfml" on-error="gone"/></box>"#),
+        ("panels/one.rfml", br#"<text id="one">One</text><style>#one { background-color: #abcdef }</style>"#),
+        ("panels/loop.rfml", br#"<box id="loop"><include src="panels/loop.rfml"/></box>"#),
+    ]);
+    let root = ui.load_markup_file("main.rfml").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    // the content took the place of the include: no include node left
+    let kids = &ui.context().node(root).unwrap().children;
+    assert_eq!(kids.len(), 2);
+    assert_eq!(bg(&ui, "one"), 0xFFAB_CDEF);
+    assert!(ui.find("loop").is_some());
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("panels/loop.rfml:1:16: include cycle: main.rfml -> panels/loop.rfml -> panels/loop.rfml")), "{w:?}");
+    assert!(w.iter().any(|w| w.contains("main.rfml:1:") && w.contains("missing.rfml: not found")), "{w:?}");
+    let actions: Vec<(String, &str)> = ui.take_actions().into_iter().map(|a| (a.name.to_string(), a.event)).collect();
+    assert_eq!(actions, [("one-ok".to_string(), "load"), ("gone".to_string(), "error")]);
+}
+
+#[test]
+fn errors_in_included_markup_name_the_file() {
+    let mut ui = ui_with(&[("p.rfml", b"<bxo/>")]);
+    let e = ui.load_markup(r#"<box><include src="p.rfml"/></box>"#).unwrap_err();
+    assert!(e[0].message.starts_with("p.rfml: unknown element <bxo>"), "{e:?}");
+}
+
+#[test]
+fn svg_and_image_src_load_from_the_assets_after_registered_names() {
+    let mut ui = ui_with(&[("icons/s.svg", SVG.as_bytes()), ("img/p.qoi", &qoi(40)), ("bad.qoi", b"junk")]);
+    ui.add_svg("named", &SVG.replace("height=\"20\"", "height=\"30\"")).unwrap();
+    let root = ui
+        .load_markup(r#"<box style="align-items: flex-start"><svg id="s" src="icons/s.svg"/><svg id="n" src="named"/><image id="p" src="img/p.qoi" on-load="pic"/><image id="b" src="bad.qoi" on-error="broken"/></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(size(&ui, "s"), (10.0, 20.0)); // read at once
+    assert_eq!(size(&ui, "n"), (10.0, 30.0));
+    wait(&mut ui, |ui| ui.assets_pending() == 0);
+    assert_eq!(size(&ui, "p"), (3.0, 2.0));
+    let actions: Vec<(String, &str)> = ui.take_actions().into_iter().map(|a| (a.name.to_string(), a.event)).collect();
+    assert!(actions.contains(&("pic".into(), "load")) && actions.contains(&("broken".into(), "error")), "{actions:?}");
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("bad.qoi")), "{w:?}");
+    // without assets the old message stays
+    let mut plain = Ui::with_threads(1);
+    let r = plain.load_markup(r#"<box><svg src="nothing"/></box>"#).unwrap();
+    plain.set_root(r).unwrap();
+    plain.update(10.0, 10.0);
+    assert_eq!(plain.take_warnings(), ["svg: no image named 'nothing' (register it with Ui::add_svg)"]);
+}
+
+#[test]
+fn files_load_from_the_assets() {
+    let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSansMono-Regular.ttf")).unwrap();
+    let mut ui = ui_with(&[("lang/de.lang", b"hi = Hallo"), ("f.ttf", &font)]);
+    ui.load_language_file("de", "lang/de.lang").unwrap();
+    assert_eq!(ui.language(), Some("de"));
+    assert!(ui.load_language_file("fr", "lang/fr.lang").is_err());
+    let before = ui.fonts().len();
+    ui.add_font_file("f.ttf").unwrap();
+    assert_eq!(ui.fonts().len(), before + 1);
+    assert!(ui.load_markup_file("none.rfml").unwrap_err()[0].message.contains("not found"));
+}
+
+// ---- async sources ---------------------------------------------------------------
+
+/// A network-like source: requests wait until the test answers them.
+#[derive(Clone, Default)]
+struct Later {
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    sinks: Arc<Mutex<Vec<(String, AssetSink)>>>,
+    requests: Arc<AtomicUsize>,
+}
+
+impl Later {
+    fn with(files: &[(&str, &[u8])]) -> Later {
+        let l = Later::default();
+        l.files.lock().unwrap().extend(files.iter().map(|(p, b)| (p.to_string(), b.to_vec())));
+        l
+    }
+
+    fn answer(&self) {
+        let sinks = std::mem::take(&mut *self.sinks.lock().unwrap());
+        for (p, s) in sinks {
+            let r = self.files.lock().unwrap().get(&p).cloned().ok_or_else(|| "404".to_string());
+            s.finish(r);
+        }
+    }
+}
+
+impl AssetSource for Later {
+    fn read(&self, _: &str) -> Option<Cow<'_, [u8]>> {
+        None
+    }
+    fn is_async(&self) -> bool {
+        true
+    }
+    fn request(&self, path: &str, sink: AssetSink) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        self.sinks.lock().unwrap().push((path.to_string(), sink));
+    }
+}
+
+#[test]
+fn network_images_load_without_blocking_and_share_one_request() {
+    let net = Later::with(&[("http://h/p.qoi", &qoi(90)), ("http://h/i.svg", SVG.as_bytes())]);
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(net.clone());
+    ui.add_svg("wait", &SVG.replace("width=\"10\"", "width=\"40\"")).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="align-items: flex-start"><style>image:loading { background-color: #ff00ff }</style>
+            <image id="a" src="http://h/p.qoi" on-load="a"/><image id="b" src="http://h/p.qoi"/>
+            <image id="sized" src="http://h/p.qoi" style="width: 30; height: 30"/>
+            <svg id="s" src="http://h/i.svg" placeholder="wait"/><image id="x" src="http://h/none.png" on-error="x"/></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    ui.update(200.0, 200.0);
+    // waiting: nothing blocks, :loading is set, the placeholder shows
+    assert_eq!(net.requests.load(Ordering::Relaxed), 3, "one request per URL");
+    assert_eq!(bg(&ui, "a"), 0xFFFF_00FF);
+    assert_eq!(size(&ui, "a"), (0.0, 0.0));
+    assert_eq!(size(&ui, "sized"), (30.0, 30.0));
+    assert_eq!(size(&ui, "s"), (40.0, 20.0));
+    assert!(ui.assets_pending() >= 3);
+    net.answer();
+    wait(&mut ui, |ui| ui.assets_pending() == 0 && ui.layout(ui.find("a").unwrap()).unwrap().rect.width > 0.0);
+    assert_eq!(size(&ui, "a"), (3.0, 2.0));
+    assert_eq!(size(&ui, "b"), (3.0, 2.0));
+    assert_eq!(size(&ui, "sized"), (30.0, 30.0)); // no jump
+    assert_eq!(size(&ui, "s"), (10.0, 20.0));
+    assert_eq!(bg(&ui, "a"), 0); // :loading is gone
+    let actions: Vec<(String, &str)> = ui.take_actions().into_iter().map(|a| (a.name.to_string(), a.event)).collect();
+    assert!(actions.contains(&("a".into(), "load")) && actions.contains(&("x".into(), "error")), "{actions:?}");
+    let events = ui.asset_events();
+    assert!(events.iter().any(|e| matches!(e, AssetEvent::Failed { path, .. } if path == "http://h/none.png")), "{events:?}");
+    // the file is cached: a new node needs no new request
+    let n = ui.load_markup(r#"<image src="http://h/p.qoi"/>"#).unwrap();
+    ui.append_child(root, n).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(net.requests.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn requests_nobody_wants_are_cancelled() {
+    let net = Later::default();
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(net.clone());
+    let root = ui.load_markup(r#"<box><image id="a" src="http://h/slow.png"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.assets_pending(), 1);
+    ui.destroy(ui.find("a").unwrap()).unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.assets_pending(), 0);
+    assert!(net.sinks.lock().unwrap()[0].1.is_cancelled());
+    // a changed src cancels too
+    let img = ui.load_markup(r#"<image id="b" src="http://h/one.png"/>"#).unwrap();
+    ui.append_child(root, img).unwrap();
+    ui.update(100.0, 100.0);
+    ui.set(img, "src", "http://h/two.png").unwrap();
+    ui.update(100.0, 100.0);
+    ui.update(100.0, 100.0);
+    let sinks = net.sinks.lock().unwrap();
+    assert!(sinks.iter().find(|(p, _)| p == "http://h/one.png").unwrap().1.is_cancelled());
+    assert!(!sinks.iter().find(|(p, _)| p == "http://h/two.png").unwrap().1.is_cancelled());
+}
+
+#[test]
+fn network_links_and_includes_apply_when_they_arrive() {
+    let net = Later::with(&[
+        ("http://h/ui/app.css", b"@import \"theme.css\";\n#t { width: 50 }"),
+        ("http://h/ui/theme.css", b"#t { background-color: #123456 }"),
+        ("http://h/ui/panel.rfml", br#"<box id="panel"><image id="logo" src="logo.qoi"/><include src="https://other.org/x.rfml"/></box>"#),
+        ("http://h/ui/logo.qoi", &qoi(10)),
+    ]);
+    let mut ui = Ui::with_threads(1);
+    ui.set_assets(bundle(&[("local.css", b"#t { height: 5 }")]));
+    ui.set_url_source(net.clone());
+    let root = ui
+        .load_markup(
+            r#"<box style="align-items: flex-start"><link rel="stylesheet" href="http://h/ui/app.css" on-load="styled"/>
+            <box id="t"/><include id="inc" src="http://h/ui/panel.rfml" on-load="inc"/></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.hold_render_for_styles(std::time::Duration::from_secs(10));
+    assert!(!ui.needs_render(200.0, 200.0), "held while the stylesheet loads");
+    assert_eq!(size(&ui, "t").0, 0.0); // built without the styles
+    assert!(ui.find("inc").is_some() && ui.find("panel").is_none());
+    for _ in 0..3 {
+        net.answer();
+        ui.update(200.0, 200.0);
+    }
+    wait(&mut ui, |ui| ui.assets_pending() == 0);
+    assert!(!ui.is_holding());
+    assert_eq!(size(&ui, "t").0, 50.0);
+    assert_eq!(bg(&ui, "t"), 0xFF12_3456);
+    // the include got its content; its image came from its own origin
+    let panel = ui.find("panel").unwrap();
+    assert_eq!(ui.context().node(panel).unwrap().parent, ui.find("inc"));
+    assert_eq!(ui.get(ui.find("logo").unwrap(), "src").unwrap(), crate::Value::String("http://h/ui/logo.qoi".into()));
+    assert_eq!(size(&ui, "logo"), (3.0, 2.0));
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("same origin")), "{w:?}");
+    let names: Vec<String> = ui.take_actions().into_iter().map(|a| a.name.to_string()).collect();
+    assert!(names.contains(&"styled".into()) && names.contains(&"inc".into()), "{names:?}");
+}
+
+#[test]
+fn the_cache_keeps_to_its_limit() {
+    let mut c = Cache { limit: 10, ..Default::default() };
+    c.put("a", Arc::from(&b"12345"[..]));
+    c.put("b", Arc::from(&b"12345"[..]));
+    assert!(c.get("a").is_some()); // a is newer than b now
+    c.put("c", Arc::from(&b"123"[..]));
+    assert!(c.get("b").is_none() && c.get("a").is_some() && c.get("c").is_some());
+    c.put("big", Arc::from(&[0u8; 11][..]));
+    assert!(c.get("big").is_none());
+    assert!(c.bytes <= 10);
+}
+
+// ---- hot reload ------------------------------------------------------------------
+
+fn temp_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("renderfi-assets-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Write a file so that its modification time surely changes.
+fn rewrite(path: &Path, text: &str) {
+    let before = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    loop {
+        std::fs::write(path, text).unwrap();
+        if std::fs::metadata(path).and_then(|m| m.modified()).ok() != before {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn changed_files_reload_live() {
+    let dir = temp_dir("reload");
+    std::fs::write(dir.join("app.css"), "#x { background-color: #111111 }").unwrap();
+    std::fs::write(dir.join("en.lang"), "k = one").unwrap();
+    std::fs::write(dir.join("s.svg"), SVG).unwrap();
+    std::fs::write(dir.join("main.rfml"), r#"<box id="main" style="align-items: flex-start"><box id="x"/><svg id="s" src="s.svg"/><text id="t" text-key="k"/></box>"#).unwrap();
+    let mut ui = Ui::with_threads(1);
+    let woken = Arc::new(AtomicUsize::new(0));
+    let w = woken.clone();
+    ui.set_wake_callback(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    });
+    ui.set_assets(DirAssets::new(&dir));
+    ui.set_stylesheet_file("app", "app.css").unwrap();
+    ui.load_language_file("en", "en.lang").unwrap();
+    let root = ui.load_markup_file("main.rfml").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(bg(&ui, "x"), 0xFF11_1111);
+    assert_eq!(size(&ui, "s"), (10.0, 20.0));
+
+    // the watcher sees the change and an update applies it
+    rewrite(&dir.join("app.css"), "#x { background-color: #222222 }");
+    wait(&mut ui, |ui| bg(ui, "x") == 0xFF22_2222);
+    assert!(woken.load(Ordering::Relaxed) > 0, "the watcher wakes the event loop");
+    // check_assets applies changes right away
+    rewrite(&dir.join("s.svg"), &SVG.replace("height=\"20\"", "height=\"40\""));
+    rewrite(&dir.join("en.lang"), "k = two");
+    ui.check_assets();
+    ui.update(200.0, 200.0);
+    assert_eq!(size(&ui, "s"), (10.0, 40.0));
+    assert!(ui.dump_tree().contains("two"));
+    // markup is built again and put in place
+    rewrite(&dir.join("main.rfml"), r#"<box id="main"><box id="x"/><box id="new"/></box>"#);
+    ui.check_assets();
+    ui.update(200.0, 200.0);
+    assert!(ui.find("new").is_some());
+    assert_ne!(ui.context().root(), Some(root));
+    assert_eq!(bg(&ui, "x"), 0xFF22_2222);
+    let events = ui.asset_events();
+    assert!(events.iter().any(|e| matches!(e, AssetEvent::MarkupReplaced { old, .. } if *old == root)), "{events:?}");
+    assert!(events.iter().any(|e| matches!(e, AssetEvent::Changed { path } if path == "app.css")));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn bundles_are_not_watched() {
+    let mut ui = ui_with(&[("a.css", b"#x { width: 1 }")]);
+    ui.set_stylesheet_file("a", "a.css").unwrap();
+    assert!(ui.assets.watch.thread.is_none());
+}

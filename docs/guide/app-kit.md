@@ -199,7 +199,7 @@ impl Editor {
 - `SetValue::property(ui, node, prop, value, label)` and `SetValue::data(ui, path, value, label)` are commands you can push yourself. They work with any context whose `Of<'a>` implements `HasUi` (`Owned<Ui>`, or your parts struct that holds the `Ui`).
 - After undo, read values again from the UI or the data store: the commands change only those.
 
-The modeler (`apps/modeler`) uses one stack for property edits (through the tracker), timeline key edits (snapshots of the keys, taken when rf-timeline reports `KeysChanged` or `ValueChanged`; a key drag merges into one step) and outliner moves (`TreeModel::position` before, `restore_positions` to undo). Its labels are language keys, so Edit > Undo reads "Rückgängig: Camera verschieben" after switching to German. Its tests (`apps/modeler/src/tests.rs`) drive all three with real input, headless.
+The modeler (`apps/modeler`) uses one stack for property edits (each commit of the Properties panel's property grid, and the toolbar's widgets through the tracker), timeline key edits (snapshots of the keys, taken when rf-timeline reports `KeysChanged` or `ValueChanged`; a key drag merges into one step) and outliner moves (`TreeModel::position` before, `restore_positions` to undo). Its labels are language keys, so Edit > Undo reads "Rückgängig: Camera verschieben" after switching to German. Its tests (`apps/modeler/src/tests.rs`) drive all three with real input, headless.
 
 ## Form validation
 
@@ -374,7 +374,7 @@ locale.percent-format = # %
 locale.date = dd.MM.yyyy
 locale.time = HH:mm
 locale.datetime = dd.MM.yyyy HH:mm
-locale.first-day = 0
+locale.first-day = 1
 locale.months = Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember
 locale.months-short = Jan., Feb., März, Apr., Mai, Juni, Juli, Aug., Sept., Okt., Nov., Dez.
 locale.days = Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag, Sonntag
@@ -393,7 +393,7 @@ locale.pm = PM
 | `locale.date`, `locale.time`, `locale.datetime` | `yyyy-MM-dd`, `HH:mm`, `yyyy-MM-dd HH:mm` | date and time patterns |
 | `locale.months`, `locale.months-short`, `locale.days`, `locale.days-short` | English | names, separated by commas (days from Monday) |
 | `locale.am`, `locale.pm` | `AM`, `PM` | for the 12-hour clock |
-| `locale.first-day` | `0` | the first day of the week in calendars: 0 Monday ... 6 Sunday |
+| `locale.first-day` | `1` | the first day of the week in calendars: 1 Monday ... 7 Sunday (ISO 8601) |
 
 ### In text: placeholders with a format
 
@@ -481,7 +481,7 @@ pub fn locale_in_code(ui: &mut Ui) {
     // calendar math, shared with the date pickers
     let d = Date::new(2024, 1, 31).unwrap();
     assert_eq!(d.add_months(1), Date::new(2024, 2, 29).unwrap()); // the last day of a shorter month
-    assert_eq!(d.weekday(), 2); // 0 = Monday: a Wednesday
+    assert_eq!(d.weekday(), Weekday::Wed);
     assert_eq!(Date::new(2026, 11, 26).unwrap().iso_week(), (2026, 48));
 }
 ```
@@ -493,6 +493,6 @@ pub fn locale_in_code(ui: &mut Ui) {
 | `parse_number(text)` | reads `1.234,5` in German |
 | `format_date(&datetime, pattern)` | the patterns above |
 | `month_name(m, short)`, `day_name(d, short)`, `first_day` | for calendars |
-| `Date::new`, `add_days`, `add_months`, `weekday`, `iso_week`, `days_in_month`, `is_leap_year` | calendar math |
-| `DateTime::parse`, `from_unix`, `unix`, `to_iso` | reading and writing times |
+| `Date::new`, `parse`, `add_days`, `add_months`, `weekday`, `iso_week`, `month_grid`, `days_in_month`, `is_leap_year`, `Time` | calendar math (the date and time pickers use the same code: `rf_widgets::date` is this module) |
+| `DateTime::parse`, `from_unix`, `unix`, `to_string` | reading and writing times |
 | `renderfi::locale::fill(template, args, &locale)` | what `text-args` does, for your own strings |

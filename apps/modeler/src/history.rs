@@ -1,8 +1,9 @@
 //! Undo in the modeler: one stack (rf-app-kit) for
 //!
-//! - property edits in the panels (number fields, sliders, the color, the
-//!   checkboxes and the toolbar's select and toggle), recorded by a
-//!   `ValueTracker` with no code per field;
+//! - property edits: the Properties panel (a property grid; each commit,
+//!   one per drag or typed value, is one step) and the toolbar's widgets
+//!   (the shading select, the snap toggle), recorded by a `ValueTracker`
+//!   with no code per widget;
 //! - keyframe edits in the timeline (moved, added, removed keys, changed
 //!   values), as snapshots of the keys taken when rf-timeline reports them;
 //! - outliner moves (rows dragged in the tree-view).
@@ -17,6 +18,7 @@ use rf_app_kit::history::{self, HasUi, UndoMenu, ValueTracker};
 use rf_app_kit::{Command, Context, UndoStack};
 use rf_timeline::{Keyframe, Timeline, TimelineView, Vector};
 use rf_widgets::Widgets;
+use rf_widgets::property_grid::{PropValue, PropertyChange, PropertyGrid};
 use rf_widgets::tree_view::{ItemId, TreeMove};
 use std::any::Any;
 
@@ -137,6 +139,54 @@ impl Command<Modeler> for MoveItems {
     }
 }
 
+/// A value set in the Properties panel (a property grid).
+pub struct GridValue {
+    grid: NodeId,
+    field: String,
+    before: PropValue,
+    after: PropValue,
+    /// The field's language key, or its label.
+    label: String,
+}
+
+impl GridValue {
+    fn set(&self, p: &mut Parts, v: &PropValue) {
+        if let Some(g) = p.widgets.property_grid_mut(self.grid) {
+            g.set_value(&self.field, v.clone());
+        }
+    }
+}
+
+impl Command<Modeler> for GridValue {
+    fn apply(&mut self, p: &mut Parts) {
+        self.set(p, &self.after);
+    }
+    fn revert(&mut self, p: &mut Parts) {
+        self.set(p, &self.before);
+    }
+    fn label(&self) -> &str {
+        &self.label
+    }
+    // steps of one field in a row (arrow keys) merge, like other values
+    fn merge_key(&self) -> Option<u64> {
+        let mut h = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&(self.grid, &self.field), &mut h);
+        Some(std::hash::Hasher::finish(&h))
+    }
+    fn merge(&mut self, next: &dyn Any) -> bool {
+        match next.downcast_ref::<GridValue>() {
+            Some(n) if (n.grid, &n.field) == (self.grid, &self.field) => {
+                self.after = n.after.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+    fn is_noop(&self) -> bool {
+        self.before == self.after
+    }
+}
+
 /// The modeler's undo history and its Edit menu.
 pub struct History {
     pub stack: UndoStack<Modeler>,
@@ -174,6 +224,15 @@ impl History {
             self.stack.record(cmd);
         }
         false
+    }
+
+    /// A property grid's change. Only commits count: a drag sends previews
+    /// while it runs and one commit at its end, which is one step.
+    pub fn grid_change(&mut self, grid: NodeId, g: &PropertyGrid, c: &PropertyChange) {
+        // the value before is None when several objects had different values
+        let (true, Some(before), Some(after)) = (c.commit, c.old.clone(), g.value(&c.field).cloned()) else { return };
+        let label = g.field(&c.field).map(|f| if f.label_key.is_empty() { f.label.clone() } else { f.label_key.clone() }).unwrap_or_else(|| c.field.clone());
+        self.stack.record(GridValue { grid, field: c.field.clone(), before, after, label });
     }
 
     /// The timeline changed the scene itself: keep the keys before and after.
@@ -220,17 +279,11 @@ impl History {
     }
 }
 
-/// The label of a panel field's step: a language key ("field.location").
-/// None: the widget's own accessible name.
+/// The label of a toolbar widget's step: a language key. None: the
+/// widget's own accessible name.
 fn field_label(action: &str) -> Option<&'static str> {
-    Some(match action {
-        "transform.location" => "field.location",
-        "transform.rotation" => "field.rotation",
-        "transform.scale" => "field.scale",
-        "material.color" => "field.color",
-        "material.metallic" => "field.metallic",
-        "material.roughness" => "field.roughness",
-        "shading" => "tip.shading",
-        _ => return None,
-    })
+    match action {
+        "shading" => Some("tip.shading"),
+        _ => None,
+    }
 }

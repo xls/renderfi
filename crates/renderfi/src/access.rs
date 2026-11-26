@@ -49,8 +49,9 @@ impl Ui {
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
         rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
-        let node = self.access_role(root).and_then(|r| self.access_node(root, r));
-        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)));
+        let active = self.active_descendant();
+        let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
+        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
         kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
         match node {
             Some(mut n) => {
@@ -84,7 +85,7 @@ impl Ui {
     /// (call `update` first). Empty when it has none.
     pub fn accessible_name(&self, node: NodeId) -> String {
         let role = self.access_role(node).unwrap_or_else(|| "group".into());
-        self.access_node(node, role).map(|n| n.name).unwrap_or_default()
+        self.access_node(node, role, None).map(|n| n.name).unwrap_or_default()
     }
 
     pub fn dump_accessibility(&self) -> String {
@@ -137,27 +138,37 @@ impl Ui {
         out
     }
 
+    /// The item named by the focused node's `active-descendant`: screen
+    /// readers read it as focused.
+    fn active_descendant(&self) -> Option<NodeId> {
+        let f = self.focused().or(self.editing())?;
+        self.own_string(f, atoms::ACTIVE_DESCENDANT).and_then(|id| self.ctx.find_by_id(&id))
+    }
+
     /// The accessible nodes below `node`. Inside a leaf (`in_leaf`), plain
-    /// text is left out: it is already the leaf's name or value.
-    fn access_children(&self, node: NodeId, in_leaf: bool) -> Vec<AccessNode> {
+    /// text is left out: it is already the leaf's name or value. Inert
+    /// nodes, and nodes outside the active focus scope, are left out.
+    fn access_children(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
         let mut out = Vec::new();
         let Some(n) = self.ctx.node(node) else { return out };
+        let scope = self.modal_scope();
         for &c in &n.children {
-            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span);
-            if !visible {
+            let visible = self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.is_span && !l.inert);
+            let outside = scope.is_some_and(|s| !self.in_scope(c) && !self.ctx.tree().is_ancestor(c, s));
+            if !visible || outside {
                 continue;
             }
             match self.access_role(c) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);
-                    if let Some(mut a) = self.access_node(c, role) {
-                        a.children = self.access_children(c, leaf);
+                    if let Some(mut a) = self.access_node(c, role, active) {
+                        a.children = self.access_children(c, leaf, active);
                         a.children.extend(self.native_access(c)); // the parts inside a native widget (native.rs)
                         out.push(a);
                     }
                 }
-                None => out.extend(self.access_children(c, in_leaf)),
+                None => out.extend(self.access_children(c, in_leaf, active)),
             }
         }
         out
@@ -203,7 +214,8 @@ impl Ui {
     }
 
     /// The accessible node for `node` with its `role` (from `access_role`).
-    fn access_node(&self, node: NodeId, role: String) -> Option<AccessNode> {
+    /// `active`: the focused node's active descendant.
+    fn access_node(&self, node: NodeId, role: String, active: Option<NodeId>) -> Option<AccessNode> {
         let l = self.layout(node)?;
         let mut actions = Vec::new();
         if self.has_handler(node, atoms::ON_CLICK) {
@@ -262,7 +274,7 @@ impl Ui {
             value,
             multiline: self.is_textarea(node),
             bounds: l.rect,
-            focused: self.focused() == Some(node) || self.editing() == Some(node),
+            focused: self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node),
             disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),
             checked,
             expanded,

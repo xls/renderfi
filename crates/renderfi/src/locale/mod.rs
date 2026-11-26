@@ -23,7 +23,7 @@
 
 pub mod date;
 
-pub use date::{Date, DateTime, days_in_month, is_leap_year};
+pub use date::{Date, DateTime, Time, Weekday, days_in_month, is_leap_year};
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -77,8 +77,9 @@ pub struct Locale<'a> {
     pub time: &'a str,
     /// The pattern for a date with a time.
     pub datetime: &'a str,
-    /// The first day of the week in calendars: 0 = Monday ... 6 = Sunday.
-    pub first_day: u8,
+    /// The first day of the week in calendars (`locale.first-day`: 1 is
+    /// Monday ... 7 is Sunday, as in ISO 8601).
+    pub first_day: Weekday,
     months: &'a str,
     months_short: &'a str,
     days: &'a str,
@@ -105,7 +106,7 @@ impl<'a> Locale<'a> {
         date: "yyyy-MM-dd",
         time: "HH:mm",
         datetime: "yyyy-MM-dd HH:mm",
-        first_day: 0,
+        first_day: Weekday::Mon,
         months: "January, February, March, April, May, June, July, August, September, October, November, December",
         months_short: "Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec",
         days: "Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday",
@@ -136,7 +137,7 @@ impl<'a> Locale<'a> {
             date: get("locale.date", e.date),
             time: get("locale.time", e.time),
             datetime: get("locale.datetime", e.datetime),
-            first_day: num("locale.first-day", 0).min(6) as u8,
+            first_day: Weekday::from_number(num("locale.first-day", 1) as u32),
             months: get("locale.months", e.months),
             months_short: get("locale.months-short", e.months_short),
             days: get("locale.days", e.days),
@@ -147,13 +148,14 @@ impl<'a> Locale<'a> {
     }
 
     /// The name of a month (1 to 12), from `locale.months` or `locale.months-short`.
-    pub fn month_name(&self, month: u8, short: bool) -> &'a str {
-        nth(if short { self.months_short } else { self.months }, usize::from(month.max(1)) - 1)
+    pub fn month_name(&self, month: u32, short: bool) -> &'a str {
+        nth(if short { self.months_short } else { self.months }, month.max(1) as usize - 1)
     }
 
-    /// The name of a week day (0 = Monday ... 6 = Sunday), from `locale.days` or `locale.days-short`.
-    pub fn day_name(&self, weekday: u8, short: bool) -> &'a str {
-        nth(if short { self.days_short } else { self.days }, usize::from(weekday))
+    /// The name of a week day, from `locale.days` or `locale.days-short`
+    /// (Monday first).
+    pub fn day_name(&self, day: Weekday, short: bool) -> &'a str {
+        nth(if short { self.days_short } else { self.days }, day.number() as usize - 1)
     }
 
     /// "AM" or "PM" (`locale.am`, `locale.pm`).
@@ -286,7 +288,7 @@ impl<'a> Locale<'a> {
                 use std::fmt::Write;
                 let _ = write!(out, "{v:0width$}");
             };
-            let d = t.date;
+            let (d, t) = (t.date, t.time);
             match c {
                 'y' if n == 2 => num(&mut out, i64::from(d.year).rem_euclid(100), 2),
                 'y' => num(&mut out, i64::from(d.year), n),
@@ -297,7 +299,7 @@ impl<'a> Locale<'a> {
                 'E' if n >= 4 => out.push_str(self.day_name(d.weekday(), false)),
                 'E' => out.push_str(self.day_name(d.weekday(), true)),
                 'H' => num(&mut out, i64::from(t.hour), n.min(2)),
-                'h' => num(&mut out, i64::from((t.hour + 11) % 12 + 1), n.min(2)),
+                'h' => num(&mut out, i64::from(t.hour12().0), n.min(2)),
                 'm' => num(&mut out, i64::from(t.minute), n.min(2)),
                 's' => num(&mut out, i64::from(t.second), n.min(2)),
                 _ => out.push_str(self.am_pm(t.hour >= 12)),

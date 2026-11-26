@@ -381,3 +381,40 @@ fn diagnostic_display() {
     let e = one_error("\n  </b>");
     assert_eq!(e.to_string(), "2:3: unexpected </b>: no element is open; remove it");
 }
+
+#[test]
+fn links_become_stylesheets_in_document_order() {
+    let d = parse(r#"<box><style>a { x: 1 }</style><link rel="stylesheet" href="app.css" on-load="ok"/><link rel="stylesheet" href="b.css"></link><style>b { x: 2 }</style></box>"#);
+    assert_eq!(d.stylesheets.len(), 4);
+    assert_eq!(d.stylesheets[0].rules.len(), 1);
+    assert_eq!(d.stylesheets[1].imports[0].href, "app.css");
+    assert_eq!(d.stylesheets[1].imports[0].on_load.as_deref(), Some("ok"));
+    assert_eq!(d.stylesheets[2].imports[0].href, "b.css");
+    assert_eq!(d.stylesheets[3].rules.len(), 1);
+    // links are not nodes
+    assert_eq!(d.nodes.len(), 1);
+}
+
+#[test]
+fn bad_links_are_reported() {
+    let e = rf_markup::parse_document(r#"<box><link href="a.css"/><link rel="stylesheet"/><link rel="stylesheet" href="x" media="all"/></box>"#).unwrap_err();
+    let msgs: Vec<String> = e.iter().map(|d| d.to_string()).collect();
+    assert_eq!(
+        msgs,
+        [
+            "1:6: <link> needs rel=\"stylesheet\" (other links are not supported)",
+            "1:26: <link> needs href=\"file.css\"",
+            "1:82: unknown attribute 'media' in <link>; it takes rel, href, on-load and on-error",
+        ]
+    );
+}
+
+#[test]
+fn file_of_maps_node_ranges() {
+    let mut d = parse("<box><text>a</text></box>");
+    assert_eq!(d.file_of(1), None);
+    d.files = vec![(0, String::new()), (1, "panel.rfml".into())];
+    assert_eq!(d.file_of(0), None);
+    assert_eq!(d.file_of(1), Some("panel.rfml"));
+    assert_eq!(d.file_of(7), Some("panel.rfml"));
+}

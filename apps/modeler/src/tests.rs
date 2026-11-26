@@ -104,8 +104,10 @@ fn property_keyframe_and_outliner_edits_undo() {
     let mut t = T::new();
     assert_eq!(t.undo_item(), None, "nothing to undo yet");
 
-    // 1. a property: Location X goes up two steps (one undo step)
-    let loc_x = t.ui.find("loc-x").unwrap();
+    // 1. a property in the Properties panel: Location X goes up two steps
+    // (one undo step)
+    let grid = modeler::properties_node(&t.ui);
+    let loc_x = t.widgets.property_grid(grid).unwrap().editors("location")[0];
     t.ui.focus(Some(loc_x));
     t.key(Key::Up, Modifiers::default());
     t.key(Key::Up, Modifiers::default());

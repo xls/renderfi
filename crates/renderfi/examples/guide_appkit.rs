@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Harness, base_ui};
-use renderfi::locale::{Date, DateTime, Digits, Locale};
+use renderfi::locale::{Date, DateTime, Digits, Locale, Weekday};
 use renderfi::{Action, Key, Modifiers, Ui, Value, atoms};
 use rf_app_kit::history::{self, UndoMenu, ValueTracker};
 use rf_app_kit::{Command, Forms, Limit, Message, Owned, UndoStack};
@@ -336,7 +336,7 @@ pub fn locale_in_code(ui: &mut Ui) {
     // calendar math, shared with the date pickers
     let d = Date::new(2024, 1, 31).unwrap();
     assert_eq!(d.add_months(1), Date::new(2024, 2, 29).unwrap()); // the last day of a shorter month
-    assert_eq!(d.weekday(), 2); // 0 = Monday: a Wednesday
+    assert_eq!(d.weekday(), Weekday::Wed);
     assert_eq!(Date::new(2026, 11, 26).unwrap().iso_week(), (2026, 48));
 }
 // endregion

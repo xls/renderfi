@@ -36,6 +36,24 @@ static void* worker(void* p) {
     return NULL;
 }
 
+typedef struct { RfContext ctx; RfNode parent; RfNode made; RfResult known, unknown, reg; } TypeJob;
+
+/* Another thread makes a node of a type registered at runtime: every thread
+   sees the types registered so far. Registering is for the owner thread. */
+static void* knob_worker(void* p) {
+    TypeJob* job = (TypeJob*)p;
+    job->known = rfCreateNode(job->ctx, atom(job->ctx, "knob"), &job->made);
+    rfAppendChild(job->ctx, job->parent, job->made);
+    RfNode none;
+    job->unknown = rfCreateNode(job->ctx, atom(job->ctx, "no-such-type"), &none);
+    RfTypeCreateInfo tci;
+    memset(&tci, 0, sizeof tci);
+    tci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    tci.name = "late"; tci.nameLength = 4;
+    job->reg = rfRegisterType(job->ctx, &tci, NULL);
+    return NULL;
+}
+
 int main(void) {
     RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
     RfContext ctx;
@@ -163,6 +181,23 @@ int main(void) {
     RfValue kv;
     CHECK(rfGetProperty(ctx, knob, rfIntern(ctx, "value", 5), &kv));
     printf("knob registered from C: value = %.1f\n", kv.number[0]);
+
+    /* a worker thread makes a knob too */
+    TypeJob tj = { ctx, root, 0, 0, 0, 0 };
+    pthread_create(&th, NULL, knob_worker, &tj);
+    pthread_join(th, NULL);
+    if (tj.known != RF_QUEUED || tj.unknown != RF_ERROR_UNKNOWN_TYPE || tj.reg != RF_ERROR_WRONG_THREAD) {
+        fprintf(stderr, "worker: create %d, unknown type %d, register %d\n", tj.known, tj.unknown, tj.reg);
+        return 1;
+    }
+    CHECK(rfUpdate(ctx, 640, 360));
+    RfRect kr;
+    CHECK(rfGetLayout(ctx, tj.made, &kr));
+    if (kr.width != 24 || kr.height != 24) {
+        fprintf(stderr, "the worker's knob is %g x %g\n", kr.width, kr.height);
+        return 1;
+    }
+    printf("knob made on a worker thread: %g x %g\n", kr.width, kr.height);
 
     rfDestroyContext(ctx);
     return 0;

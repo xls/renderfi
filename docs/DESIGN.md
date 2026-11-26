@@ -104,8 +104,12 @@ Creating and modifying widgets at runtime does not mean every widget is locked.
   be readable from other threads.
 - **Resources** (fonts, images, paths) are immutable and reference counted, so
   any thread can share them.
-- **The type registry** is copy-on-write. Hot reload replaces a type at a frame
-  boundary and keeps its id.
+- **The type registry** is copy-on-write. Only the owner thread registers
+  types; after each registration it publishes a new snapshot that every
+  thread reads (`Remote::registry`, `Remote::find_type`). So a worker can
+  create nodes of any type registered so far (`rfCreateNode`, `rfFindType`
+  and the other reflection functions see the same snapshot). Hot reload
+  replaces a type at a frame boundary and keeps its id.
 - **Inside a frame** the work is parallel: after changes are applied the tree is
   read-only, so styles, text, layout and paint recording can run on workers
   without locks. fatmap already renders deterministically on all cores.
@@ -216,6 +220,17 @@ A scriptable editor is one use case, not the product. The core supports it with:
   sends key actions from the focused node. `on-hover` sends enter and leave.
   `Ui::focus`, `start_edit`, `stop_edit` and `pointer` are for widgets and
   apps.
+- Focus scopes and inert: `inert` (inherited) takes a subtree out of
+  pointer input, focus, keys and the accessibility tree; the styling pass
+  folds it into the same flag as `pointer-events: none`, so hit testing
+  costs nothing more. `modal` makes a node a focus scope. The styling pass
+  collects the `modal` nodes in tree order; after each update the last
+  showing one is the active scope (`Ui::modal_scope`). Outside it,
+  everything is inert, Tab goes round inside it, Escape and `on-dismiss`
+  stay inside it. Scopes form a stack: each remembers the focus from before
+  it opened (the focus at the end of the previous update, so a widget may
+  already have moved it inside) and gives it back when it closes. Dialogs
+  are built on this; popups opened from inside a scope go inside it.
 - Type defaults count everywhere (cursor, transitions, roles, labels,
   handlers), so a widget type sets them once.
 - Input never calls app code. It returns named actions (`on-click="save"`),
@@ -346,9 +361,11 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   (event "emit", `Action::payload`): input still never calls app code.
 - **Caching.** The paint output is a piece of display list kept per node. It
   is reused until the widget asks for a repaint or its size, scale, opacity,
-  text style, CSS variables or properties change; a widget that only moved
-  is shifted. Measure results are kept per (known size, room). Trees without
-  native widgets pay one branch per hook.
+  text style, CSS variables or properties change. The frame's list refers
+  to it with one nested command (`Cmd::List`, see section 4): it is never
+  copied, and a widget that only moved gets another offset. Measure results
+  are kept per (known size, room). Trees without native widgets pay one
+  branch per hook.
 - **Painting is display-list commands** (`Painter`): the same on fatmap and
   on every GPU backend, with no per-primitive node overhead. Moves and
   scales are applied while recording; turned drawing uses the list's
@@ -357,31 +374,53 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   Other threads reach a widget through properties (`Remote`, `Transaction`,
   `DataSender`), which land at the frame boundary as "properties changed".
   Instances are `Send` because a `Ui` can move to another thread.
-- **Children: simple form now.** A native widget may have child nodes. The
+- **Children.** A native widget may have child nodes. By default the
   engine lays them out by the node's `display`, paints them over the
-  widget's drawing and gives them their own input. Letting the widget place
-  its children (a layout callback) comes later, when a widget needs it.
+  widget's drawing and gives them their own input. A widget that says so
+  (`places_children`, a `layout` callback in C) places them itself: for the
+  normal layout it is then a leaf whose `measure` may ask the children for
+  their sizes (`rf_layout::measure_node`), and after the layout pass it
+  gives each child a rectangle in local coordinates. The engine lays out
+  each child's subtree for that size (`rf_layout::compute_layout_sized`),
+  parents first, so such widgets nest. Children that are not placed are
+  hidden. Everything after layout (paint, hit testing, focus,
+  accessibility, scrolling) sees ordinary node boxes. A size that depends
+  on children is measured again in every layout pass.
+- **Input method.** A widget that edits text gives its caret area
+  (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
+  scrolling and transforms, the opposite way of pointer events.
+- **Text.** `TextLayout` wraps shaped text from the engine's cache: size,
+  lines, caret for an offset, offset for a point, selection rectangles
+  (the same code as text fields use).
 - **C and C++.** The spec has `callback` blocks (function pointer types).
   The table of callbacks is a struct chained through `pNext`; the context,
-  painter and access builder are handles valid during one callback. The
-  C++ wrapper makes a base class with virtual methods from the table.
-  Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
-- **Not yet:** a layout callback for children; the caret area of an input
-  method for native text editors; text layout handles in C (C can measure
-  text, not hit test it); a nested display-list command, which would save
-  the copy of a cached drawing into the frame's list (about 12 ns per
-  command; 1.2 ms for 100 000).
+  painter, children and access builder are handles valid during one
+  callback. A text layout (`RfTextLayout`) belongs to the `RfWidget` that
+  made it and ends with the callback too: no release call, nothing to
+  leak, and a layout never outlives fonts or the cache; making it again is
+  a cache lookup. The C++ wrapper makes a base class with virtual methods
+  from the table and a class per handle.
+- **Python.** The generated module has a helper (`rf.NativeWidget`,
+  `rf.register_native_widget`, wrappers for the handles; the source is
+  `crates/rf-gen/src/native_widget.py`). It keeps the ctypes callbacks and
+  the instances alive and stops exceptions at the boundary.
+  `examples/python/widget.py` is the tested example.
 
 Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
 `cargo run --release -p rf-vulkan --example native_stress`):
 
 | Case | Commands | Widget paint | Whole GPU frame |
 |---|---|---|---|
-| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.2 ms | 0.5 ms |
-| 100 000 rectangles, repainted every frame | 100 000 | 1.6 ms | 4.4 ms |
-| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
-| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
+| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.1 ms | 0.35 ms |
+| 100 000 rectangles, repainted every frame | 100 000 | 1.1 ms | 2.2 ms |
+| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.05 ms | 0.3 ms |
+| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 0.85 ms |
 | Idle | | none | none |
+
+Before the nested command the cached drawing was copied into each frame's
+list (about 9 ns per command): the same frames took 0.4, 4.1, 0.3 and
+1.0 ms, and a frame that only reused 100 000 cached commands spent 0.9 ms
+on the copy. Now that part takes no time.
 
 ### 2.4.5 App kit: undo, forms, numbers and dates
 
@@ -568,6 +607,28 @@ plus 0.1 ms for the new drawings. A layout always walks the whole tree
 (about 0.3 us per node); a layout that only visits what changed is the
 next step for the core.
 
+### 2.8 Three ways to make a widget
+
+- **Markup and CSS**, with a node type for defaults (`add_type`): boxes
+  and text; the app or CSS does the rest. No code runs for the widget.
+- **A composite widget** (`rf_widgets::Composite`, registered with
+  `Widgets::register_composite`): a control made of a few child nodes
+  (parts) plus code. It has the life of the built-in widgets of
+  rf-widgets: parts built once per node (a `parts-built` property on the
+  node marks it, so the state is in the tree), `sync` after every change
+  and from `Widgets::sync`, `widget:` actions and keys of the node, its
+  parts and its popup, popups that take and give back the focus,
+  tooltips, `on-change`, and a per-frame hook per type. One object serves
+  all nodes of a type; a widget's state is its node's properties.
+  rf-widgets' own widgets stay plain functions over one enum (they share
+  popups, lists and name tables, and need no object per type); composite
+  types are one more variant of that enum, so both go through the same
+  dispatch. A UI without composite widgets pays one test per frame.
+- **A native widget** (§2.4.4): one node that measures, paints and
+  handles input itself, for content too large or too free for nodes.
+
+Guide: `docs/guide/widgets.md`, "Composite widgets".
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -611,6 +672,20 @@ older or equal minor version.
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
   rounded), borders, glyph runs, paths, images, shadows, clips and
   transforms. Layers come next. Every backend consumes the same list.
+- **Nested lists.** `Cmd::List { list: Arc<DisplayList>, offset }` draws
+  another list in place, moved by `offset`. Cached drawings (a native
+  widget's paint, a canvas drawing) go into the frame's list as this one
+  command: nothing is copied, and scrolling only changes the offset.
+  - The meaning is fixed by `DisplayList::flatten`: the picture is the same
+    as with the nested commands copied and moved. Tests check both backends
+    against it, pixel for pixel.
+  - Both backends walk the nested list where it is (a recursive call with
+    the offsets added up); the GPU builder makes the same instances as for
+    the copied commands.
+  - Inside a `PushTransform` coordinates belong to the transform, so there
+    an offset is one more (moving) transform. Clips and transforms open
+    around the command apply to the nested list. A nested list closes what
+    it opens.
 - **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
   in an affine transform; groups nest. A list without them is drawn exactly
   as before, at the same speed.
@@ -836,6 +911,27 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - Adding an OS = one new gated module + one line in that function.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
+- **Optional system libraries go through `rf-syslib`.** Each library is a
+  table of function pointers, written once with the `syslib!` macro (one
+  list of C signatures, variadics allowed). The table is filled one of two
+  ways, chosen by a cargo feature of the crate that uses it: by `dlopen` at
+  run time (the default on desktops: a missing library is a clear error,
+  not a crash), or by normal or static linking at build time (an `extern
+  "C"` block; needed on iOS, where apps may not load libraries). The code
+  that calls the functions is the same either way. libcurl (`rf-http`,
+  features `curl-dynamic`, `curl-static`, `no-curl`) is the first user.
+- Moving Vulkan, Wayland and X11 onto it: today `rf-vulkan/src/loader.rs`
+  and `rf-platform/src/backend/linux_sys.rs` have their own dlopen code, and
+  `linux_sys.rs` already has a `dylib!` macro of the same shape. Replace
+  `dylib!` with `syslib!` (parameter names, `dynamic:` library names, a
+  `linked_if:` feature such as `wayland-linked`) and `Xlib::load(names)`
+  with `Xlib::get()`. Wayland also reads data symbols (the
+  `wl_*_interface` tables): from `rf_syslib::Library::sym` when dynamic, from
+  an `extern { static ... }` block when linked. Vulkan needs only
+  `vkGetInstanceProcAddr` in its table; everything else is loaded through
+  it, so the rest of rf-vulkan does not change. One difference: syslib
+  tables are `&'static` and never close their library, while the old
+  loaders close theirs on drop.
 - The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
@@ -925,6 +1021,54 @@ Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
 ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
 TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
 later, for example by porting more of pandite.
+
+### 6.3 Asset files
+
+An app's markup, CSS, language tables, SVGs, images and fonts are read
+through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
+
+- **Sources.** `DirAssets` (a folder, with modification times), the bundle
+  (`rf-bundle`: a sorted table in the binary, or an `.rfb` archive for C),
+  `ChainAssets` (first hit wins), `HttpAssets`, or an app's own type. Paths
+  are from the root with `/`, normalized, and may not leave it. URLs go to
+  a separate URL source, which is off by default.
+- **Sync and async.** `read` answers at once (folder, bundle); an async
+  source answers `request` later, from any thread, through an
+  `AssetSink`. Local files are read when asked, so a shipped app's first
+  frame is complete. Async files never block a frame: one request per
+  path, cancelled when no node wants it (checked only while loads run),
+  kept in a size-limited cache, applied at the next `update`, and announced
+  through `on-load` / `on-error` actions, `asset_events` and the wake
+  callback.
+- **References.** `<link rel="stylesheet">` and `@import` are parsed by
+  rf-markup as imports; a stylesheet slot made of files is put together
+  again when a part arrives or changes (imports first, later sheets win).
+  A local `<include>` is spliced into the document before building (no
+  node left; `Document::files` keeps which file each node came from, for
+  error messages); a remote one stays an `include` node that is filled
+  later. `svg` / `image` `src` that is not a registered name is a file: the
+  frame reports such nodes, and the Ui loads them (`:loading`,
+  `placeholder`). Problems are warnings with file and line.
+- **Security.** A file from a URL resolves relative paths against itself
+  and may only reach its own origin; it can never name a local file.
+- **Hot reload.** Files read from a source with modification times are
+  watched (inotify on Linux, else polling, on one thread that wakes the
+  event loop). Stylesheets, languages, SVGs and images apply in place.
+  Markup from `load_markup_file` is rebuilt and replaces the old tree,
+  reported as `MarkupReplaced` (node ids go stale): we chose a rebuild over
+  "restart needed" because data, bindings and styles carry over and an app
+  that keeps node ids can opt out by using `load_markup`.
+- **Bundles.** `rf_bundle::embed` in build.rs writes `include_bytes!`
+  entries and `rerun-if-changed` lines; files of 4 KiB and more are
+  deflated when that saves 10% (our own compressor; the decoder is
+  rf-image's inflate, already in every binary). `rf-bundle pack` writes the
+  same files as `.rfb` or a C array. The modeler: 28.6 KB of files take
+  14.7 KB; the asset code is about 85 KB. No source set means no thread and
+  no per-frame work.
+- **Network.** rf-http: plain HTTP over `TcpStream` everywhere; HTTPS
+  through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
+  Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
+  later, through JNI). Apps with their own TLS plug in an async source.
 
 ## 7. Acceptance apps
 
@@ -1079,7 +1223,10 @@ also opens the viewer.
    - accessibility tree, debug overlay, the AT-SPI2 screen reader bridge
      (Linux, `rf-access` on our own D-Bus client `rf-dbus`)
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
-     number field, colour picker, tooltip, time ruler, tree-view)
+     number field, colour picker, tooltip, time ruler, tree-view), dialogs
+     (modal on core focus scopes, `confirm`, `prompt`, stacking), toasts,
+     combo-box, date-picker and time-picker (calendar math in plain Rust,
+     English and German language tables)
    - the app kit: undo and redo (the modeler's panels, timeline keys and
      outliner), form validation with `:user-invalid`, numbers and dates
      per language (§2.4.5)
@@ -1093,6 +1240,17 @@ also opens the viewer.
 5. **Data-heavy widgets**: the reflection-generated inspector, timeline
    and curve editor. The virtualized tree (`tree-view`, the modeler's
    outliner) is done.
+   The data grid (`data-grid`, a native widget that paints its cells; see
+   docs/guide/data-grid.md) is done too.
+   The inspector is done as well: `property-grid` (docs/guide/widgets.md)
+   shows a `PropertySchema` (categories with typed fields; built in code,
+   from C with `rfSetPropertySchema`, or made from a node type's
+   reflection data, where properties carry an optional category). Its
+   editors are the rf-widgets widgets. Rows are empty nodes until they come
+   into view, so 500 fields build in about 0.2 ms. The grid never changes
+   app objects: it sends change events in two steps (a live preview while
+   dragging, one commit at the end), so the app owns undo. The modeler's
+   Properties panel is a property grid.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
@@ -1134,8 +1292,18 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | Idle | zero work |
 
 `tree-view` with 100,000 items ten levels deep, all open (a 400x800
-view, 49 row nodes; `cargo run --release -p rf-widgets --example
+view, 50 row nodes; `cargo run --release -p rf-widgets --example
 tree_bench`; each step includes the update and a new display list):
+
+Rows can come from a template (`tree-template`: any markup and widgets
+with `{item.field}` bindings, under resizable, sortable `tree-columns`).
+A row node is built once and has its own data scope; showing another item
+in it is `set_data` for the fields that differ, the same binding as
+`repeat`. Edits of bound properties are written back to the item's fields
+(the view compares the properties with what it set) and reported with
+`on-edit`. With four widgets per row (1350 nodes in all) a wheel step
+takes about 0.8 ms, a jump 1.2 ms; almost all of it is the engine's style
+and layout pass over the row nodes, which incremental layout will cut.
 
 | Operation | Time |
 |---|---|

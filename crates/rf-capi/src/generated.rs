@@ -24,6 +24,20 @@ pub type RfContext = *mut RfContext_T;
 /// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever.
 pub type RfNode = u64;
 
+/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap).
+#[repr(C)]
+pub struct RfTextLayout_T {
+    _private: [u8; 0],
+}
+pub type RfTextLayout = *mut RfTextLayout_T;
+
+/// The child nodes of a native widget during the layout callback. Valid only until the callback returns.
+#[repr(C)]
+pub struct RfChildren_T {
+    _private: [u8; 0],
+}
+pub type RfChildren = *mut RfChildren_T;
+
 /// A native widget's view of its node during one callback. Valid only until the callback returns.
 #[repr(C)]
 pub struct RfWidget_T {
@@ -177,6 +191,10 @@ pub const RF_ACTION_DROP_ENTER: RfActionEvent = 15;
 pub const RF_ACTION_DROP_LEAVE: RfActionEvent = 16;
 /// on-drop: dropped on the node; payload is the file paths (one per line) or the text
 pub const RF_ACTION_DROP: RfActionEvent = 17;
+/// on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)
+pub const RF_ACTION_LOAD: RfActionEvent = 18;
+/// on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)
+pub const RF_ACTION_ERROR: RfActionEvent = 19;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -298,6 +316,14 @@ pub struct RfRect {
     pub height: f32,
 }
 
+/// A width and a height in logical pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSize {
+    pub width: f32,
+    pub height: f32,
+}
+
 /// One input event in logical pixels. Fields not used by the type are ignored.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -376,6 +402,9 @@ pub struct RfPropertyDesc {
     /// Shown in docs and tools.
     pub doc: *const c_char,
     pub docLength: usize,
+    /// Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none.
+    pub category: *const c_char,
+    pub categoryLength: usize,
 }
 
 /// A new node type for markup (a widget): new properties plus new defaults for the base type's properties.
@@ -490,6 +519,35 @@ pub struct RfTextStyle {
     pub monospace: RfBool32,
 }
 
+/// The size of a text layout.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextMetrics {
+    /// Width of the widest line.
+    pub width: f32,
+    /// Sum of the line heights.
+    pub height: f32,
+    pub lineCount: u32,
+    /// Byte length of the text.
+    pub textLength: usize,
+}
+
+/// One line of a text layout. Positions are relative to the top left of the text.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextLine {
+    /// Byte offset of the first character.
+    pub start: usize,
+    /// For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text).
+    pub end: usize,
+    pub top: f32,
+    pub height: f32,
+    /// From the top of the text, like top.
+    pub baseline: f32,
+    /// Without trailing spaces.
+    pub width: f32,
+}
+
 /// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).
 pub type RfWidgetCreateFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> *mut c_void>;
 
@@ -514,6 +572,9 @@ pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWid
 /// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions.
 pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
 
+/// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild).
+pub type RfWidgetLayoutFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, RfChildren)>;
+
 /// Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -531,6 +592,8 @@ pub struct RfNativeWidgetInfo {
     pub cursor: RfWidgetCursorFn,
     pub propsChanged: RfWidgetPropsChangedFn,
     pub access: RfWidgetAccessFn,
+    /// NULL: child nodes are laid out by the node's display (flex, grid, block).
+    pub layout: RfWidgetLayoutFn,
 }
 
 /// One row of a data list: a key unique in the list, and its fields.
@@ -541,6 +604,93 @@ pub struct RfRow {
     pub keyLength: usize,
     pub pFields: *const RfField,
     pub fieldCount: u32,
+}
+
+/// What a field of a property schema holds, and so which editor a property grid gives it.
+pub type RfPropertyFieldKind = i32;
+/// A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT.
+pub const RF_PROPERTY_FIELD_NUMBER: RfPropertyFieldKind = 0;
+/// A whole number.
+pub const RF_PROPERTY_FIELD_INT: RfPropertyFieldKind = 1;
+/// A checkbox.
+pub const RF_PROPERTY_FIELD_BOOL: RfPropertyFieldKind = 2;
+/// One of `options`: a drop-down list.
+pub const RF_PROPERTY_FIELD_ENUM: RfPropertyFieldKind = 3;
+/// A color picker.
+pub const RF_PROPERTY_FIELD_COLOR: RfPropertyFieldKind = 4;
+/// A text field.
+pub const RF_PROPERTY_FIELD_TEXT: RfPropertyFieldKind = 5;
+/// Two numbers in one row.
+pub const RF_PROPERTY_FIELD_VEC2: RfPropertyFieldKind = 6;
+/// Three numbers in one row.
+pub const RF_PROPERTY_FIELD_VEC3: RfPropertyFieldKind = 7;
+/// Four numbers in one row.
+pub const RF_PROPERTY_FIELD_VEC4: RfPropertyFieldKind = 8;
+/// A number in degrees.
+pub const RF_PROPERTY_FIELD_ANGLE: RfPropertyFieldKind = 9;
+/// A file path: a text field and a browse button.
+pub const RF_PROPERTY_FIELD_PATH: RfPropertyFieldKind = 10;
+/// A nested object or an array: a row with a twirl. Fields name it as their parent.
+pub const RF_PROPERTY_FIELD_GROUP: RfPropertyFieldKind = 11;
+
+/// Options of a field of a property schema.
+pub type RfPropertyFieldFlags = u32;
+/// Shown, but not editable.
+pub const RF_PROPERTY_FIELD_READ_ONLY_BIT: RfPropertyFieldFlags = 1;
+/// Not shown.
+pub const RF_PROPERTY_FIELD_HIDDEN_BIT: RfPropertyFieldFlags = 2;
+/// Show a number as a slider (give it a range).
+pub const RF_PROPERTY_FIELD_SLIDER_BIT: RfPropertyFieldFlags = 4;
+/// The editor takes the whole row and shows the label itself (a checkbox with its text).
+pub const RF_PROPERTY_FIELD_INLINE_BIT: RfPropertyFieldFlags = 8;
+/// On the first field of a category: the category starts closed.
+pub const RF_PROPERTY_FIELD_COLLAPSED_BIT: RfPropertyFieldFlags = 16;
+
+/// One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfPropertyField {
+    /// The name the app uses for the property. Unique in the schema.
+    pub id: *const c_char,
+    pub idLength: usize,
+    /// Shown in the label column.
+    pub label: *const c_char,
+    pub labelLength: usize,
+    /// Language key of the label, or NULL.
+    pub labelKey: *const c_char,
+    pub labelKeyLength: usize,
+    /// Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent.
+    pub category: *const c_char,
+    pub categoryLength: usize,
+    /// The id of the GROUP field this field is inside (given earlier in the array), or NULL.
+    pub parent: *const c_char,
+    pub parentLength: usize,
+    pub kind: RfPropertyFieldKind,
+    pub flags: RfPropertyFieldFlags,
+    /// Smallest number. No limits when minValue >= maxValue.
+    pub minValue: f64,
+    /// Largest number.
+    pub maxValue: f64,
+    /// Change per arrow or key press. 0: the default of the kind.
+    pub step: f64,
+    /// Digits after the point. Negative: the default of the kind.
+    pub precision: i32,
+    /// Text after a number, like ' m', or NULL.
+    pub unit: *const c_char,
+    pub unitLength: usize,
+    /// ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL.
+    pub options: *const c_char,
+    pub optionsLength: usize,
+    /// The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default.
+    pub defaultValue: RfValue,
+    /// The id of another field: this field shows only while that one has visibleValue. NULL: always.
+    pub visibleWhen: *const c_char,
+    pub visibleWhenLength: usize,
+    /// See visibleWhen.
+    pub visibleValue: RfValue,
+    /// Shown as a tooltip on the row, or NULL.
+    pub doc: *const c_char,
+    pub docLength: usize,
 }
 
 /// Parameters for rfCreateContext.
@@ -591,6 +741,8 @@ pub struct RfPropertyInfo {
     pub enumValueCount: u32,
     /// NUL terminated UTF-8, valid for the context's lifetime.
     pub doc: *const c_char,
+    /// The group the property belongs to in tools ('Layout', 'Text'...), or 0.
+    pub category: RfAtom,
 }
 
 /// Headless rendering into a PNG file.
@@ -628,6 +780,20 @@ pub type PFN_rfWidgetRequestFrame = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetFocus = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetEmit = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfWidgetSetProperty = unsafe extern "C" fn(RfWidget, RfAtom, *const RfValue) -> RfResult;
+pub type PFN_rfWidgetSetImeArea = unsafe extern "C" fn(RfWidget, *const RfRect) -> RfResult;
+pub type PFN_rfWidgetGetChildren = unsafe extern "C" fn(RfWidget, *mut u32, *mut RfNode) -> RfResult;
+pub type PFN_rfWidgetMeasureChild = unsafe extern "C" fn(RfWidget, RfNode, f32, f32, *mut RfSize) -> RfResult;
+pub type PFN_rfChildrenGetCount = unsafe extern "C" fn(RfChildren, *mut u32) -> RfResult;
+pub type PFN_rfChildrenGetNode = unsafe extern "C" fn(RfChildren, u32, *mut RfNode) -> RfResult;
+pub type PFN_rfChildrenMeasure = unsafe extern "C" fn(RfChildren, u32, f32, f32, *mut RfSize) -> RfResult;
+pub type PFN_rfChildrenPlace = unsafe extern "C" fn(RfChildren, u32, *const RfRect) -> RfResult;
+pub type PFN_rfWidgetLayoutText = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfTextStyle, f32, *mut RfTextLayout) -> RfResult;
+pub type PFN_rfTextLayoutGetMetrics = unsafe extern "C" fn(RfTextLayout, *mut RfTextMetrics) -> RfResult;
+pub type PFN_rfTextLayoutGetLine = unsafe extern "C" fn(RfTextLayout, u32, *mut RfTextLine) -> RfResult;
+pub type PFN_rfTextLayoutGetCaret = unsafe extern "C" fn(RfTextLayout, usize, *mut RfRect) -> RfResult;
+pub type PFN_rfTextLayoutHitTest = unsafe extern "C" fn(RfTextLayout, f32, f32, *mut usize) -> RfResult;
+pub type PFN_rfTextLayoutGetSelectionRects = unsafe extern "C" fn(RfTextLayout, usize, usize, *mut u32, *mut RfRect) -> RfResult;
+pub type PFN_rfPaintTextLayout = unsafe extern "C" fn(RfPainter, RfTextLayout, f32, f32, u32) -> RfResult;
 pub type PFN_rfPaintRect = unsafe extern "C" fn(RfPainter, *const RfRect, f32, u32) -> RfResult;
 pub type PFN_rfPaintGradient = unsafe extern "C" fn(RfPainter, *const RfRect, f32, u32, u32) -> RfResult;
 pub type PFN_rfPaintBorder = unsafe extern "C" fn(RfPainter, *const RfRect, f32, f32, u32) -> RfResult;
@@ -661,6 +827,12 @@ pub type PFN_rfGetLastError = unsafe extern "C" fn(RfContext, *mut *const c_char
 pub type PFN_rfLoadMarkup = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
 pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetAssetBundle = unsafe extern "C" fn(RfContext, *const u8, usize) -> RfResult;
+pub type PFN_rfSetAssetDirectory = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfLoadMarkupFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
 pub type PFN_rfCreateTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
@@ -671,6 +843,7 @@ pub type PFN_rfLoadImage = unsafe extern "C" fn(RfContext, *const c_char, usize,
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
+pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
@@ -713,6 +886,20 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfWidgetFocus = rfWidgetFocus;
         const _: $crate::generated::PFN_rfWidgetEmit = rfWidgetEmit;
         const _: $crate::generated::PFN_rfWidgetSetProperty = rfWidgetSetProperty;
+        const _: $crate::generated::PFN_rfWidgetSetImeArea = rfWidgetSetImeArea;
+        const _: $crate::generated::PFN_rfWidgetGetChildren = rfWidgetGetChildren;
+        const _: $crate::generated::PFN_rfWidgetMeasureChild = rfWidgetMeasureChild;
+        const _: $crate::generated::PFN_rfChildrenGetCount = rfChildrenGetCount;
+        const _: $crate::generated::PFN_rfChildrenGetNode = rfChildrenGetNode;
+        const _: $crate::generated::PFN_rfChildrenMeasure = rfChildrenMeasure;
+        const _: $crate::generated::PFN_rfChildrenPlace = rfChildrenPlace;
+        const _: $crate::generated::PFN_rfWidgetLayoutText = rfWidgetLayoutText;
+        const _: $crate::generated::PFN_rfTextLayoutGetMetrics = rfTextLayoutGetMetrics;
+        const _: $crate::generated::PFN_rfTextLayoutGetLine = rfTextLayoutGetLine;
+        const _: $crate::generated::PFN_rfTextLayoutGetCaret = rfTextLayoutGetCaret;
+        const _: $crate::generated::PFN_rfTextLayoutHitTest = rfTextLayoutHitTest;
+        const _: $crate::generated::PFN_rfTextLayoutGetSelectionRects = rfTextLayoutGetSelectionRects;
+        const _: $crate::generated::PFN_rfPaintTextLayout = rfPaintTextLayout;
         const _: $crate::generated::PFN_rfPaintRect = rfPaintRect;
         const _: $crate::generated::PFN_rfPaintGradient = rfPaintGradient;
         const _: $crate::generated::PFN_rfPaintBorder = rfPaintBorder;
@@ -746,6 +933,12 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfLoadMarkup = rfLoadMarkup;
         const _: $crate::generated::PFN_rfSetStylesheet = rfSetStylesheet;
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
+        const _: $crate::generated::PFN_rfSetAssetBundle = rfSetAssetBundle;
+        const _: $crate::generated::PFN_rfSetAssetDirectory = rfSetAssetDirectory;
+        const _: $crate::generated::PFN_rfLoadMarkupFile = rfLoadMarkupFile;
+        const _: $crate::generated::PFN_rfSetStylesheetFile = rfSetStylesheetFile;
+        const _: $crate::generated::PFN_rfLoadLanguageFile = rfLoadLanguageFile;
+        const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
         const _: $crate::generated::PFN_rfCreateTarget = rfCreateTarget;
@@ -756,6 +949,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetDrawing = rfSetDrawing;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
         const _: $crate::generated::PFN_rfSetList = rfSetList;
+        const _: $crate::generated::PFN_rfSetPropertySchema = rfSetPropertySchema;
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
@@ -797,6 +991,20 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfWidgetFocus", "owner"),
     ("rfWidgetEmit", "owner"),
     ("rfWidgetSetProperty", "owner"),
+    ("rfWidgetSetImeArea", "owner"),
+    ("rfWidgetGetChildren", "owner"),
+    ("rfWidgetMeasureChild", "owner"),
+    ("rfChildrenGetCount", "owner"),
+    ("rfChildrenGetNode", "owner"),
+    ("rfChildrenMeasure", "owner"),
+    ("rfChildrenPlace", "owner"),
+    ("rfWidgetLayoutText", "owner"),
+    ("rfTextLayoutGetMetrics", "owner"),
+    ("rfTextLayoutGetLine", "owner"),
+    ("rfTextLayoutGetCaret", "owner"),
+    ("rfTextLayoutHitTest", "owner"),
+    ("rfTextLayoutGetSelectionRects", "owner"),
+    ("rfPaintTextLayout", "owner"),
     ("rfPaintRect", "owner"),
     ("rfPaintGradient", "owner"),
     ("rfPaintBorder", "owner"),
@@ -830,6 +1038,12 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfLoadMarkup", "owner"),
     ("rfSetStylesheet", "owner"),
     ("rfSetLanguageText", "owner"),
+    ("rfSetAssetBundle", "owner"),
+    ("rfSetAssetDirectory", "owner"),
+    ("rfLoadMarkupFile", "owner"),
+    ("rfSetStylesheetFile", "owner"),
+    ("rfLoadLanguageFile", "owner"),
+    ("rfAssetsPending", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
     ("rfCreateTarget", "owner"),
@@ -840,6 +1054,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetDrawing", "owner"),
     ("rfSetData", "owner"),
     ("rfSetList", "owner"),
+    ("rfSetPropertySchema", "owner"),
     ("rfBind", "owner"),
     ("rfInput", "owner"),
     ("rfGetImeArea", "owner"),
