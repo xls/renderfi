@@ -56,7 +56,7 @@ pub use inline::Inline;
 pub use render::LINK_ACTION;
 
 use renderfi::native::{NativeWidget, Painter, prop};
-use renderfi::{Action, Atom, Error, Input, Kind, NodeId, Ui, Value, WidgetCx};
+use renderfi::{Action, Atom, Error, Input, Kind, NodeId, Ui, Value, WidgetCx, is_url, normalize_path};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -133,8 +133,9 @@ struct View {
     text: Arc<str>,
     /// The `src` file loaded (or loading) last.
     src: String,
-    /// Directory for relative image paths and `src`.
-    base: PathBuf,
+    /// Folder for relative image paths: an asset folder when the `Ui`
+    /// has an asset source, else a folder on disk.
+    base: String,
     /// One entry per top-level block: its source hash and its node.
     blocks: Vec<(u64, NodeId)>,
     /// The blocks sit in `md-chunk` boxes of up to [`CHUNK`] * 2 blocks, so
@@ -331,16 +332,26 @@ impl Markdown {
             seen.push(node);
             let get = |p: &str| ui.get(node, p).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             let (text, src, base) = (get("text"), get("src"), get("base"));
+            let assets = ui.has_assets();
             let view = self.views.entry(node).or_default();
-            view.base = PathBuf::from(&base);
+            view.base = base.clone();
             if !src.is_empty() {
                 if src != view.src {
                     view.src = src.clone();
-                    let path = view.base.join(&src);
+                    let path = join(&base, &src, assets);
                     if base.is_empty() {
-                        view.base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                        view.base = parent(&path, assets);
                     }
-                    self.read(node, path);
+                    if assets {
+                        // asset files (a bundle, a folder) are read at once, like markup
+                        let text = match ui.read_asset(&path) {
+                            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                            None => format!("**Cannot read** `{path}`: not in the assets"),
+                        };
+                        changed |= self.show(ui, node, &text);
+                    } else {
+                        self.read(node, PathBuf::from(path));
+                    }
                 }
             } else {
                 view.src.clear();
@@ -388,7 +399,8 @@ impl Markdown {
         let removed = old.len() - prefix - suffix;
         view.remove(ui, prefix, removed);
         let base = view.base.clone();
-        let name = move |src: &str| image_name(&base, src);
+        let assets = ui.has_assets();
+        let name = move |src: &str| if is_url(src) { src.to_string() } else { join(&base, src, assets) };
         let mut build = render::Build::new(&*self.highlighter, &name);
         let made: Vec<(u64, NodeId)> = blocks[prefix..blocks.len() - suffix].iter().filter_map(|b| Some((b.hash, build.block(ui, None, &b.block, 0).ok()?))).collect();
         let (images, nodes) = (std::mem::take(&mut build.images), build.nodes);
@@ -401,9 +413,11 @@ impl Markdown {
         true
     }
 
-    /// Give an image name pixels: a placeholder now, the file decoded on a worker.
+    /// Give an image name pixels. With an asset source (or for a URL) the
+    /// `image` node loads the file itself, on a worker. Without one: a
+    /// placeholder now, the file from disk decoded on a worker.
     fn load_image(&mut self, ui: &mut Ui, name: String) {
-        if ui.image_size(&name).is_some() || !self.images.insert(name.clone()) {
+        if ui.has_assets() || is_url(&name) || ui.image_size(&name).is_some() || !self.images.insert(name.clone()) {
             return;
         }
         ui.set_image(&name, 1, 1, vec![0]);
@@ -487,12 +501,24 @@ impl Markdown {
     }
 }
 
-/// The name an image is loaded under: the path from the base directory
-/// for files, the URL itself otherwise.
-fn image_name(base: &Path, src: &str) -> String {
-    if src.contains("://") || base.as_os_str().is_empty() || Path::new(src).is_absolute() {
-        src.to_string()
+/// `rel` from the folder `base`: an asset path (from the asset root,
+/// `/` separators) or a path on disk.
+fn join(base: &str, rel: &str, assets: bool) -> String {
+    if assets {
+        let full = if rel.starts_with('/') || base.is_empty() { rel.to_string() } else { format!("{base}/{rel}") };
+        normalize_path(&full).unwrap_or_else(|| rel.to_string())
+    } else if base.is_empty() || Path::new(rel).is_absolute() {
+        rel.to_string()
     } else {
-        base.join(src).display().to_string()
+        Path::new(base).join(rel).display().to_string()
+    }
+}
+
+/// The folder of a path (asset path or path on disk).
+fn parent(path: &str, assets: bool) -> String {
+    if assets {
+        path.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default()
+    } else {
+        Path::new(path).parent().map(|p| p.display().to_string()).unwrap_or_default()
     }
 }

@@ -230,6 +230,40 @@ fn a_click_on_a_link_sends_the_link_action() {
 }
 
 #[test]
+fn with_an_asset_source_documents_and_images_come_from_the_assets() {
+    let dir = std::env::temp_dir().join(format!("rf-markdown-assets-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("docs/img")).unwrap();
+    let mut surface = renderfi::Surface::new(4, 3);
+    surface.pixels_mut().0.fill(0xFF99_3366);
+    surface.write_png(&dir.join("docs/img/pic.png")).unwrap();
+    std::fs::write(dir.join("docs/doc.md"), "# In the assets\n\n![pic](img/pic.png)\n").unwrap();
+
+    let mut ui = Ui::with_threads(0);
+    ui.set_assets(renderfi::DirAssets::new(&dir));
+    let mut md = Markdown::register(&mut ui).unwrap();
+    let root = ui.load_markup(r#"<box style="flex-direction: column"><markdown id="doc" src="docs/doc.md"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let doc = ui.find("doc").unwrap();
+    frame(&mut ui, &mut md);
+    assert_eq!(md.loading(), 0, "asset files are read at once");
+    assert!(doc_outline(&ui, doc).starts_with("md-heading.h1 \"In the assets\""));
+    let img = find_type(&ui, doc, "md-image").unwrap();
+    assert_eq!(ui.get(img, "src"), Ok(Value::from("docs/img/pic.png")), "relative to the document's folder");
+    for _ in 0..500 {
+        frame(&mut ui, &mut md);
+        if ui.assets_pending() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    frame(&mut ui, &mut md);
+    let r = ui.layout(img).unwrap().rect;
+    assert_eq!((r.width, r.height), (4.0, 3.0), "the image node loaded the file");
+    assert!(ui.take_warnings().is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn images_and_files_load_in_the_background() {
     let dir = std::env::temp_dir().join(format!("rf-markdown-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

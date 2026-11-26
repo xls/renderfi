@@ -158,8 +158,8 @@ const PAGE: &str = r##"
 | attribute | meaning |
 |---|---|
 | `text` | the document. Bind it or set it; a change re-renders only the changed blocks |
-| `src` | a file to show instead. It is read on a worker thread (`md.loading()` counts reads; `md.set_loaded_callback(f)` wakes your loop) |
-| `base` | the folder for relative image paths (default: the folder of `src`) |
+| `src` | a file to show instead. With an asset source ([assets.md](assets.md)) it is an asset path, read at once like markup. Without one it is a path on disk, read on a worker thread (`md.loading()` counts reads; `md.set_loaded_callback(f)` wakes your loop) |
+| `base` | the folder for relative image paths and `src` (default: the folder of `src`) |
 | `on-link` | the action name of link clicks (default `markdown.link`); event `link`, payload: the URL |
 
 For a live preview call `md.set_text(&mut ui, node, text)`: it renders at once and returns `RenderStats` (blocks kept, made again, removed). Run it: `cargo run --release -p rf-markdown --example markdown` (renders this guide's README and a page of every feature to `out/markdown-*.png`, and times a 5,000-line document).
@@ -183,7 +183,7 @@ The parser can be used alone: `rf_markdown::parse(text)` gives the blocks, `rf_m
 | `md-list` (class `loose`), `md-item`, `md-marker`, `md-task` (class `done`), `md-item-body` | boxes and text | lists |
 | `md-table`, `md-cell` (classes `th`, `odd`) | a grid of text | a table |
 | `md-hr` | box | a thematic break |
-| `md-image` | image, in the text | an image; the file is decoded on a worker (`ui.load_image_file_async`), a 1x1 placeholder shows until then |
+| `md-image` | image, in the text | an image. With an asset source its `src` is the asset path (or the URL) and the node loads it like any `image`. Without one the file on disk is decoded on a worker (`ui.load_image_file_async`) and a 1x1 placeholder shows until then |
 
 ### Looks
 
