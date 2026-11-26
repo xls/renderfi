@@ -9,6 +9,10 @@
 //! headers to open and close them; scroll the properties with the wheel.
 //! Drag a tab to move its panel: onto an edge of an area to split it, onto
 //! the middle to add a tab. Drag the bars between areas to resize them.
+//! The widgets (rf-widgets): menus in the menu bar, a right-click menu in
+//! the views, number fields (drag, click to type), sliders, a color picker,
+//! checkboxes, the shading select and tooltips. Chosen menu items and
+//! changed values are printed.
 //! `RF_LAYOUT=<text>` starts with a saved panel layout; the layout is
 //! printed at exit when `RF_VERBOSE` is set.
 //!
@@ -25,6 +29,7 @@ use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use rf_widgets::dock::Dock;
+use rf_widgets::{Widgets, check, color, number, select, slider};
 use std::time::Instant;
 
 fn main() {
@@ -42,12 +47,14 @@ fn main() {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
-    let mut app = App { theme: "dark", lang: "en" };
+    let mut app = App { theme: "dark", lang: "en", quit: false };
     modeler::load(&mut ui, app.theme, app.lang);
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
     let mut dock = Dock::attach(&mut ui, dock_node).expect("dock");
     let first_layout = dock.save(&ui);
+    // the other widgets: menus, fields, popups, tooltips
+    let mut widgets = Widgets::new(&mut ui).expect("widgets");
     if let Ok(layout) = std::env::var("RF_LAYOUT")
         && let Err(e) = dock.restore(&mut ui, &layout)
     {
@@ -61,11 +68,13 @@ fn main() {
     let started = Instant::now();
 
     'run: loop {
-        // wake up for running transitions; otherwise sleep until an event
+        // wake up for running transitions and waiting tooltips; otherwise
+        // sleep until an event
+        let tooltip = widgets.wake_at().map(|t| std::time::Duration::from_secs_f64((t - ui.now()).max(0.0)));
         let timeout = if ui.is_animating() {
             Some(std::time::Duration::from_millis(4))
         } else {
-            auto_close.map(|_| std::time::Duration::from_millis(50))
+            [tooltip, auto_close.map(|_| std::time::Duration::from_millis(50))].into_iter().flatten().min()
         };
         let _ = dirty;
         for event in platform.wait_events(timeout) {
@@ -75,8 +84,8 @@ fn main() {
                     force = true;
                     Vec::new()
                 }
-                pf::Event::PointerMoved { x, y, .. } => ui.input(Input::PointerMove { x, y }),
-                pf::Event::PointerLeft { .. } => ui.input(Input::PointerLeave),
+                pf::Event::PointerMoved { x, y, .. } => widgets.input(&mut ui, Input::PointerMove { x, y }),
+                pf::Event::PointerLeft { .. } => widgets.input(&mut ui, Input::PointerLeave),
                 pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
                     let button = match button {
                         pf::MouseButton::Left => PointerButton::Primary,
@@ -84,14 +93,21 @@ fn main() {
                         pf::MouseButton::Middle => PointerButton::Middle,
                         pf::MouseButton::Other(n) => PointerButton::Other(n),
                     };
-                    ui.input(if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
+                    widgets.input(&mut ui, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
-                pf::Event::Wheel { dx, dy, .. } => ui.input(Input::Wheel { dx, dy }),
+                pf::Event::Wheel { dx, dy, .. } => widgets.input(&mut ui, Input::Wheel { dx, dy }),
                 pf::Event::Key { key, pressed, mods, .. } => {
+                    // Shift held during a number-field drag makes it fine
+                    let mut m = map_mods(mods);
+                    if key == pf::Key::Shift {
+                        m.shift = pressed;
+                    }
+                    widgets.set_modifiers(m);
                     // app shortcuts only while no text field is being edited
-                    if pressed && ui.editing().is_none() {
+                    // and no popup is open (Escape closes the popup then)
+                    if pressed && ui.editing().is_none() && !widgets.popup_open() {
                         match key {
-                            pf::Key::Escape => break 'run,
+                            pf::Key::Escape if ui.dragging().is_none() => break 'run,
                             pf::Key::Char('t') => app.switch_theme(&mut ui),
                             pf::Key::Char('l') => app.switch_language(&mut ui),
                             pf::Key::Char('r') => dock.restore(&mut ui, &first_layout).expect("a saved layout loads"),
@@ -115,19 +131,22 @@ fn main() {
                         }
                     }
                     match map_key(&key) {
-                        Some(k) => ui.input(Input::Key { key: k, pressed, mods: map_mods(mods) }),
+                        Some(k) => widgets.input(&mut ui, Input::Key { key: k, pressed, mods: map_mods(mods) }),
                         None => Vec::new(),
                     }
                 }
-                pf::Event::Text { text, .. } if ui.editing().is_some() => ui.input(Input::Text(text)),
-                pf::Event::ImePreedit { text, .. } => ui.input(Input::ImePreedit(text)),
+                pf::Event::Text { text, .. } if ui.editing().is_some() => widgets.input(&mut ui, Input::Text(text)),
+                pf::Event::ImePreedit { text, .. } => widgets.input(&mut ui, Input::ImePreedit(text)),
                 pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
                 _ => Vec::new(),
             };
             for a in actions {
                 if !dock.handle(&mut ui, &a) {
-                    app.handle(&mut ui, &a);
+                    app.handle(&mut ui, &mut widgets, &a);
                 }
+            }
+            if app.quit {
+                break 'run;
             }
         }
         if let Some(ms) = auto_close
@@ -138,8 +157,10 @@ fn main() {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
-        // after the update: new dock areas start to grow in
-        dirty = dock.frame(&mut ui) || changed || force;
+        // after the update: new dock areas start to grow in, popups and
+        // tooltips find their place
+        let widgets_changed = widgets.frame(&mut ui);
+        dirty = dock.frame(&mut ui) || widgets_changed || changed || force;
         if !dirty {
             continue;
         }
@@ -238,6 +259,7 @@ fn map_mods(m: pf::Modifiers) -> Modifiers {
 fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
         pf::Key::Char(c) => Key::Char(*c),
+        pf::Key::Space => Key::Char(' '),
         pf::Key::Enter => Key::Enter,
         pf::Key::Tab => Key::Tab,
         pf::Key::Backspace => Key::Backspace,
@@ -274,6 +296,8 @@ fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
 struct App {
     theme: &'static str,
     lang: &'static str,
+    /// File > Quit was chosen.
+    quit: bool,
 }
 
 impl App {
@@ -289,8 +313,21 @@ impl App {
     }
 
     /// App logic: what the named actions from the markup do.
-    fn handle(&mut self, ui: &mut Ui, a: &Action) {
+    fn handle(&mut self, ui: &mut Ui, widgets: &mut Widgets, a: &Action) {
         let name = &*a.name;
+        if a.event == "change" {
+            self.changed(ui, a);
+            return;
+        }
+        if name == "view.press" {
+            // right-click in a view: its context menu
+            if a.button == 1
+                && let Some(menu) = ui.find("view-menu")
+            {
+                widgets.open_context_menu(ui, menu, a.x, a.y).expect("context menu");
+            }
+            return;
+        }
         if name == "outliner.filter" {
             // show only rows whose label contains the search text
             let query = match ui.get(a.node, atoms::TEXT) {
@@ -335,14 +372,35 @@ impl App {
             ui.set_data("status.args", format!("name={text}; verts={verts}"));
         } else if name == "key.select" {
             select_one(ui, "key", "selected", a.node);
-        } else if name.starts_with("shading.") {
-            for n in ui.find_by_class("button") {
-                if on_click(ui, n).as_deref().is_some_and(|v| v.starts_with("shading.")) {
-                    let _ = ui.set_class(n, "active", n == a.node);
-                }
-            }
+        } else if name == "file.quit" {
+            self.quit = true;
+        } else if name == "object.smooth" {
+            // a menu item with a check mark: flip it
+            let _ = check::set_checked(ui, a.node, !check::checked(ui, a.node));
         }
         println!("action: {name}");
+    }
+
+    /// A widget changed its value: show what the app would do with it.
+    fn changed(&mut self, ui: &mut Ui, a: &Action) {
+        let name = &*a.name;
+        let id = ui.get(a.node, atoms::ID).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let value = match name {
+            "shading" => format!("{} (option {:?})", select::value(ui, a.node), select::index(ui, a.node)),
+            "material.color" => color::to_hex(color::value(ui, a.node)),
+            "material.metallic" | "material.roughness" => format!("{:.2}", slider::value(ui, a.node)),
+            "snap" | "modifier.bevel" | "modifier.subdivision" => format!("{}", check::checked(ui, a.node)),
+            "anim.frame" => {
+                // the playhead follows the frame
+                let frame = number::value(ui, a.node);
+                if let Some(head) = ui.find_by_class("playhead").first() {
+                    let _ = ui.set(*head, atoms::LEFT, renderfi::Length::percent(((frame - 1.0) / 249.0 * 100.0) as f32));
+                }
+                format!("{frame}")
+            }
+            _ => format!("{}", number::value(ui, a.node)),
+        };
+        println!("change: {name} {id} = {value}");
     }
 }
 

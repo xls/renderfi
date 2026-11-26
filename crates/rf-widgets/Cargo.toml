@@ -3,7 +3,7 @@ name = "rf-widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "renderfi widgets built only on the public renderfi API: docking"
+description = "renderfi widgets built only on the public renderfi API: docking, menus, select, checkbox, toggle, slider, number field, color picker, tooltips"
 
 [dependencies]
 renderfi = { path = "../renderfi" }

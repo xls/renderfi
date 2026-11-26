@@ -4,8 +4,8 @@
 
 /* bars keep their height when the window is short */
 .menubar, .toolbar, .statusbar { flex-shrink: 0 }
-.menubar { height: 26; flex-direction: row; align-items: center; padding: 0 8; gap: 16; background-color: var(--header) }
-.menubar > .brand { font-weight: bold; color: var(--accent) }
+.menubar { height: 26; padding: 0 8; gap: 2; background-color: var(--header) }
+.menubar > .brand { font-weight: bold; color: var(--accent); margin: 0 12 0 0 }
 .toolbar { height: 38; flex-direction: row; align-items: center; padding: 0 8; gap: 6; background-color: var(--panel) }
 .statusbar { height: 22; flex-direction: row; align-items: center; gap: 16; padding: 0 10; background-color: var(--header); color: var(--muted) }
 .spacer { flex-grow: 1 }
@@ -70,11 +70,11 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .depth-1 { padding: 0 0 0 20 }
 .depth-2 { padding: 0 0 0 34 }
 .field-row { flex-direction: row; align-items: center; gap: 4; height: 22 }
-.field-row > .label { width: 72; color: var(--muted) }
-.field { flex-grow: 1; flex-basis: 0; height: 20; padding: 0 6; border-radius: 3; background-color: var(--field);
-         border-width: 1; border-color: var(--line); justify-content: flex-end; align-items: center;
-         font-family: mono; font-size: 11 }
-.field:hover { border-color: var(--accent) }
+.field-row > .label { width: 72; flex-shrink: 0; color: var(--muted) }
+/* widgets (rf-widgets) in the properties: fields share the row */
+.field-row > number-field, .field-row > slider { flex-grow: 1; flex-basis: 0; min-width: 0 }
+.field-row > color-picker { flex-grow: 1 }
+.section-body > checkbox { flex-shrink: 0 }
 
 .search { height: 22; flex-shrink: 0; padding: 0 6; margin: 0 0 4 0; border-radius: 3; background-color: var(--field);
           border-width: 1; border-color: var(--line); justify-content: center; cursor: text; overflow: hidden }
@@ -82,7 +82,10 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 
 /* animator */
 .anim-bar { height: 30; flex-direction: row; align-items: center; gap: 6; padding: 0 8; background-color: var(--header) }
-.frame { font-family: mono; margin: 0 12 }
+.frame-label { margin: 0 0 0 12; color: var(--muted) }
+.frame { width: 64 }
+.frame-total { font-family: mono; color: var(--muted) }
+.shading { width: 130 }
 .anim-body { flex-grow: 1; flex-direction: row; min-height: 0 }
 .track-names { width: 160; flex-direction: column; padding: 22 0 0 0; background-color: var(--bg) }
 .track-name { height: 24; padding: 0 8; align-items: center }

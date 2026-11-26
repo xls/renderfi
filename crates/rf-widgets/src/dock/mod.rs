@@ -71,10 +71,8 @@ mod layout;
 
 pub use edit::Zone;
 
-// `super`, not `crate`: the modeler example also builds this module from
-// source inside other crates (see crates/renderfi/tests/common/modeler.rs)
-use crate::tree::{children, closest, is, parent, set_children};
-use renderfi::{Action, Atom, Context, Error, Kind, LengthUnit, NodeId, PropDesc, TypeDesc, TypeId, Ui, Value, atoms};
+use crate::tree::{add_type, children, closest, copy_props, is, parent, prop, set_children, type_id};
+use renderfi::{Action, Atom, Error, Kind, LengthUnit, NodeId, TypeId, Ui, Value, atoms};
 
 /// Action names the dock puts on its nodes. All start with [`ACTION_PREFIX`].
 pub mod action {
@@ -98,40 +96,29 @@ const FLEXIBLE: Flex = (1.0, 0.0);
 /// Register the dock node types. Call it once, before loading markup that uses them.
 pub fn register(ui: &mut Ui) -> Result<(), Error> {
     let ctx = ui.context_mut();
-    let prop = |name: &str, kind: Kind, default: Value, doc: &str| PropDesc { name: name.into(), kind, default, flags: 0, doc: doc.into() };
-    let size = || prop("size", Kind::Float, 0.0.into(), "Fixed size in pixels along the parent split. 0: share the free space. Dock::attach turns it into flex-basis.");
+    let size = || prop("size", Kind::Float, 0.0, "Fixed size in pixels along the parent split. 0: share the free space. Dock::attach turns it into flex-basis.");
     let shrinkable = [("min-width", "0"), ("min-height", "0")];
     let item = [("flex-grow", "1"), ("flex-basis", "0"), ("min-width", "0"), ("min-height", "0")];
     let axis = Kind::Enum(vec![atoms::ROW, atoms::COLUMN]);
 
-    add_type(ctx, "dock", "Root of a dock tree. Holds one dock-split or dock-area.", &shrinkable, vec![])?;
-    add_type(ctx, "dock-split", "Lays out dock-areas and dock-splits in a row or column, with a handle between them.", &item, vec![
-        prop("axis", axis, atoms::ROW.into(), "row: children side by side. column: children stacked."),
+    add_type(ctx, "dock", "box", "Root of a dock tree. Holds one dock-split or dock-area.", &shrinkable, vec![])?;
+    add_type(ctx, "dock-split", "box", "Lays out dock-areas and dock-splits in a row or column, with a handle between them.", &item, vec![
+        prop("axis", axis, atoms::ROW, "row: children side by side. column: children stacked."),
         size(),
     ])?;
-    add_type(ctx, "dock-area", "A tab group: shows one of its dock-panels.", &[("flex-direction", "column"), ("overflow", "hidden")].into_iter().chain(item).collect::<Vec<_>>(), vec![
-        prop("active", Kind::Int, 0.into(), "Index of the panel that is shown."),
+    add_type(ctx, "dock-area", "box", "A tab group: shows one of its dock-panels.", &[("flex-direction", "column"), ("overflow", "hidden")].into_iter().chain(item).collect::<Vec<_>>(), vec![
+        prop("active", Kind::Int, 0, "Index of the panel that is shown."),
         size(),
     ])?;
-    add_type(ctx, "dock-panel", "App content inside a dock-area.", &[("flex-direction", "column"), ("flex-grow", "1"), ("min-width", "0"), ("min-height", "0")], vec![
-        prop("title", Kind::String, "".into(), "Text on the panel's tab."),
-        prop("title-key", Kind::String, "".into(), "Language key for the tab text (like text-key)."),
-        prop("hide-tab", Kind::Bool, false.into(), "Hide the tab strip while this panel is alone in its area."),
+    add_type(ctx, "dock-panel", "box", "App content inside a dock-area.", &[("flex-direction", "column"), ("flex-grow", "1"), ("min-width", "0"), ("min-height", "0")], vec![
+        prop("title", Kind::String, "", "Text on the panel's tab."),
+        prop("title-key", Kind::String, "", "Language key for the tab text (like text-key)."),
+        prop("hide-tab", Kind::Bool, false, "Hide the tab strip while this panel is alone in its area."),
     ])?;
-    add_type(ctx, "dock-tabs", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0")], vec![])?;
-    add_type(ctx, "dock-tab", "One tab. Made by the dock.", &[], vec![])?;
-    add_type(ctx, "dock-handle", "The bar between two children of a dock-split. Drag it to resize them. Made by the dock.", &[("flex-basis", "4"), ("flex-shrink", "0")], vec![])
-}
-
-/// Register a type that derives from `box`. `defaults` gives other default
-/// values to properties of `box`, so stylesheets can still change them.
-fn add_type(ctx: &mut Context, name: &str, doc: &str, defaults: &[(&str, &str)], mut props: Vec<PropDesc>) -> Result<(), Error> {
-    let base = ctx.registry().find(atoms::BOX).and_then(|t| ctx.registry().get(t)).ok_or(Error::UnknownType)?.clone();
-    for &(prop, value) in defaults {
-        let p = base.property(ctx.intern(prop)).ok_or(Error::UnknownProperty)?;
-        props.push(PropDesc { name: prop.into(), kind: p.kind.clone(), default: value.into(), flags: p.flags, doc: p.doc.to_string() });
-    }
-    ctx.register_type(TypeDesc { name: name.into(), base: Some("box".into()), doc: doc.into(), props }).map(|_| ())
+    add_type(ctx, "dock-tabs", "box", "The tab strip of a dock-area. Made by the dock.", &[("flex-shrink", "0")], vec![])?;
+    add_type(ctx, "dock-tab", "box", "One tab. Made by the dock.", &[], vec![])?;
+    add_type(ctx, "dock-handle", "box", "The bar between two children of a dock-split. Drag it to resize them. Made by the dock.", &[("flex-basis", "4"), ("flex-shrink", "0")], vec![])?;
+    Ok(())
 }
 
 /// Type ids and property atoms of the dock types, looked up once.
@@ -154,7 +141,7 @@ struct Names {
 impl Names {
     fn new(ui: &Ui) -> Result<Names, Error> {
         let ctx = ui.context();
-        let ty = |name: &str| ctx.registry().find(ctx.intern(name)).ok_or(Error::UnknownType);
+        let ty = |name| type_id(ui, name);
         Ok(Names {
             dock: ty("dock")?,
             split: ty("dock-split")?,
@@ -426,12 +413,7 @@ impl Dock {
     /// Add a text node with the title of `panel` to `parent` (a tab or the drag ghost).
     fn title_text(&self, ui: &mut Ui, parent: NodeId, panel: NodeId) -> Result<(), Error> {
         let text = ui.add(Some(parent), "text", "")?;
-        for (from, to) in [(self.n.title, atoms::TEXT), (self.n.title_key, atoms::TEXT_KEY)] {
-            if let Some(v) = ui.context().get_set(panel, from).cloned() {
-                ui.set(text, to, v)?;
-            }
-        }
-        Ok(())
+        copy_props(ui, panel, text, &[(self.n.title, atoms::TEXT), (self.n.title_key, atoms::TEXT_KEY)])
     }
 
     // ---- building blocks --------------------------------------------------
