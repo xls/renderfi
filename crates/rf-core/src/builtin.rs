@@ -123,6 +123,8 @@ pub const ATOMS: &[&str] = &[
     "span",
     "b",
     "code",
+    "repeat",
+    "row-height",
 ];
 
 /// Atom constants for every built-in name.
@@ -244,6 +246,8 @@ pub mod atoms {
     pub const SPAN: Atom = Atom(114);
     pub const B: Atom = Atom(115);
     pub const CODE: Atom = Atom(116);
+    pub const REPEAT: Atom = Atom(117);
+    pub const ROW_HEIGHT: Atom = Atom(118);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -377,6 +381,14 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "Monospace rich text.",
         props: &[
             BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "mono", flags: flags::LAYOUT | flags::INHERITED, doc: "Mono by default." },
+        ],
+    },
+    BuiltinType {
+        name: "repeat",
+        base: Some("box"),
+        doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.",
+        props: &[
+            BuiltinProp { name: "row-height", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, doc: "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall." },
         ],
     },
 ];

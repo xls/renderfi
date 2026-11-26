@@ -345,7 +345,12 @@ impl Ui {
             vectors: &self.vectors,
             now: self.now(),
         };
-        self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height)
+        let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        // virtual lists follow the scroll position: build what came into view
+        if self.sync_virtual() {
+            return self.update(width, height);
+        }
+        stats
     }
 
     /// Seconds since the UI was created, or the time given to `set_time`.

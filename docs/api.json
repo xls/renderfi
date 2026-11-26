@@ -427,6 +427,8 @@
     {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
       {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "doc": "Mono by default."}
     ]},
-    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": []}
+    {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
+      {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
+    ]}
   ]
 }

@@ -139,8 +139,13 @@ A scriptable editor is one use case, not the product. The core supports it with:
   the ordinary data path `scene.objects.<key>.name`. Rows are keyed: new
   rows are built, removed rows destroyed, moved rows moved, and kept rows
   keep their nodes and state.
-- Next: virtualized repeats (build only visible rows), computed values,
-  and setting data from other threads through `Remote`.
+- Virtual lists: `row-height="20"` on a repeat builds only the rows inside
+  the nearest scroll container's view (plus a few extra), at their index.
+  The repeat is as tall as all rows, so scrolling works. 100k rows: a
+  scroll step (build rows coming into view, layout, display list) is
+  about 0.14 ms.
+- Next: computed values, and setting data from other threads through
+  `Remote`.
 
 ### 2.4.2 Built-in behaviour
 

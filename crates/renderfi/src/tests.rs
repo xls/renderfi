@@ -604,3 +604,70 @@ fn repeat_builds_rows_by_key() {
     let e = ui.load_markup(r#"<text text={item.name}/>"#).unwrap_err();
     assert!(e[0].message.contains("inside <repeat"), "{e:?}");
 }
+
+#[test]
+fn virtual_repeat_builds_only_visible_rows() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box>
+                 <box id="scroller" style="flex-direction: column; width: 200; height: 200; overflow: scroll">
+                   <repeat each={big} row-height="20" style="flex-direction: column">
+                     <box class="row"><text text={item.name}/></box>
+                   </repeat>
+                 </box>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let rows: Vec<Row> = (0..100_000).map(|i| Row::new(format!("r{i}")).with("name", format!("Row {i}"))).collect();
+    let t = std::time::Instant::now();
+    ui.set_list("big", rows);
+    ui.update(400.0, 400.0);
+    let first_frame = t.elapsed();
+    let built = ui.find_by_class("row").len();
+    // 200 px / 20 px = 10 visible rows + overscan below (no rows above row 0)
+    assert!(built <= 20, "built {built} rows");
+    let scroller = ui.find("scroller").unwrap();
+    assert_eq!(ui.layout(scroller).unwrap().content_size.1, 2_000_000.0, "full height for the scroll bar");
+    let label = |ui: &Ui, n: NodeId| {
+        let t = ui.context().node(n).unwrap().children[0];
+        ui.get(t, "text").unwrap().as_str().unwrap().to_string()
+    };
+    // scroll far down: the rows in view are built at their index
+    ui.set_scroll_offset(scroller, 0.0, 500_000.0);
+    ui.update(400.0, 400.0);
+    let visible = ui.hit_test(50.0, 5.0).unwrap();
+    let row = ui.context().node(visible).unwrap().parent.filter(|&p| ui.has_class(p, "row")).unwrap_or(visible);
+    let row = if ui.has_class(row, "row") { row } else { ui.context().node(row).unwrap().parent.unwrap() };
+    assert_eq!(label(&ui, row), "Row 25000");
+    assert!(ui.find_by_class("row").len() <= 20);
+    assert!(first_frame.as_millis() < 2000, "100k rows set + first frame: {first_frame:?}");
+}
+
+#[test]
+#[ignore]
+fn bench_virtual_scroll() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box><box id="s" style="flex-direction: column; width: 300; height: 600; overflow: scroll">
+                 <repeat each={big} row-height="20" style="flex-direction: column">
+                   <box class="row" style="flex-direction: row; gap: 8"><text text={item.name}/><text text={item.kind}/></box>
+                 </repeat></box></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let t = std::time::Instant::now();
+    ui.set_list("big", (0..100_000).map(|i| Row::new(format!("r{i}")).with("name", format!("Object {i}")).with("kind", "Mesh")).collect());
+    println!("set_list 100k rows: {:?}", t.elapsed());
+    ui.update(800.0, 800.0);
+    let s = ui.find("s").unwrap();
+    let t = std::time::Instant::now();
+    for i in 0..500 {
+        ui.set_scroll_offset(s, 0.0, i as f32 * 7.0);
+        ui.update(800.0, 800.0);
+        ui.display_list();
+    }
+    println!("scroll step (7 px, update + display list): {:.1} us", t.elapsed().as_micros() as f64 / 500.0);
+}
