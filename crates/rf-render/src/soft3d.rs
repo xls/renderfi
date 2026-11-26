@@ -196,6 +196,11 @@ impl Soft3d {
         self.bind();
     }
 
+    /// Anti-aliasing: 1 (off), 4 or 8 samples per pixel (MSAA).
+    pub fn set_msaa(&mut self, samples: u32) {
+        unsafe { fm::fm3d_set_msaa(self.ctx, samples as i32) };
+    }
+
     /// Clear color (straight 0xAARRGGBB) and depth, and set the camera.
     pub fn begin(&mut self, clear: u32, view: &Mat4, projection: &Mat4) {
         unsafe {
@@ -243,7 +248,9 @@ impl Soft3d {
     }
 
     /// The rendered pixels (premultiplied 0xAARRGGBB), tightly packed rows.
-    pub fn pixels(&self) -> Vec<u32> {
+    pub fn pixels(&mut self) -> Vec<u32> {
+        // finish drawing (and resolve MSAA samples)
+        unsafe { fm::fm3d_flush(self.ctx) };
         let (w, h) = self.size();
         let mut out = Vec::with_capacity((w * h) as usize);
         for row in self.color.rows() {
@@ -252,7 +259,8 @@ impl Soft3d {
         out
     }
 
-    pub fn surface(&self) -> &Surface {
+    pub fn surface(&mut self) -> &Surface {
+        unsafe { fm::fm3d_flush(self.ctx) };
         &self.color
     }
 }
@@ -287,6 +295,14 @@ mod tests {
         shades.sort();
         shades.dedup();
         assert!(shades.len() >= 3, "three visible faces, lit differently");
+        // MSAA: edges get in-between shades
+        r.set_msaa(4);
+        r.begin(0xFF10_1010, &view, &proj);
+        r.draw(&Mesh::cube(1.0), &IDENTITY4, 0xFFCC_8844, [-0.4, -1.0, -0.6]);
+        let mut aa: Vec<u32> = r.pixels();
+        aa.sort();
+        aa.dedup();
+        assert!(aa.len() > shades.len() + 10, "antialiased edges: {} shades vs {}", aa.len(), shades.len());
         // resizing keeps working
         r.resize(32, 16);
         r.begin(0xFF00_0000, &view, &perspective(0.9, 2.0, 0.1, 50.0));

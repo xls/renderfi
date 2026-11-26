@@ -39,7 +39,11 @@ const GRID: u32 = 0xFF3A_3E46;
 
 impl Views {
     pub fn new() -> Views {
-        let view = |name, camera| View { name, camera, r3d: Soft3d::new(1, 1), drawn: None };
+        let view = |name, camera| {
+            let mut r3d = Soft3d::new(1, 1);
+            r3d.set_msaa(4); // smooth edges
+            View { name, camera, r3d, drawn: None }
+        };
         Views {
             views: vec![
                 view("view-top-3d", Camera::Ortho([0.0, 1.0, 0.0], [0.0, 0.0, -1.0])),
@@ -96,7 +100,8 @@ impl Views {
             for (m, c) in &self.axes {
                 v.r3d.draw_unlit(m, &plane, *c);
             }
-            v.r3d.draw(&self.cube, &mat_mul(&translate(0.0, 1.0, 0.0), &model), CUBE, [-0.4, -1.0, -0.7]);
+            // a hair above the grid, so the bottom face and the grid do not fight
+            v.r3d.draw(&self.cube, &mat_mul(&translate(0.0, 1.01, 0.0), &model), CUBE, [-0.4, -1.0, -0.7]);
             ui.set_image(v.name, size.0, size.1, v.r3d.pixels());
         }
     }
