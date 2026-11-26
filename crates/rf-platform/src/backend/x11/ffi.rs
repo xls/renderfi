@@ -51,6 +51,7 @@ pub const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
 // Window attribute flags.
 pub const CW_BORDER_PIXEL: c_ulong = 1 << 3;
 pub const CW_BIT_GRAVITY: c_ulong = 1 << 4;
+pub const CW_OVERRIDE_REDIRECT: c_ulong = 1 << 9;
 pub const CW_EVENT_MASK: c_ulong = 1 << 11;
 pub const CW_COLORMAP: c_ulong = 1 << 13;
 
@@ -65,6 +66,11 @@ pub const PROP_MODE_REPLACE: c_int = 0;
 pub const PROPERTY_NEW_VALUE: c_int = 0;
 /// Predefined atoms.
 pub const XA_ATOM: Atom = 4;
+pub const XA_WINDOW: Atom = 33;
+pub const GRAB_MODE_ASYNC: c_int = 1;
+pub const GRAB_SUCCESS: c_int = 0;
+pub const CURRENT_TIME: c_ulong = 0;
+pub const XK_ESCAPE: KeySym = 0xff1b;
 pub const ANY_PROPERTY_TYPE: Atom = 0;
 /// Size hint flags: program-set minimum and maximum size.
 pub const P_MIN_SIZE: c_long = 1 << 4;
@@ -418,5 +424,14 @@ dylib! {
             *mut c_ulong, *mut c_ulong, *mut *mut c_uchar) -> c_int;
         fn XMaxRequestSize(*mut Display) -> c_long;
         fn XExtendedMaxRequestSize(*mut Display) -> c_long;
+        fn XGetAtomName(*mut Display, Atom) -> *mut c_char;
+        fn XTranslateCoordinates(*mut Display, XID, XID, c_int, c_int, *mut c_int, *mut c_int, *mut XID) -> c_int;
+        fn XGrabPointer(*mut Display, XID, c_int, c_uint, c_int, c_int, XID, XID, c_ulong) -> c_int;
+        fn XUngrabPointer(*mut Display, c_ulong) -> c_int;
+        fn XGrabKeyboard(*mut Display, XID, c_int, c_int, c_int, c_ulong) -> c_int;
+        fn XUngrabKeyboard(*mut Display, c_ulong) -> c_int;
+        fn XSync(*mut Display, c_int) -> c_int;
+        fn XDisplayWidth(*mut Display, c_int) -> c_int;
+        fn XDisplayHeight(*mut Display, c_int) -> c_int;
     }
 }
