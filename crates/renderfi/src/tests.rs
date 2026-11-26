@@ -789,3 +789,21 @@ fn ime_preedit_in_text_field() {
     ui.update(300.0, 100.0);
     ui.render(300, 100, 1.0);
 }
+
+#[test]
+fn debug_overlay_outlines_hovered_node() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box style="padding: 40"><box id="target" class="a b" style="width: 120; height: 30"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let plain = ui.display_list().len();
+    ui.set_debug_overlay(true);
+    ui.input(Input::PointerMove { x: 50.0, y: 50.0 });
+    ui.update(300.0, 200.0);
+    let with = ui.display_list().clone();
+    assert!(with.len() >= plain + 4, "outline + label: {} vs {plain}", with.len());
+    let s = ui.render(300, 200, 1.0);
+    assert_eq!(s.pixel(40, 45) >> 24, 0xFF, "outline drawn at the node's edge");
+    ui.set_debug_overlay(false);
+    assert_eq!(ui.display_list().len(), plain);
+}

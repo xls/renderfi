@@ -36,4 +36,11 @@ fn main() {
         ui.display_list();
     }
     println!("hover move: {:.1} us", t.elapsed().as_micros() as f64 / n as f64);
+    if let Some(out) = std::env::args().nth(2) {
+        // a picture with the debug overlay on a toolbar button
+        ui.set_debug_overlay(true);
+        ui.input(Input::PointerMove { x: 150.0, y: 45.0 });
+        ui.render_to_png(out.as_ref(), 1600, 1000, 1.0).unwrap();
+        println!("wrote {out}");
+    }
 }

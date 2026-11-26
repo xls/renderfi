@@ -118,6 +118,15 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    /// Debug overlay: outline and label of one node.
+    pub(crate) debug: Option<DebugOverlay>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct DebugOverlay {
+    pub node: Option<NodeId>,
+    pub font_set: Option<FontSet>,
+    pub fonts: Option<FontCollection>,
 }
 
 fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
@@ -812,6 +821,48 @@ impl FrameState {
         self.stats
     }
 
+    /// The debug overlay: an outline around `node` (where it is on screen)
+    /// and a label with its type, id, classes and size.
+    fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
+        let Some(l) = self.layout(node) else { return };
+        // scroll offsets of scroll containers above the node
+        let (mut ox, mut oy) = (0.0, 0.0);
+        let mut cur = ctx.node(node).and_then(|n| n.parent);
+        while let Some(p) = cur {
+            if let (Some(pl), Some(s)) = (self.layout(p), scroll.get(&p))
+                && pl.style.paint.clip
+            {
+                ox += s.0;
+                oy += s.1;
+            }
+            cur = ctx.node(p).and_then(|n| n.parent);
+        }
+        let r = Rect::new(l.rect.x - ox, l.rect.y - oy, l.rect.width, l.rect.height);
+        dl.rect(r, 0.0, Fill::Solid(0x224A_8CFF));
+        dl.border(r, 0.0, 1.0, 0xFF4A_8CFF);
+        let Some(n) = ctx.node(node) else { return };
+        let mut label = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).map(|s| s.to_string()).unwrap_or_default();
+        if let Some(Value::String(id)) = n.get_set(atoms::ID) {
+            label.push_str(&format!("#{id}"));
+        }
+        if let Some(Value::String(c)) = n.get_set(atoms::CLASS) {
+            for c in c.split_whitespace() {
+                label.push_str(&format!(".{c}"));
+            }
+        }
+        label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start };
+        let piece = [Piece { text: Cow::Owned(label), style, node }];
+        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &style, None);
+        // above the node, or below it when there is no room
+        let (w, h) = (t.width + 8.0, t.height + 4.0);
+        let y = if r.y >= h { r.y - h } else { r.y + r.height };
+        let bg = Rect::new(r.x, y, w, h);
+        dl.rect(bg, 3.0, Fill::Solid(0xE01B_2A44));
+        let glyphs = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: bg.x + 4.0 + g.x, y: bg.y + 2.0 + g.y, size: g.size }).collect();
+        dl.glyphs(0xFFFF_FFFF, glyphs);
+    }
+
     /// Largest scroll offset of a scroll container (0 when content fits).
     pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
         match self.layout(node) {
@@ -937,6 +988,9 @@ impl FrameState {
                     stack.push((c, op, child_off, true));
                 }
             }
+        }
+        if let Some((node, font_set, fonts)) = self.debug.as_ref().and_then(|d| Some((d.node?, d.font_set?, d.fonts.clone()?))) {
+            self.debug_outline(&mut dl, ctx, node, font_set, &fonts, scroll);
         }
         self.stats.commands = dl.len();
         self.stats.display_list_micros = t0.elapsed().as_micros();

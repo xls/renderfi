@@ -397,6 +397,7 @@ impl Ui {
 
     /// Display list of the last update.
     pub fn display_list(&mut self) -> &DisplayList {
+        self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         self.frame.display_list(&self.ctx, &self.input.scroll, edit)
@@ -410,6 +411,7 @@ impl Ui {
     /// uses. For GPU backends; the frame counts as rendered (see `needs_render`).
     pub fn prepare_frame(&mut self, width: f32, height: f32) -> (&DisplayList, &FontCollection) {
         self.update(width, height);
+        self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
@@ -457,6 +459,24 @@ impl Ui {
     /// Each message is reported once.
     pub fn take_warnings(&mut self) -> Vec<String> {
         self.frame.take_warnings()
+    }
+
+    /// Show an outline and a label (type, id, classes, size) on the hovered
+    /// node. For finding out which node is where while building a UI.
+    pub fn set_debug_overlay(&mut self, on: bool) {
+        self.frame.debug = on.then(|| frame::DebugOverlay { node: None, font_set: self.font_set, fonts: Some(self.fonts.clone()) });
+        self.frame.invalidate_paint();
+    }
+
+    /// Point the debug overlay at a node (it follows the hovered node otherwise).
+    pub(crate) fn sync_debug_overlay(&mut self) {
+        let hovered = self.input.hovered;
+        if let Some(d) = self.frame.debug.as_mut()
+            && d.node != hovered
+        {
+            d.node = hovered;
+            self.frame.invalidate_paint();
+        }
     }
 
     /// Text dump of the laid-out tree: one line per node with type, id,
