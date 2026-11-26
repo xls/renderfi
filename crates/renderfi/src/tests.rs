@@ -603,8 +603,8 @@ fn rich_text_spans() {
     // spans are not hit targets: the text node is
     let hit = ui.hit_test(l.content.x + 5.0, l.content.y + 10.0);
     assert_eq!(hit, Some(t));
-    // errors: boxes inside text, elements inside spans
-    let e = ui.load_markup(r#"<text>a <box/></text>"#).unwrap_err();
+    // errors: boxes inside text fields, elements inside spans
+    let e = ui.load_markup(r#"<input>a <box/></input>"#).unwrap_err();
     assert!(e[0].message.contains("only <span>"), "{e:?}");
     let e = ui.load_markup(r#"<text>a <b>x <code>y</code></b></text>"#).unwrap_err();
     assert!(e[0].message.contains("cannot be inside"), "{e:?}");
@@ -1305,4 +1305,171 @@ fn height_transitions_to_and_from_auto() {
     ui.append_child(b, row).unwrap();
     ui.update(100.0, 200.0);
     assert_eq!(h(&ui), 80.0, "auto again after the transition");
+}
+
+// ---- boxes in text (inline-block) ---------------------------------------------
+
+const INLINE_CSS: &str = "text { font-size: 16; color: #ffffff }
+    .kbd { display: inline-block; padding: 1 5; border-width: 1; border-color: #808080; border-radius: 3; background-color: #303030 }
+    .btn { padding: 2 8; margin: 0 2; background-color: #2060c0; border-radius: 4 }
+    .btn:hover { background-color: #ff0000 }";
+
+/// "Press [Ctrl] + [S] to save, or click [Save]." in a box `width` wide.
+fn inline_ui(width: u32) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", INLINE_CSS).unwrap();
+    let root = ui
+        .load_markup(&format!(
+            r#"<box style="width: {width}; padding: 10; align-items: flex-start; background-color: #101010">
+                 <text id="t">Press <box class="kbd" id="ctrl">Ctrl</box> + <box class="kbd" id="s">S</box> to save, or click
+                   <box class="btn" id="save" on-click="save"><text id="label">Save</text></box>.</text>
+               </box>"#
+        ))
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui
+}
+
+#[test]
+fn boxes_flow_in_text() {
+    let mut ui = inline_ui(600);
+    let s = ui.render(600, 100, 1.0);
+    assert!(ui.take_warnings().is_empty());
+    let node = |ui: &Ui, id: &str| ui.layout(ui.find(id).unwrap()).unwrap().clone();
+    let t = node(&ui, "t");
+    let text = t.text.clone().unwrap();
+    assert_eq!(text.lines.len(), 1);
+    assert_eq!(text.inlines.len(), 3);
+    assert_eq!(t.spans.len(), 4, "the text around the boxes: {:?}", t.spans);
+    // in text order, each between the letters around it
+    let (ctrl, key, save) = (node(&ui, "ctrl").rect, node(&ui, "s").rect, node(&ui, "save").rect);
+    let glyph_x = |cluster: usize| t.content.x + text.glyphs.iter().find(|g| g.cluster == cluster).unwrap().x;
+    let plus = "Press  ".len();
+    assert!(ctrl.x > glyph_x(5) && ctrl.x + ctrl.width <= glyph_x(plus) + 0.5, "{ctrl:?}");
+    assert!(key.x > glyph_x(plus) && key.x > ctrl.x + ctrl.width && save.x > key.x + key.width);
+    for (r, at) in [ctrl, key].iter().zip(&text.inlines) {
+        assert!((r.x - (t.content.x + at.x)).abs() <= 0.5 && (r.y - (t.content.y + at.y)).abs() <= 0.5);
+    }
+    // the margin is part of the room the button takes
+    assert!((save.x - (t.content.x + text.inlines[2].x + 2.0)).abs() <= 0.5);
+    // a box is as big as its content, and the line grows to hold it
+    assert!(ctrl.width < 50.0 && ctrl.height > 16.0, "{ctrl:?}");
+    let line = text.lines[0];
+    assert!(line.height >= ctrl.height && line.height > 16.0 * 1.25);
+    assert!(ctrl.y >= t.content.y && ctrl.y + ctrl.height <= t.content.y + line.height + 0.5);
+    assert_eq!(t.rect.height, text.height.ceil());
+    // text inside a box sits on the baseline of the text around it
+    for id in ["ctrl", "label"] {
+        let inner_id = if id == "ctrl" { ui.context().node(ui.find(id).unwrap()).unwrap().children[0] } else { ui.find(id).unwrap() };
+        let inner = ui.layout(inner_id).unwrap();
+        let base = inner.content.y + inner.text.as_ref().unwrap().lines[0].baseline;
+        assert!((base - (t.content.y + line.baseline)).abs() <= 0.5, "{id}: {base} vs {}", t.content.y + line.baseline);
+    }
+    // painted: the button's background, the text's box has none
+    let (cx, cy) = (save.x + 3.0, save.y + save.height / 2.0);
+    assert_eq!(s.pixel(cx as u32, cy as u32), 0xFF20_60C0);
+
+    // the normal tree: hit testing, clicks, hover styles
+    assert_eq!(ui.hit_test(ctrl.x + 2.0, ctrl.y + 2.0), ui.find("ctrl"));
+    assert_eq!(ui.hit_test(t.content.x + 2.0, t.content.y + line.height / 2.0), ui.find("t"));
+    let acts = click(&mut ui, cx, cy);
+    let clicks: Vec<_> = acts.iter().filter(|a| a.event == "click").collect();
+    assert_eq!(clicks.len(), 1);
+    assert_eq!((&*clicks[0].name, Some(clicks[0].node)), ("save", ui.find("save")));
+    let st = ui.update(600.0, 100.0);
+    assert!(!st.relayout, "hover on a box in text is a paint-only change");
+    assert_eq!(ui.render(600, 100, 1.0).pixel(cx as u32, cy as u32), 0xFFFF_0000);
+    let d = ui.dump_accessibility();
+    assert!(d.contains("button \"Save\""), "{d}");
+}
+
+#[test]
+fn boxes_in_text_wrap_and_resize() {
+    // narrow: the line breaks, and boxes move to later lines whole
+    let mut ui = inline_ui(170);
+    ui.update(170.0, 300.0);
+    let t = ui.layout(ui.find("t").unwrap()).unwrap().clone();
+    let text = t.text.clone().unwrap();
+    assert!(text.lines.len() >= 3, "{} lines", text.lines.len());
+    assert_eq!(text.inlines[0].line, 0);
+    let last = text.inlines[2];
+    assert!(last.line >= 2);
+    let save = ui.layout(ui.find("save").unwrap()).unwrap().rect;
+    assert!((save.y - (t.content.y + last.y)).abs() <= 0.5);
+    assert!(save.y >= t.content.y + text.lines[last.line].top - 0.5);
+    for id in ["ctrl", "s", "save"] {
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        assert!(r.x >= t.content.x && r.x + r.width <= t.content.x + t.content.width + 0.5, "{id} stays inside: {r:?}");
+    }
+    assert_eq!(t.rect.height, text.height.ceil(), "the text node is as tall as all its lines");
+    let narrow_clicks = click(&mut ui, save.x + 5.0, save.y + 5.0);
+    assert!(narrow_clicks.iter().any(|a| a.event == "click" && Some(a.node) == ui.find("save")));
+
+    // a tall box grows only its own line; a changed box size gives a new text layout
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 300; align-items: flex-start"><text id="t" style="font-size: 16">before
+                 <box id="tall" style="width: 20; height: 50; background-color: #ff0000"/> after<span id="nl">x</span></text></box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set(ui.find("nl").unwrap(), "text", "\nsecond line").unwrap();
+    ui.update(300.0, 200.0);
+    let lines = |ui: &Ui| ui.layout(ui.find("t").unwrap()).unwrap().text.as_ref().unwrap().lines.clone();
+    let l = lines(&ui);
+    assert_eq!(l.len(), 2);
+    // the box stands on the baseline: 50 above it, the descent below
+    assert_eq!(l[0].baseline, 50.0);
+    assert!(l[0].height > 50.0 && l[1].height == 20.0, "{l:?}");
+    let tall = ui.find("tall").unwrap();
+    assert_eq!(ui.layout(tall).unwrap().rect.y, 0.0);
+    ui.set(tall, "height", 30).unwrap();
+    assert!(ui.update(300.0, 200.0).relayout);
+    assert_eq!(lines(&ui)[0].baseline, 30.0, "no stale cached text layout");
+    assert_eq!(ui.layout(ui.find("t").unwrap()).unwrap().rect.height, (lines(&ui)[0].height + 20.0).ceil());
+    // vertical-align: top hangs the box from the line top; the text keeps its place
+    ui.set(tall, "vertical-align", "top").unwrap();
+    ui.update(300.0, 200.0);
+    let l = lines(&ui);
+    assert_eq!((l[0].height, ui.layout(tall).unwrap().rect.y), (30.0, 0.0));
+    assert!(l[0].baseline < 20.0);
+    // middle: centered a little above the baseline
+    ui.set(tall, "vertical-align", "middle").unwrap();
+    ui.update(300.0, 200.0);
+    let (l, r) = (lines(&ui), ui.layout(tall).unwrap().rect);
+    let mid = r.y + r.height / 2.0;
+    assert!(mid < l[0].baseline && mid > l[0].baseline - 8.0, "{mid} {l:?}");
+}
+
+#[test]
+fn icons_and_wide_boxes_in_text() {
+    let mut ui = Ui::with_threads(1);
+    ui.add_svg("ok", SQUARE_ICON).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 200; flex-direction: column; align-items: flex-start">
+                 <text id="a" style="font-size: 16">Status <svg id="icon" src="ok" style="width: 12; height: 12; color: #ff0000"/> fine</text>
+                 <text id="b" style="font-size: 16; width: 120">x <box id="wide" style="display: inline-block; background-color: #204020"><text>one two three four five six seven</text></box></text>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert!(ui.take_warnings().is_empty());
+    let a = ui.layout(ui.find("a").unwrap()).unwrap().clone();
+    let icon = ui.layout(ui.find("icon").unwrap()).unwrap().rect;
+    let line = a.text.as_ref().unwrap().lines[0];
+    // a small icon stands on the baseline and leaves the line height alone
+    assert_eq!((icon.width, icon.height), (12.0, 12.0));
+    assert_eq!(line.height, 20.0);
+    assert!((icon.y + 12.0 - (a.content.y + line.baseline)).abs() <= 0.5);
+    assert_eq!(s.pixel(icon.x as u32 + 2, icon.y as u32 + 2), 0xFFFF_0000);
+    // a box wider than the text is laid out again at the text's width: its own text wraps
+    let b = ui.layout(ui.find("b").unwrap()).unwrap().clone();
+    let wide = ui.layout(ui.find("wide").unwrap()).unwrap().rect;
+    assert_eq!(wide.width, 120.0);
+    assert!(wide.height >= 40.0, "{wide:?}");
+    assert_eq!(wide.x, b.content.x);
+    assert!(b.rect.height >= wide.height + 20.0, "x on the first line, the box below: {:?}", b.rect);
 }

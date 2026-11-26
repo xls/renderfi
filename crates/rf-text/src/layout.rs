@@ -16,6 +16,11 @@
 //!   cluster; each later character becomes an invisible *continuation glyph*
 //!   (the space glyph) at an even share of the ligature's advance, so carets
 //!   inside a ligature still work. Line breaking only looks at characters.
+//! - Inline boxes ([`crate::InlineBox`]) are items without a glyph. They take
+//!   no text bytes, never kern or join a ligature, and break like a letter:
+//!   a line breaks next to a box only where the text there can break (a
+//!   space, a hyphen) or when nothing else fits. Carets and hit testing do
+//!   not see them.
 //! - `LineInfo::end` excludes the line break characters; for soft-wrapped lines
 //!   `end` equals the next line's `start`, and that offset belongs to the next line.
 
@@ -32,6 +37,9 @@ const F_DIGIT: u16 = 64;
 const F_LIG: u16 = 128;
 /// Never part of a substitution (tabs, controls).
 const F_NOSUB: u16 = 256;
+/// An inline box (no glyph). The boxes are in text order, so the n-th such
+/// item is the n-th box.
+const F_INLINE: u16 = 512;
 /// Items that end a substitution run.
 const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB;
 
@@ -132,6 +140,7 @@ fn can_break_before(prev: &Item, cur: &Item) -> bool {
 struct Ctx<'a> {
     fonts: &'a FontCollection,
     spans: &'a [Span<'a>],
+    inlines: &'a [InlineBox],
     fdata: Vec<FontData<'a>>,
     missing: FontData<'a>,
     default_style: TextStyle,
@@ -189,11 +198,18 @@ impl KernCache {
     }
 }
 
-pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions, features: &Features) -> TextLayout {
+pub(crate) fn layout(
+    fonts: &FontCollection,
+    spans: &[Span],
+    inlines: &[InlineBox],
+    options: &LayoutOptions,
+    features: &Features,
+) -> TextLayout {
     let gsub_mask = features.gsub_mask();
     let ctx = Ctx {
         fonts,
         spans,
+        inlines,
         fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask)).collect(),
         missing: FontData::new(None, 0),
         default_style: TextStyle::default(),
@@ -225,6 +241,17 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
         });
     };
 
+    // Inline boxes that sit at or before `upto` and are not placed yet.
+    let mut next_inline = 0usize;
+    let mut push_inlines = |items: &mut Vec<Item>, upto: usize, style: u32| {
+        while let Some(b) = inlines.get(next_inline).filter(|b| b.offset <= upto) {
+            // no font: it never kerns; F_NOSUB: it ends ligature runs
+            let flags = F_INLINE | F_NOSUB;
+            items.push(Item { cluster: upto.min(text_len), advance: b.width.max(0.0), kern: 0.0, font: u32::MAX, style, glyph: 0, flags });
+            next_inline += 1;
+        }
+    };
+
     for (si, span) in spans.iter().enumerate() {
         let si = si as u32;
         let st = span.style;
@@ -233,6 +260,9 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
         }
         for (bi, ch) in span.text.char_indices() {
             let cluster = base + bi;
+            if !inlines.is_empty() {
+                push_inlines(&mut items, cluster, si);
+            }
             if ch == '\n' && skip_lf {
                 skip_lf = false;
                 continue;
@@ -309,6 +339,7 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
         base += span.text.len();
     }
     let end_style = if spans.is_empty() { spans.len() as u32 } else { last_style };
+    push_inlines(&mut items, usize::MAX, end_style);
     push_term(&mut items, text_len, end_style, &ctx);
     para_ends.push(items.len());
 
@@ -317,8 +348,14 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
     }
     apply_kerning(&ctx, &mut items, &mut kern_cache);
 
-    let mut out =
-        TextLayout { glyphs: Vec::with_capacity(items.len()), lines: Vec::new(), width: 0.0, height: 0.0, text_len };
+    let mut out = TextLayout {
+        glyphs: Vec::with_capacity(items.len()),
+        lines: Vec::new(),
+        inlines: Vec::with_capacity(inlines.len()),
+        width: 0.0,
+        height: 0.0,
+        text_len,
+    };
     let max_w = options.max_width;
     let mut ps = 0usize;
     for &pe in &para_ends {
@@ -331,7 +368,8 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
     out.width = width;
     if options.align != TextAlign::Start {
         let avail = max_w.unwrap_or(width);
-        for line in &out.lines {
+        let mut next_box = 0;
+        for (li, line) in out.lines.iter().enumerate() {
             let free = avail - line.width;
             let off = match options.align {
                 TextAlign::Start => 0.0,
@@ -343,6 +381,10 @@ pub(crate) fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOpt
                 for g in &mut out.glyphs[line.glyph_start..line.glyph_end] {
                     g.x += off;
                 }
+            }
+            while let Some(b) = out.inlines.get_mut(next_box).filter(|b| b.line == li) {
+                b.x += off;
+                next_box += 1;
             }
         }
     }
@@ -506,10 +548,29 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
     let mut max_bottom = f32::NEG_INFINITY;
     let only_term = le - ls == 1;
     let mut last_metrics: (u32, u32) = (u32::MAX, u32::MAX);
+    let inline_start = out.inlines.len();
+    // Tallest boxes that hang from the line top / stand on the line bottom.
+    let (mut top_h, mut bottom_h) = (0.0f32, 0.0f32);
     for j in ls..le {
         let it = &items[j];
         if j > ls {
             x += items[j - 1].kern;
+        }
+        if it.flags & F_INLINE != 0 {
+            let b = &ctx.inlines[out.inlines.len()];
+            out.inlines.push(InlinePos { x, y: 0.0, line: out.lines.len() });
+            x += it.advance;
+            width = x;
+            let h = b.height.max(0.0);
+            match b.align {
+                InlineAlign::Baseline(up) => {
+                    max_top = max_top.max(up);
+                    max_bottom = max_bottom.max(h - up);
+                }
+                InlineAlign::Top => top_h = top_h.max(h),
+                InlineAlign::Bottom => bottom_h = bottom_h.max(h),
+            }
+            continue;
         }
         let st = ctx.style(it.style);
         out.glyphs.push(PositionedGlyph {
@@ -540,11 +601,21 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
         max_top = 0.0;
         max_bottom = 0.0;
     }
+    // a box taller than the line makes the line grow away from its edge
+    max_bottom += (top_h - (max_top + max_bottom)).max(0.0);
+    max_top += (bottom_h - (max_top + max_bottom)).max(0.0);
     let top = out.height;
     let baseline = top + max_top;
     let height = (max_top + max_bottom).max(0.0);
     for g in &mut out.glyphs[glyph_start..] {
         g.y = baseline;
+    }
+    for (pos, b) in out.inlines[inline_start..].iter_mut().zip(&ctx.inlines[inline_start..]) {
+        pos.y = match b.align {
+            InlineAlign::Baseline(up) => baseline - up,
+            InlineAlign::Top => top,
+            InlineAlign::Bottom => top + height - b.height.max(0.0),
+        };
     }
     let start = items[ls].cluster;
     let end = if le < pe { items[le].cluster } else { items[pe - 1].cluster };

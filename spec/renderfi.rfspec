@@ -485,7 +485,7 @@ end
 # ---------------------------------------------------------------------------
 
 type node "Base of every UI node: CSS box model + flexbox."
-  prop display enum(flex|block|grid|none) flex flags=layout "flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting)."
+  prop display enum(flex|block|grid|none|inline|inline-block|inline-flex) flex flags=layout "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."
   prop position enum(relative|absolute) relative flags=layout ""
   prop left length auto flags=layout,animatable "Inset for absolute positioning."
   prop top length auto flags=layout,animatable ""
@@ -533,6 +533,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop text-align enum(start|center|end) start flags=layout,inherited ""
   prop white-space enum(normal|nowrap) normal flags=layout,inherited "nowrap keeps text on one line."
+  prop vertical-align enum(baseline|middle|top|bottom) baseline flags=layout "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
@@ -559,7 +560,7 @@ end
 type box : node "A rectangle that lays out its children (like an HTML div)."
 end
 
-type text : node "A run of text (wraps to its width)."
+type text : node "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does."
   prop text string "" flags=layout "UTF-8 content. Shown when text-key is empty or has no translation."
   prop text-key string "" flags=layout "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args."
   prop text-args string "" flags=layout "Placeholder values for text-key, as 'name=value; other=value'."

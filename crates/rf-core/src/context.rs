@@ -313,7 +313,7 @@ impl Context {
     /// where "not set" must not mean "use the base default".
     pub fn type_default(&self, node: NodeId, prop: Atom) -> Option<Value> {
         let info = self.type_info(node)?.property(prop)?;
-        (Some(info.declared_by) != self.registry.find(crate::builtin::atoms::NODE)).then(|| info.default.clone())
+        (Some(info.declared_by) != self.registry.node_type()).then(|| info.default.clone())
     }
 
     /// Explicitly set value only (no default).

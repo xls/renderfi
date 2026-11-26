@@ -380,8 +380,9 @@ pub trait LayoutTree {
 /// - The layout mode of a container comes from its `display`; any child can
 ///   use any mode. A child with no children is a leaf and is sized through
 ///   `measure`, except a grid, whose explicit tracks give it a size.
-/// - Block (`Display::Block`): every child is block-level (no inline
-///   formatting yet). Auto widths fill the parent; when nothing fills them
+/// - Block (`Display::Block`): every child is block-level (inline
+///   formatting is not done here: renderfi lays out boxes in text itself).
+///   Auto widths fill the parent; when nothing fills them
 ///   (root of a flex item, grid item) they are fit-content. Vertical margins
 ///   collapse between siblings, through a block's top/bottom edge (no
 ///   border/padding there; for the bottom also auto height and no min-height)

@@ -133,6 +133,8 @@ pub struct PropDesc {
 pub struct Registry {
     types: Vec<Arc<TypeInfo>>,
     by_name: HashMap<Atom, TypeId>,
+    /// The `node` type, kept here because style code asks for it per property.
+    node: Option<TypeId>,
 }
 
 impl Registry {
@@ -220,6 +222,9 @@ impl Registry {
         } else {
             self.types.push(info);
             self.by_name.insert(name, id);
+            if name == crate::builtin::atoms::NODE {
+                self.node = Some(id);
+            }
         }
         Ok(id)
     }
@@ -229,6 +234,11 @@ impl Registry {
             return None;
         }
         self.types.get(id.0 as usize - 1)
+    }
+
+    /// The base type `node` (same as `find(atoms::NODE)`, without the lookup).
+    pub fn node_type(&self) -> Option<TypeId> {
+        self.node
     }
 
     pub fn find(&self, name: Atom) -> Option<TypeId> {
