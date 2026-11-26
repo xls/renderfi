@@ -28,7 +28,9 @@ const GIT_W: f32 = 4.0;
 const BAR_W: f32 = 12.0;
 const MINIMAP_W: f32 = 96.0;
 /// Pixels per minimap line.
-const MINIMAP_LH: f32 = 2.0;
+const MINIMAP_LH: f32 = 3.0;
+/// Rows per minimap tile.
+const TILE_ROWS: usize = 64;
 const POPUP_ROWS: usize = 10;
 const HOVER_DELAY: f64 = 0.5;
 const DOUBLE_CLICK: f64 = 0.4;
@@ -142,17 +144,35 @@ impl Metrics for Measure<'_> {
     }
 }
 
-/// The minimap: one low-resolution picture of the rows around the view,
-/// a few pixels per line, changed only where lines changed or scrolled in.
+/// One piece of the minimap: `TILE_ROWS` rows as a small picture.
+struct Tile {
+    image: Arc<Image>,
+    pixels: Vec<u32>,
+    /// Rows that have their final colors.
+    drawn: Vec<bool>,
+}
+
+/// The minimap: low-resolution pictures of the rows, a few pixels per
+/// line, in tiles of whole rows. Scrolling shows other tiles; an edit
+/// draws its own rows again (and the tiles after it when lines came or
+/// went). Each tile is one image, so a change uploads one small picture.
 #[derive(Default)]
 struct Minimap {
-    image: Option<Arc<Image>>,
-    pixels: Vec<u32>,
-    width: u32,
-    rows: u32,
-    /// The first row drawn, and which rows have their final colors.
+    tiles: std::collections::HashMap<usize, Tile>,
+    /// The first row shown (for clicks).
     first: usize,
-    drawn: Vec<bool>,
+}
+
+impl Minimap {
+    fn clear(&mut self) {
+        self.tiles.clear();
+    }
+}
+
+/// `c` with alpha `a`, premultiplied (as images want it).
+fn premul(c: u32, a: u32) -> u32 {
+    let m = |s: u32| ((c >> s & 0xFF) * a / 255) << s;
+    (a << 24) | m(16) | m(8) | m(0)
 }
 
 /// The `code-editor` widget.
@@ -246,7 +266,7 @@ impl CodeEditor {
         if has("language") {
             let lang = cx.prop_string("language");
             self.doc.set_grammar(rf_syntax::grammar(&lang));
-            self.minimap.drawn.clear();
+            self.minimap.clear();
         }
         if has("text") && changed.is_some() {
             let text = cx.prop_string("text");
@@ -268,7 +288,7 @@ impl CodeEditor {
         self.max_w = 0.0;
         self.completion = None;
         self.signature = None;
-        self.minimap.drawn.clear();
+        self.minimap.clear();
     }
 
     // ---- geometry ----------------------------------------------------------
@@ -733,7 +753,7 @@ impl CodeEditor {
             } else if x >= gw - FOLD_W - GIT_W {
                 if self.doc.toggle_fold(line) {
                     self.doc.carets_out_of_folds();
-                    self.minimap.drawn.clear();
+                    self.minimap.clear();
                 }
             } else {
                 // a click on a line number selects the line
@@ -898,7 +918,6 @@ impl CodeEditor {
                     again = true;
                 } else {
                     self.working = false;
-                    self.minimap.drawn.clear();
                     cx.request_repaint();
                 }
             } else {
@@ -1064,6 +1083,7 @@ impl CodeEditor {
         let prim_line = self.doc.pos(prim.head).line;
         let bracket = if self.doc.sels.len() == 1 && prim.is_empty() { self.doc.matching_bracket(prim.head) } else { None };
         let mut toks: Vec<Token> = Vec::new();
+        let mut line_toks: Vec<Vec<Token>> = Vec::with_capacity(lines.len());
         let mut runs: Vec<(usize, u32)> = Vec::new();
 
         // ---- gutter
@@ -1124,6 +1144,8 @@ impl CodeEditor {
             let y = self.row_y(r0 + i);
             toks.clear();
             self.doc.tokens_of(line, &mut toks);
+            // (kept for the fold markers)
+            line_toks.push(toks.clone());
             let text = self.doc.line(line);
             let lay = lay_line(p, text);
             self.max_w = self.max_w.max(lay.width());
@@ -1268,12 +1290,8 @@ impl CodeEditor {
         // ---- fold markers
         for (i, &line) in lines.iter().enumerate() {
             let folded = self.doc.folds.folded_end(line).is_some();
-            if !folded {
-                toks.clear();
-                self.doc.tokens_of(line, &mut toks);
-                if !self.doc.foldable(line, &toks) {
-                    continue;
-                }
+            if !folded && !self.doc.foldable(line, &line_toks[i]) {
+                continue;
             }
             let y = self.row_y(r0 + i);
             let (fx, my) = (gw - GIT_W - FOLD_W / 2.0 - 1.0, y + self.lh / 2.0);
@@ -1401,104 +1419,90 @@ impl CodeEditor {
         let max_first = total.saturating_sub(rows_fit);
         let frac = if self.max_scroll_y() > 0.0 { self.scroll_y / self.max_scroll_y() } else { 0.0 };
         let first = ((frac * max_first as f64).round() as usize).min(max_first);
-        let mm = &mut self.minimap;
-        let (wpx, hpx) = (MINIMAP_W as u32, (rows_fit as f32 * MINIMAP_LH) as u32);
-        if mm.width != wpx || mm.rows != rows_fit as u32 || mm.drawn.len() != rows_fit {
-            mm.width = wpx;
-            mm.rows = rows_fit as u32;
-            mm.pixels = vec![0; (wpx * hpx) as usize];
-            mm.drawn = vec![false; rows_fit];
-        }
-        // scrolled: move the rows that stay
-        if first != mm.first {
-            let d = first as isize - mm.first as isize;
-            let row_px = (wpx as f32 * MINIMAP_LH) as usize;
-            if d.unsigned_abs() < rows_fit {
-                if d > 0 {
-                    let d = d as usize;
-                    mm.pixels.copy_within(d * row_px.., 0);
-                    mm.drawn.copy_within(d.., 0);
-                    for k in rows_fit - d..rows_fit {
-                        mm.drawn[k] = false;
-                    }
-                } else {
-                    let d = (-d) as usize;
-                    mm.pixels.copy_within(..(rows_fit - d) * row_px, d * row_px);
-                    mm.drawn.copy_within(..rows_fit - d, d);
-                    for k in 0..d {
-                        mm.drawn[k] = false;
+        self.minimap.first = first;
+        // lines the highlighter colored again: their rows again
+        if let Some((a, b)) = self.doc.hl.as_mut().and_then(|h| h.take_restyled()) {
+            let (ra, rb) = (self.doc.folds.row_of(a), self.doc.folds.row_of(b));
+            for t in ra / TILE_ROWS..=rb / TILE_ROWS {
+                if let Some(tile) = self.minimap.tiles.get_mut(&t) {
+                    for k in 0..TILE_ROWS {
+                        let r = t * TILE_ROWS + k;
+                        if r >= ra && r <= rb {
+                            tile.drawn[k] = false;
+                        }
                     }
                 }
-            } else {
-                mm.drawn.iter_mut().for_each(|x| *x = false);
             }
-            mm.first = first;
         }
-        // changed lines: draw again (a change of the line count moves the rest)
+        // changed lines: their rows again; when lines came or went, every tile after
         if let Some(c) = changes {
-            let from = self.doc.folds.row_of(c.first).saturating_sub(first);
-            let all = c.removed != c.inserted;
-            for k in from.min(rows_fit)..rows_fit {
-                if all || k <= from + c.inserted {
-                    mm.drawn[k] = false;
+            let r0 = self.doc.folds.row_of(c.first);
+            if c.removed != c.inserted {
+                self.minimap.tiles.retain(|&t, _| (t + 1) * TILE_ROWS <= r0);
+            } else {
+                for r in r0..r0 + c.inserted.max(1) {
+                    if let Some(t) = self.minimap.tiles.get_mut(&(r / TILE_ROWS)) {
+                        t.drawn[r % TILE_ROWS] = false;
+                    }
                 }
             }
+        }
+        let wpx = MINIMAP_W as u32;
+        let tile_h = (TILE_ROWS as f32 * MINIMAP_LH) as u32;
+        let row_px = (wpx as f32 * MINIMAP_LH) as usize;
+        let (t0, t1) = (first / TILE_ROWS, (first + rows_fit) / TILE_ROWS);
+        // tiles far from the view go
+        if self.minimap.tiles.len() > 2 * (t1 - t0 + 1) + 8 {
+            self.minimap.tiles.retain(|&t, _| t + 4 >= t0 && t <= t1 + 4);
         }
         let valid = self.doc.hl.as_ref().map_or(usize::MAX, |h| h.valid_lines());
         let mut toks = Vec::new();
-        let mut changed = false;
-        for k in 0..rows_fit {
-            if self.minimap.drawn[k] {
-                continue;
-            }
-            changed = true;
-            let row = first + k;
-            let base = (k as f32 * MINIMAP_LH) as usize * wpx as usize;
-            let row_px = (wpx as f32 * MINIMAP_LH) as usize;
-            for px in &mut self.minimap.pixels[base..base + row_px] {
-                *px = 0;
-            }
-            if row >= total {
-                self.minimap.drawn[k] = true;
-                continue;
-            }
-            let line = self.doc.folds.line_of(row);
-            let exact = self.doc.tokens_of(line, &mut toks) && line < valid;
-            let text = self.doc.line(line);
-            let mut at = 0usize;
-            let mut colx = 0u32;
-            for t in &toks {
-                let c = col.tokens[t.kind as usize];
-                for ch in text[at.min(text.len())..(t.end as usize).min(text.len())].chars() {
-                    let w = if ch == '\t' { 4 } else { 1 };
-                    if !ch.is_whitespace() && colx < wpx {
-                        // the line's pixel row (the second pixel row is the gap)
-                        self.minimap.pixels[base + colx as usize] = (c & 0x00FF_FFFF) | 0xC000_0000;
-                    }
-                    colx += w;
-                }
-                at = t.end as usize;
-            }
-            if toks.is_empty() {
-                for (i, ch) in text.chars().take(wpx as usize).enumerate() {
-                    if !ch.is_whitespace() {
-                        self.minimap.pixels[base + i] = (col.fg & 0x00FF_FFFF) | 0xA000_0000;
-                    }
-                }
-            }
-            self.minimap.drawn[k] = exact || toks.is_empty();
-        }
-        let mm = &mut self.minimap;
-        if changed || mm.image.is_none() {
-            let img = match &mm.image {
-                Some(old) => old.next(wpx, hpx, mm.pixels.clone()),
-                None => Image::new(wpx, hpx, mm.pixels.clone()),
-            };
-            mm.image = Some(Arc::new(img));
-        }
         p.rect(Rect::new(x, 0.0, MINIMAP_W, h), col.bg);
-        if let Some(img) = &mm.image {
-            p.draw_image(img, Rect::new(x, 0.0, wpx as f32, hpx as f32));
+        for t in t0..=t1 {
+            let tile = self.minimap.tiles.remove(&t);
+            let mut tile = tile.unwrap_or_else(|| Tile { image: Arc::new(Image::new(wpx, tile_h, Vec::new())), pixels: vec![0; (wpx * tile_h) as usize], drawn: vec![false; TILE_ROWS] });
+            let mut changed = false;
+            for k in 0..TILE_ROWS {
+                if tile.drawn[k] {
+                    continue;
+                }
+                changed = true;
+                let row = t * TILE_ROWS + k;
+                let base = k * row_px;
+                tile.pixels[base..base + row_px].fill(0);
+                if row >= total {
+                    tile.drawn[k] = true;
+                    continue;
+                }
+                let line = self.doc.folds.line_of(row);
+                let exact = self.doc.tokens_of(line, &mut toks) && line < valid;
+                let text = self.doc.line(line);
+                let mut at = 0usize;
+                let mut colx = 0u32;
+                let mut put = |colx: u32, c: u32| {
+                    // two pixel rows per line, then a gap
+                    tile.pixels[base + colx as usize] = c;
+                    tile.pixels[base + (wpx + colx) as usize] = c;
+                };
+                let plain = [Token { end: text.len() as u32, kind: Kind::Plain }];
+                for tk in if toks.is_empty() { &plain[..] } else { &toks[..] } {
+                    let c = premul(col.tokens[tk.kind as usize], 0xC0);
+                    for ch in text[at.min(text.len())..(tk.end as usize).min(text.len())].chars() {
+                        if !ch.is_whitespace() && colx < wpx {
+                            put(colx, c);
+                        }
+                        colx += if ch == '\t' { 4 } else { 1 };
+                    }
+                    at = tk.end as usize;
+                }
+                tile.drawn[k] = exact;
+            }
+            if changed {
+                tile.image = Arc::new(tile.image.next(wpx, tile_h, tile.pixels.clone()));
+            }
+            let y = (t * TILE_ROWS) as f32 * MINIMAP_LH - first as f32 * MINIMAP_LH;
+            p.draw_image(&tile.image, Rect::new(x, y, wpx as f32, tile_h as f32));
+            self.minimap.tiles.insert(t, tile);
         }
         // the part in view
         let top = ((self.scroll_y / self.lh as f64) - first as f64) as f32 * MINIMAP_LH;

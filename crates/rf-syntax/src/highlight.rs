@@ -108,6 +108,8 @@ pub struct Highlighter {
     caches: Vec<Cache>,
     stack: Vec<u16>,
     scratch: Vec<Token>,
+    /// Lines tokenized again since the last `take_restyled`.
+    restyled: Option<(usize, usize)>,
     /// Lines tokenized (for tests and timings).
     pub lines_tokenized: u64,
 }
@@ -128,6 +130,7 @@ impl Highlighter {
             caches: Vec::new(),
             stack: Vec::new(),
             scratch: Vec::new(),
+            restyled: None,
             lines_tokenized: 0,
         }
     }
@@ -219,6 +222,7 @@ impl Highlighter {
                 let id = self.intern(&stack);
                 let old = self.ends.get(i);
                 self.ends.set(i, id);
+                self.restyled = Some(self.restyled.map_or((i, i), |(a, b)| (a.min(i), b.max(i))));
                 self.valid = i + 1;
                 done += 1;
                 while self.dirty.first().is_some_and(|&d| d <= i) {
@@ -240,6 +244,13 @@ impl Highlighter {
         self.scratch = toks;
         self.stack = stack;
         self.valid >= upto
+    }
+
+    /// The lines tokenized by [`Highlighter::update`] since the last call
+    /// (first, last): their colors may have changed (a view that keeps
+    /// colored lines, such as a minimap, draws them again).
+    pub fn take_restyled(&mut self) -> Option<(usize, usize)> {
+        self.restyled.take()
     }
 
     /// The tokens of line `line` (its text without the `\n`), added to
