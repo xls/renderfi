@@ -12,6 +12,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-bundle",
  "rf-platform",
  "rf-profiler",
  "rf-render",
@@ -20,11 +21,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "multiwindow"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "nodegraph"
 version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-app",
+ "rf-bundle",
  "rf-platform",
  "rf-widgets",
 ]
@@ -34,7 +45,9 @@ name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-app",
+ "rf-bundle",
  "rf-core",
+ "rf-http",
  "rf-image",
  "rf-layout",
  "rf-markup",
@@ -71,6 +84,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-bundle"
+version = "0.1.0"
+dependencies = [
+ "rf-image",
+]
+
+[[package]]
 name = "rf-capi"
 version = "0.1.0"
 dependencies = [
@@ -92,6 +112,13 @@ version = "0.1.0"
 [[package]]
 name = "rf-gen"
 version = "0.1.0"
+
+[[package]]
+name = "rf-http"
+version = "0.1.0"
+dependencies = [
+ "rf-syslib",
+]
 
 [[package]]
 name = "rf-image"
@@ -123,6 +150,9 @@ dependencies = [
 [[package]]
 name = "rf-platform"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-profiler"
@@ -147,6 +177,10 @@ dependencies = [
 
 [[package]]
 name = "rf-svg"
+version = "0.1.0"
+
+[[package]]
+name = "rf-syslib"
 version = "0.1.0"
 
 [[package]]

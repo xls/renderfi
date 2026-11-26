@@ -11,28 +11,66 @@ use std::sync::Arc;
 
 impl Ui {
     /// Parse markup and build its single root element (not attached anywhere).
-    /// `<style>` blocks become a stylesheet named after the new root.
-    /// On any error nothing is created and all problems are returned.
+    /// `<style>` blocks and `<link rel="stylesheet">` files become a
+    /// stylesheet named after the new root; `<include src>` files are put in
+    /// place (assets/refs.rs). On any error nothing is created and all
+    /// problems are returned. Problems with other files are warnings.
     pub fn load_markup(&mut self, src: &str) -> Result<NodeId, Vec<Diagnostic>> {
-        let doc = Arc::new(rf_markup::parse_document(src)?);
+        self.load_markup_from(src, None)
+    }
+
+    /// Like [`Ui::load_markup`], from an asset file. Paths in it are from
+    /// the asset root. With a folder as the source the file is watched:
+    /// when it (or a file it includes) changes, it is built again and put
+    /// in place of the old tree (`AssetEvent::MarkupReplaced`). A URL
+    /// returns an `include` node that gets the content when it arrives.
+    pub fn load_markup_file(&mut self, path: &str) -> Result<NodeId, Vec<Diagnostic>> {
+        let start = Pos { line: 1, col: 1 };
+        let path = crate::assets::resolve(None, path).map_err(|e| vec![diag(start, e)])?;
+        if !self.assets.is_sync(&path) {
+            let node = self.ctx.create(atoms::INCLUDE).map_err(|e| vec![diag(start, e.to_string())])?;
+            let _ = self.ctx.set(node, atoms::SRC, path.as_str());
+            self.assets.new_includes.push(node);
+            self.finish_includes(node, Vec::new());
+            return Ok(node);
+        }
+        let text = self.read_asset(&path).ok_or_else(|| vec![diag(start, format!("{path}: not found in the assets"))])?;
+        self.load_markup_from(&String::from_utf8_lossy(&text), Some(&path))
+    }
+
+    pub(crate) fn load_markup_from(&mut self, src: &str, file: Option<&str>) -> Result<NodeId, Vec<Diagnostic>> {
+        let in_file = |mut d: Vec<Diagnostic>| {
+            if let Some(f) = file {
+                d.iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
+            }
+            d
+        };
+        let doc = rf_markup::parse_document(src).map_err(in_file)?;
+        self.assets.new_includes.clear();
+        let (doc, files, notes) = self.expand_includes(doc, file);
+        let doc = Arc::new(doc);
         let roots: Vec<usize> = doc.roots.iter().copied().filter(|&i| matches!(doc.nodes[i].kind, NodeKind::Element { .. })).collect();
         if roots.len() != 1 {
             let pos = roots.get(1).map_or(Pos { line: 1, col: 1 }, |&i| doc.nodes[i].pos);
-            return Err(vec![diag(pos, format!("markup must have exactly one root element, found {}; wrap them in <box>", roots.len()))]);
+            return Err(in_file(vec![diag(pos, format!("markup must have exactly one root element, found {}; wrap them in <box>", roots.len()))]));
         }
         let mut errors = Vec::new();
         let mut created = Vec::new();
         let root = self.build_element(&doc, roots[0], &mut errors, &mut created);
         match root {
             Some(root) if errors.is_empty() => {
-                if !doc.stylesheets.is_empty() {
-                    let mut merged = rf_markup::Stylesheet::default();
-                    for s in &doc.stylesheets {
-                        merged.rules.extend(s.rules.iter().cloned());
-                        merged.keyframes.extend(s.keyframes.iter().cloned());
+                self.markup_sheets(sheet_name(root), doc.stylesheets.clone(), file, root);
+                if let Some(f) = file.filter(|f| self.assets.is_sync(f)) {
+                    // hot reload (assets/watch.rs)
+                    self.assets.markup.insert(root, f.to_string());
+                    for p in std::iter::once(f.to_string()).chain(files) {
+                        self.watch_file(&p, crate::assets::Use::Markup(root));
                     }
-                    self.put_stylesheet(&sheet_name(root), merged);
                 }
+                let saved = std::mem::take(&mut self.assets.chain);
+                self.assets.chain = file.map(|f| vec![f.to_string()]).unwrap_or_default();
+                self.finish_includes(root, notes);
+                self.assets.chain = saved;
                 Ok(root)
             }
             _ => {
@@ -40,7 +78,8 @@ impl Ui {
                 for n in created {
                     let _ = self.ctx.destroy(n);
                 }
-                Err(errors)
+                self.assets.new_includes.clear();
+                Err(in_file(errors))
             }
         }
     }
@@ -49,6 +88,34 @@ impl Ui {
     /// (same parent position, root status kept). On errors `old` stays.
     pub fn reload_markup(&mut self, old: NodeId, src: &str) -> Result<NodeId, Vec<Diagnostic>> {
         let new = self.load_markup(src)?;
+        self.replace_tree(old, new);
+        Ok(new)
+    }
+
+    /// Build the file of a root from `load_markup_file` again (it changed).
+    pub(crate) fn reload_markup_file(&mut self, old: NodeId) {
+        let Some(path) = self.assets.markup.get(&old).cloned() else { return };
+        if self.ctx.node(old).is_none() {
+            self.assets.markup.remove(&old);
+            return;
+        }
+        let Some(text) = self.read_asset(&path) else { return };
+        match self.load_markup_from(&String::from_utf8_lossy(&text), Some(&path)) {
+            Ok(new) => {
+                self.replace_tree(old, new);
+                self.assets.markup.remove(&old);
+                self.asset_event(crate::AssetEvent::MarkupReplaced { path, old, new });
+            }
+            Err(diags) => {
+                for d in diags {
+                    self.assets_warn(format!("{}:{}: {}", path, d.pos, d.message.trim_start_matches(&format!("{path}: "))));
+                }
+            }
+        }
+    }
+
+    /// Put `new` in place of `old` and destroy `old`.
+    fn replace_tree(&mut self, old: NodeId, new: NodeId) {
         let parent = self.ctx.node(old).and_then(|n| n.parent);
         let was_root = self.ctx.root() == Some(old);
         if let Some(p) = parent {
@@ -65,7 +132,19 @@ impl Ui {
         }
         self.remove_stylesheet(&sheet_name(old));
         let _ = self.ctx.destroy(old);
-        Ok(new)
+    }
+
+    /// The element children of markup node `i` as a template. One row is
+    /// built and thrown away now, to report template errors at load time.
+    fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
+        let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
+        let template = Arc::new(Template { doc: doc.clone(), children });
+        let mut check = Vec::new();
+        for n in self.instantiate(&template, "item.check", &mut check) {
+            let _ = self.ctx.destroy(n);
+        }
+        errors.extend(check);
+        template
     }
 
     pub(crate) fn build_element(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
@@ -75,11 +154,16 @@ impl Ui {
             Ok(n) => n,
             Err(_) => {
                 let known: Vec<String> = self.type_names();
-                errors.push(diag(mnode.pos, format!("unknown element <{tag}>{}", suggest(tag, &known))));
+                let file = doc.file_of(i).map(|f| format!("{f}: ")).unwrap_or_default();
+                errors.push(diag(mnode.pos, format!("{file}unknown element <{tag}>{}", suggest(tag, &known))));
                 return None;
             }
         };
         created.push(node);
+        if self.is_type(node, atoms::INCLUDE) {
+            self.assets.new_includes.push(node); // loaded later (assets/refs.rs)
+        }
+        let first_error = errors.len();
         let is_repeat = self.is_type(node, atoms::REPEAT);
         let mut each = None;
 
@@ -110,6 +194,11 @@ impl Ui {
             }
         }
 
+        if let Some(f) = doc.file_of(i) {
+            // problems in an included file name the file
+            errors[first_error..].iter_mut().for_each(|d| d.message = format!("{f}: {}", d.message));
+        }
+
         if is_repeat {
             // the children are a template, built once per row of the list
             let Some((Some(path), _)) = each else {
@@ -117,15 +206,15 @@ impl Ui {
                 errors.push(diag(pos, "<repeat> needs each={list.path} (a data path)".into()));
                 return Some(node);
             };
-            let children: Vec<usize> = mnode.children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
-            let template = Arc::new(Template { doc: doc.clone(), children });
-            // build one row now to report template errors at load time
-            let mut check = Vec::new();
-            for n in self.instantiate(&template, "item.check", &mut check) {
-                let _ = self.ctx.destroy(n);
-            }
-            errors.extend(check);
+            let template = self.template_of(doc, i, errors);
             self.add_repeat(node, &path, template);
+            return Some(node);
+        }
+
+        if !self.data.template_types.is_empty() && self.ctx.node(node).is_some_and(|n| self.data.template_types.contains(&n.ty)) {
+            // the children are a template that a widget builds per row
+            let template = self.template_of(doc, i, errors);
+            self.add_template(node, template);
             return Some(node);
         }
 

@@ -319,6 +319,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            "link" => self.link(pos, attrs, self_closing),
             _ => {
                 for a in &attrs {
                     if a.name == "style"
@@ -337,6 +338,41 @@ impl<'a> Parser<'a> {
                     self.stack.push(Open { node, tag, pos });
                 }
             }
+        }
+    }
+
+    /// `<link rel="stylesheet" href="file.css"/>`: a stylesheet with one
+    /// import, in document order with the `<style>` blocks.
+    fn link(&mut self, pos: Pos, attrs: Vec<Attr>, self_closing: bool) {
+        let get = |name: &str| {
+            attrs.iter().find(|a| a.name == name).and_then(|a| match &a.value {
+                AttrValue::String(s) => Some(s.clone()),
+                _ => None,
+            })
+        };
+        if !self_closing {
+            // <link> is a void element: allow an optional </link> right after it
+            let save = self.c.clone();
+            self.c.skip_ws();
+            if !self.c.eat("</link>") {
+                self.c = save;
+            }
+        }
+        if get("rel").as_deref() != Some("stylesheet") {
+            self.error(pos, "<link> needs rel=\"stylesheet\" (other links are not supported)");
+            return;
+        }
+        for a in &attrs {
+            if !matches!(a.name.as_str(), "rel" | "href" | "on-load" | "on-error") {
+                self.error(a.pos, format!("unknown attribute '{}' in <link>; it takes rel, href, on-load and on-error", a.name));
+            }
+        }
+        match get("href").filter(|h| !h.trim().is_empty()) {
+            Some(href) => {
+                let import = crate::Import { href: href.trim().to_string(), pos, on_load: get("on-load"), on_error: get("on-error") };
+                self.doc.stylesheets.push(Stylesheet { imports: vec![import], ..Default::default() });
+            }
+            None => self.error(pos, "<link> needs href=\"file.css\""),
         }
     }
 

@@ -1,7 +1,9 @@
 //! Python emitter: a `ctypes` binding generated from the spec.
 //!
-//! Raw layer only (structs, enums, functions with exact signatures), plus a
-//! few helpers for strings and values. A friendlier wrapper can sit on top.
+//! The raw layer (structs, enums, functions with exact signatures), a few
+//! helpers for strings and values, and a helper for native widgets
+//! (`native_widget.py`: a base class, wrappers for the callback handles and
+//! `register_native_widget`, which keeps the ctypes callbacks alive).
 
 use crate::spec::{CType, Item, Spec};
 use std::fmt::Write;
@@ -116,5 +118,9 @@ pub fn binding(spec: &Spec) -> String {
     o.push_str("def atom(lib, ctx, name):\n    p, n = utf8(name)\n    return lib.rfIntern(ctx, p, n)\n\n");
     o.push_str("def string_value(s):\n    \"\"\"An RfValue holding a string. Keep the returned object alive while it is used.\"\"\"\n    b = s.encode(\"utf-8\")\n    v = RfValue()\n    v.type = RF_VALUE_TYPE_STRING\n    v.string = ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char))\n    v.stringLength = len(b)\n    v._keep = b\n    return v\n\n");
     o.push_str("def last_error(lib, ctx):\n    msg = ctypes.POINTER(ctypes.c_char)()\n    n = ctypes.c_size_t()\n    lib.rfGetLastError(ctx, ctypes.byref(msg), ctypes.byref(n))\n    return ctypes.string_at(msg, n.value).decode(\"utf-8\")\n");
+    // the helper for native widgets (plain Python, kept in its own file)
+    if spec.structs().any(|s| s.name == "RfNativeWidgetInfo") {
+        o.push_str(include_str!("native_widget.py"));
+    }
     o
 }
