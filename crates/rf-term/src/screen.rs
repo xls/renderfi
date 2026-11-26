@@ -3,9 +3,12 @@
 //! it directly.
 
 use crate::cell::{Attr, Cell, Color, Row, flags};
+use crate::graphics::{self, Graphics};
 use crate::parser::{Params, Perform};
 use crate::width::char_width;
 use std::collections::VecDeque;
+
+mod images;
 
 /// How mouse events are reported to the program (DECSET 9/1000/1002/1003).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,6 +144,18 @@ pub struct Screen {
     last_char: Option<char>,
     /// Bumped by every change that can change the picture.
     version: u64,
+    /// Images of the screen in use, and of the other one.
+    graphics: Graphics,
+    other_graphics: Graphics,
+    /// Cell size in device pixels.
+    cell_px: (f32, f32),
+    image_budget: usize,
+    /// Sixel scrolling (DECSDM, mode 80, reset): images go at the cursor.
+    sixel_scrolling: bool,
+    apc: images::Apc,
+    kitty: Option<graphics::kitty::Transfer>,
+    iterm: Option<images::ItermLoad>,
+    sixel: Option<graphics::sixel::Sixel>,
 }
 
 impl Screen {
@@ -172,6 +187,15 @@ impl Screen {
             view_offset: 0,
             last_char: None,
             version: 1,
+            graphics: Graphics::default(),
+            other_graphics: Graphics::default(),
+            cell_px: (10.0, 20.0),
+            image_budget: graphics::DEFAULT_BUDGET,
+            sixel_scrolling: true,
+            apc: images::Apc::Off,
+            kitty: None,
+            iterm: None,
+            sixel: None,
         }
     }
 
@@ -295,6 +319,8 @@ impl Screen {
         let (mut primary, mut alt) = if self.alt_active { (std::mem::take(&mut self.other), std::mem::take(&mut self.grid)) } else { (std::mem::take(&mut self.grid), std::mem::take(&mut self.other)) };
         let mut primary_y = if self.alt_active { self.saved[0].cursor.y } else { self.cursor.y };
         let mut alt_y = if self.alt_active { self.cursor.y } else { 0 };
+        // rows the primary and the alternate screen moved down (images follow)
+        let (mut primary_shift, mut alt_shift) = (0i64, 0i64);
         // primary: keep the cursor line on screen
         while primary.len() > rows {
             // drop empty lines below the cursor first
@@ -304,6 +330,7 @@ impl Screen {
                 let r = primary.pop_front().unwrap();
                 self.push_scrollback(r);
                 primary_y = primary_y.saturating_sub(1);
+                primary_shift -= 1;
             }
         }
         while primary.len() < rows {
@@ -312,6 +339,7 @@ impl Screen {
                     resize_row(&mut r, cols, blank);
                     primary.push_front(r);
                     primary_y += 1;
+                    primary_shift += 1;
                 }
                 None => primary.push_back(Row::new(cols, blank)),
             }
@@ -322,6 +350,7 @@ impl Screen {
             } else {
                 alt.pop_front();
                 alt_y = alt_y.saturating_sub(1);
+                alt_shift -= 1;
             }
         }
         while alt.len() < rows {
@@ -354,6 +383,9 @@ impl Screen {
             self.tabs[x] = x % 8 == 0;
         }
         self.view_offset = self.view_offset.min(self.scrollback.len());
+        let (primary_g, alt_g) = if self.alt_active { (&mut self.other_graphics, &mut self.graphics) } else { (&mut self.graphics, &mut self.other_graphics) };
+        Self::shift_images(primary_g, primary_shift, -(self.scrollback.len() as i64));
+        Self::shift_images(alt_g, alt_shift, 0);
         self.version += 1;
     }
 
@@ -398,6 +430,7 @@ impl Screen {
                 self.grid.push_back(new);
                 self.push_scrollback(old);
             }
+            self.images_scrolled_into_history(n);
             if self.view_offset > 0 {
                 // keep the scrolled-back view still
                 self.view_offset = (self.view_offset + n).min(self.scrollback.len());
@@ -408,6 +441,7 @@ impl Screen {
                 r.reset(self.cols, blank);
                 self.grid.insert(self.bottom, r);
             }
+            self.images_scrolled_in_region(self.top, self.bottom, n as isize);
         }
         self.version += 1;
     }
@@ -421,6 +455,7 @@ impl Screen {
             r.reset(self.cols, blank);
             self.grid.insert(self.top, r);
         }
+        self.images_scrolled_in_region(self.top, self.bottom, -(n as isize));
         self.version += 1;
     }
 
@@ -598,6 +633,7 @@ impl Screen {
             r.reset(self.cols, blank);
             self.grid.insert(y, r);
         }
+        self.images_scrolled_in_region(y, self.bottom, -(n as isize));
         self.cursor.x = 0;
         self.cursor.pending_wrap = false;
         self.version += 1;
@@ -615,6 +651,7 @@ impl Screen {
             r.reset(self.cols, blank);
             self.grid.insert(self.bottom, r);
         }
+        self.images_scrolled_in_region(y, self.bottom, n as isize);
         self.cursor.x = 0;
         self.cursor.pending_wrap = false;
         self.version += 1;
@@ -640,12 +677,14 @@ impl Screen {
             return;
         }
         std::mem::swap(&mut self.grid, &mut self.other);
+        std::mem::swap(&mut self.graphics, &mut self.other_graphics);
         self.alt_active = on;
         if on && clear {
             let blank = Cell::blank(self.cursor.attr);
             for r in &mut self.grid {
                 r.reset(self.cols, blank);
             }
+            self.graphics.placements_mut().clear();
         }
         self.view_offset = 0;
         self.top = 0;
@@ -685,6 +724,10 @@ impl Screen {
         for r in self.grid.iter_mut().chain(self.other.iter_mut()) {
             r.reset(cols, Cell::default());
         }
+        self.graphics.clear();
+        self.other_graphics.clear();
+        self.sixel_scrolling = true;
+        (self.kitty, self.iterm, self.sixel) = (None, None, None);
         self.cursor = Cursor::default();
         self.saved = [Saved::default(); 2];
         self.top = 0;
@@ -734,6 +777,7 @@ impl Screen {
             12 => self.modes.cursor_blink = on,
             25 => self.modes.cursor_visible = on,
             47 => self.set_alt_screen(on, false),
+            80 => self.sixel_scrolling = !on,
             1000 => self.modes.mouse = if on { MouseMode::Click } else { MouseMode::Off },
             1002 => self.modes.mouse = if on { MouseMode::Drag } else { MouseMode::Off },
             1003 => self.modes.mouse = if on { MouseMode::Motion } else { MouseMode::Off },
@@ -745,6 +789,7 @@ impl Screen {
                     for r in &mut self.grid {
                         r.reset(self.cols, blank);
                     }
+                    self.graphics.placements_mut().clear();
                 }
                 self.set_alt_screen(on, false);
             }
@@ -951,28 +996,39 @@ impl Perform for Screen {
             }
             ([], b'H') | ([], b'f') => self.goto(n(1) - 1, n(0) - 1),
             ([], b'I') => self.tab(n(0)),
-            ([], b'J') | ([b'?'], b'J') => match p.get(0) {
-                0 => {
-                    self.erase_cells(y, x, self.cols);
-                    self.erase_lines(y + 1, self.rows);
+            ([], b'J') | ([b'?'], b'J') => {
+                match p.get(0) {
+                    0 => {
+                        self.erase_cells(y, x, self.cols);
+                        self.erase_lines(y + 1, self.rows);
+                    }
+                    1 => {
+                        self.erase_lines(0, y);
+                        self.erase_cells(y, 0, x + 1);
+                    }
+                    2 => self.erase_lines(0, self.rows),
+                    3 => {
+                        self.scrollback.clear();
+                        self.view_offset = 0;
+                    }
+                    _ => {}
                 }
-                1 => {
-                    self.erase_lines(0, y);
-                    self.erase_cells(y, 0, x + 1);
+                if inter.is_empty() {
+                    self.images_erase_display(p.get(0), x, y);
                 }
-                2 => self.erase_lines(0, self.rows),
-                3 => {
-                    self.scrollback.clear();
-                    self.view_offset = 0;
+            }
+            ([], b'K') | ([b'?'], b'K') => {
+                let (from, to) = match p.get(0) {
+                    0 => (x, self.cols),
+                    1 => (0, x + 1),
+                    2 => (0, self.cols),
+                    _ => (0, 0),
+                };
+                self.erase_cells(y, from, to);
+                if inter.is_empty() && from < to {
+                    self.images_erase_cells(y, from, to);
                 }
-                _ => {}
-            },
-            ([], b'K') | ([b'?'], b'K') => match p.get(0) {
-                0 => self.erase_cells(y, x, self.cols),
-                1 => self.erase_cells(y, 0, x + 1),
-                2 => self.erase_cells(y, 0, self.cols),
-                _ => {}
-            },
+            }
             ([], b'L') => self.insert_lines(n(0)),
             ([], b'M') => self.delete_lines(n(0)),
             ([], b'P') => self.delete_cells(n(0)),
@@ -981,6 +1037,7 @@ impl Perform for Screen {
             ([], b'X') => {
                 let to = x + n(0);
                 self.erase_cells(y, x, to);
+                self.images_erase_cells(y, x, to.min(self.cols));
             }
             ([], b'Z') => self.back_tab(n(0)),
             ([], b'b') => {
@@ -990,7 +1047,8 @@ impl Perform for Screen {
                     }
                 }
             }
-            ([], b'c') if p.get(0) == 0 => self.report("\x1b[?62;22c"),
+            // VT220 with sixel graphics (4) and ANSI colour (22)
+            ([], b'c') if p.get(0) == 0 => self.report("\x1b[?62;4;22c"),
             ([b'>'], b'c') if p.get(0) == 0 => self.report("\x1b[>1;10;0c"),
             ([], b'd') => self.goto_y(n(0) - 1),
             ([], b'g') => match p.get(0) {
@@ -1024,6 +1082,7 @@ impl Perform for Screen {
                 }
             }
             ([], b's') => self.save_cursor(),
+            ([], b't') => self.window_report(p.get(0)),
             ([], b'u') => self.restore_cursor(),
             ([b' '], b'q') => {
                 let (shape, blink) = match p.get(0) {
@@ -1087,7 +1146,41 @@ impl Perform for Screen {
                     self.title_changed = true;
                 }
             }
+            [b"1337", ..] => self.iterm_osc(params),
             _ => {}
         }
+    }
+
+    fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: u8) {
+        if !ignore {
+            self.sixel_hook(params, inter, action);
+        }
+    }
+    fn put(&mut self, byte: u8) {
+        self.sixel_put(&[byte]);
+    }
+    fn put_slice(&mut self, bytes: &[u8]) {
+        self.sixel_put(bytes);
+    }
+    fn unhook(&mut self) {
+        self.sixel_unhook();
+    }
+    fn apc_start(&mut self) {
+        self.kitty_apc_start();
+    }
+    fn apc_put(&mut self, bytes: &[u8]) {
+        self.kitty_apc_put(bytes);
+    }
+    fn apc_end(&mut self, aborted: bool) {
+        self.kitty_apc_end(aborted);
+    }
+    fn osc_payload_start(&mut self, params: &[&[u8]], sep: u8) -> bool {
+        self.iterm_payload_start(params, sep)
+    }
+    fn osc_payload(&mut self, bytes: &[u8]) {
+        self.iterm_payload(bytes);
+    }
+    fn osc_payload_end(&mut self, aborted: bool) {
+        self.iterm_payload_end(aborted);
     }
 }
