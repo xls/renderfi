@@ -136,6 +136,7 @@ impl FieldCache {
 /// new width) are shared out over threads.
 fn lay_all(paras: &[(usize, &str)], lay: &(dyn Fn(&str) -> Arc<TextLayout> + Sync)) -> Vec<(usize, Arc<TextLayout>)> {
     const CHUNK: usize = 512;
+    rf_trace::zone!("textarea.layout");
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(paras.len() / CHUNK);
     if threads <= 1 {
         return paras.iter().map(|&(at, s)| (at, lay(s))).collect();

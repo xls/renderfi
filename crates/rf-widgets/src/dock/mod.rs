@@ -351,6 +351,7 @@ impl Dock {
     /// `Ui::update` or a render. Returns true if something changed: draw
     /// another frame. Only the `dock-animate` class needs this.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        rf_trace::zone!("dock.frame");
         let changed = !self.entering.is_empty();
         for (node, size) in self.entering.drain(..) {
             // a node destroyed meanwhile is fine

@@ -261,6 +261,17 @@ impl Default for BuilderOptions {
     }
 }
 
+/// Glyphs in a list, with the lists nested in it.
+fn glyph_count(cmds: &[Cmd]) -> usize {
+    cmds.iter()
+        .map(|c| match c {
+            Cmd::Glyphs { glyphs, .. } => glyphs.len(),
+            Cmd::List { list, .. } => glyph_count(&list.cmds),
+            _ => 0,
+        })
+        .sum()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BuildStats {
     pub instances: usize,
@@ -351,6 +362,7 @@ impl Builder {
     /// `scale` = device pixels per logical pixel.
     pub fn build(&mut self, list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = std::time::Instant::now();
+        rf_trace::zone!("gpu.build");
         if self.sprites.atlas().bytes() > self.options.atlas_budget {
             // Simple eviction: start over. This frame draws what it needs again.
             self.sprites.reset();
@@ -377,6 +389,8 @@ impl Builder {
 
         self.transform_depth = 0;
         self.walk(&list.cmds, (0.0, 0.0), fonts, scale);
+        rf_trace::counter!("instances", self.instances.len());
+        rf_trace::counter!("glyphs", glyph_count(&list.cmds));
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
             glyphs_drawn,
@@ -388,6 +402,7 @@ impl Builder {
             atlas_resets: self.stats.atlas_resets,
             micros: t0.elapsed().as_micros(),
         };
+        rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
         self.frame()
     }
 

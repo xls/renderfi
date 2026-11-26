@@ -9,6 +9,7 @@ pub mod boxdraw;
 pub mod demo;
 pub mod fonts;
 pub mod images;
+pub mod termtheme;
 pub mod view;
 
 use renderfi::Ui;
@@ -106,6 +107,7 @@ impl Vterm {
 
     /// Update the nodes from the screen.
     pub fn sync(&mut self, ui: &mut Ui) -> SyncStats {
+        rf_trace::zone!("vterm.sync");
         let events = self.term.screen.take_image_events();
         if !events.is_empty() {
             self.view.images.apply_events(ui, events);

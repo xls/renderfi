@@ -1027,6 +1027,7 @@ unsafe fn drawing_from_c(pCommands: *const RfDrawCommand, commandCount: usize) -
             RF_DRAW_VERB_CLOSE => D::Close,
             RF_DRAW_VERB_FILL => D::Fill(c.color),
             RF_DRAW_VERB_STROKE => D::Stroke(c.color, v[0]),
+            RF_DRAW_VERB_FILL_RECT => D::FillRect(v[0], v[1], v[2], v[3], v[4], c.color),
             _ => return None,
         });
     }
@@ -1343,6 +1344,71 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
         }
         q.1 = Some(a); // keep the name alive for the caller
         RF_SUCCESS
+    })
+}
+
+// ---- profiling (rf-trace) ----------------------------------------------------
+
+/// Gathers what the threads record while tracing is on.
+static TRACE: std::sync::Mutex<Option<rf_trace::Collector>> = std::sync::Mutex::new(None);
+/// Seconds of trace kept for rfTraceSave.
+const TRACE_SECONDS: f64 = 30.0;
+
+fn with_trace<R>(f: impl FnOnce(&mut rf_trace::Collector) -> R) -> Option<R> {
+    TRACE.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(f)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceSetEnabled(enabled: u32) {
+    let _ = catch_unwind(|| {
+        rf_trace::set_enabled(enabled != 0);
+        if enabled != 0 {
+            TRACE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| rf_trace::Collector::new(TRACE_SECONDS));
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceName(name: *const c_char, nameLength: usize) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| unsafe { str_arg(name, nameLength) }.map_or(0, rf_trace::intern))).unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceBegin(name: u32) {
+    rf_trace::begin(name);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceEnd() {
+    rf_trace::end();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceCounter(name: u32, value: f64) {
+    rf_trace::counter_id(name, value);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceFrameMark() {
+    let _ = catch_unwind(|| {
+        rf_trace::frame_mark();
+        with_trace(|c| c.collect());
+    });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> RfResult {
+    guard(|| {
+        let Some(path) = (unsafe { str_arg(path, pathLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let saved = with_trace(|c| {
+            c.collect();
+            if path.ends_with(".json") { c.capture().export_chrome_json(path) } else { c.capture().save(path) }
+        });
+        match saved {
+            Some(Ok(())) => RF_SUCCESS,
+            Some(Err(e)) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfTraceSave: {e}")),
+            None => fail(RF_ERROR_INVALID_ARGUMENT, "rfTraceSave: nothing was recorded (call rfTraceSetEnabled first)"),
+        }
     })
 }
 

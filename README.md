@@ -149,3 +149,7 @@ about 55 ms (progressive: about 170 ms).
 ## License
 
 MIT. Bundled Noto fonts: SIL OFL 1.1 (`assets/fonts/OFL.txt`).
+
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the backlog and [docs/scripting.md](docs/scripting.md) for the scripting plan.

@@ -177,6 +177,7 @@ impl FatmapRenderer {
     /// Render `list` into `target`. `scale` = device pixels per logical pixel.
     pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
         let t0 = std::time::Instant::now();
+        rf_trace::zone!("cpu.render");
         self.frame += 1;
         self.text.begin_frame();
         let mut pass = Pass {
@@ -223,6 +224,7 @@ impl FatmapRenderer {
             let keep_after = self.frame.saturating_sub(120);
             self.shadows.retain(|_, (_, used)| *used >= keep_after);
         }
+        rf_trace::counter!("glyphs", glyphs);
         self.stats = RenderStats { commands, glyphs, cached_glyphs: self.text.len(), micros: t0.elapsed().as_micros() };
     }
 
