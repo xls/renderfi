@@ -9,7 +9,7 @@ use rf_objc::{Bool, CGFloat, Class, ClassBuilder, Id, NIL, NO, NSPoint, NSUInteg
 
 use super::ffi::*;
 use super::{Shared, shared};
-use crate::{Appearance, Error};
+use crate::{AppEvent, Appearance, Error};
 
 /// `NSApp`: the shared application object. Safe from any thread once the
 /// app exists.
@@ -90,7 +90,7 @@ pub unsafe fn read_appearance() -> Appearance {
     // SAFETY: main thread; all calls exist since macOS 10.14.
     unsafe {
         let _pool = Pool::new();
-        let names = super::pasteboard::ns_array(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]);
+        let names = rf_objc::ns_array(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]);
         let best = msg![Id; msg![Id; app(), "effectiveAppearance"], "bestMatchFromAppearancesWithNames:", names];
         let dark = msg![Bool; best, "isEqualToString:", NSAppearanceNameDarkAqua].get();
 
@@ -212,6 +212,12 @@ fn delegate_class() -> Class {
             b.add_method(sel!("applicationShouldTerminateAfterLastWindowClosed:"), imp!(answer_no: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
             b.add_method(sel!("applicationSupportsSecureRestorableState:"), imp!(answer_yes: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
             b.add_method(sel!("applicationDidResignActive:"), imp!(did_resign_active: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
+            b.add_method(sel!("application:openURLs:"), imp!(open_urls: extern "C" fn(Id, Sel, Id, Id)), &[VOID, ID, ID]);
+            b.add_method(
+                sel!("applicationShouldHandleReopen:hasVisibleWindows:"),
+                imp!(should_handle_reopen: extern "C" fn(Id, Sel, Id, Bool) -> Bool),
+                &[BOOL, ID, BOOL],
+            );
             b.add_method(sel!("rfAppearanceChanged:"), imp!(appearance_notification: extern "C" fn(Id, Sel, Id)), &[VOID, ID]);
             b.register() as usize
         }
@@ -244,6 +250,24 @@ extern "C" fn answer_yes(_this: Id, _cmd: Sel, _sender: Id) -> Bool {
 /// The user went to another app: open menus close.
 extern "C" fn did_resign_active(_this: Id, _cmd: Sel, _notification: Id) {
     shared().close_popups_outside(NIL);
+}
+
+/// The user opened files with the app (a double click in the Finder, a
+/// drop on the Dock icon) or a link with one of the app's URL schemes.
+/// `urls` is an `NSArray` of `NSURL`.
+extern "C" fn open_urls(_this: Id, _cmd: Sel, _app: Id, urls: Id) {
+    // SAFETY: AppKit gives a live NSArray of NSURL.
+    let urls: Vec<String> =
+        unsafe { rf_objc::array_items(urls).into_iter().map(|url| rf_objc::string_from(msg![Id; url, "absoluteString"])).collect() };
+    shared().app_event(AppEvent::OpenUrls(urls));
+}
+
+/// The Dock icon was clicked while the app runs. The app decides what to
+/// show; AppKit then does its usual part (it brings back a minimized
+/// window).
+extern "C" fn should_handle_reopen(_this: Id, _cmd: Sel, _app: Id, _has_visible_windows: Bool) -> Bool {
+    shared().app_event(AppEvent::Reopen);
+    YES
 }
 
 extern "C" fn appearance_notification(_this: Id, _cmd: Sel, _notification: Id) {

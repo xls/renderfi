@@ -459,6 +459,17 @@ pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_se
 pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
     let waker = platform.waker();
     services.set_waker(move || waker.wake());
+    // What the OS asks of the running app (macOS: files and links to open,
+    // a click on the Dock icon) comes through the platform layer.
+    let handle = services.handle();
+    platform.set_app_handler(move |event| {
+        handle.send(match event {
+            pf::AppEvent::OpenUrls(urls) => {
+                rf_services::Event::Launch(rf_services::Launch { args: Vec::new(), cwd: std::env::current_dir().unwrap_or_default(), urls })
+            }
+            pf::AppEvent::Reopen => rf_services::Event::Reopen,
+        })
+    });
 }
 
 /// The window as a dialog parent. X11 windows give the portal

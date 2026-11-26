@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 use clipboard::Want;
@@ -92,6 +92,10 @@ pub trait BackendImpl {
     /// `RedrawRequested` for every window when it changes.
     fn appearance(&self) -> Appearance {
         Appearance::default()
+    }
+    /// See `Platform::set_app_handler`.
+    fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
+        drop(handler);
     }
 }
 

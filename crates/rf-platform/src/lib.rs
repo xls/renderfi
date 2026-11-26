@@ -158,6 +158,20 @@ pub enum GesturePhase {
     Cancelled,
 }
 
+/// What the OS asks of the app as a whole, not of one window. See
+/// [`Platform::set_app_handler`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppEvent {
+    /// Open these URLs: files the user opened with the app (`file://`) and
+    /// links with one of the app's own schemes. macOS sends this to the
+    /// running app (`application:openURLs:`); elsewhere they come as
+    /// program arguments.
+    OpenUrls(Vec<String>),
+    /// macOS: the Dock icon was clicked while the app runs. Show a window
+    /// if none is open.
+    Reopen,
+}
+
 /// What the system looks like: the user's settings that an app should
 /// follow. See [`Platform::appearance`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -486,6 +500,15 @@ impl Platform {
     /// again when you draw. Backends that cannot tell give the default.
     pub fn appearance(&self) -> Appearance {
         self.backend.appearance()
+    }
+    /// Gives `handler` what the OS asks of the app as a whole
+    /// ([`AppEvent`]). It is called on the UI thread, from inside
+    /// `wait_events`; requests that came before (at launch) are given at
+    /// once. Keep it short: hand the event to your own queue.
+    /// `rf_app::wake_services` connects it to `rf-services`. Backends
+    /// without such requests drop the handler.
+    pub fn set_app_handler(&self, handler: impl Fn(AppEvent) + 'static) {
+        self.backend.set_app_handler(Box::new(handler));
     }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {

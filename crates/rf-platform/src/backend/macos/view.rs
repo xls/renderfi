@@ -344,7 +344,7 @@ extern "C" fn key_down(this: Id, _cmd: Sel, event: Id) {
             // method composes) or `doCommandBySelector:` (not text).
             let composing = st.has_marked_text();
             st.in_key.set(true);
-            msg![(); this, "interpretKeyEvents:", pasteboard::ns_array(&[event])];
+            msg![(); this, "interpretKeyEvents:", rf_objc::ns_array(&[event])];
             st.in_key.set(false);
             // A key that the input method used (to compose, to pick a
             // candidate, to commit) is not a key press for the app.
@@ -739,7 +739,7 @@ pub fn start_drag(st: &Rc<WindowState>, data: &MimeData, actions: &[DragAction],
             })
             .collect();
         let ids: Vec<Id> = items.iter().map(Obj::id).collect();
-        msg![Id; st.view, "beginDraggingSessionWithItems:event:source:", pasteboard::ns_array(&ids), event, st.view];
+        msg![Id; st.view, "beginDraggingSessionWithItems:event:source:", rf_objc::ns_array(&ids), event, st.view];
     }
 }
 
@@ -883,7 +883,7 @@ pub unsafe fn configure(view: Id) {
         let area = msg![Id; msg![Id; class!("NSTrackingArea"), "alloc"], "initWithRect:options:owner:userInfo:", NSRect::default(), options, view, NIL];
         msg![(); view, "addTrackingArea:", area];
         rf_objc::release(area);
-        let types = pasteboard::ns_array(&[NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeString, NSPasteboardTypeHTML, NSPasteboardTypePNG]);
+        let types = rf_objc::ns_array(&[NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeString, NSPasteboardTypeHTML, NSPasteboardTypePNG]);
         msg![(); view, "registerForDraggedTypes:", types];
     }
 }

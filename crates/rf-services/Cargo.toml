@@ -10,5 +10,8 @@ description = "Desktop services for renderfi apps: file dialogs, notifications, 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rf-objc = { path = "../rf-objc" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rf-dbus = { path = "../rf-dbus" }

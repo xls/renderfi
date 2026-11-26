@@ -1,8 +1,11 @@
 //! rf-objc: the Objective-C runtime, by hand, with no crates.
 //!
 //! Shared by everything in renderfi that talks to Apple frameworks: the
-//! macOS window backend (`rf-platform`), the Metal renderer and the
-//! NSAccessibility bridge. On other targets this crate is empty.
+//! macOS window backend (`rf-platform`), the Metal renderer (`rf-metal`),
+//! desktop services (`rf-services`), https (`rf-http`) and later the
+//! NSAccessibility bridge. It is the only Objective-C helper in the
+//! repository: add what is missing here, do not start a second one. On
+//! other targets this crate is empty.
 //!
 //! Only public API is used: the functions of `<objc/runtime.h>` and
 //! `<objc/message.h>`, and Foundation calls that are in Apple's SDK
@@ -56,6 +59,13 @@
 //! object in one pointer ivar ([`ClassBuilder::add_pointer_ivar`],
 //! [`get_ivar`], [`set_ivar`]).
 //!
+//! # Blocks and the main thread
+//!
+//! Completion handlers are blocks: [`block1`] and [`block2`] make one from
+//! a Rust closure, [`call_block0`] and [`call_block1`] call one the system
+//! gave us (see `block.rs` for the ABI). [`on_main`] runs a closure on the
+//! main thread, where AppKit must be used.
+//!
 //! # Memory
 //!
 //! Objective-C rules apply: `alloc`/`new`/`copy` give an owned object,
@@ -66,6 +76,9 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicPtr, Ordering};
+
+mod block;
+pub use block::{Block, block1, block2, call_block0, call_block1};
 
 /// An Objective-C object pointer (`id`). May be null (`nil`); messages to
 /// nil do nothing and return zero.
@@ -167,6 +180,35 @@ unsafe extern "C" {
 // of this crate can make strings.
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {}
+
+// libdispatch, for `on_main`.
+#[link(name = "System")]
+unsafe extern "C" {
+    /// The main queue: what the public `dispatch_get_main_queue()` (an
+    /// inline function in `<dispatch/queue.h>`) returns the address of.
+    static _dispatch_main_q: [usize; 1];
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
+}
+
+/// Runs `f` on the main thread: now when this is the main thread, else
+/// soon from the main queue. AppKit objects may only be used there.
+pub fn on_main(f: impl FnOnce() + Send + 'static) {
+    // SAFETY: a class method without arguments
+    if unsafe { msg![Bool; class!("NSThread"), "isMainThread"] }.get() {
+        let _pool = Pool::new();
+        f();
+        return;
+    }
+    unsafe extern "C" fn run(ctx: *mut c_void) {
+        // SAFETY: the box made below, given back once
+        let f = unsafe { Box::from_raw(ctx as *mut Box<dyn FnOnce() + Send>) };
+        let _pool = Pool::new();
+        f();
+    }
+    let ctx: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(f));
+    // SAFETY: the main queue lives forever; `run` takes the box back.
+    unsafe { dispatch_async_f((&raw const _dispatch_main_q).cast(), Box::into_raw(ctx).cast(), run) };
+}
 
 /// The address of `objc_msgSend`, to cast to a typed function pointer.
 /// Used by [`msg!`].
@@ -394,6 +436,16 @@ impl Obj {
     pub fn id(&self) -> Id {
         self.0
     }
+
+    /// Hands the reference to the current autorelease pool: the object
+    /// lives until that pool is dropped. For objects that are only passed
+    /// on as arguments.
+    pub fn autorelease(self) -> Id {
+        let id = self.0;
+        std::mem::forget(self);
+        // SAFETY: we give our one reference to the pool.
+        unsafe { msg![Id; id, "autorelease"] }
+    }
 }
 
 impl Clone for Obj {
@@ -441,6 +493,53 @@ pub unsafe fn string_from(s: Id) -> String {
     unsafe {
         let p = msg![*const c_char; s, "UTF8String"];
         if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+    }
+}
+
+/// An autoreleased `NSArray` of `items`.
+///
+/// # Safety
+/// Every item is a live object (not nil).
+pub unsafe fn ns_array(items: &[Id]) -> Id {
+    // SAFETY: the array copies (and retains) `items.len()` live objects.
+    unsafe { msg![Id; class!("NSArray"), "arrayWithObjects:count:", items.as_ptr(), items.len()] }
+}
+
+/// The objects of an `NSArray`. Empty for nil.
+///
+/// # Safety
+/// `array` is nil or a live `NSArray`.
+pub unsafe fn array_items(array: Id) -> Vec<Id> {
+    // SAFETY: a live NSArray, or nil (count 0).
+    unsafe { (0..msg![NSUInteger; array, "count"]).map(|i| msg![Id; array, "objectAtIndex:", i]).collect() }
+}
+
+/// An autoreleased file `NSURL` for a path.
+pub fn file_nsurl(path: &std::path::Path) -> Id {
+    // SAFETY: NSURL's documented constructor, with a live NSString.
+    unsafe { msg![Id; class!("NSURL"), "fileURLWithPath:isDirectory:", nsstring(&path.to_string_lossy()).id(), Bool::new(path.is_dir())] }
+}
+
+/// The file system path of a file `NSURL`. `None` for nil and for URLs
+/// that are not files.
+///
+/// # Safety
+/// `url` is nil or a live `NSURL`.
+pub unsafe fn url_path(url: Id) -> Option<std::path::PathBuf> {
+    if url.is_null() {
+        return None;
+    }
+    // SAFETY: the C string lives as long as the URL; we copy it at once.
+    unsafe {
+        if !msg![Bool; url, "isFileURL"].get() {
+            return None;
+        }
+        let p = msg![*const c_char; url, "fileSystemRepresentation"];
+        if p.is_null() {
+            return None;
+        }
+        use std::os::unix::ffi::OsStrExt;
+        Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(CStr::from_ptr(p).to_bytes())))
     }
 }
 

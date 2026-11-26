@@ -12,7 +12,7 @@
 
 use std::ffi::c_void;
 
-use rf_objc::{Bool, Id, NSUInteger, Obj, class, msg, nsstring, string_from};
+use rf_objc::{Bool, Id, NSUInteger, Obj, array_items, class, msg, ns_array, nsstring, string_from, url_path};
 
 use super::ffi::*;
 use crate::backend::clipboard::{self, Answer, Want};
@@ -25,18 +25,6 @@ const FILE_TYPE_PNG: NSUInteger = 4;
 pub unsafe fn general() -> Id {
     // SAFETY: a class method; main thread.
     unsafe { msg![Id; class!("NSPasteboard"), "generalPasteboard"] }
-}
-
-/// An autoreleased `NSArray` of `items`.
-pub unsafe fn ns_array(items: &[Id]) -> Id {
-    // SAFETY: the array copies (and retains) `items.len()` live objects.
-    unsafe { msg![Id; class!("NSArray"), "arrayWithObjects:count:", items.as_ptr(), items.len()] }
-}
-
-/// The items of an `NSArray`.
-unsafe fn array_items(array: Id) -> Vec<Id> {
-    // SAFETY: a live NSArray or nil (count 0).
-    unsafe { (0..msg![NSUInteger; array, "count"]).map(|i| msg![Id; array, "objectAtIndex:", i]).collect() }
 }
 
 /// The pasteboard type (an `NSString`) for a MIME type.
@@ -136,11 +124,10 @@ unsafe fn read_uri_list(pasteboard: Id) -> Option<Vec<u8>> {
         let uris: Vec<String> = urls
             .into_iter()
             .map(|url| {
-                if msg![Bool; url, "isFileURL"].get() {
-                    // `path` also resolves file reference URLs (file:///.file/id=...).
-                    rf_util::uri::path_to_file_uri(std::path::Path::new(&string_from(msg![Id; url, "path"])))
-                } else {
-                    string_from(msg![Id; url, "absoluteString"])
+                // The path also resolves file reference URLs (file:///.file/id=...).
+                match url_path(url) {
+                    Some(path) => rf_util::uri::path_to_file_uri(&path),
+                    None => string_from(msg![Id; url, "absoluteString"]),
                 }
             })
             .filter(|u| !u.is_empty())
@@ -172,7 +159,7 @@ pub unsafe fn writers(data: &MimeData) -> Vec<Obj> {
         }
         for uri in data.get(mime::URI_LIST).map(|d| d.uris()).unwrap_or_default() {
             let url = match rf_util::uri::file_uri_to_path(&uri) {
-                Some(path) => msg![Id; class!("NSURL"), "fileURLWithPath:", nsstring(&path.to_string_lossy()).id()],
+                Some(path) => rf_objc::file_nsurl(&path),
                 None => msg![Id; class!("NSURL"), "URLWithString:", nsstring(&uri).id()],
             };
             out.extend(Obj::retained(url));

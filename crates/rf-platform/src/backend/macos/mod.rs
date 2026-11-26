@@ -4,7 +4,8 @@
 //! # How it is put together
 //!
 //! - `app.rs`: `NSApplication` set-up (activation policy, the main menu,
-//!   the app delegate), the wake event, and the system appearance.
+//!   the app delegate), the wake event, the system appearance, and what
+//!   the OS asks of the app (open these URLs, the Dock icon was clicked).
 //! - `view.rs`: `RfView`, one `NSView` subclass per window. It is the
 //!   window's content view, its delegate, its `NSTextInputClient` (input
 //!   methods), its `NSDraggingDestination` and its `NSDraggingSource`.
@@ -114,7 +115,7 @@ use super::ime::Preedit;
 use super::popup::place_popup;
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::{
-    Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, RawHandle, Selection, Subpixel,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 use ffi::*;
@@ -156,6 +157,11 @@ pub(super) struct Shared {
     waiting: Cell<bool>,
     wake: Arc<Wake>,
     pub appearance: Cell<Appearance>,
+    /// Where requests to the app go (`Platform::set_app_handler`).
+    app_handler: RefCell<Option<Rc<dyn Fn(AppEvent)>>>,
+    /// Requests that came before a handler was set: macOS sends the files
+    /// to open while the app finishes launching.
+    app_events: RefCell<Vec<AppEvent>>,
 }
 
 thread_local! {
@@ -165,6 +171,8 @@ thread_local! {
         waiting: Cell::new(false),
         wake: Arc::default(),
         appearance: Cell::new(Appearance::default()),
+        app_handler: RefCell::new(None),
+        app_events: RefCell::new(Vec::new()),
     });
 }
 
@@ -205,6 +213,17 @@ impl Shared {
 
     fn by_id(&self, id: WindowId) -> Option<Rc<WindowState>> {
         self.windows.borrow().iter().find(|w| w.id == id).cloned()
+    }
+
+    /// A request to the app from the OS: to the handler, or kept until
+    /// there is one.
+    pub fn app_event(&self, event: AppEvent) {
+        // The handler is called with no borrow held: it may set a new one.
+        let handler = self.app_handler.borrow().clone();
+        match handler {
+            Some(f) => f(event),
+            None => self.app_events.borrow_mut().push(event),
+        }
     }
 
     /// Every window draws again (the appearance changed).
@@ -629,6 +648,14 @@ impl BackendImpl for MacosBackend {
 
     fn appearance(&self) -> Appearance {
         self.shared.appearance.get()
+    }
+
+    fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
+        let handler: Rc<dyn Fn(AppEvent)> = Rc::from(handler);
+        *self.shared.app_handler.borrow_mut() = Some(handler.clone());
+        for event in std::mem::take(&mut *self.shared.app_events.borrow_mut()) {
+            handler(event);
+        }
     }
 }
 
