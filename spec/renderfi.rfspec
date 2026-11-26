@@ -103,6 +103,9 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_RELEASE 2 "on-release"
   RF_ACTION_CHANGE 3 "on-change (input edited)"
   RF_ACTION_SUBMIT 4 "on-submit (Enter in an input)"
+  RF_ACTION_DRAG_START 5 "on-drag: the pointer moved 4 px while pressed"
+  RF_ACTION_DRAG 6 "on-drag: the pointer moved during a drag"
+  RF_ACTION_DRAG_END 7 "on-drag: the button was released; target is the drop target"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -167,7 +170,11 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   const char* name "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."
   size_t nameLength ""
   RfNode node "The node with the handler."
-  RfNode target "The deepest node under the pointer."
+  RfNode target "The deepest node under the pointer (the drop target for drag-end)."
+  float x "Pointer position, logical pixels."
+  float y ""
+  float dx "Offset from where the drag started (drag events), else 0."
+  float dy ""
 end
 
 struct RfContextCreateInfo stype=RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO "Parameters for rfCreateContext."
@@ -456,6 +463,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop on-click string "" flags= "Action name sent when the node (or a child without its own handler) is clicked."
   prop on-press string "" flags= "Action name sent when a pointer button goes down on the node."
   prop on-release string "" flags= "Action name sent when a pointer button goes up on the node."
+  prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
 end
 
 type box : node "A rectangle that lays out its children (like an HTML div)."
@@ -481,4 +489,16 @@ type splitter : box "A bar you drag to resize another node (panels, docks)."
   prop resizes string "" flags= "id of the node to resize."
   prop axis enum(horizontal|vertical) horizontal flags= "horizontal changes the width, vertical the height."
   prop invert bool false flags= "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller."
+end
+
+type span : node "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only."
+  prop text string "" flags=layout "UTF-8 content of this piece."
+end
+
+type b : span "Bold rich text."
+  prop font-weight enum(normal|bold) bold flags=layout,inherited "Bold by default."
+end
+
+type code : span "Monospace rich text."
+  prop font-family enum(sans|mono) mono flags=layout,inherited "Mono by default."
 end

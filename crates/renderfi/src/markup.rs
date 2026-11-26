@@ -97,41 +97,77 @@ impl Ui {
             }
         }
 
-        let is_text = self.ctx.type_info(node).is_some_and(|t| t.property(atoms::TEXT).is_some());
-        let mut text = String::new();
-        for &c in &mnode.children {
-            match &doc.nodes[c].kind {
-                NodeKind::Text(t) if is_text => {
-                    if !text.is_empty() {
-                        text.push(' ');
-                    }
-                    text.push_str(t);
+        let has_text = self.ctx.type_info(node).is_some_and(|t| t.property(atoms::TEXT).is_some());
+        let is_span = self.is_type(node, atoms::SPAN);
+        let has_elements = mnode.children.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. }));
+        if has_text && !is_span && has_elements {
+            // rich text: every piece becomes a span child, in document order
+            for &c in &mnode.children {
+                let child = match &doc.nodes[c].kind {
+                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc.nodes[c].pos, errors, created),
+                    NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
+                };
+                let Some(child) = child else { continue };
+                if !self.is_type(child, atoms::SPAN) {
+                    errors.push(diag(doc.nodes[c].pos, format!("only <span>, <b> and <code> can be inside <{tag}>")));
                 }
-                NodeKind::Text(t) => {
-                    // loose text inside a container becomes its own text node
-                    match self.ctx.create(atoms::TEXT) {
-                        Ok(tn) => {
-                            created.push(tn);
-                            let _ = self.ctx.set(tn, atoms::TEXT, t.as_str());
-                            let _ = self.ctx.append_child(node, tn);
+                let _ = self.ctx.append_child(node, child);
+            }
+        } else if has_text {
+            let mut text = String::new();
+            for &c in &mnode.children {
+                match &doc.nodes[c].kind {
+                    NodeKind::Text(t) => {
+                        if !text.is_empty() {
+                            text.push(' ');
                         }
-                        Err(e) => errors.push(diag(doc.nodes[c].pos, e.to_string())),
+                        text.push_str(t);
                     }
-                }
-                NodeKind::Element { tag: ctag, .. } if is_text => {
-                    errors.push(diag(doc.nodes[c].pos, format!("<{tag}> holds text only; <{ctag}> inside it is not supported yet")));
-                }
-                NodeKind::Element { .. } => {
-                    if let Some(child) = self.build_element(doc, c, errors, created) {
-                        let _ = self.ctx.append_child(node, child);
+                    NodeKind::Element { tag: ctag, .. } => {
+                        errors.push(diag(doc.nodes[c].pos, format!("<{tag}> holds text only; <{ctag}> cannot be inside it")));
                     }
                 }
             }
-        }
-        if is_text && !text.is_empty() {
-            let _ = self.ctx.set(node, atoms::TEXT, text);
+            if !text.is_empty() {
+                let _ = self.ctx.set(node, atoms::TEXT, text);
+            }
+        } else {
+            for &c in &mnode.children {
+                // loose text inside a container becomes its own text node
+                let child = match &doc.nodes[c].kind {
+                    // space between elements only matters inside text
+                    NodeKind::Text(t) if t.trim().is_empty() => continue,
+                    NodeKind::Text(t) => self.text_child(atoms::TEXT, t, doc.nodes[c].pos, errors, created),
+                    NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
+                };
+                if let Some(child) = child {
+                    let _ = self.ctx.append_child(node, child);
+                }
+            }
         }
         Some(node)
+    }
+
+    /// A new node of type `ty` (text or span) holding `text`.
+    fn text_child(&mut self, ty: rf_core::Atom, text: &str, pos: Pos, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        match self.ctx.create(ty) {
+            Ok(n) => {
+                created.push(n);
+                let _ = self.ctx.set(n, atoms::TEXT, text);
+                Some(n)
+            }
+            Err(e) => {
+                errors.push(diag(pos, e.to_string()));
+                None
+            }
+        }
+    }
+
+    fn is_type(&self, node: NodeId, ty: rf_core::Atom) -> bool {
+        match (self.ctx.node(node), self.ctx.registry().find(ty)) {
+            (Some(n), Some(t)) => self.ctx.registry().is_a(n.ty, t),
+            _ => false,
+        }
     }
 
     fn type_names(&self) -> Vec<String> {

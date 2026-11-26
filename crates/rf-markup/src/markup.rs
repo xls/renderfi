@@ -4,7 +4,9 @@
 //! 1. Each run of ASCII whitespace (space, tab, CR, LF, form feed) in text
 //!    becomes one space. Comments and `<style>` elements do not split a run
 //!    of text: `a <!-- c --> b` is the single text "a b".
-//! 2. Text that is only whitespace is dropped.
+//! 2. Text that is only whitespace is dropped, except between two sibling
+//!    elements, where it becomes one space " ". That keeps the space in
+//!    `<b>a</b> <i>b</i>`; containers that do not show text ignore it.
 //! 3. The first child of a parent (or the first top-level node) loses its
 //!    leading space if it is text; the last child loses its trailing space.
 //!    Space between a text and a sibling element is kept: in
@@ -122,7 +124,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        self.flush_text();
+        self.flush_text(false);
         if self.diags.len() < MAX_DIAGNOSTICS {
             let open = std::mem::take(&mut self.stack);
             for o in open {
@@ -209,11 +211,28 @@ impl<'a> Parser<'a> {
         ch
     }
 
-    fn flush_text(&mut self) {
+    /// End the current text run. `before_element`: an element follows.
+    fn flush_text(&mut self, before_element: bool) {
         let t = std::mem::take(&mut self.text);
-        if let Some(pos) = t.pos {
-            let idx = self.add_node(NodeKind::Text(t.s), pos);
-            self.text_edges.push((idx, t.first_space, t.last_space));
+        match t.pos {
+            Some(pos) => {
+                let idx = self.add_node(NodeKind::Text(t.s), pos);
+                self.text_edges.push((idx, t.first_space, t.last_space));
+            }
+            // only whitespace: keep one space between two sibling elements (rule 2)
+            None if t.s == " " && before_element && self.has_children() => {
+                let pos = self.c.pos();
+                self.add_node(NodeKind::Text(t.s), pos);
+            }
+            None => {}
+        }
+    }
+
+    /// Does the currently open element (or the top level) have children yet?
+    fn has_children(&self) -> bool {
+        match self.stack.last() {
+            Some(o) => !self.doc.nodes[o.node].children.is_empty(),
+            None => !self.doc.roots.is_empty(),
         }
     }
 
@@ -312,7 +331,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                self.flush_text();
+                self.flush_text(true);
                 let node = self.add_node(NodeKind::Element { tag: tag.clone(), attrs }, pos);
                 if !self_closing {
                     self.stack.push(Open { node, tag, pos });
@@ -466,7 +485,7 @@ impl<'a> Parser<'a> {
             self.error(self.c.pos(), format!("expected '>' to end </{tag}>; closing tags take no attributes"));
             self.skip_past('>');
         }
-        self.flush_text();
+        self.flush_text(false);
         let Some(top) = self.stack.last() else {
             self.error(pos, format!("unexpected </{tag}>: no element is open; remove it"));
             return;

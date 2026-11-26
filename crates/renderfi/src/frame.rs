@@ -51,6 +51,10 @@ pub struct NodeLayout {
     pub image: Option<Arc<VectorImage>>,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
+    /// Rich text: (end byte, span node) per piece, for per-span colors.
+    pub spans: Vec<(usize, NodeId)>,
+    /// This node is a span inside a text node: it has no box of its own.
+    pub is_span: bool,
 }
 
 /// What the display list needs to draw a text field being edited.
@@ -102,20 +106,73 @@ fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
     }
 }
 
-fn text_layout(fonts: &FontCollection, set: &FontSet, text: &str, t: &TextStyle, max_width: Option<f32>) -> TextLayout {
-    let style = rf_text::TextStyle {
-        font: font_for(set, t),
-        size: t.font_size,
-        line_height: t.line_height,
-        letter_spacing: 0.0,
-        color: t.color,
-    };
-    let align = match t.align {
+/// One piece of a text node's content: plain text, or one rich-text span.
+struct Piece<'a> {
+    text: Cow<'a, str>,
+    style: TextStyle,
+    /// The node it comes from (the text node itself, or a span child).
+    node: NodeId,
+}
+
+/// Lay out pieces. `para` (the text node's style) gives the alignment.
+fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle, max_width: Option<f32>) -> TextLayout {
+    let spans: Vec<Span> = pieces
+        .iter()
+        .map(|p| Span {
+            text: &p.text,
+            style: rf_text::TextStyle {
+                font: font_for(set, &p.style),
+                size: p.style.font_size,
+                line_height: p.style.line_height,
+                letter_spacing: 0.0,
+                color: p.style.color,
+            },
+        })
+        .collect();
+    let align = match para.align {
         TextAlign::Start => rf_text::TextAlign::Start,
         TextAlign::Center => rf_text::TextAlign::Center,
         TextAlign::End => rf_text::TextAlign::End,
     };
-    rf_text::layout(fonts, &[Span { text, style }], &LayoutOptions { max_width, align })
+    rf_text::layout(fonts, &spans, &LayoutOptions { max_width, align })
+}
+
+/// Types the text code needs to know.
+#[derive(Clone, Copy)]
+struct TextTypes {
+    text: Option<TypeId>,
+    input: Option<TypeId>,
+    span: Option<TypeId>,
+}
+
+impl TextTypes {
+    fn of(ctx: &Context) -> TextTypes {
+        let r = ctx.registry();
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), span: r.find(atoms::SPAN) }
+    }
+}
+
+/// The pieces of a text node: its span children if it has any (rich text),
+/// else its own text (or an input's placeholder). Also: is it a placeholder?
+fn pieces<'a>(
+    ctx: &'a Context,
+    node: NodeId,
+    language: Option<&'a HashMap<String, String>>,
+    types: TextTypes,
+    styles: &dyn Fn(NodeId) -> Option<TextStyle>,
+) -> (Vec<Piece<'a>>, bool) {
+    let own = styles(node).unwrap_or(TextStyle::ROOT);
+    let children = ctx.node(node).map(|n| n.children.as_slice()).unwrap_or(&[]);
+    if children.iter().any(|&c| is_kind(ctx, c, types.span)) {
+        let list = children
+            .iter()
+            .filter(|&&c| is_kind(ctx, c, types.span))
+            .filter_map(|&c| Some(Piece { text: resolve_text(ctx, c, language), style: styles(c)?, node: c }))
+            .collect();
+        return (list, false);
+    }
+    let (text, placeholder) = shown_text(ctx, node, language, types.input);
+    (vec![Piece { text, style: own, node }], placeholder)
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
@@ -214,9 +271,8 @@ struct Adapter<'a> {
     styles: &'a [Option<ComputedStyle>],
     fonts: &'a FontCollection,
     font_set: Option<FontSet>,
-    text_type: Option<TypeId>,
+    types: TextTypes,
     svg_type: Option<TypeId>,
-    input_type: Option<TypeId>,
     language: Option<&'a HashMap<String, String>>,
     vectors: &'a VectorStore,
     out: Vec<Option<L::Layout>>,
@@ -244,6 +300,10 @@ impl L::LayoutTree for Adapter<'_> {
     type NodeId = NodeId;
 
     fn child_count(&self, node: NodeId) -> usize {
+        // text nodes are leaves: their span children are part of the text
+        if is_kind(self.ctx, node, self.types.text) {
+            return 0;
+        }
         self.ctx.node(node).map_or(0, |n| n.children.len())
     }
     fn child(&self, node: NodeId, index: usize) -> NodeId {
@@ -257,13 +317,14 @@ impl L::LayoutTree for Adapter<'_> {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
-        if !is_kind(self.ctx, node, self.text_type) {
+        if !is_kind(self.ctx, node, self.types.text) {
             return None;
         }
         let set = self.font_set?;
-        let (text, _) = shown_text(self.ctx, node, self.language, self.input_type);
+        let style_of = |n: NodeId| self.styles.get(n.index()?)?.as_ref().map(|c| c.text);
+        let (pieces, _) = pieces(self.ctx, node, self.language, self.types, &style_of);
         let ts = &self.styles[node.index().unwrap()].as_ref().unwrap().text;
-        let one_line = is_kind(self.ctx, node, self.input_type);
+        let one_line = is_kind(self.ctx, node, self.types.input);
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
             (Some(w), _) => Some(w),
@@ -271,11 +332,15 @@ impl L::LayoutTree for Adapter<'_> {
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
                 // min-content: the widest word
-                let w = text
-                    .split_whitespace()
-                    .map(|word| text_layout(self.fonts, &set, word, ts, None).width)
+                let w = pieces
+                    .iter()
+                    .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
+                    .map(|(word, p)| {
+                        let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
+                        text_layout(self.fonts, &set, &one, ts, None).width
+                    })
                     .fold(0.0f32, f32::max);
-                let h = text_layout(self.fonts, &set, &text, ts, Some(w.max(1.0))).height;
+                let h = text_layout(self.fonts, &set, &pieces, ts, Some(w.max(1.0))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
         };
@@ -283,7 +348,7 @@ impl L::LayoutTree for Adapter<'_> {
         if let Some(&(w, h)) = self.memo.borrow().get(&key) {
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
-        let tl = text_layout(self.fonts, &set, &text, ts, max_width);
+        let tl = text_layout(self.fonts, &set, &pieces, ts, max_width);
         // round up so rounding never forces an extra line break
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
         self.memo.borrow_mut().insert(key, (w, h));
@@ -480,17 +545,15 @@ impl FrameState {
         self.layouts.clear();
 
         // 2. flexbox
-        let text_type = ctx.registry().find(atoms::TEXT);
+        let types = TextTypes::of(ctx);
         let svg_type = ctx.registry().find(atoms::SVG);
-        let input_type = ctx.registry().find(atoms::INPUT);
         let mut adapter = Adapter {
             ctx,
             styles: &styles,
             fonts,
             font_set,
-            text_type,
+            types,
             svg_type,
-            input_type,
             language: inputs.language,
             vectors: inputs.vectors,
             out: vec![None; cap],
@@ -502,7 +565,7 @@ impl FrameState {
             L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) },
         );
         let local = adapter.out;
-        let is_text = |id: NodeId| is_kind(ctx, id, text_type);
+        let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
         let mut extra_by_index: Vec<(Atom, bool)> = vec![(atoms::DEFAULT, false); cap];
@@ -525,17 +588,50 @@ impl FrameState {
                 (rect.height - b.top - b.bottom - pad(p.top) - pad(p.bottom)).max(0.0),
             );
             let mut placeholder = false;
+            let mut spans = Vec::new();
             let text = match font_set {
                 Some(set) if is_text(id) => {
-                    let (s, ph) = shown_text(ctx, id, inputs.language, input_type);
+                    let style_of = |n: NodeId| {
+                        if n == id {
+                            return Some(cs.text);
+                        }
+                        styles.get(n.index()?)?.as_ref().map(|c| c.text)
+                    };
+                    let (ps, ph) = pieces(ctx, id, inputs.language, types, &style_of);
                     placeholder = ph;
+                    let mut end = 0;
+                    for p in ps.iter().filter(|p| p.node != id) {
+                        end += p.text.len();
+                        spans.push((end, p.node));
+                    }
                     // inputs are one line; other text wraps to its box
-                    let wrap = (!is_kind(ctx, id, input_type)).then_some(content.width + 0.5);
-                    Some(text_layout(fonts, &set, &s, &cs.text, wrap))
+                    let wrap = (!is_kind(ctx, id, types.input)).then_some(content.width + 0.5);
+                    Some(text_layout(fonts, &set, &ps, &cs.text, wrap))
                 }
                 _ => None,
             };
-            if let Some(n) = ctx.node(id) {
+            if is_text(id) {
+                // span children: no box, but keep their style (live colors, restyle checks)
+                for &(_, sp) in &spans {
+                    let si = sp.index().unwrap();
+                    if let Some(scs) = styles[si].take() {
+                        self.layouts[si] = Some(NodeLayout {
+                            id: sp,
+                            rect,
+                            content,
+                            content_size: (0.0, 0.0),
+                            style: scs,
+                            text: None,
+                            cursor: extra_by_index[si].0,
+                            ignores_pointer: true,
+                            image: None,
+                            placeholder: false,
+                            spans: Vec::new(),
+                            is_span: true,
+                        });
+                    }
+                }
+            } else if let Some(n) = ctx.node(id) {
                 for &c in n.children.iter().rev() {
                     stack.push((c, rect.x, rect.y));
                 }
@@ -560,6 +656,8 @@ impl FrameState {
                 ignores_pointer,
                 image,
                 placeholder,
+                spans,
+                is_span: false,
             });
         }
         ctx.clear_dirty();
@@ -605,7 +703,7 @@ impl FrameState {
                     dl.pop_clip();
                     continue;
                 }
-                if l.style.layout.display == L::Display::None {
+                if l.style.layout.display == L::Display::None || l.is_span {
                     continue;
                 }
                 let ps = &l.style.paint;
@@ -640,8 +738,30 @@ impl FrameState {
                     }
                     // one style per text node: the color comes from the current style,
                     // so a color change does not need a new text layout
-                    let run = t.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size }).collect();
-                    dl.glyphs(with_opacity(l.style.text.color, op), run);
+                    let glyph = |g: &rf_text::PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size };
+                    if l.spans.is_empty() {
+                        // one style: its current color (no new layout needed when it changes)
+                        dl.glyphs(with_opacity(l.style.text.color, op), t.glyphs.iter().map(glyph).collect());
+                    } else {
+                        // rich text: each run takes its span's current color
+                        let color_at = |cluster: usize| {
+                            let i = l.spans.partition_point(|&(end, _)| end <= cluster).min(l.spans.len() - 1);
+                            self.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
+                        };
+                        let mut run = Vec::new();
+                        let mut color = None;
+                        for g in &t.glyphs {
+                            let c = color_at(g.cluster);
+                            if color.is_some_and(|x| x != c) {
+                                dl.glyphs(with_opacity(color.unwrap(), op), std::mem::take(&mut run));
+                            }
+                            color = Some(c);
+                            run.push(glyph(g));
+                        }
+                        if let Some(c) = color {
+                            dl.glyphs(with_opacity(c, op), run);
+                        }
+                    }
                     if let Some(e) = editing {
                         let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret(e.caret.min(t.text_len)) };
                         dl.rect(Rect::new((cx + x).round() - 0.5, cy + top, 1.5, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
@@ -697,7 +817,7 @@ impl FrameState {
 
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {
         let l = self.layout(id)?;
-        if l.style.layout.display == L::Display::None {
+        if l.style.layout.display == L::Display::None || l.is_span {
             return None;
         }
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);

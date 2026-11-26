@@ -153,11 +153,13 @@ fn whitespace_next_to_inline_elements_is_kept() {
 }
 
 #[test]
-fn whitespace_only_text_is_dropped() {
+fn whitespace_only_text_is_dropped_except_between_elements() {
     let doc = parse("<p>\n  <b>x</b>\n  <b> </b>\n</p>\n");
-    assert_eq!(doc.nodes.len(), 4);
-    assert_eq!(doc.nodes[0].children, vec![1, 3]);
-    assert!(doc.nodes[3].children.is_empty());
+    // p, b, "x", " " (between the two b), b
+    assert_eq!(doc.nodes.len(), 5);
+    assert_eq!(doc.nodes[0].children, vec![1, 3, 4]);
+    assert_eq!(doc.nodes[3].kind, NodeKind::Text(" ".into()));
+    assert!(doc.nodes[4].children.is_empty(), "whitespace inside an empty element is dropped");
     assert_eq!(doc.roots, vec![0]);
 }
 

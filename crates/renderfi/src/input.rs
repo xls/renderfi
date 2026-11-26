@@ -64,12 +64,19 @@ pub enum Input {
 pub struct Action {
     /// The value of the handler property, e.g. "save" from `on-click="save"`.
     pub name: Arc<str>,
-    /// "click", "press" or "release".
+    /// "click", "press", "release", "change", "submit",
+    /// "drag-start", "drag" or "drag-end".
     pub event: &'static str,
     /// The node that has the handler.
     pub node: NodeId,
-    /// The deepest node under the pointer.
+    /// The deepest node under the pointer (the drop target for "drag-end").
     pub target: NodeId,
+    /// Pointer position (logical pixels).
+    pub x: f32,
+    pub y: f32,
+    /// Offset from where the drag started (drag events), else 0.
+    pub dx: f32,
+    pub dy: f32,
 }
 
 #[derive(Default)]
@@ -86,7 +93,14 @@ pub(crate) struct InputState {
     pub edit: Option<crate::edit::EditState>,
     /// A splitter being dragged.
     pub split: Option<SplitDrag>,
+    /// Where the primary button went down.
+    pub press_pos: Option<(f32, f32)>,
+    /// A running `on-drag` drag: the handler node and its action name.
+    pub drag: Option<(NodeId, Arc<str>)>,
 }
+
+/// Distance the pointer must move while pressed before a drag starts.
+const DRAG_THRESHOLD: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SplitDrag {
@@ -111,6 +125,7 @@ impl Ui {
                 self.set_hovered(hit);
                 self.edit_drag(x, y);
                 self.split_drag(x, y);
+                self.drag_move(x, y, hit, &mut actions);
             }
             Input::PointerLeave => {
                 self.input.pointer = None;
@@ -128,26 +143,33 @@ impl Ui {
                     self.input.focused = hit;
                     self.edit_pointer_down(hit, x, y, mods);
                     self.split_start(hit, x, y);
+                    self.input.press_pos = Some((x, y));
                 }
                 if let Some(t) = hit {
-                    self.bubble(t, atoms::ON_PRESS, "press", &mut actions);
+                    self.bubble(t, atoms::ON_PRESS, "press", (x, y), &mut actions);
                 }
             }
             Input::PointerUp { x, y, button } => {
                 let hit = self.hit_test(x, y);
                 if let Some(t) = hit {
-                    self.bubble(t, atoms::ON_RELEASE, "release", &mut actions);
+                    self.bubble(t, atoms::ON_RELEASE, "release", (x, y), &mut actions);
                 }
                 if button == PointerButton::Primary {
                     self.edit_pointer_up();
                     self.input.split = None;
                     let pressed = self.input.pressed.take();
                     self.set_state_chain(pressed, None, state::ACTIVE);
-                    // a click: released over the pressed node or one of its children
-                    if let (Some(p), Some(t)) = (pressed, hit)
-                        && self.ctx.tree().is_ancestor(p, t) {
-                            self.bubble(p, atoms::ON_CLICK, "click", &mut actions);
-                        }
+                    let start = self.input.press_pos.take();
+                    if let Some((node, name)) = self.input.drag.take() {
+                        // a drag ends instead of clicking
+                        let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
+                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy });
+                    } else if let (Some(p), Some(t)) = (pressed, hit)
+                        && self.ctx.tree().is_ancestor(p, t)
+                    {
+                        // a click: released over the pressed node or one of its children
+                        self.bubble(p, atoms::ON_CLICK, "click", (x, y), &mut actions);
+                    }
                 }
             }
             Input::Wheel { dx, dy } => {
@@ -315,17 +337,49 @@ impl Ui {
         let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
     }
 
-    /// Walk up from `node` to the first node with a non-empty handler `prop`.
-    fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, out: &mut Vec<Action>) {
+    /// Start or continue an `on-drag` drag.
+    fn drag_move(&mut self, x: f32, y: f32, hit: Option<NodeId>, out: &mut Vec<Action>) {
+        let Some((sx, sy)) = self.input.press_pos else { return };
+        let (dx, dy) = (x - sx, y - sy);
+        if let Some((node, name)) = self.input.drag.clone() {
+            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy });
+            return;
+        }
+        // text selection and splitters own their drags
+        let busy = self.input.split.is_some() || self.input.edit.is_some_and(|e| e.dragging);
+        if busy || dx.hypot(dy) < DRAG_THRESHOLD {
+            return;
+        }
+        if let Some((node, name)) = self.input.pressed.and_then(|p| self.find_handler(p, atoms::ON_DRAG)) {
+            self.input.drag = Some((node, name.clone()));
+            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy });
+        }
+    }
+
+    /// Is a drag running? (apps use it to draw drop indicators)
+    pub fn dragging(&self) -> Option<NodeId> {
+        self.input.drag.as_ref().map(|(n, _)| *n)
+    }
+
+    /// The first node at or above `node` with a non-empty handler `prop`.
+    pub(crate) fn find_handler(&self, node: NodeId, prop: Atom) -> Option<(NodeId, Arc<str>)> {
         let mut cur = Some(node);
         while let Some(n) = cur {
             let nd = self.ctx.node(n);
             if let Some(Value::String(name)) = nd.and_then(|x| x.get_set(prop))
-                && !name.is_empty() {
-                    out.push(Action { name: name.clone(), event, node: n, target: node });
-                    return;
-                }
+                && !name.is_empty()
+            {
+                return Some((n, name.clone()));
+            }
             cur = nd.and_then(|x| x.parent);
+        }
+        None
+    }
+
+    /// Send the action of the nearest handler at or above `node`.
+    fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
+        if let Some((n, name)) = self.find_handler(node, prop) {
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0 });
         }
     }
 }

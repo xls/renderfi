@@ -104,6 +104,7 @@ pub const ATOMS: &[&str] = &[
     "on-click",
     "on-press",
     "on-release",
+    "on-drag",
     "box",
     "text-key",
     "text-args",
@@ -119,6 +120,9 @@ pub const ATOMS: &[&str] = &[
     "horizontal",
     "vertical",
     "invert",
+    "span",
+    "b",
+    "code",
 ];
 
 /// Atom constants for every built-in name.
@@ -221,21 +225,25 @@ pub mod atoms {
     pub const ON_CLICK: Atom = Atom(95);
     pub const ON_PRESS: Atom = Atom(96);
     pub const ON_RELEASE: Atom = Atom(97);
-    pub const BOX: Atom = Atom(98);
-    pub const TEXT_KEY: Atom = Atom(99);
-    pub const TEXT_ARGS: Atom = Atom(100);
-    pub const SVG: Atom = Atom(101);
-    pub const SRC: Atom = Atom(102);
-    pub const INPUT: Atom = Atom(103);
-    pub const PLACEHOLDER: Atom = Atom(104);
-    pub const ON_CHANGE: Atom = Atom(105);
-    pub const ON_SUBMIT: Atom = Atom(106);
-    pub const SPLITTER: Atom = Atom(107);
-    pub const RESIZES: Atom = Atom(108);
-    pub const AXIS: Atom = Atom(109);
-    pub const HORIZONTAL: Atom = Atom(110);
-    pub const VERTICAL: Atom = Atom(111);
-    pub const INVERT: Atom = Atom(112);
+    pub const ON_DRAG: Atom = Atom(98);
+    pub const BOX: Atom = Atom(99);
+    pub const TEXT_KEY: Atom = Atom(100);
+    pub const TEXT_ARGS: Atom = Atom(101);
+    pub const SVG: Atom = Atom(102);
+    pub const SRC: Atom = Atom(103);
+    pub const INPUT: Atom = Atom(104);
+    pub const PLACEHOLDER: Atom = Atom(105);
+    pub const ON_CHANGE: Atom = Atom(106);
+    pub const ON_SUBMIT: Atom = Atom(107);
+    pub const SPLITTER: Atom = Atom(108);
+    pub const RESIZES: Atom = Atom(109);
+    pub const AXIS: Atom = Atom(110);
+    pub const HORIZONTAL: Atom = Atom(111);
+    pub const VERTICAL: Atom = Atom(112);
+    pub const INVERT: Atom = Atom(113);
+    pub const SPAN: Atom = Atom(114);
+    pub const B: Atom = Atom(115);
+    pub const CODE: Atom = Atom(116);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -299,6 +307,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },
             BuiltinProp { name: "on-release", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes up on the node." },
+            BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
         ],
     },
     BuiltinType {
@@ -344,6 +353,30 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "resizes", kind: PropKind::String, default: "", flags: 0, doc: "id of the node to resize." },
             BuiltinProp { name: "axis", kind: PropKind::Enum(&["horizontal", "vertical"]), default: "horizontal", flags: 0, doc: "horizontal changes the width, vertical the height." },
             BuiltinProp { name: "invert", kind: PropKind::Bool, default: "false", flags: 0, doc: "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller." },
+        ],
+    },
+    BuiltinType {
+        name: "span",
+        base: Some("node"),
+        doc: "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only.",
+        props: &[
+            BuiltinProp { name: "text", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "UTF-8 content of this piece." },
+        ],
+    },
+    BuiltinType {
+        name: "b",
+        base: Some("span"),
+        doc: "Bold rich text.",
+        props: &[
+            BuiltinProp { name: "font-weight", kind: PropKind::Enum(&["normal", "bold"]), default: "bold", flags: flags::LAYOUT | flags::INHERITED, doc: "Bold by default." },
+        ],
+    },
+    BuiltinType {
+        name: "code",
+        base: Some("span"),
+        doc: "Monospace rich text.",
+        props: &[
+            BuiltinProp { name: "font-family", kind: PropKind::Enum(&["sans", "mono"]), default: "mono", flags: flags::LAYOUT | flags::INHERITED, doc: "Mono by default." },
         ],
     },
 ];

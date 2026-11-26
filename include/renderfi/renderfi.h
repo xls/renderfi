@@ -127,6 +127,9 @@ typedef enum RfActionEvent {
     RF_ACTION_RELEASE = 2, /* on-release */
     RF_ACTION_CHANGE = 3, /* on-change (input edited) */
     RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input) */
+    RF_ACTION_DRAG_START = 5, /* on-drag: the pointer moved 4 px while pressed */
+    RF_ACTION_DRAG = 6, /* on-drag: the pointer moved during a drag */
+    RF_ACTION_DRAG_END = 7, /* on-drag: the button was released; target is the drop target */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -203,7 +206,11 @@ typedef struct RfAction {
     const char* name; /* The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate. */
     size_t nameLength;
     RfNode node; /* The node with the handler. */
-    RfNode target; /* The deepest node under the pointer. */
+    RfNode target; /* The deepest node under the pointer (the drop target for drag-end). */
+    float x; /* Pointer position, logical pixels. */
+    float y;
+    float dx; /* Offset from where the drag started (drag events), else 0. */
+    float dy;
 } RfAction;
 
 /* Parameters for rfCreateContext. */

@@ -122,6 +122,12 @@ pub const RF_ACTION_RELEASE: RfActionEvent = 2;
 pub const RF_ACTION_CHANGE: RfActionEvent = 3;
 /// on-submit (Enter in an input)
 pub const RF_ACTION_SUBMIT: RfActionEvent = 4;
+/// on-drag: the pointer moved 4 px while pressed
+pub const RF_ACTION_DRAG_START: RfActionEvent = 5;
+/// on-drag: the pointer moved during a drag
+pub const RF_ACTION_DRAG: RfActionEvent = 6;
+/// on-drag: the button was released; target is the drop target
+pub const RF_ACTION_DRAG_END: RfActionEvent = 7;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -226,8 +232,14 @@ pub struct RfAction {
     pub nameLength: usize,
     /// The node with the handler.
     pub node: RfNode,
-    /// The deepest node under the pointer.
+    /// The deepest node under the pointer (the drop target for drag-end).
     pub target: RfNode,
+    /// Pointer position, logical pixels.
+    pub x: f32,
+    pub y: f32,
+    /// Offset from where the drag started (drag events), else 0.
+    pub dx: f32,
+    pub dy: f32,
 }
 
 /// Parameters for rfCreateContext.

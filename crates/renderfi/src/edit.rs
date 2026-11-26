@@ -257,7 +257,7 @@ impl Ui {
     /// The action for handler property `prop` on `node` itself (no bubbling).
     fn handler(&self, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
         match self.ctx.get_set(node, prop) {
-            Some(Value::String(name)) if !name.is_empty() => Some(Action { name: name.clone(), event, node, target: node }),
+            Some(Value::String(name)) if !name.is_empty() => Some(Action { name: name.clone(), event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 }),
             _ => None,
         }
     }

@@ -111,7 +111,15 @@ pub fn compute_layered(
     parent_text: &TextStyle,
     sheet: &dyn Fn(crate::atom::Atom) -> Option<Value>,
 ) -> ComputedStyle {
-    let set = |p| ctx.get_set(node, p).cloned().or_else(|| sheet(p));
+    // A type that overrides an inherited property's default (like `b` for
+    // font-weight) uses that default instead of the parent's value, the way a
+    // browser's built-in stylesheet does.
+    let base_type = ctx.registry().find(a::NODE);
+    let type_default = |p| {
+        let info = ctx.type_info(node)?.property(p)?;
+        (Some(info.declared_by) != base_type).then(|| info.default.clone())
+    };
+    let set = |p| ctx.get_set(node, p).cloned().or_else(|| sheet(p)).or_else(|| type_default(p));
     let g = |p| set(p).unwrap_or_else(|| ctx.get(node, p).unwrap_or(Value::Null));
 
     let mut s = L::Style {

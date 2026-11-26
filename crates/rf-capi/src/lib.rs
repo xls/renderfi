@@ -835,10 +835,23 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "release" => RF_ACTION_RELEASE,
             "change" => RF_ACTION_CHANGE,
             "submit" => RF_ACTION_SUBMIT,
+            "drag-start" => RF_ACTION_DRAG_START,
+            "drag" => RF_ACTION_DRAG,
+            "drag-end" => RF_ACTION_DRAG_END,
             _ => RF_ACTION_CLICK,
         };
         unsafe {
-            *pAction = RfAction { event, name: a.name.as_ptr() as *const c_char, nameLength: a.name.len(), node: a.node.0, target: a.target.0 };
+            *pAction = RfAction {
+                event,
+                name: a.name.as_ptr() as *const c_char,
+                nameLength: a.name.len(),
+                node: a.node.0,
+                target: a.target.0,
+                x: a.x,
+                y: a.y,
+                dx: a.dx,
+                dy: a.dy,
+            };
         }
         q.1 = Some(a); // keep the name alive for the caller
         RF_SUCCESS

@@ -69,7 +69,10 @@
       {"name": "RF_ACTION_PRESS", "value": 1, "doc": "on-press"},
       {"name": "RF_ACTION_RELEASE", "value": 2, "doc": "on-release"},
       {"name": "RF_ACTION_CHANGE", "value": 3, "doc": "on-change (input edited)"},
-      {"name": "RF_ACTION_SUBMIT", "value": 4, "doc": "on-submit (Enter in an input)"}
+      {"name": "RF_ACTION_SUBMIT", "value": 4, "doc": "on-submit (Enter in an input)"},
+      {"name": "RF_ACTION_DRAG_START", "value": 5, "doc": "on-drag: the pointer moved 4 px while pressed"},
+      {"name": "RF_ACTION_DRAG", "value": 6, "doc": "on-drag: the pointer moved during a drag"},
+      {"name": "RF_ACTION_DRAG_END", "value": 7, "doc": "on-drag: the button was released; target is the drop target"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -127,7 +130,11 @@
       {"name": "name", "type": "const char*", "array": null, "doc": "The handler property's value, e.g. 'save'. Valid until the next rfInput or rfUpdate."},
       {"name": "nameLength", "type": "size_t", "array": null, "doc": ""},
       {"name": "node", "type": "RfNode", "array": null, "doc": "The node with the handler."},
-      {"name": "target", "type": "RfNode", "array": null, "doc": "The deepest node under the pointer."}
+      {"name": "target", "type": "RfNode", "array": null, "doc": "The deepest node under the pointer (the drop target for drag-end)."},
+      {"name": "x", "type": "float", "array": null, "doc": "Pointer position, logical pixels."},
+      {"name": "y", "type": "float", "array": null, "doc": ""},
+      {"name": "dx", "type": "float", "array": null, "doc": "Offset from where the drag started (drag events), else 0."},
+      {"name": "dy", "type": "float", "array": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
@@ -371,7 +378,8 @@
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
-      {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."}
+      {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."},
+      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width).", "properties": [
@@ -391,6 +399,15 @@
       {"name": "resizes", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of the node to resize."},
       {"name": "axis", "kind": "enum", "values": ["horizontal", "vertical"], "default": "horizontal", "flags": [], "doc": "horizontal changes the width, vertical the height."},
       {"name": "invert", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Set when the resized node is right of or below the splitter: dragging towards it makes it smaller."}
+    ]},
+    {"kind": "nodeType", "name": "span", "base": "node", "doc": "A piece of rich text inside a text node. Styles (color, font-*) apply to this piece only.", "properties": [
+      {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "UTF-8 content of this piece."}
+    ]},
+    {"kind": "nodeType", "name": "b", "base": "span", "doc": "Bold rich text.", "properties": [
+      {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "bold", "flags": ["layout", "inherited"], "doc": "Bold by default."}
+    ]},
+    {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
+      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "doc": "Mono by default."}
     ]}
   ]
 }

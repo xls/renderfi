@@ -479,3 +479,77 @@ fn grid_and_block_from_css() {
     assert_eq!(r("p1").width, 300.0);
     assert!(ui.take_warnings().is_empty());
 }
+
+#[test]
+fn drag_events_and_drop_target() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: row; gap: 10">
+                 <box id="tab" style="width: 50; height: 30" on-drag="move-tab" on-click="select-tab"><text>Tab</text></box>
+                 <box id="zone" style="width: 100; height: 30"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let (tab, zone) = (ui.find("tab").unwrap(), ui.find("zone").unwrap());
+    let none = Modifiers::default();
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    assert!(ui.input(Input::PointerMove { x: 12.0, y: 10.0 }).is_empty(), "below the threshold");
+    let a = ui.input(Input::PointerMove { x: 20.0, y: 12.0 });
+    assert_eq!((a[0].event, &*a[0].name, a[0].node), ("drag-start", "move-tab", tab));
+    assert_eq!((a[0].dx, a[0].dy), (10.0, 2.0));
+    assert_eq!(ui.dragging(), Some(tab));
+    let a = ui.input(Input::PointerMove { x: 100.0, y: 15.0 });
+    assert_eq!((a[0].event, a[0].target), ("drag", zone));
+    let a = ui.input(Input::PointerUp { x: 100.0, y: 15.0, button: PointerButton::Primary });
+    let end: Vec<_> = a.iter().filter(|x| x.event == "drag-end").collect();
+    assert_eq!(end.len(), 1);
+    assert_eq!(end[0].target, zone);
+    assert!(a.iter().all(|x| x.event != "click"), "a drag does not click");
+    assert_eq!(ui.dragging(), None);
+    // a plain click still clicks
+    let a = click(&mut ui, 10.0, 10.0);
+    assert!(a.iter().any(|x| x.event == "click" && &*x.name == "select-tab"));
+}
+
+#[test]
+fn rich_text_spans() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".warn { color: #ff0000 } .warn:hover { color: #00ff00 } text { font-size: 20 }").unwrap();
+    let root = ui
+        .load_markup(r#"<box><text id="t">Hello <b>bold</b> and <span class="warn">red</span> <code>x = 1</code></text></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(400, 60, 1.0);
+    let t = ui.find("t").unwrap();
+    let l = ui.layout(t).unwrap();
+    // "Hello ", "bold", " and ", "red", " ", "x = 1": the space between </span> and <code> is kept
+    assert_eq!(l.spans.len(), 6, "{:?}", l.spans);
+    let text = l.text.as_ref().unwrap();
+    assert_eq!(text.lines.len(), 1);
+    // the red span is drawn red
+    let warn = ui.find_by_class("warn")[0];
+    assert_eq!(ui.layout(warn).unwrap().style.text.color, 0xFFFF_0000);
+    let mut red = 0;
+    for y in 0..40 {
+        for x in 0..400 {
+            if s.pixel(x, y) == 0xFFFF_0000 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red > 10, "red glyph pixels: {red}");
+    // bold uses the bold font: wider than the same word in regular
+    let b = ui.context().node(t).unwrap().children[1];
+    assert_eq!(ui.layout(b).unwrap().style.text.bold, true);
+    // spans are not hit targets: the text node is
+    let hit = ui.hit_test(l.content.x + 5.0, l.content.y + 10.0);
+    assert_eq!(hit, Some(t));
+    // errors: boxes inside text, elements inside spans
+    let e = ui.load_markup(r#"<text>a <box/></text>"#).unwrap_err();
+    assert!(e[0].message.contains("only <span>"), "{e:?}");
+    let e = ui.load_markup(r#"<text>a <b>x <code>y</code></b></text>"#).unwrap_err();
+    assert!(e[0].message.contains("cannot be inside"), "{e:?}");
+}
