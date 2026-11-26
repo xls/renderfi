@@ -416,6 +416,34 @@ fn calendar_grid_and_clicks() {
     assert_eq!(date_picker::value(&t.ui, t.node("sun")), Some(d("2026-11-03")));
 }
 
+/// The shown texts of the calendar's title and weekday header cells.
+fn calendar_names(t: &Test) -> (String, Vec<String>) {
+    let p = t.popup().unwrap();
+    let title = tree::find_class(&t.ui, p, "calendar-title").unwrap();
+    let month = t.ui.shown_text(tree::children(&t.ui, title)[0]).to_string();
+    let grid = tree::find_class(&t.ui, p, "calendar-grid").unwrap();
+    let days = tree::children(&t.ui, grid).iter().filter(|&&c| t.ui.has_class(c, "calendar-weekday")).map(|&c| t.ui.shown_text(c).to_string()).collect();
+    (month, days)
+}
+
+#[test]
+fn calendar_names_come_from_the_locale_keys() {
+    let mut t = Test::new(DATES);
+    open_calendar(&mut t, "sun");
+    let (month, days) = calendar_names(&t);
+    assert_eq!(month, "November");
+    assert_eq!(days, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], "week-start=7");
+    // the same keys as {d:date} placeholders; the open calendar follows a switch
+    t.ui.set_language_text("de", rf_widgets::LANG_DE);
+    t.update();
+    let (month, days) = calendar_names(&t);
+    assert_eq!(month, "November");
+    assert_eq!(days[..2], ["So.", "Mo."]);
+    t.key(Key::PageDown);
+    assert_eq!(calendar_names(&t).0, "Dezember");
+    assert_eq!(t.ui.locale().month_name(12, false), "Dezember");
+}
+
 #[test]
 fn typed_dates_are_checked() {
     let mut t = Test::new(DATES);
@@ -489,7 +517,7 @@ fn twelve_hour_clock_and_seconds() {
     t.key(Key::Down);
     assert_eq!(time_picker::value(&t.ui, t12), Time::new(12, 5, 59));
     // German names come from the language table
-    t.ui.set_language_text("de", &format!("{}\nrf.pm = nachm.", rf_widgets::LANG_DE));
+    t.ui.set_language_text("de", &format!("{}\nlocale.pm = nachm.", rf_widgets::LANG_DE));
     t.update();
     assert!(t.ui.dump_tree().contains("nachm."), "{}", t.ui.dump_tree());
 }

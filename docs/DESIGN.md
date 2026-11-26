@@ -476,7 +476,11 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   (a few lookups, no allocation), and is made only for placeholders that
   have a format (`{n:number:2}`, `{d:date}`), so plain text pays nothing.
   `Date`/`DateTime` are the one copy of the Gregorian calendar math
-  (Hinnant's day counts, ISO weeks); date pickers use it too.
+  (Hinnant's day counts, ISO weeks); date pickers use it too. Month and
+  day names have one set of keys: the date picker's calendar shows them
+  through `{d:date:MMMM}` and `{d:date:EEE}` placeholders, and the time
+  picker reads `locale.am`/`locale.pm`. rf-widgets' `LANG_EN`/`LANG_DE`
+  hold them in the same format (English equals the engine's defaults).
 
 Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
 app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)

@@ -363,7 +363,7 @@ pub fn form_frame(h: &mut Harness, forms: &mut Forms) {
 
 ## Numbers and dates
 
-A language table says how its language writes numbers and dates, in `locale.*` lines. Every key is optional; a missing one keeps the English default.
+A language table says how its language writes numbers and dates, in `locale.*` lines. Every key is optional; a missing one keeps the English default. `rf_widgets::LANG_EN` and `LANG_DE` hold the names (months, days, AM/PM) in this format, so a table that starts with their lines has them.
 
 ```text
 locale.decimal = ,
@@ -391,8 +391,8 @@ locale.pm = PM
 | `locale.currency`, `locale.currency-format` | `$`, `¤#` | the symbol, and where it goes (`¤` symbol, `#` number) |
 | `locale.percent-format` | `#%` | where the percent sign goes |
 | `locale.date`, `locale.time`, `locale.datetime` | `yyyy-MM-dd`, `HH:mm`, `yyyy-MM-dd HH:mm` | date and time patterns |
-| `locale.months`, `locale.months-short`, `locale.days`, `locale.days-short` | English | names, separated by commas (days from Monday) |
-| `locale.am`, `locale.pm` | `AM`, `PM` | for the 12-hour clock |
+| `locale.months`, `locale.months-short`, `locale.days`, `locale.days-short` | English | names, separated by commas (days from Monday); the date picker's calendar shows them too |
+| `locale.am`, `locale.pm` | `AM`, `PM` | for the 12-hour clock (and the time picker) |
 | `locale.first-day` | `1` | the first day of the week in calendars: 1 Monday ... 7 Sunday (ISO 8601) |
 
 ### In text: placeholders with a format

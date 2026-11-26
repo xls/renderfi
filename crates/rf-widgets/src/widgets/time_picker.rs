@@ -10,13 +10,14 @@
 //! it (going round), digits type it (two digits, or one that cannot start
 //! two, move to the next field), Left/Right go to the field before or
 //! after, and on the AM/PM field A and P choose. Every change sends
-//! `on-change`. AM and PM come from the language keys `rf.am` and `rf.pm`.
+//! `on-change`. AM and PM come from the language keys `locale.am` and
+//! `locale.pm` (see `renderfi::locale`).
 //!
 //! Parts: `time-segment`s (classes `hour`, `minute`, `second`, `ampm`)
 //! with `time-separator`s between them.
 
 use super::date::Time;
-use super::{Names, Widgets, action, lang};
+use super::{Names, Widgets, action};
 use crate::tree::{add_type, children, flag, is, prop, string, type_id};
 use renderfi::{Atom, Context, Error, Key, Kind, NodeId, TypeId, Ui, Value, atoms};
 
@@ -136,11 +137,8 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, picker: NodeId) -> Result<(), Error> 
             (Some(v), Field::Hour) => format!("{:02}", v.hour),
             (Some(v), Field::Minute) => format!("{:02}", v.minute),
             (Some(v), Field::Second) => format!("{:02}", v.second),
-            (Some(v), Field::AmPm) => {
-                lang::set_text(ui, s, if v.hour12().1 { "rf.pm" } else { "rf.am" })?;
-                ui.set(s, atoms::VALUE_TEXT, string(ui, s, atoms::TEXT))?;
-                continue;
-            }
+            // the widgets sync again when the language changes
+            (Some(v), Field::AmPm) => ui.locale().am_pm(v.hour12().1).to_string(),
         };
         ui.set(s, atoms::TEXT_KEY, Value::Null)?;
         ui.set(s, atoms::VALUE_TEXT, text.as_str())?;

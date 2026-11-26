@@ -467,7 +467,7 @@ pub fn date_math() {
 }
 ```
 
-Month and day names, Today, OK and Cancel come from the language keys `rf.month.1` ... `rf.month.12`, `rf.weekday.short.1` (Monday) ... `rf.weekday.short.7`, `rf.week.short`, `rf.today`, `rf.am`, `rf.pm`, `rf.ok`, `rf.cancel`, `rf.close`. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
+Today, OK and Cancel come from the language keys `rf.week.short`, `rf.today`, `rf.ok`, `rf.cancel` and `rf.close`. Month and day names and AM/PM are the same keys that `{d:date}` placeholders use: `locale.months`, `locale.days-short`, `locale.am` and `locale.pm` (see [Numbers and dates](app-kit.md#numbers-and-dates)), so one line changes both. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables, with the `locale.*` names too. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
 
 Parts: `date-input`, `date-button`; the calendar is a popup with the class `calendar-popup`: `.calendar-header` with two `calendar-nav` buttons and a `.calendar-title`, a `.calendar-grid` of `.calendar-weekday`, `.calendar-week` and `calendar-day` cells (classes `outside`, `today`, `selected`, `cursor`, and `:disabled` outside `min` and `max`), and a `calendar-today` button. The time-picker's fields are `time-segment`s (classes `hour`, `minute`, `second`, `ampm`) with `time-separator`s.
 
