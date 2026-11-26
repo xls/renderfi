@@ -323,10 +323,11 @@ fn main() {
         }
         let t_sync = Instant::now();
         let synced = vt.sync(&mut ui);
+        vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
         let sync_us = t_sync.elapsed().as_micros();
         let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
         let drew = ui.needs_render(lw, lh) || profiler_changed || force;
-        access.update(&ui, drew);
+        rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
             continue;
         }

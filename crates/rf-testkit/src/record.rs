@@ -28,7 +28,7 @@
 use crate::app::{Actions, TestApp};
 use crate::driver::Driver;
 use crate::keys;
-use renderfi::{Input, Modifiers};
+use renderfi::{Input, Modifiers, ScrollPhase, ScrollSource};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -101,6 +101,8 @@ pub fn line(event: &Input) -> String {
         Input::PointerUp { x, y, button } => format!("up {x} {y} {}", keys::button_name(*button)),
         Input::PointerLeave => "leave".into(),
         Input::Wheel { dx, dy } => format!("wheel {dx} {dy}"),
+        Input::Scroll { dx, dy, source } => format!("scroll {dx} {dy} {}", source_name(*source)),
+        Input::ScrollPhase(p) => format!("scroll-phase {}", phase_name(*p)),
         Input::Key { key, pressed, mods } => format!("key {} {}", if *pressed { "down" } else { "up" }, keys::format(key, *mods)),
         Input::Text(t) => format!("text {t:?}"),
         Input::ImePreedit(t) => format!("ime {t:?}"),
@@ -111,6 +113,23 @@ pub fn line(event: &Input) -> String {
         // the data as text: drops are file lists and text
         Input::Drop { x, y, mime, data } => format!("drop {x} {y} {mime:?} {:?}", String::from_utf8_lossy(data)),
     }
+}
+
+const SOURCES: [(ScrollSource, &str); 4] = [(ScrollSource::Unknown, "unknown"), (ScrollSource::Wheel, "wheel"), (ScrollSource::Touchpad, "touchpad"), (ScrollSource::Touch, "touch")];
+const PHASES: [(ScrollPhase, &str); 5] = [
+    (ScrollPhase::Began, "began"),
+    (ScrollPhase::Ended, "ended"),
+    (ScrollPhase::Cancelled, "cancelled"),
+    (ScrollPhase::MomentumBegan, "momentum-began"),
+    (ScrollPhase::MomentumEnded, "momentum-ended"),
+];
+
+fn source_name(s: ScrollSource) -> &'static str {
+    SOURCES.iter().find(|x| x.0 == s).map_or("unknown", |x| x.1)
+}
+
+fn phase_name(p: ScrollPhase) -> &'static str {
+    PHASES.iter().find(|x| x.0 == p).map_or("began", |x| x.1)
 }
 
 /// A step of a script.
@@ -162,6 +181,13 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
                 let (dx, dy) = xy()?;
                 Input::Wheel { dx, dy }
             }
+            "scroll" => {
+                let (dx, dy) = xy()?;
+                let name = rest.split_whitespace().nth(2).unwrap_or("unknown");
+                let source = SOURCES.iter().find(|x| x.1 == name).ok_or_else(|| bad("unknown scroll source"))?.0;
+                Input::Scroll { dx, dy, source }
+            }
+            "scroll-phase" => Input::ScrollPhase(PHASES.iter().find(|x| x.1 == rest.trim()).ok_or_else(|| bad("unknown scroll phase"))?.0),
             "key" => {
                 let (dir, combo) = rest.split_once(' ').ok_or_else(|| bad("needs down or up and a key"))?;
                 let (key, mods) = keys::parse(combo).map_err(|e| bad(&e))?;
@@ -278,6 +304,10 @@ mod tests {
             Input::PointerDown { x: 10.5, y: 20.0, button: PointerButton::Secondary, mods: ctrl },
             Input::PointerUp { x: 10.5, y: 20.0, button: PointerButton::Secondary },
             Input::Wheel { dx: 0.0, dy: -3.0 },
+            Input::Scroll { dx: 1.5, dy: 48.0, source: ScrollSource::Wheel },
+            Input::ScrollPhase(ScrollPhase::Began),
+            Input::Scroll { dx: 0.0, dy: -2.0, source: ScrollSource::Touchpad },
+            Input::ScrollPhase(ScrollPhase::MomentumEnded),
             Input::Key { key: Key::Char('s'), pressed: true, mods: ctrl },
             Input::Key { key: Key::F(2), pressed: false, mods: Modifiers::default() },
             Input::Text("a \"b\"\n\u{1F600}".into()),

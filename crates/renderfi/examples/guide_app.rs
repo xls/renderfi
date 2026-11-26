@@ -106,7 +106,8 @@ impl App {
                 let event = if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } };
                 self.widgets.input(ui, event)
             }
-            pf::Event::Wheel { dx, dy, .. } => self.widgets.input(ui, Input::Wheel { dx, dy }),
+            // wheel notches glide, touchpads follow and fling
+            e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| self.widgets.input(ui, i)).unwrap_or_default(),
             pf::Event::Key { key, pressed, mods, .. } => {
                 // A lone Shift or Ctrl has no Key: tell the UI the modifiers anyway (drags read them).
                 let mut m = map_mods(mods);
@@ -225,12 +226,13 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         // What a screen reader asked for (press a button, set a field's text), handled like input.
-        let asked = access.actions(&mut app.ui);
+        let mut asked = access.actions(&mut app.ui);
+        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut app.ui, a)); // copy, cut, paste: the app owns the clipboard
         if !app.asked(asked) {
             return Ok(());
         }
         let drew = app.draw(&mut window, &mut renderer);
-        access.update(&app.ui, drew);
+        rf_app::update_access(&mut access, &window, &app.ui, drew);
     }
 }
 // endregion

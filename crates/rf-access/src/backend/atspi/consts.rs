@@ -1,4 +1,4 @@
-//! AT-SPI numbers: roles, states, coordinate types, text units.
+//! AT-SPI numbers: roles, states, relations, coordinate types, text units.
 
 use crate::Item;
 use crate::text::Unit;
@@ -27,18 +27,23 @@ pub const ROLE_SEPARATOR: u32 = 50;
 pub const ROLE_SLIDER: u32 = 51;
 pub const ROLE_SPIN_BUTTON: u32 = 52;
 pub const ROLE_STATUS_BAR: u32 = 54;
+pub const ROLE_TABLE: u32 = 55;
 pub const ROLE_TABLE_CELL: u32 = 56;
+pub const ROLE_TABLE_COLUMN_HEADER: u32 = 57;
+pub const ROLE_TABLE_ROW_HEADER: u32 = 58;
 pub const ROLE_TERMINAL: u32 = 60;
 pub const ROLE_TEXT: u32 = 61;
 pub const ROLE_TOGGLE_BUTTON: u32 = 62;
 pub const ROLE_TOOL_BAR: u32 = 63;
 pub const ROLE_TOOL_TIP: u32 = 64;
 pub const ROLE_TREE: u32 = 65;
+pub const ROLE_TREE_TABLE: u32 = 66;
 pub const ROLE_UNKNOWN: u32 = 67;
 pub const ROLE_APPLICATION: u32 = 75;
 pub const ROLE_ENTRY: u32 = 79;
 pub const ROLE_HEADING: u32 = 83;
 pub const ROLE_LINK: u32 = 88;
+pub const ROLE_TABLE_ROW: u32 = 90;
 pub const ROLE_TREE_ITEM: u32 = 91;
 pub const ROLE_LIST_BOX: u32 = 98;
 
@@ -60,7 +65,13 @@ pub fn role(item: &Item) -> u32 {
         "list" => ROLE_LIST,
         "tab" => ROLE_PAGE_TAB,
         "tablist" => ROLE_PAGE_TAB_LIST,
-        "tabpanel" | "group" | "grid" | "radiogroup" | "navigation" | "region" => ROLE_PANEL,
+        "tabpanel" | "group" | "radiogroup" | "navigation" | "region" => ROLE_PANEL,
+        "table" | "grid" => ROLE_TABLE,
+        "treegrid" => ROLE_TREE_TABLE,
+        "tree" if item.is_table() => ROLE_TREE_TABLE,
+        "row" => ROLE_TABLE_ROW,
+        "columnheader" => ROLE_TABLE_COLUMN_HEADER,
+        "rowheader" => ROLE_TABLE_ROW_HEADER,
         "radio" => ROLE_RADIO_BUTTON,
         "progressbar" => ROLE_PROGRESS_BAR,
         "separator" => ROLE_SEPARATOR,
@@ -78,7 +89,7 @@ pub fn role(item: &Item) -> u32 {
         "tree" => ROLE_TREE,
         "treeitem" => ROLE_TREE_ITEM,
         "link" => ROLE_LINK,
-        "cell" => ROLE_TABLE_CELL,
+        "cell" | "gridcell" => ROLE_TABLE_CELL,
         "terminal" => ROLE_TERMINAL,
         _ => ROLE_UNKNOWN,
     }
@@ -110,7 +121,12 @@ pub fn role_name(role: u32) -> &'static str {
         ROLE_SLIDER => "slider",
         ROLE_SPIN_BUTTON => "spin button",
         ROLE_STATUS_BAR => "status bar",
+        ROLE_TABLE => "table",
         ROLE_TABLE_CELL => "table cell",
+        ROLE_TABLE_COLUMN_HEADER => "column header",
+        ROLE_TABLE_ROW_HEADER => "row header",
+        ROLE_TREE_TABLE => "tree table",
+        ROLE_TABLE_ROW => "table row",
         ROLE_TERMINAL => "terminal",
         ROLE_TEXT => "text",
         ROLE_TOGGLE_BUTTON => "toggle button",
@@ -187,7 +203,7 @@ pub fn states(item: &Item) -> u64 {
     if let Some(e) = item.expanded {
         s |= bit(EXPANDABLE) | if e { bit(EXPANDED) } else { bit(COLLAPSED) };
     }
-    if matches!(item.role.as_str(), "listitem" | "option" | "treeitem" | "tab" | "cell") {
+    if matches!(item.role.as_str(), "listitem" | "option" | "treeitem" | "tab" | "cell" | "gridcell" | "row") {
         s |= bit(SELECTABLE);
     }
     if item.selected {
@@ -209,6 +225,20 @@ pub fn states(item: &Item) -> u64 {
 pub fn state_words(s: u64) -> [u32; 2] {
     [s as u32, (s >> 32) as u32]
 }
+
+// relations (AtspiRelationType)
+pub const RELATION_LABEL_FOR: u32 = 1;
+pub const RELATION_LABELLED_BY: u32 = 2;
+pub const RELATION_CONTROLLER_FOR: u32 = 3;
+pub const RELATION_CONTROLLED_BY: u32 = 4;
+pub const RELATION_MEMBER_OF: u32 = 5;
+pub const RELATION_DESCRIPTION_FOR: u32 = 17;
+pub const RELATION_DESCRIBED_BY: u32 = 18;
+
+// coordinate types (AtspiCoordType)
+pub const COORDS_SCREEN: u32 = 0;
+pub const COORDS_WINDOW: u32 = 1;
+pub const COORDS_PARENT: u32 = 2;
 
 // layers
 pub const LAYER_WIDGET: u32 = 3;

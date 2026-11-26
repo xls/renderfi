@@ -85,6 +85,8 @@ fn main() {
     let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
+    // the system asks for less motion: scrolls jump instead of gliding
+    ui.set_reduced_motion(platform.appearance().reduced_motion);
     // region: use-assets
     // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
     // reads the files from disk instead and reloads CSS, languages and icons live
@@ -176,7 +178,8 @@ fn main() {
                     }
                     input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
-                pf::Event::Wheel { dx, dy, .. } => input(&mut ui, &mut widgets, Input::Wheel { dx, dy }),
+                // wheel notches glide, touchpads follow and fling (rf_app::map_event)
+                e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default(),
                 pf::Event::Key { key, pressed, mods, .. } => {
                     // Shift held during a number-field drag makes it fine;
                     // Ctrl held over the timeline makes the wheel zoom
@@ -277,7 +280,8 @@ fn main() {
             f.events(&mut ui, &mut dock, &mut profiler.profiler);
         }
         // what a screen reader asked for, as if the user did it
-        let asked = access.actions(&mut ui);
+        let mut asked = access.actions(&mut ui);
+        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut ui, a)); // copy, cut, paste: the app owns the clipboard
         for a in widgets.handle_all(&mut ui, asked) {
             if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
                 app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
@@ -308,7 +312,7 @@ fn main() {
             app.timeline_event(&mut ui, &scene, e);
         }
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
-        access.update(&ui, dirty);
+        rf_app::update_access(&mut access, &window, &ui, dirty);
         if !dirty {
             continue;
         }

@@ -53,7 +53,7 @@ use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
-    WindowDesc, WindowId,
+    WheelSource, WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
@@ -431,7 +431,8 @@ impl Conn {
                         let (x, y) = (b.x as f32 / s, b.y as f32 / s);
                         self.events.push(Event::PointerButton { window, x, y, button, pressed, mods });
                     } else if let (true, Some((dx, dy))) = (pressed, x_wheel(b.detail)) {
-                        self.events.push(Event::Wheel { window, dx, dy, mods });
+                        // core wheel buttons are notches (no XInput2 smooth scrolling yet)
+                        self.events.push(Event::Wheel { window, dx, dy, mods, source: WheelSource::Wheel });
                     }
                 }
                 MOTION_NOTIFY => {
@@ -1100,21 +1101,21 @@ impl WindowImpl for X11Window {
         }
     }
 
-    fn position(&self) -> Option<(i32, i32)> {
-        let conn = self.conn.borrow();
-        let i = conn.win_index(self.id)?;
-        let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
-        // SAFETY: open display, live window, valid out pointers.
-        unsafe { (conn.x.XTranslateCoordinates)(conn.display, conn.windows[i].window, conn.root, 0, 0, &mut x, &mut y, &mut child) };
-        Some((x, y))
-    }
-
     fn set_title(&mut self, title: &str) {
         let conn = self.conn.borrow();
         if let Some(i) = conn.win_index(self.id) {
             conn.set_title(conn.windows[i].window, &cstring(title));
             conn.flush();
         }
+    }
+
+    fn screen_position(&self) -> Option<(i32, i32)> {
+        let conn = self.conn.borrow();
+        let i = conn.win_index(self.id)?;
+        let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
+        // SAFETY: open display, live window, valid out pointers.
+        let ok = unsafe { (conn.x.XTranslateCoordinates)(conn.display, conn.windows[i].window, conn.root, 0, 0, &mut x, &mut y, &mut child) };
+        (ok != 0).then_some((x, y))
     }
 
     fn set_cursor(&mut self, cursor: CursorIcon) {

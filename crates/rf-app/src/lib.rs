@@ -20,7 +20,9 @@
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
-//! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
+//!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
+//!   gives it each window of an app with several.
 //! - [`ProfilerHost`]: the profiler (rf-profiler) over the app, in a panel,
 //!   or in its own window, with a few lines in the app's loop.
 //!   [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]
@@ -31,7 +33,7 @@
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
-use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
+use renderfi::{Action, Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
@@ -78,6 +80,10 @@ pub struct AppWindow {
     pub ui: Ui,
     /// Draw at the next `draw` even if the UI did not change.
     pub force: bool,
+    /// The title screen readers say (set it when you change the window's).
+    pub title: String,
+    /// The window has the keyboard focus (from `Event::Focused`).
+    pub focused: bool,
     last_cursor: pf::CursorIcon,
 }
 
@@ -86,11 +92,13 @@ impl AppWindow {
     /// window, to use the same GPU device (`None` for the first window).
     pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
         let window = platform.create_window(desc)?;
+        let mut ui = ui;
+        ui.set_reduced_motion(platform.appearance().reduced_motion);
         let renderer = match share {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
-        Ok(AppWindow { renderer, window, ui, force: true, last_cursor: pf::CursorIcon::Default })
+        Ok(AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default })
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -110,6 +118,10 @@ impl AppWindow {
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
+                Vec::new()
+            }
+            pf::Event::Focused { focused, .. } => {
+                self.focused = *focused;
                 Vec::new()
             }
             pf::Event::Key { key, pressed, mods, .. } => {
@@ -151,13 +163,43 @@ impl AppWindow {
     }
 
     /// How long the loop may sleep for this window: a short time while an
-    /// animation runs, until the next frame of an animated image, else
-    /// `None` (until an event).
+    /// animation or a scroll motion runs, until the next frame of an
+    /// animated image or a waiting scroll snap, else `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
         if self.ui.is_animating() {
             return Some(std::time::Duration::from_millis(8));
         }
         self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
+    }
+
+    /// This window's key in the app's screen reader bridge.
+    pub fn access_key(&self) -> rf_access::WindowKey {
+        self.id().0
+    }
+
+    /// What a screen reader asked of this window (press, set a value...),
+    /// as actions: handle them like those of [`AppWindow::event`].
+    pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
+        access.window(self.access_key()).actions(&mut self.ui)
+    }
+
+    /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
+    /// title, focus, place and tree for the app's one screen reader
+    /// bridge, where it is one frame. Costs nothing while no screen reader
+    /// runs.
+    pub fn update_access(&self, access: &mut rf_access::Bridge, drew: bool) {
+        let active = access.is_active();
+        let mut w = access.window(self.access_key());
+        w.set_window(&self.title, self.focused);
+        if active {
+            w.set_geometry(self.window.screen_position(), self.window.scale());
+            w.update(&self.ui, drew);
+        }
+    }
+
+    /// The window closes: its frame leaves the bridge.
+    pub fn close_access(&self, access: &mut rf_access::Bridge) {
+        access.window(self.access_key()).close();
     }
 }
 
@@ -488,6 +530,27 @@ pub fn map_button(b: pf::MouseButton) -> PointerButton {
     }
 }
 
+/// What made a wheel event, for the scroll physics.
+pub fn map_wheel_source(s: pf::WheelSource) -> ScrollSource {
+    match s {
+        pf::WheelSource::Unknown => ScrollSource::Unknown,
+        pf::WheelSource::Wheel => ScrollSource::Wheel,
+        pf::WheelSource::Touchpad => ScrollSource::Touchpad,
+    }
+}
+
+/// A touchpad scroll's phase (`Event::ScrollPhase`). None for `Changed`.
+pub fn map_scroll_phase(phase: pf::GesturePhase, momentum: bool) -> Option<ScrollPhase> {
+    Some(match (phase, momentum) {
+        (pf::GesturePhase::Began, false) => ScrollPhase::Began,
+        (pf::GesturePhase::Ended, false) => ScrollPhase::Ended,
+        (pf::GesturePhase::Cancelled, false) => ScrollPhase::Cancelled,
+        (pf::GesturePhase::Began, true) => ScrollPhase::MomentumBegan,
+        (pf::GesturePhase::Ended | pf::GesturePhase::Cancelled, true) => ScrollPhase::MomentumEnded,
+        (pf::GesturePhase::Changed, _) => return None,
+    })
+}
+
 pub fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
         pf::Key::Char(c) => Key::Char(*c),
@@ -519,7 +582,8 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::PointerLeft { .. } => Input::PointerLeave,
         pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
         pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
-        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
+        pf::Event::Wheel { dx, dy, source, .. } => Input::Scroll { dx: *dx, dy: *dy, source: map_wheel_source(*source) },
+        pf::Event::ScrollPhase { phase, momentum, .. } => Input::ScrollPhase(map_scroll_phase(*phase, *momentum)?),
         pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
         pf::Event::Text { text, .. } => Input::Text(text.clone()),
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
@@ -641,20 +705,55 @@ pub fn auto_close() -> Option<std::time::Duration> {
     std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
 }
 
-/// The screen reader bridge for an app's window (see `rf_access`). It
-/// wakes the event loop when a screen reader asks for something. It stays
-/// off, and costs nothing, while no screen reader runs, and always on the
-/// headless backend (so tests never touch the session bus).
+/// The screen reader bridge of an app (see `rf_access`): one for all its
+/// windows. It wakes the event loop when a screen reader asks for
+/// something. It stays off, and costs nothing, while no screen reader
+/// runs, and always on the headless backend (so tests never touch the
+/// session bus).
 ///
-/// In the event loop: give `Event::Focused` to `Bridge::set_window`, handle
-/// the actions of `Bridge::actions` like those of `Ui::input`, and call
-/// `Bridge::update(&ui, drew)` after each turn.
+/// In the event loop of an app with one window: give `Event::Focused` to
+/// `Bridge::set_window`, handle the actions of `Bridge::actions` like those
+/// of `Ui::input`, and call [`update_access`] after each turn. With several
+/// windows: [`AppWindow::access_actions`] and [`AppWindow::update_access`].
 pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Bridge {
     if platform.backend() == pf::Backend::Headless {
         return rf_access::Bridge::off();
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// `Bridge::update` for an app with one window, plus the window's place
+/// on the screen (X11), so screen readers get screen coordinates. Call it
+/// after each turn of the loop; it costs nothing while no screen reader
+/// runs.
+pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    if access.is_active() {
+        access.set_geometry(window.screen_position(), window.scale());
+        access.update(ui, drew);
+    }
+}
+
+/// Carries out a screen reader's copy, cut or paste (an action named
+/// `rf_access::CLIPBOARD`) as the keys do: copy and cut put the selected
+/// text on the clipboard, paste asks for the clipboard (the text comes as
+/// `Event::Clipboard`). Returns false for other actions.
+pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -> bool {
+    if &*action.name != rf_access::CLIPBOARD {
+        return false;
+    }
+    match action.event {
+        "paste" => window.request_clipboard(),
+        cut_or_copy => {
+            if let Some(text) = ui.selected_text() {
+                window.set_clipboard(&text);
+                if cut_or_copy == "cut" {
+                    ui.insert_text("");
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Desktop services (see `rf_services`) whose answers wake

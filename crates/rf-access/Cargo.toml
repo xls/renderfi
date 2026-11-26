@@ -14,3 +14,5 @@ rf-dbus = { path = "../rf-dbus" }
 
 [dev-dependencies]
 rf-dbus = { path = "../rf-dbus" }
+# what the widgets answer a screen reader: sliders, the data grid, tree tables
+rf-widgets = { path = "../rf-widgets" }

@@ -175,6 +175,21 @@ pub enum GesturePhase {
     Cancelled,
 }
 
+/// What made an [`Event::Wheel`]. A UI glides to the place a notch asks
+/// for, but follows a touchpad exactly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WheelSource {
+    /// The window system does not say.
+    #[default]
+    Unknown,
+    /// A mouse wheel with notches (also a tilted wheel).
+    Wheel,
+    /// A touchpad, or a wheel with fine steps (smooth or free-spinning
+    /// wheels, a pointing stick). With fingers, [`Event::ScrollPhase`]
+    /// may say when they touch and leave.
+    Touchpad,
+}
+
 /// What the OS asks of the app as a whole, not of one window. See
 /// [`Platform::set_app_handler`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -308,7 +323,8 @@ pub enum Event {
     PointerLeft { window: WindowId },
     PointerButton { window: WindowId, x: f32, y: f32, button: MouseButton, pressed: bool, mods: Modifiers },
     /// Logical pixels; positive y scrolls content down (wheel towards the user).
-    Wheel { window: WindowId, dx: f32, dy: f32, mods: Modifiers },
+    /// `source` tells a wheel with notches from a touchpad (see [`WheelSource`]).
+    Wheel { window: WindowId, dx: f32, dy: f32, mods: Modifiers, source: WheelSource },
     Key { window: WindowId, key: Key, pressed: bool, repeat: bool, mods: Modifiers },
     /// Committed text (typed characters, compose results, IME commits).
     Text { window: WindowId, text: String },
@@ -341,7 +357,8 @@ pub enum Event {
     /// the target did: after `Move` delete the data. `None`: cancelled, or
     /// dropped where nobody took it.
     DragEnded { window: WindowId, action: Option<DragAction> },
-    /// A touchpad scroll started or ended (optional; macOS only for now).
+    /// A touchpad scroll started or ended (optional: macOS, and Wayland for
+    /// the fingers; no momentum there).
     /// The scroll itself comes as [`Event::Wheel`]. With `momentum` the
     /// fingers are off the pad and the system keeps scrolling: stop a
     /// running momentum scroll when the user touches again (`Began` with
@@ -604,6 +621,13 @@ impl Window {
     }
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
+    }
+    /// Where the window's top left corner is on the screen, in device
+    /// pixels: X11 only (a round trip to the server). Wayland does not
+    /// tell a window where it is, and the headless backend has no screen:
+    /// both give `None`. Screen readers use it (rf-access).
+    pub fn screen_position(&self) -> Option<(i32, i32)> {
+        self.imp.screen_position()
     }
     pub fn set_cursor(&mut self, cursor: CursorIcon) {
         self.imp.set_cursor(cursor);

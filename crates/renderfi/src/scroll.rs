@@ -1,0 +1,899 @@
+//! Scroll physics: smooth wheel scrolling, kinetic scrolling (fling), the
+//! rubber band at the edges, scroll snapping, smooth programmatic scrolling
+//! and scrolling with keys.
+//!
+//! - **Wheel notches** glide to their target in [`WHEEL_TIME`]. A notch that
+//!   comes while the view still glides adds to the target, and quick notches
+//!   in a row go further each time.
+//! - **Touchpads** (and fingers on a touch screen) move the view by exactly
+//!   their deltas. When the fingers leave ([`ScrollPhase::Ended`]) the view
+//!   flings on with the speed of the last [`SAMPLE_TIME`] and slows down
+//!   exponentially. A new touch stops it.
+//! - **Rubber band**: with [`ScrollConfig::rubber_band`] a touchpad can pull
+//!   the view past its edge (with growing resistance); it springs back when
+//!   the fingers leave. A fling that hits an edge bounces the same way.
+//! - **Snapping**: a scroll container with `scroll-snap-type` comes to rest
+//!   where an item (`scroll-snap-align`) lines up, after a fling, a burst of
+//!   wheel notches or a key.
+//!
+//! Only scroll offsets change: a scroll frame does no style and no layout
+//! work, only a new display list. Every motion is a curve of time
+//! ([`Ui::now`]), so the result does not depend on the frame rate, and tests
+//! set the time ([`Ui::set_time`]) instead of sleeping.
+
+use crate::{Key, Modifiers, NodeId, Ui};
+use rf_core::style::{Overscroll, ScrollStyle, SnapAlign};
+use std::collections::VecDeque;
+
+/// What made a scroll ([`crate::Input::Scroll`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollSource {
+    /// Not known: steps of [`UNKNOWN_NOTCH`] pixels or more count as wheel
+    /// notches, smaller ones as a touchpad.
+    #[default]
+    Unknown,
+    /// A mouse wheel with notches: the view glides to the new place.
+    Wheel,
+    /// A touchpad or a precise wheel: the view follows exactly. Between
+    /// [`ScrollPhase::Began`] and [`ScrollPhase::Ended`] the fingers are on
+    /// the pad: the scroll stays on one container, may pull a rubber band,
+    /// and flings on when they leave.
+    Touchpad,
+    /// A finger dragging on a touch screen: like a touchpad (send the
+    /// phases too). The deltas are the finger's moves, negated: dragging up
+    /// scrolls down.
+    Touch,
+}
+
+/// Fingers on a touchpad or a touch screen ([`crate::Input::ScrollPhase`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollPhase {
+    /// The fingers touched: a running fling or bounce stops.
+    Began,
+    /// The fingers left: the view flings on, springs back from the rubber
+    /// band, or snaps.
+    Ended,
+    /// The system took the gesture: like `Ended` without a fling.
+    Cancelled,
+    /// The system scrolls on by itself after the fingers left (macOS): its
+    /// deltas follow as touchpad scrolls, and no fling of our own runs.
+    MomentumBegan,
+    /// The system's momentum scroll ended.
+    MomentumEnded,
+}
+
+/// How [`Ui::scroll_to`] and [`Ui::scroll_into_view`] move the view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollBehavior {
+    /// As the scroll container's `scroll-behavior` says.
+    #[default]
+    Auto,
+    /// Glide (a jump with reduced motion).
+    Smooth,
+    /// Jump.
+    Instant,
+}
+
+/// Where [`Ui::scroll_into_view`] puts a node in a view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollAlign {
+    /// Move as little as possible: not at all when the node shows already.
+    #[default]
+    Nearest,
+    /// At the start (top or left) of the view.
+    Start,
+    /// In the middle.
+    Center,
+    /// At the end (bottom or right).
+    End,
+}
+
+/// Where [`Ui::scroll_to`] scrolls. `None` keeps that axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollOptions {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub behavior: ScrollBehavior,
+}
+
+/// How [`Ui::scroll_into_view`] shows a node: `block` is the vertical
+/// place, `inline` the horizontal one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollIntoView {
+    pub block: ScrollAlign,
+    pub inline: ScrollAlign,
+    pub behavior: ScrollBehavior,
+}
+
+/// How scrolling feels. See [`Ui::set_scroll_config`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollConfig {
+    /// Touchpads can pull the view past its edges, and flings bounce.
+    /// On by default on macOS only, like the system's own apps.
+    pub rubber_band: bool,
+    /// Wheel notches glide to their target (else they jump). On by default.
+    pub smooth_wheel: bool,
+    /// The user asked for less motion (`rf_platform::Appearance::reduced_motion`):
+    /// nothing glides, flings or bounces; the view jumps to where it would
+    /// have come to rest.
+    pub reduced_motion: bool,
+}
+
+impl Default for ScrollConfig {
+    fn default() -> Self {
+        ScrollConfig { rubber_band: cfg!(target_os = "macos"), smooth_wheel: true, reduced_motion: false }
+    }
+}
+
+/// How long a wheel notch glides (seconds).
+pub const WHEEL_TIME: f64 = 0.12;
+/// A notch within this time of the last one (same direction) goes further:
+/// a burst. A burst ends, and the view snaps, this long after its last event.
+pub const BURST_GAP: f64 = 0.15;
+/// The furthest a notch in a quick burst goes, as a multiple of one notch.
+const MAX_BOOST: f32 = 3.0;
+/// How much further each quick notch goes.
+const BOOST_STEP: f32 = 0.25;
+/// The fling speed is measured over the touchpad moves of this last time (seconds).
+pub const SAMPLE_TIME: f64 = 0.1;
+/// A fling slows down as e^(-t / FLING_TAU): it travels speed * FLING_TAU.
+pub const FLING_TAU: f64 = 0.35;
+/// Slower than this (px/s) when the fingers leave: no fling.
+const MIN_FLING: f32 = 60.0;
+/// How stiff the spring of a rubber band and of snapping is (1/s). It is
+/// critically damped: it does not swing.
+const SPRING: f32 = 14.0;
+/// The rubber band never stretches further than this part of the view.
+const RUBBER_LIMIT: f32 = 0.4;
+/// `proximity` snapping: a snap place counts when it is within this part of the view.
+const PROXIMITY: f32 = 0.3;
+/// Arrow keys scroll this far (px).
+const KEY_STEP: f32 = 40.0;
+/// [`ScrollSource::Unknown`]: a step this big (px) or bigger is a wheel notch.
+pub const UNKNOWN_NOTCH: f32 = 24.0;
+/// Close enough to stop (px).
+const SETTLED: f32 = 0.5;
+
+/// One axis of a motion: a position as a function of time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Curve {
+    Still,
+    /// Ease-out (cubic) from `from` to `to` in `time` seconds.
+    Glide { from: f32, to: f32, start: f64, time: f64 },
+    /// A fling that rests at `to`: to - speed * TAU * e^(-t / TAU). It
+    /// starts at to - speed * TAU.
+    Fling { to: f32, speed: f32, start: f64 },
+    /// A critically damped spring to `to`: to + (a + b t) e^(-SPRING t).
+    Spring { to: f32, a: f32, b: f32, start: f64 },
+}
+
+impl Curve {
+    /// Position and speed at `now`, and whether the curve has ended (then the
+    /// position is where it rests). None for `Still`.
+    fn at(&self, now: f64) -> Option<(f32, f32, bool)> {
+        Some(match *self {
+            Curve::Still => return None,
+            Curve::Glide { from, to, start, time } => {
+                let s = ((now - start) / time).clamp(0.0, 1.0) as f32;
+                let r = 1.0 - s;
+                let speed = 3.0 * r * r * (to - from) / time as f32;
+                if s >= 1.0 { (to, 0.0, true) } else { (from + (to - from) * (1.0 - r * r * r), speed, false) }
+            }
+            Curve::Fling { to, speed, start } => {
+                let e = (-(now - start).max(0.0) as f32 / FLING_TAU as f32).exp();
+                let left = speed * FLING_TAU as f32 * e;
+                if left.abs() < SETTLED { (to, 0.0, true) } else { (to - left, speed * e, false) }
+            }
+            Curve::Spring { to, a, b, start } => {
+                let t = (now - start).max(0.0) as f32;
+                let e = (-SPRING * t).exp();
+                let off = (a + b * t) * e;
+                let speed = (b - SPRING * (a + b * t)) * e;
+                if off.abs() < SETTLED && speed.abs() < 10.0 { (to, 0.0, true) } else { (to + off, speed, false) }
+            }
+        })
+    }
+
+    /// Where the curve comes to rest. None for `Still`.
+    fn rest(&self) -> Option<f32> {
+        match *self {
+            Curve::Still => None,
+            Curve::Glide { to, .. } | Curve::Spring { to, .. } | Curve::Fling { to, .. } => Some(to),
+        }
+    }
+
+    /// A fling from `from` at `speed` (px/s), slowing down.
+    fn fling(from: f32, speed: f32, now: f64) -> Curve {
+        Curve::Fling { to: from + speed * FLING_TAU as f32, speed, start: now }
+    }
+
+    /// A spring to `to` from `pos`, moving at `speed` now.
+    fn spring(to: f32, pos: f32, speed: f32, now: f64) -> Curve {
+        let a = pos - to;
+        Curve::Spring { to, a, b: speed + SPRING * a, start: now }
+    }
+}
+
+/// A scroll container that moves by itself.
+#[derive(Clone, Debug)]
+struct Motion {
+    node: NodeId,
+    axes: [Curve; 2],
+    /// Snap when the curves have ended, but not before `snap_at` (the end of
+    /// a wheel burst).
+    snap: bool,
+    snap_at: f64,
+    /// Where the gesture or burst started: snapping goes on in its direction.
+    origin: [f32; 2],
+    /// A fling that hits an edge bounces (else it stops there).
+    bounce: bool,
+}
+
+impl Motion {
+    fn curves_run(&self) -> bool {
+        self.axes.iter().any(|c| *c != Curve::Still)
+    }
+}
+
+/// The scroll physics state of a UI.
+#[derive(Default)]
+pub(crate) struct Physics {
+    pub config: ScrollConfig,
+    motions: Vec<Motion>,
+    /// Fingers are on the touchpad (between `Began` and `Ended`).
+    touching: bool,
+    /// The system's momentum scroll runs (macOS).
+    momentum: bool,
+    /// The momentum hit an edge and bounces: its other deltas are dropped.
+    bounced: bool,
+    /// The container the fingers (and the momentum after them) scroll.
+    latched: Option<NodeId>,
+    /// Touchpad moves of the last `SAMPLE_TIME`: (time, dx, dy).
+    samples: VecDeque<(f64, f32, f32)>,
+    /// The last wheel notch: its time and direction (signs of dx, dy).
+    last_notch: Option<(f64, (i8, i8))>,
+    /// How many quick notches came in a row.
+    boost: u32,
+}
+
+/// What a scroll found walking up from the node under the pointer.
+enum Pick {
+    /// A container that can move this way.
+    Move(NodeId),
+    /// None can move, the innermost one that could take a rubber band.
+    Edge(NodeId),
+    None,
+}
+
+fn sign(v: f32) -> i8 {
+    if v > 0.0 {
+        1
+    } else if v < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// How long a programmatic or key scroll over `distance` px glides.
+fn glide_time(distance: f32) -> f64 {
+    (0.15 + distance as f64 / 4000.0).min(0.35)
+}
+
+/// One axis of a direct (touchpad) move: `pos + d`, clamped to `0..=max`,
+/// or with `rubber` (the length of the view) pulled past the edge with
+/// growing resistance.
+fn pull(pos: f32, d: f32, max: f32, rubber: Option<f32>) -> f32 {
+    let next = pos + d;
+    let Some(view) = rubber else { return next.clamp(0.0, max) };
+    let outward = (d < 0.0 && next < 0.0) || (d > 0.0 && next > max);
+    if !outward {
+        return next;
+    }
+    let edge = if d < 0.0 { 0.0 } else { max };
+    // the part inside the range moves fully, the rest pulls the band
+    let (over, rest) = if (0.0..=max).contains(&pos) { (0.0, (next - edge).abs()) } else { ((pos - edge).abs(), d.abs()) };
+    let limit = (view * RUBBER_LIMIT).max(1.0);
+    let give = (1.0 - over / limit).max(0.0);
+    edge + d.signum() * (over + rest * 0.5 * give * give).min(limit)
+}
+
+impl Ui {
+    // ---- settings ---------------------------------------------------------
+
+    /// How scrolling feels: rubber band, gliding wheel, reduced motion.
+    pub fn scroll_config(&self) -> ScrollConfig {
+        self.input.physics.config
+    }
+
+    pub fn set_scroll_config(&mut self, config: ScrollConfig) {
+        self.input.physics.config = config;
+        if config.reduced_motion {
+            self.finish_motions();
+        }
+    }
+
+    /// Follow the system's "reduce motion" setting
+    /// (`rf_platform::Appearance::reduced_motion`): scrolls jump instead of
+    /// gliding, flinging and bouncing. rf-app's `AppWindow` sets it.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        let config = ScrollConfig { reduced_motion: reduced, ..self.input.physics.config };
+        self.set_scroll_config(config);
+    }
+
+    /// True while a scroll container moves by itself (a glide, a fling, a
+    /// bounce or a snap). [`Ui::is_animating`] includes it.
+    pub fn is_scrolling(&self) -> bool {
+        let now = self.now();
+        self.input.physics.motions.iter().any(|m| m.curves_run() || (m.snap && now >= m.snap_at))
+    }
+
+    /// Where `node` will come to rest when its motion ends (its scroll
+    /// offset when it does not move).
+    pub fn scroll_target(&self, node: NodeId) -> (f32, f32) {
+        let cur = self.scroll_offset(node);
+        match self.input.physics.motions.iter().find(|m| m.node == node) {
+            Some(m) => {
+                let (mx, my) = self.frame.max_scroll(node);
+                (m.axes[0].rest().unwrap_or(cur.0).clamp(0.0, mx), m.axes[1].rest().unwrap_or(cur.1).clamp(0.0, my))
+            }
+            None => cur,
+        }
+    }
+
+    /// Seconds until a waiting snap (the end of a wheel burst) is due; for
+    /// [`Ui::next_frame_in`]. None when nothing waits.
+    pub(crate) fn scroll_wait(&self) -> Option<f64> {
+        let now = self.now();
+        self.input.physics.motions.iter().filter(|m| !m.curves_run() && m.snap).map(|m| (m.snap_at - now).max(0.0)).reduce(f64::min)
+    }
+
+    // ---- programmatic scrolling ------------------------------------------
+
+    /// Scroll a scroll container (`overflow: scroll`) to an offset, gliding
+    /// or jumping as `options.behavior` says. Needs a layout (call it after
+    /// the first update). Returns false when `node` is not a scroll container.
+    pub fn scroll_to(&mut self, node: NodeId, options: ScrollOptions) -> bool {
+        let Some(l) = self.scroller(node) else { return false };
+        let smooth = match options.behavior {
+            ScrollBehavior::Auto => l.style.scroll.smooth,
+            ScrollBehavior::Smooth => true,
+            ScrollBehavior::Instant => false,
+        };
+        let (px, py) = self.scroll_target(node);
+        let (mx, my) = self.frame.max_scroll(node);
+        let to = (options.x.unwrap_or(px).clamp(0.0, mx), options.y.unwrap_or(py).clamp(0.0, my));
+        let cur = self.scroll_offset(node);
+        let time = if smooth { glide_time((to.0 - cur.0).abs().max((to.1 - cur.1).abs())) } else { 0.0 };
+        self.glide(node, to, time, None);
+        true
+    }
+
+    /// Scroll every scroll container around `node` so that it shows,
+    /// aligned as `options` says, leaving each container's `scroll-padding`
+    /// free. Needs a layout (call it after an update).
+    pub fn scroll_into_view(&mut self, node: NodeId, options: ScrollIntoView) {
+        let Some(l) = self.frame.layout(node) else { return };
+        // the node's box, moved by the scrolling of the containers inside the current one
+        let (mut x, mut y, w, h) = (l.rect.x, l.rect.y, l.rect.width, l.rect.height);
+        let mut cur = self.ctx.node(node).and_then(|n| n.parent);
+        while let Some(c) = cur {
+            cur = self.ctx.node(c).and_then(|n| n.parent);
+            let Some(cl) = self.scroller(c) else { continue };
+            let (r, pad, smooth) = (cl.rect, cl.style.scroll.padding, cl.style.scroll.smooth);
+            let now = self.scroll_target(c);
+            let (mx, my) = self.frame.max_scroll(c);
+            // [top, right, bottom, left] padding: x uses left/right, y top/bottom
+            let tx = align_to(options.inline, x - r.x, w, r.width, pad[3], pad[1], now.0).clamp(0.0, mx);
+            let ty = align_to(options.block, y - r.y, h, r.height, pad[0], pad[2], now.1).clamp(0.0, my);
+            let smooth = match options.behavior {
+                ScrollBehavior::Auto => smooth,
+                ScrollBehavior::Smooth => true,
+                ScrollBehavior::Instant => false,
+            };
+            let off = self.scroll_offset(c);
+            let time = if smooth { glide_time((tx - off.0).abs().max((ty - off.1).abs())) } else { 0.0 };
+            self.glide(c, (tx, ty), time, None);
+            x -= tx;
+            y -= ty;
+        }
+    }
+
+    // ---- input (called from input.rs) -------------------------------------
+
+    /// A wheel or touchpad scroll at the pointer.
+    pub(crate) fn scroll_input(&mut self, dx: f32, dy: f32, source: ScrollSource) {
+        let Some((x, y)) = self.input.pointer else { return };
+        let Some(start) = self.hit_test_any(x, y) else { return };
+        let source = match source {
+            ScrollSource::Unknown if dx.abs().max(dy.abs()) >= UNKNOWN_NOTCH => ScrollSource::Wheel,
+            ScrollSource::Unknown => ScrollSource::Touchpad,
+            s => s,
+        };
+        let now = self.now();
+        if source == ScrollSource::Wheel {
+            self.wheel_notch(start, dx, dy, now);
+        } else {
+            self.direct(start, dx, dy, now);
+        }
+    }
+
+    /// A notch: glide the container to a target that adds up.
+    fn wheel_notch(&mut self, start: NodeId, dx: f32, dy: f32, now: f64) {
+        let p = &mut self.input.physics;
+        let dir = (sign(dx), sign(dy));
+        let quick = p.last_notch.is_some_and(|(t, d)| now - t < BURST_GAP && d == dir);
+        p.boost = if quick { p.boost + 1 } else { 0 };
+        p.last_notch = Some((now, dir));
+        let f = (1.0 + BOOST_STEP * p.boost as f32).min(MAX_BOOST);
+        let (dx, dy) = (dx * f, dy * f);
+        let Pick::Move(n) = self.pick(start, dx, dy, true) else { return };
+        let (px, py) = self.scroll_target(n);
+        let (mx, my) = self.frame.max_scroll(n);
+        let to = ((px + dx).clamp(0.0, mx), (py + dy).clamp(0.0, my));
+        let time = if self.input.physics.config.smooth_wheel { WHEEL_TIME } else { 0.0 };
+        self.glide(n, to, time, Some(now + BURST_GAP));
+    }
+
+    /// A touchpad (or touch) move: follow it exactly.
+    fn direct(&mut self, start: NodeId, dx: f32, dy: f32, now: f64) {
+        let p = &self.input.physics;
+        let gesture = p.touching || p.momentum;
+        if p.momentum && p.bounced {
+            return; // the momentum hit an edge: the bounce runs
+        }
+        let latched = p.latched.filter(|&n| gesture && self.scroller(n).is_some());
+        let rubber_on = p.config.rubber_band && !p.config.reduced_motion;
+        let n = match latched {
+            Some(n) => n,
+            None => match self.pick(start, dx, dy, false) {
+                Pick::Move(n) => n,
+                Pick::Edge(n) if gesture && rubber_on => n,
+                _ => return,
+            },
+        };
+        if gesture {
+            self.input.physics.latched = Some(n);
+        }
+        let l = self.scroller(n).unwrap();
+        let (view, style) = ((l.rect.width, l.rect.height), l.style.scroll);
+        let rubber = gesture && rubber_on && style.overscroll != Overscroll::None;
+        let (mx, my) = self.frame.max_scroll(n);
+        let (px, py) = self.scroll_offset(n);
+        let origin = self.input.physics.motions.iter().find(|m| m.node == n).map_or([px, py], |m| m.origin);
+        self.input.physics.motions.retain(|m| m.node != n);
+        let nx = pull(px, dx, mx, (rubber && mx > 0.0).then_some(view.0));
+        let ny = pull(py, dy, my, (rubber && my > 0.0).then_some(view.1));
+        self.place(n, (nx, ny));
+        let p = &mut self.input.physics;
+        if p.touching {
+            p.samples.push_back((now, dx, dy));
+            while p.samples.front().is_some_and(|s| now - s.0 > SAMPLE_TIME * 2.0) {
+                p.samples.pop_front();
+            }
+        } else if p.momentum {
+            // the system's momentum went past the edge: bounce back from here
+            let speed = |d: f32| d / (1.0 / 60.0);
+            let out = |v: f32, m: f32| v < 0.0 || v > m;
+            if rubber && (out(nx, mx) || out(ny, my)) {
+                p.bounced = true;
+                self.release(n, (speed(dx), speed(dy)), false);
+            } else if out(nx, mx) || out(ny, my) {
+                p.bounced = true;
+            }
+        } else {
+            // no phases (a precise wheel, Windows, X11): snap after the burst
+            self.rehover();
+            if style.snap_x || style.snap_y {
+                self.input.physics.motions.push(Motion { node: n, axes: [Curve::Still; 2], snap: true, snap_at: now + BURST_GAP, origin, bounce: false });
+            }
+        }
+    }
+
+    /// Fingers touched or left the touchpad, or the system's momentum
+    /// started or ended.
+    pub(crate) fn scroll_phase(&mut self, phase: ScrollPhase) {
+        let now = self.now();
+        let p = &mut self.input.physics;
+        match phase {
+            ScrollPhase::Began => {
+                // a touch stops what moves (a rubber band stays where it is: the finger holds it)
+                p.touching = true;
+                p.momentum = false;
+                p.latched = None;
+                p.samples.clear();
+                p.motions.clear();
+            }
+            ScrollPhase::Ended | ScrollPhase::Cancelled => {
+                p.touching = false;
+                let speed = if phase == ScrollPhase::Ended { velocity(&p.samples, now) } else { (0.0, 0.0) };
+                p.samples.clear();
+                if let Some(n) = p.latched.filter(|&n| self.scroller(n).is_some()) {
+                    self.release(n, speed, true);
+                }
+            }
+            ScrollPhase::MomentumBegan => {
+                // the system flings: ours stops
+                p.momentum = true;
+                p.bounced = false;
+                if let Some(n) = p.latched {
+                    p.motions.retain(|m| m.node != n);
+                }
+            }
+            ScrollPhase::MomentumEnded => {
+                p.momentum = false;
+                let bounced = std::mem::take(&mut p.bounced);
+                if let Some(n) = p.latched.take().filter(|&n| self.scroller(n).is_some())
+                    && !bounced
+                {
+                    self.release(n, (0.0, 0.0), false);
+                }
+            }
+        }
+    }
+
+    /// Keys that scroll the scroll container around `from`: arrows, Page
+    /// Up/Down, Space, Home and End. Returns false when nothing scrolls.
+    pub(crate) fn scroll_key(&mut self, from: NodeId, key: &Key, mods: Modifiers) -> bool {
+        enum Step {
+            By(f32),
+            Start,
+            End,
+        }
+        let (axis, step) = match key {
+            Key::Up => (1, Step::By(-KEY_STEP)),
+            Key::Down => (1, Step::By(KEY_STEP)),
+            Key::Left => (0, Step::By(-KEY_STEP)),
+            Key::Right => (0, Step::By(KEY_STEP)),
+            Key::PageUp => (1, Step::By(-1.0)),
+            Key::PageDown => (1, Step::By(1.0)),
+            Key::Char(' ') if !mods.ctrl && !mods.alt => (1, Step::By(if mods.shift { -1.0 } else { 1.0 })),
+            Key::Home => (1, Step::Start),
+            Key::End => (1, Step::End),
+            _ => return false,
+        };
+        let pages = matches!(key, Key::PageUp | Key::PageDown | Key::Char(' '));
+        // the nearest scroll container that can scroll on this axis
+        let mut cur = Some(from);
+        let n = loop {
+            let Some(c) = cur else { return false };
+            if self.scroller(c).is_some() && [self.frame.max_scroll(c).0, self.frame.max_scroll(c).1][axis] > 0.0 {
+                break c;
+            }
+            cur = self.ctx.node(c).and_then(|x| x.parent);
+        };
+        let l = self.scroller(n).unwrap();
+        let (view, style) = ([l.rect.width, l.rect.height][axis], l.style.scroll);
+        let max = [self.frame.max_scroll(n).0, self.frame.max_scroll(n).1];
+        let now = self.scroll_offset(n);
+        let target = self.scroll_target(n);
+        let (pos, aim) = ([now.0, now.1], [target.0, target.1]);
+        let mut to = aim;
+        to[axis] = match step {
+            // a page keeps a little of the old view in sight
+            Step::By(d) if pages => aim[axis] + d * view * 0.875,
+            Step::By(d) => aim[axis] + d,
+            Step::Start => 0.0,
+            Step::End => max[axis],
+        }
+        .clamp(0.0, max[axis]);
+        // in a snapping container the key goes to the next snap place that way
+        if [style.snap_x, style.snap_y][axis]
+            && let Some(s) = self.snap_point(n, to, Some(aim))
+        {
+            to[axis] = s[axis];
+        }
+        let time = glide_time((to[axis] - pos[axis]).abs());
+        self.glide(n, (to[0], to[1]), time, None);
+        true
+    }
+
+    // ---- frames -----------------------------------------------------------
+
+    /// Move what moves to where it is at `now`. Called at the start of each update.
+    pub(crate) fn scroll_tick(&mut self) {
+        if self.input.physics.motions.is_empty() {
+            return;
+        }
+        rf_trace::zone!("ui.scroll");
+        let now = self.now();
+        let mut motions = std::mem::take(&mut self.input.physics.motions);
+        let before = motions.len();
+        motions.retain_mut(|m| self.step(m, now));
+        // (stepping may have started motions: snaps)
+        motions.append(&mut self.input.physics.motions);
+        let ended = motions.len() < before;
+        self.input.physics.motions = motions;
+        if ended {
+            self.rehover();
+        }
+    }
+
+    /// One motion at `now`. False when it has ended.
+    fn step(&mut self, m: &mut Motion, now: f64) -> bool {
+        if self.scroller(m.node).is_none() {
+            return false;
+        }
+        let (mx, my) = self.frame.max_scroll(m.node);
+        let max = [mx, my];
+        let view = self.scroller(m.node).map_or([0.0; 2], |l| [l.rect.width, l.rect.height]);
+        let (cx, cy) = self.scroll_offset(m.node);
+        let mut pos = [cx, cy];
+        let mut moving = false;
+        for i in 0..2 {
+            let Some((mut p, speed, done)) = m.axes[i].at(now) else { continue };
+            if matches!(m.axes[i], Curve::Fling { .. }) && !(0.0..=max[i]).contains(&p) {
+                // a fling left the content: bounce, or stop at the edge
+                let edge = p.clamp(0.0, max[i]);
+                if m.bounce {
+                    // the band stretches no further than it would by hand
+                    let limit = view[i] * RUBBER_LIMIT;
+                    p = p.clamp(-limit, max[i] + limit);
+                    let fast = limit * SPRING * std::f32::consts::E;
+                    m.axes[i] = Curve::spring(edge, p, speed.clamp(-fast, fast), now);
+                    moving = true;
+                } else {
+                    p = edge;
+                    m.axes[i] = Curve::Still;
+                }
+            } else if done {
+                m.axes[i] = Curve::Still;
+            } else {
+                moving = true;
+            }
+            pos[i] = p;
+        }
+        self.place(m.node, (pos[0], pos[1]));
+        if moving {
+            return true;
+        }
+        if !m.snap {
+            return false;
+        }
+        if now < m.snap_at {
+            return true; // the burst may go on
+        }
+        m.snap = false;
+        let Some(to) = self.snap_point(m.node, pos, Some(m.origin)) else { return false };
+        if (to[0] - pos[0]).abs() < SETTLED && (to[1] - pos[1]).abs() < SETTLED {
+            return false;
+        }
+        if self.input.physics.config.reduced_motion {
+            self.place(m.node, (to[0], to[1]));
+            return false;
+        }
+        m.axes = [0, 1].map(|i| if (to[i] - pos[i]).abs() < SETTLED { Curve::Still } else { Curve::spring(to[i], pos[i], 0.0, now) });
+        true
+    }
+
+    /// Jump every motion to where it rests (reduced motion turned on).
+    fn finish_motions(&mut self) {
+        let rests: Vec<_> = self.input.physics.motions.iter().map(|m| (m.node, self.scroll_target(m.node))).collect();
+        self.input.physics.motions.clear();
+        for (node, rest) in rests {
+            if self.scroller(node).is_some() {
+                self.place(node, rest);
+            }
+        }
+    }
+
+    // ---- helpers ----------------------------------------------------------
+
+    /// The layout of `node` when it is a scroll container.
+    fn scroller(&self, node: NodeId) -> Option<&crate::NodeLayout> {
+        self.frame.layout(node).filter(|l| l.style.layout.overflow == rf_layout::Overflow::Scroll)
+    }
+
+    /// Set a scroll offset as it is (it may be past an edge: the rubber band).
+    fn place(&mut self, node: NodeId, pos: (f32, f32)) {
+        if self.input.scroll.insert(node, pos) != Some(pos) {
+            // only a new display list: no style, no layout
+            self.frame.invalidate_paint();
+        }
+    }
+
+    /// The pointer may be over another node after a scroll.
+    fn rehover(&mut self) {
+        if let Some((x, y)) = self.input.pointer {
+            let hit = self.hit_test(x, y);
+            self.set_hovered(hit);
+        }
+    }
+
+    /// Glide `node` to `to` in `time` seconds (a jump for 0 or with reduced
+    /// motion). `snap_at`: snap when the glide ends, not before this time.
+    fn glide(&mut self, node: NodeId, to: (f32, f32), time: f64, snap_at: Option<f64>) {
+        let now = self.now();
+        let cur = self.scroll_offset(node);
+        let time = if self.input.physics.config.reduced_motion { 0.0 } else { time };
+        let snaps = self.scroller(node).is_some_and(|l| l.style.scroll.snap_x || l.style.scroll.snap_y);
+        let p = &mut self.input.physics;
+        // a burst keeps the place where it started, for the snap direction
+        let origin = p.motions.iter().find(|m| m.node == node).map_or([cur.0, cur.1], |m| m.origin);
+        p.motions.retain(|m| m.node != node);
+        let curve = |from: f32, to: f32| if time > 0.0 && (to - from).abs() >= SETTLED { Curve::Glide { from, to, start: now, time } } else { Curve::Still };
+        let m = Motion { node, axes: [curve(cur.0, to.0), curve(cur.1, to.1)], snap: snaps && snap_at.is_some(), snap_at: snap_at.unwrap_or(now), origin, bounce: false };
+        if !m.curves_run() {
+            self.place(node, to);
+            self.rehover();
+        }
+        if m.curves_run() || m.snap {
+            self.input.physics.motions.push(m);
+        }
+    }
+
+    /// The fingers (or the system's momentum) left `node` moving at `speed`
+    /// (px/s): spring back from a rubber band, fling, or snap.
+    fn release(&mut self, node: NodeId, speed: (f32, f32), fling: bool) {
+        let now = self.now();
+        let Some(l) = self.scroller(node) else { return };
+        let (style, view): (ScrollStyle, _) = (l.style.scroll, [l.rect.width, l.rect.height]);
+        let config = self.input.physics.config;
+        let (mx, my) = self.frame.max_scroll(node);
+        let (cx, cy) = self.scroll_offset(node);
+        let (max, pos, speed) = ([mx, my], [cx, cy], [speed.0, speed.1]);
+        let mut axes = [Curve::Still; 2];
+        for i in 0..2 {
+            let edge = pos[i].clamp(0.0, max[i]);
+            axes[i] = if pos[i] != edge {
+                // (the band stretches no further than it would by hand)
+                let fast = view[i] * RUBBER_LIMIT * SPRING * std::f32::consts::E;
+                Curve::spring(edge, pos[i], if fling { 0.0 } else { speed[i].clamp(-fast, fast) }, now)
+            } else if fling && !config.reduced_motion && speed[i].abs() >= MIN_FLING && max[i] > 0.0 {
+                Curve::fling(pos[i], speed[i], now)
+            } else {
+                Curve::Still
+            };
+        }
+        // a fling in a snapping container ends on the snap place nearest to where it would stop
+        if style.snap_x || style.snap_y {
+            let aim = [0, 1].map(|i| axes[i].rest().unwrap_or(pos[i]).clamp(0.0, max[i]));
+            if let Some(s) = self.snap_point(node, aim, Some(pos)) {
+                for i in 0..2 {
+                    if let Curve::Fling { .. } = axes[i] {
+                        axes[i] = Curve::Fling { to: s[i], speed: (s[i] - pos[i]) / FLING_TAU as f32, start: now };
+                    }
+                }
+            }
+        }
+        let bounce = config.rubber_band && style.overscroll != Overscroll::None;
+        let mut m = Motion { node, axes, snap: style.snap_x || style.snap_y, snap_at: now, origin: pos, bounce };
+        if config.reduced_motion {
+            // jump to where it would rest
+            let rest = [0, 1].map(|i| m.axes[i].rest().unwrap_or(pos[i]).clamp(0.0, max[i]));
+            m.axes = [Curve::Still; 2];
+            self.place(node, (rest[0], rest[1]));
+        }
+        self.input.physics.motions.retain(|x| x.node != node);
+        if m.curves_run() || m.snap {
+            self.input.physics.motions.push(m);
+        } else {
+            self.rehover();
+        }
+    }
+
+    /// Walk up from `start` to the scroll container that takes a scroll of
+    /// (dx, dy). `planned`: judge by where running glides will rest.
+    /// `overscroll-behavior: contain` and `none` stop the walk.
+    fn pick(&self, start: NodeId, dx: f32, dy: f32, planned: bool) -> Pick {
+        let mut edge = None;
+        let mut cur = Some(start);
+        while let Some(n) = cur {
+            cur = self.ctx.node(n).and_then(|x| x.parent);
+            let Some(l) = self.scroller(n) else { continue };
+            let (mx, my) = self.frame.max_scroll(n);
+            let (sx, sy) = if planned { self.scroll_target(n) } else { self.scroll_offset(n) };
+            let can = (dy > 0.0 && sy < my - 0.01) || (dy < 0.0 && sy > 0.01) || (dx > 0.0 && sx < mx - 0.01) || (dx < 0.0 && sx > 0.01);
+            if can {
+                return Pick::Move(n);
+            }
+            let ranged = (dy != 0.0 && my > 0.0) || (dx != 0.0 && mx > 0.0);
+            if ranged && edge.is_none() {
+                edge = Some(n);
+            }
+            if l.style.scroll.overscroll != Overscroll::Auto {
+                break; // no chaining past this container
+            }
+        }
+        edge.map_or(Pick::None, Pick::Edge)
+    }
+
+    /// The snap place of `node` (a container with `scroll-snap-type`)
+    /// nearest to `aim`, per snapping axis. With `from`, an axis that moved
+    /// (aim differs from from) only takes places in that direction.
+    /// `proximity` drops places further than [`PROXIMITY`] of the view. None:
+    /// no snapping, or no place.
+    fn snap_point(&self, node: NodeId, aim: [f32; 2], from: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        let l = self.scroller(node)?;
+        let (r, s) = (l.rect, l.style.scroll);
+        let snaps = [s.snap_x, s.snap_y];
+        if !snaps[0] && !snaps[1] {
+            return None;
+        }
+        let (mx, my) = self.frame.max_scroll(node);
+        let max = [mx, my];
+        let view = [r.width, r.height];
+        // the snapport: the view less scroll-padding ([top, right, bottom, left])
+        let pad_start = [s.padding[3], s.padding[0]];
+        let pad_end = [s.padding[1], s.padding[2]];
+        let mut best: [Option<f32>; 2] = [None, None];
+        let mut stack: Vec<NodeId> = self.ctx.node(node)?.children.iter().rev().copied().collect();
+        while let Some(c) = stack.pop() {
+            let Some(cl) = self.frame.layout(c) else { continue };
+            let align = cl.style.scroll.snap_align;
+            for i in 0..2 {
+                // block is vertical (y), inline horizontal (x)
+                let a = if i == 1 { align.0 } else { align.1 };
+                if !snaps[i] || a == SnapAlign::None {
+                    continue;
+                }
+                let (start, len) = if i == 1 { (cl.rect.y - r.y, cl.rect.height) } else { (cl.rect.x - r.x, cl.rect.width) };
+                let port = (view[i] - pad_start[i] - pad_end[i]).max(0.0);
+                let place = match a {
+                    SnapAlign::Start => start - pad_start[i],
+                    SnapAlign::End => start + len - pad_start[i] - port,
+                    SnapAlign::Center => start + len / 2.0 - pad_start[i] - port / 2.0,
+                    SnapAlign::None => unreachable!(),
+                }
+                .clamp(0.0, max[i]);
+                if let Some(f) = from
+                    && (aim[i] - f[i]).abs() >= SETTLED
+                    && (place - f[i]) * (aim[i] - f[i]).signum() < SETTLED
+                {
+                    continue; // behind the direction of the move
+                }
+                if best[i].is_none_or(|b| (place - aim[i]).abs() < (b - aim[i]).abs()) {
+                    best[i] = Some(place);
+                }
+            }
+            // items of a scroll container inside snap to that one
+            if cl.style.layout.overflow != rf_layout::Overflow::Scroll
+                && let Some(n) = self.ctx.node(c)
+            {
+                stack.extend(n.children.iter().rev().copied());
+            }
+        }
+        let mut out = aim;
+        let mut any = false;
+        for i in 0..2 {
+            if let Some(b) = best[i]
+                && (s.snap_mandatory || (b - aim[i]).abs() <= view[i] * PROXIMITY)
+            {
+                out[i] = b;
+                any = true;
+            }
+        }
+        any.then_some(out)
+    }
+}
+
+/// Where `align` puts an item at `start` (length `len`) in a view of
+/// `view` px with padding at both ends, scrolled to `now` now.
+fn align_to(align: ScrollAlign, start: f32, len: f32, view: f32, pad_start: f32, pad_end: f32, now: f32) -> f32 {
+    let port = (view - pad_start - pad_end).max(0.0);
+    let at_start = start - pad_start;
+    let at_end = start + len - pad_start - port;
+    match align {
+        ScrollAlign::Start => at_start,
+        ScrollAlign::End => at_end,
+        ScrollAlign::Center => start + len / 2.0 - pad_start - port / 2.0,
+        // already showing: stay; too big for the view: its start
+        ScrollAlign::Nearest if now <= at_start && now >= at_end => now,
+        ScrollAlign::Nearest if len > port || now > at_start => at_start,
+        ScrollAlign::Nearest => at_end,
+    }
+}
+
+/// The speed (px/s) of the touchpad moves of the last [`SAMPLE_TIME`] before `now`.
+fn velocity(samples: &VecDeque<(f64, f32, f32)>, now: f64) -> (f32, f32) {
+    let recent: Vec<_> = samples.iter().filter(|s| now - s.0 <= SAMPLE_TIME).collect();
+    let (Some(first), Some(last)) = (recent.first(), recent.last()) else { return (0.0, 0.0) };
+    // each move happened over the time since the one before it, so the
+    // first move's own time is not known: leave it out
+    let span = (last.0 - first.0) as f32;
+    if recent.len() < 2 || span <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let (dx, dy) = recent[1..].iter().fold((0.0, 0.0), |a, s| (a.0 + s.1, a.1 + s.2));
+    (dx / span, dy / span)
+}

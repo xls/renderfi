@@ -1594,7 +1594,9 @@ impl FrameState {
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
         if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.layout_dirty.is_empty() {
+            // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
+            self.stats.styled = 0;
             return self.stats;
         }
         let t0 = Instant::now();
@@ -2278,8 +2280,11 @@ impl FrameState {
             return;
         }
         let sy = scroll.get(&id).map_or(0.0, |s| s.1);
+        // a rubber band past an edge squeezes the thumb
+        let over = (-sy).max(sy - max_y).max(0.0);
+        let sy = sy.clamp(0.0, max_y);
         let h = l.rect.height;
-        let thumb = (h * h / l.content_size.1).max(24.0).min(h);
+        let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
         let x = l.rect.x - off.0 + l.rect.width - 8.0;
         dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
