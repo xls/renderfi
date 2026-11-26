@@ -12,14 +12,16 @@ pub(crate) struct IndexedRule {
     declarations: Vec<Declaration>,
     media: Option<MediaQuery>,
     has_important: bool,
+    /// `Stylesheet::scope` of the rule's sheet.
+    scope: u32,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     selector: Selector,
     rule: u32,
-    /// Sort key: specificity (8 bits per part, clamped like browsers do)
-    /// above the rule's source order.
+    /// Sort key: the layer (see `layer`), then the specificity (8 bits per
+    /// part, clamped like browsers do), then the rule's source order.
     key: u64,
 }
 
@@ -31,6 +33,9 @@ pub(crate) struct Index {
     by_class: FxMap<String, Vec<u32>>,
     by_tag: FxMap<String, Vec<u32>>,
     universal: Vec<u32>,
+    /// `::part(name)` rules: they style a node inside a component, so the
+    /// buckets above (by the compound of the component) do not find them.
+    parts: Vec<u32>,
     /// Every compound that uses a dynamic state (:hover, :active, ...),
     /// with those pseudo-classes taken out, and the state bits it uses.
     /// A state change matters only to nodes one of these matches.
@@ -68,20 +73,36 @@ fn pack(spec: (u16, u16, u16), order: u32) -> u64 {
     (c(spec.0) << 48) | (c(spec.1) << 40) | (c(spec.2) << 32) | order as u64
 }
 
+/// Where a selector stands in the cascade before specificity, as for
+/// shadow DOM in browsers: the outside of a component wins over its
+/// inside. `:host` rules (the component styling itself) lose to the rules
+/// of the scope the component is in, and `::part()` rules from outside win
+/// over the component's own rules for that node.
+fn layer(sel: &Selector) -> u64 {
+    match sel.parts.last() {
+        Some(c) if c.host => 0,
+        Some(c) if c.part.is_some() => 2,
+        _ => 1,
+    }
+}
+
 impl Index {
     pub(crate) fn new(sheets: &[Stylesheet]) -> Index {
         let mut ix = Index::default();
-        for rule in sheets.iter().flat_map(|s| &s.rules) {
+        for (rule, scope) in sheets.iter().flat_map(|s| s.rules.iter().map(|r| (r, s.scope))) {
             let r = ix.rules.len() as u32;
             ix.rules.push(IndexedRule {
                 declarations: rule.declarations.clone(),
                 media: rule.media,
                 has_important: rule.declarations.iter().any(|d| d.important),
+                scope,
             });
             for sel in &rule.selectors {
                 let Some(last) = sel.parts.last() else { continue };
                 let e = ix.entries.len() as u32;
-                let bucket = if let Some(id) = &last.id {
+                let bucket = if last.part.is_some() {
+                    &mut ix.parts
+                } else if let Some(id) = &last.id {
                     ix.by_id.entry(id.clone()).or_default()
                 } else if let Some(class) = last.classes.first() {
                     ix.by_class.entry(class.clone()).or_default()
@@ -91,7 +112,7 @@ impl Index {
                     &mut ix.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: pack(sel.specificity, r) });
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer(sel) << 56) | pack(sel.specificity, r) });
                 for part in &sel.parts {
                     let bits = part.pseudo.iter().map(state_bit).fold(0, |a, b| a | b);
                     if bits != 0 {
@@ -120,7 +141,7 @@ impl Index {
         for &e in list {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
-            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el) {
+            if rule.media.is_none_or(|m| m.matches(viewport)) && matches(&entry.selector, el, Some(rule.scope)) {
                 out.push((entry.key, entry.rule));
             }
         }
@@ -184,6 +205,9 @@ impl Index {
             self.collect(el, viewport, list, &mut matched);
         }
         self.collect(el, viewport, &self.universal, &mut matched);
+        if !self.parts.is_empty() && el.attr("part").is_some() {
+            self.collect(el, viewport, &self.parts, &mut matched);
+        }
         matched.sort_unstable();
         matched.dedup(); // a class listed twice finds its rules twice
 

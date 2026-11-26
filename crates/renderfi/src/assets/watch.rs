@@ -25,6 +25,8 @@ pub(crate) enum Use {
     Svg(String),
     Image(String),
     Markup(NodeId),
+    /// A file of markup components: defined again, instances made again.
+    Components,
 }
 
 #[derive(Default)]
@@ -132,6 +134,7 @@ impl Ui {
             }
             Use::Image(name) => self.loader.submit(&name, crate::images::Input::Asset(src.clone(), path.to_string())),
             Use::Markup(root) => self.reload_markup_file(root),
+            Use::Components => self.reload_components_file(path),
         }
     }
 }

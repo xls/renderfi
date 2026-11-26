@@ -6,7 +6,7 @@
 
 use crate::data::Template;
 use crate::{Diagnostic, Error, NodeId, Ui, atoms};
-use rf_markup::{AttrValue, Document, NodeKind, Pos};
+use rf_markup::{Attr, AttrValue, Document, NodeKind, Pos};
 use std::sync::Arc;
 
 impl Ui {
@@ -45,7 +45,9 @@ impl Ui {
             }
             d
         };
-        let doc = rf_markup::parse_document(src).map_err(in_file)?;
+        let mut doc = rf_markup::parse_document(src).map_err(in_file)?;
+        // <component> elements and <link rel="component"> (component.rs)
+        self.take_components(&mut doc, file).map_err(in_file)?;
         self.assets.new_includes.clear();
         let (doc, files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
@@ -160,37 +162,39 @@ impl Ui {
             }
         };
         created.push(node);
+        if let Some(r) = self.components.record.as_mut() {
+            r.push((i, node)); // a component's prototype is being built (component.rs)
+        }
         if self.is_type(node, atoms::INCLUDE) {
             self.assets.new_includes.push(node); // loaded later (assets/refs.rs)
         }
         let first_error = errors.len();
         let is_repeat = self.is_type(node, atoms::REPEAT);
         let mut each = None;
+        let ty = self.ctx.node(node).map_or(rf_core::TypeId(0), |n| n.ty);
+        let waiting = self.components.is_waiting(ty);
 
         for a in attrs {
-            let r = match &a.value {
-                AttrValue::Binding(expr) if is_repeat && a.name == "each" => {
-                    each = Some((self.data.scoped(expr.trim()), a.pos));
+            if let (AttrValue::Binding(expr), true) = (&a.value, is_repeat && a.name == "each") {
+                each = Some((self.data.scoped(expr.trim()), a.pos));
+                continue;
+            }
+            if let AttrValue::Binding(expr) = &a.value {
+                let path = expr.trim();
+                if !crate::data::valid_path(path) {
+                    errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
                     continue;
                 }
-                AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
-                AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
-                AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
-                AttrValue::Binding(expr) => {
-                    let path = expr.trim();
-                    if !crate::data::valid_path(path) {
-                        errors.push(diag(a.pos, format!("{}={{{expr}}}: a binding is a data path like {{scene.selected}}", a.name)));
-                        continue;
-                    }
-                    let Some(path) = self.data.scoped(path) else {
-                        errors.push(diag(a.pos, format!("{{{path}}}: item.* only works inside <repeat each={{...}}>")));
-                        continue;
-                    };
-                    self.bind(node, &a.name, &path)
+                if self.data.scoped(path).is_none() {
+                    errors.push(diag(a.pos, format!("{{{path}}}: item.* only works inside <repeat each={{...}}>")));
+                    continue;
                 }
-            };
-            if let Err(e) = r {
-                errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e)));
+            }
+            match self.apply_attr(node, a) {
+                // a component whose file is loading: its props come with it
+                Err(Error::UnknownProperty) if waiting => self.components.stash(node, a),
+                Err(e) => errors.push(diag(a.pos, self.explain_attr_error(node, &a.name, &e))),
+                Ok(()) => {}
             }
         }
 
@@ -227,7 +231,7 @@ impl Ui {
             let boxes = !self.is_type(node, atoms::INPUT);
             for &c in &mnode.children {
                 let child = match &doc.nodes[c].kind {
-                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc.nodes[c].pos, errors, created),
+                    NodeKind::Text(t) => self.text_child(atoms::SPAN, t, (c, doc.nodes[c].pos), errors, created),
                     NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
                 };
                 let Some(child) = child else { continue };
@@ -245,6 +249,9 @@ impl Ui {
                             text.push(' ');
                         }
                         text.push_str(t);
+                        if let Some(r) = self.components.record.as_mut() {
+                            r.push((c, node));
+                        }
                     }
                     NodeKind::Element { tag: ctag, .. } => {
                         errors.push(diag(doc.nodes[c].pos, format!("<{tag}> holds text only; <{ctag}> cannot be inside it")));
@@ -255,28 +262,55 @@ impl Ui {
                 let _ = self.ctx.set(node, atoms::TEXT, text);
             }
         } else {
-            for &c in &mnode.children {
-                // loose text inside a container becomes its own text node
-                let child = match &doc.nodes[c].kind {
-                    // space between elements only matters inside text
-                    NodeKind::Text(t) if t.trim().is_empty() => continue,
-                    NodeKind::Text(t) => self.text_child(atoms::TEXT, t, doc.nodes[c].pos, errors, created),
-                    NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
-                };
-                if let Some(child) = child {
-                    let _ = self.ctx.append_child(node, child);
-                }
-            }
+            self.build_children(doc, i, node, errors, created);
+        }
+        if self.components.is_defined(ty) {
+            self.component_attach(node); // its template, with these children in its slots
         }
         Some(node)
     }
 
-    /// A new node of type `ty` (text or span) holding `text`.
-    fn text_child(&mut self, ty: rf_core::Atom, text: &str, pos: Pos, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+    /// Build the children of container element `i` into `node`: loose text
+    /// becomes a text node of its own.
+    pub(crate) fn build_children(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) {
+        for &c in &doc.nodes[i].children {
+            let child = match &doc.nodes[c].kind {
+                // space between elements only matters inside text
+                NodeKind::Text(t) if t.trim().is_empty() => continue,
+                NodeKind::Text(t) => self.text_child(atoms::TEXT, t, (c, doc.nodes[c].pos), errors, created),
+                NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
+            };
+            if let Some(child) = child {
+                let _ = self.ctx.append_child(node, child);
+            }
+        }
+    }
+
+    /// Set one attribute of markup on `node`: `style` is CSS declarations,
+    /// a flag is `true`, `{path}` is a data binding (`item.*` resolved).
+    pub(crate) fn apply_attr(&mut self, node: NodeId, a: &Attr) -> Result<(), Error> {
+        match &a.value {
+            AttrValue::String(v) if a.name == "style" => self.set_style(node, v),
+            AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
+            AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true),
+            AttrValue::Binding(expr) => {
+                let path = self.data.scoped(expr.trim()).ok_or(Error::InvalidArgument("item.* only works inside <repeat>"))?;
+                self.bind(node, &a.name, &path)
+            }
+        }
+    }
+
+    /// A new node of type `ty` (text or span) holding `text`, for markup
+    /// node `at.0`.
+    fn text_child(&mut self, ty: rf_core::Atom, text: &str, at: (usize, Pos), errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
+        let (idx, pos) = at;
         match self.ctx.create(ty) {
             Ok(n) => {
                 created.push(n);
                 let _ = self.ctx.set(n, atoms::TEXT, text);
+                if let Some(r) = self.components.record.as_mut() {
+                    r.push((idx, n));
+                }
                 Some(n)
             }
             Err(e) => {
@@ -299,7 +333,7 @@ impl Ui {
         r.ids().filter_map(|t| r.get(t).and_then(|i| self.ctx.atom_name(i.name))).map(|s| s.to_string()).collect()
     }
 
-    fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
+    pub(crate) fn explain_attr_error(&self, node: NodeId, name: &str, e: &Error) -> String {
         match e {
             Error::UnknownProperty => {
                 let props: Vec<String> = self

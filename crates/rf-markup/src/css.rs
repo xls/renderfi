@@ -11,7 +11,7 @@ pub(crate) fn parse_stylesheet_at(src: &str, base: Pos) -> (Stylesheet, Vec<Diag
     let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
     let mut rules = Vec::new();
     p.parse_rules(None, None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports, scope: 0 }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).

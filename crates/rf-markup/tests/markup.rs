@@ -418,7 +418,7 @@ fn bad_links_are_reported() {
     assert_eq!(
         msgs,
         [
-            "1:6: <link> needs rel=\"stylesheet\" (other links are not supported)",
+            "1:6: <link> needs rel=\"stylesheet\" or rel=\"component\" (other links are not supported)",
             "1:26: <link> needs href=\"file.css\"",
             "1:82: unknown attribute 'media' in <link>; it takes rel, href, on-load and on-error",
         ]

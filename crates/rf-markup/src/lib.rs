@@ -99,6 +99,34 @@ pub struct Document {
     /// Which file nodes came from, when files were put together (`<include>`):
     /// (first node index, file path), sorted by index. Empty for one source.
     pub files: Vec<(usize, String)>,
+    /// `<style scoped>` blocks: (index in `stylesheets`, the `<component>`
+    /// element it is in). Only a component's own nodes take these rules.
+    pub scoped: Vec<(usize, usize)>,
+    /// `<link rel="component" href="...">` elements, in document order.
+    pub component_links: Vec<ComponentLink>,
+}
+
+/// `<link rel="component" href="card.rfml"/>`: a file of components to load.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ComponentLink {
+    pub href: String,
+    /// `name="card"`: the component the file defines, so markup can use it
+    /// before a file from the network arrives. Default: the file name
+    /// without its extension (`card` for `ui/card.rfml`).
+    pub name: Option<String>,
+    pub pos: Pos,
+}
+
+impl ComponentLink {
+    /// The component name: `name`, else the file name without its extension.
+    pub fn component_name(&self) -> String {
+        if let Some(n) = &self.name {
+            return n.clone();
+        }
+        let file = self.href.rsplit('/').next().unwrap_or(&self.href);
+        let file = file.split(['?', '#']).next().unwrap_or(file);
+        file.split('.').next().unwrap_or(file).to_ascii_lowercase()
+    }
 }
 
 impl MarkupNode {
@@ -207,6 +235,13 @@ pub struct Compound {
     pub classes: Vec<String>,
     pub pseudo: Vec<PseudoClass>,
     pub attrs: Vec<AttrMatch>,
+    /// `:host` or `:host(...)`: in a component's scoped style, the
+    /// component node itself (the other conditions are those of the
+    /// argument). Matches nothing in other sheets.
+    pub host: bool,
+    /// `::part(name)`: a node inside a component that has `part="name"`.
+    /// The rest of the compound must match the component node.
+    pub part: Option<String>,
 }
 
 /// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
@@ -242,6 +277,10 @@ pub struct Stylesheet {
     pub rules: Vec<Rule>,
     /// `@keyframes` blocks, in source order.
     pub keyframes: Vec<Keyframes>,
+    /// 0 for a normal sheet. Else the rules apply only inside components
+    /// whose scope number this is (`Element::type_scope` of the component
+    /// node, renderfi uses its type id): `<style scoped>`.
+    pub scope: u32,
     /// `@import "file.css";` at the top, in order. The parser only records
     /// them; the engine loads the files (their rules come before `rules`).
     /// A markup `<link rel="stylesheet" href="...">` is a sheet with one import.
@@ -327,11 +366,40 @@ pub trait Element: Copy {
     fn sibling_position(&self) -> (usize, usize);
     /// `state::*` bits.
     fn state(&self) -> u32;
+    /// The component node whose inside (its template) this element belongs
+    /// to; None for the elements of a document (also for the children a
+    /// document puts in a component's slots). Default: None.
+    fn host(&self) -> Option<Self> {
+        None
+    }
+    /// The scope number a component node gives its inside: what
+    /// `Stylesheet::scope` names. 0 for elements that are not components
+    /// (renderfi uses the type id, as only component types have scoped
+    /// sheets). Default: 0.
+    fn type_scope(&self) -> u32 {
+        0
+    }
+    /// The scope the element is in: its host's scope, 0 in a document.
+    fn scope(&self) -> u32 {
+        self.host().map_or(0, |h| h.type_scope())
+    }
 }
 
-/// Match right to left; descendant combinators try every ancestor.
+/// Match right to left; descendant combinators try every ancestor. This
+/// ignores component scopes: it finds nodes inside components too (for
+/// tests and tools). The cascade uses the scoped rules of
+/// [`matches_in_scope`].
 pub fn matches<E: Element>(selector: &Selector, element: E) -> bool {
-    selector::matches(selector, element)
+    selector::matches(selector, element, None)
+}
+
+/// Match as a rule of a sheet with scope `scope` does (see
+/// `Stylesheet::scope`): a normal sheet (0) sees the elements of the
+/// document, not the inside of components; a scoped sheet sees the inside
+/// of its component, and the component node only through `:host`.
+/// `::part(name)` reaches into a component from the scope the component is in.
+pub fn matches_in_scope<E: Element>(selector: &Selector, element: E, scope: u32) -> bool {
+    selector::matches(selector, element, Some(scope))
 }
 
 /// Custom properties (`--name`) in effect for an element (inherited from its parent).

@@ -399,6 +399,8 @@ pub(crate) enum Waiter {
     Include { node: NodeId, chain: Vec<String> },
     Sheet(String),
     Language(String),
+    /// A file of markup components (component.rs).
+    Components,
     /// The app (`Ui::load_file`).
     App,
 }
@@ -809,6 +811,7 @@ impl Ui {
             Waiter::Include { node, chain } => self.include_arrived(node, path, chain, result),
             Waiter::App => self.assets.event(AssetEvent::File { path: path.to_string(), data: result.map(Arc::from).map_err(str::to_string) }),
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
+            Waiter::Components => self.components_arrived(path, result),
             Waiter::Language(code) => {
                 if self.assets.language.as_ref().is_some_and(|(c, p)| *c == code && p == path) {
                     match result {

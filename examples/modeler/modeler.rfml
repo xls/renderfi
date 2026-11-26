@@ -1,6 +1,8 @@
 <!-- The modeler layout in renderfi markup. Styles: modeler.css + a theme.
      Text uses text-key, so the language tables in lang/ translate it. -->
 <box id="root">
+  <!-- The 3D views are one markup component (components/view-pane.rfml). -->
+  <link rel="component" href="components/view-pane.rfml"/>
   <!-- Menus (rf-widgets): a click opens one, hovering switches between them. -->
   <menu-bar class="menubar">
     <text class="brand" text-key="app.title">renderfi Modeler</text>
@@ -86,24 +88,12 @@
         <dock-area>
           <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport">
             <box class="views-row">
-              <box class="view" id="view-top" on-click="view.focus" on-press="view.press">
-                <image class="view-3d" id="view-top-3d" src="view-top-3d" fit="fill"/>
-                <box class="view-title"><text class="name">Top</text><text class="mode">Orthographic</text></box>
-              </box>
-              <box class="view" id="view-front" on-click="view.focus" on-press="view.press">
-                <image class="view-3d" id="view-front-3d" src="view-front-3d" fit="fill"/>
-                <box class="view-title"><text class="name">Front</text><text class="mode">Orthographic</text></box>
-              </box>
+              <view-pane class="view" id="view-top" title="Top" mode="Orthographic" picture="view-top-3d"/>
+              <view-pane class="view" id="view-front" title="Front" mode="Orthographic" picture="view-front-3d"/>
             </box>
             <box class="views-row">
-              <box class="view" id="view-right" on-click="view.focus" on-press="view.press">
-                <image class="view-3d" id="view-right-3d" src="view-right-3d" fit="fill"/>
-                <box class="view-title"><text class="name">Right</text><text class="mode">Orthographic</text></box>
-              </box>
-              <box class="view active" id="view-persp" on-click="view.focus" on-press="view.press" on-drag="view.drag">
-                <image class="view-3d" id="view-persp-3d" src="view-persp-3d" fit="fill"/>
-                <box class="view-title"><text class="name">Perspective</text><text class="mode">User Persp · Solid</text></box>
-              </box>
+              <view-pane class="view" id="view-right" title="Right" mode="Orthographic" picture="view-right-3d"/>
+              <view-pane class="view active" id="view-persp" title="Perspective" mode="User Persp · Solid" picture="view-persp-3d" on-drag="view.drag"/>
             </box>
           </dock-panel>
         </dock-area>

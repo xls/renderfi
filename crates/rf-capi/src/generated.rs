@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002001; // 0.2.1
+pub const RF_HEADER_VERSION: u32 = 0x00002002; // 0.2.2
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -1219,6 +1219,9 @@ pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, 
 pub type PFN_rfSetAssetBundle = unsafe extern "C" fn(RfContext, *const u8, usize) -> RfResult;
 pub type PFN_rfSetAssetDirectory = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfLoadMarkupFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfLoadComponents = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfLoadComponentsFile = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfEnumerateComponents = unsafe extern "C" fn(RfContext, *mut u32, *mut RfTypeId) -> RfResult;
 pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
@@ -1368,6 +1371,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetAssetBundle = rfSetAssetBundle;
         const _: $crate::generated::PFN_rfSetAssetDirectory = rfSetAssetDirectory;
         const _: $crate::generated::PFN_rfLoadMarkupFile = rfLoadMarkupFile;
+        const _: $crate::generated::PFN_rfLoadComponents = rfLoadComponents;
+        const _: $crate::generated::PFN_rfLoadComponentsFile = rfLoadComponentsFile;
+        const _: $crate::generated::PFN_rfEnumerateComponents = rfEnumerateComponents;
         const _: $crate::generated::PFN_rfSetStylesheetFile = rfSetStylesheetFile;
         const _: $crate::generated::PFN_rfLoadLanguageFile = rfLoadLanguageFile;
         const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
@@ -1492,6 +1498,7 @@ macro_rules! rf_proc_table {
             ("rfDetachNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDetachNode, unsafe extern "C" fn()>(rfDetachNode) })),
             ("rfDumpAccessibility", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpAccessibility, unsafe extern "C" fn()>(rfDumpAccessibility) })),
             ("rfDumpTree", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfDumpTree, unsafe extern "C" fn()>(rfDumpTree) })),
+            ("rfEnumerateComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateComponents, unsafe extern "C" fn()>(rfEnumerateComponents) })),
             ("rfEnumerateExtensions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateExtensions, unsafe extern "C" fn()>(rfEnumerateExtensions) })),
             ("rfEnumerateTypes", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfEnumerateTypes, unsafe extern "C" fn()>(rfEnumerateTypes) })),
             ("rfFindType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFindType, unsafe extern "C" fn()>(rfFindType) })),
@@ -1528,6 +1535,8 @@ macro_rules! rf_proc_table {
             ("rfIntern", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfIntern, unsafe extern "C" fn()>(rfIntern) })),
             ("rfLanguageServerConfigure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerConfigure, unsafe extern "C" fn()>(rfLanguageServerConfigure) })),
             ("rfLanguageServerSetWakeCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerSetWakeCallback, unsafe extern "C" fn()>(rfLanguageServerSetWakeCallback) })),
+            ("rfLoadComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadComponents, unsafe extern "C" fn()>(rfLoadComponents) })),
+            ("rfLoadComponentsFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadComponentsFile, unsafe extern "C" fn()>(rfLoadComponentsFile) })),
             ("rfLoadImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadImage, unsafe extern "C" fn()>(rfLoadImage) })),
             ("rfLoadLanguageFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadLanguageFile, unsafe extern "C" fn()>(rfLoadLanguageFile) })),
             ("rfLoadMarkup", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadMarkup, unsafe extern "C" fn()>(rfLoadMarkup) })),
@@ -1670,6 +1679,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetAssetBundle", "owner"),
     ("rfSetAssetDirectory", "owner"),
     ("rfLoadMarkupFile", "owner"),
+    ("rfLoadComponents", "owner"),
+    ("rfLoadComponentsFile", "owner"),
+    ("rfEnumerateComponents", "owner"),
     ("rfSetStylesheetFile", "owner"),
     ("rfLoadLanguageFile", "owner"),
     ("rfAssetsPending", "owner"),
