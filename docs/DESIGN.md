@@ -37,6 +37,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-text       fonts · shaping · line breaking · hit testing
   rf-markup     HTML/CSS subset (milestone 2)
   rf-widgets    dock, tree, list, timeline… built on the public API only
+  rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
   fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
@@ -496,7 +497,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 | tier | allowed |
 |---|---|
 | core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
-| optional features | small pure-Rust crates such as `harfrust` and AccessKit; image decoders |
+| optional features | small pure-Rust crates such as `harfrust` and AccessKit (image decoders are our own: `rf-image`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
 **Platforms**: Windows, macOS, Linux, iOS and Android.
@@ -527,10 +528,54 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
 
-**Images**: the core accepts decoded pixels and a decoder interface registered at
-runtime. Pandite's SIMD codecs (`github.com/xls/pandite`) can plug in as an
-optional decoder provider. They are not in the core because they depend on about
-20 crates.
+### 6.2 Image files
+
+`rf-image` decodes image files with no dependencies. Its design follows
+pandite (`github.com/xls/pandite`, same author), and several of its codecs
+are ported from pandite.
+
+- **Providers.** Each format is a `DecoderProvider`: an id, a name, its
+  extensions, `sniff` (the first 64 bytes), `probe` (size without
+  decoding) and `decode` (with a `CancelToken`). `EncoderProvider` is the
+  same for writing (BMP only so far). A new format is a new provider.
+- **Registry.** `Registry::standard()` holds the built-in providers. A file
+  is matched by its signature first and its extension second (TGA has no
+  signature). A provider with the same id replaces the old one;
+  `add_decoder_first` puts an app's decoder before the others. If a
+  provider answers `Unsupported`, the next matching one is tried, so an app
+  decoder can handle only some variants. A panic in a provider becomes an
+  error.
+- **Output.** Premultiplied 0xAARRGGBB, upright (EXIF orientation applied),
+  the `rf_render::Image` layout, so pixels go to `set_image` without a copy.
+  16-bit and float formats are reduced to 8 bits (sRGB).
+- **Safety.** No `unsafe`. Every length and offset is checked, sizes are
+  limited (65535 per side, 2^30 pixels) and checked against the file size
+  before large allocations. A fuzz test mutates valid files of every format
+  with a fixed seed.
+- **Speed.** JPEG: entropy decoding on one thread, then the inverse DCT
+  (f32, skips zero coefficients) and the colour conversion on all cores.
+  PNG: a table-driven inflate, then the filters, then the colour conversion
+  on all cores. 4000 x 3000 JPEG (q90, noisy): about 55 ms baseline,
+  170 ms progressive (libjpeg-turbo with SIMD: 53 ms and 166 ms). A
+  2000 x 1500 RGB PNG: 22 to 28 ms (inflate is about 20 ms of it).
+- **renderfi.** `Ui::load_image`, `load_image_file` (C: `rfLoadImage`)
+  decode on the calling thread. `load_image_async` and
+  `load_image_file_async` decode on up to 4 worker threads; the result is
+  shown at the next `update`, and the latest load or `set_image` of a name
+  wins. `set_image_loaded_callback` lets an event loop wake up. Errors are
+  returned and reported by `take_warnings`.
+
+| id | formats |
+|---|---|
+| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation |
+| `jpeg` | baseline, extended and progressive Huffman, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation |
+| `bmp`, `ico` | 1 to 32 bits, RLE4/8, bit fields, OS/2 headers, PNG or JPEG inside; ICO and CUR |
+| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed and BC1 to BC5 |
+
+Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
+ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
+TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
+later, for example by porting more of pandite.
 
 ## 7. Acceptance apps
 

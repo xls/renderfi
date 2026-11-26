@@ -1,0 +1,335 @@
+//! Decoder and encoder providers, and the registry that picks one per file.
+//!
+//! A provider is a small stateless object. Apps build a [`Registry`] at
+//! startup (usually [`Registry::standard`]) and add their own providers.
+//! Nothing loads code at run time.
+
+use crate::image::{Error, ImageBuf, ImageMeta, Result};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Number of leading bytes given to [`DecoderProvider::sniff`].
+pub const SNIFF_LEN: usize = 64;
+
+/// A shared flag that asks long work to stop. Clones share the flag.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> CancelToken {
+        CancelToken::default()
+    }
+
+    /// Ask the work to stop.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// `Err(Error::Cancelled)` once cancelled. Decoders call it between rows.
+    pub fn check(&self) -> Result<()> {
+        if self.is_cancelled() { Err(Error::Cancelled) } else { Ok(()) }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Bytes<'a> {
+    Borrowed(&'a [u8]),
+    Shared(Arc<[u8]>),
+    Owned(Arc<Vec<u8>>),
+}
+
+/// The bytes of one file, and where they came from.
+#[derive(Clone, Debug)]
+pub struct Source<'a> {
+    path: Option<PathBuf>,
+    bytes: Bytes<'a>,
+}
+
+impl<'a> Source<'a> {
+    /// Bytes in memory, not copied. `path` is only a hint for extension
+    /// matching.
+    pub fn from_bytes(bytes: &'a [u8], path: Option<PathBuf>) -> Source<'a> {
+        Source { path, bytes: Bytes::Borrowed(bytes) }
+    }
+
+    /// The file contents.
+    pub fn bytes(&self) -> &[u8] {
+        match &self.bytes {
+            Bytes::Borrowed(b) => b,
+            Bytes::Shared(b) => b,
+            Bytes::Owned(b) => b,
+        }
+    }
+
+    /// The path the bytes came from, when known.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// The lowercase extension without the dot.
+    pub fn extension(&self) -> Option<String> {
+        extension_of(self.path.as_deref()?)
+    }
+
+    /// The first [`SNIFF_LEN`] bytes (fewer for short files).
+    pub fn header(&self) -> &[u8] {
+        let b = self.bytes();
+        &b[..b.len().min(SNIFF_LEN)]
+    }
+}
+
+impl Source<'static> {
+    /// Read a whole file.
+    pub fn from_path(path: impl Into<PathBuf>) -> Result<Source<'static>> {
+        let path = path.into();
+        let bytes = std::fs::read(&path)?;
+        Ok(Source::from_vec(bytes, Some(path)))
+    }
+
+    /// Own a buffer without copying it.
+    pub fn from_vec(bytes: Vec<u8>, path: Option<PathBuf>) -> Source<'static> {
+        Source { path, bytes: Bytes::Owned(Arc::new(bytes)) }
+    }
+
+    /// Share bytes that are already reference counted.
+    pub fn from_shared(bytes: Arc<[u8]>, path: Option<PathBuf>) -> Source<'static> {
+        Source { path, bytes: Bytes::Shared(bytes) }
+    }
+}
+
+/// The lowercase extension of `path` without the dot.
+pub fn extension_of(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
+}
+
+/// Options for one decode call. More hints may be added later, so build
+/// it with `DecodeOptions::default()` and set fields.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct DecodeOptions {
+    /// Lets the caller give up on a decode that is no longer needed.
+    pub cancel: CancelToken,
+}
+
+impl DecodeOptions {
+    /// Options with a cancel token.
+    pub fn with_cancel(cancel: CancelToken) -> DecodeOptions {
+        DecodeOptions { cancel }
+    }
+}
+
+/// Reads one or more file formats.
+pub trait DecoderProvider: Send + Sync {
+    /// Stable lowercase id, for example `"jpeg"`. Unique in a registry.
+    fn id(&self) -> &'static str;
+
+    /// A name for people, for example `"JPEG image"`.
+    fn name(&self) -> &'static str;
+
+    /// Lowercase file extensions without the dot.
+    fn extensions(&self) -> &'static [&'static str];
+
+    /// True when `header` (the first [`SNIFF_LEN`] bytes) has this format's
+    /// signature. Formats without a signature return false and are matched
+    /// by extension only.
+    fn sniff(&self, header: &[u8]) -> bool;
+
+    /// Read the size and basic facts without decoding pixels. The default
+    /// decodes the whole file.
+    fn probe(&self, source: &Source<'_>) -> Result<ImageMeta> {
+        let img = self.decode(source, &DecodeOptions::default())?;
+        Ok(ImageMeta {
+            width: img.width(),
+            height: img.height(),
+            format: self.id(),
+            has_alpha: img.pixels().iter().any(|p| p >> 24 != 255),
+            orientation: crate::Orientation::Normal,
+        })
+    }
+
+    /// Decode the file, upright (any stored orientation applied). Must be
+    /// safe to call from several threads at once.
+    fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf>;
+}
+
+/// Settings for one encode call.
+#[derive(Clone, Debug)]
+pub struct EncodeOptions {
+    /// 1 (smallest) to 100 (best). Lossless formats ignore it.
+    pub quality: u8,
+    /// Ask for lossless output where the format has a choice.
+    pub lossless: bool,
+}
+
+impl Default for EncodeOptions {
+    fn default() -> Self {
+        EncodeOptions { quality: 90, lossless: false }
+    }
+}
+
+/// Writes images in one file format. No encoders are built in yet.
+pub trait EncoderProvider: Send + Sync {
+    /// Stable lowercase id, for example `"png"`. Unique in a registry.
+    fn id(&self) -> &'static str;
+    /// A name for people, for example `"PNG image"`.
+    fn name(&self) -> &'static str;
+    /// Lowercase file extensions without the dot. The first is the default.
+    fn extensions(&self) -> &'static [&'static str];
+    /// True when the format can store alpha.
+    fn supports_alpha(&self) -> bool;
+    /// True when [`EncodeOptions::quality`] changes the output.
+    fn has_quality(&self) -> bool;
+    /// Encode `image` to `out`.
+    fn encode(&self, image: &ImageBuf, options: &EncodeOptions, out: &mut dyn Write) -> Result<()>;
+}
+
+/// The providers an app can use. Cheap to clone and shareable between
+/// threads.
+#[derive(Clone, Default)]
+pub struct Registry {
+    decoders: Vec<Arc<dyn DecoderProvider>>,
+    encoders: Vec<Arc<dyn EncoderProvider>>,
+}
+
+impl Registry {
+    /// An empty registry.
+    pub fn new() -> Registry {
+        Registry::default()
+    }
+
+    /// All built-in decoders, and the BMP encoder.
+    pub fn standard() -> Registry {
+        use crate::decoders::*;
+        let mut r = Registry::new();
+        r.add_decoder(Arc::new(PngDecoder));
+        r.add_decoder(Arc::new(JpegDecoder));
+        r.add_decoder(Arc::new(BmpDecoder));
+        r.add_decoder(Arc::new(IcoDecoder));
+        r.add_decoder(Arc::new(QoiDecoder));
+        r.add_decoder(Arc::new(PsdDecoder));
+        r.add_decoder(Arc::new(HdrDecoder));
+        r.add_decoder(Arc::new(DdsDecoder));
+        r.add_decoder(Arc::new(TgaDecoder));
+        r.add_encoder(Arc::new(crate::bmp::BmpEncoder));
+        r
+    }
+
+    /// Add a decoder after the others. A decoder with the same id is
+    /// replaced in place (this is how an app swaps in a faster JPEG decoder).
+    pub fn add_decoder(&mut self, provider: Arc<dyn DecoderProvider>) {
+        match self.decoders.iter_mut().find(|p| p.id() == provider.id()) {
+            Some(slot) => *slot = provider,
+            None => self.decoders.push(provider),
+        }
+    }
+
+    /// Add a decoder before all others (it is asked first). A decoder with
+    /// the same id is removed.
+    pub fn add_decoder_first(&mut self, provider: Arc<dyn DecoderProvider>) {
+        self.decoders.retain(|p| p.id() != provider.id());
+        self.decoders.insert(0, provider);
+    }
+
+    /// Add an encoder. One with the same id is replaced.
+    pub fn add_encoder(&mut self, provider: Arc<dyn EncoderProvider>) {
+        match self.encoders.iter_mut().find(|p| p.id() == provider.id()) {
+            Some(slot) => *slot = provider,
+            None => self.encoders.push(provider),
+        }
+    }
+
+    /// All decoders, in the order they are asked.
+    pub fn decoders(&self) -> &[Arc<dyn DecoderProvider>] {
+        &self.decoders
+    }
+
+    pub fn encoders(&self) -> &[Arc<dyn EncoderProvider>] {
+        &self.encoders
+    }
+
+    pub fn decoder_by_id(&self, id: &str) -> Option<&Arc<dyn DecoderProvider>> {
+        self.decoders.iter().find(|p| p.id() == id)
+    }
+
+    pub fn encoder_by_id(&self, id: &str) -> Option<&Arc<dyn EncoderProvider>> {
+        self.encoders.iter().find(|p| p.id() == id)
+    }
+
+    /// The encoder for files with this extension (no dot, any case).
+    pub fn encoder_for_extension(&self, ext: &str) -> Option<&Arc<dyn EncoderProvider>> {
+        let ext = ext.to_ascii_lowercase();
+        self.encoders.iter().find(|p| p.extensions().contains(&ext.as_str()))
+    }
+
+    /// True when some decoder lists this path's extension (for filtering
+    /// folder listings without opening files).
+    pub fn can_open_path(&self, path: &Path) -> bool {
+        extension_of(path).is_some_and(|ext| self.decoders.iter().any(|p| p.extensions().contains(&ext.as_str())))
+    }
+
+    /// Every decodable extension, sorted, without duplicates.
+    pub fn decodable_extensions(&self) -> Vec<&'static str> {
+        let mut all: Vec<&'static str> = self.decoders.iter().flat_map(|p| p.extensions().iter().copied()).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// The decoders that accept a source, best first: those whose signature
+    /// matches (in order), then those that list its extension. Signatures
+    /// win, so a PNG named `.jpg` still opens.
+    pub fn candidates<'r>(&'r self, source: &Source<'_>) -> Vec<&'r Arc<dyn DecoderProvider>> {
+        let header = source.header();
+        let mut out: Vec<_> = self.decoders.iter().filter(|p| p.sniff(header)).collect();
+        if let Some(ext) = source.extension() {
+            for p in &self.decoders {
+                if p.extensions().contains(&ext.as_str()) && !out.iter().any(|q| q.id() == p.id()) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// The decoder for a source (the first candidate).
+    pub fn decoder_for(&self, source: &Source<'_>) -> Option<&Arc<dyn DecoderProvider>> {
+        self.candidates(source).into_iter().next()
+    }
+
+    /// Probe a source with the matching decoder.
+    pub fn probe(&self, source: &Source<'_>) -> Result<ImageMeta> {
+        self.run(source, |p| p.probe(source))
+    }
+
+    /// Decode a source. If the first candidate says `Unsupported` (a
+    /// variant it does not handle), the next candidate is tried. A panic in
+    /// a decoder becomes `Error::Corrupt`.
+    pub fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
+        options.cancel.check()?;
+        self.run(source, |p| p.decode(source, options))
+    }
+
+    fn run<T>(&self, source: &Source<'_>, f: impl Fn(&dyn DecoderProvider) -> Result<T>) -> Result<T> {
+        let mut first_err = None;
+        for p in self.candidates(source) {
+            match crate::util::guard(p.id(), || f(p.as_ref())) {
+                Err(e @ Error::Unsupported(_)) => {
+                    first_err.get_or_insert(e);
+                }
+                r => return r,
+            }
+        }
+        Err(first_err.unwrap_or_else(|| {
+            Error::Unsupported(match source.path() {
+                Some(p) => format!("unknown image format: {}", p.display()),
+                None => "unknown image format".into(),
+            })
+        }))
+    }
+}
