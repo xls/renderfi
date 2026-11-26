@@ -4,3 +4,4 @@
 !assets/**/*.png
 !tests/golden/*.png
 !docs/*.png
+!crates/rf-image/tests/data/*.png

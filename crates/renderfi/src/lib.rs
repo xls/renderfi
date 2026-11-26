@@ -23,6 +23,7 @@ mod data;
 mod edit;
 mod frame;
 mod input;
+mod images;
 mod markup;
 mod vectors;
 
@@ -38,6 +39,8 @@ pub use rf_core::{
 pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
 pub use rf_text::{Font, FontCollection, FontId};
+/// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
+pub use rf_image;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
@@ -69,6 +72,8 @@ pub struct Ui {
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
     images: HashMap<String, std::sync::Arc<rf_render::Image>>,
+    /// Image decoders and async loads (load_image).
+    loader: images::Loader,
     /// Canvas drawings by name (set_drawing).
     drawings: HashMap<String, canvas::Prepared>,
     data: data::DataStore,
@@ -103,6 +108,7 @@ impl Ui {
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
+            loader: images::Loader::default(),
             drawings: HashMap::new(),
             data: data::DataStore::default(),
             built: builder::Built::default(),
@@ -330,6 +336,7 @@ impl Ui {
     /// 0xAARRGGBB, `width * height` values. Updating keeps the image's id,
     /// so backends upload only what changed (a 3D view can update every frame).
     pub fn set_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
+        self.loader.forget(name);
         let img = match self.images.get(name) {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
@@ -359,6 +366,7 @@ impl Ui {
     }
 
     pub fn remove_image(&mut self, name: &str) {
+        self.loader.forget(name);
         if self.images.remove(name).is_some() {
             self.frame.invalidate();
         }
@@ -400,6 +408,7 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         self.ctx.apply_pending();
         self.apply_sent_data();
+        self.apply_loaded_images();
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),

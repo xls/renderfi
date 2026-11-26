@@ -98,6 +98,8 @@ public:
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
     RfResult setImage(std::string_view name, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount) { return check(ctx_, rfSetImage(ctx_, name.data(), name.size(), width, height, pPixels, pixelCount), "rfSetImage"); }
+    /// Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
+    RfResult loadImage(std::string_view name, const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfLoadImage(ctx_, name.data(), name.size(), pBytes, byteCount), "rfLoadImage"); }
     /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
     RfResult setDrawing(std::string_view name, const RfDrawCommand* pCommands, size_t commandCount) { return check(ctx_, rfSetDrawing(ctx_, name.data(), name.size(), pCommands, commandCount), "rfSetDrawing"); }
     /// Set a data value; every property bound to the path ({path} in markup) updates.

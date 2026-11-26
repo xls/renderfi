@@ -333,6 +333,7 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* n
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+typedef RfResult (RF_CALL *PFN_rfLoadImage)(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
@@ -473,6 +474,12 @@ RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nam
  * pixelCount (in): Must be width * height.
  */
 RF_API RfResult RF_CALL rfSetImage(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+
+/* Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
+ * name (in, len=nameLength)
+ * pBytes (in, len=byteCount): The whole file.
+ */
+RF_API RfResult RF_CALL rfLoadImage(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 
 /* Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. [thread: owner]
  * name (in, len=nameLength)

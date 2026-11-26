@@ -103,6 +103,22 @@ the same size only repaints: a 3D view can send a new frame every frame.
 `rf_render::soft3d::Soft3d` renders lit meshes on the CPU (fatmap's fm3d) for
 such a view; GPU 3D views will use the same node.
 
+## Image files
+
+`Ui::load_image(name, bytes)` and `Ui::load_image_file(name, path)` decode
+an image file and show it in `<image src="name"/>` (C: `rfLoadImage`).
+`load_image_async` / `load_image_file_async` decode on worker threads; the
+image appears at the next `update`. Errors are returned and also reported by
+`take_warnings`.
+
+The decoders are in `rf-image` (no dependencies): PNG, JPEG (baseline,
+progressive, lossless), BMP, ICO, TGA, QOI, PSD, HDR and DDS. Each format is
+a `DecoderProvider`; apps add their own with
+`ui.decoders_mut().add_decoder_first(...)`. A 4000 x 3000 JPEG decodes in
+about 55 ms (progressive: about 170 ms).
+
+    cargo run --release -p renderfi --example photo -- path/to/file.jpg
+
 ## License
 
 MIT. Bundled Noto fonts: SIL OFL 1.1 (`assets/fonts/OFL.txt`).

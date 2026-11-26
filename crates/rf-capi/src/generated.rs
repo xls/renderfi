@@ -410,6 +410,7 @@ pub type PFN_rfSetStylesheet = unsafe extern "C" fn(RfContext, *const c_char, us
 pub type PFN_rfSetLanguageText = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
+pub type PFN_rfLoadImage = unsafe extern "C" fn(RfContext, *const c_char, usize, *const u8, usize) -> RfResult;
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
@@ -456,6 +457,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetLanguageText = rfSetLanguageText;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
+        const _: $crate::generated::PFN_rfLoadImage = rfLoadImage;
         const _: $crate::generated::PFN_rfSetDrawing = rfSetDrawing;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
         const _: $crate::generated::PFN_rfSetList = rfSetList;
@@ -501,6 +503,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetLanguageText", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),
+    ("rfLoadImage", "owner"),
     ("rfSetDrawing", "owner"),
     ("rfSetData", "owner"),
     ("rfSetList", "owner"),

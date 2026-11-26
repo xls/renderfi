@@ -117,6 +117,13 @@ pub struct DecodeOptions {
     pub cancel: CancelToken,
 }
 
+impl DecodeOptions {
+    /// Options with a cancel token.
+    pub fn with_cancel(cancel: CancelToken) -> DecodeOptions {
+        DecodeOptions { cancel }
+    }
+}
+
 /// Reads one or more file formats.
 pub trait DecoderProvider: Send + Sync {
     /// Stable lowercase id, for example `"jpeg"`. Unique in a registry.
