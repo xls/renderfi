@@ -516,6 +516,25 @@ fn drag_events_and_drop_target() {
 }
 
 #[test]
+fn press_and_click_actions_carry_the_modifier_keys() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><box style="width: 200; height: 30" on-press="p" on-click="c" on-key="k"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    let a = ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: shift });
+    assert_eq!((a[0].event, a[0].mods), ("press", shift));
+    assert_eq!(ui.modifiers(), shift);
+    let a = ui.input(Input::PointerUp { x: 10.0, y: 10.0, button: PointerButton::Primary });
+    let click = a.iter().find(|x| x.event == "click").unwrap();
+    assert_eq!(click.mods, shift);
+    // function keys reach on-key like any other key
+    let a = ui.input(Input::Key { key: Key::F(9), pressed: true, mods: Modifiers::default() });
+    assert_eq!((a[0].event, a[0].key.clone()), ("key", Some(Key::F(9))));
+    assert_eq!(ui.modifiers(), Modifiers::default());
+}
+
+#[test]
 fn drag_actions_carry_the_modifier_keys() {
     let mut ui = Ui::with_threads(1);
     let root = ui.load_markup(r#"<box><box id="h" style="width: 200; height: 30" on-drag="d"/></box>"#).unwrap();

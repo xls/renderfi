@@ -9,7 +9,7 @@
 //! The text is `Mod+Mod+Key`: modifiers Ctrl, Shift, Alt, and Cmd/Super/Meta
 //! (the logo key), in any order; the key is one character or a name (Enter,
 //! Tab, Space, Backspace, Delete, Escape, Left, Right, Up, Down, Home, End,
-//! PageUp, PageDown).
+//! PageUp, PageDown, F1 to F24).
 
 use super::Widgets;
 use renderfi::{Key, Modifiers, NodeId, Ui, Value, atoms};
@@ -51,7 +51,11 @@ pub fn parse(text: &str) -> Option<(Key, Modifiers)> {
             "end" => Key::End,
             "pageup" => Key::PageUp,
             "pagedown" => Key::PageDown,
-            _ => return None,
+            // F1 ... F24
+            f => match f.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
+                Some(n @ 1..=24) => Key::F(n),
+                _ => return None,
+            },
         },
     };
     Some((key, mods))
@@ -111,6 +115,8 @@ mod tests {
         assert_eq!(parse("X"), Some((Key::Char('x'), Modifiers::default())));
         assert_eq!(parse("Ctrl++"), Some((Key::Char('+'), ctrl)));
         assert_eq!(parse("Delete"), Some((Key::Delete, Modifiers::default())));
+        assert_eq!(parse("Ctrl+F12"), Some((Key::F(12), ctrl)));
+        assert_eq!(parse("F0"), None);
         assert_eq!(parse("Hyper+Q"), None);
         assert!(matches(&parse("Shift+Ctrl+Z").unwrap(), &Key::Char('Z'), Modifiers { ctrl: true, shift: true, ..Default::default() }));
         assert!(!matches(&parse("Ctrl+Z").unwrap(), &Key::Char('z'), Modifiers { ctrl: true, shift: true, ..Default::default() }));

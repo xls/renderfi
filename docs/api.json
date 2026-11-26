@@ -57,7 +57,8 @@
       {"name": "RF_KEY_HOME", "value": 11, "doc": ""},
       {"name": "RF_KEY_END", "value": 12, "doc": ""},
       {"name": "RF_KEY_PAGE_UP", "value": 13, "doc": ""},
-      {"name": "RF_KEY_PAGE_DOWN", "value": 14, "doc": ""}
+      {"name": "RF_KEY_PAGE_DOWN", "value": 14, "doc": ""},
+      {"name": "RF_KEY_F1", "value": 15, "doc": "F1. The other function keys follow: F2 is 16, ... F24 is 38."}
     ]},
     {"kind": "flags", "name": "RfModifierFlags", "type": "uint32_t", "doc": "Modifier keys held during an input event.", "values": [
       {"name": "RF_MODIFIER_SHIFT_BIT", "value": 1, "doc": ""},

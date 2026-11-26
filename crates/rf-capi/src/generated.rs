@@ -103,6 +103,8 @@ pub const RF_KEY_HOME: RfKey = 11;
 pub const RF_KEY_END: RfKey = 12;
 pub const RF_KEY_PAGE_UP: RfKey = 13;
 pub const RF_KEY_PAGE_DOWN: RfKey = 14;
+/// F1. The other function keys follow: F2 is 16, ... F24 is 38.
+pub const RF_KEY_F1: RfKey = 15;
 
 /// Modifier keys held during an input event.
 pub type RfModifierFlags = u32;

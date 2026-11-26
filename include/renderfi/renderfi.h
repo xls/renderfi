@@ -108,6 +108,7 @@ typedef enum RfKey {
     RF_KEY_END = 12,
     RF_KEY_PAGE_UP = 13,
     RF_KEY_PAGE_DOWN = 14,
+    RF_KEY_F1 = 15, /* F1. The other function keys follow: F2 is 16, ... F24 is 38. */
     RF_KEY_MAX_ENUM = 0x7FFFFFFF
 } RfKey;
 

@@ -771,3 +771,38 @@ fn time_ruler_scrubs_and_labels() {
     t.update();
     assert!(!t.w.frame(&mut t.ui), "an idle ruler makes no work");
 }
+
+#[test]
+fn time_ruler_pans_and_zooms_without_new_ticks() {
+    let mut t = Test::new(r#"<box style="flex-direction: column"><time-ruler id="r" start="0" end="100" min="0" max="1000" value="10" format="short" fps="25" on-change="frame"/></box>"#);
+    let ruler = t.node("r");
+    let ticks = t.ui.context().node(ruler).unwrap().children[0];
+    let kids = |t: &Test| t.ui.context().node(ticks).unwrap().children.clone();
+    let before = kids(&t);
+    // no ticks before `min`; the labels are seconds and frames
+    let dump = t.ui.dump_tree();
+    assert!(dump.contains("text=\"00f\"") && dump.contains("text=\"01:05f\"") && !dump.contains("text=\"-"), "{dump}");
+    // pan by a quarter of the view: the same tick nodes, the box moved
+    let x0 = t.rect(before[0]).x;
+    t.ui.set(ruler, "start", 25.0).unwrap();
+    t.ui.set(ruler, "end", 125.0).unwrap();
+    t.update();
+    assert_eq!(kids(&t), before, "panning inside the box keeps the ticks");
+    assert_eq!(t.rect(before[0]).x, x0 - 200.0);
+    // a small zoom step keeps them too
+    t.ui.set(ruler, "end", 115.0).unwrap();
+    t.update();
+    assert_eq!(kids(&t), before);
+    // far away: new ticks
+    t.ui.set(ruler, "start", 500.0).unwrap();
+    t.ui.set(ruler, "end", 600.0).unwrap();
+    t.update();
+    assert_ne!(kids(&t), before);
+    // scrubbing stops at the last frame of the timeline
+    t.ui.set(ruler, "start", 950.0).unwrap();
+    t.ui.set(ruler, "end", 1050.0).unwrap();
+    t.update();
+    let r = t.rect(ruler);
+    t.press((r.x + r.width - 2.0, r.y + 5.0));
+    assert_eq!(t.ui.get(ruler, "value").unwrap().as_f32(), Some(1000.0));
+}

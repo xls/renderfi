@@ -275,6 +275,7 @@ fn map_key(k: &pf::Key) -> Option<Key> {
         pf::Key::End => Key::End,
         pf::Key::PageUp => Key::PageUp,
         pf::Key::PageDown => Key::PageDown,
+        pf::Key::F(n) => Key::F(*n),
         _ => return None,
     })
 }

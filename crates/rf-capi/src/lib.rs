@@ -889,6 +889,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
             RF_KEY_END => Key::End,
             RF_KEY_PAGE_UP => Key::PageUp,
             RF_KEY_PAGE_DOWN => Key::PageDown,
+            f if (RF_KEY_F1..RF_KEY_F1 + 24).contains(&f) => Key::F((f - RF_KEY_F1 + 1) as u8),
             other => Key::Other(other as u32),
         })
     };
@@ -1000,7 +1001,8 @@ fn key_to_c(k: &Key) -> RfKey {
         Key::End => RF_KEY_END,
         Key::PageUp => RF_KEY_PAGE_UP,
         Key::PageDown => RF_KEY_PAGE_DOWN,
-        Key::Other(_) => RF_KEY_UNKNOWN,
+        Key::F(n @ 1..=24) => RF_KEY_F1 + (*n as RfKey - 1),
+        Key::F(_) | Key::Other(_) => RF_KEY_UNKNOWN,
     }
 }
 
