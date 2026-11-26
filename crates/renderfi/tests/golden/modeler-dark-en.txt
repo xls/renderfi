@@ -11,7 +11,7 @@ box #root [0 0 1600x1000]
     menu [162 2 38x22] title="Edit" title-key="menu.edit"
       menu-title [170 5.5 22x15] text="Edit" text-key="menu.edit" shown="Edit"
       menu-item [162 2 0x0] on-click="edit.undo" shortcut="Ctrl+Z" text="Undo" text-key="edit.undo" shown="Undo"
-      menu-item [162 2 0x0] on-click="edit.redo" shortcut="Shift+Ctrl+Z" text="Redo" text-key="edit.redo" shown="Redo"
+      menu-item [162 2 0x0] on-click="edit.redo" shortcut="Shift+Ctrl+Z, Ctrl+Y" text="Redo" text-key="edit.redo" shown="Redo"
       menu-separator [162 2 0x0]
       menu-item [162 2 0x0] on-click="edit.prefs" text="Preferences…" text-key="edit.prefs" shown="Preferences…"
     menu [202 2 39x22] title="Add" title-key="menu.add"

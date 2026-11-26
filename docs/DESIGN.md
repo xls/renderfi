@@ -29,7 +29,9 @@ one of them is a bug.
 ```
 app / scripts / plugins
 ───────────────────────────────────────────────────────────────────────────
-rf-app (optional framework)  commands · undo · documents · keymaps · plugin host
+rf-app (optional)       window glue: renderer choice, input mapping, drag and drop
+rf-app-kit (optional)   undo and redo · form validation (public API only)
+  later: documents · keymaps · plugin host
 ───────────────────────────────────────────────────────────────────────────
 renderfi        frame loop: styles → layout → text → display list → backend
   rf-core       node tree · reflection · values · threading · style resolution
@@ -280,6 +282,10 @@ OS:
   not listed again as children.
 - **Each entry also has** the text field value, bounds, focus and disabled
   state, and the actions the node supports.
+- **Descriptions**: `described-by` names a node (by id) whose text is
+  read after the name, such as a form field's error message
+  (`AccessNode::description`). `Ui::accessible_name(node)` gives one
+  node's name without building the tree.
 - **Trees**: the roles `tree` and `treeitem`, and the properties `level`
   (1 for top-level items), `expanded` (`none`, `true`, `false`) and
   `selected` on any node. The `tree-view` widget sets them on its rows.
@@ -479,6 +485,62 @@ Before the nested command the cached drawing was copied into each frame's
 list (about 9 ns per command): the same frames took 0.4, 4.1, 0.3 and
 1.0 ms, and a frame that only reused 100 000 cached commands spent 0.9 ms
 on the copy. Now that part takes no time.
+
+### 2.4.5 App kit: undo, forms, numbers and dates
+
+Three things most apps need, kept small and general. Undo and forms are in
+`rf-app-kit`, which uses only the public API (like rf-widgets), so apps
+that do not use them do not pay. Number and date formatting is in the
+engine (`renderfi::locale`), because `text-args` placeholders use it.
+
+- **Undo** (`rf_app_kit::undo`): an `UndoStack` of `Command`s (apply,
+  revert, a label). Commands with the same merge key that come within a
+  time window (1 s) merge into one step; `seal()` ends a step (a drag
+  ended). Transactions (`begin`/`commit`/`cancel`, nested) make one step
+  of many. A `Limit` by steps and bytes drops the oldest steps. A clean
+  marker gives "unsaved changes", also after undoing back to the saved
+  state. The stack knows nothing about the UI: the context is a type
+  family (`Context::Of<'a>`), so commands can change an owned document
+  (`Owned<Doc>`) or a struct of borrows made per call (the modeler's
+  `Parts { ui, widgets, timeline, scene }`), which Rust's borrow rules
+  need when the parts live in different variables.
+- **Undo for a UI** (`rf_app_kit::history`): widgets change their own
+  value before they send "change", so `ValueTracker` keeps the last value
+  of the watched widgets (read again only when `paint_version` moved) and
+  makes `SetValue` commands. A widget bound to data records the data
+  path (`Ui::binding_of`): the store has the old value, and undo sets it
+  back for every bound property. `UndoMenu` disables Edit > Undo/Redo or
+  shows "Undo Move Cube"; labels can be language keys, so the menu follows
+  a language switch. The standard shortcuts are the menu items'
+  (`Ctrl+Z`; `Ctrl+Shift+Z, Ctrl+Y`): a menu item can have several.
+  While a text field is edited its own undo takes Ctrl+Z.
+- **Forms** (`rf_app_kit::form`): rules are reflected properties
+  (`required`, `min-length`, `max-length`, `pattern`, `min`, `max`,
+  `validate`) on `input` (spec) and on select, checkbox and number-field
+  (rf-widgets). `Forms::frame` checks fields whose value changed and sets
+  the core `validity` property; CSS reads it as `:valid`, `:invalid` and
+  `:user-invalid` (state bits, like `:checked`; a change restyles the
+  subtree). `field-error` shows the first broken rule's message
+  (`validation.*` keys with English built in) and is the field's
+  `described-by`. `form:submit` validates, focuses the first wrong field,
+  and sends the form's `on-submit` only when all is right. `pattern` is a
+  regex subset compiled to a Pike VM: linear time for any pattern.
+- **Locale** (`renderfi::locale`): `locale.*` keys of a language table
+  (separators, currency and percent placement, date and time patterns,
+  month and day names, first day of the week). `Locale` borrows the table
+  (a few lookups, no allocation), and is made only for placeholders that
+  have a format (`{n:number:2}`, `{d:date}`), so plain text pays nothing.
+  `Date`/`DateTime` are the one copy of the Gregorian calendar math
+  (Hinnant's day counts, ISO weeks); date pickers use it too.
+
+Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
+app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)
+about 0.44 us with the locale made (0.16 us of it); an email `pattern`
+0.6 us, and `(a+)+$` on 10,001 letters 0.34 ms (linear, no blow-up); an
+undo push 0.17 us when it merges, 0.8 us as a new step, an undo 0.05 us;
+`Forms::frame` 0.006 us when nothing changed, 15 us when one of 50 fields
+changed (a text change counts as a layout change, so the form is scanned
+again).
 
 ### 2.5 Layout conventions
 
@@ -1263,6 +1325,9 @@ also opens the viewer.
      field (debounced) and password field. They share one roving focus
      helper, one fitting helper for bars with an overflow button, the
      popup list of menus, and the tooltip code.
+   - the app kit: undo and redo (the modeler's panels, timeline keys and
+     outliner), form validation with `:user-invalid`, numbers and dates
+     per language (§2.4.5)
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**

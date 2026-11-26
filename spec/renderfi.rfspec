@@ -1245,6 +1245,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
   prop on-drop string "" flags= "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."
   prop drop-accept string "" flags= "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."
+  prop validity enum(none|valid|invalid|user-invalid) none flags=paint "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."
+  prop described-by string "" flags= "id of a node whose text describes this one, such as an error message; screen readers read it after the name."
 end
 
 type box : node "A rectangle that lays out its children (like an HTML div)."
@@ -1269,6 +1271,13 @@ type input : text "A single-line text field. The typed text is its text property
   prop on-change string "" flags= "Action name sent after each edit."
   prop on-submit string "" flags= "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."
   prop password bool false flags=layout "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too."
+  prop required bool false flags= "Form validation: the text must not be empty."
+  prop min-length int 0 flags= "Form validation: at least this many characters (when not empty)."
+  prop max-length int 0 flags= "Form validation: at most this many characters. 0: no limit. Typing more is not blocked."
+  prop pattern string "" flags= "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."
+  prop min string "" flags= "Form validation: the text must be a number, at least this one. Empty: no limit."
+  prop max string "" flags= "Form validation: the text must be a number, at most this one. Empty: no limit."
+  prop validate string "" flags= "Form validation: names of validators the app registered, separated by spaces."
 end
 
 type textarea : input "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
