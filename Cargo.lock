@@ -20,6 +20,7 @@ dependencies = [
  "rf-services",
  "rf-testkit",
  "rf-timeline",
+ "rf-trace",
  "rf-widgets",
 ]
 

@@ -171,14 +171,16 @@ fn in_its_own_window_none_of_the_viewers_work_is_on_the_apps_lane() {
     let zones = |t: &rf_trace::Thread, name: &str| t.rows.iter().flatten().filter(|z| c.name(z.name) == name).copied().collect::<Vec<_>>();
     let windows = zones(tool, "profiler.window");
     assert!(windows.len() >= 3, "the own window was drawn: {} times", windows.len());
+    // the window's work: its layout (made before it knows that it draws) and its drawing
+    let work: Vec<_> = windows.iter().chain(&zones(tool, "profiler.layout")).copied().collect();
     // its style, layout and drawing are on the profiler's lane
     for name in ["ui.update", "ui.layout", "ui.display_list", "cpu.render"] {
-        assert!(windows.iter().any(|w| zones(tool, name).iter().any(|z| z.start >= w.start && z.end <= w.end)), "the window's {name} is on the profiler's lane");
+        assert!(work.iter().any(|w| zones(tool, name).iter().any(|z| z.start >= w.start && z.end <= w.end)), "the window's {name} is on the profiler's lane");
     }
-    // and nothing of the app's lane runs while the window is drawn
-    for w in &windows {
+    // and nothing of the app's lane runs meanwhile
+    for w in &work {
         let inside: Vec<&str> = main.rows.iter().flatten().filter(|z| z.start < w.end && z.end > w.start).map(|z| c.name(z.name)).collect();
-        assert!(inside.is_empty(), "app zones during the profiler window's frame: {inside:?}");
+        assert!(inside.is_empty(), "app zones during the profiler window's work: {inside:?}");
     }
     assert!(main.rows.iter().flatten().all(|z| !c.name(z.name).starts_with("profiler")), "no profiler zone on the app's lane");
     assert!(!zones(main, "app.work").is_empty());

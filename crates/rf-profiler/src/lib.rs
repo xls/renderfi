@@ -146,7 +146,7 @@ const MARKUP: &str = r##"
       <button class="pf-btn" on-click="rf-profiler:export"><text>Export JSON</text></button>
       <text class="pf-status"></text>
       <box class="pf-grow"/>
-      <text class="pf-hint">Ctrl+wheel zooms · drag pans · click a bar or a zone</text>
+      <box class="pf-hint"><text>Ctrl+wheel zooms · drag pans · click a bar or a zone</text></box>
       <button class="pf-btn pf-detach" on-click="rf-profiler:detach"><text class="pf-detach-text">Detach</text></button>
       <button class="pf-btn pf-close" on-click="rf-profiler:close"><text>×</text></button>
     </box>
@@ -354,6 +354,8 @@ struct View {
     /// Keeps the ruler's ticks in line (`Widgets::sync`), for the UI the
     /// nodes are in.
     ruler_sync: Option<Widgets>,
+    /// The ruler's width when its labels were last made.
+    ruler_width: Option<f32>,
     /// Over the app: who has the pointer, whether it is over the viewer,
     /// and whether the keys go to the viewer.
     owner: Owner,
@@ -397,6 +399,7 @@ impl Profiler {
             status: String::new(),
             lost: u64::MAX,
             ruler_sync: None,
+            ruler_width: None,
             owner: Owner::None,
             pointer_in: false,
             pointer: (0.0, 0.0),
@@ -760,13 +763,23 @@ impl Profiler {
             return None;
         }
         let ui = self.own.as_mut()?;
-        let mut lane = self.view.shared.lane.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = std::mem::take(&mut self.view.window_redraw) || force || {
+        let shared = self.view.shared.clone();
+        let changed = {
             // (`needs_render` runs the style and layout: the viewer's work)
-            let _lane = lane.enter();
-            ui.needs_render(width, height)
+            tool_scope!(shared, "profiler.layout");
+            let mut changed = std::mem::take(&mut self.view.window_redraw) | force | ui.needs_render(width, height);
+            // the ruler's steps follow the window's size at once (the window
+            // may get no other turn of the loop soon)
+            if self.view.sync(ui) {
+                changed |= ui.needs_render(width, height);
+            }
+            changed
         };
-        changed.then_some(OverlayFrame { ui, lane })
+        if !changed {
+            return None;
+        }
+        let lane = self.view.shared.lane.lock().unwrap_or_else(|e| e.into_inner());
+        Some(OverlayFrame { ui, lane })
     }
 
     /// How long the app's loop may sleep before the live view wants to
@@ -961,6 +974,7 @@ impl View {
         let ruler_sync = Widgets::new(ui)?;
         ruler_sync.sync(ui, nodes.ruler)?;
         self.ruler_sync = Some(ruler_sync);
+        self.ruler_width = None;
         self.nodes = Some(nodes);
         self.seen = u64::MAX;
         Ok(nodes)
@@ -1142,6 +1156,12 @@ impl View {
         {
             m.grid = grid;
             m.touch();
+        }
+        // a new width (a resize, new nodes): the ruler's labels are made again
+        let width = ui.layout(n.ruler).map(|l| l.rect.width);
+        if width != self.ruler_width {
+            self.ruler_width = width;
+            self.seen = u64::MAX;
         }
         let lost = m.capture().lost;
         if m.version == self.seen && lost == self.lost {
