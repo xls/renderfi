@@ -71,6 +71,51 @@ pub struct MSG {
     pub pt: POINT,
 }
 
+/// Asks for raw input of one kind of device (`RegisterRawInputDevices`).
+#[repr(C)]
+pub struct RAWINPUTDEVICE {
+    pub usUsagePage: u16,
+    pub usUsage: u16,
+    pub dwFlags: u32,
+    pub hwndTarget: HWND,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct RAWINPUTHEADER {
+    pub dwType: u32,
+    pub dwSize: u32,
+    pub hDevice: HANDLE,
+    pub wParam: WPARAM,
+}
+
+/// `RAWMOUSE`. The SDK has a union for the buttons; this is its form
+/// with two 16-bit fields.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct RAWMOUSE {
+    pub usFlags: u16,
+    /// The union starts on a 4-byte boundary.
+    pub _align: u16,
+    pub usButtonFlags: u16,
+    pub usButtonData: u16,
+    pub ulRawButtons: u32,
+    pub lLastX: i32,
+    pub lLastY: i32,
+    pub ulExtraInformation: u32,
+}
+
+/// `RAWINPUT` in its mouse form (the SDK has a union with the keyboard
+/// and other devices, none larger than the mouse part for one report of
+/// ours: only the mouse is registered).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct RAWINPUT {
+    pub header: RAWINPUTHEADER,
+    pub mouse: RAWMOUSE,
+}
+const _: () = assert!(size_of::<RAWMOUSE>() == 24 && size_of::<RAWINPUT>() == size_of::<RAWINPUTHEADER>() + 24);
+
 #[repr(C)]
 pub struct TRACKMOUSEEVENT {
     pub cbSize: u32,
@@ -211,6 +256,7 @@ pub const WM_DISPLAYCHANGE: u32 = 0x007E;
 pub const WM_NCDESTROY: u32 = 0x0082;
 pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 pub const WM_NCRBUTTONDOWN: u32 = 0x00A4;
+pub const WM_INPUT: u32 = 0x00FF;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
@@ -257,6 +303,23 @@ pub const SC_KEYMENU: WPARAM = 0xF100;
 /// `WM_MOUSEWHEEL`: the delta of one wheel notch.
 pub const WHEEL_DELTA: f32 = 120.0;
 pub const XBUTTON1: u32 = 1;
+
+// ---- raw input (the pointer lock) ----
+/// `GetRawInputData`: the whole packet, not only its header.
+pub const RID_INPUT: u32 = 0x1000_0003;
+/// `RAWINPUTHEADER::dwType` of a mouse.
+pub const RIM_TYPEMOUSE: u32 = 0;
+/// `RAWINPUTDEVICE::dwFlags`: stop the raw input of this kind of device.
+pub const RIDEV_REMOVE: u32 = 1;
+/// HID usage page 1 (generic desktop), usage 2 (mouse).
+pub const HID_USAGE_PAGE_GENERIC: u16 = 1;
+pub const HID_USAGE_GENERIC_MOUSE: u16 = 2;
+/// `GetSystemMetrics`: the size of the primary monitor and of the whole
+/// desktop, in device pixels.
+pub const SM_CXSCREEN: i32 = 0;
+pub const SM_CYSCREEN: i32 = 1;
+pub const SM_CXVIRTUALSCREEN: i32 = 78;
+pub const SM_CYVIRTUALSCREEN: i32 = 79;
 
 // ---- the message loop ----
 pub const PM_NOREMOVE: u32 = 0;
@@ -533,6 +596,13 @@ unsafe extern "system" {
     pub fn GetCapture() -> HWND;
     pub fn TrackMouseEvent(event: *mut TRACKMOUSEEVENT) -> BOOL;
     pub fn GetKeyState(vk: i32) -> i16;
+    pub fn GetFocus() -> HWND;
+    pub fn GetCursorPos(point: *mut POINT) -> BOOL;
+    pub fn SetCursorPos(x: i32, y: i32) -> BOOL;
+    pub fn ClipCursor(rect: *const RECT) -> BOOL;
+    pub fn GetSystemMetrics(index: i32) -> i32;
+    pub fn RegisterRawInputDevices(devices: *const RAWINPUTDEVICE, count: u32, size: u32) -> BOOL;
+    pub fn GetRawInputData(input: LPARAM, command: u32, data: *mut c_void, size: *mut u32, header_size: u32) -> u32;
     pub fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
 
     pub fn SetProcessDpiAwarenessContext(context: isize) -> BOOL;

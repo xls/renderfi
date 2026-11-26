@@ -180,7 +180,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [math.md](math.md) | `rf-math`: formulas from MathML or TeX, in a line of text or on their own, laid out with the font's MATH table |
 | [scrolling.md](scrolling.md) | scroll containers: gliding wheel, touchpad flings, the rubber band, snapping, `scroll_to` and `scroll_into_view`, keys, reduced motion |
-| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
+| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, pointer lock, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |

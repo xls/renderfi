@@ -282,6 +282,7 @@ The module documentation has the details; start with
 | clipboard | text, HTML ("HTML Format"), PNG ("PNG"), files (`CF_HDROP`), own formats by MIME name (`formats.rs`) |
 | drag and drop | OLE: an `IDropTarget` per window, `DoDragDrop` for drags out; COM by hand (`dnd.rs`, `com.rs`) |
 | popups | owned windows that never become active; a menu gets the keys of its parent (`window.rs`) |
+| pointer lock | `Window::set_pointer_lock`: `ClipCursor` holds the cursor on one pixel (set again after a move or resize), no cursor is shown, and raw mouse input (`RegisterRawInputDevices`, `WM_INPUT`) gives the moves as `PointerDelta`; `WM_KILLFOCUS` ends it (`input.rs`) |
 | dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`); `Platform::appearance()` has dark or light, the accent color, less motion and high contrast (`settings.rs`) |
 | LCD text | `Window::subpixel()` from the ClearType settings and the monitor's rotation |
 
@@ -359,6 +360,16 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
       the right way.
 - [ ] Cursors: the text cursor over text fields, resize cursors on
       splitters, the hand on links.
+- [ ] Pointer lock (the `window` example, key L): the cursor goes away,
+      `PointerDelta` events come and no `PointerMoved`, the gradient
+      follows the mouse without end in both directions, clicks and the
+      wheel still print. L again: the cursor is back where it was.
+- [ ] While locked, Alt+Tab away: `PointerLockChanged { locked: false }`
+      is printed and the cursor is free and visible in the other program.
+      The same with the Windows key and with Win+Left (the window moves:
+      the cursor stays hidden and held).
+- [ ] Over a remote desktop session (positions instead of moves): the
+      deltas are small and follow the hand, with no jump at the start.
 
 **Keyboard**
 
