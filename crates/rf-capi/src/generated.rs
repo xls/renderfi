@@ -130,6 +130,8 @@ pub const RF_ACTION_DRAG_START: RfActionEvent = 5;
 pub const RF_ACTION_DRAG: RfActionEvent = 6;
 /// on-drag: the button was released; target is the drop target
 pub const RF_ACTION_DRAG_END: RfActionEvent = 7;
+/// on-dismiss: a press outside the node, or Escape
+pub const RF_ACTION_DISMISS: RfActionEvent = 8;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;

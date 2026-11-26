@@ -73,7 +73,8 @@
       {"name": "RF_ACTION_SUBMIT", "value": 4, "doc": "on-submit (Enter in an input)"},
       {"name": "RF_ACTION_DRAG_START", "value": 5, "doc": "on-drag: the pointer moved 4 px while pressed"},
       {"name": "RF_ACTION_DRAG", "value": 6, "doc": "on-drag: the pointer moved during a drag"},
-      {"name": "RF_ACTION_DRAG_END", "value": 7, "doc": "on-drag: the button was released; target is the drop target"}
+      {"name": "RF_ACTION_DRAG_END", "value": 7, "doc": "on-drag: the button was released; target is the drop target"},
+      {"name": "RF_ACTION_DISMISS", "value": 8, "doc": "on-dismiss: a press outside the node, or Escape"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -404,6 +405,7 @@
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
       {"name": "on-release", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes up on the node."},
+      {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
       {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},

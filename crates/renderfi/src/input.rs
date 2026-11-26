@@ -138,6 +138,7 @@ impl Ui {
             Input::PointerDown { x, y, button, mods } => {
                 self.input.pointer = Some((x, y));
                 let hit = self.hit_test(x, y);
+                self.dismiss_outside(hit, (x, y), &mut actions);
                 self.set_hovered(hit);
                 if button == PointerButton::Primary {
                     self.set_state_chain(self.input.pressed, hit, state::ACTIVE);
@@ -182,6 +183,7 @@ impl Ui {
                         self.scroll_from(t, dx, dy);
                     }
             }
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             Input::Key { key, pressed: true, mods } => actions.extend(self.edit_key(&key, mods)),
             Input::Key { .. } => {}
             Input::Text(t) => {
@@ -346,6 +348,43 @@ impl Ui {
         let delta = if d.vertical { y } else { x } - d.start_pointer;
         let size = (d.start_size + if d.invert { -delta } else { delta }).clamp(d.min, d.max.max(d.min)).round();
         let _ = self.ctx.set(d.target, if d.vertical { atoms::HEIGHT } else { atoms::WIDTH }, size);
+    }
+
+    /// Nodes with an `on-dismiss` handler, in tree order (later = opened later).
+    fn dismissable(&self) -> Vec<(NodeId, Arc<str>)> {
+        let mut out = Vec::new();
+        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
+        while let Some(n) = stack.pop() {
+            let Some(node) = self.ctx.node(n) else { continue };
+            if let Some(Value::String(name)) = node.get_set(atoms::ON_DISMISS)
+                && !name.is_empty()
+            {
+                out.push((n, name.clone()));
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        out
+    }
+
+    /// A press outside a dismissable node dismisses it.
+    fn dismiss_outside(&mut self, hit: Option<NodeId>, (x, y): (f32, f32), out: &mut Vec<Action>) {
+        for (n, name) in self.dismissable() {
+            let inside = hit.is_some_and(|h| self.ctx.tree().is_ancestor(n, h));
+            if !inside {
+                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0 });
+            }
+        }
+    }
+
+    /// Escape dismisses the most recent dismissable node. True if there was one.
+    fn dismiss_last(&mut self, out: &mut Vec<Action>) -> bool {
+        match self.dismissable().pop() {
+            Some((n, name)) => {
+                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 });
+                true
+            }
+            None => false,
+        }
     }
 
     /// Start or continue an `on-drag` drag.

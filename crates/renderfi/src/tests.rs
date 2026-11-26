@@ -807,3 +807,32 @@ fn debug_overlay_outlines_hovered_node() {
     ui.set_debug_overlay(false);
     assert_eq!(ui.display_list().len(), plain);
 }
+
+#[test]
+fn dismiss_popups_by_outside_press_and_escape() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 300; height: 200">
+                 <box id="menu" style="position: absolute; left: 10; top: 10; width: 100; height: 80" on-dismiss="close-menu"><text>Item</text></box>
+                 <box id="tip" style="position: absolute; left: 150; top: 10; width: 60; height: 20" on-dismiss="close-tip"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let none = Modifiers::default();
+    // a press inside the menu dismisses only the tooltip
+    let a = ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: none });
+    let names: Vec<&str> = a.iter().filter(|x| x.event == "dismiss").map(|x| &*x.name).collect();
+    assert_eq!(names, ["close-tip"]);
+    ui.input(Input::PointerUp { x: 20.0, y: 20.0, button: PointerButton::Primary });
+    // a press outside both dismisses both
+    let a = ui.input(Input::PointerDown { x: 250.0, y: 150.0, button: PointerButton::Primary, mods: none });
+    assert_eq!(a.iter().filter(|x| x.event == "dismiss").count(), 2);
+    ui.input(Input::PointerUp { x: 250.0, y: 150.0, button: PointerButton::Primary });
+    // Escape: only the most recent one
+    let a = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: none });
+    assert_eq!(a.len(), 1);
+    assert_eq!(&*a[0].name, "close-tip");
+}

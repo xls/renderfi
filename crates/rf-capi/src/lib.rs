@@ -892,6 +892,7 @@ pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction
             "drag-start" => RF_ACTION_DRAG_START,
             "drag" => RF_ACTION_DRAG,
             "drag-end" => RF_ACTION_DRAG_END,
+            "dismiss" => RF_ACTION_DISMISS,
             _ => RF_ACTION_CLICK,
         };
         unsafe {

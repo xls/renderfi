@@ -131,6 +131,7 @@ typedef enum RfActionEvent {
     RF_ACTION_DRAG_START = 5, /* on-drag: the pointer moved 4 px while pressed */
     RF_ACTION_DRAG = 6, /* on-drag: the pointer moved during a drag */
     RF_ACTION_DRAG_END = 7, /* on-drag: the button was released; target is the drop target */
+    RF_ACTION_DISMISS = 8, /* on-dismiss: a press outside the node, or Escape */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
