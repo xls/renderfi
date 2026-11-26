@@ -27,6 +27,7 @@ use super::ffi::*;
 use super::{WindowState, app, cg_image, pasteboard};
 use crate::keycode::{char_key, is_apple_function_char, mac_named_key};
 use crate::backend::clipboard::Answer;
+use crate::backend::trace;
 use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton};
 
 /// The ivar that holds the `Rc<WindowState>` pointer.
@@ -333,7 +334,9 @@ extern "C" fn key_down(this: Id, _cmd: Sel, event: Id) {
     // SAFETY: a live key NSEvent; `this` is the view.
     unsafe {
         let mods = event_mods(&st, event);
-        let key_event = Event::Key { window: st.id, key: event_key(event), pressed: true, repeat: msg![Bool; event, "isARepeat"].get(), mods };
+        let key = event_key(event);
+        trace!("macos: key down, code {:#x}, {key:?}, {mods:?}, input method {}", msg![u16; event, "keyCode"], st.ime_allowed.get());
+        let key_event = Event::Key { window: st.id, key, pressed: true, repeat: msg![Bool; event, "isARepeat"].get(), mods };
         if st.ime_allowed.get() && !mods.logo {
             // A text field has focus: the text input system reads the key.
             // It calls back into `insertText:` (typed text, also from dead
@@ -447,6 +450,7 @@ extern "C" fn insert_text(this: Id, _cmd: Sel, text: Id, _replacement: NSRange) 
     // SAFETY: see `plain_string`.
     let text = unsafe { plain_string(text) };
     let text: String = text.chars().filter(|c| !c.is_control() && !is_apple_function_char(*c)).collect();
+    trace!("macos: insert text {text:?}");
     st.ime_update(Some(text), String::new(), None);
 }
 
@@ -460,6 +464,7 @@ extern "C" fn set_marked_text(this: Id, _cmd: Sel, text: Id, selected: NSRange, 
     let text = unsafe { plain_string(text) };
     let cursor = (selected.location != NS_NOT_FOUND)
         .then(|| (utf16_to_byte(&text, selected.location), utf16_to_byte(&text, selected.location.saturating_add(selected.length))));
+    trace!("macos: marked text {text:?}, cursor {cursor:?}");
     st.ime_update(None, text, cursor);
 }
 

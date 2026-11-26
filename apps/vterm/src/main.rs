@@ -3,7 +3,8 @@
 //!   cargo run --release -p vterm
 //!   cargo run --release -p vterm -- --install-terminfo
 //!
-//! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes.
+//! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes (on macOS
+//!   also Cmd+C and Cmd+V).
 //! - Ctrl+Shift+P opens the profiler over the terminal (`RF_PROFILE=1`
 //!   records from the start).
 //! - Drag with the left button to select; double click selects a word,

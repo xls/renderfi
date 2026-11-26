@@ -25,5 +25,6 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/xcheck}"
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
     echo "== $cmd $target"
     "$cargo" "$cmd" --target "$target" \
-        -p rf-objc -p rf-platform -p rf-access -p rf-term -p rf-app -p renderfi -p rf-widgets -p modeler -p vterm
+        -p rf-objc -p rf-platform -p rf-access -p rf-term -p rf-app -p renderfi -p rf-widgets \
+        -p modeler -p vterm -p multiwindow
 done

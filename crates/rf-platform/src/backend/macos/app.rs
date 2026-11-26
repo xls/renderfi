@@ -122,6 +122,7 @@ pub fn appearance_changed() {
     // SAFETY: called from AppKit callbacks, on the main thread.
     let now = unsafe { read_appearance() };
     if shared.appearance.replace(now) != now {
+        crate::backend::trace!("macos: appearance changed: {now:?}");
         shared.redraw_all();
     }
 }
