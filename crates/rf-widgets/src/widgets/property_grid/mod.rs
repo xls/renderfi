@@ -787,12 +787,10 @@ impl PropertyGrid {
                     ui.set(e, n.value, Value::Color(v.as_ref().and_then(PropValue::as_color).unwrap_or(0)))?;
                     color::sync(ui, n, e)?;
                 }
-                (FieldKind::Text | FieldKind::Path, v) if i == 0 => {
-                    // not while the user types in it
-                    if ui.editing() != Some(e) {
-                        ui.set(e, atoms::PLACEHOLDER, if mixed { MIXED } else { "" })?;
-                        ui.set(e, atoms::TEXT, if mixed { "" } else { v.as_ref().and_then(PropValue::as_str).unwrap_or("") })?;
-                    }
+                // the text field of a text or a file path; not while the user types in it
+                (FieldKind::Text | FieldKind::Path, v) if i == 0 && ui.editing() != Some(e) => {
+                    ui.set(e, atoms::PLACEHOLDER, if mixed { MIXED } else { "" })?;
+                    ui.set(e, atoms::TEXT, if mixed { "" } else { v.as_ref().and_then(PropValue::as_str).unwrap_or("") })?;
                 }
                 _ => {}
             }

@@ -30,6 +30,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | properties | `rfSetProperty` (a null-typed value resets it), `rfGetProperty` |
 | markup and style | `rfLoadMarkup`, `rfSetStylesheet`, `rfSetLanguageText`, `rfAddSvg` |
 | data | `rfSetData`, `rfSetList`, `rfBind` |
+| property schemas | `rfSetPropertySchema`: describe an app object (an array of `RfPropertyField`) for `<property-grid schema="name"/>` |
 | pictures | `rfSetImage`, `rfLoadImage` (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS), `rfSetDrawing` |
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |

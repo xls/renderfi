@@ -991,6 +991,15 @@ also opens the viewer.
    outliner) is done.
    The data grid (`data-grid`, a native widget that paints its cells; see
    docs/guide/data-grid.md) is done too.
+   The inspector is done as well: `property-grid` (docs/guide/widgets.md)
+   shows a `PropertySchema` (categories with typed fields; built in code,
+   from C with `rfSetPropertySchema`, or made from a node type's
+   reflection data, where properties carry an optional category). Its
+   editors are the rf-widgets widgets. Rows are empty nodes until they come
+   into view, so 500 fields build in about 0.2 ms. The grid never changes
+   app objects: it sends change events in two steps (a live preview while
+   dragging, one commit at the end), so the app owns undo. The modeler's
+   Properties panel is a property grid.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
