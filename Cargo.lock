@@ -12,6 +12,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-platform",
+ "rf-render",
  "rf-vulkan",
  "rf-widgets",
 ]
@@ -46,6 +47,10 @@ dependencies = [
 
 [[package]]
 name = "rf-gen"
+version = "0.1.0"
+
+[[package]]
+name = "rf-image"
 version = "0.1.0"
 
 [[package]]
