@@ -287,12 +287,15 @@ The header of a timeline with time codes. Press or drag to scrub. Keys: Left/Rig
 
 | attribute | default | meaning |
 |---|---|---|
-| `start`, `end` | 1, 250 | the frames at the left and right edge |
+| `start`, `end` | 1, 250 | the frames at the left and right edge; change them to zoom and pan (they need not be whole frames) |
+| `min`, `max` | no limits | the first and last frame of the timeline: no ticks outside, and scrubbing stops there |
 | `value` | 1 | the current frame (shown in a badge) |
 | `fps` | 24 | frames per second, for time codes |
-| `format` | frames | `frames` or `timecode` (`MM:SS:FF`) |
+| `format` | frames | `frames`, `timecode` (`MM:SS:FF`) or `short` (`05f`, `01:00f`: seconds and frames) |
 
 Labels are spaced by the ruler's width. A press or drag sets `value` to the whole frame under the pointer and sends `on-change`.
+
+The ticks sit in one box that covers the view and half a view on each side. Zoom and pan move and size only that box; the ticks are made again when the view leaves it or the zoom needs another step. `rf_widgets::ruler::steps(&ui, ruler)` gives the frames between two labels, for a grid that lines up with the ruler. After you set `start`, `end` or `value` from code, `widgets.sync(&mut ui, ruler)` shows it at once (else the next `widgets.frame` does).
 
 ```rust
 // from: crates/renderfi/examples/guide_widgets.rs#ruler
@@ -307,6 +310,43 @@ pub fn set_frame(ui: &mut Ui, frame: f64) {
     ui.set(ruler, "value", frame).unwrap();
 }
 ```
+
+## timeline
+
+A whole timeline editor in the style of After Effects and Final Cut Pro, from the crate `rf-timeline`: layers with keyframes, a graph editor with bezier handles, audio clips with waveforms and video clips with film strips. It is built on rf-widgets (`select`, `number-field`, `checkbox`, `slider`, `time-ruler`, context menus) and on `canvas` and `image` nodes.
+
+```html
+<timeline id="timeline" style="width: 900; height: 300"/>
+```
+
+The node is empty in markup. `TimelineView::new` fills it and shows a `Timeline` (the data: tracks, properties, keyframes; it has no UI types):
+
+```text
+rf_widgets::register(&mut ui)?;
+rf_timeline::register(&mut ui)?;                              // the node types and icons
+ui.set_stylesheet("timeline", rf_timeline::STYLE)?;           // after the widgets' style
+let mut model = rf_timeline::demo::timeline();                // or your own Timeline
+let node = ui.find("timeline").unwrap();
+let mut timeline = TimelineView::new(&mut ui, &widgets, node, &model)?;
+// events: instead of widgets.input
+for action in timeline.input(&mut ui, &mut widgets, &mut model, event) { /* the app's own actions */ }
+for e in timeline.take_events() { /* Event::Playhead(frame), KeysChanged, SelectionChanged, ... */ }
+// once per frame, after ui.update and widgets.frame
+timeline.frame(&mut ui, &model);                              // waveforms, film strips, curves
+```
+
+- The view changes the model itself and tells the app with events. After the app changed the model, call `timeline.sync`; for a new playhead frame only (playback) the much cheaper `timeline.set_playhead`.
+- `Property::evaluate(frame)` gives the values of an animated property; `TimeAxis` is the zoom and pan math without UI types.
+- Mouse and keys: drag in the ruler to scrub; click keys (Shift or Ctrl adds), drag a box around them, drag them (they snap to frames, the playhead and markers); right-click a key for its interpolation; F9 easy ease; Delete; Ctrl+wheel zooms at the pointer, the wheel pans; J and K jump to the previous and next key.
+
+| type | what |
+|---|---|
+| `timeline` | the editor; `TimelineView::new` fills it |
+| `tl-key` | a keyframe in a lane (an `svg`; its icon shows the interpolation); `checked` when selected |
+| `tl-graph-key` | a keyframe on a curve of the graph editor; `checked` when selected |
+| `tl-graph-handle` | the end of a bezier handle in the graph editor |
+
+Everything else is boxes with `tl-` classes (`tl-row`, `tl-lane`, `tl-bar`, `tl-clip`, `tl-wave`, `tl-playhead`, ...); see `crates/rf-timeline/src/timeline.css`. Theme variables (all with fallbacks to the widget ones): `--tl-row`, `--tl-line`, `--tl-header`, `--tl-accent`, `--tl-key`, `--tl-value`, `--tl-lane`, `--tl-grid`, `--tl-curve-x` ... The colors of what is drawn in code (curves, grid) are the `color` of the nodes `tl-c-grid`, `tl-c-axis`, `tl-c-curve-0` to `tl-c-curve-5`.
 
 ## tree-view
 
