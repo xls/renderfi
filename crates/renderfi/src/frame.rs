@@ -412,6 +412,25 @@ fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<S
     (t, false)
 }
 
+/// Type names by type id, for selector matching.
+fn type_names(ctx: &Context) -> Vec<Arc<str>> {
+    std::iter::once(Arc::<str>::from(""))
+        .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
+        .collect()
+}
+
+/// Of the nodes whose `bits` states changed, the ones some style rule can
+/// react to (see `StyleIndex::reacts_to_state`). The others need no restyle.
+pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) -> Vec<NodeId> {
+    let (type_names, atom_names) = (type_names(ctx), ctx.atom_names());
+    nodes
+        .iter()
+        .copied()
+        .filter(|&id| ctx.node(id).is_some())
+        .filter(|&id| index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states }, bits))
+        .collect()
+}
+
 /// Adapts a node to `rf_markup::Element` for selector matching.
 #[derive(Clone, Copy)]
 struct El<'a> {
@@ -767,11 +786,7 @@ impl FrameState {
         };
 
         // names for selector matching
-        let type_names: Vec<Arc<str>> = std::iter::once(Arc::<str>::from(""))
-            .chain(ctx.registry().ids().map(|t| {
-                ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))
-            }))
-            .collect();
+        let type_names = type_names(ctx);
         let atom_names = ctx.atom_names();
 
         // 1. cascade + styles, top down. Inherited properties and CSS

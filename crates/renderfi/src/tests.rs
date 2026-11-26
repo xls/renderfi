@@ -1979,3 +1979,29 @@ fn textarea_edit_lays_out_only_the_changed_paragraph() {
     assert_eq!(full[50], "new");
     assert_eq!(full[51], "lines paragraph 50");
 }
+
+#[test]
+fn state_changes_restyle_only_what_rules_can_affect_but_still_apply() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "a",
+        ".panel { padding: 0 } .b { height: 20; background-color: #000000 } .b:active { background-color: #ff0000 }
+         .panel:active .label { background-color: #00ff00 } .label { height: 10 }",
+    )
+    .unwrap();
+    let root = ui
+        .load_markup(r#"<box style="flex-direction: column"><box class="panel" style="flex-direction: column"><box class="b" id="b"/><box class="label" id="l"/></box></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.render(100, 100, 1.0);
+    ui.input(Input::PointerMove { x: 5.0, y: 5.0 });
+    ui.input(Input::PointerDown { x: 5.0, y: 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    let s = ui.render(100, 100, 1.0);
+    // the pressed button and a rule on an ancestor's state both apply
+    assert_eq!(s.pixel(5, 5), 0xFFFF_0000, ".b:active");
+    assert_eq!(s.pixel(5, 25), 0xFF00_FF00, ".panel:active .label");
+    ui.input(Input::PointerUp { x: 5.0, y: 5.0, button: PointerButton::Primary });
+    let s = ui.render(100, 100, 1.0);
+    assert_eq!(s.pixel(5, 5), 0xFF00_0000);
+    assert_ne!(s.pixel(5, 25), 0xFF00_FF00);
+}

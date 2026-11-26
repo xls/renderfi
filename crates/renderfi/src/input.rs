@@ -427,13 +427,13 @@ impl Ui {
     /// (like :hover and :active in CSS).
     fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(self.chain(old), self.chain(new), bit);
-        self.restyle(&changed);
+        self.restyle(&changed, bit);
     }
 
     /// Move a state bit from one node to another (no ancestors, like :focus).
     fn set_state_chain_single(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(old.into_iter().collect(), new.into_iter().collect(), bit);
-        self.restyle(&changed);
+        self.restyle(&changed, bit);
     }
 
     fn chain(&self, node: Option<NodeId>) -> Vec<NodeId> {
@@ -472,10 +472,17 @@ impl Ui {
     }
 
     /// Only stylesheets react to state (:hover etc.): restyle the nodes whose
-    /// state changed and their subtrees, nothing else.
-    fn restyle(&mut self, changed: &[NodeId]) {
-        if !changed.is_empty() && self.style_index.is_some() {
-            self.frame.invalidate_style_of(changed);
+    /// `bit` state changed and that some rule can react to, with their
+    /// subtrees. Pressing gives :active to the whole ancestor chain, but
+    /// usually only the pressed button has an :active rule.
+    fn restyle(&mut self, changed: &[NodeId], bit: u32) {
+        let Some(index) = &self.style_index else { return };
+        if changed.is_empty() {
+            return;
+        }
+        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit);
+        if !dirty.is_empty() {
+            self.frame.invalidate_style_of(&dirty);
         }
     }
 
