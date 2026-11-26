@@ -34,28 +34,30 @@ box #root [0 0 860x640]
       menu-title [365 5.5 27x15] text="Help" text-key="menu.help" shown="Help"
       menu-item [357 2 0x0] on-click="help.manual" text="Manual" text-key="help.manual" shown="Manual"
       menu-item [357 2 0x0] on-click="help.about" text="About renderfi" text-key="help.about" shown="About renderfi"
-  box .toolbar [0 26 860x38]
-    button .button [8 32.5 56x25] on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"
+  toolbar .toolbar [0 26 860x38] label="Tools" label-key="panel.tools" on-change="tool"
+    button .button [8 32.5 56x25] focusable=false group="tool" on-click="tool.select" tooltip="Select (W)" tooltip-key="tip.select"
       text [19 37.5 34x15] text="Select" text-key="tool.select" shown="Select"
-    button .button .active [70 32.5 53x25] on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"
+    button .button [70 32.5 53x25] checked=true focusable=true group="tool" on-click="tool.move" tooltip="Move (G)" tooltip-key="tip.move"
       text [81 37.5 31x15] text="Move" text-key="tool.move" shown="Move"
-    button .button [129 32.5 59x25] on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"
+    button .button [129 32.5 59x25] focusable=false group="tool" on-click="tool.rotate" tooltip="Rotate (R)" tooltip-key="tip.rotate"
       text [140 37.5 37x15] text="Rotate" text-key="tool.rotate" shown="Rotate"
-    button .button [194 32.5 51x25] on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"
+    button .button [194 32.5 51x25] focusable=false group="tool" on-click="tool.scale" tooltip="Scale (S)" tooltip-key="tip.scale"
       text [205 37.5 29x15] text="Scale" text-key="tool.scale" shown="Scale"
-    box .separator [257 34 1x22]
-    toggle #snap [270 35 61x20] on-change="snap" text="Snap" text-key="tool.snap" tooltip="Snap to the grid while moving" tooltip-key="tip.snap" shown="Snap"
+    toolbar-separator .separator [257 34 1x22]
+    toggle #snap [270 35 61x20] focusable=false on-change="snap" text="Snap" text-key="tool.snap" tooltip="Snap to the grid while moving" tooltip-key="tip.snap" shown="Snap"
       toggle-track [270 38 26x14]
         toggle-knob [271 39 12x12]
       check-label [302 37.5 29x15] text="Snap" text-key="tool.snap" shown="Snap"
     box .spacer [337 45 379x0]
-    select #shading .shading [722 34 130x22] on-change="shading" tooltip="Viewport shading" tooltip-key="tip.shading" value="solid"
+    select #shading .shading [722 34 130x22] focusable=false on-change="shading" tooltip="Viewport shading" tooltip-key="tip.shading" value="solid"
       select-text [731 37.5 98x15] text="Solid" text-key="shading.solid" shown="Solid"
       svg .select-arrow [833 38 14x14] src="rf-down"
       option [722 34 0x0] text="Solid" text-key="shading.solid" value="solid" shown="Solid"
       option [722 34 0x0] text="Wireframe" text-key="shading.wire" value="wire" shown="Wireframe"
       option [722 34 0x0] text="Material" text-key="shading.material" value="material" shown="Material"
       option [722 34 0x0] text="Rendered" text-key="shading.rendered" value="rendered" shown="Rendered"
+    toolbar-overflow [0 26 0x0]
+      svg [0 26 0x0] src="rf-more"
   dock #dock .dock-animate [0 64 860x554]
     dock-split [0 64 860x554] axis=column flex-direction=column
       dock-split [0 64 860x178] axis=row flex-direction=row
@@ -66,18 +68,21 @@ box #root [0 0 860x640]
             box [0 64 0x0] flex-grow=1
             dock-max [0 64 0x0]
           dock-panel #tools .tools [0 64 46x178] hide-tab=true title="Tools" title-key="panel.tools"
-            button .tool [7 72 32x22] label-key="tool.select" on-click="tool.select" tooltip="Select" tooltip-key="tool.select"
-              svg .icon [14 74 18x18] src="select"
-            button .tool .active [7 100 32x22] label-key="tool.move" on-click="tool.move" tooltip="Move" tooltip-key="tool.move"
-              svg .icon [14 102 18x18] src="move"
-            button .tool [7 128 32x22] label-key="tool.rotate" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate"
-              svg .icon [14 130 18x18] src="rotate"
-            button .tool [7 156 32x22] label-key="tool.scale" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale"
-              svg .icon [14 158 18x18] src="scale"
-            button .tool [7 184 32x22] label-key="tool.extrude" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude"
-              svg .icon [14 186 18x18] src="extrude"
-            button .tool [7 212 32x22] label-key="tool.knife" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife"
-              svg .icon [14 214 18x18] src="knife"
+            toolbar .tool-column .vertical [7 72 32x162] flex-direction=column label="Tools" label-key="panel.tools" on-change="tool" orientation="vertical"
+              button .tool [7 72 32x32] focusable=false group="tool" label-key="tool.select" on-click="tool.select" tooltip="Select" tooltip-key="tool.select"
+                svg .icon [14 79 18x18] src="select"
+              button .tool [7 110 32x32] checked=true focusable=true group="tool" label-key="tool.move" on-click="tool.move" tooltip="Move" tooltip-key="tool.move"
+                svg .icon [14 117 18x18] src="move"
+              button .tool [7 148 32x32] focusable=false group="tool" label-key="tool.rotate" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate"
+                svg .icon [14 155 18x18] src="rotate"
+              button .tool [7 72 0x0] display=none focusable=false group="tool" label-key="tool.scale" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale"
+                svg .icon [7 72 0x0] src="scale"
+              button .tool [7 72 0x0] display=none focusable=false group="tool" label-key="tool.extrude" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude"
+                svg .icon [7 72 0x0] src="extrude"
+              button .tool [7 72 0x0] display=none focusable=false group="tool" label-key="tool.knife" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife"
+                svg .icon [7 72 0x0] src="knife"
+              toolbar-overflow [10 186 26x22] display=flex focusable=false
+                svg [16 190 14x14] src="rf-more"
         dock-handle [46 64 4x178]
         dock-area [50 64 566x178] active=0
           dock-tabs [50 64 566x22]
@@ -116,7 +121,7 @@ box #root [0 0 860x640]
                 text [630 67.5 50x15] text="Outliner" text-key="panel.outliner" shown="Outliner"
               box [690 64 154x22] flex-grow=1
               dock-max [844 70 10x10]
-            dock-panel #outliner .outliner [620 86 240x152] title="Outliner" title-key="panel.outliner"
+            dock-panel #outliner .outliner [620 86 240x152] drop-accept="files" on-drop="outliner.files" title="Outliner" title-key="panel.outliner"
               input .search [628 92 224x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
               tree-view #outliner-tree .outliner-tree [628 122 224x110] indent=14 label-key="panel.outliner" on-change="outliner.select" on-context-menu="outliner.menu" on-move="outliner.move" on-rename="outliner.rename" on-toggle="outliner.toggle" row-height=20
                 tree-body [628 122 224x140] height=140px
@@ -178,123 +183,81 @@ box #root [0 0 860x640]
                 text [630 245.5 63x15] text="Properties" text-key="panel.properties" shown="Properties"
               box [703 242 141x22] flex-grow=1
               dock-max [844 248 10x10]
-            dock-panel #properties .properties [620 264 240x12] title="Properties" title-key="panel.properties"
-              box .section [626 270 228x24] on-click="toggle.transform"
-                text [634 274.5 8x15] text="▾"
-                text [648 274.5 62x15] text="Transform" text-key="panel.transform" shown="Transform"
-              box #transform .section-body [626 298 228x86]
-                box .field-row [634 304 212x22]
-                  text .label [634 307.5 72x15] text="Location" text-key="field.location" shown="Location"
-                  number-field #loc-x [710 305 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                    number-arrow .dec [711 306 14x18] left=0px
-                      svg [712 309 12x12] src="rf-left"
-                    number-label [710 305 0x0] display=none
-                    number-value [711 308 40.666668x14] text="0.00 m"
-                    number-arrow .inc [737.6667 306 14x18] right=0px
-                      svg [738.6667 309 12x12] src="rf-right"
-                    number-editor [710 305 0x0]
-                  number-field #loc-y [756.6667 305 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
-                    number-arrow .dec [757.6667 306 14x18] left=0px
-                      svg [758.6667 309 12x12] src="rf-left"
-                    number-label [756.6667 305 0x0] display=none
-                    number-value [757.6667 308 40.666668x14] text="1.25 m"
-                    number-arrow .inc [784.3334 306 14x18] right=0px
-                      svg [785.3334 309 12x12] src="rf-right"
-                    number-editor [756.6667 305 0x0]
-                  number-field #loc-z [803.3334 305 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                    number-arrow .dec [804.3334 306 14x18] left=0px
-                      svg [805.3334 309 12x12] src="rf-left"
-                    number-label [803.3334 305 0x0] display=none
-                    number-value [804.3334 308 40.666668x14] text="0.00 m"
-                    number-arrow .inc [831.00006 306 14x18] right=0px
-                      svg [832.00006 309 12x12] src="rf-right"
-                    number-editor [803.3334 305 0x0]
-                box .field-row [634 330 212x22]
-                  text .label [634 333.5 72x15] text="Rotation" text-key="field.rotation" shown="Rotation"
-                  number-field #rot-x [710 331 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=0 value-text="0°"
-                    number-arrow .dec [711 332 14x18] left=0px
-                      svg [712 335 12x12] src="rf-left"
-                    number-label [710 331 0x0] display=none
-                    number-value [711 334 40.666668x14] text="0°"
-                    number-arrow .inc [737.6667 332 14x18] right=0px
-                      svg [738.6667 335 12x12] src="rf-right"
-                    number-editor [710 331 0x0]
-                  number-field #rot-y [756.6667 331 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=45 value-text="45°"
-                    number-arrow .dec [757.6667 332 14x18] left=0px
-                      svg [758.6667 335 12x12] src="rf-left"
-                    number-label [756.6667 331 0x0] display=none
-                    number-value [757.6667 334 40.666668x14] text="45°"
-                    number-arrow .inc [784.3334 332 14x18] right=0px
-                      svg [785.3334 335 12x12] src="rf-right"
-                    number-editor [756.6667 331 0x0]
-                  number-field #rot-z [803.3334 331 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=0 value-text="0°"
-                    number-arrow .dec [804.3334 332 14x18] left=0px
-                      svg [805.3334 335 12x12] src="rf-left"
-                    number-label [803.3334 331 0x0] display=none
-                    number-value [804.3334 334 40.666668x14] text="0°"
-                    number-arrow .inc [831.00006 332 14x18] right=0px
-                      svg [832.00006 335 12x12] src="rf-right"
-                    number-editor [803.3334 331 0x0]
-                box .field-row [634 356 212x22]
-                  text .label [634 359.5 72x15] text="Scale" text-key="field.scale" shown="Scale"
-                  number-field #scale-x [710 357 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
-                    number-arrow .dec [711 358 14x18] left=0px
-                      svg [712 361 12x12] src="rf-left"
-                    number-label [710 357 0x0] display=none
-                    number-value [711 360 40.666668x14] text="1.000"
-                    number-arrow .inc [737.6667 358 14x18] right=0px
-                      svg [738.6667 361 12x12] src="rf-right"
-                    number-editor [710 357 0x0]
-                  number-field #scale-y [756.6667 357 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
-                    number-arrow .dec [757.6667 358 14x18] left=0px
-                      svg [758.6667 361 12x12] src="rf-left"
-                    number-label [756.6667 357 0x0] display=none
-                    number-value [757.6667 360 40.666668x14] text="1.000"
-                    number-arrow .inc [784.3334 358 14x18] right=0px
-                      svg [785.3334 361 12x12] src="rf-right"
-                    number-editor [756.6667 357 0x0]
-                  number-field #scale-z [803.3334 357 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
-                    number-arrow .dec [804.3334 358 14x18] left=0px
-                      svg [805.3334 361 12x12] src="rf-left"
-                    number-label [803.3334 357 0x0] display=none
-                    number-value [804.3334 360 40.666668x14] text="1.000"
-                    number-arrow .inc [831.00006 358 14x18] right=0px
-                      svg [832.00006 361 12x12] src="rf-right"
-                    number-editor [803.3334 357 0x0]
-              box .section [626 388 228x24] on-click="toggle.material"
-                text [634 392.5 8x15] text="▾"
-                text [648 392.5 51x15] text="Material" text-key="panel.material" shown="Material"
-              box #material .section-body [626 416 228x86]
-                box .field-row [634 422 212x22]
-                  text .label [634 425.5 72x15] text="Base Color" text-key="field.color" shown="Base Color"
-                  color-picker #base-color [710 423 136x20] on-change="material.color" tooltip="Base color" tooltip-key="tip.color" value=#b87333ff value-text="#b87333"
-                    color-swatch [713 426 130x14] background-color=#b87333ff
-                box .field-row [634 448 212x22]
-                  text .label [634 451.5 72x15] text="Metallic" text-key="field.metallic" shown="Metallic"
-                  slider #metallic [710 452 136x14] on-change="material.metallic" step=0.05 value=1 value-text="1"
-                    slider-track [710 457 136x4]
-                      slider-fill [710 457 136x4] width=100%
-                    slider-rail [710 452 122x14]
-                      slider-thumb [832 452 14x14] left=100%
-                box .field-row [634 474 212x22]
-                  text .label [634 477.5 72x15] text="Roughness" text-key="field.roughness" shown="Roughness"
-                  slider #roughness [710 478 136x14] on-change="material.roughness" step=0.05 value=0.35 value-text="0.35"
-                    slider-track [710 483 136x4]
-                      slider-fill [710 483 47.6x4] width=35%
-                    slider-rail [710 478 122x14]
-                      slider-thumb [752.7 478 14x14] left=35%
-              box .section [626 506 228x24] on-click="toggle.modifiers"
-                text [634 510.5 8x15] text="▾"
-                text [648 510.5 57x15] text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
-              box #modifiers .section-body [626 534 228x56]
-                checkbox #mod-bevel [634 540 212x20] checked=true on-change="modifier.bevel" text="Bevel" text-key="mod.bevel" shown="Bevel"
-                  check-box [634 543 14x14]
-                    svg .check-mark [635 544 12x12] src="rf-check"
-                  check-label [654 542.5 31x15] text="Bevel" text-key="mod.bevel" shown="Bevel"
-                checkbox #mod-subdiv [634 564 212x20] on-change="modifier.subdivision" text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
-                  check-box [634 567 14x14]
-                    svg .check-mark [635 568 12x12] src="rf-check"
-                  check-label [654 566.5 65x15] text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
+            dock-panel #properties .properties [620 264 240x0] title="Properties" title-key="panel.properties"
+              property-grid #props [620 264 240x12] label-key="panel.properties" on-change="props" schema=""
+                prop-search [620 264 0x0] display=none placeholder="Search…" placeholder-key="property.search"
+                prop-category [626 270 228x24]
+                  svg .prop-twirl [632 275 14x14] src="rf-down"
+                  prop-title [650 274.5 62x15] text="Transform" text-key="panel.transform" shown="Transform"
+                prop-body [626 298 228x86]
+                  prop-row [634 304 212x22]
+                    prop-label [634 307.5 72x15] text="Location" text-key="field.location" shown="Location"
+                    prop-cells [710 305 136x20]
+                      number-field [710 305 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
+                        number-arrow .dec [711 306 14x18] left=0px
+                          svg [712 309 12x12] src="rf-left"
+                        number-label [710 305 0x0] display=none
+                        number-value [711 308 40.666668x14] text="0.00 m"
+                        number-arrow .inc [737.6667 306 14x18] right=0px
+                          svg [738.6667 309 12x12] src="rf-right"
+                        number-editor [710 305 0x0]
+                      number-field [756.6667 305 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
+                        number-arrow .dec [757.6667 306 14x18] left=0px
+                          svg [758.6667 309 12x12] src="rf-left"
+                        number-label [756.6667 305 0x0] display=none
+                        number-value [757.6667 308 40.666668x14] text="1.25 m"
+                        number-arrow .inc [784.3334 306 14x18] right=0px
+                          svg [785.3334 309 12x12] src="rf-right"
+                        number-editor [756.6667 305 0x0]
+                      number-field [803.3333 305 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
+                        number-arrow .dec [804.3333 306 14x18] left=0px
+                          svg [805.3333 309 12x12] src="rf-left"
+                        number-label [803.3333 305 0x0] display=none
+                        number-value [804.3333 308 40.666668x14] text="0.00 m"
+                        number-arrow .inc [831 306 14x18] right=0px
+                          svg [832 309 12x12] src="rf-right"
+                        number-editor [803.3333 305 0x0]
+                  prop-row [634 330 212x22]
+                    prop-label [634 333.5 72x15] text="Rotation" text-key="field.rotation" shown="Rotation"
+                    prop-cells [710 331 136x20]
+                      number-field [710 331 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=0 value-text="0°"
+                        number-arrow .dec [711 332 14x18] left=0px
+                          svg [712 335 12x12] src="rf-left"
+                        number-label [710 331 0x0] display=none
+                        number-value [711 334 40.666668x14] text="0°"
+                        number-arrow .inc [737.6667 332 14x18] right=0px
+                          svg [738.6667 335 12x12] src="rf-right"
+                        number-editor [710 331 0x0]
+                      number-field [756.6667 331 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=45 value-text="45°"
+                        number-arrow .dec [757.6667 332 14x18] left=0px
+                          svg [758.6667 335 12x12] src="rf-left"
+                        number-label [756.6667 331 0x0] display=none
+                        number-value [757.6667 334 40.666668x14] text="45°"
+                        number-arrow .inc [784.3334 332 14x18] right=0px
+                          svg [785.3334 335 12x12] src="rf-right"
+                        number-editor [756.6667 331 0x0]
+                      number-field [803.3333 331 42.666668x20] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="widget:prop" precision=0 step=5 unit="°" value=0 value-text="0°"
+                        number-arrow .dec [804.3333 332 14x18] left=0px
+                          svg [805.3333 335 12x12] src="rf-left"
+                        number-label [803.3333 331 0x0] display=none
+                        number-value [804.3333 334 40.666668x14] text="0°"
+                        number-arrow .inc [831 332 14x18] right=0px
+                          svg [832 335 12x12] src="rf-right"
+                        number-editor [803.3333 331 0x0]
+                  prop-row [634 356 212x22]
+                prop-category [626 388 228x24]
+                  svg .prop-twirl [632 393 14x14] src="rf-down"
+                  prop-title [650 392.5 51x15] text="Material" text-key="panel.material" shown="Material"
+                prop-body [626 416 228x86]
+                  prop-row [634 422 212x22]
+                  prop-row [634 448 212x22]
+                  prop-row [634 474 212x22]
+                prop-category [626 506 228x24]
+                  svg .prop-twirl [632 511 14x14] src="rf-down"
+                  prop-title [650 510.5 57x15] text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
+                prop-body [626 534 228x60]
+                  prop-row [634 540 212x22]
+                  prop-row [634 566 212x22]
       dock-handle [0 242 860x4] cursor=ns-resize
       dock-area [0 246 860x372] active=0 flex-basis=372px flex-grow=0
         dock-tabs [0 246 860x22]
@@ -322,7 +285,7 @@ box #root [0 0 860x640]
             text .frame-total [268 275.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
             box .spacer [310 283 542x0]
           timeline #timeline .tl [0 298 860x320]
-            box #tl-left-146 .tl-left [0 298 400x320]
+            box #tl-left-110 .tl-left [0 298 400x320]
               box .tl-info [0 298 400x30]
                 box .tl-clock [0 299.5 104x27]
                   text .tl-timecode [8 299.5 96x17] text="0:00:02:12"
@@ -675,7 +638,7 @@ box #root [0 0 860x640]
                 box .tl-grow [173 607 79x0]
                 button .tl-text-button [258 599 134x16] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [267 600.5 116x13] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="Toggle Switches / Modes"
-            splitter .tl-split [400 298 3x320] resizes="tl-left-146"
+            splitter .tl-split [400 298 3x320] resizes="tl-left-110"
             box .tl-right [403 298 457x320]
               box .tl-nav [403 298 457x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [403 301 457x8] left=0% on-drag="timeline:nav" width=100%
@@ -789,32 +752,32 @@ box #root [0 0 860x640]
                             svg [451.0586 543.5 10x10] src="tl-type-footage"
                             text [465.0586 542 62x13] text="Interview-HD"
                           box .tl-film [445.0586 556 372.8828x40]
-                            image .tl-thumb [445.0586 556 70x40] left=0px src="tl146-thumb4-1" width=70px
-                            image .tl-thumb [516.0586 556 70x40] left=71px src="tl146-thumb4-4" width=70px
-                            image .tl-thumb [587.0586 556 70x40] left=142px src="tl146-thumb4-7" width=70px
-                            image .tl-thumb [658.0586 556 70x40] left=213px src="tl146-thumb4-10" width=70px
-                            image .tl-thumb [729.0586 556 70x40] left=284px src="tl146-thumb4-13" width=70px
-                            image .tl-thumb [800.0586 556 70x40] left=355px src="tl146-thumb4-15" width=70px
-                          canvas .tl-wave .tl-small [445.0586 596 372.8828x20] color=#94b0ddff src="tl146-wave4"
+                            image .tl-thumb [445.0586 556 70x40] left=0px src="tl110-thumb4-1" width=70px
+                            image .tl-thumb [516.0586 556 70x40] left=71px src="tl110-thumb4-4" width=70px
+                            image .tl-thumb [587.0586 556 70x40] left=142px src="tl110-thumb4-7" width=70px
+                            image .tl-thumb [658.0586 556 70x40] left=213px src="tl110-thumb4-10" width=70px
+                            image .tl-thumb [729.0586 556 70x40] left=284px src="tl110-thumb4-13" width=70px
+                            image .tl-thumb [800.0586 556 70x40] left=355px src="tl110-thumb4-15" width=70px
+                          canvas .tl-wave .tl-small [445.0586 596 372.8828x20] color=#94b0ddff src="tl110-wave4"
                         svg .tl-clip-marker [574.23047 542 11x11] color=#4a9cffff left=38.671875% src="tl-marker"
                       box .tl-lane .tl-track [403 621 457x62] checked=false height=62px
                         box .tl-clip [451.19922 623 258.84766x57] background-color=#184f32ff border-color=#48aa76ff left=10.546875% on-click="timeline:row" on-drag="timeline:bar" width=56.640625%
                           box .tl-clip-title [452.19922 624 256.84766x15] background-color=#2f9e63ff padding=0 6 0 6
                             svg [458.19922 626.5 10x10] src="tl-type-audio"
                             text [472.19922 625 84x13] text="Special People-SD"
-                          canvas .tl-wave [452.19922 639 256.84766x40] color=#8dcaa9ff src="tl146-wave5"
+                          canvas .tl-wave [452.19922 639 256.84766x40] color=#8dcaa9ff src="tl110-wave5"
                         box .tl-stem [456.19922 617 1x7] height=7px left=calc(10.546875% + 5px) top=-4px
                       box .tl-lane .tl-track [403 684 457x62] checked=false height=62px
                         box .tl-clip [619.0039 686 223.14453x57] background-color=#184f32ff border-color=#48aa76ff left=47.265625% on-click="timeline:row" on-drag="timeline:bar" width=48.828125%
                           box .tl-clip-title [620.0039 687 221.14453x15] background-color=#2f9e63ff padding=0 6 0 6
                             svg [626.0039 689.5 10x10] src="tl-type-audio"
                             text [640.0039 688 47x13] text="Untitled-7"
-                          canvas .tl-wave [620.0039 702 221.14453x40] color=#8dcaa9ff src="tl146-wave6"
+                          canvas .tl-wave [620.0039 702 221.14453x40] color=#8dcaa9ff src="tl110-wave6"
                         box .tl-stem [624.0039 617 1x70] height=70px left=calc(47.265625% + 5px) top=-67px
                     box .tl-shade .tl-shade-before [403 346 5.3554688x400] width=1.171875%
                     box .tl-shade .tl-shade-after [854.64453 346 5.3554688x400] left=98.828125%
                 box .tl-graph [403 346 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [403 346 0x0] src="tl146-graph"
+                  canvas .tl-graph-canvas [403 346 0x0] src="tl110-graph"
                   box .tl-graph-labels [403 346 0x0]
                   box .tl-scaled .tl-graph-world [403 346 0x0] left=-0% width=100%
                   box .tl-graph-tools [403 346 0x0]

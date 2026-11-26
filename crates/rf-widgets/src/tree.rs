@@ -23,6 +23,14 @@ pub fn is(ui: &Ui, node: NodeId, ty: TypeId) -> bool {
     type_of(ui, node) == Some(ty)
 }
 
+/// True if `node` has the type named `base` or a type derived from it.
+pub fn is_a(ui: &Ui, node: NodeId, base: &str) -> bool {
+    match (type_of(ui, node), type_id(ui, base)) {
+        (Some(t), Ok(b)) => ui.context().registry().is_a(t, b),
+        _ => false,
+    }
+}
+
 /// The nearest node of type `ty`, starting at `node` and going up.
 pub fn closest(ui: &Ui, node: NodeId, ty: TypeId) -> Option<NodeId> {
     ancestors(ui, node).find(|&n| is(ui, n, ty))
@@ -101,7 +109,7 @@ pub fn screen_rect(ui: &Ui, node: NodeId) -> Option<Rect> {
 
 /// A new property for [`add_type`].
 pub fn prop(name: &str, kind: Kind, default: impl Into<Value>, doc: &str) -> PropDesc {
-    PropDesc { name: name.into(), kind, default: default.into(), flags: 0, doc: doc.into() }
+    PropDesc::new(name, kind, default).with_doc(doc)
 }
 
 /// Register a type that derives from `base`. `defaults` gives other default
@@ -126,10 +134,12 @@ pub fn root_rect(ui: &Ui) -> Option<(NodeId, Rect)> {
     Some((root, ui.layout(root)?.rect))
 }
 
-/// Set `left` and `top` of an absolutely placed child of the root, from
-/// screen coordinates.
+/// Set `left` and `top` of an absolutely placed node, from screen
+/// coordinates. They count from its parent's padding box (the root, or a
+/// dialog for popups opened inside one).
 pub fn place_at(ui: &mut Ui, node: NodeId, x: f32, y: f32) -> Result<(), Error> {
-    let (ox, oy) = root_rect(ui).map_or((0.0, 0.0), |(_, r)| (r.x, r.y));
+    let base = parent(ui, node).or_else(|| ui.context().root());
+    let (ox, oy) = base.and_then(|p| Some((screen_rect(ui, p)?, ui.layout(p)?.style.layout.border))).map_or((0.0, 0.0), |(r, b)| (r.x + b.left, r.y + b.top));
     ui.set(node, atoms::LEFT, (x - ox).round())?;
     ui.set(node, atoms::TOP, (y - oy).round())
 }

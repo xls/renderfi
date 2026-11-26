@@ -18,10 +18,10 @@ fn menus_fields_and_dock_tabs_work_together() {
     app.expect_action("file.save");
     app.expect(&save).hidden();
 
-    // type a location; Enter takes it
-    app.fill(id("loc-x"), "2.5");
-    app.press("Enter").expect_event("transform.location", "change");
-    app.expect(id("loc-x")).value("2.50 m").accessible("spinbutton", "Location");
+    // type a frame number; Enter takes it
+    app.fill(id("frame"), "100");
+    app.press("Enter").expect_event("anim.frame", "change");
+    app.expect(id("frame")).value("100").accessible("spinbutton", "Frame");
 
     // drag the Outliner tab into the middle of the Properties area: it
     // becomes a second tab there

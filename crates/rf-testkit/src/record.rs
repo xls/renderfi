@@ -12,6 +12,11 @@
 //! key up Ctrl+s
 //! text "hello"
 //! ime "ni"
+//! cancel
+//! drop-enter 40 60 "text/uri-list"
+//! drop-move 42 60
+//! drop 42 60 "text/uri-list" "file:///tmp/a.png\r\n"
+//! drop-leave
 //! wait 0.25
 //! ```
 //!
@@ -99,6 +104,12 @@ pub fn line(event: &Input) -> String {
         Input::Key { key, pressed, mods } => format!("key {} {}", if *pressed { "down" } else { "up" }, keys::format(key, *mods)),
         Input::Text(t) => format!("text {t:?}"),
         Input::ImePreedit(t) => format!("ime {t:?}"),
+        Input::PointerCancel => "cancel".into(),
+        Input::DropEnter { x, y, mimes } => format!("drop-enter {x} {y}{}", mimes.iter().map(|m| format!(" {m:?}")).collect::<String>()),
+        Input::DropMove { x, y } => format!("drop-move {x} {y}"),
+        Input::DropLeave => "drop-leave".into(),
+        // the data as text: drops are file lists and text
+        Input::Drop { x, y, mime, data } => format!("drop {x} {y} {mime:?} {:?}", String::from_utf8_lossy(data)),
     }
 }
 
@@ -158,6 +169,22 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
             }
             "text" => Input::Text(quoted()?),
             "ime" => Input::ImePreedit(quoted()?),
+            "cancel" => Input::PointerCancel,
+            "drop-leave" => Input::DropLeave,
+            "drop-move" => {
+                let (x, y) = xy()?;
+                Input::DropMove { x, y }
+            }
+            "drop-enter" | "drop" => {
+                let (x, y) = xy()?;
+                let after = rest.split_whitespace().take(2).fold(rest.trim_start(), |r, n| r[n.len()..].trim_start());
+                let texts = quoted_list(after).ok_or_else(|| bad("needs quoted texts"))?;
+                match (word, texts.as_slice()) {
+                    ("drop", [mime, data]) => Input::Drop { x, y, mime: mime.clone(), data: data.clone().into_bytes() },
+                    ("drop", _) => return Err(bad("needs a quoted type and quoted data")),
+                    _ => Input::DropEnter { x, y, mimes: texts },
+                }
+            }
             "wait" => {
                 out.push(ScriptStep::Wait(rest.trim().parse().map_err(|_| bad("not a number"))?));
                 continue;
@@ -167,6 +194,33 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
         out.push(ScriptStep::Input(step));
     }
     Ok(out)
+}
+
+/// Quoted texts after each other: `"a" "b\"c"`.
+fn quoted_list(s: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut rest = s.trim_start();
+    while !rest.is_empty() {
+        // the closing quote is the first one not escaped
+        let body = rest.strip_prefix('"')?;
+        let mut end = None;
+        let mut escaped = false;
+        for (i, c) in body.char_indices() {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => {
+                    end = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let end = end?;
+        out.push(unquote(&rest[..end + 2])?);
+        rest = body[end + 1..].trim_start();
+    }
+    Some(out)
 }
 
 /// A `"..."` text as Rust's `{:?}` writes it (with `\"`, `\\`, `\n`, `\t`, `\u{..}`).
@@ -229,6 +283,11 @@ mod tests {
             Input::Text("a \"b\"\n\u{1F600}".into()),
             Input::ImePreedit("ni".into()),
             Input::PointerLeave,
+            Input::PointerCancel,
+            Input::DropEnter { x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into(), "text/plain;charset=utf-8".into()] },
+            Input::DropMove { x: 3.0, y: 4.0 },
+            Input::Drop { x: 3.0, y: 4.0, mime: "text/uri-list".into(), data: b"file:///a \"b\".png\r\n".to_vec() },
+            Input::DropLeave,
         ];
         let mut r = Recorder::new();
         for (i, e) in events.iter().enumerate() {

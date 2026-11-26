@@ -1,5 +1,6 @@
 //! Keys and mouse events to the bytes a terminal program expects (xterm
-//! conventions).
+//! conventions), and the kitty keyboard protocol when the program asks
+//! for it (see [`encode_key_event`]).
 
 use crate::screen::{Modes, MouseMode};
 
@@ -22,8 +23,14 @@ pub enum Key {
     PageDown,
     Insert,
     Delete,
-    /// F1 is `F(1)`.
+    /// F1 is `F(1)`; up to F35.
     F(u8),
+    /// The modifier keys themselves (reported only by the kitty protocol
+    /// with "report all keys").
+    Shift,
+    Ctrl,
+    Alt,
+    Super,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,12 +38,156 @@ pub struct Mods {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
+    /// Super (the Windows or Command key). Only the kitty protocol sends it.
+    pub logo: bool,
 }
 
 impl Mods {
     /// The xterm modifier parameter: 1 + shift + 2*alt + 4*ctrl (1 = none).
     fn param(self) -> u8 {
         1 + self.shift as u8 + 2 * self.alt as u8 + 4 * self.ctrl as u8
+    }
+}
+
+/// Press, repeat (the key is held) or release.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyAction {
+    #[default]
+    Press,
+    Repeat,
+    Release,
+}
+
+/// Kitty keyboard protocol flags (`CSI > flags u`).
+pub mod kitty {
+    /// Escape and keys with Ctrl or Alt send `CSI code ; mods u`, so
+    /// Ctrl+I and Tab, or Escape and Alt+[, can be told apart.
+    pub const DISAMBIGUATE: u8 = 1;
+    /// Repeat and release events too.
+    pub const EVENT_TYPES: u8 = 2;
+    /// The shifted key as well (`CSI 97:65 ; 2 u` for Shift+a).
+    pub const ALTERNATE_KEYS: u8 = 4;
+    /// Every key as an escape code, even plain text and lone modifiers.
+    pub const ALL_KEYS: u8 = 8;
+    /// The text of the key in the escape code (with [`ALL_KEYS`]).
+    pub const TEXT: u8 = 16;
+}
+
+/// A key event as bytes: the legacy (xterm) encoding of [`encode_key`],
+/// or the kitty keyboard protocol when the program turned it on
+/// (`modes.keyboard`). Releases are sent only when asked for.
+///
+/// Plain text keys give nothing (the text comes as text: see
+/// [`encode_text`]) unless the program asked for all keys as escape codes.
+pub fn encode_key_event(key: Key, mods: Mods, action: KeyAction, modes: &Modes) -> Vec<u8> {
+    let flags = modes.keyboard;
+    if flags == 0 {
+        return if action == KeyAction::Release { Vec::new() } else { encode_key(key, mods, modes) };
+    }
+    let all = flags & kitty::ALL_KEYS != 0;
+    let disambiguate = flags & kitty::DISAMBIGUATE != 0 || all;
+    let events = flags & kitty::EVENT_TYPES != 0;
+    if action == KeyAction::Release && !events {
+        return Vec::new();
+    }
+    let m = 1 + mods.shift as u32 + 2 * mods.alt as u32 + 4 * mods.ctrl as u32 + 8 * mods.logo as u32;
+    let event = match action {
+        KeyAction::Press => "",
+        KeyAction::Repeat if events => ":2",
+        KeyAction::Repeat => "",
+        KeyAction::Release => ":3",
+    };
+    // keys that keep their legacy bytes unless all keys are asked for: no release then
+    let legacy = |bytes: Vec<u8>| if action == KeyAction::Release { Vec::new() } else { bytes };
+    // CSI code ; mods u (the mods part only when needed)
+    let csi_u = |code: String, text: &str| {
+        let mut s = format!("\x1b[{code}");
+        if m > 1 || !event.is_empty() || !text.is_empty() {
+            s += &format!(";{m}{event}");
+        }
+        if !text.is_empty() {
+            s.push(';');
+            s += &text.chars().map(|c| (c as u32).to_string()).collect::<Vec<_>>().join(":");
+        }
+        s.push('u');
+        s.into_bytes()
+    };
+    // CSI 1 ; mods X for letter keys, CSI n ; mods ~ for tilde keys
+    let letter = |c: char| if m > 1 || !event.is_empty() { format!("\x1b[1;{m}{event}{c}") } else { format!("\x1b[{c}") }.into_bytes();
+    let tilde = |n: u32| if m > 1 || !event.is_empty() { format!("\x1b[{n};{m}{event}~") } else { format!("\x1b[{n}~") }.into_bytes();
+    let plain = !mods.ctrl && !mods.alt && !mods.logo;
+    match key {
+        Key::Char(c) => {
+            if !all && plain {
+                return Vec::new();
+            }
+            if !disambiguate {
+                return legacy(encode_key(key, mods, modes));
+            }
+            let mut code = (c as u32).to_string();
+            let shifted = if mods.shift { c.to_uppercase().next().filter(|u| *u != c) } else { None };
+            if flags & kitty::ALTERNATE_KEYS != 0
+                && let Some(u) = shifted
+            {
+                code += &format!(":{}", u as u32);
+            }
+            let text = if flags & kitty::TEXT != 0 && all && plain && action != KeyAction::Release {
+                match shifted {
+                    Some(u) => u.to_string(),
+                    None if !mods.shift || !c.is_alphabetic() => c.to_string(),
+                    None => String::new(),
+                }
+            } else {
+                String::new()
+            };
+            csi_u(code, &text)
+        }
+        Key::Enter | Key::Tab | Key::Backspace => {
+            let code = match key {
+                Key::Enter => 13,
+                Key::Tab => 9,
+                _ => 127,
+            };
+            if !all && (m == 1 || (key == Key::Tab && m == 2 && !disambiguate)) {
+                return legacy(encode_key(key, mods, modes));
+            }
+            csi_u(code.to_string(), "")
+        }
+        Key::Escape => {
+            if !disambiguate && m == 1 {
+                return legacy(encode_key(key, mods, modes));
+            }
+            csi_u("27".into(), "")
+        }
+        Key::Up => letter('A'),
+        Key::Down => letter('B'),
+        Key::Right => letter('C'),
+        Key::Left => letter('D'),
+        Key::Home => letter('H'),
+        Key::End => letter('F'),
+        Key::F(1) => letter('P'),
+        Key::F(2) => letter('Q'),
+        Key::F(3) => tilde(13),
+        Key::F(4) => letter('S'),
+        Key::F(n @ 5..=12) => tilde([15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]),
+        Key::F(n @ 13..=35) => csi_u((57376 + n as u32 - 13).to_string(), ""),
+        Key::F(_) => Vec::new(),
+        Key::Insert => tilde(2),
+        Key::Delete => tilde(3),
+        Key::PageUp => tilde(5),
+        Key::PageDown => tilde(6),
+        Key::Shift | Key::Ctrl | Key::Alt | Key::Super => {
+            if !all {
+                return Vec::new();
+            }
+            let code = match key {
+                Key::Shift => 57441,
+                Key::Ctrl => 57442,
+                Key::Alt => 57443,
+                _ => 57444,
+            };
+            csi_u(code.to_string(), "")
+        }
     }
 }
 
@@ -78,7 +229,7 @@ pub fn encode_key(key: Key, mods: Mods, modes: &Modes) -> Vec<u8> {
         Key::End => letter(&mut out, b'F', app),
         Key::F(n @ 1..=4) => letter(&mut out, b'P' + (n - 1), true),
         Key::F(n @ 5..=12) => tilde(&mut out, [15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]),
-        Key::F(_) => {}
+        Key::F(_) | Key::Shift | Key::Ctrl | Key::Alt | Key::Super => {}
         Key::Insert => tilde(&mut out, 2),
         Key::Delete => tilde(&mut out, 3),
         Key::PageUp => tilde(&mut out, 5),
@@ -230,9 +381,60 @@ mod tests {
     fn key(k: Key, mods: Mods) -> Vec<u8> {
         encode_key(k, mods, &Modes::default())
     }
-    const NONE: Mods = Mods { shift: false, ctrl: false, alt: false };
-    const CTRL: Mods = Mods { shift: false, ctrl: true, alt: false };
-    const ALT: Mods = Mods { shift: false, ctrl: false, alt: true };
+    const NONE: Mods = Mods { shift: false, ctrl: false, alt: false, logo: false };
+    const CTRL: Mods = Mods { ctrl: true, ..NONE };
+    const ALT: Mods = Mods { alt: true, ..NONE };
+    const SHIFT: Mods = Mods { shift: true, ..NONE };
+
+    fn kitty(flags: u8, k: Key, mods: Mods, action: KeyAction) -> String {
+        let modes = Modes { keyboard: flags, ..Modes::default() };
+        String::from_utf8(encode_key_event(k, mods, action, &modes)).unwrap()
+    }
+
+    #[test]
+    fn kitty_disambiguate() {
+        use KeyAction::*;
+        let d = kitty::DISAMBIGUATE;
+        // Ctrl+I and Tab differ; Escape is CSI 27 u
+        assert_eq!(kitty(d, Key::Char('i'), CTRL, Press), "\x1b[105;5u");
+        assert_eq!(kitty(d, Key::Tab, NONE, Press), "\t");
+        assert_eq!(kitty(d, Key::Escape, NONE, Press), "\x1b[27u");
+        assert_eq!(kitty(d, Key::Char('['), CTRL, Press), "\x1b[91;5u");
+        assert_eq!(kitty(d, Key::Char('x'), ALT, Press), "\x1b[120;3u");
+        assert_eq!(kitty(d, Key::Enter, SHIFT, Press), "\x1b[13;2u");
+        assert_eq!(kitty(d, Key::Tab, SHIFT, Press), "\x1b[9;2u");
+        // text keys stay text; no releases without EVENT_TYPES
+        assert_eq!(kitty(d, Key::Char('a'), NONE, Press), "");
+        assert_eq!(kitty(d, Key::Char('a'), SHIFT, Press), "");
+        assert_eq!(kitty(d, Key::Char('i'), CTRL, Release), "");
+        // functional keys; modifiers on all of them, Super too
+        assert_eq!(kitty(d, Key::Up, NONE, Press), "\x1b[A");
+        assert_eq!(kitty(d, Key::Up, Mods { logo: true, ..NONE }, Press), "\x1b[1;9A");
+        assert_eq!(kitty(d, Key::F(3), NONE, Press), "\x1b[13~");
+        assert_eq!(kitty(d, Key::F(13), NONE, Press), "\x1b[57376u");
+        assert_eq!(kitty(d, Key::Delete, CTRL, Press), "\x1b[3;5~");
+        assert_eq!(kitty(d, Key::Shift, NONE, Press), "");
+    }
+
+    #[test]
+    fn kitty_events_all_keys_and_text() {
+        use KeyAction::*;
+        let f = kitty::DISAMBIGUATE | kitty::EVENT_TYPES;
+        assert_eq!(kitty(f, Key::Char('i'), CTRL, Repeat), "\x1b[105;5:2u");
+        assert_eq!(kitty(f, Key::Char('i'), CTRL, Release), "\x1b[105;5:3u");
+        assert_eq!(kitty(f, Key::Up, NONE, Release), "\x1b[1;1:3A");
+        // Enter stays legacy, so its release is not sent
+        assert_eq!(kitty(f, Key::Enter, NONE, Release), "");
+        let all = kitty::ALL_KEYS | kitty::EVENT_TYPES | kitty::ALTERNATE_KEYS | kitty::TEXT;
+        assert_eq!(kitty(all, Key::Char('a'), NONE, Press), "\x1b[97;1;97u");
+        assert_eq!(kitty(all, Key::Char('a'), SHIFT, Press), "\x1b[97:65;2;65u");
+        assert_eq!(kitty(all, Key::Char('a'), NONE, Release), "\x1b[97;1:3u");
+        assert_eq!(kitty(all, Key::Enter, NONE, Press), "\x1b[13u");
+        assert_eq!(kitty(all, Key::Shift, SHIFT, Press), "\x1b[57441;2u");
+        // legacy stays the default
+        assert_eq!(kitty(0, Key::Char('i'), CTRL, Press), "\x09");
+        assert_eq!(kitty(0, Key::Char('i'), CTRL, Release), "");
+    }
 
     #[test]
     fn arrows_normal_and_application() {
@@ -268,7 +470,7 @@ mod tests {
         assert_eq!(key(Key::Char('['), CTRL), [0x1B]);
         assert_eq!(key(Key::Char('x'), ALT), b"\x1bx");
         assert_eq!(key(Key::Char('x'), Mods { shift: true, ..ALT }), b"\x1bX");
-        assert_eq!(key(Key::Char('c'), Mods { ctrl: true, alt: true, shift: false }), b"\x1b\x03");
+        assert_eq!(key(Key::Char('c'), Mods { ctrl: true, alt: true, ..NONE }), b"\x1b\x03");
         assert_eq!(key(Key::Backspace, NONE), [0x7F]);
         assert_eq!(key(Key::Backspace, ALT), b"\x1b\x7f");
         assert_eq!(key(Key::Enter, NONE), b"\r");

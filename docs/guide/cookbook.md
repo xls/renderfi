@@ -1009,27 +1009,27 @@ pub fn look_action(ui: &mut Ui, look: &mut Look, a: &Action) {
 
 ### An app as files
 
-Markup, CSS, themes, languages and icons in a folder, as in `examples/modeler`. Picture: `app-files`.
+Markup, CSS, themes, languages and icons in a folder, as in `examples/modeler`, read through an [asset source](assets.md): a folder now, the bundle in the binary later, with the same code. Picture: `app-files`.
 
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#app-files
 /// An app kept as files, like examples/modeler: `app.rfml` (markup), `app.css`, `themes/<name>.css`,
-/// `lang/<code>.lang` and `icons/<name>.svg` (each becomes `<svg src="name"/>`).
-pub fn load_app(ui: &mut Ui, dir: &Path, name: &str, theme: &str, lang: &str) -> Result<NodeId, String> {
-    let read = |rel: String| std::fs::read_to_string(dir.join(&rel)).map_err(|e| format!("{rel}: {e}"));
-    for icon in std::fs::read_dir(dir.join("icons")).into_iter().flatten().flatten() {
-        let path = icon.path();
-        let icon_name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let svg = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        ui.add_svg(&icon_name, &svg).map_err(|e| format!("{}: {e:?}", path.display()))?;
+/// `lang/<code>.lang` and `icons/<name>.svg` (each becomes `<svg src="name"/>`). `files` is a
+/// folder (`DirAssets`) or the bundle in the binary (`BundleAssets`, see assets.md).
+pub fn load_app(ui: &mut Ui, files: impl AssetSource, name: &str, theme: &str, lang: &str) -> Result<NodeId, String> {
+    ui.set_assets(files);
+    for path in ui.asset_list("icons") {
+        let icon_name = path.trim_start_matches("icons/").trim_end_matches(".svg").to_string();
+        let svg = String::from_utf8(ui.read_asset(&path).unwrap_or_default()).map_err(|e| format!("{path}: {e}"))?;
+        ui.add_svg(&icon_name, &svg).map_err(|e| format!("{path}: {e:?}"))?;
     }
     // sheets apply in the order they were added: widgets, then the app, then the theme variables
     // (variables work from any sheet, but a theme is easy to swap when it has its own slot)
     ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|e| format!("{e:?}"))?;
-    ui.set_stylesheet("app", &read(format!("{name}.css"))?).map_err(|e| format!("{name}.css: {e:?}"))?;
-    ui.set_stylesheet("theme", &read(format!("themes/{theme}.css"))?).map_err(|e| format!("{theme}.css: {e:?}"))?;
-    ui.set_language_text(lang, &read(format!("lang/{lang}.lang"))?);
-    let root = ui.load_markup(&read(format!("{name}.rfml"))?).map_err(|problems| problems.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))?;
+    ui.set_stylesheet_file("app", &format!("{name}.css"))?;
+    ui.set_stylesheet_file("theme", &format!("themes/{theme}.css"))?;
+    ui.load_language_file(lang, &format!("lang/{lang}.lang"))?;
+    let root = ui.load_markup_file(&format!("{name}.rfml")).map_err(|problems| problems.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))?;
     ui.set_root(root).map_err(|e| e.to_string())?;
     Ok(root)
 }
@@ -1037,40 +1037,84 @@ pub fn load_app(ui: &mut Ui, dir: &Path, name: &str, theme: &str, lang: &str) ->
 
 ### Hot reload
 
-Watch a markup file and replace the UI when it changes. A bad edit shows its problems and keeps the old UI. Picture: `hot-reload`.
+Files from a folder reload by themselves. Markup loaded with `load_markup_file` is built again and replaces the UI when it changes; a bad edit shows its problems and keeps the old UI. Picture: `hot-reload`.
 
 ```rust
 // from: crates/renderfi/examples/guide_data.rs#hot-reload
-/// Watches a markup file. Edit the file, save it, and the UI changes in place.
-pub struct Watch {
-    pub path: PathBuf,
-    pub root: NodeId,
-    seen: Option<std::time::SystemTime>,
+/// Files from a folder (`DirAssets`) reload by themselves when they change:
+/// stylesheets, languages, SVGs and images in place, and markup loaded with
+/// `load_markup_file` is built again and put in place of the old tree.
+pub fn load_watched(ui: &mut Ui, dir: &Path) -> Result<NodeId, Vec<Diagnostic>> {
+    ui.set_assets(DirAssets::new(dir));
+    let root = ui.load_markup_file("main.rfml")?;
+    ui.set_root(root).unwrap();
+    Ok(root)
 }
 
-impl Watch {
-    pub fn load(ui: &mut Ui, path: PathBuf) -> Result<Watch, Vec<Diagnostic>> {
-        let src = std::fs::read_to_string(&path).expect("markup file");
-        let root = ui.load_markup(&src)?;
-        ui.set_root(root).unwrap();
-        let seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-        Ok(Watch { path, root, seen })
-    }
-
-    /// Call it now and then (a timer in the event loop). Returns the
-    /// problems of a bad edit: the old UI stays until the file loads.
-    pub fn poll(&mut self, ui: &mut Ui) -> Result<bool, Vec<Diagnostic>> {
-        let modified = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
-        if modified == self.seen {
-            return Ok(false);
+/// After each `update`: node ids from a rebuilt tree are stale, so find
+/// the nodes you keep again. A bad edit keeps the old tree and warns.
+pub fn after_update(ui: &mut Ui, title: &mut Option<NodeId>) {
+    for event in ui.asset_events() {
+        match event {
+            AssetEvent::MarkupReplaced { .. } => *title = ui.find("title"),
+            AssetEvent::Changed { path } => println!("{path} changed"),
+            _ => {}
         }
-        self.seen = modified;
-        let src = std::fs::read_to_string(&self.path).expect("markup file");
-        self.root = ui.reload_markup(self.root, &src)?;
-        Ok(true)
+    }
+    for w in ui.take_warnings() {
+        eprintln!("{w}"); // "main.rfml:1:18: unknown element <nope>"
     }
 }
 ```
+
+### Ship a single binary
+
+Put the UI's files in the program, and keep editing them live during development. Details: [files, bundles and hot reload](assets.md).
+
+1. Keep the files in a folder (`ui/`): markup, CSS, `lang/*.lang`, `icons/*.svg`, images, fonts.
+2. Add `rf-bundle` under `[build-dependencies]` and embed the folder in `build.rs`:
+
+```rust
+// from: apps/modeler/build.rs#build-rs
+// build.rs: embed the modeler's markup, CSS, languages and icons
+// (examples/modeler), so the binary runs from any folder with no files
+// next to it. Cargo.toml has `rf-bundle` under [build-dependencies].
+fn main() {
+    rf_bundle::embed("../../examples/modeler", "assets.rs").expect("embed examples/modeler");
+}
+```
+
+3. Include the table it writes, and give it to the Ui. `rf_app::use_assets` also takes `RF_ASSETS_DIR` into account and wakes the event loop when files change:
+
+```rust
+// from: apps/modeler/src/main.rs#include-assets
+// The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+```
+
+```rust
+// from: apps/modeler/src/main.rs#use-assets
+    // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
+    // reads the files from disk instead and reloads CSS, languages and icons live
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
+```
+
+4. Load everything by path: `load_markup_file`, `set_stylesheet_file`, `load_language_file`, `<link>`, `<include>`, `src="icons/save.svg"`.
+
+```rust
+// from: crates/renderfi/examples/guide_assets.rs#sources
+/// Where the files come from: the bundle in the binary for users, or the
+/// folder named by RF_ASSETS_DIR during development (with hot reload).
+pub fn use_files(ui: &mut Ui, bundle: BundleAssets) -> Result<(), String> {
+    ui.set_assets_or_env(bundle);
+    let root = ui.load_markup_file("main.rfml").map_err(|e| format!("{e:?}"))?;
+    ui.set_root(root).map_err(|e| e.to_string())
+}
+```
+
+5. `cargo build --release`: the binary needs no files next to it. During development run it with `RF_ASSETS_DIR=ui` and save a CSS file to see the change.
+
+In C or C++, `cargo run -p rf-bundle -- pack ui -o assets.c` writes the files as a C array for `rfSetAssetBundle` (see `examples/c/assets.c`). Picture: `assets-bundle`.
 
 ## Drawing
 
@@ -1347,7 +1391,7 @@ A `knob`: a node type with a `value` property and default size, look and drag ha
 /// and handler. Markup can use it by name, CSS can still change every default, and its events come
 /// back as actions like those of any node. (From C: `rfRegisterType`.)
 pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
-    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let value = PropDesc::new("value", Kind::Float, 0.5).with_flags(flags::PAINT).with_doc("0 to 1");
     let defaults: [(&str, Value); 6] = [
         ("width", "24px".into()),
         ("height", "24px".into()),

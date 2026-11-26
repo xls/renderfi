@@ -33,8 +33,16 @@ mod guide_api;
 #[path = "../examples/guide_app.rs"]
 mod guide_app;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_assets.rs"]
+mod guide_assets;
+#[path = "../examples/guide_composite.rs"]
+mod guide_composite;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_datagrid.rs"]
+mod guide_datagrid;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_dialogs.rs"]
 mod guide_dialogs;
@@ -50,6 +58,11 @@ mod guide_hello;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_native.rs"]
 mod guide_native;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_overlays.rs"]
+mod guide_overlays;
+#[path = "../examples/guide_propgrid.rs"]
+mod guide_propgrid;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
@@ -79,8 +92,16 @@ fn example_forms() {
     guide_forms::main();
 }
 #[test]
+fn example_datagrid() {
+    guide_datagrid::main();
+}
+#[test]
 fn example_dialogs() {
     guide_dialogs::main();
+}
+#[test]
+fn example_assets() {
+    guide_assets::main();
 }
 #[test]
 fn example_data() {
@@ -95,8 +116,20 @@ fn example_widgets() {
     guide_widgets::main();
 }
 #[test]
+fn example_composite() {
+    guide_composite::main();
+}
+#[test]
 fn example_native() {
     guide_native::main();
+}
+#[test]
+fn example_overlays() {
+    guide_overlays::main();
+}
+#[test]
+fn example_propgrid() {
+    guide_propgrid::main();
 }
 #[test]
 fn example_tree() {
@@ -503,7 +536,7 @@ fn every_type_and_property_is_documented() {
     rf_timeline::register(&mut ui).unwrap();
     let ctx = ui.context();
     let reg = ctx.registry();
-    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas"];
+    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include"];
     // parts the widgets make themselves are listed as part names in the styling table
     let mut missing = Vec::new();
     for id in reg.ids() {

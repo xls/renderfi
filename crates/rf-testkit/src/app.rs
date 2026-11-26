@@ -678,6 +678,19 @@ impl<D: Driver> TestApp<D> {
         self.end()
     }
 
+    /// Drag data from outside the app (a file manager, another app) over
+    /// the target and drop it: `drop_data(id("outliner"), "text/uri-list",
+    /// b"file:///tmp/a.png\r\n")`.
+    #[track_caller]
+    pub fn drop_data(&mut self, target: impl Into<Target>, mime: &str, data: &[u8]) -> Actions {
+        let (x, y) = self.point(&target.into(), Need::See, "drop_data");
+        self.begin();
+        self.event(Input::DropEnter { x, y, mimes: vec![mime.into()] });
+        self.event(Input::DropMove { x, y });
+        self.event(Input::Drop { x, y, mime: mime.into(), data: data.to_vec() });
+        self.end()
+    }
+
     // ---- the keyboard ---------------------------------------------------------------
 
     /// Press and release a key given by name: `"Enter"`, `"Ctrl+S"`,

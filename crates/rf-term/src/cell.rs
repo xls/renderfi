@@ -25,6 +25,21 @@ pub mod flags {
     pub const WIDE: u16 = 256;
     /// The second cell of a wide character (holds no character of its own).
     pub const SPACER: u16 = 512;
+    /// The underline style (with [`UNDERLINE`]): 3 bits, see [`super::UnderlineStyle`].
+    pub const UNDERLINE_STYLE: u16 = 7 << 10;
+    /// An empty cell left at the end of a wrapped line because a wide
+    /// character did not fit there. It is not part of the text.
+    pub const WRAP_PAD: u16 = 1 << 13;
+}
+
+/// How an underline looks (`CSI 4:n m`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderlineStyle {
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
 }
 
 /// Colors and flags. What SGR sets.
@@ -33,12 +48,57 @@ pub struct Attr {
     pub fg: Color,
     pub bg: Color,
     pub flags: u16,
+    /// Rare attributes (underline color, hyperlink, image placeholder
+    /// position): an index into the screen's table (see
+    /// [`crate::Screen::extra`]); 0 for none. Small, so a cell stays 16 bytes.
+    pub extra: u16,
 }
 
 impl Attr {
     pub fn has(&self, f: u16) -> bool {
         self.flags & f != 0
     }
+
+    /// The underline style, or `None` without underline.
+    pub fn underline(&self) -> Option<UnderlineStyle> {
+        if !self.has(flags::UNDERLINE) {
+            return None;
+        }
+        Some(match (self.flags & flags::UNDERLINE_STYLE) >> 10 {
+            1 => UnderlineStyle::Double,
+            2 => UnderlineStyle::Curly,
+            3 => UnderlineStyle::Dotted,
+            4 => UnderlineStyle::Dashed,
+            _ => UnderlineStyle::Single,
+        })
+    }
+
+    /// Set or clear the underline.
+    pub fn set_underline(&mut self, style: Option<UnderlineStyle>) {
+        self.flags &= !(flags::UNDERLINE | flags::UNDERLINE_STYLE);
+        if let Some(s) = style {
+            let n = match s {
+                UnderlineStyle::Single => 0,
+                UnderlineStyle::Double => 1,
+                UnderlineStyle::Curly => 2,
+                UnderlineStyle::Dotted => 3,
+                UnderlineStyle::Dashed => 4,
+            };
+            self.flags |= flags::UNDERLINE | (n << 10);
+        }
+    }
+}
+
+/// The rare attributes of a cell (see [`Attr::extra`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Extra {
+    /// `CSI 58`: the underline color; `Default` is the text color.
+    pub underline: Color,
+    /// OSC 8 hyperlink (see [`crate::Screen::link`]); 0 for none.
+    pub link: u32,
+    /// A kitty unicode placeholder: row, column and the high byte of the
+    /// image id, from its diacritics, each plus 1 (0 when not given).
+    pub placeholder: [u16; 3],
 }
 
 /// One cell of the grid.
@@ -58,7 +118,7 @@ impl Cell {
     /// An empty cell with the background of `attr` (erase uses the current
     /// background color, like xterm).
     pub fn blank(attr: Attr) -> Cell {
-        Cell { ch: ' ', attr: Attr { fg: Color::Default, bg: attr.bg, flags: 0 } }
+        Cell { ch: ' ', attr: Attr { fg: Color::Default, bg: attr.bg, flags: 0, extra: 0 } }
     }
 }
 
@@ -82,10 +142,15 @@ impl Row {
         self.wrapped = false;
     }
 
+    /// True when every cell is an empty default cell.
+    pub fn is_blank(&self) -> bool {
+        self.cells.iter().all(|c| *c == Cell::default())
+    }
+
     /// The text of cells `from..to` (spacers skipped). `trim` cuts trailing spaces.
     pub fn text(&self, from: usize, to: usize, trim: bool) -> String {
         let to = to.min(self.cells.len());
-        let mut s: String = self.cells[from.min(to)..to].iter().filter(|c| !c.attr.has(flags::SPACER)).map(|c| c.ch).collect();
+        let mut s: String = self.cells[from.min(to)..to].iter().filter(|c| !c.attr.has(flags::SPACER | flags::WRAP_PAD)).map(|c| c.ch).collect();
         if trim {
             s.truncate(s.trim_end_matches(' ').len());
         }
@@ -108,4 +173,10 @@ pub fn indexed_rgb(i: u8) -> Option<(u8, u8, u8)> {
             Some((g, g, g))
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_cell_is_16_bytes() {
+    assert_eq!(std::mem::size_of::<Cell>(), 16);
 }
