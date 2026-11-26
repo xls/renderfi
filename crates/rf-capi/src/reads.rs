@@ -174,8 +174,10 @@ pub unsafe extern "C" fn rfGetNodeBox(context: RfContext, node: RfNode, pBox: *m
     let Some(out) = (unsafe { pBox.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
     unsafe {
         with_node(context, node, |ui, n| {
-            let Some(l) = ui.layout(n.id) else { return RF_EMPTY };
+            let (Some(l), Some(screen), Some(to_screen)) = (ui.layout(n.id), ui.screen_rect(n.id), ui.node_to_screen(n.id)) else { return RF_EMPTY };
             *out = RfNodeBox {
+                screenBox: rect_to_c(screen),
+                toScreen: to_screen,
                 sType: RF_STRUCTURE_TYPE_NODE_BOX,
                 pNext: std::ptr::null(),
                 borderBox: rect_to_c(l.rect),

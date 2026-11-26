@@ -13,6 +13,8 @@
 //! tiles and put in pages that are reused every frame.
 
 use super::atlas::{Atlas, PageFormat, Region};
+use super::{KIND_JOIN_BOTTOM, KIND_JOIN_LEFT, KIND_JOIN_RIGHT, KIND_JOIN_TOP};
+use crate::mip;
 use crate::color_glyph::{self, ColorGlyphKey};
 use crate::fatmap::{Path2D, build_path, rasterize_path};
 use crate::glyph::{self, GlyphKey, NO_BOUNDS, Smoothing, device_bounds, grow, split_subpixel, subpixel_offset};
@@ -137,6 +139,17 @@ fn path_bounds(verbs: &[PathVerb]) -> [f32; 4] {
 /// (image id, version, device width, device height)
 type ImageKey = (u64, u64, u32, u32);
 
+/// One tile of an image in the atlas. An image no larger than a page is one tile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub region: Region,
+    /// Offset of the tile from the image's top left corner.
+    pub at: [i32; 2],
+    /// `KIND_JOIN_*` flags: the edges the tile shares with another tile.
+    /// The atlas holds one texel of that tile past each such edge.
+    pub joined: u32,
+}
+
 /// The sprite cache and the atlas it draws into.
 pub struct Sprites {
     atlas: Atlas,
@@ -151,7 +164,7 @@ pub struct Sprites {
     /// Glyph sprites drawn since the last `take_glyphs_drawn`, and the time it took.
     glyphs_drawn: (usize, std::time::Duration),
     /// Images kept in the atlas: (id, version, device width, height) -> tiles.
-    images: FastMap<ImageKey, Vec<(Region, [i32; 2])>>,
+    images: FastMap<ImageKey, Vec<Tile>>,
     /// The version of each image seen in the last frame. An image that did
     /// not change since then is stored for good; one that changes every
     /// frame (a live 3D view) goes to pages that are reused each frame.
@@ -216,10 +229,11 @@ impl Sprites {
     }
 
     /// The tiles that show `image` at `width x height` device pixels, added
-    /// to `out` with their offset from the image's top left corner. Scaling
-    /// is done once on the CPU (bilinear) and cached; an image the size of
-    /// its box (a 3D view rendered at its display size) is copied as is.
-    pub fn image(&mut self, image: &Image, width: u32, height: u32, out: &mut Vec<(Region, [i32; 2])>) {
+    /// to `out`. Scaling is done once on the CPU and cached: bilinear, from
+    /// the smaller copy that fits when the image is shown much smaller
+    /// (`crate::mip`). An image the size of its box (a 3D view rendered at
+    /// its display size) is copied as is.
+    pub fn image(&mut self, image: &Image, width: u32, height: u32, out: &mut Vec<Tile>) {
         if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
             return;
         }
@@ -232,23 +246,36 @@ impl Sprites {
         // after that, keep an image only when its version did not change
         let last = self.image_versions.insert(image.id(), image.version());
         let steady = last == Some(image.version()) || (last.is_none() && image.version() == 1);
-        let scaled;
-        let pixels: &[u32] = if (width, height) == (image.width, image.height) {
-            &image.pixels
+        let (small, scaled);
+        let level = mip::level_for(image.width, image.height, width as f32, height as f32);
+        let (source_width, source_height, source): (u32, u32, &[u32]) = if level == 0 {
+            (image.width, image.height, &image.pixels)
         } else {
-            scaled = resample(image, width, height);
+            small = mip::level(image.width, image.height, &image.pixels, level);
+            (small.width, small.height, &small.pixels)
+        };
+        let pixels: &[u32] = if (width, height) == (source_width, source_height) {
+            source
+        } else {
+            scaled = resample(source, source_width, source_height, width, height);
             &scaled
         };
-        // tiles no larger than a page
+        // Tiles no larger than a page. A tile also holds one texel of each
+        // tile next to it, so a filter can read across the shared edge.
         let page = self.atlas.page_size();
+        let step = |size: u32| if size <= page { size } else { page - 2 };
+        let (step_x, step_y) = (step(width), step(height));
         let mut tiles = Vec::new();
-        for ty in (0..height).step_by(page as usize) {
-            for tx in (0..width).step_by(page as usize) {
-                let (tw, th) = ((width - tx).min(page), (height - ty).min(page));
-                let region = self.atlas.alloc(PageFormat::Bgra8, tw, th, !steady);
-                let start = (ty * width + tx) as usize;
-                self.atlas.write(region, &pixels[start..], width as usize);
-                tiles.push((region, [tx as i32, ty as i32]));
+        for ty in (0..height).step_by(step_y as usize) {
+            for tx in (0..width).step_by(step_x as usize) {
+                let (tw, th) = ((width - tx).min(step_x), (height - ty).min(step_y));
+                let (left, top, right, bottom) = ((tx > 0) as u32, (ty > 0) as u32, (tx + tw < width) as u32, (ty + th < height) as u32);
+                let outer = self.atlas.alloc(PageFormat::Bgra8, tw + left + right, th + top + bottom, !steady);
+                let start = ((ty - top) * width + tx - left) as usize;
+                self.atlas.write(outer, &pixels[start..], width as usize);
+                let region = Region { x: outer.x + left, y: outer.y + top, width: tw, height: th, ..outer };
+                let joined = (left * KIND_JOIN_LEFT) | (top * KIND_JOIN_TOP) | (right * KIND_JOIN_RIGHT) | (bottom * KIND_JOIN_BOTTOM);
+                tiles.push(Tile { region, at: [tx as i32, ty as i32], joined });
             }
         }
         self.drawn += 1;
@@ -363,13 +390,12 @@ impl Sprites {
     }
 }
 
-/// Draw a shape with fatmap and put the pixels into the atlas. `bounds` is the
-/// part to draw (x0, y0, x1, y1) in the space `t` maps to.
-/// Bilinear resampling of a premultiplied image to `width x height`.
-fn resample(image: &Image, width: u32, height: u32) -> Vec<u32> {
-    let (sw, sh) = (image.width as f32, image.height as f32);
+/// Bilinear resampling of premultiplied pixels (`source_width x
+/// source_height`) to `width x height`.
+fn resample(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
+    let (sw, sh) = (source_width as f32, source_height as f32);
     let mut out = Vec::with_capacity(width as usize * height as usize);
-    let px = |x: i64, y: i64| image.pixels[(y.clamp(0, sh as i64 - 1) * image.width as i64 + x.clamp(0, sw as i64 - 1)) as usize];
+    let px = |x: i64, y: i64| pixels[(y.clamp(0, sh as i64 - 1) * source_width as i64 + x.clamp(0, sw as i64 - 1)) as usize];
     for y in 0..height {
         let fy = (y as f32 + 0.5) * sh / height as f32 - 0.5;
         let (y0, ty) = (fy.floor() as i64, fy - fy.floor());
@@ -390,6 +416,8 @@ fn resample(image: &Image, width: u32, height: u32) -> Vec<u32> {
     out
 }
 
+/// Draw a shape with fatmap and put the pixels into the atlas. `bounds` is the
+/// part to draw (x0, y0, x1, y1) in the space `t` maps to.
 #[allow(clippy::too_many_arguments)]
 fn store(
     atlas: &mut Atlas,

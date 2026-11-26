@@ -156,8 +156,8 @@ impl TimelineView {
     /// A press on the navigator or the scrollbar beside the thumb: the
     /// view jumps there.
     pub(super) fn nav_jump(&mut self, ui: &mut Ui, widgets: &Widgets, a: &Action) -> Result<(), Error> {
-        let Some(bar) = screen_rect(ui, a.node) else { return Ok(()) };
-        let middle = self.axis.range().0 + ((a.x - bar.x) / bar.width.max(1.0)) as f64 * self.axis.total();
+        let Some(((x, _), (width, _))) = tree::local_point(ui, a.node, a.x, a.y) else { return Ok(()) };
+        let middle = self.axis.range().0 + (x / width.max(1.0)) as f64 * self.axis.total();
         let changed = self.axis.center_on(middle);
         self.view_changed(ui, widgets, changed)
     }

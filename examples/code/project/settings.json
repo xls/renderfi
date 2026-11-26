@@ -1,0 +1,13 @@
+{
+  "name": "particles",
+  "version": "0.1.0",
+  "window": { "width": 1280, "height": 720, "vsync": true },
+  "world": {
+    "gravity": 9.81,
+    "particles": [
+      { "name": "ball", "x": 0, "y": 0 },
+      { "name": "feather", "x": 10.5, "y": -2e1 }
+    ]
+  },
+  "theme": null
+}

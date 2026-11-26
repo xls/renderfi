@@ -1,0 +1,53 @@
+name Python
+aliases python py pyw pyi
+comment #
+brackets () [] {}
+pairs () [] {} "" ''
+indent : { ( [
+fold indent
+keyword and as assert async await break class continue def del elif else except finally for from global if import in is lambda match case nonlocal not or pass raise return try while with yield
+type int float str bool bytes list dict set tuple object type complex frozenset bytearray
+constant True False None self cls
+call function
+
+state main
+  #.*                           comment
+  [rRbBuUfF]{0,2}"""            string push tdq
+  [rRbBuUfF]{0,2}'''            string push tsq
+  [rRbBuUfF]{0,2}"              string push dq
+  [rRbBuUfF]{0,2}'              string push sq
+  @[A-Za-z_][\w.]*              attribute
+  0[xX][0-9a-fA-F_]+            number
+  0[bB][01_]+                   number
+  0[oO][0-7_]+                  number
+  ([0-9][0-9_]*\.?[0-9_]*|\.[0-9]+)([eE][+-]?[0-9]+)?[jJ]?  number
+  __[A-Za-z_]+__                function
+  [A-Z][A-Za-z0-9_]*            word=type
+  [A-Za-z_]\w*                  word
+  [{}()\[\]]                    punctuation
+  [;,.:]                        punctuation
+  [-+*/%=<>!&|^~@]+             operator
+
+state tdq string
+  \\.                           escape
+  """                           string pop
+  [^"\\]+                       string
+  "                             string
+
+state tsq string
+  \\.                           escape
+  '''                           string pop
+  [^'\\]+                       string
+  '                             string
+
+state dq string line
+  \\.                           escape
+  \{[^}]*\}                     variable
+  "                             string pop
+  [^"\\{]+                      string
+
+state sq string line
+  \\.                           escape
+  \{[^}]*\}                     variable
+  '                             string pop
+  [^'\\{]+                      string

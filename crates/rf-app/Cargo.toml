@@ -22,3 +22,6 @@ rf-d3d12 = { path = "../rf-d3d12" }
 
 [target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
 rf-vulkan = { path = "../rf-vulkan" }
+
+[dev-dependencies]
+rf-render = { path = "../rf-render" }

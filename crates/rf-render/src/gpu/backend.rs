@@ -8,12 +8,12 @@
 //!
 //! A backend (rf-vulkan, rf-metal, rf-d3d12) keeps only the calls into its API.
 
-use super::{Atlas, Batch, BuildStats, Frame, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
+use super::{Atlas, Batch, BuildStats, Clip, EVERYTHING, Frame, Instance, NO_PAGE, Page, TARGET_PAGE, TargetRenderer};
 use crate::Surface;
 use rf_trace::{Lane, LaneKind, Site};
 use std::time::Instant;
 use crate::scene3d::{Draw3d, Scene3d};
-use crate::soft3d::{Mat4, Mesh, local_light, mat_mul};
+use crate::soft3d::{Mat4, Mesh, mat_mul, normal_matrix, unit_light};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -80,6 +80,18 @@ impl FrameRing {
         let slot = self.next;
         self.next = (slot + 1) % FRAMES_IN_FLIGHT;
         slot
+    }
+
+    /// The slot used longest ago: the one the next `advance` gives.
+    pub fn oldest(&self) -> usize {
+        self.next
+    }
+
+    /// Every slot, the one used longest ago first: the order the GPU
+    /// finishes their frames in.
+    pub fn oldest_first(&self) -> impl Iterator<Item = usize> + use<> {
+        let oldest = self.oldest();
+        (0..FRAMES_IN_FLIGHT).map(move |i| (oldest + i) % FRAMES_IN_FLIGHT)
     }
 }
 
@@ -257,12 +269,14 @@ pub struct TargetState<T, P> {
     /// The texture has content the UI can show.
     pub ready: bool,
     pub dirty: bool,
+    /// The smaller mip levels hold the content of the first one.
+    pub mipmapped: bool,
     pub fill: TargetFill<P>,
 }
 
 impl<T, P> Default for TargetState<T, P> {
     fn default() -> Self {
-        TargetState { texture: None, width: 0, height: 0, ready: false, dirty: false, fill: TargetFill::None }
+        TargetState { texture: None, width: 0, height: 0, ready: false, dirty: false, mipmapped: false, fill: TargetFill::None }
     }
 }
 
@@ -272,22 +286,30 @@ impl<T, P> TargetState<T, P> {
         self.dirty && !matches!(self.fill, TargetFill::None)
     }
 
-    /// The target was drawn.
+    /// The target was drawn: its first mip level has new content.
     pub fn filled(&mut self) {
-        (self.ready, self.dirty) = (true, false);
+        (self.ready, self.dirty, self.mipmapped) = (true, false, false);
     }
 }
 
-/// What a dirty target needs in this frame: given to the backend's closure
-/// by [`TargetTable::fill_shown`].
+/// What a target needs in this frame: given to the backend's closure by
+/// [`TargetTable::fill_shown`].
 pub struct FillJob<'a, T, P> {
     pub texture: &'a T,
     pub width: u32,
     pub height: u32,
     /// False the first time and after a resize: the texture has no content.
     pub ready: bool,
-    /// Never `TargetFill::None`.
-    pub fill: &'a mut TargetFill<P>,
+    pub work: TargetWork<'a, P>,
+}
+
+/// The two things a frame can do to a target before the UI pass.
+pub enum TargetWork<'a, P> {
+    /// Run the scene or the custom renderer (never `TargetFill::None`).
+    Fill(&'a mut TargetFill<P>),
+    /// Make the smaller mip levels from the first one: the frame shows the
+    /// target smaller than it is.
+    Mipmaps,
 }
 
 /// The render targets of a backend by name, with the rules of
@@ -322,25 +344,32 @@ impl<T, P> TargetTable<T, P> {
     /// - `shown` is `Builder::targets`. `bindings` gets, for each of them,
     ///   what the UI pass binds to show it: `binding(texture)`, or `empty`
     ///   (a transparent texture) for a target without content.
+    /// - `minified` is `Builder::targets_minified`: which of them the frame
+    ///   shows smaller than they are.
     /// - `usable(texture)` is false for the texture the frame itself draws
     ///   into: a target cannot show itself.
-    /// - `fill(job)` records the pass that fills one target. An error stops
-    ///   the frame; the target still counts as drawn, so a failing scene is
-    ///   not tried again in every frame.
+    /// - `work(job)` records the pass that fills one target, or the commands
+    ///   that make its mipmaps. An error stops the frame; the target still
+    ///   counts as drawn, so a failing scene is not tried again in every frame.
+    ///
+    /// Mipmaps are made only for a target that is shown smaller and whose
+    /// content changed since they were last made.
     ///
     /// Returns how many targets were filled.
+    #[allow(clippy::too_many_arguments)]
     pub fn fill_shown<B: Copy, E>(
         &mut self,
         shown: &[Arc<crate::Image>],
+        minified: &[bool],
         bindings: &mut Vec<B>,
         empty: B,
         usable: impl Fn(&T) -> bool,
         binding: impl Fn(&T) -> B,
-        mut fill: impl FnMut(FillJob<T, P>) -> Result<(), E>,
+        mut work: impl FnMut(FillJob<T, P>) -> Result<(), E>,
     ) -> Result<usize, E> {
         bindings.clear();
         let mut filled = 0;
-        for image in shown {
+        for (image, minified) in shown.iter().zip(minified) {
             let target = image.target_name().and_then(|name| self.map.get_mut(&**name));
             let Some(target) = target else {
                 bindings.push(empty);
@@ -350,12 +379,16 @@ impl<T, P> TargetTable<T, P> {
                 bindings.push(empty);
                 continue;
             };
-            if target.dirty && !matches!(target.fill, TargetFill::None) {
-                let job = FillJob { texture, width: target.width, height: target.height, ready: target.ready, fill: &mut target.fill };
-                let drawn = fill(job);
-                (target.ready, target.dirty) = (true, false);
+            let (width, height) = (target.width, target.height);
+            if target.needs_fill() {
+                let drawn = work(FillJob { texture, width, height, ready: target.ready, work: TargetWork::Fill(&mut target.fill) });
+                (target.ready, target.dirty, target.mipmapped) = (true, false, false);
                 drawn?;
                 filled += 1;
+            }
+            if *minified && target.ready && !target.mipmapped {
+                target.mipmapped = true;
+                work(FillJob { texture, width, height, ready: true, work: TargetWork::Mipmaps })?;
             }
             bindings.push(if target.ready { binding(texture) } else { empty });
         }
@@ -375,7 +408,7 @@ impl<T, P> TargetTable<T, P> {
     pub fn set_texture(&mut self, name: &str, texture: T, width: u32, height: u32) -> Option<T> {
         let target = self.entry(name);
         let old = target.texture.replace(texture);
-        (target.width, target.height, target.ready, target.dirty) = (width, height, false, true);
+        (target.width, target.height, target.ready, target.dirty, target.mipmapped) = (width, height, false, true, false);
         old
     }
 
@@ -409,6 +442,35 @@ impl<T, P> TargetTable<T, P> {
     }
 }
 
+/// For a backend without a command that scales one mip level into the next
+/// (Direct3D 12): the frame data to draw a target's mipmaps with the UI
+/// pipeline. Level `i + 1` is level `i` drawn at half the size.
+///
+/// Instance `i` is the quad for level `i + 1`: a `KIND_TARGET` over the
+/// whole level. Draw it into that level with a viewport of the level's size
+/// (`mip::level_size`), with level `i` alone bound as the color texture.
+/// The quad reads the middle of each 2x2 block of level `i`: their mean.
+/// Every instance uses the one clip entry, which cuts nothing.
+pub fn mipmap_quads(width: u32, height: u32) -> (Vec<Instance>, Clip) {
+    let quad = |level: u32| {
+        let (w, h) = crate::mip::level_size(width, height, level);
+        Instance { rect: [0.0, 0.0, w as f32, h as f32], color0: 0xFFFF_FFFF, kind: super::KIND_TARGET, ..Instance::default() }
+    };
+    let clip = Clip {
+        bounds: EVERYTHING,
+        round: EVERYTHING,
+        local: EVERYTHING,
+        transform: [1.0, 0.0, 0.0, 1.0],
+        offset: [0.0; 2],
+        radius: 0.0,
+        transformed: 0.0,
+        round_space: [1.0, 0.0, 0.0, 1.0],
+        round_offset: [0.0; 2],
+        spare: [0.0; 2],
+    };
+    ((1..crate::mip::level_count(width, height)).map(quad).collect(), clip)
+}
+
 // ---- the built-in 3D pipeline ---------------------------------------------------
 
 /// Bytes of one vertex of the 3D pipeline: position and normal, three floats each.
@@ -426,6 +488,7 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<f32> {
 
 /// What changes per draw call of the 3D pipeline (the push constants of
 /// shaders/mesh3d.vert, the uniforms of the other shader languages).
+/// 128 bytes: the most push constants every Vulkan GPU has.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MeshPush {
@@ -433,14 +496,21 @@ pub struct MeshPush {
     pub mvp: Mat4,
     /// Straight alpha r g b a.
     pub color: [f32; 4],
-    /// xyz: the light's direction in model space; w: 1 = lit, 0 = unlit.
-    pub light: [f32; 4],
+    /// Three rows. xyz: a row of the normal matrix (`soft3d::normal_matrix`:
+    /// mesh normals to world space). w: one part of the light's unit
+    /// direction in world space (x in row 0, y in row 1, z in row 2); all
+    /// three are 0 for an unlit draw.
+    pub normal: [[f32; 4]; 3],
 }
+
+const _: () = assert!(size_of::<MeshPush>() == 128);
 
 impl MeshPush {
     pub fn new(view_projection: &Mat4, draw: &Draw3d, light: [f32; 3]) -> MeshPush {
-        let [x, y, z] = local_light(&draw.model, light);
-        MeshPush { mvp: mat_mul(view_projection, &draw.model), color: straight_rgba(draw.color), light: [x, y, z, if draw.lit { 1.0 } else { 0.0 }] }
+        let rows = normal_matrix(&draw.model);
+        let light = if draw.lit { unit_light(light) } else { [0.0; 3] };
+        let row = |i: usize| [rows[i][0], rows[i][1], rows[i][2], light[i]];
+        MeshPush { mvp: mat_mul(view_projection, &draw.model), color: straight_rgba(draw.color), normal: [row(0), row(1), row(2)] }
     }
 }
 
@@ -865,9 +935,14 @@ mod tests {
         let frame: Vec<Arc<Image>> = ["scene", "plain", "missing", "self"].iter().map(|n| Arc::new(Image::target(n, 8, 8))).collect();
         let mut bindings = Vec::new();
         let mut calls = Vec::new();
+        let minified = std::cell::Cell::new([false; 4]);
+        let mipmaps = std::cell::RefCell::new(Vec::new());
         let run = |t: &mut TargetTable<u32, ()>, bindings: &mut Vec<u32>, calls: &mut Vec<(u32, bool)>| {
-            t.fill_shown(&frame, bindings, 0, |tex| *tex != 3, |tex| *tex * 10, |job| {
-                calls.push((*job.texture, job.ready));
+            t.fill_shown(&frame, &minified.get(), bindings, 0, |tex| *tex != 3, |tex| *tex * 10, |job| {
+                match job.work {
+                    TargetWork::Fill(_) => calls.push((*job.texture, job.ready)),
+                    TargetWork::Mipmaps => mipmaps.borrow_mut().push(*job.texture),
+                }
                 Ok::<(), ()>(())
             })
         };
@@ -880,12 +955,33 @@ mod tests {
         t.map.get_mut("plain").unwrap().filled();
         t.mark_dirty("scene");
         assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(1));
-        assert_eq!((bindings, calls), (vec![10, 20, 0, 0], vec![(1, false), (1, true)]));
+        assert_eq!((bindings.clone(), calls.clone()), (vec![10, 20, 0, 0], vec![(1, false), (1, true)]));
+        // Mipmaps: only for a target shown smaller, once per new content,
+        // and never for one without content.
+        assert!(mipmaps.borrow().is_empty(), "no frame showed a target smaller so far");
+        minified.set([true, false, true, true]);
+        assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(0));
+        assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(0));
+        assert_eq!(*mipmaps.borrow(), [1]);
         t.mark_dirty("scene");
-        let failed = t.fill_shown(&frame, &mut Vec::new(), 0, |_| true, |tex| *tex, |_| Err("no"));
+        assert_eq!(run(&mut t, &mut bindings, &mut calls), Ok(1));
+        assert_eq!(*mipmaps.borrow(), [1, 1], "made again after the fill");
+        t.mark_dirty("scene");
+        let failed = t.fill_shown(&frame, &[false; 4], &mut Vec::new(), 0, |_| true, |tex| *tex, |_| Err("no"));
         assert_eq!(failed, Err("no"));
         assert!(!t.map["scene"].dirty, "a failed fill is not tried again");
         assert!(t.room_for("new").is_ok());
+    }
+
+    #[test]
+    fn mipmap_quads_cover_each_level() {
+        let (quads, clip) = mipmap_quads(40, 12);
+        // 40x12, then 20x6, 10x3, 5x1, 2x1, 1x1
+        let sizes: Vec<[f32; 2]> = quads.iter().map(|q| [q.rect[2], q.rect[3]]).collect();
+        assert_eq!(sizes, [[20.0, 6.0], [10.0, 3.0], [5.0, 1.0], [2.0, 1.0], [1.0, 1.0]]);
+        assert!(quads.iter().all(|q| (q.kind, q.clip, q.radius, q.color0) == (crate::gpu::KIND_TARGET, 0, 0.0, 0xFFFF_FFFF)));
+        assert_eq!((clip.transformed, clip.bounds), (0.0, EVERYTHING));
+        assert!(mipmap_quads(1, 1).0.is_empty());
     }
 
     #[test]
@@ -894,6 +990,11 @@ mod tests {
         let slots: Vec<usize> = (0..FRAMES_IN_FLIGHT * 2).map(|_| ring.advance()).collect();
         assert_eq!(slots[..FRAMES_IN_FLIGHT], slots[FRAMES_IN_FLIGHT..]);
         assert_eq!(slots[0], 0);
+        // the next frame takes the slot used longest ago
+        let last = ring.advance();
+        let order: Vec<usize> = ring.oldest_first().collect();
+        assert_eq!((order.len(), *order.last().unwrap()), (FRAMES_IN_FLIGHT, last));
+        assert_eq!((ring.oldest(), ring.advance()), (order[0], order[0]));
     }
 
     /// GPU frames at a known truth (GPU clock = CPU clock + 5 s), placed

@@ -432,3 +432,20 @@ fn bundles_are_not_watched() {
     ui.set_stylesheet_file("a", "a.css").unwrap();
     assert!(ui.assets.watch.thread.is_none());
 }
+
+#[test]
+fn app_files_load_on_a_thread_and_arrive_as_events() {
+    let mut ui = ui_with(&[("src/main.rs", b"fn main() {}")]);
+    let root = ui.add(None, "box", "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.load_file("src/main.rs").unwrap();
+    ui.load_file("src/missing.rs").unwrap();
+    assert!(ui.load_file("../out.rs").is_err());
+    let mut got = Vec::new();
+    wait(&mut ui, |ui| {
+        got.extend(ui.asset_events().into_iter().filter(|e| matches!(e, AssetEvent::File { .. })));
+        got.len() == 2
+    });
+    assert!(got.contains(&AssetEvent::File { path: "src/main.rs".into(), data: Ok(Arc::from(&b"fn main() {}"[..])) }));
+    assert!(got.iter().any(|e| matches!(e, AssetEvent::File { path, data: Err(_) } if path == "src/missing.rs")));
+}

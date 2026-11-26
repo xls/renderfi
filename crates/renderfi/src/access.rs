@@ -28,7 +28,9 @@ pub struct AccessNode {
     pub value: Option<String>,
     /// A text field with more than one line (a textarea).
     pub multiline: bool,
-    /// Window coordinates (logical px).
+    /// Where it is on screen: window coordinates (logical px), scrolled
+    /// and transformed like the picture (for a node that is turned, the
+    /// upright box around it).
     pub bounds: Rect,
     pub focused: bool,
     pub disabled: bool,
@@ -112,11 +114,11 @@ impl Ui {
         rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
         let active = self.active_descendant();
-        let node = self.access_role(root).and_then(|r| self.access_node(root, r, active, (0.0, 0.0)));
-        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active, self.scroll_offset(root));
-        kids.extend(self.native_access(root, (0.0, 0.0))); // the parts inside a native widget (native.rs)
+        let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
+        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
+        kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
         // the root is a plain box: a group around everything
-        let mut n = node.unwrap_or_else(|| AccessNode::new(root, "group".into(), self.layout(root).map_or_else(Rect::default, |l| l.rect)));
+        let mut n = node.unwrap_or_else(|| AccessNode::new(root, "group".into(), self.screen_rect(root).unwrap_or_default()));
         n.children = kids;
         Some(n)
     }
@@ -126,7 +128,7 @@ impl Ui {
     /// (call `update` first). Empty when it has none.
     pub fn accessible_name(&self, node: NodeId) -> String {
         let role = self.access_role(node).unwrap_or_else(|| "group".into());
-        self.access_node(node, role, None, (0.0, 0.0)).map(|n| n.name).unwrap_or_default()
+        self.access_node(node, role, None).map(|n| n.name).unwrap_or_default()
     }
 
     pub fn dump_accessibility(&self) -> String {
@@ -188,9 +190,8 @@ impl Ui {
 
     /// The accessible nodes below `node`. Inside a leaf (`in_leaf`), plain
     /// text is left out: it is already the leaf's name or value. Inert
-    /// nodes, and nodes outside the active focus scope, are left out. `off` is the
-    /// scroll of `node` and the nodes above it: bounds are where nodes show.
-    fn access_children(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>, off: (f32, f32)) -> Vec<AccessNode> {
+    /// nodes, and nodes outside the active focus scope, are left out.
+    fn access_children(&self, node: NodeId, in_leaf: bool, active: Option<NodeId>) -> Vec<AccessNode> {
         let mut out = Vec::new();
         let Some(n) = self.ctx.node(node) else { return out };
         let scope = self.modal_scope();
@@ -200,19 +201,17 @@ impl Ui {
             if !visible || outside {
                 continue;
             }
-            let (sx, sy) = self.scroll_offset(c);
-            let inner = (off.0 + sx, off.1 + sy);
             match self.access_role(c) {
                 Some(role) if in_leaf && role == "text" => {}
                 Some(role) => {
                     let leaf = is_leaf(&role);
-                    if let Some(mut a) = self.access_node(c, role, active, off) {
-                        a.children = self.access_children(c, leaf, active, inner);
-                        a.children.extend(self.native_access(c, off)); // the parts inside a native widget (native.rs)
+                    if let Some(mut a) = self.access_node(c, role, active) {
+                        a.children = self.access_children(c, leaf, active);
+                        a.children.extend(self.native_access(c)); // the parts inside a native widget (native.rs)
                         out.push(a);
                     }
                 }
-                None => out.extend(self.access_children(c, in_leaf, active, inner)),
+                None => out.extend(self.access_children(c, in_leaf, active)),
             }
         }
         out
@@ -258,9 +257,9 @@ impl Ui {
     }
 
     /// The accessible node for `node` with its `role` (from `access_role`).
-    /// `active`: the focused node's active descendant. `off`: the scroll
-    /// of the nodes above it.
-    fn access_node(&self, node: NodeId, role: String, active: Option<NodeId>, off: (f32, f32)) -> Option<AccessNode> {
+    /// `active`: the focused node's active descendant. Its bounds are where
+    /// the node is on screen: scrolled and transformed like the picture.
+    fn access_node(&self, node: NodeId, role: String, active: Option<NodeId>) -> Option<AccessNode> {
         let l = self.layout(node)?;
         let mut actions = Vec::new();
         if self.has_handler(node, atoms::ON_CLICK) {
@@ -334,8 +333,7 @@ impl Ui {
             Some(Value::Int(i)) if *i >= 0 => Some((*i).min(u32::MAX as i64) as u32),
             _ => None,
         };
-        let r = l.rect;
-        let mut n = AccessNode::new(node, role, Rect::new(r.x - off.0, r.y - off.1, r.width, r.height));
+        let mut n = AccessNode::new(node, role, self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, l.rect));
         n.name = name;
         n.description = described.map(|d| self.text_content(d)).unwrap_or_default();
         n.value = value;

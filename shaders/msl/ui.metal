@@ -2,7 +2,7 @@
 // of shaders/ui.vert and shaders/ui.frag. Read the comments there; here only
 // what differs is explained.
 //
-// KEEP IN SYNC with the GLSL (and the HLSL, when there is one). The same
+// KEEP IN SYNC with the GLSL and the HLSL (shaders/hlsl/ui.*.hlsl). The same
 // functions, in the same order, with the same math:
 //
 //   ui.vert:  premultiply, main (here: ui_vertex)
@@ -28,6 +28,9 @@
 //   textures are y down, as in Vulkan.
 // - GLSL globals (the varyings, the textures, `inverse`) are parameters, and
 //   `lcd_text` returns its two results in a struct: no references are used.
+// - The sampler of render targets is declared here (`target_sampler`,
+//   trilinear). `textureGrad` is `sample` with `gradient2d`, `textureLod`
+//   is `sample` with `level`.
 //
 // Buffers: 0 = instances (vertex), 1 = the clip table (vertex; fragment
 // with TRANSFORMS), 2 = the viewport size (vertex).
@@ -39,9 +42,9 @@ using namespace metal;
 // One quad: rf-render::gpu::Instance, 48 bytes.
 struct Instance {
     packed_float4 rect;   // x0 y0 x1 y1
-    float radius;         // corner radius (the coverage exponent for glyphs)
+    float radius;         // corner radius (glyphs: the coverage exponent; targets: 1 = use mipmaps)
     float border_width;
-    uint color0;          // straight alpha 0xAARRGGBB
+    uint color0;          // straight alpha 0xAARRGGBB (color sprites and targets: the tint)
     uint color1;
     uint border_color;
     uint clip;            // index into the clip table
@@ -49,13 +52,15 @@ struct Instance {
     packed_ushort2 uv;    // top left texel in the atlas page
 };
 
-// The clip and the transform of a group of instances: rf-render::gpu::Clip, 80 bytes.
+// The clip and the transform of a group of instances: rf-render::gpu::Clip, 112 bytes.
 struct Clip {
     float4 bounds;    // device pixels: x0 y0 x1 y1
-    float4 round;     // local pixels: x0 y0 x1 y1 of the rounded clip
+    float4 round;     // x0 y0 x1 y1 of the rounded clip, in the pixels it was pushed in
     float4 local;     // local pixels: the clips inside the transform
     float4 transform; // local to device pixels: a b c d
     float4 rest;      // x y = e f of the transform, z = corner radius of `round`, w = 1 with a transform
+    float4 round_space; // device pixels to the pixels of `round`: a b c d
+    float4 round_rest;  // x y = e f of `round_space`
 };
 
 struct Varyings {
@@ -81,9 +86,11 @@ constant uint KIND_LCD = 5u;    // LCD text: `color` holds a coverage per channe
 constant uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 constant uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 constant uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
+constant uint KIND_JOIN_SHIFT = 10u;     // four bits from here: a tile shares its left, top, right, bottom edge
 
-// Render targets are stretched with linear filtering.
-constexpr sampler target_sampler(filter::linear, address::clamp_to_edge);
+// Render targets are stretched with linear filtering, between their
+// mipmaps too (trilinear) when they are shown smaller than they are.
+constexpr sampler target_sampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
 
 // ---- ui.vert ------------------------------------------------------------------
 
@@ -227,8 +234,18 @@ static float shadow_alpha(float2 p, float4 r, float radius, float sigma) {
     return clamp(value, 0.0, 1.0);
 }
 
-static float4 target_color(texture2d<float> color_page, float4 rect, float2 at) {
-    return color_page.sample(target_sampler, (at - rect.xy) / (rect.zw - rect.xy), level(0.0));
+// `in.shape.x` is 1 for a target shown smaller than it is: read from its
+// mipmaps. `dx` and `dy` say how far `at` moves from one pixel to the next.
+static float4 target_color(texture2d<float> color_page, Varyings in, float2 at, float2 dx, float2 dy) {
+    float2 size = in.rect.zw - in.rect.xy;
+    float2 uv = (at - in.rect.xy) / size;
+    float4 color;
+    if (in.shape.x > 0.0) {
+        color = color_page.sample(target_sampler, uv, gradient2d(dx / size, dy / size));
+    } else {
+        color = color_page.sample(target_sampler, uv, level(0.0));
+    }
+    return color * in.color0;
 }
 
 #ifdef TRANSFORMS
@@ -258,7 +275,13 @@ static float local_round_coverage(float4 inv, float2 q, float4 r, float radius) 
     return min(box, local_half_plane(inv, c / dist * sign(d), radius - dist));
 }
 
+// The tiles of a large image join with no seam: see the GLSL.
 static float4 filtered(texture2d<float> page, Varyings in, float2 q) {
+    uint join = in.kind >> KIND_JOIN_SHIFT;
+    int4 joined = int4(uint4(join & 1u, (join >> 1u) & 1u, (join >> 2u) & 1u, (join >> 3u) & 1u)); // left top right bottom
+    if ((joined.x != 0 && q.x < in.rect.x) || (joined.y != 0 && q.y < in.rect.y) || (joined.z != 0 && q.x >= in.rect.z) || (joined.w != 0 && q.y >= in.rect.w)) {
+        return float4(0.0);
+    }
     float2 f = q - in.rect.xy - 0.5; // in texels from the sprite's first texel center
     int2 base = int2(floor(f));
     float2 w = f - floor(f);
@@ -268,7 +291,7 @@ static float4 filtered(texture2d<float> page, Varyings in, float2 q) {
     for (int i = 0; i < 4; i++) {
         int2 o = int2(i & 1, i >> 1);
         int2 t = base + o;
-        if (all(t >= int2(0)) && all(t < size)) {
+        if (all(t >= -joined.xy) && all(t < size + joined.zw)) {
             float2 k = mix(1.0 - w, w, float2(o));
             sum += page.read(uint2(origin + t)) * (k.x * k.y);
         }
@@ -290,9 +313,9 @@ static float4 transformed(Varyings in, texture2d<float> mask, texture2d<float> c
         if (kind == KIND_MASK) {
             color = in.color0 * text_coverage(mask.read(uint2(int2(p) + in.texel)).r, in.shape.x);
         } else if (kind == KIND_TARGET) {
-            color = target_color(color_page, in.rect, p);
+            color = target_color(color_page, in, p, float2(1.0, 0.0), float2(0.0, 1.0));
         } else {
-            color = color_page.read(uint2(int2(p) + in.texel));
+            color = color_page.read(uint2(int2(p) + in.texel)) * in.color0;
         }
     } else if (kind == KIND_RECT) {
         float radius = in.shape.x;
@@ -314,11 +337,17 @@ static float4 transformed(Varyings in, texture2d<float> mask, texture2d<float> c
         float4 box = in.rect + float4(reach, reach, -reach, -reach);
         color = in.color0 * (sigma < 0.01 ? local_round_coverage(inv, q, box, in.shape.x) : shadow_alpha(q, box, in.shape.x, sigma));
     } else if (kind == KIND_TARGET) {
-        color = target_color(color_page, in.rect, q) * local_round_coverage(inv, q, in.rect, 0.0);
+        color = target_color(color_page, in, q, inv.xy, inv.zw) * local_round_coverage(inv, q, in.rect, 0.0);
     } else {
-        color = filtered(color_page, in, q);
+        color = filtered(color_page, in, q) * in.color0;
     }
-    float inside = min(local_round_coverage(inv, q, clip.local, 0.0), local_round_coverage(inv, q, in.clip_round, in.clip_radius));
+    float inside = local_round_coverage(inv, q, clip.local, 0.0);
+    // The rounded clip is in the pixels it was pushed in. A transform pushed
+    // after it does not change them: look at the clip from there, so its
+    // corners stay round at any angle.
+    inv = clip.round_space;
+    float2 in_round = inv.xy * p.x + inv.zw * p.y + clip.round_rest.xy;
+    inside = min(inside, local_round_coverage(inv, in_round, in.clip_round, in.clip_radius));
     return color * min(inside, box_coverage(p, in.clip_bounds));
 }
 
@@ -377,9 +406,9 @@ fragment FragmentOut ui_fragment(Varyings in [[stage_in]],
         float reach = 3.0 * sigma + 1.0;
         color = in.color0 * shadow_alpha(p, in.rect + float4(reach, reach, -reach, -reach), in.shape.x, sigma);
     } else if (in.kind == KIND_TARGET) {
-        color = target_color(color_page, in.rect, p);
+        color = target_color(color_page, in, p, float2(1.0, 0.0), float2(0.0, 1.0));
     } else {
-        color = color_page.read(uint2(int2(p) + in.texel));
+        color = color_page.read(uint2(int2(p) + in.texel)) * in.color0; // the tint: white with the opacity
     }
     float clip = min(box_coverage(p, in.clip_bounds), round_coverage(p, in.clip_round, in.clip_radius));
 #ifdef LCD

@@ -234,13 +234,14 @@ pub const D3D12_SHADER_VISIBILITY_VERTEX: i32 = 1;
 pub const D3D12_SHADER_VISIBILITY_PIXEL: i32 = 5;
 pub const D3D12_DESCRIPTOR_RANGE_TYPE_SRV: i32 = 0;
 pub const D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT: u32 = 1;
-pub const D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT: i32 = 0x14;
+pub const D3D12_FILTER_MIN_MAG_MIP_LINEAR: i32 = 0x15;
 pub const D3D12_TEXTURE_ADDRESS_MODE_CLAMP: i32 = 3;
 pub const D3D12_COMPARISON_FUNC_LESS_EQUAL: i32 = 4;
 pub const D3D12_COMPARISON_FUNC_ALWAYS: i32 = 8;
 pub const D3D12_FLOAT32_MAX: f32 = 3.402_823_5e38;
 
 pub const D3D12_SRV_DIMENSION_TEXTURE2D: i32 = 4;
+pub const D3D12_RTV_DIMENSION_TEXTURE2D: i32 = 4;
 pub const D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING: u32 = 0x1688;
 
 pub const D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA: i32 = 0;
@@ -664,6 +665,24 @@ pub struct D3D12_TEX2D_SRV {
     pub PlaneSlice: u32,
     pub ResourceMinLODClamp: f32,
     pub _union: [u32; 2],
+}
+
+/// `D3D12_RENDER_TARGET_VIEW_DESC` with the `Texture2D` member of its
+/// union. `_union` gives the union the size of the header's (16 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct D3D12_RENDER_TARGET_VIEW_DESC {
+    pub Format: i32,
+    pub ViewDimension: i32,
+    pub Texture2D: D3D12_TEX2D_RTV,
+    pub _union: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct D3D12_TEX2D_RTV {
+    pub MipSlice: u32,
+    pub PlaneSlice: u32,
 }
 
 #[repr(C)]

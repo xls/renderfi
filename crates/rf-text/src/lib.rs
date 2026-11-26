@@ -40,6 +40,7 @@ mod layout;
 mod reader;
 mod seq;
 pub mod system;
+pub mod words;
 
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
 pub use bytes::FontBytes;

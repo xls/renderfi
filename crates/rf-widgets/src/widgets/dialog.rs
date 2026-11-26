@@ -30,7 +30,7 @@
 //! `dialog-close` button; `dialog-backdrop` around a modal dialog.
 
 use super::{Anchor, Widgets, action, parts};
-use crate::tree::{add_type, ancestors, children, closest, copy_props, flag, is, parent, prop, root_rect, screen_rect, string, type_id};
+use crate::tree::{add_type, ancestors, children, closest, copy_props, flag, is, parent, prop, resting_rect, root_rect, string, type_id};
 use renderfi::{Action, Atom, Context, Error, Key, Kind as PropKind, NodeId, TypeId, Ui, Value, atoms};
 
 /// Seconds the closing animation of a dialog runs before it goes.
@@ -553,7 +553,7 @@ impl Widgets {
     /// Drag a floating dialog by its title bar (inside the window).
     fn drag_dialog(&mut self, ui: &mut Ui, dialog: NodeId, a: &Action) -> Result<(), Error> {
         let Some(i) = self.dialogs.iter().position(|d| d.node == dialog && d.backdrop.is_none() && d.closing.is_none()) else { return Ok(()) };
-        let Some(r) = screen_rect(ui, dialog) else { return Ok(()) };
+        let Some(r) = resting_rect(ui, dialog) else { return Ok(()) };
         if a.event == "drag-start" {
             self.dialogs[i].drag_from = (r.x, r.y);
         }

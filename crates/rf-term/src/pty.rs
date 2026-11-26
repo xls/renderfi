@@ -259,9 +259,13 @@ mod sys {
     }
 
     fn set_master_size(master: &File, size: Size) -> io::Result<()> {
+        set_fd_size(master.as_raw_fd(), size)
+    }
+
+    fn set_fd_size(fd: c_int, size: Size) -> io::Result<()> {
         let ws = Winsize { ws_row: size.rows, ws_col: size.cols, ws_xpixel: size.width_px, ws_ypixel: size.height_px };
         // SAFETY: the fd is open; TIOCSWINSZ reads one Winsize.
-        check(unsafe { ioctl(master.as_raw_fd(), TIOCSWINSZ, &ws as *const Winsize as *const c_void) })?;
+        check(unsafe { ioctl(fd, TIOCSWINSZ, &ws as *const Winsize as *const c_void) })?;
         Ok(())
     }
 
@@ -297,8 +301,13 @@ mod sys {
                 // Linux returns the error number, macOS -1 with errno set
                 return Err(if r > 0 { io::Error::from_raw_os_error(r) } else { io::Error::last_os_error() });
             }
-            set_master_size(&master, size)?;
             let slave = check(open(name.as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC))?;
+            // the size goes on the slave: macOS refuses TIOCSWINSZ on the
+            // master until the slave is open (ENOTTY); Linux takes either
+            if let Err(e) = set_fd_size(slave, size) {
+                close(slave);
+                return Err(e);
+            }
             let pid = fork();
             if pid < 0 {
                 let e = io::Error::last_os_error();

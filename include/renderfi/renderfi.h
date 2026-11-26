@@ -114,6 +114,9 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_NODE_BOX = 19,
     RF_STRUCTURE_TYPE_COMMAND = 20,
     RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES = 21,
+    RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC = 22,
+    RF_STRUCTURE_TYPE_CODE_MARKER = 23,
+    RF_STRUCTURE_TYPE_CODE_EVENT = 24,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -668,13 +671,15 @@ typedef struct RfRenderToPngInfo {
     float scale; /* Device pixels per logical pixel (e.g. 2.0 for HiDPI). */
 } RfRenderToPngInfo;
 
-/* Where a node is after the last rfUpdate: viewport coordinates in logical pixels, scrolling and transforms not applied. */
+/* Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */
 typedef struct RfNodeBox {
     RfStructureType sType;
     const void* pNext;
     RfRect borderBox; /* The border box (the same as rfGetLayout). */
     RfRect contentBox; /* Inside the border and the padding: where the children and the text go. */
     RfSize scrollSize; /* The size of the children's area (more than the content box when it scrolls). */
+    RfRect screenBox; /* The border box on screen: scrolled and transformed (for a turned node, the upright box around it). */
+    float toScreen[6]; /* From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it. */
 } RfNodeBox;
 
 /* Reflection data of an event a node type sends as an action. */
@@ -734,6 +739,104 @@ typedef struct RfExtensionProperties {
     size_t nameLength;
     uint32_t specVersion; /* The version of the extension. */
 } RfExtensionProperties;
+
+/* How bad a diagnostic is. */
+typedef enum RfCodeSeverity {
+    RF_CODE_SEVERITY_ERROR = 0, /* A red squiggle. */
+    RF_CODE_SEVERITY_WARNING = 1, /* A yellow squiggle. */
+    RF_CODE_SEVERITY_INFO = 2, /* A blue squiggle. */
+    RF_CODE_SEVERITY_HINT = 3, /* A thin gray line. */
+    RF_CODE_SEVERITY_MAX_ENUM = 0x7FFFFFFF
+} RfCodeSeverity;
+
+/* What a gutter marker shows. */
+typedef enum RfCodeMarkerKind {
+    RF_CODE_MARKER_BREAKPOINT = 0, /* A red dot. */
+    RF_CODE_MARKER_BREAKPOINT_DISABLED = 1, /* A hollow dot. */
+    RF_CODE_MARKER_BOOKMARK = 2, /* A bookmark. */
+    RF_CODE_MARKER_ADDED = 3, /* A line added since the last commit (a green bar). */
+    RF_CODE_MARKER_MODIFIED = 4, /* A changed line (a blue bar). */
+    RF_CODE_MARKER_DELETED = 5, /* Lines were deleted after this line (a red wedge). */
+    RF_CODE_MARKER_CURRENT = 6, /* The line where a debugger stopped. */
+    RF_CODE_MARKER_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfCodeMarkerKind;
+
+/* What the user did in a code editor (rfCodeEditorNextEvent). */
+typedef enum RfCodeEventType {
+    RF_CODE_EVENT_CHANGE = 0, /* The text changed: offset and removed (bytes), start and end (the replaced range in the text before) and text (the new text). Changes come in the order they were applied. */
+    RF_CODE_EVENT_RESYNC = 1, /* Many changes at once or a new text: read the whole text. */
+    RF_CODE_EVENT_CURSOR = 2, /* A caret or selection moved. */
+    RF_CODE_EVENT_SAVE = 3, /* Ctrl+S. */
+    RF_CODE_EVENT_COPY = 4, /* Ctrl+C: put text on the clipboard. */
+    RF_CODE_EVENT_CUT = 5, /* Ctrl+X: put text on the clipboard (it was removed). */
+    RF_CODE_EVENT_PASTE = 6, /* Ctrl+V: read the clipboard and call rfCodeEditorPaste. */
+    RF_CODE_EVENT_FIND = 7, /* Ctrl+F: show a find bar. */
+    RF_CODE_EVENT_REPLACE = 8, /* Ctrl+H: show a find and replace bar. */
+    RF_CODE_EVENT_COMPLETION = 9, /* A completion list is wanted at offset (trigger: the typed character, or 0). */
+    RF_CODE_EVENT_HOVER = 10, /* The pointer rests on offset. */
+    RF_CODE_EVENT_SIGNATURE = 11, /* Signature help is wanted at offset (trigger: an opening bracket or a comma). */
+    RF_CODE_EVENT_DEFINITION = 12, /* Go to the definition of what is at offset (Alt+click, F12). */
+    RF_CODE_EVENT_GUTTER_CLICK = 13, /* The marker column was clicked on line (toggle a breakpoint). */
+    RF_CODE_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
+} RfCodeEventType;
+
+/* A place in a code editor's text: line (from 0) and byte column. */
+typedef struct RfCodePosition {
+    uint32_t line;
+    uint32_t column; /* Bytes from the line start (UTF-8). */
+} RfCodePosition;
+
+/* A problem in the text: a squiggly line with a message on hover. */
+typedef struct RfCodeDiagnostic {
+    RfStructureType sType;
+    const void* pNext;
+    RfCodePosition start;
+    RfCodePosition end;
+    RfCodeSeverity severity;
+    const char* message;
+    size_t messageLength;
+    const char* source; /* Who found it (shown before the message), or NULL. */
+    size_t sourceLength;
+} RfCodeDiagnostic;
+
+/* A gutter marker. */
+typedef struct RfCodeMarker {
+    RfStructureType sType;
+    const void* pNext;
+    uint32_t line;
+    RfCodeMarkerKind kind;
+} RfCodeMarker;
+
+/* Lines that can fold: the first stays visible, the rest up to the last hide. */
+typedef struct RfCodeFoldRange {
+    uint32_t firstLine;
+    uint32_t lastLine;
+} RfCodeFoldRange;
+
+/* Replace the bytes start..end of the text with new text. */
+typedef struct RfCodeTextEdit {
+    uint64_t start;
+    uint64_t end;
+    const char* text;
+    size_t textLength;
+} RfCodeTextEdit;
+
+/* One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call. */
+typedef struct RfCodeEvent {
+    RfStructureType sType;
+    const void* pNext;
+    RfCodeEventType type;
+    uint64_t offset; /* The byte offset it is about (CHANGE: where the replaced range starts). */
+    uint64_t removed; /* CHANGE: bytes replaced. */
+    RfCodePosition start; /* CHANGE: the replaced range, in the text before the change. */
+    RfCodePosition end;
+    uint32_t startUtf16; /* CHANGE: the columns of start and end in UTF-16 code units (as language servers count). */
+    uint32_t endUtf16;
+    uint32_t line; /* GUTTER_CLICK: the line. */
+    uint32_t trigger; /* COMPLETION, SIGNATURE: the typed character (a code point), or 0. */
+    const char* text; /* CHANGE: the new text. COPY, CUT: the text for the clipboard. */
+    size_t textLength;
+} RfCodeEvent;
 
 /* ---- functions ---------------------------------------------------------- */
 
@@ -864,6 +967,17 @@ typedef RfResult (RF_CALL *PFN_rfGetNodeUserData)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfApplyCommands)(RfContext context, const RfCommand* pCommands, uint32_t commandCount, RfNode* pNodes);
 typedef RfVoidFunction (RF_CALL *PFN_rfGetProcAddress)(const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfEnumerateExtensions)(uint32_t* pCount, RfExtensionProperties* pProperties);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorRegister)(RfContext context);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorSetText)(RfContext context, RfNode node, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorGetText)(RfContext context, RfNode node, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorSetLanguage)(RfContext context, RfNode node, const char* language, size_t languageLength);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorSetDiagnostics)(RfContext context, RfNode node, const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorSetMarkers)(RfContext context, RfNode node, const RfCodeMarker* pMarkers, uint32_t markerCount);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorSetFoldRanges)(RfContext context, RfNode node, const RfCodeFoldRange* pRanges, uint32_t rangeCount);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorFold)(RfContext context, RfNode node, uint32_t line, RfBool32 fold);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorPaste)(RfContext context, RfNode node, const char* text, size_t textLength);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorApplyEdits)(RfContext context, RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorNextEvent)(RfContext context, RfNode node, RfCodeEvent* pEvent);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -1484,6 +1598,60 @@ RF_API RfVoidFunction RF_CALL rfGetProcAddress(const char* name, size_t nameLeng
  * pProperties (out, len=pCount, optional)
  */
 RF_API RfResult RF_CALL rfEnumerateExtensions(uint32_t* pCount, RfExtensionProperties* pProperties);
+
+/* Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. [thread: owner] */
+RF_API RfResult RF_CALL rfCodeEditorRegister(RfContext context);
+
+/* Give a code editor a new text (undo, folds and diagnostics start over). [thread: owner]
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfCodeEditorSetText(RfContext context, RfNode node, const char* text, size_t textLength);
+
+/* The whole text of a code editor. Valid until the next call of this function or a dump call. [thread: owner, read]
+ * pText (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfCodeEditorGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
+
+/* Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text. [thread: owner]
+ * language (in, len=languageLength)
+ */
+RF_API RfResult RF_CALL rfCodeEditorSetLanguage(RfContext context, RfNode node, const char* language, size_t languageLength);
+
+/* Set the diagnostics of a code editor (they replace the ones before). [thread: owner]
+ * pDiagnostics (in, len=diagnosticCount, optional)
+ */
+RF_API RfResult RF_CALL rfCodeEditorSetDiagnostics(RfContext context, RfNode node, const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount);
+
+/* Set the gutter markers of a code editor (they replace the ones before). [thread: owner]
+ * pMarkers (in, len=markerCount, optional)
+ */
+RF_API RfResult RF_CALL rfCodeEditorSetMarkers(RfContext context, RfNode node, const RfCodeMarker* pMarkers, uint32_t markerCount);
+
+/* Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation). [thread: owner]
+ * pRanges (in, len=rangeCount, optional)
+ */
+RF_API RfResult RF_CALL rfCodeEditorSetFoldRanges(RfContext context, RfNode node, const RfCodeFoldRange* pRanges, uint32_t rangeCount);
+
+/* Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed. [thread: owner]
+ * fold (in): 1 folds, 0 unfolds.
+ */
+RF_API RfResult RF_CALL rfCodeEditorFold(RfContext context, RfNode node, uint32_t line, RfBool32 fold);
+
+/* Paste text at every caret (one line per caret when the counts match). [thread: owner]
+ * text (in, len=textLength)
+ */
+RF_API RfResult RF_CALL rfCodeEditorPaste(RfContext context, RfNode node, const char* text, size_t textLength);
+
+/* Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step. [thread: owner]
+ * pEdits (in, len=editCount)
+ */
+RF_API RfResult RF_CALL rfCodeEditorApplyEdits(RfContext context, RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount);
+
+/* Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives. [thread: owner]
+ * pEvent (out)
+ */
+RF_API RfResult RF_CALL rfCodeEditorNextEvent(RfContext context, RfNode node, RfCodeEvent* pEvent);
 
 #ifdef __cplusplus
 }

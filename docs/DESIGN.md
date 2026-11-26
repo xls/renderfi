@@ -42,6 +42,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
   rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
   rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
+  rf-syntax     regex engine, grammar files, incremental highlighter (code-editor, markdown)
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -903,14 +904,27 @@ without old quirks such as floats or table layout.
   - It animates with `transition` and `@keyframes`. Lists with the same
     functions blend function by function, and `none` blends with any list.
     Lists with different functions switch at the end (CSS would blend the
-    matrices).
+    matrices). `transform-origin` animates too: its px and percent parts
+    blend each on their own.
   - A transform that only moves is an offset, like scrolling: boxes still
     snap to the pixel grid. Inside a rotation or a scale nothing snaps.
   - Cost: a node without a transform pays one property lookup when it is
     styled, and nothing when it is painted (§4).
-  - Not handled: `transform-origin` does not animate; code that reads a
-    node's box (debug overlay, accessibility bounds, widgets that place
-    popups or follow the pointer) sees the box before the transform.
+  - **Where a node is on screen.** `layout(node).rect` is the layout box:
+    not scrolled, not transformed. `Ui::node_to_screen(node)` is the
+    transform from those coordinates to the window (scroll offsets and
+    transforms at and above the node, as the picture is drawn),
+    `Ui::screen_to_node` the way back for a pointer position, and
+    `Ui::screen_rect` the box on screen. Everything that follows a node
+    uses them: the debug overlay, accessibility bounds, `Ui::activate`,
+    popups and tooltips next to a node, rf-testkit, and widgets that follow
+    the pointer (a slider in a popup that grows tracks the pointer).
+  - **A transform changed from code** in frame after frame (a node that
+    follows the pointer) has no transition to say that it animates. The
+    frame counts such changes per node (`animate::CodeMoves`, a list that
+    is nearly always empty): from the second change within 0.1 s the
+    transform is marked as animating, so renderers reuse their sprites
+    (§4). When the node rests, one more frame draws it sharp.
 - **Also now:** code reads custom properties with `Ui::css_var(node,
   "--name")`, so palettes for canvas drawings or a terminal live in CSS.
 - **Also now:** CSS Scroll Snap (`scroll-snap-type`, `scroll-snap-align`
@@ -1038,6 +1052,74 @@ Playwright (guide: docs/guide/testing.md):
 - A `Recorder` writes a live app's input as a script for `replay`
   (`RF_RECORD=file` in the modeler).
 
+### 2.10 The code editor (`rf_widgets::code`, `rf-syntax`)
+
+`code-editor` is a native widget in rf-widgets. It is not a built-in text
+field. A code editor needs many carets, its own rows (for folding), a
+gutter and popups. The text field has one caret and lays out every
+paragraph. The editor uses the public API only. Guide:
+`docs/guide/code-editor.md`.
+
+- **Text.** The text is an `rf_text::TextBuffer`. Every change goes
+  through one function (`Doc::replace_many`). It replaces the ranges from
+  the last to the first. After each range, the anchored data moves with
+  the text: line states, folds, diagnostics, markers, semantic tokens,
+  inlay hints and find matches. Only the changed lines are searched
+  again. The edits of all carets are one undo step. Typing runs merge.
+- **Highlighting** (`rf-syntax`, no dependencies). A grammar is a data
+  file. It has states with regex rules, word lists and trailing context.
+  The longest match wins. One NFA per state holds all its rules. A lazy
+  DFA runs it with one table lookup per ASCII byte.
+- **Line states.** The tokenizer keeps the state stack at each line end.
+  Each stack is interned to a `u32` and kept in a gap vector. After an
+  edit, the changed lines are tokenized again. The lines after them are
+  tokenized until one ends in its old state. From there, the stored states
+  are correct. A sorted list of edited lines handles edits far apart.
+- **Big files.** On open, only the lines in view are tokenized (at most
+  20,000 before a paint). Idle frames do the rest, 4 ms each. A line past
+  that point uses the stored state of the line before as a guess. The
+  same grammars color Markdown code blocks.
+- **Regex** (`rf_syntax::regex`). A parser makes a Thompson NFA. A lazy
+  DFA finds the lines with a match. A Pike VM finds the leftmost match
+  and its groups. The DFA keeps at most 4096 states, then starts again.
+  Nothing backtracks, so a search is linear in the text.
+- **Rows.** Each row is one line. Folded lines take no row. The folds
+  become merged hidden runs with prefix counts. Row to line, and back, is
+  a binary search. All rows have the same height. The view lays out and
+  draws only the rows in view, with one glyph run per color
+  (`Painter::draw_text_runs`).
+- **Minimap.** The minimap is made of tiles of 64 rows. Each tile is a
+  small image (`Painter::draw_image`). `Image::next` keeps the image id,
+  so backends upload only the changed tiles. An edit draws its rows
+  again. When lines come or go, the tiles after the edit are drawn again.
+- **Editor services.** The editor asks with events: completion, hover,
+  signature help and definition. The app answers through the API. A
+  language server client needs no editor changes. Change events have byte
+  offsets, line and byte column, and UTF-16 columns (for LSP).
+- **New engine hooks.** `Painter::draw_text_runs` and
+  `Painter::draw_image` are new. When no field is edited, pasted text
+  goes to a focused native widget (`Ui::insert_text`). rf-app sends typed
+  text to a focused native widget and turns on the input method for it.
+  `Ui::load_file` loads a document on a thread, so it never blocks.
+
+Measured on a Ryzen in release mode with the minimap on (`cargo run
+--release -p rf-widgets --example code_bench -- --all`). Each step is the
+input and one frame: styles, layout, the paint and the display list.
+
+| lines (size) | open + first frame | background tokenizing | typing | Enter | caret down | wheel step | Ctrl+D (next match) | typing at 200 carets | find a regex |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 (0.2 MB) | 0.8 ms | 7 ms | 0.075 ms | 0.15 ms | 0.07 ms | 0.07 ms | 0.09 ms | 0.92 ms | 1.6 ms |
+| 100,000 (2.2 MB) | 3.1 ms | 74 ms (16 idle frames) | 0.070 ms | 0.14 ms | 0.07 ms | 0.07 ms | 0.11 ms | 0.92 ms | 14 ms |
+| 1,000,000 (22 MB) | 33 ms | 723 ms (166 idle frames) | 0.076 ms | 0.16 ms | 0.06 ms | 0.07 ms | 0.10 ms | 0.97 ms | 134 ms |
+
+Typing, scrolling and Ctrl+D do not grow with the text. Before two fixes,
+typing cost 0.29 ms. The minimap made a 270 KB picture again for each key,
+and the paint tokenized each line twice. Now the minimap is in tiles and
+the paint keeps the tokens of each line.
+
+Not done yet: wrapped lines, tab stops, drawing inlay hints, embedded
+languages and find across line breaks.
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -1107,12 +1189,27 @@ older or equal minor version.
     that exact transform (sharp, cached). The display list marks a transform
     that is animating; its glyphs and paths reuse the untransformed sprites
     with bilinear filtering, so an animation draws no new sprites.
+  - A transform that only moves and does not animate is no transform for
+    the GPU builder: its commands are moved, like a nested list. Text
+    inside stays on the pixel grid, hinted and LCD (fatmap has the same
+    rule).
+  - Rounded clips keep their corners through any transform: a clip entry
+    says in which pixels the rounded clip was pushed (the inverse of the
+    transform of that moment), and the fragment shader looks at the
+    rounded rectangle from there.
+  - Images: an image larger than an atlas page is cut into tiles. Each
+    tile holds one texel of its neighbors and says which edges it shares,
+    so a filter reads across the edge and each pixel belongs to one tile:
+    no seam inside a rotation. An image shown smaller than it is, is read
+    from a smaller copy (`rf_render::mip`, on the CPU, for fatmap and for
+    the atlas alike). `Cmd::Image` has an opacity; the sprite's tint
+    carries it.
   - The fragment shader is compiled twice from one source. Batches with a
     transform use the variant with the transform code; all others use the
     plain one. (The code alone made every pixel about 10% slower, used or
     not.) A frame with a transform needs no extra draw call.
-  - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
-    nested transforms).
+  - Limits are listed in `rf-render::gpu` (a plain clip that is itself
+    rotated acts as its bounding box inside a further nested transform).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
   the system C compiler (no `cc` crate). It renders deterministically on every
   thread count and SIMD level, which makes it the reference for golden tests,
@@ -1208,6 +1305,24 @@ so the UI does not care where the pixels come from.
   a new size). It runs inside the frame's command buffer, before the UI
   pass. A frame without dirty targets does no target work, and a UI
   without targets pays nothing.
+- **Opacity.** The opacity of the image node (and of the nodes above it)
+  fades a target like app pixels, on the CPU and on the GPU: the quad's
+  tint carries it.
+- **Mipmaps.** A target's texture has all mip levels; only the first is
+  drawn into. A frame that shows a target smaller than it is makes the
+  smaller levels once after each fill, on the GPU: Vulkan scales level
+  into level (`vkCmdBlitImage`), Metal has a command for it
+  (`generateMipmapsForTexture:`), Direct3D 12 has none and draws each
+  level from the one before with the UI pipeline. The quad then reads
+  with trilinear filtering. Which targets need it is shared code
+  (`TargetTable::fill_shown`). A target shown at its size or larger (the
+  modeler's views) never pays for this.
+- **3D lighting** uses the normal matrix (`soft3d::normal_matrix`), so a
+  model stretched along one axis is lit right, on the CPU and in the
+  three shader languages.
+- **The end of a target.** `Ui::destroy_target` queues a job like a
+  drawing does; `run_target_job` frees the backend's texture. The app
+  calls nothing else.
 - **Vulkan details.** The texture is a color attachment while it is filled
   and is moved to the shader-read layout before the UI pass, with barriers
   that pass the validation layer's synchronization checks. The 3D pipeline
@@ -1295,6 +1410,9 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   fatmap does the same with a multiply and an add. LCD text falls back to
   gray when the GPU lacks the feature, when the target or the text is not
   opaque, when the stripe order is unknown, and (for `auto`) at scale 2 and up.
+  Inside a transform that only moves (and does not animate) text keeps its
+  exact pixel positions and stays LCD; inside one that turns, scales or
+  animates it is gray.
 - **Contrast**: blending is done on encoded colors (§4), which makes light
   text on dark look thin. The coverage is raised to a power below 1 for light
   text colors, and stems of small text are widened a little, sideways only
@@ -1306,11 +1424,20 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   (`geometricPrecision` turns hinting off for animated or zoomed text).
 - **The screen**: `Ui::set_subpixel_order` (C: `rfSetSubpixelOrder`). The
   platform layer reports it (`Window::subpixel`: Wayland `wl_output` geometry,
-  X11 `Xft.rgba`, or `RF_SUBPIXEL`).
+  X11 `Xft.rgba`, or `RF_SUBPIXEL`). It is per window: each window has its
+  own `Ui` and can be on another screen. `rf_app::follow_screen` passes it
+  on before every frame (`AppWindow::draw` and `Renderer::draw` call it),
+  and a window moved to a screen with other stripes draws again.
+- **Other scripts.** Zones are heights, so every glyph of a font with Latin
+  letters uses them (Cyrillic and Greek sit on the Latin rows). A font
+  without Latin is measured from its Cyrillic or Greek letters. CJK
+  ideographs have no x-height: the bottom and the top of the box they fill
+  are two more zones (`Zones::ideographic`, `ideographic_top`), measured
+  from a few ideographs with a bar at the edge of the box.
 
-Gaps: no TrueType bytecode and no horizontal hinting; zones are measured from
-Latin letters only (other scripts get stem fitting but no shared heights);
-transformed text should use `geometricPrecision` and gray smoothing.
+Gaps: no TrueType bytecode and no horizontal hinting; scripts other than
+Latin, Cyrillic, Greek and CJK get stem fitting but no shared heights (the
+`BASE` table is not read).
 
 ### 5.2 Colour glyphs (emoji)
 

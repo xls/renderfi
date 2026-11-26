@@ -61,7 +61,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Assets: bundles, includes, hot reload, async network loading | in progress |
 | Rich text editor (styled spans, lists, links, embeds) | planned |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
-| Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap) | planned |
+| Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
 | Markdown viewer | planned |
 | Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
 | Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |

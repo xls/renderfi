@@ -5,7 +5,9 @@
 //!
 //! - A target's texture is `TARGET_FORMAT` (BGRA8), premultiplied alpha like
 //!   every other UI texture, sampled with linear filtering. It lives on the
-//!   GPU only.
+//!   GPU only. It has all mip levels. Only the first is drawn into; the
+//!   smaller ones are made by Metal (`generateMipmapsForTexture:`) in a
+//!   frame that shows the target smaller than it is, and never otherwise.
 //! - A frame that shows a target makes its texture when it is missing or has
 //!   the wrong size (the image in the display list says the size).
 //! - Scenes and custom renderers of dirty targets run inside the frame's
@@ -17,10 +19,10 @@
 
 use crate::mesh3d::Mesh3d;
 use crate::mtl::{Error, STORAGE_PRIVATE, USAGE_RENDER_TARGET, USAGE_SHADER_READ};
-use rf_objc::{Id, Obj, Pool};
-use crate::{Attachment, Destination, FRAMES_IN_FLIGHT, MetalRenderer, TARGET_FORMAT};
+use rf_objc::{Id, Obj, Pool, msg};
+use crate::{Attachment, Destination, MetalRenderer, TARGET_FORMAT};
 use rf_render::DisplayList;
-use rf_render::gpu::{RenderTargets, TargetFill, TargetTable};
+use rf_render::gpu::{FRAMES_IN_FLIGHT, RenderTargets, TargetFill, TargetTable, TargetWork};
 use rf_render::scene3d::Scene3d;
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -45,7 +47,8 @@ pub struct TargetPass {
     pub device: *mut c_void,
     /// `id<MTLCommandBuffer>` of the frame.
     pub command_buffer: *mut c_void,
-    /// `id<MTLTexture>` of the target.
+    /// `id<MTLTexture>` of the target. It has mip levels; draw into the
+    /// first one (what a render pass does when it names no level).
     pub texture: *mut c_void,
     /// `MTLPixelFormat` of the texture.
     pub pixel_format: usize,
@@ -79,8 +82,9 @@ impl MetalRenderer {
         if self.targets.table.has_size(name, width, height) {
             return Ok(());
         }
+        self.targets.table.room_for(name).map_err(Error::Unsupported)?;
         let _pool = Pool::new();
-        let texture = self.gpu.texture(TARGET_FORMAT, width, height, USAGE_RENDER_TARGET | USAGE_SHADER_READ, 1, Some(STORAGE_PRIVATE))?;
+        let texture = self.gpu.texture_with(TARGET_FORMAT, width, height, USAGE_RENDER_TARGET | USAGE_SHADER_READ, 1, Some(STORAGE_PRIVATE), true)?;
         // a frame that still shows the old texture keeps it alive
         self.targets.table.set_texture(name, texture, width, height);
         Ok(())
@@ -160,42 +164,51 @@ impl MetalRenderer {
     /// cannot show itself. Returns how many targets were filled.
     pub(crate) fn fill_targets(&mut self, slot: usize, command_buffer: Id, attachment: Id) -> Result<usize, Error> {
         let empty = self.dummies[1].id(); // the transparent color texture
-        let targets = &mut self.targets;
-        targets.frame_textures.clear();
-        let mut filled = 0;
-        for shown in self.builder.targets() {
-            let target = shown.target_name().and_then(|name| targets.table.map.get_mut(&**name));
-            let texture = target.as_ref().and_then(|t| t.texture.as_ref()).map(Obj::id).filter(|texture| *texture != attachment);
-            let (Some(target), Some(texture)) = (target, texture) else {
-                targets.frame_textures.push(empty);
-                continue;
-            };
-            if target.needs_fill() {
+        let gpu = &self.gpu;
+        let Targets { table, mesh3d, frame_textures } = &mut self.targets;
+        table.fill_shown(
+            self.builder.targets(),
+            self.builder.targets_minified(),
+            frame_textures,
+            empty,
+            |texture| texture.id() != attachment,
+            Obj::id,
+            |job| {
+                let texture = job.texture.id();
+                let fill = match job.work {
+                    TargetWork::Fill(fill) => fill,
+                    TargetWork::Mipmaps => {
+                        // a texture of one pixel has no smaller level to make
+                        if job.width.max(job.height) > 1 {
+                            unsafe {
+                                let blit = msg![Id: command_buffer, "blitCommandEncoder"];
+                                msg![(): blit, "generateMipmapsForTexture:", texture => Id];
+                                msg![(): blit, "endEncoding"];
+                            }
+                        }
+                        return Ok(());
+                    }
+                };
                 let pass = TargetPass {
-                    device: self.gpu.device.id(),
+                    device: gpu.device.id(),
                     command_buffer,
                     texture,
                     pixel_format: TARGET_FORMAT,
-                    width: target.width,
-                    height: target.height,
+                    width: job.width,
+                    height: job.height,
                     frame_index: slot as u32,
                     frames_in_flight: FRAMES_IN_FLIGHT as u32,
                 };
-                let drawn = match &mut target.fill {
-                    TargetFill::Scene(scene) => targets.mesh3d.as_mut().expect("made by prepare_targets").draw(&self.gpu, &pass, scene),
+                match fill {
+                    TargetFill::Scene(scene) => mesh3d.as_mut().expect("made by prepare_targets").draw(gpu, &pass, scene),
                     TargetFill::Custom(renderer) => {
                         renderer(&pass);
                         Ok(())
                     }
                     TargetFill::None => Ok(()),
-                };
-                target.filled();
-                drawn?;
-                filled += 1;
-            }
-            targets.frame_textures.push(if target.ready { texture } else { empty });
-        }
-        Ok(filled)
+                }
+            },
+        )
     }
 }
 

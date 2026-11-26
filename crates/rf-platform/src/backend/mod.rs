@@ -105,6 +105,8 @@ pub trait BackendImpl {
     /// See `Platform::inject_appearance`. Only the headless backend
     /// takes it.
     fn inject_appearance(&mut self, _appearance: Appearance) {}
+    /// See `Platform::inject_subpixel`. Only the headless backend takes it.
+    fn inject_subpixel(&mut self, _window: WindowId, _subpixel: Subpixel) {}
     /// See `Platform::set_app_handler`.
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
         drop(handler);

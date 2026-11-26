@@ -119,6 +119,9 @@ pub const RF_STRUCTURE_TYPE_EVENT_INFO: RfStructureType = 18;
 pub const RF_STRUCTURE_TYPE_NODE_BOX: RfStructureType = 19;
 pub const RF_STRUCTURE_TYPE_COMMAND: RfStructureType = 20;
 pub const RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES: RfStructureType = 21;
+pub const RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC: RfStructureType = 22;
+pub const RF_STRUCTURE_TYPE_CODE_MARKER: RfStructureType = 23;
+pub const RF_STRUCTURE_TYPE_CODE_EVENT: RfStructureType = 24;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -900,7 +903,7 @@ pub struct RfRenderToPngInfo {
     pub scale: f32,
 }
 
-/// Where a node is after the last rfUpdate: viewport coordinates in logical pixels, scrolling and transforms not applied.
+/// Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RfNodeBox {
@@ -912,6 +915,10 @@ pub struct RfNodeBox {
     pub contentBox: RfRect,
     /// The size of the children's area (more than the content box when it scrolls).
     pub scrollSize: RfSize,
+    /// The border box on screen: scrolled and transformed (for a turned node, the upright box around it).
+    pub screenBox: RfRect,
+    /// From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it.
+    pub toScreen: [f32; 6],
 }
 
 /// Reflection data of an event a node type sends as an action.
@@ -999,6 +1006,144 @@ pub struct RfExtensionProperties {
     pub nameLength: usize,
     /// The version of the extension.
     pub specVersion: u32,
+}
+
+/// How bad a diagnostic is.
+pub type RfCodeSeverity = i32;
+/// A red squiggle.
+pub const RF_CODE_SEVERITY_ERROR: RfCodeSeverity = 0;
+/// A yellow squiggle.
+pub const RF_CODE_SEVERITY_WARNING: RfCodeSeverity = 1;
+/// A blue squiggle.
+pub const RF_CODE_SEVERITY_INFO: RfCodeSeverity = 2;
+/// A thin gray line.
+pub const RF_CODE_SEVERITY_HINT: RfCodeSeverity = 3;
+
+/// What a gutter marker shows.
+pub type RfCodeMarkerKind = i32;
+/// A red dot.
+pub const RF_CODE_MARKER_BREAKPOINT: RfCodeMarkerKind = 0;
+/// A hollow dot.
+pub const RF_CODE_MARKER_BREAKPOINT_DISABLED: RfCodeMarkerKind = 1;
+/// A bookmark.
+pub const RF_CODE_MARKER_BOOKMARK: RfCodeMarkerKind = 2;
+/// A line added since the last commit (a green bar).
+pub const RF_CODE_MARKER_ADDED: RfCodeMarkerKind = 3;
+/// A changed line (a blue bar).
+pub const RF_CODE_MARKER_MODIFIED: RfCodeMarkerKind = 4;
+/// Lines were deleted after this line (a red wedge).
+pub const RF_CODE_MARKER_DELETED: RfCodeMarkerKind = 5;
+/// The line where a debugger stopped.
+pub const RF_CODE_MARKER_CURRENT: RfCodeMarkerKind = 6;
+
+/// What the user did in a code editor (rfCodeEditorNextEvent).
+pub type RfCodeEventType = i32;
+/// The text changed: offset and removed (bytes), start and end (the replaced range in the text before) and text (the new text). Changes come in the order they were applied.
+pub const RF_CODE_EVENT_CHANGE: RfCodeEventType = 0;
+/// Many changes at once or a new text: read the whole text.
+pub const RF_CODE_EVENT_RESYNC: RfCodeEventType = 1;
+/// A caret or selection moved.
+pub const RF_CODE_EVENT_CURSOR: RfCodeEventType = 2;
+/// Ctrl+S.
+pub const RF_CODE_EVENT_SAVE: RfCodeEventType = 3;
+/// Ctrl+C: put text on the clipboard.
+pub const RF_CODE_EVENT_COPY: RfCodeEventType = 4;
+/// Ctrl+X: put text on the clipboard (it was removed).
+pub const RF_CODE_EVENT_CUT: RfCodeEventType = 5;
+/// Ctrl+V: read the clipboard and call rfCodeEditorPaste.
+pub const RF_CODE_EVENT_PASTE: RfCodeEventType = 6;
+/// Ctrl+F: show a find bar.
+pub const RF_CODE_EVENT_FIND: RfCodeEventType = 7;
+/// Ctrl+H: show a find and replace bar.
+pub const RF_CODE_EVENT_REPLACE: RfCodeEventType = 8;
+/// A completion list is wanted at offset (trigger: the typed character, or 0).
+pub const RF_CODE_EVENT_COMPLETION: RfCodeEventType = 9;
+/// The pointer rests on offset.
+pub const RF_CODE_EVENT_HOVER: RfCodeEventType = 10;
+/// Signature help is wanted at offset (trigger: an opening bracket or a comma).
+pub const RF_CODE_EVENT_SIGNATURE: RfCodeEventType = 11;
+/// Go to the definition of what is at offset (Alt+click, F12).
+pub const RF_CODE_EVENT_DEFINITION: RfCodeEventType = 12;
+/// The marker column was clicked on line (toggle a breakpoint).
+pub const RF_CODE_EVENT_GUTTER_CLICK: RfCodeEventType = 13;
+
+/// A place in a code editor's text: line (from 0) and byte column.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodePosition {
+    pub line: u32,
+    /// Bytes from the line start (UTF-8).
+    pub column: u32,
+}
+
+/// A problem in the text: a squiggly line with a message on hover.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodeDiagnostic {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub start: RfCodePosition,
+    pub end: RfCodePosition,
+    pub severity: RfCodeSeverity,
+    pub message: *const c_char,
+    pub messageLength: usize,
+    /// Who found it (shown before the message), or NULL.
+    pub source: *const c_char,
+    pub sourceLength: usize,
+}
+
+/// A gutter marker.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodeMarker {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub line: u32,
+    pub kind: RfCodeMarkerKind,
+}
+
+/// Lines that can fold: the first stays visible, the rest up to the last hide.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodeFoldRange {
+    pub firstLine: u32,
+    pub lastLine: u32,
+}
+
+/// Replace the bytes start..end of the text with new text.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodeTextEdit {
+    pub start: u64,
+    pub end: u64,
+    pub text: *const c_char,
+    pub textLength: usize,
+}
+
+/// One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCodeEvent {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub r#type: RfCodeEventType,
+    /// The byte offset it is about (CHANGE: where the replaced range starts).
+    pub offset: u64,
+    /// CHANGE: bytes replaced.
+    pub removed: u64,
+    /// CHANGE: the replaced range, in the text before the change.
+    pub start: RfCodePosition,
+    pub end: RfCodePosition,
+    /// CHANGE: the columns of start and end in UTF-16 code units (as language servers count).
+    pub startUtf16: u32,
+    pub endUtf16: u32,
+    /// GUTTER_CLICK: the line.
+    pub line: u32,
+    /// COMPLETION, SIGNATURE: the typed character (a code point), or 0.
+    pub trigger: u32,
+    /// CHANGE: the new text. COPY, CUT: the text for the clipboard.
+    pub text: *const c_char,
+    pub textLength: usize,
 }
 
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
@@ -1128,6 +1273,17 @@ pub type PFN_rfGetNodeUserData = unsafe extern "C" fn(RfContext, RfNode, *mut *m
 pub type PFN_rfApplyCommands = unsafe extern "C" fn(RfContext, *const RfCommand, u32, *mut RfNode) -> RfResult;
 pub type PFN_rfGetProcAddress = unsafe extern "C" fn(*const c_char, usize) -> RfVoidFunction;
 pub type PFN_rfEnumerateExtensions = unsafe extern "C" fn(*mut u32, *mut RfExtensionProperties) -> RfResult;
+pub type PFN_rfCodeEditorRegister = unsafe extern "C" fn(RfContext) -> RfResult;
+pub type PFN_rfCodeEditorSetText = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfCodeEditorGetText = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfCodeEditorSetLanguage = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfCodeEditorSetDiagnostics = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeDiagnostic, u32) -> RfResult;
+pub type PFN_rfCodeEditorSetMarkers = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeMarker, u32) -> RfResult;
+pub type PFN_rfCodeEditorSetFoldRanges = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeFoldRange, u32) -> RfResult;
+pub type PFN_rfCodeEditorFold = unsafe extern "C" fn(RfContext, RfNode, u32, RfBool32) -> RfResult;
+pub type PFN_rfCodeEditorPaste = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfCodeEditorApplyEdits = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeTextEdit, u32) -> RfResult;
+pub type PFN_rfCodeEditorNextEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfCodeEvent) -> RfResult;
 
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
@@ -1261,6 +1417,17 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfApplyCommands = rfApplyCommands;
         const _: $crate::generated::PFN_rfGetProcAddress = rfGetProcAddress;
         const _: $crate::generated::PFN_rfEnumerateExtensions = rfEnumerateExtensions;
+        const _: $crate::generated::PFN_rfCodeEditorRegister = rfCodeEditorRegister;
+        const _: $crate::generated::PFN_rfCodeEditorSetText = rfCodeEditorSetText;
+        const _: $crate::generated::PFN_rfCodeEditorGetText = rfCodeEditorGetText;
+        const _: $crate::generated::PFN_rfCodeEditorSetLanguage = rfCodeEditorSetLanguage;
+        const _: $crate::generated::PFN_rfCodeEditorSetDiagnostics = rfCodeEditorSetDiagnostics;
+        const _: $crate::generated::PFN_rfCodeEditorSetMarkers = rfCodeEditorSetMarkers;
+        const _: $crate::generated::PFN_rfCodeEditorSetFoldRanges = rfCodeEditorSetFoldRanges;
+        const _: $crate::generated::PFN_rfCodeEditorFold = rfCodeEditorFold;
+        const _: $crate::generated::PFN_rfCodeEditorPaste = rfCodeEditorPaste;
+        const _: $crate::generated::PFN_rfCodeEditorApplyEdits = rfCodeEditorApplyEdits;
+        const _: $crate::generated::PFN_rfCodeEditorNextEvent = rfCodeEditorNextEvent;
     };
 }
 
@@ -1285,6 +1452,17 @@ macro_rules! rf_proc_table {
             ("rfChildrenGetNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenGetNode, unsafe extern "C" fn()>(rfChildrenGetNode) })),
             ("rfChildrenMeasure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenMeasure, unsafe extern "C" fn()>(rfChildrenMeasure) })),
             ("rfChildrenPlace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlace, unsafe extern "C" fn()>(rfChildrenPlace) })),
+            ("rfCodeEditorApplyEdits", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorApplyEdits, unsafe extern "C" fn()>(rfCodeEditorApplyEdits) })),
+            ("rfCodeEditorFold", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorFold, unsafe extern "C" fn()>(rfCodeEditorFold) })),
+            ("rfCodeEditorGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorGetText, unsafe extern "C" fn()>(rfCodeEditorGetText) })),
+            ("rfCodeEditorNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorNextEvent, unsafe extern "C" fn()>(rfCodeEditorNextEvent) })),
+            ("rfCodeEditorPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorPaste, unsafe extern "C" fn()>(rfCodeEditorPaste) })),
+            ("rfCodeEditorRegister", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorRegister, unsafe extern "C" fn()>(rfCodeEditorRegister) })),
+            ("rfCodeEditorSetDiagnostics", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetDiagnostics, unsafe extern "C" fn()>(rfCodeEditorSetDiagnostics) })),
+            ("rfCodeEditorSetFoldRanges", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetFoldRanges, unsafe extern "C" fn()>(rfCodeEditorSetFoldRanges) })),
+            ("rfCodeEditorSetLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetLanguage, unsafe extern "C" fn()>(rfCodeEditorSetLanguage) })),
+            ("rfCodeEditorSetMarkers", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetMarkers, unsafe extern "C" fn()>(rfCodeEditorSetMarkers) })),
+            ("rfCodeEditorSetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetText, unsafe extern "C" fn()>(rfCodeEditorSetText) })),
             ("rfCommitTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCommitTransaction, unsafe extern "C" fn()>(rfCommitTransaction) })),
             ("rfCreateContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateContext, unsafe extern "C" fn()>(rfCreateContext) })),
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
@@ -1530,6 +1708,17 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfApplyCommands", "any"),
     ("rfGetProcAddress", "free"),
     ("rfEnumerateExtensions", "free"),
+    ("rfCodeEditorRegister", "owner"),
+    ("rfCodeEditorSetText", "owner"),
+    ("rfCodeEditorGetText", "owner"),
+    ("rfCodeEditorSetLanguage", "owner"),
+    ("rfCodeEditorSetDiagnostics", "owner"),
+    ("rfCodeEditorSetMarkers", "owner"),
+    ("rfCodeEditorSetFoldRanges", "owner"),
+    ("rfCodeEditorFold", "owner"),
+    ("rfCodeEditorPaste", "owner"),
+    ("rfCodeEditorApplyEdits", "owner"),
+    ("rfCodeEditorNextEvent", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.
@@ -1779,12 +1968,14 @@ const _: () = {
     assert!(offset_of!(RfRenderToPngInfo, width) == 32);
     assert!(offset_of!(RfRenderToPngInfo, height) == 36);
     assert!(offset_of!(RfRenderToPngInfo, scale) == 40);
-    assert!(size_of::<RfNodeBox>() == 56 && align_of::<RfNodeBox>() == 8);
+    assert!(size_of::<RfNodeBox>() == 96 && align_of::<RfNodeBox>() == 8);
     assert!(offset_of!(RfNodeBox, sType) == 0);
     assert!(offset_of!(RfNodeBox, pNext) == 8);
     assert!(offset_of!(RfNodeBox, borderBox) == 16);
     assert!(offset_of!(RfNodeBox, contentBox) == 32);
     assert!(offset_of!(RfNodeBox, scrollSize) == 48);
+    assert!(offset_of!(RfNodeBox, screenBox) == 56);
+    assert!(offset_of!(RfNodeBox, toScreen) == 72);
     assert!(size_of::<RfEventInfo>() == 40 && align_of::<RfEventInfo>() == 8);
     assert!(offset_of!(RfEventInfo, sType) == 0);
     assert!(offset_of!(RfEventInfo, pNext) == 8);
@@ -1813,4 +2004,44 @@ const _: () = {
     assert!(offset_of!(RfExtensionProperties, name) == 16);
     assert!(offset_of!(RfExtensionProperties, nameLength) == 24);
     assert!(offset_of!(RfExtensionProperties, specVersion) == 32);
+    assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
+    assert!(offset_of!(RfCodePosition, line) == 0);
+    assert!(offset_of!(RfCodePosition, column) == 4);
+    assert!(size_of::<RfCodeDiagnostic>() == 72 && align_of::<RfCodeDiagnostic>() == 8);
+    assert!(offset_of!(RfCodeDiagnostic, sType) == 0);
+    assert!(offset_of!(RfCodeDiagnostic, pNext) == 8);
+    assert!(offset_of!(RfCodeDiagnostic, start) == 16);
+    assert!(offset_of!(RfCodeDiagnostic, end) == 24);
+    assert!(offset_of!(RfCodeDiagnostic, severity) == 32);
+    assert!(offset_of!(RfCodeDiagnostic, message) == 40);
+    assert!(offset_of!(RfCodeDiagnostic, messageLength) == 48);
+    assert!(offset_of!(RfCodeDiagnostic, source) == 56);
+    assert!(offset_of!(RfCodeDiagnostic, sourceLength) == 64);
+    assert!(size_of::<RfCodeMarker>() == 24 && align_of::<RfCodeMarker>() == 8);
+    assert!(offset_of!(RfCodeMarker, sType) == 0);
+    assert!(offset_of!(RfCodeMarker, pNext) == 8);
+    assert!(offset_of!(RfCodeMarker, line) == 16);
+    assert!(offset_of!(RfCodeMarker, kind) == 20);
+    assert!(size_of::<RfCodeFoldRange>() == 8 && align_of::<RfCodeFoldRange>() == 4);
+    assert!(offset_of!(RfCodeFoldRange, firstLine) == 0);
+    assert!(offset_of!(RfCodeFoldRange, lastLine) == 4);
+    assert!(size_of::<RfCodeTextEdit>() == 32 && align_of::<RfCodeTextEdit>() == 8);
+    assert!(offset_of!(RfCodeTextEdit, start) == 0);
+    assert!(offset_of!(RfCodeTextEdit, end) == 8);
+    assert!(offset_of!(RfCodeTextEdit, text) == 16);
+    assert!(offset_of!(RfCodeTextEdit, textLength) == 24);
+    assert!(size_of::<RfCodeEvent>() == 88 && align_of::<RfCodeEvent>() == 8);
+    assert!(offset_of!(RfCodeEvent, sType) == 0);
+    assert!(offset_of!(RfCodeEvent, pNext) == 8);
+    assert!(offset_of!(RfCodeEvent, r#type) == 16);
+    assert!(offset_of!(RfCodeEvent, offset) == 24);
+    assert!(offset_of!(RfCodeEvent, removed) == 32);
+    assert!(offset_of!(RfCodeEvent, start) == 40);
+    assert!(offset_of!(RfCodeEvent, end) == 48);
+    assert!(offset_of!(RfCodeEvent, startUtf16) == 56);
+    assert!(offset_of!(RfCodeEvent, endUtf16) == 60);
+    assert!(offset_of!(RfCodeEvent, line) == 64);
+    assert!(offset_of!(RfCodeEvent, trigger) == 68);
+    assert!(offset_of!(RfCodeEvent, text) == 72);
+    assert!(offset_of!(RfCodeEvent, textLength) == 80);
 };

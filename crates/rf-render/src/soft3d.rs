@@ -79,19 +79,34 @@ pub fn rotate_yx(y: f32, x: f32) -> Mat4 {
     mat_mul(&ry, &rx)
 }
 
-/// The light direction `light` in the space of a mesh drawn with `model`
-/// (unit length). Lighting with it needs no normal in world space: the
-/// brightness of a vertex is [`brightness`]. Right for models made of a
-/// rotation, a translation and a uniform scale.
-pub fn local_light(model: &Mat4, light: [f32; 3]) -> [f32; 3] {
+/// The normal matrix of `model`, as three rows: it turns a normal of the
+/// mesh into a normal in world space (not of unit length). It is the
+/// inverse transpose of the model's 3x3 part, times a positive number, so
+/// normals stay at right angles to their faces when the model stretches
+/// one axis more than another. A matrix that only turns, moves and scales
+/// all axes alike gives the same lighting as before.
+pub fn normal_matrix(model: &Mat4) -> [[f32; 3]; 3] {
     let m = model;
-    norm([dot([m[0], m[1], m[2]], light), dot([m[4], m[5], m[6]], light), dot([m[8], m[9], m[10]], light)])
+    let (x, y, z) = ([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]);
+    // the columns: cross products of the model's axes
+    let (a, b, c) = (cross(y, z), cross(z, x), cross(x, y));
+    // a mirrored model: keep the normals pointing out
+    let sign = if dot(x, a) < 0.0 { -1.0 } else { 1.0 };
+    [[a[0] * sign, b[0] * sign, c[0] * sign], [a[1] * sign, b[1] * sign, c[1] * sign], [a[2] * sign, b[2] * sign, c[2] * sign]]
 }
 
-/// How bright a vertex with the unit normal `n` is under `local_light`: 0..1.
-/// GPU shaders use the same formula (shaders/mesh3d.vert).
-pub fn brightness(n: [f32; 3], local_light: [f32; 3]) -> f32 {
-    AMBIENT + (1.0 - AMBIENT) * (-dot(n, local_light)).max(0.0)
+/// The direction of a light with unit length, as lighting needs it.
+pub fn unit_light(light: [f32; 3]) -> [f32; 3] {
+    norm(light)
+}
+
+/// How bright a vertex with the mesh normal `n` is: 0..1. `normal` is
+/// [`normal_matrix`] of the model and `light` the unit direction of the
+/// light in world space. GPU shaders use the same formula
+/// (shaders/mesh3d.vert).
+pub fn brightness(n: [f32; 3], normal: &[[f32; 3]; 3], light: [f32; 3]) -> f32 {
+    let world = norm([dot(normal[0], n), dot(normal[1], n), dot(normal[2], n)]);
+    AMBIENT + (1.0 - AMBIENT) * (-dot(world, light)).max(0.0)
 }
 
 /// Triangles with a normal per vertex.
@@ -230,11 +245,11 @@ impl Soft3d {
     /// Draw a mesh lit by one directional light (`light` points from the
     /// light into the scene) plus some ambient light.
     pub fn draw(&mut self, mesh: &Mesh, model: &Mat4, color: u32, light: [f32; 3]) {
-        let l = local_light(model, light);
+        let (normal, l) = (normal_matrix(model), unit_light(light));
         let (a, r, g, b) = (color >> 24, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
         self.vertices.clear();
         for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
-            let k = brightness(*n, l);
+            let k = brightness(*n, &normal, l);
             let ch = |c: u32| ((c as f32 * k).round() as u32).min(255);
             let c = (a << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
             self.vertices.push(fm::fm3d_vertex { x: p[0], y: p[1], z: p[2], nx: n[0], ny: n[1], nz: n[2], u: 0.0, v: 0.0, color: c });
@@ -300,6 +315,34 @@ impl Drop for Soft3d {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lighting_is_right_when_one_axis_is_stretched() {
+        // a face at 45 degrees between +x and +y, in a model four times as wide
+        let n = norm([1.0, 1.0, 0.0]);
+        let mut model = IDENTITY4;
+        model[0] = 4.0;
+        // stretched along x, the face turns towards +y: its true normal is (1/4, 1, 0)
+        let world = norm([0.25, 1.0, 0.0]);
+        let light = unit_light([-2.0, 0.0, 0.0]);
+        let want = AMBIENT + (1.0 - AMBIENT) * -dot(world, light);
+        let got = brightness(n, &normal_matrix(&model), light);
+        assert!((got - want).abs() < 1e-5, "{got} vs {want}");
+        // the old way (the light moved into model space) was wrong here
+        let old = AMBIENT + (1.0 - AMBIENT) * -dot(n, norm([4.0 * light[0], light[1], light[2]]));
+        assert!((old - want).abs() > 0.05, "the test would not see the difference");
+        // turning and scaling all axes alike changes nothing
+        let turned = mat_mul(&rotate_yx(0.7, -0.3), &[3.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 5.0, 6.0, 7.0, 1.0]);
+        let rotation = rotate_yx(0.7, -0.3);
+        let turned_n = [dot([rotation[0], rotation[4], rotation[8]], n), dot([rotation[1], rotation[5], rotation[9]], n), dot([rotation[2], rotation[6], rotation[10]], n)];
+        let want = AMBIENT + (1.0 - AMBIENT) * (-dot(turned_n, light)).max(0.0);
+        assert!((brightness(n, &normal_matrix(&turned), light) - want).abs() < 1e-5);
+        // a mirrored model keeps its normals pointing out
+        let mut mirrored = IDENTITY4;
+        mirrored[0] = -1.0;
+        let m = normal_matrix(&mirrored);
+        assert_eq!([dot(m[0], [1.0, 0.0, 0.0]), dot(m[1], [0.0, 1.0, 0.0])], [-1.0, 1.0]);
+    }
 
     #[test]
     fn renders_a_lit_cube() {

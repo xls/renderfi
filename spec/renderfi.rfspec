@@ -99,6 +99,9 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_NODE_BOX 19 ""
   RF_STRUCTURE_TYPE_COMMAND 20 ""
   RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES 21 ""
+  RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC 22 ""
+  RF_STRUCTURE_TYPE_CODE_MARKER 23 ""
+  RF_STRUCTURE_TYPE_CODE_EVENT 24 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -1275,12 +1278,14 @@ end
 # hosts, test drivers and AI agents start from. All are owner-thread reads.
 # A node that is not there (no parent, no child, no match) is node 0 with RF_EMPTY.
 
-struct RfNodeBox stype=RF_STRUCTURE_TYPE_NODE_BOX "Where a node is after the last rfUpdate: viewport coordinates in logical pixels, scrolling and transforms not applied."
+struct RfNodeBox stype=RF_STRUCTURE_TYPE_NODE_BOX "Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."
   RfStructureType sType ""
   const void* pNext ""
   RfRect borderBox "The border box (the same as rfGetLayout)."
   RfRect contentBox "Inside the border and the padding: where the children and the text go."
   RfSize scrollSize "The size of the children's area (more than the content box when it scrolls)."
+  RfRect screenBox "The border box on screen: scrolled and transformed (for a turned node, the upright box around it)."
+  float toScreen[6] "From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it."
 end
 
 fn rfGetRoot -> RfResult thread=owner read "The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none."
@@ -1512,6 +1517,167 @@ end
 # Defaults: lengths are 'auto', '12px' or '50%'; colors '#rrggbb[aa]'.
 # Names follow CSS so markup, scripts and AI share one vocabulary.
 # ---------------------------------------------------------------------------
+
+# ---- the code editor (rf_widgets::code): <code-editor> ----
+
+enum RfCodeSeverity int32_t "How bad a diagnostic is."
+  RF_CODE_SEVERITY_ERROR 0 "A red squiggle."
+  RF_CODE_SEVERITY_WARNING 1 "A yellow squiggle."
+  RF_CODE_SEVERITY_INFO 2 "A blue squiggle."
+  RF_CODE_SEVERITY_HINT 3 "A thin gray line."
+end
+
+enum RfCodeMarkerKind int32_t "What a gutter marker shows."
+  RF_CODE_MARKER_BREAKPOINT 0 "A red dot."
+  RF_CODE_MARKER_BREAKPOINT_DISABLED 1 "A hollow dot."
+  RF_CODE_MARKER_BOOKMARK 2 "A bookmark."
+  RF_CODE_MARKER_ADDED 3 "A line added since the last commit (a green bar)."
+  RF_CODE_MARKER_MODIFIED 4 "A changed line (a blue bar)."
+  RF_CODE_MARKER_DELETED 5 "Lines were deleted after this line (a red wedge)."
+  RF_CODE_MARKER_CURRENT 6 "The line where a debugger stopped."
+end
+
+enum RfCodeEventType int32_t "What the user did in a code editor (rfCodeEditorNextEvent)."
+  RF_CODE_EVENT_CHANGE 0 "The text changed: offset and removed (bytes), start and end (the replaced range in the text before) and text (the new text). Changes come in the order they were applied."
+  RF_CODE_EVENT_RESYNC 1 "Many changes at once or a new text: read the whole text."
+  RF_CODE_EVENT_CURSOR 2 "A caret or selection moved."
+  RF_CODE_EVENT_SAVE 3 "Ctrl+S."
+  RF_CODE_EVENT_COPY 4 "Ctrl+C: put text on the clipboard."
+  RF_CODE_EVENT_CUT 5 "Ctrl+X: put text on the clipboard (it was removed)."
+  RF_CODE_EVENT_PASTE 6 "Ctrl+V: read the clipboard and call rfCodeEditorPaste."
+  RF_CODE_EVENT_FIND 7 "Ctrl+F: show a find bar."
+  RF_CODE_EVENT_REPLACE 8 "Ctrl+H: show a find and replace bar."
+  RF_CODE_EVENT_COMPLETION 9 "A completion list is wanted at offset (trigger: the typed character, or 0)."
+  RF_CODE_EVENT_HOVER 10 "The pointer rests on offset."
+  RF_CODE_EVENT_SIGNATURE 11 "Signature help is wanted at offset (trigger: an opening bracket or a comma)."
+  RF_CODE_EVENT_DEFINITION 12 "Go to the definition of what is at offset (Alt+click, F12)."
+  RF_CODE_EVENT_GUTTER_CLICK 13 "The marker column was clicked on line (toggle a breakpoint)."
+end
+
+struct RfCodePosition "A place in a code editor's text: line (from 0) and byte column."
+  uint32_t line ""
+  uint32_t column "Bytes from the line start (UTF-8)."
+end
+
+struct RfCodeDiagnostic stype=RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC "A problem in the text: a squiggly line with a message on hover."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCodePosition start ""
+  RfCodePosition end ""
+  RfCodeSeverity severity ""
+  const char* message ""
+  size_t messageLength ""
+  const char* source "Who found it (shown before the message), or NULL."
+  size_t sourceLength ""
+end
+
+struct RfCodeMarker stype=RF_STRUCTURE_TYPE_CODE_MARKER "A gutter marker."
+  RfStructureType sType ""
+  const void* pNext ""
+  uint32_t line ""
+  RfCodeMarkerKind kind ""
+end
+
+struct RfCodeFoldRange "Lines that can fold: the first stays visible, the rest up to the last hide."
+  uint32_t firstLine ""
+  uint32_t lastLine ""
+end
+
+struct RfCodeTextEdit "Replace the bytes start..end of the text with new text."
+  uint64_t start ""
+  uint64_t end ""
+  const char* text ""
+  size_t textLength ""
+end
+
+struct RfCodeEvent stype=RF_STRUCTURE_TYPE_CODE_EVENT "One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCodeEventType type ""
+  uint64_t offset "The byte offset it is about (CHANGE: where the replaced range starts)."
+  uint64_t removed "CHANGE: bytes replaced."
+  RfCodePosition start "CHANGE: the replaced range, in the text before the change."
+  RfCodePosition end ""
+  uint32_t startUtf16 "CHANGE: the columns of start and end in UTF-16 code units (as language servers count)."
+  uint32_t endUtf16 ""
+  uint32_t line "GUTTER_CLICK: the line."
+  uint32_t trigger "COMPLETION, SIGNATURE: the typed character (a code point), or 0."
+  const char* text "CHANGE: the new text. COPY, CUT: the text for the clipboard."
+  size_t textLength ""
+end
+
+fn rfCodeEditorRegister -> RfResult thread=owner "Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust."
+  in RfContext context ""
+end
+
+fn rfCodeEditorSetText -> RfResult thread=owner "Give a code editor a new text (undo, folds and diagnostics start over)."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+fn rfCodeEditorGetText -> RfResult thread=owner read "The whole text of a code editor. Valid until the next call of this function or a dump call."
+  in RfContext context ""
+  in RfNode node ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+fn rfCodeEditorSetLanguage -> RfResult thread=owner "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* language len=languageLength ""
+  in size_t languageLength ""
+end
+
+fn rfCodeEditorSetDiagnostics -> RfResult thread=owner "Set the diagnostics of a code editor (they replace the ones before)."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeDiagnostic* pDiagnostics len=diagnosticCount optional ""
+  in uint32_t diagnosticCount ""
+end
+
+fn rfCodeEditorSetMarkers -> RfResult thread=owner "Set the gutter markers of a code editor (they replace the ones before)."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeMarker* pMarkers len=markerCount optional ""
+  in uint32_t markerCount ""
+end
+
+fn rfCodeEditorSetFoldRanges -> RfResult thread=owner "Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation)."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeFoldRange* pRanges len=rangeCount optional ""
+  in uint32_t rangeCount ""
+end
+
+fn rfCodeEditorFold -> RfResult thread=owner "Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed."
+  in RfContext context ""
+  in RfNode node ""
+  in uint32_t line ""
+  in RfBool32 fold "1 folds, 0 unfolds."
+end
+
+fn rfCodeEditorPaste -> RfResult thread=owner "Paste text at every caret (one line per caret when the counts match)."
+  in RfContext context ""
+  in RfNode node ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+end
+
+fn rfCodeEditorApplyEdits -> RfResult thread=owner "Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfCodeTextEdit* pEdits len=editCount ""
+  in uint32_t editCount ""
+end
+
+fn rfCodeEditorNextEvent -> RfResult thread=owner "Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives."
+  in RfContext context ""
+  in RfNode node ""
+  out RfCodeEvent* pEvent ""
+end
 
 type node "Base of every UI node: CSS box model + flexbox."
   category Layout

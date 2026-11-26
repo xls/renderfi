@@ -78,7 +78,8 @@ The script needs `fxc.exe` (Windows SDK) and writes `shaders\hlsl\*.cso`.
 | push constants | root constants (b0) |
 | the clip table: a storage buffer in set 0 | a structured buffer (t0), bound by its address (a root SRV) |
 | mask page and color page: sets 1 and 2 | two descriptor tables (t1, t2) in one heap of texture views |
-| a sampler in each descriptor | one static linear sampler (s0), only used for render targets |
+| a sampler in each descriptor | one static linear sampler (s0, trilinear), only used for render targets |
+| mipmaps of a render target: `vkCmdBlitImage`, level into level | no such command: each level is drawn from the one before with the plain UI pipeline (one quad, `rf_render::gpu::mipmap_quads`); a target has a view of every level |
 | the dummy textures of a batch without a page | views of no texture (they read as zeros) |
 | image layouts | resource states |
 | one fence per frame in flight | one fence for the queue; each frame keeps the value it waits for |
@@ -161,6 +162,22 @@ Start with the debug layer on: install the optional Windows feature
     --nocapture` and `--test views` print frame times. Compare with
     rf-vulkan on the same machine if it has Vulkan: the CPU side (build,
     record, submit) should be about the same.
+14. **Mipmaps of render targets** (never run on Direct3D). In step 3 look
+    at `a_target_shown_smaller_is_read_from_its_mipmaps` (test `targets`):
+    `out\gpu\target-mipmaps-d3d12.png` must show three even gray squares,
+    no stripes. This is the one part with code only Direct3D has
+    (`TargetTexture::make_mipmaps` in `src/targets.rs`): each level is a
+    render target while the level before is read. With the debug layer on
+    it must print no error about resource states or about a texture bound
+    as render target and shader resource at once. Also check
+    `mesh3d_matches_soft3d` (the orange slab: lighting with the normal
+    matrix, 32 root constants) and the tests named below.
+15. **The other new shader paths** (they passed on Vulkan with the HLSL):
+    `rounded_clips_keep_their_corners_through_rotation`,
+    `a_large_image_shows_no_seam_inside_a_rotation`,
+    `image_opacity_matches`, `images_shown_smaller_are_read_from_smaller_copies`
+    and `lcd_text_stays_lcd_inside_a_move` in test `compare`. fxc must
+    accept `SampleGrad` and the 112 byte clip entry (seven `float4`).
 
 ## The platform layer (rf-platform)
 

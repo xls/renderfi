@@ -7,12 +7,13 @@
 
 mod common;
 
-use common::{Limits, compare, compare_on, renderer};
+use common::{CLEAR, Limits, compare, compare_on, compare_surfaces, renderer};
 use rf_render::{
     DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, LineCap, LineJoin, Paint, Path, PathVerb, Rect, Smoothing, Spread, StrokeStyle, SubpixelOrder,
     Surface, TextRender,
 };
 use crate::backend::{Gpu, Options};
+use rf_render::gpu::BuilderOptions;
 use rf_text::{Font, FontCollection, FontId};
 use std::sync::Arc;
 
@@ -143,7 +144,7 @@ fn text_matches() {
     gpu.render_to_surface(&dl, &fonts, 800, 380, 2.0, 0xFF00_0000).unwrap();
     let s = gpu.stats();
     assert_eq!((s.atlas_bytes, s.build.sprites_drawn), (0, 0));
-    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 80);
+    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 112);
 }
 
 #[test]
@@ -645,6 +646,159 @@ fn transformed_images_match() {
     dl.pop_transform();
     // both filter the turned image the same way: only its outer edge differs a little
     compare(&mut gpu, "transform-images", &dl, &FontCollection::new(), 300, 120, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 32 });
+}
+
+#[test]
+fn rounded_clips_keep_their_corners_through_rotation() {
+    let Some(mut gpu) = renderer() else { return };
+    let fill = |dl: &mut DisplayList, x: f32, y: f32| {
+        dl.rect(Rect::new(x - 40.0, y - 40.0, 180.0, 180.0), 0.0, Fill::VerticalGradient(0xFF30_90D0, 0xFFD0_6030));
+    };
+    let mut dl = DisplayList::new();
+    // a rounded clip with a turned group inside it (a spinner in a pill)
+    dl.push_clip(Rect::new(10.0, 10.0, 80.0, 80.0), 24.0);
+    dl.push_transform(around(50.0, 50.0, 30.0, 1.0, 1.0), false);
+    fill(&mut dl, 10.0, 10.0);
+    dl.pop_transform();
+    dl.pop_clip();
+    // a round clip; the group inside turns, stretches and animates
+    dl.push_clip(Rect::new(110.0, 10.0, 80.0, 80.0), 40.0);
+    dl.push_transform(around(150.0, 50.0, -50.0, 1.3, 0.8), true);
+    fill(&mut dl, 110.0, 10.0);
+    dl.pop_transform();
+    dl.pop_clip();
+    // a rounded clip inside a turned group, with another turn inside the clip
+    dl.push_transform(around(250.0, 50.0, 20.0, 1.0, 1.0), false);
+    dl.push_clip(Rect::new(215.0, 20.0, 70.0, 60.0), 18.0);
+    dl.push_transform(around(250.0, 50.0, 35.0, 1.2, 1.2), false);
+    fill(&mut dl, 210.0, 10.0);
+    dl.pop_transform();
+    dl.pop_clip();
+    dl.pop_transform();
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 64 };
+    let (_, image) = compare_on(&mut gpu, "transform-round-clips", &dl, &FontCollection::new(), 300, 100, 1.0, CLEAR, limits);
+    // inside the clips' boxes but outside their round corners: nothing is drawn
+    for (x, y) in [(13, 13), (86, 13), (13, 86), (115, 15), (184, 84)] {
+        assert_eq!(image.pixel(x, y), CLEAR, "the corner at {x},{y} is cut");
+    }
+    assert_ne!(image.pixel(50, 50), CLEAR);
+    assert_ne!(image.pixel(150, 50), CLEAR);
+    assert_eq!(gpu.stats().draws, 1);
+    compare(&mut gpu, "transform-round-clips-2x", &dl, &FontCollection::new(), 600, 200, 2.0, limits);
+}
+
+/// A picture with soft color changes and some alpha: a seam or a pixel
+/// drawn twice shows in it.
+fn soft_picture(w: u32, h: u32) -> Arc<rf_render::Image> {
+    let px = (0..w * h).map(|i| {
+        let (x, y) = (i % w, i / w);
+        // premultiplied: no channel above the alpha
+        0xC000_0000 | (x * 0xC0 / w) << 16 | (y * 0xC0 / h) << 8 | 0x60
+    });
+    Arc::new(rf_render::Image::new(w, h, px.collect()))
+}
+
+#[test]
+fn a_large_image_shows_no_seam_inside_a_rotation() {
+    // atlas pages of 64 texels: the image is cut into 3 x 2 tiles
+    let small_pages = Options { builder: BuilderOptions { page_size: 64, ..Default::default() }, ..Default::default() };
+    let (Ok(mut tiled), Some(mut whole)) = (Gpu::new(&small_pages), renderer()) else { return };
+    let fonts = FontCollection::new();
+    let image = soft_picture(150, 100);
+    for (name, animating) in [("tiles-turned", false), ("tiles-turning", true)] {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, Fill::Solid(0xFFF0_F0F0));
+        dl.push_transform(around(120.0, 100.0, 25.0, 1.1, 0.9), animating);
+        dl.image(Rect::new(45.0, 50.0, 150.0, 100.0), image.clone());
+        dl.pop_transform();
+        let in_tiles = tiled.render_to_surface(&dl, &fonts, 240, 200, 1.0, CLEAR).unwrap();
+        assert_eq!(tiled.stats().build.instances, 7, "the background and six tiles");
+        // the same picture as from one sprite, but for rounding: no seam, no pixel drawn twice
+        let in_one = whole.render_to_surface(&dl, &fonts, 240, 200, 1.0, CLEAR).unwrap();
+        assert_eq!(whole.stats().build.instances, 2);
+        compare_surfaces(name, &in_one, &in_tiles, Limits { exact: 1, edge_fraction: 0.0, worst: 1 });
+        compare(&mut tiled, &format!("{name}-fatmap"), &dl, &fonts, 240, 200, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 32 });
+    }
+}
+
+#[test]
+fn image_opacity_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    let image = soft_picture(64, 48);
+    let white = Arc::new(rf_render::Image::new(8, 8, vec![0xFFFF_FFFF; 64]));
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 120.0), 0.0, Fill::VerticalGradient(0xFF20_2428, 0xFF60_7080));
+    dl.image_with_opacity(Rect::new(10.0, 10.0, 64.0, 48.0), image.clone(), 1.0);
+    dl.image_with_opacity(Rect::new(84.0, 10.0, 64.0, 48.0), image.clone(), 0.5);
+    dl.image_with_opacity(Rect::new(158.0, 10.0, 96.0, 72.0), image.clone(), 0.2); // scaled
+    dl.push_transform(around(60.0, 90.0, 15.0, 1.0, 1.0), false);
+    dl.image_with_opacity(Rect::new(28.0, 66.0, 64.0, 48.0), image.clone(), 0.6);
+    dl.pop_transform();
+    dl.rect(Rect::new(270.0, 10.0, 20.0, 20.0), 0.0, Fill::Solid(0xFF00_0000));
+    dl.image_with_opacity(Rect::new(270.0, 10.0, 20.0, 20.0), white, 0.5);
+    let limits = Limits { exact: 3, edge_fraction: 0.02, worst: 32 };
+    let (_, picture) = compare_on(&mut gpu, "image-opacity", &dl, &FontCollection::new(), 300, 120, 1.0, CLEAR, limits);
+    // white at half opacity over black
+    let gray = picture.pixel(280, 20) & 0xFF;
+    assert!((0x7E..=0x82).contains(&gray), "{gray:#x}");
+    assert_eq!(gpu.stats().draws, 1, "opacity needs no batch of its own");
+}
+
+#[test]
+fn images_shown_smaller_are_read_from_smaller_copies() {
+    let Some(mut gpu) = renderer() else { return };
+    // Lines one pixel wide, black and white. Shown at a fifth of the size
+    // they must give an even gray; read without smaller copies, most lines
+    // are skipped and the picture is striped.
+    let (w, h) = (250u32, 200u32);
+    let image = Arc::new(rf_render::Image::new(w, h, (0..w * h).map(|i| if i % w % 2 == 0 { 0xFFFF_FFFF } else { 0xFF00_0000 }).collect()));
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 120.0), 0.0, Fill::Solid(0xFF20_2428));
+    dl.image(Rect::new(10.0, 10.0, 51.0, 41.0), image.clone());
+    // made smaller by a transform that stays, and by one that turns and animates
+    dl.push_transform(around(100.0, 30.0, 0.0, 0.23, 0.23), false);
+    dl.image(Rect::new(-25.0, -70.0, 250.0, 200.0), image.clone());
+    dl.pop_transform();
+    for (x, animating) in [(180.0, false), (250.0, true)] {
+        dl.push_transform(around(x, 60.0, 30.0, 0.2, 0.2), animating);
+        dl.image(Rect::new(x - 125.0, -40.0, 250.0, 200.0), image.clone());
+        dl.pop_transform();
+    }
+    let limits = Limits { exact: 6, edge_fraction: 0.04, worst: 140 };
+    let (_, picture) = compare_on(&mut gpu, "images-small", &dl, &FontCollection::new(), 300, 120, 1.0, CLEAR, limits);
+    for (x, y) in [(20, 20), (50, 40), (35, 30), (100, 30), (90, 20), (180, 60), (170, 55), (250, 60), (258, 66)] {
+        let p = picture.pixel(x, y);
+        let (r, b) = ((p >> 16) & 0xFF, p & 0xFF);
+        assert!((0x70..=0x90).contains(&r) && r == b, "an even gray at {x},{y}: {p:#x}");
+    }
+    // a second frame draws no new sprites: the sizes are kept
+    gpu.render_to_surface(&dl, &FontCollection::new(), 300, 120, 1.0, CLEAR).unwrap();
+    assert_eq!(gpu.stats().build.sprites_drawn, 0);
+}
+
+#[test]
+fn lcd_text_stays_lcd_inside_a_move() {
+    let Some(mut gpu) = renderer() else { return };
+    if !gpu.lcd_text() {
+        eprintln!("SKIPPED: this GPU has no dual-source blending");
+        return;
+    }
+    let (fonts, font) = fonts();
+    let lcd = Arc::new(text_modes(&fonts, font, Smoothing::Lcd(SubpixelOrder::Rgb)));
+    // moved by a transform, with a nested list moved again inside it
+    let mut dl = DisplayList::new();
+    dl.push_transform([1.0, 0.0, 0.0, 1.0, 4.0, 2.5], false);
+    dl.list(lcd.clone(), (3.0, 0.5));
+    dl.pop_transform();
+    let limits = Limits { exact: 3, edge_fraction: 0.001, worst: 24 };
+    let (_, moved) = compare_on(&mut gpu, "text-lcd-moved", &dl, &fonts, 310, 146, 1.0, 0xFF20_2428, limits);
+    assert!(tinted_pixels(&moved, GRAY_ROWS.start + 3..GRAY_ROWS.end + 3) > 200, "the moved text is LCD text");
+    assert_eq!(gpu.stats().draws, 2, "as without the move");
+    // the same pixels as the list drawn at that place
+    let mut placed = DisplayList::new();
+    placed.list(lcd, (7.0, 3.0));
+    let placed = gpu.render_to_surface(&placed, &fonts, 310, 146, 1.0, 0xFF20_2428).unwrap();
+    assert_eq!(moved.hash(), placed.hash());
 }
 
 /// A cached drawing with every kind of command: what a native widget or a

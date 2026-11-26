@@ -66,6 +66,9 @@ RF_STRUCTURE_TYPE_EVENT_INFO = 18
 RF_STRUCTURE_TYPE_NODE_BOX = 19
 RF_STRUCTURE_TYPE_COMMAND = 20
 RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES = 21
+RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC = 22
+RF_STRUCTURE_TYPE_CODE_MARKER = 23
+RF_STRUCTURE_TYPE_CODE_EVENT = 24
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -685,13 +688,15 @@ class RfRenderToPngInfo(ctypes.Structure):
 
 
 class RfNodeBox(ctypes.Structure):
-    """Where a node is after the last rfUpdate: viewport coordinates in logical pixels, scrolling and transforms not applied."""
+    """Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox."""
     _fields_ = [
         ("sType", RfStructureType),
         ("pNext", ctypes.c_void_p),
         ("borderBox", RfRect),
         ("contentBox", RfRect),
         ("scrollSize", RfSize),
+        ("screenBox", RfRect),
+        ("toScreen", ctypes.c_float * 6),
     ]
 
     def __init__(self, *args, **kwargs):
@@ -772,6 +777,122 @@ class RfExtensionProperties(ctypes.Structure):
         super().__init__(*args, **kwargs)
         if not args and "sType" not in kwargs:
             self.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES
+
+RfCodeSeverity = ctypes.c_int32
+RF_CODE_SEVERITY_ERROR = 0
+RF_CODE_SEVERITY_WARNING = 1
+RF_CODE_SEVERITY_INFO = 2
+RF_CODE_SEVERITY_HINT = 3
+
+RfCodeMarkerKind = ctypes.c_int32
+RF_CODE_MARKER_BREAKPOINT = 0
+RF_CODE_MARKER_BREAKPOINT_DISABLED = 1
+RF_CODE_MARKER_BOOKMARK = 2
+RF_CODE_MARKER_ADDED = 3
+RF_CODE_MARKER_MODIFIED = 4
+RF_CODE_MARKER_DELETED = 5
+RF_CODE_MARKER_CURRENT = 6
+
+RfCodeEventType = ctypes.c_int32
+RF_CODE_EVENT_CHANGE = 0
+RF_CODE_EVENT_RESYNC = 1
+RF_CODE_EVENT_CURSOR = 2
+RF_CODE_EVENT_SAVE = 3
+RF_CODE_EVENT_COPY = 4
+RF_CODE_EVENT_CUT = 5
+RF_CODE_EVENT_PASTE = 6
+RF_CODE_EVENT_FIND = 7
+RF_CODE_EVENT_REPLACE = 8
+RF_CODE_EVENT_COMPLETION = 9
+RF_CODE_EVENT_HOVER = 10
+RF_CODE_EVENT_SIGNATURE = 11
+RF_CODE_EVENT_DEFINITION = 12
+RF_CODE_EVENT_GUTTER_CLICK = 13
+
+
+class RfCodePosition(ctypes.Structure):
+    """A place in a code editor's text: line (from 0) and byte column."""
+    _fields_ = [
+        ("line", ctypes.c_uint32),
+        ("column", ctypes.c_uint32),
+    ]
+
+
+class RfCodeDiagnostic(ctypes.Structure):
+    """A problem in the text: a squiggly line with a message on hover."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("start", RfCodePosition),
+        ("end", RfCodePosition),
+        ("severity", RfCodeSeverity),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+        ("source", ctypes.POINTER(ctypes.c_char)),
+        ("sourceLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC
+
+
+class RfCodeMarker(ctypes.Structure):
+    """A gutter marker."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("line", ctypes.c_uint32),
+        ("kind", RfCodeMarkerKind),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_CODE_MARKER
+
+
+class RfCodeFoldRange(ctypes.Structure):
+    """Lines that can fold: the first stays visible, the rest up to the last hide."""
+    _fields_ = [
+        ("firstLine", ctypes.c_uint32),
+        ("lastLine", ctypes.c_uint32),
+    ]
+
+
+class RfCodeTextEdit(ctypes.Structure):
+    """Replace the bytes start..end of the text with new text."""
+    _fields_ = [
+        ("start", ctypes.c_uint64),
+        ("end", ctypes.c_uint64),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+
+class RfCodeEvent(ctypes.Structure):
+    """One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("type", RfCodeEventType),
+        ("offset", ctypes.c_uint64),
+        ("removed", ctypes.c_uint64),
+        ("start", RfCodePosition),
+        ("end", RfCodePosition),
+        ("startUtf16", ctypes.c_uint32),
+        ("endUtf16", ctypes.c_uint32),
+        ("line", ctypes.c_uint32),
+        ("trigger", ctypes.c_uint32),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not args and "sType" not in kwargs:
+            self.sType = RF_STRUCTURE_TYPE_CODE_EVENT
 
 
 _SIGNATURES = {
@@ -902,6 +1023,17 @@ _SIGNATURES = {
     "rfApplyCommands": (RfResult, [RfContext, ctypes.POINTER(RfCommand), ctypes.c_uint32, ctypes.POINTER(RfNode)]),
     "rfGetProcAddress": (RfVoidFunction, [ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfEnumerateExtensions": (RfResult, [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfExtensionProperties)]),
+    "rfCodeEditorRegister": (RfResult, [RfContext]),
+    "rfCodeEditorSetText": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCodeEditorGetText": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfCodeEditorSetLanguage": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCodeEditorSetDiagnostics": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeDiagnostic), ctypes.c_uint32]),
+    "rfCodeEditorSetMarkers": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeMarker), ctypes.c_uint32]),
+    "rfCodeEditorSetFoldRanges": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeFoldRange), ctypes.c_uint32]),
+    "rfCodeEditorFold": (RfResult, [RfContext, RfNode, ctypes.c_uint32, RfBool32]),
+    "rfCodeEditorPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfCodeEditorApplyEdits": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeTextEdit), ctypes.c_uint32]),
+    "rfCodeEditorNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCodeEvent)]),
 }
 
 def load(path):

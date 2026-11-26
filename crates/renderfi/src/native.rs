@@ -659,6 +659,54 @@ impl Painter<'_> {
         }
     }
 
+    /// Draw text in several colors: `runs` holds (end byte, color) in
+    /// order, each run from the end of the one before (syntax colors).
+    /// Bytes past the last run take its color. One shaping, one glyph run
+    /// per color change.
+    pub fn draw_text_runs(&mut self, layout: &TextLayout, x: f32, y: f32, runs: &[(usize, u32)]) {
+        let Some(&(_, last)) = runs.last() else { return };
+        let t = if self.simple { self.cur } else { IDENTITY };
+        let glyph = |g: &rf_text::PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] };
+        let flush = |p: &mut Self, color: u32, glyphs: Vec<GlyphInstance>| {
+            let color = p.color(color);
+            if p.simple {
+                p.dl.glyphs(color, glyphs);
+            } else {
+                p.turned(|dl| dl.glyphs(color, glyphs));
+            }
+        };
+        let (mut run, mut cur, mut out) = (0, None, Vec::new());
+        for g in &layout.inner.glyphs {
+            // glyphs follow the text order, so the run only moves forward
+            // (a cluster before the current run, as a ligature may give, keeps it)
+            while run + 1 < runs.len() && runs[run].0 <= g.cluster {
+                run += 1;
+            }
+            let color = if runs[run].0 > g.cluster { runs[run].1 } else { last };
+            if cur.is_some_and(|c| c != color) {
+                flush(self, cur.unwrap(), std::mem::take(&mut out));
+            }
+            cur = Some(color);
+            out.push(glyph(g));
+        }
+        if let Some(c) = cur {
+            flush(self, c, out);
+        }
+    }
+
+    /// Draw an image the widget keeps itself (pixels it makes, such as a
+    /// minimap) scaled into `rect`. Keep the `Arc` between paints and make
+    /// a changed picture with `Image::next`: backends keep the upload by
+    /// the image's id and version.
+    pub fn draw_image(&mut self, image: &Arc<Image>, rect: Rect) {
+        if self.simple {
+            self.dl.image(self.map(rect), image.clone());
+        } else {
+            let img = image.clone();
+            self.turned(|dl| dl.image(rect, img));
+        }
+    }
+
     /// Shape text (the same as [`WidgetCx::text_layout`]).
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
@@ -694,11 +742,11 @@ impl Painter<'_> {
     pub fn image(&mut self, name: &str, rect: Rect) -> bool {
         match self.images.get(name) {
             Some(img) => {
-                let img = img.clone();
+                let (img, opacity) = (img.clone(), self.opacity);
                 if self.simple {
-                    self.dl.image(self.map(rect), img);
+                    self.dl.image_with_opacity(self.map(rect), img, opacity);
                 } else {
-                    self.turned(|dl| dl.image(rect, img));
+                    self.turned(|dl| dl.image_with_opacity(rect, img, opacity));
                 }
                 true
             }
@@ -1740,6 +1788,15 @@ impl Ui {
         }
     }
 
+    /// Text for the focused native widget (pasted text when no field is
+    /// edited: hook in `insert_text`).
+    pub(crate) fn native_text(&mut self, s: &str) -> Vec<Action> {
+        match self.input.focused.filter(|&f| self.native.get_mut().has(f)) {
+            Some(f) if self.native_event(f, &Event::Text(s.to_string())) == Some(Handled::Yes) => self.take_actions(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Is the focus on a native widget? Apps turn the input method on then,
     /// as they do while a text field is edited.
     pub fn native_focused(&self) -> bool {
@@ -1775,7 +1832,7 @@ impl Ui {
 
     /// The accessibility nodes inside the native widget `node`, in window
     /// coordinates. Empty for other nodes.
-    pub(crate) fn native_access(&self, node: NodeId, off: (f32, f32)) -> Vec<AccessNode> {
+    pub(crate) fn native_access(&self, node: NodeId) -> Vec<AccessNode> {
         let store = self.native.borrow();
         let Some(slot) = store.slot(node) else { return Vec::new() };
         let Some(l) = self.frame.layout(node) else { return Vec::new() };
@@ -1793,10 +1850,22 @@ impl Ui {
             sizer: None,
             out: &mut out,
         };
-        // like the bounds of normal nodes: moved by the scroll of the nodes above (`off`)
-        let mut b = AccessBuilder { node, origin: (l.content.x - off.0, l.content.y - off.1), open: Vec::new(), done: Vec::new() };
+        // The widget gives rectangles in its content box. On screen they are
+        // where the widget's content is: moved by its own scroll offset, then
+        // scrolled and transformed like the widget (as the bounds of other nodes).
+        let own = self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0));
+        let mut b = AccessBuilder { node, origin: (l.content.x - own.0, l.content.y - own.1), open: Vec::new(), done: Vec::new() };
         slot.widget.access(&cx, &mut b);
-        b.finish()
+        let mut parts = b.finish();
+        let to_screen = self.frame.node_to_screen(&self.ctx, &self.input.scroll, node);
+        fn place(parts: &mut [AccessNode], to_screen: &Transform) {
+            for part in parts {
+                part.bounds = rf_render::map_rect(to_screen, &part.bounds);
+                place(&mut part.children, to_screen);
+            }
+        }
+        place(&mut parts, &to_screen);
+        parts
     }
 }
 

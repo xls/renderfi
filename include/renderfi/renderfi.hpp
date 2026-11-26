@@ -50,6 +50,9 @@ template <> inline RfNodeBox init<RfNodeBox>() { RfNodeBox v{}; v.sType = RF_STR
 template <> inline RfEventInfo init<RfEventInfo>() { RfEventInfo v{}; v.sType = RF_STRUCTURE_TYPE_EVENT_INFO; return v; }
 template <> inline RfCommand init<RfCommand>() { RfCommand v{}; v.sType = RF_STRUCTURE_TYPE_COMMAND; return v; }
 template <> inline RfExtensionProperties init<RfExtensionProperties>() { RfExtensionProperties v{}; v.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES; return v; }
+template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
+template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
+template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
 
 /// An RfValue holding a string view (the view must outlive the call).
 inline RfValue value(std::string_view s) { RfValue v{}; v.type = RF_VALUE_TYPE_STRING; v.string = s.data(); v.stringLength = s.size(); return v; }
@@ -227,6 +230,28 @@ public:
     RfResult getNodeUserData(RfNode node, void** ppUserData) { return check(ctx_, rfGetNodeUserData(ctx_, node, ppUserData), "rfGetNodeUserData"); }
     /// Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes.
     RfResult applyCommands(const RfCommand* pCommands, uint32_t commandCount, RfNode* pNodes) { return check(ctx_, rfApplyCommands(ctx_, pCommands, commandCount, pNodes), "rfApplyCommands"); }
+    /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
+    RfResult codeEditorRegister() { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
+    /// Give a code editor a new text (undo, folds and diagnostics start over).
+    RfResult codeEditorSetText(RfNode node, std::string_view text) { return check(ctx_, rfCodeEditorSetText(ctx_, node, text.data(), text.size()), "rfCodeEditorSetText"); }
+    /// The whole text of a code editor. Valid until the next call of this function or a dump call.
+    std::string_view codeEditorGetText(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetText(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetText"); return std::string_view(pText, pTextLength); }
+    /// Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.
+    RfResult codeEditorSetLanguage(RfNode node, std::string_view language) { return check(ctx_, rfCodeEditorSetLanguage(ctx_, node, language.data(), language.size()), "rfCodeEditorSetLanguage"); }
+    /// Set the diagnostics of a code editor (they replace the ones before).
+    RfResult codeEditorSetDiagnostics(RfNode node, const RfCodeDiagnostic* pDiagnostics, uint32_t diagnosticCount) { return check(ctx_, rfCodeEditorSetDiagnostics(ctx_, node, pDiagnostics, diagnosticCount), "rfCodeEditorSetDiagnostics"); }
+    /// Set the gutter markers of a code editor (they replace the ones before).
+    RfResult codeEditorSetMarkers(RfNode node, const RfCodeMarker* pMarkers, uint32_t markerCount) { return check(ctx_, rfCodeEditorSetMarkers(ctx_, node, pMarkers, markerCount), "rfCodeEditorSetMarkers"); }
+    /// Ranges that can fold, from the app (a language server). They come before the language's own rule (brackets or indentation).
+    RfResult codeEditorSetFoldRanges(RfNode node, const RfCodeFoldRange* pRanges, uint32_t rangeCount) { return check(ctx_, rfCodeEditorSetFoldRanges(ctx_, node, pRanges, rangeCount), "rfCodeEditorSetFoldRanges"); }
+    /// Fold (or unfold) the block that starts at a line. RF_EMPTY when nothing changed.
+    RfResult codeEditorFold(RfNode node, uint32_t line, RfBool32 fold) { return check(ctx_, rfCodeEditorFold(ctx_, node, line, fold), "rfCodeEditorFold"); }
+    /// Paste text at every caret (one line per caret when the counts match).
+    RfResult codeEditorPaste(RfNode node, std::string_view text) { return check(ctx_, rfCodeEditorPaste(ctx_, node, text.data(), text.size()), "rfCodeEditorPaste"); }
+    /// Apply edits (byte ranges of the current text that do not overlap, such as a formatter's) as one undo step.
+    RfResult codeEditorApplyEdits(RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount) { return check(ctx_, rfCodeEditorApplyEdits(ctx_, node, pEdits, editCount), "rfCodeEditorApplyEdits"); }
+    /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.
+    RfCodeEvent codeEditorNextEvent(RfNode node) { RfCodeEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_CODE_EVENT; check(ctx_, rfCodeEditorNextEvent(ctx_, node, &pEvent), "rfCodeEditorNextEvent"); return pEvent; }
 
 private:
     RfContext ctx_ = nullptr;

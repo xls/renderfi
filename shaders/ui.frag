@@ -2,8 +2,9 @@
 // The UI fragment shader: rectangles from analytic coverage (no geometry for
 // corners or borders), sprites from the atlas, all cut by the clip. The output is premultiplied alpha.
 //
-// Translated by hand to MSL in shaders/msl/ui.metal: keep the functions there in
-// sync with this file (the list is at its head).
+// Translated by hand to MSL in shaders/msl/ui.metal and to HLSL in
+// shaders/hlsl: keep the functions there in sync with this file (the lists
+// are at their heads; crates/rf-d3d12/tests/shader_sync.rs checks the HLSL).
 
 layout(set = 1, binding = 0) uniform sampler2D u_mask;  // R8: coverage
 layout(set = 2, binding = 0) uniform sampler2D u_color; // BGRA8: premultiplied color
@@ -30,6 +31,8 @@ struct Clip {
     vec4 local;
     vec4 transform;
     vec4 rest;
+    vec4 round_space;
+    vec4 round_rest;
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];
@@ -52,7 +55,7 @@ const uint KIND_LCD = 5u;    // LCD text: u_color holds a coverage per channel
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
-
+const uint KIND_JOIN_SHIFT = 10u;     // four bits from here: a tile shares its left, top, right, bottom edge
 
 
 // Text coverage with its contrast exponent (see rf-render/src/glyph.rs).
@@ -145,9 +148,20 @@ float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
 }
 
 // A render target, stretched over the rectangle: its color at the position
-// `at`. Texel for pixel when the sizes are equal.
-vec4 target_color(vec2 at) {
-    return textureLod(u_color, (at - v_rect.xy) / (v_rect.zw - v_rect.xy), 0.0);
+// `at`, times the tint. Texel for pixel when the sizes are equal. A target
+// shown smaller than it is (v_shape.x is 1) is read from its mipmaps
+// (trilinear): `dx` and `dy` say how far `at` moves from one pixel to the
+// next, across and down.
+vec4 target_color(vec2 at, vec2 dx, vec2 dy) {
+    vec2 size = v_rect.zw - v_rect.xy;
+    vec2 uv = (at - v_rect.xy) / size;
+    vec4 color;
+    if (v_shape.x > 0.0) {
+        color = textureGrad(u_color, uv, dx / size, dy / size);
+    } else {
+        color = textureLod(u_color, uv, 0.0);
+    }
+    return color * v_color0;
 }
 
 #ifdef TRANSFORMS
@@ -190,7 +204,17 @@ float local_round_coverage(vec2 q, vec4 r, float radius) {
 
 // A sprite read at a local position with bilinear filtering. Texels outside
 // the sprite count as empty, so neighbors in the atlas never show.
+//
+// A tile of a large image shares edges with other tiles (KIND_JOIN_SHIFT).
+// Past such an edge the atlas holds one more texel, the next tile's, and
+// the filter reads it. A pixel on the edge is drawn by the one tile its
+// center is in. So the tiles join with no seam.
 vec4 filtered(sampler2D page, vec2 q) {
+    uint join = v_kind >> KIND_JOIN_SHIFT;
+    ivec4 joined = ivec4(join & 1u, (join >> 1u) & 1u, (join >> 2u) & 1u, (join >> 3u) & 1u); // left top right bottom
+    if ((joined.x != 0 && q.x < v_rect.x) || (joined.y != 0 && q.y < v_rect.y) || (joined.z != 0 && q.x >= v_rect.z) || (joined.w != 0 && q.y >= v_rect.w)) {
+        return vec4(0.0);
+    }
     vec2 f = q - v_rect.xy - 0.5; // in texels from the sprite's first texel center
     ivec2 base = ivec2(floor(f));
     vec2 w = f - floor(f);
@@ -200,7 +224,7 @@ vec4 filtered(sampler2D page, vec2 q) {
     for (int i = 0; i < 4; i++) {
         ivec2 o = ivec2(i & 1, i >> 1);
         ivec2 t = base + o;
-        if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, size))) {
+        if (all(greaterThanEqual(t, -joined.xy)) && all(lessThan(t, size + joined.zw))) {
             vec2 k = mix(1.0 - w, w, vec2(o));
             sum += texelFetch(page, origin + t, 0) * (k.x * k.y);
         }
@@ -222,9 +246,9 @@ vec4 transformed(vec2 p) {
         if (kind == KIND_MASK) {
             color = v_color0 * text_coverage(texelFetch(u_mask, ivec2(p) + v_texel, 0).r, v_shape.x);
         } else if (kind == KIND_TARGET) {
-            color = target_color(p);
+            color = target_color(p, vec2(1.0, 0.0), vec2(0.0, 1.0));
         } else {
-            color = texelFetch(u_color, ivec2(p) + v_texel, 0);
+            color = texelFetch(u_color, ivec2(p) + v_texel, 0) * v_color0;
         }
     } else if (kind == KIND_RECT) {
         float radius = v_shape.x;
@@ -246,11 +270,17 @@ vec4 transformed(vec2 p) {
         vec4 box = v_rect + vec4(reach, reach, -reach, -reach);
         color = v_color0 * (sigma < 0.01 ? local_round_coverage(q, box, v_shape.x) : shadow_alpha(q, box, v_shape.x, sigma));
     } else if (kind == KIND_TARGET) {
-        color = target_color(q) * local_round_coverage(q, v_rect, 0.0);
+        color = target_color(q, inverse.xy, inverse.zw) * local_round_coverage(q, v_rect, 0.0);
     } else {
-        color = filtered(u_color, q);
+        color = filtered(u_color, q) * v_color0;
     }
-    float inside = min(local_round_coverage(q, clip.local, 0.0), local_round_coverage(q, v_clip_round, v_clip_radius));
+    float inside = local_round_coverage(q, clip.local, 0.0);
+    // The rounded clip is in the pixels it was pushed in. A transform pushed
+    // after it does not change them: look at the clip from there, so its
+    // corners stay round at any angle.
+    inverse = clip.round_space;
+    vec2 in_round = inverse.xy * p.x + inverse.zw * p.y + clip.round_rest.xy;
+    inside = min(inside, local_round_coverage(in_round, v_clip_round, v_clip_radius));
     return color * min(inside, box_coverage(p, v_clip_bounds));
 }
 
@@ -289,9 +319,9 @@ void main() {
         float reach = 3.0 * sigma + 1.0;
         color = v_color0 * shadow_alpha(p, v_rect + vec4(reach, reach, -reach, -reach), v_shape.x, sigma);
     } else if (v_kind == KIND_TARGET) {
-        color = target_color(p);
+        color = target_color(p, vec2(1.0, 0.0), vec2(0.0, 1.0));
     } else {
-        color = texelFetch(u_color, ivec2(p) + v_texel, 0);
+        color = texelFetch(u_color, ivec2(p) + v_texel, 0) * v_color0; // the tint: white with the opacity
     }
     float clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     if (v_kind != KIND_LCD) {

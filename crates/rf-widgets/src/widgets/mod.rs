@@ -331,7 +331,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     // markup keeps the children of a tree-template for the rows
     let template = type_id(ui, "tree-template")?;
     ui.add_template_type(template);
-    crate::datagrid::register(ui).map(|_| ()) // data-grid
+    crate::datagrid::register(ui)?; // data-grid
+    crate::code::register(ui).map(|_| ()) // code-editor
 }
 
 /// The widget types that take part in input and syncing.

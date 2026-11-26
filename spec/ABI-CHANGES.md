@@ -21,10 +21,12 @@ Breaks callers of 0.1:
   fills (`RfInputEvent`, `RfTextStyle`, `RfScrollToInfo`, `RfPropertyDesc`,
   `RfPropertyField`) must have `sType` set, else the call returns
   `RF_ERROR_INVALID_ARGUMENT`.
+- `sType`/`pNext` also at the start of the code editor's `RfCodeDiagnostic`,
+  `RfCodeMarker` (the app fills them: `sType` must be set) and `RfCodeEvent`.
 - `RfInputEvent` gains `pointerKind`, `pointerId`, `pressure`, `tiltX`,
   `tiltY` and `timestampNs` (kept for touch, pen and latency work; not used yet).
 - `RfTypeCreateInfo` gains `pEvents`/`eventCount`; `RfTypeInfo` gains `eventCount`.
-- New `RfStructureType` values 7 to 21.
+- New `RfStructureType` values 7 to 24.
 
 Adds:
 

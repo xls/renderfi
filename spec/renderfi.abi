@@ -52,6 +52,9 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_NODE_BOX 19
   RF_STRUCTURE_TYPE_COMMAND 20
   RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES 21
+  RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC 22
+  RF_STRUCTURE_TYPE_CODE_MARKER 23
+  RF_STRUCTURE_TYPE_CODE_EVENT 24
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -556,12 +559,14 @@ fn rfTraceEnd() -> void
 fn rfTraceCounter(uint32_t, double) -> void
 fn rfTraceFrameMark() -> void
 fn rfTraceSave(const char*, size_t) -> RfResult
-struct RfNodeBox size=56 align=8
+struct RfNodeBox size=96 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   borderBox offset=16 size=16
   contentBox offset=32 size=16
   scrollSize offset=48 size=8
+  screenBox offset=56 size=16
+  toScreen offset=72 size=24
 fn rfGetRoot(RfContext, RfNode*) -> RfResult
 fn rfGetParent(RfContext, RfNode, RfNode*) -> RfResult
 fn rfGetFirstChild(RfContext, RfNode, RfNode*) -> RfResult
@@ -624,3 +629,82 @@ struct RfExtensionProperties size=40 align=8
   nameLength offset=24 size=8
   specVersion offset=32 size=4
 fn rfEnumerateExtensions(uint32_t*, RfExtensionProperties*) -> RfResult
+enum RfCodeSeverity
+  RF_CODE_SEVERITY_ERROR 0
+  RF_CODE_SEVERITY_WARNING 1
+  RF_CODE_SEVERITY_INFO 2
+  RF_CODE_SEVERITY_HINT 3
+enum RfCodeMarkerKind
+  RF_CODE_MARKER_BREAKPOINT 0
+  RF_CODE_MARKER_BREAKPOINT_DISABLED 1
+  RF_CODE_MARKER_BOOKMARK 2
+  RF_CODE_MARKER_ADDED 3
+  RF_CODE_MARKER_MODIFIED 4
+  RF_CODE_MARKER_DELETED 5
+  RF_CODE_MARKER_CURRENT 6
+enum RfCodeEventType
+  RF_CODE_EVENT_CHANGE 0
+  RF_CODE_EVENT_RESYNC 1
+  RF_CODE_EVENT_CURSOR 2
+  RF_CODE_EVENT_SAVE 3
+  RF_CODE_EVENT_COPY 4
+  RF_CODE_EVENT_CUT 5
+  RF_CODE_EVENT_PASTE 6
+  RF_CODE_EVENT_FIND 7
+  RF_CODE_EVENT_REPLACE 8
+  RF_CODE_EVENT_COMPLETION 9
+  RF_CODE_EVENT_HOVER 10
+  RF_CODE_EVENT_SIGNATURE 11
+  RF_CODE_EVENT_DEFINITION 12
+  RF_CODE_EVENT_GUTTER_CLICK 13
+struct RfCodePosition size=8 align=4
+  line offset=0 size=4
+  column offset=4 size=4
+struct RfCodeDiagnostic size=72 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  start offset=16 size=8
+  end offset=24 size=8
+  severity offset=32 size=4
+  message offset=40 size=8
+  messageLength offset=48 size=8
+  source offset=56 size=8
+  sourceLength offset=64 size=8
+struct RfCodeMarker size=24 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  line offset=16 size=4
+  kind offset=20 size=4
+struct RfCodeFoldRange size=8 align=4
+  firstLine offset=0 size=4
+  lastLine offset=4 size=4
+struct RfCodeTextEdit size=32 align=8
+  start offset=0 size=8
+  end offset=8 size=8
+  text offset=16 size=8
+  textLength offset=24 size=8
+struct RfCodeEvent size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  type offset=16 size=4
+  offset offset=24 size=8
+  removed offset=32 size=8
+  start offset=40 size=8
+  end offset=48 size=8
+  startUtf16 offset=56 size=4
+  endUtf16 offset=60 size=4
+  line offset=64 size=4
+  trigger offset=68 size=4
+  text offset=72 size=8
+  textLength offset=80 size=8
+fn rfCodeEditorRegister(RfContext) -> RfResult
+fn rfCodeEditorSetText(RfContext, RfNode, const char*, size_t) -> RfResult
+fn rfCodeEditorGetText(RfContext, RfNode, const char**, size_t*) -> RfResult
+fn rfCodeEditorSetLanguage(RfContext, RfNode, const char*, size_t) -> RfResult
+fn rfCodeEditorSetDiagnostics(RfContext, RfNode, const RfCodeDiagnostic*, uint32_t) -> RfResult
+fn rfCodeEditorSetMarkers(RfContext, RfNode, const RfCodeMarker*, uint32_t) -> RfResult
+fn rfCodeEditorSetFoldRanges(RfContext, RfNode, const RfCodeFoldRange*, uint32_t) -> RfResult
+fn rfCodeEditorFold(RfContext, RfNode, uint32_t, RfBool32) -> RfResult
+fn rfCodeEditorPaste(RfContext, RfNode, const char*, size_t) -> RfResult
+fn rfCodeEditorApplyEdits(RfContext, RfNode, const RfCodeTextEdit*, uint32_t) -> RfResult
+fn rfCodeEditorNextEvent(RfContext, RfNode, RfCodeEvent*) -> RfResult

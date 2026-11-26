@@ -4,7 +4,10 @@
 //! position within a pixel along `x` stay exact, so layout does not change.
 //!
 //! Per font (once): the heights that many glyphs share ([`Zones`]) are
-//! measured from the outlines of a few letters.
+//! measured from the outlines of a few letters: Latin ones, or Cyrillic or
+//! Greek ones in a font without Latin (those scripts have the same kinds of
+//! heights). CJK ideographs have no x-height or cap height; they fill a
+//! box, and the bottom and the top of that box are two more zones.
 //!
 //! Per glyph and size:
 //! 1. find the flat parts of the outline (tops and bottoms of bars, bowls
@@ -38,6 +41,13 @@ pub struct Zones {
     pub cap_height: Option<Zone>,
     pub ascender: Option<Zone>,
     pub descender: Option<Zone>,
+    /// The bottom of the box CJK ideographs are drawn in (the ideographic
+    /// baseline): where the lowest strokes of 口 and 土 end. With this zone
+    /// and the next, the strokes at the edges of the box sit on the same
+    /// pixel rows all along a line of text.
+    pub ideographic: Option<Zone>,
+    /// The top of that box: where the highest strokes of 口 and 工 end.
+    pub ideographic_top: Option<Zone>,
     /// The usual thickness of horizontal stems (0: unknown).
     pub stem: f32,
 }
@@ -378,7 +388,7 @@ fn fit(edges: &[Edge], zones: &Zones, upem: f32, k: f32) -> Vec<Anchor> {
 
     // 1. edges in a zone
     for (i, e) in edges.iter().enumerate() {
-        let near = if e.top { [zones.x_height, zones.cap_height, zones.ascender] } else { [zones.baseline, zones.descender, None] };
+        let near = if e.top { [zones.x_height, zones.cap_height, zones.ascender, zones.ideographic_top] } else { [zones.baseline, zones.descender, zones.ideographic, None] };
         let row = near.iter().flatten().find_map(|z| zone_row(z, e.y, k, fuzz));
         if let Some(row) = row
             && insert(&mut anchors, &[Anchor { y: px(e), fit: row, top: e.top }])
@@ -474,30 +484,65 @@ fn median(mut v: Vec<f32>) -> Option<f32> {
     v.get(v.len() / 2).copied()
 }
 
+/// The letters of a script that show its heights. A pair is (letters with
+/// a flat end, letters with a round end).
+struct Letters {
+    baseline: (&'static str, &'static str),
+    x_height: (&'static str, &'static str),
+    cap_height: (&'static str, &'static str),
+    /// Letters that reach above the x-height, and below the baseline.
+    ascender: &'static str,
+    descender: &'static str,
+}
+
+/// Latin first: nearly every font has it. Cyrillic and Greek are built
+/// like Latin (small and capital letters on one baseline), so a font with
+/// only one of them gets the same zones from its own letters.
+const SCRIPTS: [Letters; 3] = [
+    Letters { baseline: ("xzHEIL", "oecOCs"), x_height: ("xzvw", "oecs"), cap_height: ("HEITZ", "OCGS"), ascender: "bdhkl", descender: "pq" },
+    Letters { baseline: ("хпнгНПГТШ", "оесОСэ"), x_height: ("хпнгтш", "оесэ"), cap_height: ("НПГТШЕ", "ОСЭ"), ascender: "бф", descender: "руф" },
+    Letters { baseline: ("ιπτκΗΠΙΕ", "οεσαΟΘ"), x_height: ("πτκι", "οεσα"), cap_height: ("ΗΠΙΕΤΓ", "ΟΘ"), ascender: "βδζθλ", descender: "ρμγηφ" },
+];
+
+/// Ideographs whose lowest stroke is a bar at the bottom of the box, and
+/// whose highest one is a bar at its top.
+const IDEOGRAPH_BOTTOMS: &str = "口日目田土王山工";
+const IDEOGRAPH_TOPS: &str = "口日目田工王";
+
 pub(crate) fn find_zones(font: &Font) -> Zones {
     let upem = font.metrics().units_per_em.max(1) as f32;
-    let outline = |ch: char| font.glyph_id(ch).and_then(|g| Outline::of(font, g));
+    zones_from(upem, |ch| font.glyph_id(ch).and_then(|g| Outline::of(font, g)))
+}
+
+/// The zones of a font from the outlines of its letters (`None`: the font
+/// has no such letter). A script is only looked at when the scripts before
+/// it gave nothing, so a Latin font is measured as fast as ever.
+fn zones_from(upem: f32, outline: impl Fn(char) -> Option<Outline>) -> Zones {
     // the median top (or bottom) of some letters
     let height = |chars: &str, top: bool| {
         median(chars.chars().filter_map(|ch| outline(ch).map(|o| if top { o.y_range().1 } else { o.y_range().0 })).collect())
     };
-    let zone = |flat: &str, round: &str, top: bool| {
+    let zone = |(flat, round): (&str, &str), top: bool| {
         let flat = height(flat, top)?;
         let round = height(round, top).unwrap_or(flat);
         // an overshoot is small and points away from the shape
         let ok = (round - flat).abs() < upem * 0.04 && (round >= flat) == top;
         Some(Zone { flat, round: if ok { round } else { flat } })
     };
-    let stem = "oeETH".chars().find_map(|ch| {
+    // the first script that has letters for a zone
+    let of = |letters: fn(&Letters) -> (&'static str, &'static str), top: bool| SCRIPTS.iter().find_map(|s| zone(letters(s), top));
+    let stem = "oeETHоеЕТНοεΕΤΗ口日目".chars().find_map(|ch| {
         let e = edges(&outline(ch)?, upem);
         median(e.iter().filter_map(|b| (!b.top).then_some(e[b.partner?].y - b.y)).collect())
     });
     Zones {
-        baseline: zone("xzHEIL", "oecOCs", false),
-        x_height: zone("xzvw", "oecs", true),
-        cap_height: zone("HEITZ", "OCGS", true),
-        ascender: zone("bdhkl", "", true),
-        descender: zone("pq", "", false),
+        baseline: of(|s| s.baseline, false),
+        x_height: of(|s| s.x_height, true),
+        cap_height: of(|s| s.cap_height, true),
+        ascender: of(|s| (s.ascender, ""), true),
+        descender: of(|s| (s.descender, ""), false),
+        ideographic: zone((IDEOGRAPH_BOTTOMS, ""), false),
+        ideographic_top: zone((IDEOGRAPH_TOPS, ""), true),
         stem: stem.unwrap_or(0.0),
     }
 }
@@ -565,6 +610,88 @@ mod tests {
         assert!(z.ascender.unwrap().flat > cap.flat, "{z:?}");
         assert!(z.descender.unwrap().flat < -150.0, "{z:?}");
         assert!(z.stem > 40.0 && z.stem < 120.0, "{z:?}");
+    }
+
+    #[test]
+    fn cyrillic_and_greek_letters_give_the_zones_of_a_font_without_latin() {
+        let f = font("NotoSans-Regular.ttf");
+        let latin = *f.zones();
+        assert_eq!((latin.ideographic, latin.ideographic_top), (None, None), "no ideographs in this font");
+        // the same font as if it had only one script
+        let only = |keep: std::ops::RangeInclusive<char>| zones_from(1000.0, |ch| keep.contains(&ch).then(|| f.glyph_id(ch).and_then(|g| Outline::of(&f, g))).flatten());
+        for (script, z) in [("Cyrillic", only('\u{400}'..='\u{4FF}')), ("Greek", only('\u{370}'..='\u{3FF}'))] {
+            let near = |a: Option<Zone>, b: Option<Zone>| (a.unwrap().flat - b.unwrap().flat).abs() <= 12.0;
+            assert!(near(z.baseline, latin.baseline), "{script}: {:?}", z.baseline);
+            assert!(near(z.x_height, latin.x_height), "{script}: {:?} vs {:?}", z.x_height, latin.x_height);
+            assert!(near(z.cap_height, latin.cap_height), "{script}: {:?} vs {:?}", z.cap_height, latin.cap_height);
+            assert!(z.ascender.unwrap().flat > z.x_height.unwrap().flat + 100.0, "{script}: {:?}", z.ascender);
+            assert!(z.descender.unwrap().flat < -100.0, "{script}: {:?}", z.descender);
+            assert!(z.x_height.unwrap().round >= z.x_height.unwrap().flat, "{script}");
+            assert!(z.stem > 40.0 && z.stem < 120.0, "{script}: {}", z.stem);
+        }
+        // no letters at all: no zones (stems are still fitted)
+        assert_eq!(zones_from(1000.0, |_| None), Zones::default());
+        // in a font with Latin, the other scripts sit on the Latin rows
+        for ppem in [11.0, 13.0, 16.5] {
+            let k = ppem / 1000.0;
+            let (x_row, cap_row) = ((latin.x_height.unwrap().flat * k).round(), (latin.cap_height.unwrap().flat * k).round());
+            for ch in "хпнгтшоесπτκοεσ".chars() {
+                let (lo, hi) = fitted(&f, ch, ppem).y_range();
+                assert!((hi * k - x_row).abs() < 1e-3 && (lo * k).abs() < 1e-3, "{ch} at {ppem}: {} {}", lo * k, hi * k);
+            }
+            for ch in "НПГТШОСΗΠΕΤΟΘ".chars() {
+                let (lo, hi) = fitted(&f, ch, ppem).y_range();
+                assert!((hi * k - cap_row).abs() < 1e-3 && (lo * k).abs() < 1e-3, "{ch} at {ppem}: {} {}", lo * k, hi * k);
+            }
+        }
+    }
+
+    /// A box of strokes like 口: an outer square with a square hole, `bar`
+    /// units thick, from (100, bottom) to (900, top).
+    fn ideograph(bottom: f32, top: f32, bar: f32) -> Outline {
+        let mut o = Outline::default();
+        let mut square = |x0: f32, y0: f32, x1: f32, y1: f32, clockwise: bool| {
+            let corners = if clockwise { [(x0, y0), (x0, y1), (x1, y1), (x1, y0)] } else { [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] };
+            o.move_to(corners[0].0, corners[0].1);
+            for (x, y) in &corners[1..] {
+                o.line_to(*x, *y);
+            }
+            o.close();
+        };
+        square(100.0, bottom, 900.0, top, true);
+        square(100.0 + bar, bottom + bar, 900.0 - bar, top - bar, false);
+        o
+    }
+
+    #[test]
+    fn ideographs_share_the_bottom_and_the_top_of_their_box() {
+        // a CJK font: ideographs from -70 to 790 (some a little off), no letters
+        let boxes = |ch: char| match ch {
+            '口' | '日' | '目' => Some(ideograph(-70.0, 790.0, 80.0)),
+            '田' | '工' => Some(ideograph(-72.0, 788.0, 80.0)),
+            '土' => Some(ideograph(-66.0, 700.0, 80.0)),
+            _ => None,
+        };
+        let z = zones_from(1000.0, boxes);
+        assert_eq!((z.ideographic.unwrap().flat, z.ideographic_top.unwrap().flat), (-70.0, 790.0));
+        assert_eq!((z.baseline, z.x_height, z.cap_height), (None, None, None), "no letters: only the box");
+        assert_eq!(z.stem, 80.0);
+        // every ideograph ends on the rows of the box, and its bars are whole pixels
+        for ppem in [12.0, 13.0, 15.0, 16.0, 18.5] {
+            let k = ppem / 1000.0;
+            let (bottom_row, top_row) = ((-70.0f32 * k).round(), (790.0f32 * k).round());
+            for (bottom, top) in [(-70.0, 790.0), (-72.0, 788.0), (-66.0, 792.0)] {
+                let o = ideograph(bottom, top, 80.0);
+                let anchors = fit(&edges(&o, 1000.0), &z, 1000.0, k);
+                let (lo, hi) = (warp(&anchors, bottom * k), warp(&anchors, top * k));
+                assert!((lo - bottom_row).abs() < 1e-3 && (hi - top_row).abs() < 1e-3, "{bottom}..{top} at {ppem}: {lo} {hi}");
+                let bar = warp(&anchors, (bottom + 80.0) * k) - lo;
+                assert!(whole(bar) && bar >= 1.0, "the bottom bar at {ppem}: {bar}");
+            }
+        }
+        let k = 13.0 / 1000.0;
+        let rows = |z: &Zones, bottom: f32| warp(&fit(&edges(&ideograph(bottom, 790.0, 80.0), 1000.0), z, 1000.0, k), bottom * k);
+        assert_eq!(rows(&z, -40.0), rows(&Zones { stem: 80.0, ..Zones::default() }, -40.0), "an edge far from the zone is fitted as before");
     }
 
     #[test]

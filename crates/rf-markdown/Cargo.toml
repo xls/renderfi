@@ -7,3 +7,4 @@ description = "A Markdown viewer for renderfi: a CommonMark subset parser and a 
 
 [dependencies]
 renderfi = { path = "../renderfi" }
+rf-syntax = { path = "../rf-syntax" }

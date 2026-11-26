@@ -12,6 +12,7 @@
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
 mod batch;
+mod code;
 pub mod generated;
 mod lifecycle;
 mod native;
@@ -1725,6 +1726,7 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 // The compiler rejects the build if any function differs from the spec.
 pub use batch::*;
 pub use lifecycle::*;
+pub use code::*;
 pub use native::*;
 pub use reads::*;
 pub use schema::*;
