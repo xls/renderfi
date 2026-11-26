@@ -326,6 +326,10 @@ impl std::error::Error for Error {}
 pub enum RawHandle {
     Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
     Xlib { display: *mut std::ffi::c_void, window: u64 },
+    /// macOS: the window's content view (`NSView*`) and the `NSWindow*`.
+    AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
+    /// iOS: the `UIView*` the app draws into.
+    UiKit { ui_view: *mut std::ffi::c_void },
     Headless,
 }
 
