@@ -56,7 +56,7 @@ pub use deep::{DeepFormat, DeepImage, ToneMap, f16_to_f32, f32_to_f16};
 pub use image::{Error, ImageBuf, ImageMeta, MAX_DIMENSION, MAX_PIXELS, Orientation, Result};
 pub use orient::apply_orientation;
 pub use provider::{
-    CancelToken, DecodeOptions, DecoderProvider, EncodeOptions, EncoderProvider, Registry, SNIFF_LEN, Source,
+    CancelToken, DecodeOptions, DecoderProvider, EncodeOptions, EncoderProvider, Loaded, Registry, SNIFF_LEN, Source,
     extension_of,
 };
 

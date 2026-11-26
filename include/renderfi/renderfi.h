@@ -929,7 +929,7 @@ RF_API RfResult RF_CALL rfDestroyTarget(RfContext context, const char* name, siz
  */
 RF_API RfResult RF_CALL rfRenderNodeToTarget(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
 
-/* Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
+/* Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
  * name (in, len=nameLength)
  * pBytes (in, len=byteCount): The whole file.
  */

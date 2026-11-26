@@ -197,6 +197,7 @@ pub const ATOMS: &[&str] = &[
     "contain",
     "cover",
     "fill",
+    "playing",
     "canvas",
 ];
 
@@ -393,7 +394,8 @@ pub mod atoms {
     pub const CONTAIN: Atom = Atom(188);
     pub const COVER: Atom = Atom(189);
     pub const FILL: Atom = Atom(190);
-    pub const CANVAS: Atom = Atom(191);
+    pub const PLAYING: Atom = Atom(191);
+    pub const CANVAS: Atom = Atom(192);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -579,6 +581,7 @@ pub static TYPES: &[BuiltinType] = &[
         props: &[
             BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Name given to Ui::set_image or Ui::create_target." },
             BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+            BuiltinProp { name: "playing", kind: PropKind::Bool, default: "true", flags: flags::PAINT, doc: "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame." },
         ],
     },
     BuiltinType {

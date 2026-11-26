@@ -109,7 +109,7 @@ public:
     RfResult destroyTarget(std::string_view name) { return check(ctx_, rfDestroyTarget(ctx_, name.data(), name.size()), "rfDestroyTarget"); }
     /// Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.
     RfResult renderNodeToTarget(std::string_view name, RfNode node, float scale, uint32_t clearColor) { return check(ctx_, rfRenderNodeToTarget(ctx_, name.data(), name.size(), node, scale, clearColor), "rfRenderNodeToTarget"); }
-    /// Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
+    /// Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.
     RfResult loadImage(std::string_view name, const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfLoadImage(ctx_, name.data(), name.size(), pBytes, byteCount), "rfLoadImage"); }
     /// Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.
     RfResult setDrawing(std::string_view name, const RfDrawCommand* pCommands, size_t commandCount) { return check(ctx_, rfSetDrawing(ctx_, name.data(), name.size(), pCommands, commandCount), "rfSetDrawing"); }

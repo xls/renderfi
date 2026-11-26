@@ -131,6 +131,12 @@ impl DecodeOptions {
     }
 }
 
+/// A decoded still image or an opened animation (see [`Registry::load`]).
+pub enum Loaded<'a> {
+    Still(ImageBuf),
+    Animated(Box<dyn AnimationDecoder + 'a>),
+}
+
 /// Reads one or more file formats.
 pub trait DecoderProvider: Send + Sync {
     /// Stable lowercase id, for example `"jpeg"`. Unique in a registry.
@@ -352,6 +358,17 @@ impl Registry {
         self.run(source, |p| match p.decode_animation(source, options)? {
             Some(dec) => Ok(dec),
             None => Ok(Box::new(Still::new(p.decode(source, options)?)) as Box<dyn AnimationDecoder + 'a>),
+        })
+    }
+
+    /// Decode a still image, or open an animation (a file with more than
+    /// one frame) without decoding its frames yet. Players use this: still
+    /// images are not copied into a one-frame animation.
+    pub fn load<'a>(&self, source: &Source<'a>, options: &DecodeOptions) -> Result<Loaded<'a>> {
+        options.cancel.check()?;
+        self.run(source, |p| match p.decode_animation(source, options)? {
+            Some(dec) if dec.frame_count() > 1 => Ok(Loaded::Animated(dec)),
+            _ => Ok(Loaded::Still(p.decode(source, options)?)),
         })
     }
 
