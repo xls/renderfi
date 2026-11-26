@@ -32,6 +32,9 @@ mod guide_api;
 #[path = "../examples/guide_app.rs"]
 mod guide_app;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_composite.rs"]
+mod guide_composite;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
@@ -49,6 +52,9 @@ mod guide_hello;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_native.rs"]
 mod guide_native;
+#[allow(dead_code, unused)]
+#[path = "../examples/guide_overlays.rs"]
+mod guide_overlays;
 #[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
@@ -94,8 +100,16 @@ fn example_widgets() {
     guide_widgets::main();
 }
 #[test]
+fn example_composite() {
+    guide_composite::main();
+}
+#[test]
 fn example_native() {
     guide_native::main();
+}
+#[test]
+fn example_overlays() {
+    guide_overlays::main();
 }
 #[test]
 fn example_tree() {

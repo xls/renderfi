@@ -34,6 +34,11 @@ pub(crate) mod action {
     pub const PASSWORD_INPUT: &str = "widget:password-input";
     pub const PASSWORD_SUBMIT: &str = "widget:password-submit";
     pub const PASSWORD_TOGGLE: &str = "widget:password-toggle";
+    /// Every name above.
+    pub const ALL: &[&str] = &[
+        TOOLBAR, TOOLBAR_MORE, TAB, TAB_CLOSE, TAB_SCROLL, ACCORDION, CHOICE, CRUMB_MORE, FIELD, SEARCH_INPUT, SEARCH_SUBMIT, SEARCH_CLEAR, PASSWORD_INPUT,
+        PASSWORD_SUBMIT, PASSWORD_TOGGLE,
+    ];
 }
 
 /// The pack's widget types that take part in syncing and keys.

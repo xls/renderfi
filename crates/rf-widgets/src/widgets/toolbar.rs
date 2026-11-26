@@ -219,7 +219,7 @@ impl Widgets {
         let sources: Vec<NodeId> = children(ui, bar).iter().copied().filter(|&c| hidden.contains(&c) && in_menu(ui, &self.n, c)).collect();
         let r = screen_rect(ui, more).ok_or(Error::InvalidHandle)?;
         let anchor = if vertical(ui, &self.n, bar) { Anchor::Side(r) } else { Anchor::Below(r) };
-        self.open_list(ui, more, anchor, ListSpec { sources: &sources, class: "toolbar-popup", role: "menu", item_role: "menuitem", current: None })?;
+        self.open_list(ui, more, anchor, ListSpec { sources: &sources, class: "toolbar-popup", role: "menu", item_role: "menuitem", current: None, keep_focus: false })?;
         if let Some(p) = self.popup_node() {
             // a menu list need not be as wide as the button
             ui.set(p, atoms::MIN_WIDTH, Value::Null)?;

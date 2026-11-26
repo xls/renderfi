@@ -68,6 +68,19 @@ impl Ui {
         Ok(new)
     }
 
+    /// The element children of markup node `i` as a template. One row is
+    /// built and thrown away now, to report template errors at load time.
+    fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
+        let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
+        let template = Arc::new(Template { doc: doc.clone(), children });
+        let mut check = Vec::new();
+        for n in self.instantiate(&template, "item.check", &mut check) {
+            let _ = self.ctx.destroy(n);
+        }
+        errors.extend(check);
+        template
+    }
+
     pub(crate) fn build_element(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         let mnode = &doc.nodes[i];
         let NodeKind::Element { tag, attrs } = &mnode.kind else { return None };
@@ -117,15 +130,15 @@ impl Ui {
                 errors.push(diag(pos, "<repeat> needs each={list.path} (a data path)".into()));
                 return Some(node);
             };
-            let children: Vec<usize> = mnode.children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
-            let template = Arc::new(Template { doc: doc.clone(), children });
-            // build one row now to report template errors at load time
-            let mut check = Vec::new();
-            for n in self.instantiate(&template, "item.check", &mut check) {
-                let _ = self.ctx.destroy(n);
-            }
-            errors.extend(check);
+            let template = self.template_of(doc, i, errors);
             self.add_repeat(node, &path, template);
+            return Some(node);
+        }
+
+        if !self.data.template_types.is_empty() && self.ctx.node(node).is_some_and(|n| self.data.template_types.contains(&n.ty)) {
+            // the children are a template that a widget builds per row
+            let template = self.template_of(doc, i, errors);
+            self.add_template(node, template);
             return Some(node);
         }
 

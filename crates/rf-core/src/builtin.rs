@@ -144,6 +144,9 @@ pub const ATOMS: &[&str] = &[
     "menu",
     "menuitem",
     "dialog",
+    "alertdialog",
+    "status",
+    "alert",
     "tooltip",
     "image",
     "group",
@@ -168,6 +171,9 @@ pub const ATOMS: &[&str] = &[
     "true",
     "false",
     "selected",
+    "inert",
+    "modal",
+    "active-descendant",
     "focusable",
     "on-click",
     "on-press",
@@ -349,69 +355,75 @@ pub mod atoms {
     pub const MENU: Atom = Atom(135);
     pub const MENUITEM: Atom = Atom(136);
     pub const DIALOG: Atom = Atom(137);
-    pub const TOOLTIP: Atom = Atom(138);
-    pub const IMAGE: Atom = Atom(139);
-    pub const GROUP: Atom = Atom(140);
-    pub const TOOLBAR: Atom = Atom(141);
-    pub const STATUSBAR: Atom = Atom(142);
-    pub const SPLITTER: Atom = Atom(143);
-    pub const TREE: Atom = Atom(144);
-    pub const TREEITEM: Atom = Atom(145);
-    pub const RADIO: Atom = Atom(146);
-    pub const RADIOGROUP: Atom = Atom(147);
-    pub const PROGRESSBAR: Atom = Atom(148);
-    pub const SEPARATOR: Atom = Atom(149);
-    pub const LINK: Atom = Atom(150);
-    pub const NAVIGATION: Atom = Atom(151);
-    pub const REGION: Atom = Atom(152);
-    pub const SEARCHBOX: Atom = Atom(153);
-    pub const LABEL: Atom = Atom(154);
-    pub const LABEL_KEY: Atom = Atom(155);
-    pub const VALUE_TEXT: Atom = Atom(156);
-    pub const LEVEL: Atom = Atom(157);
-    pub const EXPANDED: Atom = Atom(158);
-    pub const TRUE: Atom = Atom(159);
-    pub const FALSE: Atom = Atom(160);
-    pub const SELECTED: Atom = Atom(161);
-    pub const FOCUSABLE: Atom = Atom(162);
-    pub const ON_CLICK: Atom = Atom(163);
-    pub const ON_PRESS: Atom = Atom(164);
-    pub const ON_RELEASE: Atom = Atom(165);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(166);
-    pub const ON_KEY: Atom = Atom(167);
-    pub const ON_HOVER: Atom = Atom(168);
-    pub const ON_DISMISS: Atom = Atom(169);
-    pub const ON_DRAG: Atom = Atom(170);
-    pub const ON_DROP: Atom = Atom(171);
-    pub const DROP_ACCEPT: Atom = Atom(172);
-    pub const BOX: Atom = Atom(173);
-    pub const TEXT_KEY: Atom = Atom(174);
-    pub const TEXT_ARGS: Atom = Atom(175);
-    pub const SVG: Atom = Atom(176);
-    pub const SRC: Atom = Atom(177);
-    pub const INPUT: Atom = Atom(178);
-    pub const PLACEHOLDER: Atom = Atom(179);
-    pub const PLACEHOLDER_KEY: Atom = Atom(180);
-    pub const ON_CHANGE: Atom = Atom(181);
-    pub const ON_SUBMIT: Atom = Atom(182);
-    pub const PASSWORD: Atom = Atom(183);
-    pub const TEXTAREA: Atom = Atom(184);
-    pub const TAB_INSERTS: Atom = Atom(185);
-    pub const RESIZES: Atom = Atom(186);
-    pub const AXIS: Atom = Atom(187);
-    pub const HORIZONTAL: Atom = Atom(188);
-    pub const VERTICAL: Atom = Atom(189);
-    pub const INVERT: Atom = Atom(190);
-    pub const SPAN: Atom = Atom(191);
-    pub const B: Atom = Atom(192);
-    pub const CODE: Atom = Atom(193);
-    pub const REPEAT: Atom = Atom(194);
-    pub const ROW_HEIGHT: Atom = Atom(195);
-    pub const FIT: Atom = Atom(196);
-    pub const CONTAIN: Atom = Atom(197);
-    pub const COVER: Atom = Atom(198);
-    pub const FILL: Atom = Atom(199);
-    pub const CANVAS: Atom = Atom(200);
+    pub const ALERTDIALOG: Atom = Atom(138);
+    pub const STATUS: Atom = Atom(139);
+    pub const ALERT: Atom = Atom(140);
+    pub const TOOLTIP: Atom = Atom(141);
+    pub const IMAGE: Atom = Atom(142);
+    pub const GROUP: Atom = Atom(143);
+    pub const TOOLBAR: Atom = Atom(144);
+    pub const STATUSBAR: Atom = Atom(145);
+    pub const SPLITTER: Atom = Atom(146);
+    pub const TREE: Atom = Atom(147);
+    pub const TREEITEM: Atom = Atom(148);
+    pub const RADIO: Atom = Atom(149);
+    pub const RADIOGROUP: Atom = Atom(150);
+    pub const PROGRESSBAR: Atom = Atom(151);
+    pub const SEPARATOR: Atom = Atom(152);
+    pub const LINK: Atom = Atom(153);
+    pub const NAVIGATION: Atom = Atom(154);
+    pub const REGION: Atom = Atom(155);
+    pub const SEARCHBOX: Atom = Atom(156);
+    pub const LABEL: Atom = Atom(157);
+    pub const LABEL_KEY: Atom = Atom(158);
+    pub const VALUE_TEXT: Atom = Atom(159);
+    pub const LEVEL: Atom = Atom(160);
+    pub const EXPANDED: Atom = Atom(161);
+    pub const TRUE: Atom = Atom(162);
+    pub const FALSE: Atom = Atom(163);
+    pub const SELECTED: Atom = Atom(164);
+    pub const INERT: Atom = Atom(165);
+    pub const MODAL: Atom = Atom(166);
+    pub const ACTIVE_DESCENDANT: Atom = Atom(167);
+    pub const FOCUSABLE: Atom = Atom(168);
+    pub const ON_CLICK: Atom = Atom(169);
+    pub const ON_PRESS: Atom = Atom(170);
+    pub const ON_RELEASE: Atom = Atom(171);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(172);
+    pub const ON_KEY: Atom = Atom(173);
+    pub const ON_HOVER: Atom = Atom(174);
+    pub const ON_DISMISS: Atom = Atom(175);
+    pub const ON_DRAG: Atom = Atom(176);
+    pub const ON_DROP: Atom = Atom(177);
+    pub const DROP_ACCEPT: Atom = Atom(178);
+    pub const BOX: Atom = Atom(179);
+    pub const TEXT_KEY: Atom = Atom(180);
+    pub const TEXT_ARGS: Atom = Atom(181);
+    pub const SVG: Atom = Atom(182);
+    pub const SRC: Atom = Atom(183);
+    pub const INPUT: Atom = Atom(184);
+    pub const PLACEHOLDER: Atom = Atom(185);
+    pub const PLACEHOLDER_KEY: Atom = Atom(186);
+    pub const ON_CHANGE: Atom = Atom(187);
+    pub const ON_SUBMIT: Atom = Atom(188);
+    pub const PASSWORD: Atom = Atom(189);
+    pub const TEXTAREA: Atom = Atom(190);
+    pub const TAB_INSERTS: Atom = Atom(191);
+    pub const RESIZES: Atom = Atom(192);
+    pub const AXIS: Atom = Atom(193);
+    pub const HORIZONTAL: Atom = Atom(194);
+    pub const VERTICAL: Atom = Atom(195);
+    pub const INVERT: Atom = Atom(196);
+    pub const SPAN: Atom = Atom(197);
+    pub const B: Atom = Atom(198);
+    pub const CODE: Atom = Atom(199);
+    pub const REPEAT: Atom = Atom(200);
+    pub const ROW_HEIGHT: Atom = Atom(201);
+    pub const FIT: Atom = Atom(202);
+    pub const CONTAIN: Atom = Atom(203);
+    pub const COVER: Atom = Atom(204);
+    pub const FILL: Atom = Atom(205);
+    pub const CANVAS: Atom = Atom(206);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -483,13 +495,16 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
             BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
             BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
-            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
+            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox"]), default: "auto", flags: 0, doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
             BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, doc: "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)." },
             BuiltinProp { name: "label-key", kind: PropKind::String, default: "", flags: 0, doc: "Like label, from the active language table." },
             BuiltinProp { name: "value-text", kind: PropKind::String, default: "", flags: 0, doc: "Accessible value of sliders, spin buttons and similar (e.g. '0.35')." },
             BuiltinProp { name: "level", kind: PropKind::Int, default: "0", flags: 0, doc: "Accessible level of a tree item: 1 for a top-level item. 0: not set." },
             BuiltinProp { name: "expanded", kind: PropKind::Enum(&["none", "true", "false"]), default: "none", flags: 0, doc: "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open." },
             BuiltinProp { name: "selected", kind: PropKind::Bool, default: "false", flags: 0, doc: "Accessible state: the item is selected (tree items, list options)." },
+            BuiltinProp { name: "inert", kind: PropKind::Bool, default: "false", flags: 0, doc: "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows." },
+            BuiltinProp { name: "modal", kind: PropKind::Bool, default: "false", flags: 0, doc: "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was." },
+            BuiltinProp { name: "active-descendant", kind: PropKind::String, default: "", flags: 0, doc: "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused." },
             BuiltinProp { name: "focusable", kind: PropKind::Bool, default: "false", flags: 0, doc: "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false." },
             BuiltinProp { name: "on-click", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the node (or a child without its own handler) is clicked." },
             BuiltinProp { name: "on-press", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when a pointer button goes down on the node." },

@@ -129,7 +129,7 @@ impl Widgets {
         let hidden = self.pack.fits.get(&bar).map(|f| f.hidden.clone()).unwrap_or_default();
         let sources: Vec<NodeId> = hidden.into_iter().filter(|&h| is(ui, h, self.n.pack.crumb)).collect();
         let anchor = Anchor::Below(screen_rect(ui, more).ok_or(Error::InvalidHandle)?);
-        self.open_list(ui, more, anchor, ListSpec { sources: &sources, class: "crumbs-popup", role: "menu", item_role: "menuitem", current: None })?;
+        self.open_list(ui, more, anchor, ListSpec { sources: &sources, class: "crumbs-popup", role: "menu", item_role: "menuitem", current: None, keep_focus: false })?;
         if let Some(p) = self.popup_node() {
             ui.set(p, atoms::MIN_WIDTH, Value::Null)?;
         }

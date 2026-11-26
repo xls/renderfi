@@ -642,3 +642,119 @@ fn transformed_images_match() {
     // both filter the turned image the same way: only its outer edge differs a little
     compare(&mut gpu, "transform-images", &dl, &FontCollection::new(), 300, 120, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 32 });
 }
+
+/// A cached drawing with every kind of command: what a native widget or a
+/// canvas keeps and a frame shows as one `Cmd::List`.
+fn fragment(fonts: &FontCollection, font: FontId) -> Arc<DisplayList> {
+    let mut dl = DisplayList::new();
+    dl.shadow(Rect::new(6.0, 6.0, 60.0, 34.0), 6.0, 8.0, 0x9000_0000);
+    dl.rect(Rect::new(6.0, 6.0, 60.0, 34.0), 6.0, Fill::VerticalGradient(0xFF3A_70D0, 0xFF18_3060));
+    dl.border(Rect::new(6.0, 6.0, 60.0, 34.0), 6.0, 1.0, 0xFFE8_E8E8);
+    // a rounded clip of its own: the text is cut on the right
+    dl.push_clip(Rect::new(8.0, 8.0, 44.0, 30.0), 6.0);
+    dl.glyphs(0xFFFF_FFFF, text(fonts, font, "Nested list", 11.5, 28.25, 13.0));
+    dl.pop_clip();
+    dl.path(icon_path(), [1.0, 0.0, 0.0, 1.0, 70.0, 8.0], Some((Paint::Solid(0xFFFF_C040), FillRule::NonZero)), Some((Paint::Solid(0xFF10_1010), icon_stroke())));
+    // a transform of its own, with a clip inside it
+    dl.push_transform(around(40.0, 60.0, 20.0, 1.1, 1.1), false);
+    dl.push_clip(Rect::new(10.0, 50.0, 50.0, 20.0), 0.0);
+    dl.rect(Rect::new(5.0, 52.0, 70.0, 14.0), 4.0, Fill::Solid(0xFF40_B060));
+    dl.glyphs(0xFF10_1010, text(fonts, font, "turned", 14.0, 63.0, 11.0));
+    dl.pop_clip();
+    dl.pop_transform();
+    Arc::new(dl)
+}
+
+/// Frames with nested lists: at offsets, under clips, nested two deep and
+/// inside transforms.
+fn nested_frame(fonts: &FontCollection, font: FontId) -> DisplayList {
+    let part = fragment(fonts, font);
+    // a list of lists: a row of three, the last one between pixels
+    let mut row = DisplayList::new();
+    row.rect(Rect::new(0.0, 0.0, 290.0, 84.0), 8.0, Fill::Solid(0xFF2C_3038));
+    row.list(part.clone(), (0.0, 0.0));
+    row.list(part.clone(), (95.0, 2.0));
+    row.push_clip(Rect::new(190.0, 0.0, 70.0, 60.0), 0.0);
+    row.list(part.clone(), (190.25, 4.5));
+    row.pop_clip();
+    let row = Arc::new(row);
+
+    let mut dl = DisplayList::new();
+    dl.list(row.clone(), (5.0, 5.0));
+    // scrolled inside a clip: the same list, cut at the left and the right
+    dl.push_clip(Rect::new(10.0, 100.0, 230.0, 70.0), 0.0);
+    dl.list(row.clone(), (-20.0, 80.0));
+    dl.pop_clip();
+    // scaled: offsets are in the transform's coordinates
+    dl.push_transform([1.5, 0.0, 0.0, 1.5, 250.0, 95.0], false);
+    dl.list(part.clone(), (4.0, 2.0));
+    dl.pop_transform();
+    // a list of lists made smaller (a clip inside a transform that only
+    // scales, then the transform of the innermost list)
+    dl.push_transform([0.6, 0.0, 0.0, 0.6, 5.0, 190.0], false);
+    dl.list(row, (0.0, 0.0));
+    dl.pop_transform();
+    // turned inside an upright clip, in a transform that animates
+    dl.push_clip(Rect::new(10.0, 250.0, 200.0, 85.0), 10.0);
+    dl.push_transform(around(100.0, 290.0, -15.0, 1.0, 1.0), true);
+    dl.list(part.clone(), (10.0, 250.0));
+    dl.list(part.clone(), (105.0, 250.0));
+    dl.pop_transform();
+    dl.pop_clip();
+    // only moved by a transform
+    dl.push_transform([1.0, 0.0, 0.0, 1.0, 300.0, 180.0], false);
+    dl.list(part, (0.0, 10.0));
+    dl.pop_transform();
+    dl
+}
+
+#[test]
+fn nested_lists_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let dl = nested_frame(&fonts, font);
+    // the turned group animates: its sprites are filtered, so edges are softer than fatmap's
+    let limits = Limits { exact: 3, edge_fraction: 0.06, worst: 160 };
+    compare(&mut gpu, "nested-lists", &dl, &fonts, 400, 340, 1.0, limits);
+    compare(&mut gpu, "nested-lists-2x", &dl, &fonts, 800, 680, 2.0, limits);
+    compare(&mut gpu, "nested-lists-1.5x", &dl, &fonts, 600, 510, 1.5, limits);
+}
+
+#[test]
+fn nested_lists_draw_like_their_commands_copied() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let dl = nested_frame(&fonts, font);
+    let flat = dl.flatten();
+    assert!(flat.len() > dl.total_len() && dl.len() < 20, "a few commands stand for {} ", flat.len());
+    for (w, h, scale) in [(400, 340, 1.0), (600, 510, 1.5)] {
+        let nested = gpu.render_to_surface(&dl, &fonts, w, h, scale, 0xFF20_2428).unwrap();
+        let (instances, draws) = (gpu.stats().build.instances, gpu.stats().draws);
+        let copied = gpu.render_to_surface(&flat, &fonts, w, h, scale, 0xFF20_2428).unwrap();
+        assert_eq!((gpu.stats().build.instances, gpu.stats().draws), (instances, draws));
+        assert_eq!(nested.hash(), copied.hash(), "scale {scale}: the same pixels");
+    }
+}
+
+#[test]
+fn a_nested_list_moves_with_its_offset() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let part = fragment(&fonts, font);
+    // a widget that scrolls: one list, another offset each frame, no new sprites
+    let frame = |y: f32| {
+        let mut dl = DisplayList::new();
+        dl.push_clip(Rect::new(0.0, 20.0, 120.0, 60.0), 0.0);
+        dl.list(part.clone(), (10.0, y));
+        dl.pop_clip();
+        dl
+    };
+    let limits = Limits { exact: 3, edge_fraction: 0.06, worst: 72 };
+    compare(&mut gpu, "nested-scroll-0", &frame(10.0), &fonts, 120, 100, 1.0, limits);
+    for (i, y) in [-10.0, -30.0, 30.0].into_iter().enumerate() {
+        let d = frame(y);
+        let (_, got) = compare_on(&mut gpu, &format!("nested-scroll-{}", i + 1), &d, &fonts, 120, 100, 1.0, 0xFF20_2428, limits);
+        assert_eq!(gpu.stats().build.sprites_drawn, 0, "whole pixel moves reuse every sprite");
+        assert_eq!(got.pixel(60, 10) & 0xFFFFFF, 0x202428, "nothing above the clip");
+    }
+}

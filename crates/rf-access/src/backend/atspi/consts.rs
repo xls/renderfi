@@ -4,6 +4,7 @@ use crate::Item;
 use crate::text::Unit;
 
 // roles (AtspiRole)
+pub const ROLE_ALERT: u32 = 2;
 pub const ROLE_CHECK_BOX: u32 = 7;
 pub const ROLE_CHECK_MENU_ITEM: u32 = 8;
 pub const ROLE_COMBO_BOX: u32 = 11;
@@ -68,10 +69,11 @@ pub fn role(item: &Item) -> u32 {
         "menuitem" if item.checked.is_some() => ROLE_CHECK_MENU_ITEM,
         "menuitem" => ROLE_MENU_ITEM,
         "dialog" => ROLE_DIALOG,
+        "alertdialog" | "alert" => ROLE_ALERT,
         "tooltip" => ROLE_TOOL_TIP,
         "image" => ROLE_IMAGE,
         "toolbar" => ROLE_TOOL_BAR,
-        "statusbar" => ROLE_STATUS_BAR,
+        "statusbar" | "status" => ROLE_STATUS_BAR,
         "splitter" => ROLE_SEPARATOR,
         "tree" => ROLE_TREE,
         "treeitem" => ROLE_TREE_ITEM,
@@ -85,6 +87,7 @@ pub fn role(item: &Item) -> u32 {
 /// The English role name (AT-SPI's own names).
 pub fn role_name(role: u32) -> &'static str {
     match role {
+        ROLE_ALERT => "alert",
         ROLE_CHECK_BOX => "check box",
         ROLE_CHECK_MENU_ITEM => "check menu item",
         ROLE_COMBO_BOX => "combo box",

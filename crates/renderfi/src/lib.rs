@@ -37,7 +37,7 @@ pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
-    Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
+    Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
 pub use native::{NativeWidget, WidgetCx};
@@ -479,6 +479,8 @@ impl Ui {
             return self.update(width, height);
         }
         self.edit_autoscroll();
+        self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
+        self.input.focus_seen = self.input.focused;
         stats
     }
 

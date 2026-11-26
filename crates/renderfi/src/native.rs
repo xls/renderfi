@@ -42,8 +42,10 @@
 //! - **Children.** A native widget may have normal child nodes. The engine
 //!   lays them out by the node's own `display` and paints them over the
 //!   widget's drawing; they get their own input. The widget's `measure` is
-//!   used only when it has no children. A widget cannot place children
-//!   itself yet.
+//!   then not used. A widget that says [`NativeWidget::places_children`]
+//!   places them itself in [`NativeWidget::layout`] (a dock, a graph of
+//!   real nodes, a masonry grid); its `measure` is used and may ask the
+//!   children for their sizes.
 //! - **Transforms.** [`Painter::push_transform`] maps what the widget draws
 //!   (pan, zoom, rotation). Moving and scaling cost nothing: the painter
 //!   maps the coordinates itself. Turned drawing goes through the display
@@ -57,7 +59,7 @@ use rf_core::style::{ComputedStyle, TextStyle};
 use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
-use rf_render::{Cmd, DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
 use rf_text::FontCollection;
 use std::any::Any;
 use std::cell::RefCell;
@@ -154,6 +156,68 @@ pub trait NativeWidget: Any + Send {
     fn access(&self, cx: &WidgetCx, builder: &mut AccessBuilder) {
         let _ = (cx, builder);
     }
+
+    /// True: this widget places its child nodes itself, in
+    /// [`NativeWidget::layout`]. Asked once, when the instance is made.
+    fn places_children(&self) -> bool {
+        false
+    }
+
+    /// Place the child nodes (only called when `places_children` is true).
+    /// `size` is the widget's content box. Ask a child for the size it wants
+    /// with [`Children::measure`], then give it a rectangle in local
+    /// coordinates with [`Children::place`]. The engine lays out what is
+    /// inside each child for the size given; painting, hit testing, focus
+    /// and accessibility follow. A child that is not placed is hidden.
+    /// Runs when the layout of the widget is computed again: do not count
+    /// on a call per frame.
+    fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        let _ = (cx, size, children);
+    }
+}
+
+/// How the engine measures a child for a widget (frame.rs).
+pub(crate) trait ChildSizer {
+    /// The border-box size `child` wants in `available` room.
+    fn child_size(&self, child: NodeId, available: Size) -> Size;
+}
+
+/// The child nodes of a widget during [`NativeWidget::layout`].
+pub struct Children<'a> {
+    nodes: &'a [NodeId],
+    sizer: &'a dyn ChildSizer,
+    rects: Vec<Option<Rect>>,
+}
+
+impl Children<'_> {
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The child at `index`, in tree order.
+    pub fn node(&self, index: usize) -> NodeId {
+        self.nodes[index]
+    }
+
+    /// The size (border box) the child wants when offered `available` room:
+    /// its CSS `width`/`height` where set (percentages are of `available`),
+    /// else the size of its content. `f32::INFINITY` on an axis: as much as
+    /// wanted; 0: as little as possible. Zero for a `display: none` child.
+    pub fn measure(&self, index: usize, available: Size) -> Size {
+        self.nodes.get(index).map_or(Size::default(), |&c| self.sizer.child_size(c, available))
+    }
+
+    /// Put the child's border box at `rect`, in the widget's local
+    /// coordinates. The size given wins over the child's CSS size.
+    pub fn place(&mut self, index: usize, rect: Rect) {
+        if let Some(r) = self.rects.get_mut(index) {
+            *r = Some(rect);
+        }
+    }
 }
 
 /// A new property for [`Ui::register_native`]. Use `flags::LAYOUT` (with
@@ -211,6 +275,41 @@ impl TextLayout {
     pub fn caret(&self, offset: usize) -> (f32, f32, f32) {
         self.inner.caret(offset.min(self.inner.text_len))
     }
+    /// Byte length of the text.
+    pub fn text_len(&self) -> usize {
+        self.inner.text_len
+    }
+    /// Line `index` (None past the last line).
+    pub fn line(&self, index: usize) -> Option<TextLine> {
+        let l = self.inner.lines.get(index)?;
+        Some(TextLine { start: l.start, end: l.end, top: l.top, height: l.height, baseline: l.baseline, width: l.width })
+    }
+    /// The rectangles that cover the bytes `start..end`, one per line
+    /// (relative to the top left of the text): what a selection paints.
+    pub fn selection_rects(&self, start: usize, end: usize) -> Vec<Rect> {
+        let mut out = Vec::new();
+        if start < end {
+            let block = rf_text::TextBlock::single(self.inner.clone());
+            crate::textfield::range_rects(&block, (start, end.min(self.inner.text_len)), (f32::MIN, f32::MAX), None, |r| out.push(r));
+        }
+        out
+    }
+}
+
+/// One line of a [`TextLayout`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLine {
+    /// Byte range of the line in the text. For a wrapped line `end` is the
+    /// start of the next line; else it is the place of the line break.
+    pub start: usize,
+    pub end: usize,
+    /// Top of the line, from the top of the text.
+    pub top: f32,
+    pub height: f32,
+    /// The baseline, from the top of the text.
+    pub baseline: f32,
+    /// Width without trailing spaces.
+    pub width: f32,
 }
 
 // ---- the widget context ----------------------------------------------------
@@ -225,11 +324,13 @@ pub(crate) struct Outbox {
     capture: Option<bool>,
     actions: Vec<Action>,
     sets: Vec<(Atom, Value)>,
+    /// The caret area for the input method: set (Some(Some)) or cleared.
+    ime: Option<Option<Rect>>,
 }
 
 impl Outbox {
     fn is_empty(&self) -> bool {
-        !(self.repaint || self.relayout || self.frame) && self.focus.is_none() && self.capture.is_none() && self.actions.is_empty() && self.sets.is_empty()
+        !(self.repaint || self.relayout || self.frame) && self.focus.is_none() && self.capture.is_none() && self.actions.is_empty() && self.sets.is_empty() && self.ime.is_none()
     }
 }
 
@@ -244,6 +345,8 @@ pub struct WidgetCx<'a> {
     scale: f32,
     now: f64,
     focused: bool,
+    /// Measures child nodes; only while measuring and laying out.
+    sizer: Option<&'a dyn ChildSizer>,
     out: &'a mut Outbox,
 }
 
@@ -345,6 +448,31 @@ impl WidgetCx<'_> {
     /// Shape text with the engine's fonts. `max_width`: wrap there.
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
+    }
+
+    /// The node's child nodes, in tree order.
+    pub fn children(&self) -> &[NodeId] {
+        self.ctx.node(self.node).map_or(&[], |n| &n.children)
+    }
+
+    /// The size a child node wants when offered `available` room (see
+    /// [`Children::measure`]). Works in `measure` and `layout`, for widgets
+    /// that place their children; zero elsewhere.
+    pub fn measure_child(&self, child: NodeId, available: Size) -> Size {
+        self.sizer.map_or(Size::default(), |s| s.child_size(child, available))
+    }
+
+    /// Tell the input method where the caret is (local coordinates), so
+    /// its candidate window opens next to it: `Ui::ime_area` returns the
+    /// rectangle in window coordinates while this widget has the focus.
+    /// Call it again when the caret moves.
+    pub fn set_ime_area(&mut self, caret: Rect) {
+        self.out.ime = Some(Some(caret));
+    }
+
+    /// Forget the caret area (`Ui::ime_area` is None again).
+    pub fn clear_ime_area(&mut self) {
+        self.out.ime = Some(None);
     }
 
     /// Paint again before the next frame is shown.
@@ -638,42 +766,6 @@ impl Painter<'_> {
     }
 }
 
-/// Move recorded commands (a widget that only changed place).
-fn shift(cmds: &mut [Cmd], dx: f32, dy: f32) {
-    let mv = |r: &mut Rect| {
-        r.x += dx;
-        r.y += dy;
-    };
-    // commands inside a transform are in its coordinates: only the
-    // outermost transform moves
-    let mut depth = 0;
-    for c in cmds {
-        match c {
-            Cmd::PushTransform { transform, .. } => {
-                if depth == 0 {
-                    transform[4] += dx;
-                    transform[5] += dy;
-                }
-                depth += 1;
-            }
-            Cmd::PopTransform => depth -= 1,
-            _ if depth > 0 => {}
-            Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::PushClip { rect, .. } | Cmd::Image { rect, .. } | Cmd::Shadow { rect, .. } => mv(rect),
-            Cmd::Glyphs { glyphs, .. } => {
-                for g in glyphs {
-                    g.x += dx;
-                    g.y += dy;
-                }
-            }
-            Cmd::Path { transform, .. } => {
-                transform[4] += dx;
-                transform[5] += dy;
-            }
-            Cmd::PopClip => {}
-        }
-    }
-}
-
 // ---- accessibility ---------------------------------------------------------
 
 /// Builds the accessibility subtree inside a widget: `begin` a node, add
@@ -824,6 +916,8 @@ pub struct NativeStats {
     pub measures: u32,
     /// Display-list commands of the last paint.
     pub commands: usize,
+    /// Calls of `layout` (widgets that place their children).
+    pub layouts: u32,
 }
 
 /// One widget instance and its caches.
@@ -832,8 +926,9 @@ struct Slot {
     widget: Box<dyn NativeWidget>,
     /// The node's set properties when the widget last saw them.
     props: Vec<(Atom, Value)>,
-    /// The last paint, in window coordinates for `origin`.
-    fragment: DisplayList,
+    /// The last paint, in window coordinates for `origin`. The frame's
+    /// display list shares it (`Cmd::List`): it is never copied.
+    fragment: Arc<DisplayList>,
     /// What `fragment` was painted for. None: paint again.
     painted: Option<PaintKey>,
     origin: (f32, f32),
@@ -841,6 +936,13 @@ struct Slot {
     measured: Vec<([u32; 4], Option<Size>)>,
     /// The font the results in `measured` were made with.
     measured_text: Option<TextStyle>,
+    /// The widget places its children itself (`NativeWidget::places_children`).
+    places: bool,
+    /// The layout pass (`LayoutHook::pass`) the results in `measured` are
+    /// from. Used when the size depends on the children.
+    measured_pass: u64,
+    /// The caret area the widget gave for the input method (local).
+    ime: Option<Rect>,
     stats: NativeStats,
 }
 
@@ -855,6 +957,8 @@ pub(crate) struct NativeStore {
     /// Instances by node index.
     slots: Vec<Option<Box<Slot>>>,
     count: usize,
+    /// How many instances place their children themselves.
+    placing: usize,
     /// `Context::layout_version` when instances were last matched to the tree.
     tree_seen: u64,
     /// `Context::paint_version` when properties were last compared.
@@ -871,6 +975,8 @@ pub(crate) struct NativeStore {
     hovered: Option<NodeId>,
     /// Pointer buttons held (bit per button).
     buttons: u32,
+    /// Counts layout passes (see `LayoutHook::pass`).
+    pass: u64,
 }
 
 fn button_bit(b: PointerButton) -> u32 {
@@ -955,20 +1061,45 @@ pub(crate) struct LayoutHook<'a> {
     pub scale: f32,
     pub now: f64,
     pub focused: Option<NodeId>,
+    /// Some widget places its children itself (else `places` is not asked).
+    pub placing: bool,
+    /// Changes with every layout pass: sizes that depend on children are
+    /// kept only inside one pass.
+    pub pass: u64,
 }
 
-impl LayoutHook<'_> {
+impl<'a> LayoutHook<'a> {
+    pub(crate) fn new(store: &'a RefCell<NativeStore>, vars: &'a [Option<Arc<Vars>>], scale: f32, now: f64, focused: Option<NodeId>) -> LayoutHook<'a> {
+        let mut s = store.borrow_mut();
+        s.pass += 1;
+        LayoutHook { store, vars, scale, now, focused, placing: s.placing > 0, pass: s.pass }
+    }
+
+    /// Does the widget of `node` place its children itself? Such a node is
+    /// a leaf for the normal layout.
+    #[inline]
+    pub(crate) fn places(&self, node: NodeId) -> bool {
+        self.placing && self.store.borrow().slot(node).is_some_and(|s| s.places)
+    }
+
+    /// Run a callback of the widget of `node` with a context. The slot is
+    /// taken out of the store meanwhile, so the widget can ask for the
+    /// sizes of children that are native widgets too.
+    #[allow(clippy::too_many_arguments)]
+    fn call<R>(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, size: Size, sizer: Option<&dyn ChildSizer>, f: impl FnOnce(&mut Slot, &mut WidgetCx) -> R) -> Option<(R, Outbox)> {
+        let mut slot = self.store.borrow_mut().take(node)?;
+        let mut out = Outbox::default();
+        let vars = self.vars.get(node.index()?).and_then(|v| v.as_deref());
+        let mut cx = WidgetCx { node, ctx, text, style, vars, size, scale: self.scale, now: self.now, focused: self.focused == Some(node), sizer, out: &mut out };
+        let r = f(&mut slot, &mut cx);
+        self.store.borrow_mut().put(slot);
+        Some((r, out))
+    }
+
     /// The measured size of a native widget, from its cache when possible.
     /// None: not a native widget, or it has no size of its own.
-    pub(crate) fn measure(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        let mut store = self.store.borrow_mut();
-        let NativeStore { slots, pending, .. } = &mut *store;
-        let slot = slots.get_mut(node.index()?)?.as_deref_mut().filter(|s| s.id == node)?;
-        let font = style.map(|s| s.text);
-        if slot.measured_text != font {
-            slot.measured_text = font;
-            slot.measured.clear();
-        }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn measure(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
         let room = |known: Option<f32>, avail: L::AvailableSpace| match (known, avail) {
             (Some(k), _) => k,
             (None, L::AvailableSpace::Definite(a)) => a,
@@ -977,29 +1108,62 @@ impl LayoutHook<'_> {
         };
         let avail = Size::new(room(known.width, available.width), room(known.height, available.height));
         let key = [known.width.map_or(u32::MAX, f32::to_bits), known.height.map_or(u32::MAX, f32::to_bits), avail.width.to_bits(), avail.height.to_bits()];
-        let size = match slot.measured.iter().find(|(k, _)| *k == key) {
-            Some((_, s)) => *s,
+        let cached = {
+            let mut store = self.store.borrow_mut();
+            let slot = store.slot_mut(node)?;
+            let font = style.map(|s| s.text);
+            // a size that depends on children holds for one layout pass
+            if slot.measured_text != font || (slot.places && slot.measured_pass != self.pass) {
+                slot.measured_text = font;
+                slot.measured_pass = self.pass;
+                slot.measured.clear();
+            }
+            slot.measured.iter().find(|(k, _)| *k == key).map(|(_, s)| *s)
+        };
+        let size = match cached {
+            Some(s) => s,
             None => {
-                let mut out = Outbox::default();
-                let vars = self.vars.get(node.index()?).and_then(|v| v.as_deref());
-                let mut cx = WidgetCx { node, ctx, text, style, vars, size: Size::default(), scale: self.scale, now: self.now, focused: self.focused == Some(node), out: &mut out };
-                rf_trace::zone!("native.measure");
-                let s = slot.widget.measure(&mut cx, avail);
-                slot.stats.measures += 1;
-                if slot.measured.len() >= 8 {
-                    slot.measured.remove(0);
-                }
-                slot.measured.push((key, s));
+                let (s, mut out) = self.call(ctx, node, style, text, Size::default(), Some(sizer), |slot, cx| {
+                    rf_trace::zone!("native.measure");
+                    let s = slot.widget.measure(cx, avail);
+                    slot.stats.measures += 1;
+                    if slot.measured.len() >= 8 {
+                        slot.measured.remove(0);
+                    }
+                    slot.measured.push((key, s));
+                    s
+                })?;
                 // asking for layout while measuring would never end
                 out.relayout = false;
-                if !out.is_empty() {
-                    pending.push((node, out));
-                }
+                self.keep(node, out);
                 s
             }
         }?;
         let fix = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
         Some(L::Size { width: known.width.unwrap_or(fix(size.width)), height: known.height.unwrap_or(fix(size.height)) })
+    }
+
+    /// Ask the widget of `node` (one that places its children) where its
+    /// children go: one rectangle per child of the node, None for a child
+    /// to hide. `size` is the content box.
+    pub(crate) fn layout(&self, ctx: &Context, node: NodeId, style: Option<&ComputedStyle>, text: TextEnv, sizer: &dyn ChildSizer, size: Size) -> Option<Vec<Option<Rect>>> {
+        let nodes: &[NodeId] = ctx.node(node).map_or(&[], |n| &n.children);
+        let (rects, mut out) = self.call(ctx, node, style, text, size, Some(sizer), |slot, cx| {
+            let mut children = Children { nodes, sizer, rects: vec![None; nodes.len()] };
+            slot.widget.layout(cx, size, &mut children);
+            slot.stats.layouts += 1;
+            children.rects
+        })?;
+        out.relayout = false;
+        self.keep(node, out);
+        Some(rects)
+    }
+
+    /// Requests made during layout are applied at the next update.
+    fn keep(&self, node: NodeId, out: Outbox) {
+        if !out.is_empty() {
+            self.store.borrow_mut().pending.push((node, out));
+        }
     }
 }
 
@@ -1063,12 +1227,7 @@ impl<'a> PaintHook<'a> {
             vars: a.vars.cloned(),
             clip: (r.x - origin.0, r.y - origin.1, r.width, r.height, radius),
         };
-        if slot.painted.as_ref() == Some(&key) {
-            if slot.origin != origin {
-                shift(&mut slot.fragment.cmds, origin.0 - slot.origin.0, origin.1 - slot.origin.1);
-                slot.origin = origin;
-            }
-        } else {
+        if slot.painted.as_ref() != Some(&key) {
             let text = TextEnv { fonts: self.fonts, set: self.font_set, cache: a.cache };
             let mut out = Outbox::default();
             let mut cx = WidgetCx {
@@ -1081,22 +1240,30 @@ impl<'a> PaintHook<'a> {
                 scale: a.scale,
                 now: self.now,
                 focused: self.focused == Some(id),
+                sizer: None,
                 out: &mut out,
             };
-            slot.fragment.clear();
+            // Record into the old list when nobody else holds it (the frame's
+            // list was cleared before painting). Else someone kept a frame:
+            // leave that one alone and start a list of the same size.
+            if Arc::get_mut(&mut slot.fragment).is_none() {
+                slot.fragment = Arc::new(DisplayList { cmds: Vec::with_capacity(slot.fragment.len()) });
+            }
+            let fragment = Arc::get_mut(&mut slot.fragment).expect("not shared");
+            fragment.clear();
             // nothing shows outside the node's box
-            slot.fragment.push_clip(r, radius);
+            fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
-            let mut painter = Painter { dl: &mut slot.fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
+            let mut painter = Painter { dl: fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
             rf_trace::zone!("native.paint");
             slot.widget.paint(&mut cx, &mut painter);
             rf_trace::counter!("native commands", painter.len());
             while painter.clips > 0 {
                 painter.pop_clip();
             }
-            slot.fragment.pop_clip();
+            fragment.pop_clip();
             slot.stats.paints += 1;
-            slot.stats.commands = slot.fragment.len() - 2;
+            slot.stats.commands = fragment.len() - 2;
             slot.painted = Some(key);
             slot.origin = origin;
             // a repaint asked for while painting would never end
@@ -1105,7 +1272,9 @@ impl<'a> PaintHook<'a> {
                 pending.push((id, out));
             }
         }
-        dl.cmds.extend_from_slice(&slot.fragment.cmds);
+        // one command, however much the widget draws; a widget that only
+        // moved (scrolling) keeps its list and gets another offset
+        dl.list(slot.fragment.clone(), (origin.0 - slot.origin.0, origin.1 - slot.origin.1));
     }
 }
 
@@ -1206,6 +1375,7 @@ impl Ui {
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: self.input.focused == Some(node),
+                sizer: None,
                 out: &mut out,
             };
             f(&mut *slot.widget, &mut cx)
@@ -1249,6 +1419,11 @@ impl Ui {
                 let name = self.ctx.atom_name(prop).unwrap_or_default();
                 self.frame.warn(format!("native widget: set {name}: {e}"));
             }
+        }
+        if let Some(area) = out.ime
+            && let Some(s) = self.native.get_mut().slot_mut(node)
+        {
+            s.ime = area;
         }
         self.input.pending.extend(out.actions);
         match out.focus {
@@ -1315,21 +1490,38 @@ impl Ui {
                 scale: self.frame.pixel_scale,
                 now: self.now(),
                 focused: false,
+                sizer: None,
                 out: &mut out,
             };
             factory(&mut cx)
         };
         let props = self.ctx.node(node).map(|n| n.props.clone()).unwrap_or_default();
-        let slot = Box::new(Slot { id: node, widget, props, fragment: DisplayList::new(), painted: None, origin: (0.0, 0.0), measured: Vec::new(), measured_text: None, stats: NativeStats::default() });
+        let places = widget.places_children();
+        let slot = Box::new(Slot {
+            id: node,
+            widget,
+            props,
+            fragment: Arc::default(),
+            painted: None,
+            origin: (0.0, 0.0),
+            measured: Vec::new(),
+            measured_text: None,
+            places,
+            measured_pass: 0,
+            ime: None,
+            stats: NativeStats::default(),
+        });
         let store = self.native.get_mut();
         let i = node.index().expect("a live node");
         if store.slots.len() <= i {
             store.slots.resize_with(i + 1, || None);
         }
         // a slot index reused by a new node: the old instance goes first
-        if store.slots[i].is_none() {
-            store.count += 1;
+        match store.slots[i].take() {
+            Some(old) => store.placing -= old.places as usize,
+            None => store.count += 1,
         }
+        store.placing += places as usize;
         store.slots[i] = Some(slot);
         self.native_apply(node, out);
     }
@@ -1343,7 +1535,7 @@ impl Ui {
         let ctx = &self.ctx;
         for s in store.slots.iter_mut() {
             if s.as_ref().is_some_and(|s| ctx.node(s.id).is_none()) {
-                *s = None; // drops the widget
+                store.placing -= s.take().is_some_and(|s| s.places) as usize; // drops the widget
                 store.count -= 1;
             }
         }
@@ -1523,6 +1715,10 @@ impl Ui {
             return;
         }
         if let Some(o) = old {
+            // the caret area is the focused widget's: it gives it again
+            if let Some(s) = self.native.get_mut().slot_mut(o) {
+                s.ime = None;
+            }
             self.native_event(o, &Event::FocusOut);
         }
         if let Some(n) = new {
@@ -1534,6 +1730,18 @@ impl Ui {
     /// as they do while a text field is edited.
     pub fn native_focused(&self) -> bool {
         self.input.focused.is_some_and(|f| self.is_native(f))
+    }
+
+    /// The caret area the focused native widget gave with
+    /// [`WidgetCx::set_ime_area`], in window coordinates (hook in `ime_area`).
+    pub(crate) fn native_ime_area(&self) -> Option<Rect> {
+        let store = self.native.borrow();
+        if !store.has_instances() {
+            return None;
+        }
+        let node = self.input.focused?;
+        let r = store.slot(node)?.ime?;
+        Some(self.frame.rect_out(&self.ctx, &self.input.scroll, node, r))
     }
 
     /// The cursor a native widget wants at the pointer (hook in `cursor`).
@@ -1568,6 +1776,7 @@ impl Ui {
             scale: self.frame.pixel_scale,
             now: self.now(),
             focused: self.input.focused == Some(node),
+            sizer: None,
             out: &mut out,
         };
         // like the bounds of normal nodes: layout coordinates, not scrolled
