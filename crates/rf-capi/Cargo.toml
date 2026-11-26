@@ -15,3 +15,5 @@ rf-widgets = { path = "../rf-widgets" }
 rf-trace = { path = "../rf-trace" }
 rf-util = { path = "../rf-util" }
 rf-lsp = { path = "../rf-lsp" }
+rf-app = { path = "../rf-app" }
+rf-platform = { path = "../rf-platform" }

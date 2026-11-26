@@ -1,6 +1,6 @@
 {
   "api": "renderfi",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "items": [
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -12,6 +12,8 @@
     {"kind": "handle", "name": "RfWidget", "dispatchable": true, "doc": "A native widget's view of its node during one callback. Valid only until the callback returns."},
     {"kind": "handle", "name": "RfPainter", "dispatchable": true, "doc": "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."},
     {"kind": "handle", "name": "RfAccessBuilder", "dispatchable": true, "doc": "Builds the accessibility nodes inside a native widget. Valid only during the access callback."},
+    {"kind": "handle", "name": "RfApp", "dispatchable": true, "doc": "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread)."},
+    {"kind": "handle", "name": "RfWindow", "dispatchable": true, "doc": "A native window that shows one context. Owned by the app's thread."},
     {"kind": "enum", "name": "RfResult", "type": "int32_t", "doc": "Result codes. Negative values are errors.", "values": [
       {"name": "RF_SUCCESS", "value": 0, "doc": "The call succeeded."},
       {"name": "RF_INCOMPLETE", "value": 1, "doc": "The output array was too small; the count holds the number written."},
@@ -55,7 +57,12 @@
       {"name": "RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES", "value": 21, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC", "value": 22, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_CODE_MARKER", "value": 23, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_CODE_EVENT", "value": 24, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_CODE_EVENT", "value": 24, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_APP_CREATE_INFO", "value": 25, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO", "value": 26, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_WINDOW_STATE", "value": 27, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_APP_EVENT", "value": 28, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_FILE_DIALOG_INFO", "value": 29, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -1252,6 +1259,212 @@
     {"kind": "function", "name": "rfEnumerateExtensions", "returns": "RfResult", "thread": "free", "read": true, "doc": "The extensions this library has. Two-call idiom. There are none yet: the count is 0.", "params": [
       {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
       {"name": "pProperties", "type": "RfExtensionProperties*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfRendererPreference", "type": "int32_t", "doc": "Which renderer the windows of an app use.", "values": [
+      {"name": "RF_RENDERER_PREFERENCE_AUTO", "value": 0, "doc": "The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one."},
+      {"name": "RF_RENDERER_PREFERENCE_GPU", "value": 1, "doc": "The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr)."},
+      {"name": "RF_RENDERER_PREFERENCE_CPU", "value": 2, "doc": "The CPU renderer (fatmap): the same pixels everywhere, no GPU needed."}
+    ]},
+    {"kind": "flags", "name": "RfAppFlags", "type": "uint32_t", "doc": "Options of an app.", "values": [
+      {"name": "RF_APP_PROFILER_BIT", "value": 1, "doc": "The profiler (rf-profiler) over the first window: Ctrl+Shift+P opens it."},
+      {"name": "RF_APP_INSPECTOR_BIT", "value": 2, "doc": "Kept for the inspector (devtools); it has no effect yet."},
+      {"name": "RF_APP_HEADLESS_BIT", "value": 4, "doc": "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."}
+    ]},
+    {"kind": "struct", "name": "RfAppCreateInfo", "sType": "RF_STRUCTURE_TYPE_APP_CREATE_INFO", "doc": "Parameters for rfCreateApp.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "apiVersion", "type": "uint32_t", "array": null, "len": null, "doc": "RF_MAKE_API_VERSION of the API the caller was written against."},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "The app's name: screen readers say it, notifications show it."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "id", "type": "const char*", "array": null, "len": null, "doc": "A reverse-DNS id like 'org.example.Notes': the Wayland app id, the X11 class, the single-instance name. Empty: 'renderfi'."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "version", "type": "uint32_t", "array": null, "len": null, "doc": "The app's own version, as RF_MAKE_VERSION (for logs and the about box)."},
+      {"name": "renderer", "type": "RfRendererPreference", "array": null, "len": null, "doc": ""},
+      {"name": "flags", "type": "RfAppFlags", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfWindowCreateInfo", "sType": "RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO", "doc": "Parameters for rfCreateWindow.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "context", "type": "RfContext", "array": null, "len": null, "doc": "The UI the window shows. One window per context, and the context must be owned by the app's thread."},
+      {"name": "title", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "titleLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": "Logical size (0: 800 x 600)."},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "minWidth", "type": "uint32_t", "array": null, "len": null, "doc": "The smallest logical size the user can make it; 0: no limit."},
+      {"name": "minHeight", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "resizable", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "decorations", "type": "RfBool32", "array": null, "len": null, "doc": "A title bar and a frame from the window system."},
+      {"name": "quitOnClose", "type": "RfBool32", "array": null, "len": null, "doc": "A close request (the close button) ends rfRun. The event still comes."},
+      {"name": "acceptFileDrops", "type": "RfBool32", "array": null, "len": null, "doc": "Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP."},
+      {"name": "parent", "type": "RfWindow", "array": null, "len": null, "doc": "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
+      {"name": "anchor", "type": "RfRect", "array": null, "len": null, "doc": "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},
+      {"name": "grab", "type": "RfBool32", "array": null, "len": null, "doc": "Popups: take the keyboard and the pointer while open (menus)."}
+    ]},
+    {"kind": "struct", "name": "RfWindowState", "sType": "RF_STRUCTURE_TYPE_WINDOW_STATE", "doc": "What rfGetWindowState tells about a window.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": "Logical size."},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "scale", "type": "float", "array": null, "len": null, "doc": "Device pixels per logical pixel."},
+      {"name": "x", "type": "int32_t", "array": null, "len": null, "doc": "Where the window is, in the window system's units (see rfSetWindowPosition)."},
+      {"name": "y", "type": "int32_t", "array": null, "len": null, "doc": ""},
+      {"name": "hasPosition", "type": "RfBool32", "array": null, "len": null, "doc": "0 when the window system does not tell (Wayland)."},
+      {"name": "visible", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "focused", "type": "RfBool32", "array": null, "len": null, "doc": "It has the keyboard."},
+      {"name": "fullscreen", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "gpu", "type": "RfBool32", "array": null, "len": null, "doc": "It is drawn by the GPU (else by the CPU renderer)."}
+    ]},
+    {"kind": "enum", "name": "RfAppEventType", "type": "int32_t", "doc": "What an RfAppEvent says.", "values": [
+      {"name": "RF_APP_EVENT_CLOSE_REQUESTED", "value": 0, "doc": "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."},
+      {"name": "RF_APP_EVENT_RESIZED", "value": 1, "doc": "window, width, height, scale: the window got a new size."},
+      {"name": "RF_APP_EVENT_SCALE_CHANGED", "value": 2, "doc": "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
+      {"name": "RF_APP_EVENT_FOCUS_CHANGED", "value": 3, "doc": "window, focused: it got or lost the keyboard."},
+      {"name": "RF_APP_EVENT_APPEARANCE_CHANGED", "value": 4, "doc": "dark, accentColor, reducedMotion, highContrast: the user changed the system's look."},
+      {"name": "RF_APP_EVENT_FILE_DROP", "value": 5, "doc": "window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line."},
+      {"name": "RF_APP_EVENT_OPEN_URLS", "value": 6, "doc": "text: URLs the system asks the app to open (files as file://), one per line."},
+      {"name": "RF_APP_EVENT_REOPEN", "value": 7, "doc": "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
+      {"name": "RF_APP_EVENT_CLIPBOARD_TEXT", "value": 8, "doc": "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
+      {"name": "RF_APP_EVENT_FILES_CHOSEN", "value": 9, "doc": "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
+      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog or rfOpenUrl failed, and why."}
+    ]},
+    {"kind": "struct", "name": "RfAppEvent", "sType": "RF_STRUCTURE_TYPE_APP_EVENT", "doc": "Something that happened to the app or a window. Fields not used by the type are 0.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "type", "type": "RfAppEventType", "array": null, "len": null, "doc": ""},
+      {"name": "window", "type": "RfWindow", "array": null, "len": null, "doc": ""},
+      {"name": "width", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "height", "type": "uint32_t", "array": null, "len": null, "doc": ""},
+      {"name": "scale", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "x", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "y", "type": "float", "array": null, "len": null, "doc": ""},
+      {"name": "focused", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "dark", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "reducedMotion", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "highContrast", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "accentColor", "type": "uint32_t", "array": null, "len": null, "doc": "Straight alpha 0xAARRGGBB; 0 when the system has none."},
+      {"name": "request", "type": "uint64_t", "array": null, "len": null, "doc": "The id rfShowFileDialog or rfOpenUrl gave."},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "doc": "UTF-8, valid until the next rfNextAppEvent."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfFileDialogType", "type": "int32_t", "doc": "What a file dialog asks for.", "values": [
+      {"name": "RF_FILE_DIALOG_OPEN", "value": 0, "doc": "One file to open."},
+      {"name": "RF_FILE_DIALOG_OPEN_MULTIPLE", "value": 1, "doc": "One or more files to open."},
+      {"name": "RF_FILE_DIALOG_SAVE", "value": 2, "doc": "Where to save a file (it may not exist yet)."},
+      {"name": "RF_FILE_DIALOG_FOLDER", "value": 3, "doc": "A folder."}
+    ]},
+    {"kind": "struct", "name": "RfFileDialogInfo", "sType": "RF_STRUCTURE_TYPE_FILE_DIALOG_INFO", "doc": "Parameters for rfShowFileDialog. Empty strings take the system's default.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": ""},
+      {"name": "type", "type": "RfFileDialogType", "array": null, "len": null, "doc": ""},
+      {"name": "parent", "type": "RfWindow", "array": null, "len": null, "doc": "The window it belongs to (a sheet on macOS), or NULL."},
+      {"name": "title", "type": "const char*", "array": null, "len": null, "doc": ""},
+      {"name": "titleLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "filters", "type": "const char*", "array": null, "len": null, "doc": "File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only)."},
+      {"name": "filtersLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "folder", "type": "const char*", "array": null, "len": null, "doc": "The folder it starts in."},
+      {"name": "folderLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "name", "type": "const char*", "array": null, "len": null, "doc": "SAVE: the suggested file name."},
+      {"name": "nameLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "acceptLabel", "type": "const char*", "array": null, "len": null, "doc": "The text of the OK button."},
+      {"name": "acceptLabelLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "callback", "name": "RfFrameFn", "returns": "RfBool32", "doc": "Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.", "params": [
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCreateApp", "returns": "RfResult", "thread": "free", "read": false, "doc": "Connect to the window system. The calling thread becomes the app's owner; on macOS it must be the main thread (else RF_ERROR_WRONG_THREAD). RF_ERROR_IO when there is no window system (rfGetLastError says why). One app per process.", "params": [
+      {"name": "pCreateInfo", "type": "const RfAppCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pApp", "type": "RfApp*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyApp", "returns": "void", "thread": "owner", "read": false, "doc": "Close the app. Windows still open are destroyed with it (their handles become invalid); contexts are not.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnableWidgets", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCreateWindow", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCreateInfo", "type": "const RfWindowCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pWindow", "type": "RfWindow*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyWindow", "returns": "void", "thread": "owner", "read": false, "doc": "Close a window. Its context stays (show it in another window, or destroy it). Destroying a context closes its window; the handle stays valid until rfDestroyWindow.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetWindowState", "returns": "RfResult", "thread": "owner", "read": true, "doc": "Size, scale, place, visibility, focus and fullscreen of a window.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pState", "type": "RfWindowState*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowTitle", "returns": "RfResult", "thread": "owner", "read": false, "doc": "", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "title", "type": "const char*", "dir": "in", "len": "titleLength", "optional": false, "doc": ""},
+      {"name": "titleLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowSize", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not).", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowMinSize", "returns": "RfResult", "thread": "owner", "read": false, "doc": "The smallest logical size the user can make the window; 0 x 0: no limit.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowPosition", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "x", "type": "int32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "y", "type": "int32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowVisible", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Show or hide a window. Wayland cannot hide a window: there it is minimized.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "visible", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFocusWindow", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetWindowFullscreen", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "fullscreen", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetClipboardText", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRequestClipboardText", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it).", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfShowFileDialog", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "const RfFileDialogInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfOpenUrl", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "url", "type": "const char*", "dir": "in", "len": "urlLength", "optional": false, "doc": ""},
+      {"name": "urlLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfNextAppEvent", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Take the next app or window event, or RF_EMPTY.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pEvent", "type": "RfAppEvent*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRun", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the profiler wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "frame", "type": "RfFrameFn", "dir": "in", "len": null, "optional": true, "doc": "NULL: no callback."},
+      {"name": "userData", "type": "void*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfPollEvents", "returns": "RfResult", "thread": "owner", "read": false, "doc": "For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "timeoutNs", "type": "uint64_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRenderWindow", "returns": "RfResult", "thread": "owner", "read": false, "doc": "Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing).", "params": [
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfWakeApp", "returns": "RfResult", "thread": "free", "read": false, "doc": "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfQuit", "returns": "RfResult", "thread": "free", "read": false, "doc": "End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfCodeSeverity", "type": "int32_t", "doc": "How bad a diagnostic is.", "values": [
       {"name": "RF_CODE_SEVERITY_ERROR", "value": 0, "doc": "A red squiggle."},

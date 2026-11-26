@@ -1429,7 +1429,7 @@ impl Conn {
                     self.windows[i].pending_size = Some((*width as u32, *height as u32));
                 }
                 // the states are u32s: 2 = fullscreen, 4 = activated
-                let has = |want: u32| states.chunks_exact(4).any(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == want);
+                let has = |want: u32| states.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == want);
                 let w = &mut self.windows[i];
                 w.fullscreen = has(2);
                 if has(4) {

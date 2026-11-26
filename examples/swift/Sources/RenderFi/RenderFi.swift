@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002001 // 0.2.1
+public let headerVersion: UInt32 = 0x00002002 // 0.2.2
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -74,6 +74,11 @@ public enum StructureType: Int32 {
     case codeDiagnostic = 22
     case codeMarker = 23
     case codeEvent = 24
+    case appCreateInfo = 25
+    case windowCreateInfo = 26
+    case windowState = 27
+    case appEvent = 28
+    case fileDialogInfo = 29
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -450,6 +455,75 @@ public enum CommandType: Int32 {
     public init?(_ c: RfCommandType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// Which renderer the windows of an app use.
+public enum RendererPreference: Int32 {
+    /// The GPU renderer of the OS (Metal, Direct3D 12 or Vulkan); the CPU renderer when it cannot start. RF_RENDERER=cpu in the environment forces the CPU one.
+    case auto = 0
+    /// The same as AUTO today: the GPU renderer, with the CPU renderer as the fallback (a note goes to stderr).
+    case gpu = 1
+    /// The CPU renderer (fatmap): the same pixels everywhere, no GPU needed.
+    case cpu = 2
+    /// The C value, for the C functions.
+    public var c: RfRendererPreference { RfRendererPreference(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfRendererPreference) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Options of an app.
+public struct AppFlags: OptionSet {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let profiler = AppFlags(rawValue: 1)
+    public static let inspector = AppFlags(rawValue: 2)
+    public static let headless = AppFlags(rawValue: 4)
+}
+
+/// What an RfAppEvent says.
+public enum AppEventType: Int32 {
+    /// window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns.
+    case closeRequested = 0
+    /// window, width, height, scale: the window got a new size.
+    case resized = 1
+    /// window, scale: the window moved to a screen with another scale (RESIZED comes too).
+    case scaleChanged = 2
+    /// window, focused: it got or lost the keyboard.
+    case focusChanged = 3
+    /// dark, accentColor, reducedMotion, highContrast: the user changed the system's look.
+    case appearanceChanged = 4
+    /// window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line.
+    case fileDrop = 5
+    /// text: URLs the system asks the app to open (files as file://), one per line.
+    case openUrls = 6
+    /// macOS: the Dock icon was clicked while the app runs. Show a window if none is open.
+    case reopen = 7
+    /// window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text).
+    case clipboardText = 8
+    /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
+    case filesChosen = 9
+    /// request, text: a file dialog or rfOpenUrl failed, and why.
+    case requestFailed = 10
+    /// The C value, for the C functions.
+    public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfAppEventType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What a file dialog asks for.
+public enum FileDialogType: Int32 {
+    /// One file to open.
+    case open = 0
+    /// One or more files to open.
+    case openMultiple = 1
+    /// Where to save a file (it may not exist yet).
+    case save = 2
+    /// A folder.
+    case folder = 3
+    /// The C value, for the C functions.
+    public var c: RfFileDialogType { RfFileDialogType(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfFileDialogType) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// How bad a diagnostic is.
 public enum CodeSeverity: Int32 {
     /// A red squiggle.
@@ -587,6 +661,9 @@ extension RfAction {
 
 /// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
 public typealias NodesDestroyedHandler = (UnsafePointer<RfDestroyedNode>?, UInt32) -> Void
+
+/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun.
+public typealias FrameHandler = (OpaquePointer?) -> RfBool32
 
 /// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
 public typealias WakeHandler = () -> Void
@@ -1212,6 +1289,12 @@ public final class Context {
         return pNodes_.map { Node($0) }
     }
 
+    /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the code-editor and more), their default look (a stylesheet named 'widgets') and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them; a second call does nothing.
+    @discardableResult public func enableWidgets() throws -> Int32 {
+        let res__ = try check(rfEnableWidgets(handle), "rfEnableWidgets")
+        return res__
+    }
+
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust.
     @discardableResult public func codeEditorRegister() throws -> Int32 {
         let res__ = try check(rfCodeEditorRegister(handle), "rfCodeEditorRegister")
@@ -1386,4 +1469,5 @@ extension RenderFi {
         return Array(buf__.prefix(Int(pCount_)))
     }
 
+    // rfCreateApp: not wrapped by the rules, call the C function.
 }

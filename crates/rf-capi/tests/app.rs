@@ -1,0 +1,340 @@
+//! Apps and windows through the C API, on the headless backend: a window
+//! that shows a context with widgets, input through the window, app events,
+//! the run loop (rfRun and rfPollEvents with rfRenderWindow), the
+//! clipboard and file drops. Plus the windowed C example, compiled with the
+//! system compiler when there is one.
+#![allow(non_snake_case)]
+
+use renderfi_c::generated::*;
+use renderfi_c::*;
+use rf_platform as pf;
+use std::ffi::{c_char, c_void};
+
+fn s(t: &str) -> (*const c_char, usize) {
+    (t.as_ptr() as *const c_char, t.len())
+}
+
+unsafe fn app() -> RfApp {
+    let (name, n) = s("test");
+    let info = RfAppCreateInfo {
+        sType: RF_STRUCTURE_TYPE_APP_CREATE_INFO,
+        pNext: std::ptr::null(),
+        apiVersion: RF_HEADER_VERSION,
+        name,
+        nameLength: n,
+        id: std::ptr::null(),
+        idLength: 0,
+        version: 0,
+        renderer: RF_RENDERER_PREFERENCE_AUTO,
+        flags: RF_APP_HEADLESS_BIT,
+    };
+    let mut app: RfApp = std::ptr::null_mut();
+    assert_eq!(unsafe { rfCreateApp(&info, &mut app) }, RF_SUCCESS);
+    app
+}
+
+unsafe fn context(markup: &str) -> RfContext {
+    let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
+    let mut ctx: RfContext = std::ptr::null_mut();
+    unsafe {
+        assert_eq!(rfCreateContext(&ci, &mut ctx), RF_SUCCESS);
+        assert_eq!(rfEnableWidgets(ctx), RF_SUCCESS);
+        assert_eq!(rfEnableWidgets(ctx), RF_SUCCESS, "a second call does nothing");
+        let mut root = 0;
+        let (m, n) = s(markup);
+        assert_eq!(rfLoadMarkup(ctx, m, n, &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+    }
+    ctx
+}
+
+fn window_info(ctx: RfContext, title: &str) -> RfWindowCreateInfo {
+    let (t, n) = s(title);
+    RfWindowCreateInfo {
+        sType: RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO,
+        pNext: std::ptr::null(),
+        context: ctx,
+        title: t,
+        titleLength: n,
+        width: 300,
+        height: 200,
+        minWidth: 0,
+        minHeight: 0,
+        resizable: 1,
+        decorations: 1,
+        quitOnClose: 1,
+        acceptFileDrops: 1,
+        parent: std::ptr::null_mut(),
+        anchor: RfRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+        grab: 0,
+    }
+}
+
+unsafe fn by_id(ctx: RfContext, id: &str) -> RfNode {
+    let mut n = 0;
+    let (p, l) = s(id);
+    assert_eq!(unsafe { rfGetNodeById(ctx, p, l, &mut n) }, RF_SUCCESS);
+    n
+}
+
+unsafe fn center(ctx: RfContext, node: RfNode) -> (f32, f32) {
+    let mut r = RfRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+    assert_eq!(unsafe { rfGetLayout(ctx, node, &mut r) }, RF_SUCCESS);
+    (r.x + r.width / 2.0, r.y + r.height / 2.0)
+}
+
+unsafe fn click(app: RfApp, win: RfWindow, (x, y): (f32, f32)) {
+    for pressed in [true, false] {
+        let e = pf::Event::PointerButton { window: pf::WindowId(0), x, y, button: pf::MouseButton::Left, pressed, mods: pf::Modifiers::default() };
+        unsafe { test_inject(app, win, e) };
+    }
+}
+
+/// The names of the queued actions with their event.
+unsafe fn actions(ctx: RfContext) -> Vec<(String, RfActionEvent)> {
+    let mut out = Vec::new();
+    let mut a: RfAction = unsafe { std::mem::zeroed() };
+    while unsafe { rfNextAction(ctx, &mut a) } == RF_SUCCESS {
+        let name = unsafe { std::slice::from_raw_parts(a.name as *const u8, a.nameLength) };
+        out.push((String::from_utf8_lossy(name).into_owned(), a.event));
+    }
+    out
+}
+
+unsafe fn app_events(app: RfApp) -> Vec<(RfAppEventType, String)> {
+    let mut out = Vec::new();
+    let mut e: RfAppEvent = unsafe { std::mem::zeroed() };
+    while unsafe { rfNextAppEvent(app, &mut e) } == RF_SUCCESS {
+        let text = if e.text.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(e.text as *const u8, e.textLength) }).into_owned() };
+        out.push((e.r#type, text));
+    }
+    out
+}
+
+const MARKUP: &str = r#"<box style="flex-direction: column; gap: 8; padding: 10; width: 300; height: 200">
+    <button id="inc" on-click="inc" style="width: 80; height: 30"><text>Add</text></button>
+    <text id="count" text="0"/>
+    <slider id="vol" max="100" value="0" on-change="vol" style="width: 200"/>
+</box>"#;
+
+#[test]
+fn a_window_shows_a_context_and_its_input_becomes_actions() {
+    unsafe {
+        let app = app();
+        let ctx = context(MARKUP);
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Test"), &mut win), RF_SUCCESS);
+        // one window per context
+        let mut second: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Again"), &mut second), RF_ERROR_INVALID_ARGUMENT);
+
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        let first = app_events(app);
+        assert_eq!(first.iter().map(|e| e.0).collect::<Vec<_>>(), [RF_APP_EVENT_RESIZED]);
+        assert_eq!(rfRenderWindow(win), RF_SUCCESS, "the first frame draws");
+        assert_eq!(rfRenderWindow(win), RF_EMPTY, "an idle window does not draw");
+        let (_, w, h) = test_last_frame(win).expect("a frame");
+        assert_eq!((w, h), (300, 200));
+
+        let mut state: RfWindowState = std::mem::zeroed();
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!((state.width, state.height, state.scale, state.visible, state.gpu), (300, 200, 1.0, 1, 0));
+
+        // a click on the button
+        click(app, win, center(ctx, by_id(ctx, "inc")));
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(actions(ctx), [("inc".to_string(), RF_ACTION_CLICK)]);
+        // the app changes the UI; the window draws it
+        let (count, (t, n)) = (by_id(ctx, "count"), s("1"));
+        let v = RfValue { r#type: RF_VALUE_TYPE_STRING, unit: RF_LENGTH_UNIT_PX, integer: 0, number: [0.0; 4], string: t, stringLength: n };
+        let (prop, pn) = s("text");
+        assert_eq!(rfSetProperty(ctx, count, rfIntern(ctx, prop, pn), &v), RF_SUCCESS);
+        assert_eq!(rfRenderWindow(win), RF_SUCCESS);
+
+        // the slider is a widget: a click on its track changes its value
+        let vol = by_id(ctx, "vol");
+        let (_, y) = center(ctx, vol);
+        click(app, win, (180.0, y));
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        assert_eq!(actions(ctx), [("vol".to_string(), RF_ACTION_CHANGE)]);
+        let mut value: RfValue = std::mem::zeroed();
+        let (p, l) = s("value");
+        assert_eq!(rfGetProperty(ctx, vol, rfIntern(ctx, p, l), &mut value), RF_SUCCESS);
+        assert!(value.number[0] > 50.0, "value {}", value.number[0]);
+
+        // window functions
+        assert_eq!(rfSetWindowSize(win, 400, 250), RF_SUCCESS);
+        assert_eq!(rfSetWindowFullscreen(win, 1), RF_SUCCESS);
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!(state.fullscreen, 1);
+        assert_eq!(rfSetWindowFullscreen(win, 0), RF_SUCCESS);
+        assert_eq!(rfSetWindowVisible(win, 0), RF_SUCCESS);
+        let (t, n) = s("Renamed");
+        assert_eq!(rfSetWindowTitle(win, t, n), RF_SUCCESS);
+        assert_eq!(rfGetWindowState(win, &mut state), RF_SUCCESS);
+        assert_eq!((state.width, state.height, state.visible, state.fullscreen), (400, 250, 0, 0));
+        assert_eq!(rfPollEvents(app, 0), RF_SUCCESS);
+        let resized: Vec<_> = app_events(app).into_iter().filter(|e| e.0 == RF_APP_EVENT_RESIZED).collect();
+        assert_eq!(resized.len(), 3, "the size, fullscreen, and back");
+
+        // a close request of a quitOnClose window: the loop ends
+        test_inject(app, win, pf::Event::CloseRequested { window: pf::WindowId(0) });
+        assert_eq!(rfPollEvents(app, 0), RF_EMPTY);
+        assert_eq!(app_events(app).first().map(|e| e.0), Some(RF_APP_EVENT_CLOSE_REQUESTED));
+
+        // destroying the context closes the window; the handle stays until rfDestroyWindow
+        rfDestroyContext(ctx);
+        assert_eq!(rfRenderWindow(win), RF_ERROR_INVALID_HANDLE);
+        rfDestroyWindow(win);
+        rfDestroyApp(app);
+    }
+}
+
+#[test]
+fn the_clipboard_and_file_drops_come_as_app_events() {
+    unsafe {
+        let app = app();
+        let ctx = context(r#"<box style="width: 300; height: 200"><input id="field" text="hello" style="width: 200"/></box>"#);
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Clipboard"), &mut win), RF_SUCCESS);
+        rfPollEvents(app, 0);
+        rfRenderWindow(win);
+        app_events(app);
+        let (t, n) = s("copied");
+        assert_eq!(rfSetClipboardText(win, t, n), RF_SUCCESS);
+        assert_eq!(rfRequestClipboardText(win), RF_SUCCESS);
+        rfPollEvents(app, 0);
+        assert_eq!(app_events(app), [(RF_APP_EVENT_CLIPBOARD_TEXT, "copied".to_string())]);
+
+        // Ctrl+A, Ctrl+C in the edited field: the field's text goes to the clipboard
+        assert_eq!(rfFocus(ctx, by_id(ctx, "field")), RF_SUCCESS);
+        let ctrl = pf::Modifiers { ctrl: true, logo: cfg!(target_os = "macos"), ..Default::default() };
+        for c in ['a', 'c'] {
+            test_inject(app, win, pf::Event::Key { window: pf::WindowId(0), key: pf::Key::Char(c), pressed: true, repeat: false, mods: ctrl });
+        }
+        rfPollEvents(app, 0);
+        assert_eq!(rfRequestClipboardText(win), RF_SUCCESS);
+        rfPollEvents(app, 0);
+        assert_eq!(app_events(app), [(RF_APP_EVENT_CLIPBOARD_TEXT, "hello".to_string())]);
+
+        // files dropped where no node takes them
+        let w = pf::WindowId(0);
+        test_inject(app, win, pf::Event::DragEnter { window: w, x: 250.0, y: 150.0, mimes: vec![pf::mime::URI_LIST.into()] });
+        rfPollEvents(app, 0);
+        test_inject_drop(app, win, 250.0, 150.0, &pf::MimeData::new().with_paths(&["/tmp/a.txt", "/tmp/b c.png"]));
+        rfPollEvents(app, 0);
+        assert_eq!(app_events(app), [(RF_APP_EVENT_FILE_DROP, "/tmp/a.txt\n/tmp/b c.png".to_string())]);
+
+        rfDestroyWindow(win);
+        rfDestroyContext(ctx);
+        rfDestroyApp(app);
+    }
+}
+
+struct Turns {
+    app: RfApp,
+    ctx: RfContext,
+    turns: u32,
+    clicks: u32,
+}
+
+unsafe extern "C" fn frame(user: *mut c_void, app: RfApp) -> RfBool32 {
+    let t = unsafe { &mut *(user as *mut Turns) };
+    assert_eq!(app, t.app);
+    t.turns += 1;
+    // the loop is not re-entered from the callback
+    assert_eq!(unsafe { rfPollEvents(app, 0) }, RF_ERROR_BUSY);
+    t.clicks += unsafe { actions(t.ctx) }.iter().filter(|a| a.0 == "inc").count() as u32;
+    if t.turns == 1 {
+        unsafe { click(app, std::ptr::null_mut(), (0.0, 0.0)) }; // (no window: ignored)
+        unsafe { rfWakeApp(app) };
+    }
+    (t.turns < 3) as RfBool32
+}
+
+#[test]
+fn rf_run_calls_back_once_per_turn_until_told_to_stop() {
+    unsafe {
+        let app = app();
+        let ctx = context(MARKUP);
+        let mut win: RfWindow = std::ptr::null_mut();
+        assert_eq!(rfCreateWindow(app, &window_info(ctx, "Run"), &mut win), RF_SUCCESS);
+        // a click waits in the queue before the loop starts
+        rfPollEvents(app, 0);
+        rfRenderWindow(win);
+        click(app, win, center(ctx, by_id(ctx, "inc")));
+        let mut t = Turns { app, ctx, turns: 0, clicks: 0 };
+        // a wake from another thread keeps the headless loop from sleeping forever
+        let waker = app as usize;
+        let thread = std::thread::spawn(move || {
+            for _ in 0..50 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                rfWakeApp(waker as RfApp);
+            }
+        });
+        assert_eq!(rfRun(app, Some(frame), &mut t as *mut Turns as *mut c_void), RF_SUCCESS);
+        thread.join().unwrap();
+        assert_eq!((t.turns, t.clicks), (3, 1));
+        // rfQuit from another thread ends a run
+        let quitter = app as usize;
+        std::thread::spawn(move || rfQuit(quitter as RfApp)).join().unwrap();
+        assert_eq!(rfRun(app, None, std::ptr::null_mut()), RF_SUCCESS);
+        rfDestroyApp(app); // destroys the window too
+        rfDestroyContext(ctx);
+    }
+}
+
+#[test]
+fn app_functions_check_their_arguments_and_threads() {
+    unsafe {
+        let mut app: RfApp = std::ptr::null_mut();
+        let mut info: RfAppCreateInfo = std::mem::zeroed();
+        assert_eq!(rfCreateApp(&info, &mut app), RF_ERROR_INVALID_ARGUMENT, "no sType");
+        info.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO;
+        info.apiVersion = RF_HEADER_VERSION + (1 << 12); // the next minor version
+        info.flags = RF_APP_HEADLESS_BIT;
+        assert_eq!(rfCreateApp(&info, &mut app), RF_ERROR_INCOMPATIBLE_VERSION);
+        let app = self::app();
+        let a = app as usize;
+        let other = std::thread::spawn(move || rfPollEvents(a as RfApp, 0)).join().unwrap();
+        assert_eq!(other, RF_ERROR_WRONG_THREAD);
+        assert_eq!(rfRenderWindow(std::ptr::null_mut()), RF_ERROR_INVALID_HANDLE);
+        rfDestroyApp(app);
+    }
+}
+
+/// examples/c/window.c, built with the system C compiler against the static
+/// library, runs on the headless backend until RF_AUTOCLOSE_MS. Skipped
+/// without a compiler or without the static library (a debug build).
+#[test]
+fn the_windowed_c_example_runs_headless() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = std::env::var("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| root.join("target"));
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    let lib = target.join(profile).join("librenderfi_c.a");
+    if !lib.exists() || cfg!(windows) {
+        eprintln!("skipped: no {}", lib.display());
+        return;
+    }
+    let out = std::env::temp_dir().join(format!("rf-window-c-{}", std::process::id()));
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    let mut cmd = std::process::Command::new(&cc);
+    cmd.args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O1"]).arg(format!("-I{}", root.join("include").display())).arg(root.join("examples/c/window.c")).arg(&lib);
+    cmd.args(["-lpthread", "-ldl", "-lm", "-o"]).arg(&out);
+    if cfg!(target_os = "macos") {
+        cmd.args(["-framework", "AppKit", "-framework", "Metal", "-framework", "QuartzCore"]);
+    }
+    let built = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("skipped: no C compiler ({cc}: {e})");
+            return;
+        }
+    };
+    assert!(built.status.success(), "window.c does not build:\n{}", String::from_utf8_lossy(&built.stderr));
+    let run = std::process::Command::new(&out).env("RF_PLATFORM", "headless").env("RF_AUTOCLOSE_MS", "300").output().unwrap();
+    let _ = std::fs::remove_file(&out);
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "window.c failed:\n{stdout}{}", String::from_utf8_lossy(&run.stderr));
+    assert!(stdout.contains("window open"), "{stdout}");
+}

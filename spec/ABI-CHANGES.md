@@ -11,6 +11,24 @@ context accepts only callers written for the same 0.minor. From 1.0 on, a
 minor version only adds (functions, enum values, struct types behind
 `pNext`), and a break needs a new major version.
 
+## 0.2.2
+
+Adds (callers of 0.2.0 and 0.2.1 keep working):
+
+- Apps and windows: the handles `RfApp` and `RfWindow`; `rfCreateApp`
+  (`RfAppCreateInfo`, `RfRendererPreference`, `RfAppFlags`), `rfDestroyApp`,
+  `rfCreateWindow` (`RfWindowCreateInfo`), `rfDestroyWindow`,
+  `rfGetWindowState` (`RfWindowState`), `rfSetWindowTitle`,
+  `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`,
+  `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen`.
+- The run loop: `rfRun` (`RfFrameFn`), `rfPollEvents`, `rfRenderWindow`,
+  `rfWakeApp`, `rfQuit`; app and window events with `rfNextAppEvent`
+  (`RfAppEvent`, `RfAppEventType`).
+- Services: `rfSetClipboardText`, `rfRequestClipboardText`,
+  `rfShowFileDialog` (`RfFileDialogInfo`, `RfFileDialogType`), `rfOpenUrl`.
+- Widgets: `rfEnableWidgets`.
+- New `RfStructureType` values 25 to 29.
+
 ## 0.2.1
 
 Adds (callers of 0.2.0 keep working):

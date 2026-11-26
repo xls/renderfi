@@ -134,7 +134,9 @@ name = "rf-capi"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-app",
  "rf-lsp",
+ "rf-platform",
  "rf-trace",
  "rf-util",
  "rf-widgets",
