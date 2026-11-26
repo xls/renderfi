@@ -45,11 +45,15 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
 | debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
+| apps and windows ([below](#a-windowed-app-from-c-c-python-and-swift)) | `rfCreateApp`, `rfDestroyApp`, `rfCreateWindow`, `rfDestroyWindow`, `rfGetWindowState`, `rfSetWindowTitle`, `rfSetWindowSize`, `rfSetWindowMinSize`, `rfSetWindowPosition`, `rfSetWindowVisible`, `rfFocusWindow`, `rfSetWindowFullscreen` |
+| the run loop | `rfRun` (a callback per turn), `rfPollEvents` and `rfRenderWindow` (for hosts with their own loop), `rfWakeApp`, `rfQuit`, `rfNextAppEvent` |
+| widgets | `rfEnableWidgets`: rf-widgets (button, select, slider, menus, tree-view, property-grid, dialogs, code-editor...) in a context |
+| services | `rfSetClipboardText`, `rfRequestClipboardText`, `rfShowFileDialog`, `rfOpenUrl` |
 
 What it does **not** have yet:
 
-- The widgets and docking (`select`, `slider`, `dock`...) are Rust crates. They are not registered in a C context. You can register **your own** widget types with `rfRegisterType`.
-- A window and a GPU renderer. From C you render to a PNG, or you take over drawing in your host. A native window comes from the host app.
+- Docking (`dock`), the timeline and the node graph are Rust crates without C functions yet. The form and editor widgets are there (`rfEnableWidgets`), and you can register **your own** widget types with `rfRegisterType`.
+- GPU render targets that app code fills (3D views) are Rust only: `rf_render::gpu::RenderTargets`.
 - Classes have no function of their own: `rfSetProperty(ctx, node, atom("class"), "a b")`.
 
 Everything else is generic. Any node type and property in [markup](markup.md) and [CSS](css.md) works from C.
@@ -62,7 +66,7 @@ Every function says which thread may call it:
 |---|---|
 | `free` | any thread, any time, never queued |
 | `any` | any thread. Off the owner thread the call is queued and applied at the next `rfUpdate`, in order. The result is `RF_QUEUED` |
-| `owner` | only the thread that created the context. Another thread gets `RF_ERROR_WRONG_THREAD` |
+| `owner` | only the thread that created the context (for app and window functions: the app). Another thread gets `RF_ERROR_WRONG_THREAD` |
 
 `rfBeginTransaction` and `rfCommitTransaction` group a thread's changes. They apply together, so no frame shows half a panel. A node handle is valid at once, even if its creation is queued.
 
@@ -860,15 +864,278 @@ Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
 
 - `CRenderFi`: the C header as a Swift module (a module map over `include/renderfi/renderfi.h`). Every C function, struct and enum is there with its C name.
 - `RenderFi`: a thin wrapper, **generated** by rf-gen (`crates/rf-gen/src/emit_swift.rs`) into `Sources/RenderFi/RenderFi.swift`, by rules and with no glue per function. Every spec enum is a Swift enum (`RfInputType` is `InputType`, `RF_INPUT_POINTER_MOVE` is `.pointerMove`, `.c` gives the C value) and flags are an `OptionSet`. `Node` is a struct over the `RfNode` handle (`Node.null` is "no node"). `Context` owns an `RfContext`, and every function that takes the context first is a method: `rfGetParent(ctx, node, &parent)` is `try ui.getParent(node)`. A negative `RfResult` throws `RenderFiError` with the message of `rfGetLastError`. Strings are `String`, arrays are arrays, an out value is the return value, and a callback with its `userData` is a closure that the context keeps alive. A function that does not fit the rules is left out with a comment: call the C function.
-- `Demo` (`Sources/Demo/main.swift`): markup and CSS, a click and its action, the tree reads, and Swift objects kept as node user data (`Unmanaged.passRetained`) and released in the destroy callback.
+  `App` and `Window` own an `RfApp` and an `RfWindow`; their functions are methods without the class name (`rfSetWindowTitle` is `window.setTitle`).
+- `Demo` (`Sources/Demo/main.swift`): a real window with a button that updates a text and a slider, the tree reads, and Swift objects kept as node user data (`Unmanaged.passRetained`) and released in the destroy callback.
 
-How to run it on a Mac:
+How to run it on a Mac (no Xcode project needed):
 
-1. Install Xcode, or the command line tools (`xcode-select --install`), and Rust (`rustup`).
-2. In the renderfi folder: `scripts/build_swift_example.sh`. It builds `librenderfi_c.a` with cargo, asks rustc which system libraries and frameworks the static library needs, builds the package with `swift build` and runs the demo. It prints the rows, `action ok`, a `released the Row of ...` line for each row when the list is destroyed, and writes `out/swift.png`.
-3. To work in Xcode, open `examples/swift/Package.swift` after one `cargo build --release -p rf-capi`. When the link fails on missing symbols (Core Text, Core Foundation...), add the libraries and frameworks that `cargo rustc --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs` lists to the Demo target's linker flags.
+1. Install the command line tools (`xcode-select --install`) or Xcode, and Rust (`rustup`).
+2. In the renderfi folder: `cargo build --release -p rf-capi`.
+3. `cd examples/swift && swift run`. A window opens; close it to end the demo. `RF_AUTOCLOSE_MS=3000 swift run` closes it after three seconds, `RF_RENDERER=cpu swift run` draws with the CPU renderer instead of Metal.
 
-On Linux the same script works with Swift from swift.org.
+`scripts/build_swift_example.sh` does steps 2 and 3, with the linker flags rustc names. `Package.swift` lists the macOS frameworks the library needs; when a link fails on a missing symbol, compare it with `cargo rustc --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs`. To work in Xcode, open `examples/swift/Package.swift`.
+
+On Linux the same steps work with Swift from swift.org.
+
+## A windowed app from C, C++, Python and Swift
+
+`rfCreateApp` connects to the window system, `rfCreateWindow` opens a window that shows a context, and `rfRun` runs the app. It is rf-app behind the C API: the GPU renderer of the OS (Metal on macOS, Direct3D 12 on Windows, Vulkan elsewhere) with the CPU renderer as the fallback, one GPU device for all windows, the screen reader bridge, the clipboard keys of text fields, and the same idle rules as a Rust app: the thread sleeps while nothing changes, and animations, animated images, tooltips and the profiler wake it in time.
+
+The order is: the app, then a context with `rfEnableWidgets` (for `<button>`, `<slider>` and the other widgets) and its markup, then a window for the context. Each turn of `rfRun` waits for events, gives them to the windows (input becomes actions of the window's context), calls your frame callback, and then draws the windows whose picture changed. Read the actions with `rfNextAction` there, as before.
+
+```c
+// from: examples/c/window.c#c-window-app
+static const char* MARKUP =
+    "<box style='flex-direction: column; gap: 12; padding: 20; background-color: #1d1f23; color: #d8dbe0'>"
+    "  <text id='title' style='font-size: 20'>Hello from C</text>"
+    "  <button on-click='add' style='align-self: flex-start; padding: 6 14'><text>Add one</text></button>"
+    "  <text id='count'>Clicked 0 times</text>"
+    "  <slider id='volume' max='100' value='25' on-change='volume' style='width: 240'/>"
+    "  <text id='level'>Volume 25</text>"
+    "</box>";
+
+typedef struct { RfContext ctx; int clicks; } App;
+
+static RfAtom atom(RfContext ctx, const char* s) { return rfIntern(ctx, s, strlen(s)); }
+
+static RfNode node(RfContext ctx, const char* id) {
+    RfNode n = 0;
+    rfGetNodeById(ctx, id, strlen(id), &n);
+    return n;
+}
+
+static void set_text(RfContext ctx, const char* id, const char* text) {
+    RfValue v; memset(&v, 0, sizeof v);
+    v.type = RF_VALUE_TYPE_STRING; v.string = text; v.stringLength = strlen(text);
+    rfSetProperty(ctx, node(ctx, id), atom(ctx, "text"), &v);
+}
+
+/* Called once per turn of rfRun: read the actions, change the UI. */
+static RfBool32 frame(void* user, RfApp app) {
+    App* a = (App*)user;
+    RfAction act;
+    while (rfNextAction(a->ctx, &act) == RF_SUCCESS) {
+        char text[64];
+        if (act.nameLength == 3 && memcmp(act.name, "add", 3) == 0) {
+            snprintf(text, sizeof text, "Clicked %d times", ++a->clicks);
+            set_text(a->ctx, "count", text);
+        } else if (act.nameLength == 6 && memcmp(act.name, "volume", 6) == 0) {
+            RfValue v;
+            rfGetProperty(a->ctx, act.node, atom(a->ctx, "value"), &v);
+            snprintf(text, sizeof text, "Volume %.0f", v.number[0]);
+            set_text(a->ctx, "level", text);
+        }
+    }
+    RfAppEvent e;
+    while (rfNextAppEvent(app, &e) == RF_SUCCESS) {
+        if (e.type == RF_APP_EVENT_RESIZED) printf("window: %ux%u at scale %.2f\n", e.width, e.height, e.scale);
+    }
+    return 1; /* 0 would end rfRun */
+}
+```
+
+```c
+// from: examples/c/window.c#c-window-main
+    RfAppCreateInfo ai; memset(&ai, 0, sizeof ai);
+    ai.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO;
+    ai.apiVersion = RF_HEADER_VERSION;
+    ai.name = "Hello"; ai.nameLength = 5;
+    ai.id = "org.renderfi.hello"; ai.idLength = 18;
+    ai.renderer = RF_RENDERER_PREFERENCE_AUTO;
+    RfApp app;
+    CHECK(rfCreateApp(&ai, &app));
+
+    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_HEADER_VERSION, 0, 1 };
+    RfContext ctx;
+    CHECK(rfCreateContext(&ci, &ctx));
+    CHECK(rfEnableWidgets(ctx)); /* <button>, <slider>, <select>, <tree-view>, ... */
+    RfNode root;
+    CHECK(rfLoadMarkup(ctx, MARKUP, strlen(MARKUP), &root));
+    CHECK(rfSetRoot(ctx, root));
+
+    RfWindowCreateInfo wi; memset(&wi, 0, sizeof wi);
+    wi.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
+    wi.context = ctx;
+    wi.title = "renderfi from C"; wi.titleLength = strlen(wi.title);
+    wi.width = 480; wi.height = 320;
+    wi.resizable = 1; wi.decorations = 1;
+    wi.quitOnClose = 1; /* the close button ends rfRun */
+    RfWindow window;
+    CHECK(rfCreateWindow(app, &wi, &window));
+    RfWindowState st; memset(&st, 0, sizeof st);
+    st.sType = RF_STRUCTURE_TYPE_WINDOW_STATE;
+    CHECK(rfGetWindowState(window, &st));
+    printf("window open, drawn by the %s\n", st.gpu ? "GPU" : "CPU");
+
+    App a = { ctx, 0 };
+    CHECK(rfRun(app, frame, &a)); /* sleeps while nothing changes */
+
+    rfDestroyWindow(window);
+    rfDestroyContext(ctx);
+    rfDestroyApp(app);
+```
+
+Build and run it: `scripts/build_c_example.sh window` (`RF_AUTOCLOSE_MS=2000` closes it after two seconds). On macOS link `-framework AppKit -framework Metal -framework QuartzCore` and the others that `--print native-static-libs` lists.
+
+| create info | what |
+|---|---|
+| `RfAppCreateInfo` | `name`, `id` (the Wayland app id, the X11 class), `version`, `renderer` (`RF_RENDERER_PREFERENCE_AUTO`, `GPU` or `CPU`), `flags`: `RF_APP_PROFILER_BIT` (Ctrl+Shift+P opens the profiler over the first window), `RF_APP_HEADLESS_BIT` (invisible windows for tests), `RF_APP_INSPECTOR_BIT` (kept for the inspector) |
+| `RfWindowCreateInfo` | `context`, `title`, `width`, `height`, `minWidth`, `minHeight`, `resizable`, `decorations`, `quitOnClose` (the close button ends `rfRun`), `acceptFileDrops`, and for a popup (a menu that may reach out of its window) `parent`, `anchor` and `grab` |
+
+**Window events** come from `rfNextAppEvent` as `RfAppEvent`s, in the frame callback or after `rfPollEvents`: `RF_APP_EVENT_CLOSE_REQUESTED` (the window stays until `rfDestroyWindow`), `RESIZED`, `SCALE_CHANGED`, `FOCUS_CHANGED`, `APPEARANCE_CHANGED` (dark mode, accent colour, reduced motion, high contrast), `FILE_DROP` (files dropped where no node takes them, with `acceptFileDrops`), `OPEN_URLS` and `REOPEN` (what the OS asks of the app), `CLIPBOARD_TEXT`, `FILES_CHOSEN` and `REQUEST_FAILED`. `text` holds the paths, URLs or clipboard text, one per line; it is valid until the next call.
+
+**Services.** Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves, and a screen reader's copy and paste work too. `rfSetClipboardText` puts the app's own text on the clipboard; `rfRequestClipboardText` asks for it, and the text comes as `RF_APP_EVENT_CLIPBOARD_TEXT`. `rfShowFileDialog` opens the system's file dialog without waiting (`RfFileDialogInfo`: `type`, `parent`, `title`, `filters` as lines like `Images|*.png;*.jpg`, `folder`, `name`, `acceptLabel`) and returns a request id; the answer is `RF_APP_EVENT_FILES_CHOSEN` with that id. `rfOpenUrl` opens a link in the user's browser.
+
+**Your own loop.** A game engine or a REPL that owns the loop calls `rfPollEvents(app, timeoutNs)` (0: do not wait) and then `rfRenderWindow(window)` for each window. `rfPollEvents` never sleeps longer than the windows need, and returns `RF_EMPTY` once the app should end.
+
+**Threads.** Every app and window function is `owner`: only the thread that made the app calls it, and the contexts the windows show must be owned by it too. On macOS that thread must be the main thread (`rfCreateApp` returns `RF_ERROR_WRONG_THREAD` otherwise). `rfWakeApp` and `rfQuit` work from any thread: a worker that changed a context (its calls are queued) wakes the loop so the change is drawn. Inside the frame callback every function works except `rfRun` and `rfPollEvents` (`RF_ERROR_BUSY`); while the app draws, an engine callback (a native widget, the destroy callback) gets `RF_ERROR_BUSY` from app and window functions.
+
+**Lifetimes.** Destroy windows before their app, and a context after its window. Destroying a context closes its window (the handle stays valid for `rfDestroyWindow`); `rfDestroyApp` destroys the windows still open.
+
+In C++ `rf::App` and `rf::Window` own their handles, and `run` takes a lambda:
+
+```cpp
+// from: examples/cpp/window.cpp#cpp-window
+static const char* MARKUP = R"(
+<box style='flex-direction: column; gap: 12; padding: 20; background-color: #1d1f23; color: #d8dbe0'>
+  <text style='font-size: 20'>Hello from C++</text>
+  <button on-click='add' style='align-self: flex-start; padding: 6 14'><text>Add one</text></button>
+  <text id='count'>Clicked 0 times</text>
+  <slider id='volume' max='100' value='25' on-change='volume' style='width: 240'/>
+  <text id='level'>Volume 25</text>
+</box>)";
+
+int main() {
+    try {
+        rf::App app("Hello", "org.renderfi.hello");
+        rf::Context ui;
+        ui.enableWidgets();  // <button>, <slider>, <select>, <tree-view>, ...
+        ui.setRoot(ui.loadMarkup(MARKUP));
+        rf::Window window = app.window(ui, "renderfi from C++", 480, 320);
+        std::printf("window open, drawn by the %s\n", window.getState().gpu ? "GPU" : "CPU");
+
+        auto set_text = [&](const char* id, const std::string& text) {
+            RfValue v = rf::value(text);
+            ui.setProperty(ui.getNodeById(id), ui.atom("text"), &v);
+        };
+        int clicks = 0;
+        app.run([&] {  // once per turn of the loop; it sleeps while nothing changes
+            RfAction a{};
+            a.sType = RF_STRUCTURE_TYPE_ACTION;
+            while (rfNextAction(ui.handle(), &a) == RF_SUCCESS) {
+                std::string_view name(a.name, a.nameLength);
+                if (name == "add") {
+                    set_text("count", "Clicked " + std::to_string(++clicks) + " times");
+                } else if (name == "volume") {
+                    RfValue v = ui.getProperty(a.node, ui.atom("value"));
+                    set_text("level", "Volume " + std::to_string(static_cast<int>(v.number[0])));
+                }
+            }
+            return true;  // false ends run()
+        });
+    } catch (const rf::Error& e) {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+    return 0;
+}
+```
+
+In Python the callback is a `ctypes` function that must stay alive while `rfRun` runs. `rf.chars("text")` fills the string fields of a create info:
+
+```python
+# from: examples/python/window.py#py-window
+MARKUP = """
+<box style='flex-direction: column; gap: 12; padding: 20; background-color: #1d1f23; color: #d8dbe0'>
+  <text style='font-size: 20'>Hello from Python</text>
+  <button id='add' on-click='add' style='align-self: flex-start; padding: 6 14'><text>Add one</text></button>
+  <text id='count'>Clicked 0 times</text>
+  <slider id='volume' max='100' value='25' on-change='volume' style='width: 240'/>
+  <text id='level'>Volume 25</text>
+</box>
+"""
+
+
+def make_app(headless=False):
+    info = rf.RfAppCreateInfo()  # sType is set
+    info.apiVersion = rf.RF_HEADER_VERSION
+    info.name, info.nameLength = rf.chars("Hello")
+    info.renderer = rf.RF_RENDERER_PREFERENCE_AUTO
+    info.flags = rf.RF_APP_HEADLESS_BIT if headless else 0
+    app = rf.RfApp()
+    check(lib.rfCreateApp(ctypes.byref(info), ctypes.byref(app)))
+    return app
+
+
+def make_ui():
+    ci = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_HEADER_VERSION, 0, 1)
+    ctx = rf.RfContext()
+    check(lib.rfCreateContext(ctypes.byref(ci), ctypes.byref(ctx)))
+    check(lib.rfEnableWidgets(ctx))  # <button>, <slider>, <select>, <tree-view>, ...
+    root = rf.RfNode()
+    p, n = rf.utf8(MARKUP)
+    check(lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)))
+    check(lib.rfSetRoot(ctx, root))
+    return ctx
+
+
+def make_window(app, ctx):
+    wi = rf.RfWindowCreateInfo()
+    wi.context = ctx
+    wi.title, wi.titleLength = rf.chars("renderfi from Python")
+    wi.width, wi.height = 480, 320
+    wi.resizable = wi.decorations = 1
+    wi.quitOnClose = 1  # the close button ends rfRun
+    window = rf.RfWindow()
+    check(lib.rfCreateWindow(app, ctypes.byref(wi), ctypes.byref(window)))
+    return window
+
+
+def node(ctx, id):
+    n = rf.RfNode()
+    p, size = rf.utf8(id)
+    check(lib.rfGetNodeById(ctx, p, size, ctypes.byref(n)))
+    return n
+
+
+def set_text(ctx, id, text):
+    v = rf.string_value(text)
+    check(lib.rfSetProperty(ctx, node(ctx, id), rf.atom(lib, ctx, "text"), ctypes.byref(v)))
+
+
+class Counter:
+    """What the frame callback does: the actions change the UI."""
+
+    def __init__(self, ctx):
+        self.ctx, self.clicks = ctx, 0
+
+    def handle_actions(self):
+        a = rf.RfAction()
+        while lib.rfNextAction(self.ctx, ctypes.byref(a)) == rf.RF_SUCCESS:
+            name = ctypes.string_at(a.name, a.nameLength).decode()
+            if name == "add":
+                self.clicks += 1
+                set_text(self.ctx, "count", f"Clicked {self.clicks} times")
+            elif name == "volume":
+                v = rf.RfValue()
+                check(lib.rfGetProperty(self.ctx, a.node, rf.atom(lib, self.ctx, "value"), ctypes.byref(v)))
+                set_text(self.ctx, "level", f"Volume {v.number[0]:.0f}")
+
+
+def main():
+    app = make_app()
+    ctx = make_ui()
+    window = make_window(app, ctx)
+    counter = Counter(ctx)
+    # keep the ctypes callback alive while rfRun may call it
+    frame = rf.RfFrameFn(lambda user, app: (counter.handle_actions(), 1)[1])
+    check(lib.rfRun(app, frame, None))  # sleeps while nothing changes
+    lib.rfDestroyWindow(window)
+    lib.rfDestroyContext(ctx)
+    lib.rfDestroyApp(app)
+```
+
+`python3 examples/python/window.py --test` drives the same app on the headless backend (`RF_APP_HEADLESS_BIT`); `scripts/check_guide.sh` runs it. In Swift, `App(name:)`, `app.window(ui, title:)` and `app.run { ... }` do the same (see `examples/swift`, above).
 
 ## Binding rules
 
