@@ -51,7 +51,10 @@ fn main() {
         )
         .expect("markup");
     ui.set_root(root).unwrap();
+    // the first layout reads the list of installed fonts and opens the fonts it needs
+    let t1 = std::time::Instant::now();
     ui.update(760.0, 470.0);
+    println!("first layout: {:.1} ms (reads the font list, opens the fallback fonts)", t1.elapsed().as_secs_f64() * 1000.0);
 
     // type into the text area, then step the caret over whole clusters
     let area = ui.find("area").expect("the textarea");
@@ -69,7 +72,11 @@ fn main() {
 
     std::fs::create_dir_all("out").ok();
     let stats = ui.render_to_png("out/emoji.png".as_ref(), 760, 470, 1.0).unwrap();
-    println!("first frame with system fonts: {:.1} ms in all (layout {} us, render {} us)", t0.elapsed().as_secs_f64() * 1000.0, stats.layout_micros, stats.render_micros);
+    println!("first frame with system fonts: {:.1} ms in all (the first render draws every glyph once: {} us)", t0.elapsed().as_secs_f64() * 1000.0, stats.render_micros);
+    let t2 = std::time::Instant::now();
+    ui.set(area, "width", 421.0f32).unwrap();
+    let again = ui.render(760, 470, 1.0);
+    println!("a later frame: {:.1} ms ({}x{})", t2.elapsed().as_secs_f64() * 1000.0, again.width(), again.height());
     if let Some(index) = ui.fonts().system_index() {
         println!("{} installed faces known", index.faces().len());
     }
