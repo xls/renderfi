@@ -9,5 +9,6 @@ publish = false
 [dependencies]
 renderfi = { path = "../../crates/renderfi" }
 rf-term = { path = "../../crates/rf-term" }
+rf-trace = { path = "../../crates/rf-trace" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }

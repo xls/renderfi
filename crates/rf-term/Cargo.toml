@@ -6,3 +6,4 @@ license.workspace = true
 description = "Terminal emulation without dependencies: VT parser, screen model, key encoding, pty"
 
 [dependencies]
+rf-trace = { path = "../rf-trace" }

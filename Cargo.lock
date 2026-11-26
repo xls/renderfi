@@ -32,6 +32,7 @@ dependencies = [
  "rf-svg",
  "rf-text",
  "rf-timeline",
+ "rf-trace",
  "rf-util",
  "rf-vulkan",
  "rf-widgets",
@@ -43,6 +44,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-platform",
+ "rf-trace",
  "rf-vulkan",
 ]
 
@@ -90,6 +92,7 @@ version = "0.1.0"
 dependencies = [
  "fatmap-sys",
  "rf-text",
+ "rf-trace",
  "rf-util",
 ]
 
@@ -100,6 +103,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-term"
 version = "0.1.0"
+dependencies = [
+ "rf-trace",
+]
 
 [[package]]
 name = "rf-text"
@@ -130,6 +136,7 @@ dependencies = [
  "rf-render",
  "rf-text",
  "rf-timeline",
+ "rf-trace",
  "rf-widgets",
 ]
 
@@ -139,6 +146,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-timeline",
+ "rf-trace",
 ]
 
 [[package]]
@@ -149,4 +157,5 @@ dependencies = [
  "rf-app",
  "rf-platform",
  "rf-term",
+ "rf-trace",
 ]

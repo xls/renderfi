@@ -45,6 +45,8 @@ impl Terminal {
 
     /// Parse output of the program and apply it to the screen.
     pub fn feed(&mut self, bytes: &[u8]) {
+        rf_trace::zone!("term.parse");
+        rf_trace::counter!("term bytes", bytes.len());
         self.parser.advance(&mut self.screen, bytes);
     }
 }

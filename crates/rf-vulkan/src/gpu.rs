@@ -123,6 +123,7 @@ pub struct Gpu {
     pub wayland_fns: Option<WaylandSurfaceFunctions>,
     pub xlib_fns: Option<XlibSurfaceFunctions>,
     pub swapchain_fns: Option<SwapchainFunctions>,
+    pub calibrated_fns: Option<CalibratedTimestampFunctions>,
     debug_fns: Option<DebugUtilsFunctions>,
     messenger: VkDebugUtilsMessengerEXT,
     memory: VkPhysicalDeviceMemoryProperties,
@@ -193,6 +194,7 @@ impl Gpu {
             wayland_fns: enabled(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME).then(|| WaylandSurfaceFunctions::load(load_instance).ok()).flatten(),
             xlib_fns: enabled(VK_KHR_XLIB_SURFACE_EXTENSION_NAME).then(|| XlibSurfaceFunctions::load(load_instance).ok()).flatten(),
             swapchain_fns: None,
+            calibrated_fns: None,
             debug_fns: validation.then(|| DebugUtilsFunctions::load(load_instance).ok()).flatten(),
             messenger: VK_NULL_HANDLE,
             memory: Default::default(),
@@ -249,7 +251,10 @@ impl Gpu {
             (f.vkEnumerateDeviceExtensionProperties)(physical_device, null(), n, p)
         })?;
         let swapchain = gpu.surface_fns.is_some() && has(&device_extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-        let device_extension_names = [VK_KHR_SWAPCHAIN_EXTENSION_NAME.as_ptr()];
+        // to map GPU timestamps to the CPU clock (timing.rs)
+        let calibrated = has(&device_extensions, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        let wanted = [(swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME), (calibrated, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)];
+        let device_extension_names: Vec<*const c_char> = wanted.iter().filter(|(on, _)| *on).map(|(_, name)| name.as_ptr()).collect();
         let priority = 1.0f32;
         let queue_info = VkDeviceQueueCreateInfo { queueFamilyIndex: queue_family, queueCount: 1, pQueuePriorities: &priority, ..Default::default() };
         let features = VkPhysicalDeviceDynamicRenderingFeatures { dynamicRendering: 1, ..Default::default() };
@@ -257,7 +262,7 @@ impl Gpu {
             pNext: &features as *const _ as *const c_void,
             queueCreateInfoCount: 1,
             pQueueCreateInfos: &queue_info,
-            enabledExtensionCount: swapchain as u32,
+            enabledExtensionCount: device_extension_names.len() as u32,
             ppEnabledExtensionNames: device_extension_names.as_ptr(),
             ..Default::default()
         };
@@ -266,6 +271,7 @@ impl Gpu {
         let load_device = |name: &CStr| unsafe { (f.vkGetDeviceProcAddr)(device, name.as_ptr()) };
         gpu.fns = DeviceFunctions::load(load_device).map_err(Error::MissingFunction)?;
         gpu.swapchain_fns = swapchain.then(|| SwapchainFunctions::load(load_device).ok()).flatten();
+        gpu.calibrated_fns = calibrated.then(|| CalibratedTimestampFunctions::load(load_instance).ok()).flatten();
         unsafe { (gpu.fns.vkGetDeviceQueue)(device, queue_family, 0, &mut gpu.queue) };
         Ok(gpu)
     }

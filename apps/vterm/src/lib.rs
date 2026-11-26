@@ -75,6 +75,7 @@ impl Vterm {
 
     /// Update the nodes from the screen.
     pub fn sync(&mut self, ui: &mut Ui) -> SyncStats {
+        rf_trace::zone!("vterm.sync");
         self.view.sync(ui, &self.term.screen, self.selection.as_ref(), self.focused)
     }
 

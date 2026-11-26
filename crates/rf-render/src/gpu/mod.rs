@@ -299,6 +299,7 @@ impl Builder {
     /// `scale` = device pixels per logical pixel.
     pub fn build(&mut self, list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = std::time::Instant::now();
+        rf_trace::zone!("gpu.build");
         if self.sprites.atlas().bytes() > self.options.atlas_budget {
             // Simple eviction: start over. This frame draws what it needs again.
             self.sprites.reset();
@@ -473,6 +474,8 @@ impl Builder {
                 }
             }
         }
+        rf_trace::counter!("instances", self.instances.len());
+        rf_trace::counter!("glyphs", list.cmds.iter().map(|c| if let Cmd::Glyphs { glyphs, .. } = c { glyphs.len() } else { 0 }).sum::<usize>());
         self.stats = BuildStats {
             instances: self.instances.len(),
             batches: self.batches.len(),
@@ -481,6 +484,7 @@ impl Builder {
             atlas_resets: self.stats.atlas_resets,
             micros: t0.elapsed().as_micros(),
         };
+        rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
         self.frame()
     }
 

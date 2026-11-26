@@ -7,5 +7,6 @@ description = "Glue for renderfi apps in a native window: Vulkan with a CPU fall
 
 [dependencies]
 renderfi = { path = "../renderfi" }
+rf-trace = { path = "../rf-trace" }
 rf-platform = { path = "../rf-platform" }
 rf-vulkan = { path = "../rf-vulkan" }

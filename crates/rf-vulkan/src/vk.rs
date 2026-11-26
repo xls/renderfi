@@ -36,7 +36,7 @@ vk_dispatchable!(VkInstance, VkPhysicalDevice, VkDevice, VkQueue, VkCommandBuffe
 vk_handle!(
     VkSemaphore, VkFence, VkDeviceMemory, VkBuffer, VkImage, VkImageView, VkShaderModule, VkPipelineLayout, VkPipeline,
     VkRenderPass, VkDescriptorSetLayout, VkSampler, VkDescriptorPool, VkDescriptorSet, VkCommandPool, VkPipelineCache,
-    VkSurfaceKHR, VkSwapchainKHR, VkDebugUtilsMessengerEXT
+    VkSurfaceKHR, VkSwapchainKHR, VkDebugUtilsMessengerEXT, VkQueryPool
 );
 pub const VK_NULL_HANDLE: u64 = 0;
 
@@ -242,6 +242,16 @@ pub const VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME: &CStr = c"VK_KHR_wayland_surfac
 pub const VK_KHR_XLIB_SURFACE_EXTENSION_NAME: &CStr = c"VK_KHR_xlib_surface";
 pub const VK_KHR_SWAPCHAIN_EXTENSION_NAME: &CStr = c"VK_KHR_swapchain";
 pub const VK_EXT_DEBUG_UTILS_EXTENSION_NAME: &CStr = c"VK_EXT_debug_utils";
+pub const VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME: &CStr = c"VK_EXT_calibrated_timestamps";
+
+// ---- timestamp queries (timing.rs) ------------------------------------------
+
+pub const VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO: VkStructureType = 11;
+pub const VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT: VkStructureType = 1000184000;
+pub const VK_QUERY_TYPE_TIMESTAMP: i32 = 2;
+pub const VK_QUERY_RESULT_64_BIT: VkFlags = 0x1;
+pub type VkTimeDomainEXT = i32;
+pub const VK_TIME_DOMAIN_DEVICE_EXT: VkTimeDomainEXT = 0;
 
 // ---- structs -----------------------------------------------------------------
 
@@ -532,6 +542,19 @@ vk_struct!(VkSubmitInfo = VK_STRUCTURE_TYPE_SUBMIT_INFO {
     pCommandBuffers: *const VkCommandBuffer,
     signalSemaphoreCount: u32,
     pSignalSemaphores: *const VkSemaphore,
+});
+vk_struct!(VkQueryPoolCreateInfo = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO {
+    sType: VkStructureType,
+    pNext: *const c_void,
+    flags: VkFlags,
+    queryType: i32,
+    queryCount: u32,
+    pipelineStatistics: VkFlags,
+});
+vk_struct!(VkCalibratedTimestampInfoEXT = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT {
+    sType: VkStructureType,
+    pNext: *const c_void,
+    timeDomain: VkTimeDomainEXT,
 });
 vk_struct!(VkFenceCreateInfo = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO {
     sType: VkStructureType,
@@ -1098,6 +1121,20 @@ vk_functions!(
         vkCmdCopyBufferToImage(commandBuffer: VkCommandBuffer, srcBuffer: VkBuffer, dstImage: VkImage, dstImageLayout: VkImageLayout, regionCount: u32, pRegions: *const VkBufferImageCopy);
         vkCmdClearColorImage(commandBuffer: VkCommandBuffer, image: VkImage, imageLayout: VkImageLayout, pColor: *const VkClearValue, rangeCount: u32, pRanges: *const VkImageSubresourceRange);
         vkCmdCopyImageToBuffer(commandBuffer: VkCommandBuffer, srcImage: VkImage, srcImageLayout: VkImageLayout, dstBuffer: VkBuffer, regionCount: u32, pRegions: *const VkBufferImageCopy);
+
+        vkCreateQueryPool(device: VkDevice, pCreateInfo: *const VkQueryPoolCreateInfo, pAllocator: *const VkAllocationCallbacks, pQueryPool: *mut VkQueryPool) -> VkResult;
+        vkDestroyQueryPool(device: VkDevice, queryPool: VkQueryPool, pAllocator: *const VkAllocationCallbacks);
+        vkGetQueryPoolResults(device: VkDevice, queryPool: VkQueryPool, firstQuery: u32, queryCount: u32, dataSize: usize, pData: *mut c_void, stride: VkDeviceSize, flags: VkFlags) -> VkResult;
+        vkCmdResetQueryPool(commandBuffer: VkCommandBuffer, queryPool: VkQueryPool, firstQuery: u32, queryCount: u32);
+        vkCmdWriteTimestamp(commandBuffer: VkCommandBuffer, pipelineStage: VkFlags, queryPool: VkQueryPool, query: u32);
+    }
+);
+
+vk_functions!(
+    /// VK_EXT_calibrated_timestamps (loaded through the instance).
+    CalibratedTimestampFunctions {
+        vkGetPhysicalDeviceCalibrateableTimeDomainsEXT(physicalDevice: VkPhysicalDevice, pTimeDomainCount: *mut u32, pTimeDomains: *mut VkTimeDomainEXT) -> VkResult;
+        vkGetCalibratedTimestampsEXT(device: VkDevice, timestampCount: u32, pTimestampInfos: *const VkCalibratedTimestampInfoEXT, pTimestamps: *mut u64, pMaxDeviation: *mut u64) -> VkResult;
     }
 );
 

@@ -463,6 +463,7 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        rf_trace::zone!("widgets.input");
         match &event {
             Input::PointerDown { .. } => {
                 self.suppress = None;
@@ -609,6 +610,7 @@ impl Widgets {
     /// bindings, `ui.set`), and places popups and tooltips. Returns true if
     /// something changed: draw another frame.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        rf_trace::zone!("widgets.frame");
         let before = ui.context().paint_version();
         let mut changed = false;
         if before != self.seen {
