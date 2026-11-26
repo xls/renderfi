@@ -168,7 +168,11 @@ fn golden() -> Golden {
 /// The sample with a selection, carets, a fold, diagnostics, markers,
 /// find matches, completions and signature help.
 fn styled_editor(light: bool) -> Test {
-    let (mut t, ed) = open(SAMPLE);
+    // a smaller editor than the other tests: the pictures stay small
+    let mut t = Test::open(&MARKUP.replace("flex-grow: 1; font-size: 13", "width: 560; height: 330; font-size: 13"));
+    let ed = t.by_id("ed");
+    code::set_text(&mut t.ui, ed, SAMPLE);
+    t.update();
     if light {
         t.ui.set_stylesheet("theme", &rf_syntax::theme::LIGHT.css(":root")).unwrap();
     }
@@ -208,6 +212,6 @@ fn styled_editor(light: bool) -> Test {
 fn golden_dark_and_light() {
     for (light, name) in [(false, "code-editor-dark"), (true, "code-editor-light")] {
         let mut t = styled_editor(light);
-        t.expect_screenshot(&golden(), name, Tolerance::new(8, 40));
+        t.expect_screenshot_of(&rf_testkit::id("ed"), &golden(), name, Tolerance::new(8, 40));
     }
 }
