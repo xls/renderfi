@@ -37,6 +37,7 @@ git submodule update --init
 cargo test --workspace
 cargo run --release -p renderfi --example modeler     # -> out/modeler.png
 scripts/build_c_example.sh                            # C API demo -> out/hello_c.png
+cargo build --release -p rf-capi && python3 examples/python/hello.py   # Python (generated ctypes binding)
 cargo run -p rf-gen                                   # regenerate from spec/renderfi.rfspec
 ```
 

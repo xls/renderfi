@@ -213,6 +213,7 @@ regenerates:
 | `crates/rf-capi/src/generated.rs` | `repr(C)` types, `PFN_*` types, and the `rf_check_signatures!` compile-time check |
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
+| `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
