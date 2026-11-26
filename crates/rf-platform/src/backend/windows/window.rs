@@ -1,7 +1,8 @@
 //! One window: creation, the window procedure, size and DPI, focus, the
-//! cursor and the CPU present path.
+//! cursor, popups and the CPU present path.
 //!
-//! Mouse and keyboard messages are in `input.rs`, IME messages in `ime.rs`.
+//! Mouse and keyboard messages are in `input.rs`, IME messages in `ime.rs`,
+//! drag and drop in `dnd.rs`.
 //!
 //! # Who owns what
 //!
@@ -13,6 +14,22 @@
 //!   creation and given back at `WM_NCDESTROY` (the last message);
 //! - each running call of the window procedure, so the state stays alive
 //!   when the window is destroyed in the middle of a message.
+//!
+//! # Popups
+//!
+//! A popup ([`crate::Popup`]: a menu, a tooltip) is a window without a
+//! frame that is owned by its parent window (so it stays above it) and
+//! never becomes the active window: the parent's title bar stays active
+//! and the parent keeps the keyboard focus. For a popup with `grab`:
+//!
+//! - key and text events of the focused window are sent under the
+//!   popup's id (`Shared::key_target`), so the menu gets the keys;
+//! - a mouse press outside the popup (on another of our windows, on a
+//!   title bar, or in another program, which we see as the app losing
+//!   the activation) sends `CloseRequested` once.
+//!
+//! Input methods stay with the focused window: a text field inside a
+//! popup gets typed characters, but no pre-edit.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -20,18 +37,29 @@ use std::ptr::{null, null_mut};
 use std::rc::Rc;
 use std::time::Instant;
 
+use super::dnd::{DragOut, DropState};
 use super::ffi::*;
 use super::ime::ImeData;
 use super::input::InputState;
 use super::settings::{self, MonitorInfo};
 use super::{Shared, clipboard, last_error};
+use crate::backend::clipboard::Want;
 use crate::backend::pacer::{FramePacer, Pace};
+use crate::backend::popup::place_popup;
 use crate::backend::{WindowImpl, trace};
 use crate::utf16::to_wide;
-use crate::{CursorIcon, Error, Event, RawHandle, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
+use crate::{CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Popup, RawHandle, Selection, Subpixel, WindowDesc, WindowId, logical_size, physical_size};
 
 /// The window class of all our windows.
 pub const CLASS_NAME: &str = "renderfi.window";
+
+/// What makes a popup different from a normal window.
+struct PopupState {
+    /// Takes the keyboard, and closes on a press elsewhere.
+    grab: bool,
+    /// `CloseRequested` was sent: once is enough.
+    close_sent: Cell<bool>,
+}
 
 pub struct WindowState {
     pub(super) shared: Rc<Shared>,
@@ -49,8 +77,11 @@ pub struct WindowState {
     monitor: Cell<MonitorInfo>,
     /// The cursor shown over the client area.
     cursor: Cell<HCURSOR>,
+    /// `Some` for a popup.
+    popup: Option<PopupState>,
     pub(super) input: InputState,
     pub(super) ime: ImeData,
+    pub(super) drop: DropState,
 }
 
 impl WindowState {
@@ -70,24 +101,51 @@ impl WindowState {
         self.shared.push(event);
     }
 
-    pub fn request_redraw(&self) {
+    /// Changes the redraw state (a `Copy` value in a `Cell`).
+    fn update_pacer<R>(&self, f: impl FnOnce(&mut FramePacer) -> R) -> R {
         let mut pacer = self.pacer.get();
-        pacer.request();
+        let result = f(&mut pacer);
         self.pacer.set(pacer);
+        result
+    }
+
+    pub fn request_redraw(&self) {
+        self.update_pacer(FramePacer::request);
     }
 
     /// See `Shared::collect_redraws`.
     pub fn poll_redraw(&self, now: Instant) -> Pace {
-        let mut pacer = self.pacer.get();
-        let pace = pacer.poll(now, self.monitor.get().frame_interval);
-        self.pacer.set(pacer);
-        pace
+        let interval = self.monitor.get().frame_interval;
+        self.update_pacer(|pacer| pacer.poll(now, interval))
     }
 
     /// Device pixels of a mouse message to logical pixels.
     pub(super) fn to_logical(&self, x: i32, y: i32) -> (f32, f32) {
         let scale = self.scale.get();
         (x as f32 / scale, y as f32 / scale)
+    }
+
+    /// True for an open popup that takes the keyboard and closes on a
+    /// press elsewhere.
+    pub fn grabs(&self) -> bool {
+        self.hwnd() != 0 && self.popup.as_ref().is_some_and(|p| p.grab)
+    }
+
+    /// True when the screen position is inside the window.
+    pub fn contains_screen_point(&self, at: POINT) -> bool {
+        let mut p = at;
+        // SAFETY: `p` is a valid point.
+        unsafe { ScreenToClient(self.hwnd(), &mut p) };
+        self.in_client(p.x, p.y)
+    }
+
+    /// Sends `CloseRequested` to a popup, once.
+    pub fn request_close(&self) {
+        if let Some(popup) = &self.popup
+            && !popup.close_sent.replace(true)
+        {
+            self.push(Event::CloseRequested { window: self.id });
+        }
     }
 
     /// True when the point (device pixels) is inside the client area.
@@ -182,7 +240,7 @@ impl WindowState {
                 // ask the app for a frame.
                 // SAFETY: a null rectangle validates the whole client area.
                 unsafe { ValidateRect(hwnd, null()) };
-                self.request_redraw();
+                self.update_pacer(FramePacer::request_now);
                 Some(0)
             }
             // The app draws every pixel: erasing first would only flicker.
@@ -204,6 +262,23 @@ impl WindowState {
                 self.ime_focus_lost();
                 self.push(Event::Focused { window: self.id, focused: false });
                 Some(0)
+            }
+            WM_DESTROY => {
+                self.revoke_drop_target();
+                None
+            }
+            // A click must not make a popup the active window.
+            WM_MOUSEACTIVATE if self.popup.is_some() => Some(MA_NOACTIVATE),
+            WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN => {
+                // A press on a title bar or border: outside every popup.
+                self.shared.close_popups_outside(None);
+                None
+            }
+            WM_ACTIVATEAPP if wparam == 0 => {
+                // Another program became active: the user clicked there
+                // or switched with Alt+Tab. Menus close.
+                self.shared.close_popups_outside(None);
+                None
             }
             WM_SETCURSOR if loword(lparam as usize) == HTCLIENT => {
                 // SAFETY: the handle is a system cursor (never freed).
@@ -292,22 +367,75 @@ fn load_cursor(icon: CursorIcon) -> HCURSOR {
     unsafe { LoadCursorW(0, id as *const u16) }
 }
 
+/// Where a new window goes and how it looks.
+struct Frame {
+    style: u32,
+    ex_style: u32,
+    /// The window that owns a popup, else 0.
+    owner: HWND,
+    /// The screen position of a popup. `None`: Windows picks the place.
+    at: Option<(i32, i32)>,
+    popup: Option<PopupState>,
+}
+
+impl Frame {
+    /// A normal window with a title bar.
+    fn normal(desc: &WindowDesc) -> Frame {
+        let mut style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        if desc.resizable {
+            style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
+        }
+        Frame { style, ex_style: 0, owner: 0, at: None, popup: None }
+    }
+
+    /// A popup next to its anchor in the parent window, moved as needed
+    /// to stay inside the monitor's work area (the screen without the
+    /// taskbar).
+    fn popup(shared: &Shared, desc: &WindowDesc, popup: &Popup) -> Result<Frame, Error> {
+        let parent = shared
+            .open_windows()
+            .into_iter()
+            .find(|w| w.id() == popup.parent && w.hwnd() != 0)
+            .ok_or_else(|| Error(format!("popup: the parent window {} is closed", popup.parent.0)))?;
+        let scale = parent.scale();
+        let px = |v: f32| (v * scale).round() as i32;
+        let (ax, ay, aw, ah) = popup.anchor;
+        // The anchor's corner: from the parent's client area to the screen.
+        let mut corner = POINT { x: px(ax as f32), y: px(ay as f32) };
+        // SAFETY: a valid point and a live window.
+        unsafe { ClientToScreen(parent.hwnd(), &mut corner) };
+        let work = settings::work_area(corner);
+        let (w, h) = physical_size(desc.width.max(1), desc.height.max(1), scale);
+        let anchor = (corner.x - work.left, corner.y - work.top, px(aw as f32), px(ah as f32));
+        let (x, y) = place_popup(anchor, (w as i32, h as i32), (work.right - work.left, work.bottom - work.top));
+        Ok(Frame {
+            style: WS_POPUP | WS_CLIPCHILDREN,
+            // No taskbar button, and never the active window.
+            ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            owner: parent.hwnd(),
+            at: Some((x + work.left, y + work.top)),
+            popup: Some(PopupState { grab: popup.grab, close_sent: Cell::new(false) }),
+        })
+    }
+}
+
 /// Makes a window and shows it.
 pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
-    let mut style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    if desc.resizable {
-        style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
-    }
-    let ex_style = 0;
+    let Frame { style, ex_style, owner, at, popup } = match &desc.popup {
+        Some(popup) => Frame::popup(shared, desc, popup)?,
+        None => Frame::normal(desc),
+    };
+    let is_popup = popup.is_some();
+    let (x, y) = at.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
     let class = to_wide(CLASS_NAME);
     let title = to_wide(&desc.title);
     // SAFETY: the class is registered, the strings end with a NUL. The
     // window procedure runs during these calls; until GWLP_USERDATA is
     // set it only calls DefWindowProcW.
     unsafe {
-        // Windows picks the place (and with it the monitor). The size is
-        // set below, when the monitor's DPI is known.
-        let hwnd = CreateWindowExW(ex_style, class.as_ptr(), title.as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, 0, 0, shared.hinstance, null_mut());
+        // The place decides the monitor. The size is set below, when the
+        // monitor's DPI is known.
+        let hwnd = CreateWindowExW(ex_style, class.as_ptr(), title.as_ptr(), style, x, y, CW_USEDEFAULT, CW_USEDEFAULT, owner, 0, shared.hinstance, null_mut());
         if hwnd == 0 {
             return Err(last_error("CreateWindowExW"));
         }
@@ -320,17 +448,19 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
             client: Cell::new((1, 1)),
             scale: Cell::new(scale),
             reported: Cell::new((0, 0, 0.0)),
-            pacer: Cell::new(FramePacer::default()),
+            pacer: Cell::new(FramePacer::requested()),
             monitor: Cell::new(MonitorInfo::of(hwnd)),
             cursor: Cell::new(load_cursor(CursorIcon::Default)),
+            popup,
             input: InputState::default(),
             ime: ImeData::default(),
+            drop: DropState::default(),
         });
         // From here on the window procedure sees the state.
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(state.clone()) as isize);
 
         // The wanted client size in device pixels, plus title bar and
-        // borders at this DPI.
+        // borders at this DPI (a popup has none).
         let (width, height) = physical_size(desc.width.max(1), desc.height.max(1), scale);
         let mut rect = RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 };
         AdjustWindowRectExForDpi(&mut rect, style, 0, ex_style, dpi);
@@ -339,6 +469,7 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
         settings::set_dark_title_bar(hwnd, shared.settings.get().appearance.is_dark());
         // The input method is off until the app allows it.
         state.ime_associate(false);
+        state.register_drop_target();
 
         // The first events, the same on every backend: the size, then a
         // frame. (WM_SIZE during SetWindowPos reported the size already,
@@ -346,12 +477,12 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
         // that is too small.)
         state.read_client_size();
         state.report_size();
-        state.request_redraw();
         shared.windows.borrow_mut().push(Rc::downgrade(&state));
-        trace!("window {}: created, hwnd {hwnd:#x}, dpi {dpi}", id.0);
+        trace!("window {}: created, hwnd {hwnd:#x}, dpi {dpi}, popup {is_popup}", id.0);
 
-        // Shows and activates the window (WM_SETFOCUS: `Focused`).
-        ShowWindow(hwnd, SW_SHOW);
+        // A normal window is shown and activated (WM_SETFOCUS: `Focused`).
+        // A popup is shown without taking the activation from its parent.
+        ShowWindow(hwnd, if is_popup { SW_SHOWNOACTIVATE } else { SW_SHOW });
         Ok(Box::new(WindowsWindow { state }))
     }
 }
@@ -372,7 +503,7 @@ impl Drop for WindowsWindow {
         }
         // Events of a closed window are of no use to anybody.
         let id = self.state.id;
-        self.state.shared.events.borrow_mut().retain(|e| crate::backend::headless::event_window(e) != id);
+        self.state.shared.events.borrow_mut().retain(|e| e.window() != id);
     }
 }
 
@@ -457,9 +588,7 @@ impl WindowImpl for WindowsWindow {
         if copied == 0 {
             return Err(last_error("present: SetDIBitsToDevice"));
         }
-        let mut pacer = self.state.pacer.get();
-        pacer.presented(Instant::now());
-        self.state.pacer.set(pacer);
+        self.state.update_pacer(|pacer| pacer.presented(Instant::now()));
         Ok(())
     }
 
@@ -467,17 +596,28 @@ impl WindowImpl for WindowsWindow {
         RawHandle::Win32 { hwnd: self.state.hwnd() as *mut c_void, hinstance: self.state.shared.hinstance as *mut c_void }
     }
 
-    fn set_clipboard(&mut self, text: &str) {
-        if let Err(e) = clipboard::set_text(self.state.hwnd(), text) {
-            trace!("set_clipboard: {e}");
+    fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        if let Err(e) = clipboard::set(self.state.hwnd(), selection, &data) {
+            trace!("window {}: copy to the clipboard failed: {e}", self.state.id.0);
         }
     }
 
-    fn request_clipboard(&mut self) {
+    fn request_selection(&mut self, selection: Selection, want: Want) {
         // On Windows the clipboard is read at once; the answer still
         // comes as an event, like on the other backends.
-        let text = clipboard::get_text(self.state.hwnd());
-        self.state.push(Event::Clipboard { window: self.state.id, text });
+        let event = clipboard::request(self.state.hwnd(), self.state.id, selection, &want);
+        self.state.push(event);
+    }
+
+    fn accept_drop(&mut self, mime: Option<&str>, action: DragAction) {
+        self.state.accept_drop(mime, action);
+    }
+
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], _icon: Option<&DragIcon>) {
+        // The message loop runs the drag at the next `wait_events` (see
+        // `dnd.rs`). A second request before that replaces the first.
+        let drag = DragOut { window: self.state.id, data, actions: actions.to_vec() };
+        *self.state.shared.pending_drag.borrow_mut() = Some(drag);
     }
 
     fn set_ime_allowed(&mut self, allowed: bool) {

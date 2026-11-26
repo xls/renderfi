@@ -41,18 +41,16 @@ use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
-use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use super::pacer::{DEFAULT_FRAME_INTERVAL, FramePacer, Pace};
+use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
+use crate::logical_size;
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
-/// Logical pixels scrolled by one wheel notch (same as on Wayland).
-const WHEEL_NOTCH_PX: f32 = 48.0;
-/// Shortest time between two frames asked for with `request_redraw`.
-const FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit tested)
@@ -82,11 +80,6 @@ fn pick_scale(rf_scale: Option<&str>, resources: Option<&str>) -> f32 {
         .filter(ok)
         .or_else(|| resources.and_then(parse_xft_dpi).map(|dpi| dpi / 96.0).filter(ok))
         .unwrap_or(1.0)
-}
-
-/// Device pixels to logical pixels for a window size.
-fn logical_size(px: u32, scale: f32) -> u32 {
-    ((px as f32 / scale).round() as u32).max(1)
 }
 
 /// X button number to our button. `None` for the wheel buttons 4 to 7.
@@ -156,10 +149,8 @@ struct XWin {
     focused: bool,
     /// Size in device pixels.
     px: (u32, u32),
-    /// A `RedrawRequested` is owed.
-    redraw: bool,
-    /// Time of the last present, to pace redraws.
-    presented: Option<Instant>,
+    /// Whether a `RedrawRequested` is owed, and when it is due.
+    pacer: FramePacer,
     /// A popup that holds the pointer and keyboard grab.
     grab: bool,
     /// The last `accept_drop`: format and action.
@@ -344,9 +335,7 @@ impl Conn {
                 EXPOSE => {
                     // `count` is the number of expose events still to come.
                     if ev.expose.count == 0 {
-                        let w = &mut self.windows[i];
-                        w.redraw = true;
-                        w.presented = None;
+                        self.windows[i].pacer.request_now();
                     }
                 }
                 CONFIGURE_NOTIFY => {
@@ -355,8 +344,7 @@ impl Conn {
                     if px != self.windows[i].px {
                         let w = &mut self.windows[i];
                         w.px = px;
-                        w.redraw = true;
-                        w.presented = None;
+                        w.pacer.request_now();
                         let (width, height) = self.logical(&self.windows[i]);
                         trace!("x11: window {} resized to {}x{} px", window.0, px.0, px.1);
                         self.events.push(Event::Resized { window, width, height, scale: s });
@@ -467,16 +455,10 @@ impl Conn {
     fn collect_redraws(&mut self, now: Instant) -> Option<Duration> {
         let mut next: Option<Duration> = None;
         for w in &mut self.windows {
-            if !w.redraw {
-                continue;
-            }
-            let due = w.presented.map_or(now, |t| t + FRAME_INTERVAL);
-            if due <= now {
-                w.redraw = false;
-                self.events.push(Event::RedrawRequested { window: w.id });
-            } else {
-                let wait = due - now;
-                next = Some(next.map_or(wait, |n| n.min(wait)));
+            match w.pacer.poll(now, DEFAULT_FRAME_INTERVAL) {
+                Pace::Idle => {}
+                Pace::Due => self.events.push(Event::RedrawRequested { window: w.id }),
+                Pace::Wait(wait) => next = Some(next.map_or(wait, |n| n.min(wait))),
             }
         }
         next
@@ -494,7 +476,7 @@ impl Conn {
         let s = self.scale;
         let (x, y, w, h) = popup.anchor;
         let anchor = (ox + (x as f32 * s).round() as i32, oy + (y as f32 * s).round() as i32, (w as f32 * s).round() as i32, (h as f32 * s).round() as i32);
-        Ok(xdnd::place_popup(anchor, (px.0 as i32, px.1 as i32), (sw, sh)))
+        Ok(crate::backend::popup::place_popup(anchor, (px.0 as i32, px.1 as i32), (sw, sh)))
     }
 
     /// Grabs the pointer and keyboard for a popup. The window must be
@@ -636,8 +618,7 @@ impl Conn {
                 spot: (0, 0),
                 focused: false,
                 px,
-                redraw: true,
-                presented: None,
+                pacer: FramePacer::requested(),
                 grab: desc.popup.is_some_and(|p| p.grab),
                 accept: None,
             });
@@ -730,7 +711,7 @@ impl Conn {
             (self.x.XPutImage)(self.display, w.window, w.gc, &mut image, 0, 0, 0, 0, width, height);
             (self.x.XFlush)(self.display);
         }
-        w.presented = Some(Instant::now());
+        w.pacer.presented(Instant::now());
         trace!("x11: present {}x{} on window {}", width, height, id.0);
         Ok(())
     }
@@ -988,7 +969,7 @@ impl WindowImpl for X11Window {
     fn request_redraw(&mut self) {
         let mut conn = self.conn.borrow_mut();
         if let Some(i) = conn.win_index(self.id) {
-            conn.windows[i].redraw = true;
+            conn.windows[i].pacer.request();
         }
     }
 
@@ -1076,13 +1057,6 @@ mod tests {
         // Bad values fall through to the next source.
         assert_eq!(pick_scale(Some("zero"), Some("Xft.dpi: 120")), 1.25);
         assert_eq!(pick_scale(Some("100"), None), 1.0);
-    }
-
-    #[test]
-    fn logical_sizes() {
-        assert_eq!(logical_size(1600, 2.0), 800);
-        assert_eq!(logical_size(1001, 1.25), 801);
-        assert_eq!(logical_size(0, 1.0), 1);
     }
 
     #[test]

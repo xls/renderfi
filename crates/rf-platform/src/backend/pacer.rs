@@ -2,8 +2,8 @@
 //! (X11, Windows): `request_redraw` leads to one `RedrawRequested` per
 //! frame interval, not to a busy loop. No OS code.
 
-// Not every OS has a backend that uses this yet.
-#![cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+// Not every OS has a backend that uses all of this.
+#![cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ pub const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
 
 /// The frame interval of a screen with `hz` frames per second. Values
 /// that cannot be right (0 and 1 mean "default" on Windows) give 60 Hz.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn frame_interval(hz: u32) -> Duration {
     if (24..=1000).contains(&hz) { Duration::from_nanos(1_000_000_000 / hz as u64) } else { DEFAULT_FRAME_INTERVAL }
 }
@@ -37,9 +38,21 @@ pub struct FramePacer {
 }
 
 impl FramePacer {
-    /// The app (or the system) asked for a frame.
+    /// A pacer that owes a frame: the state of a new window.
+    pub fn requested() -> FramePacer {
+        FramePacer { owed: true, presented: None }
+    }
+
+    /// The app asked for a frame.
     pub fn request(&mut self) {
         self.owed = true;
+    }
+
+    /// The window system wants a frame at once (the window was uncovered
+    /// or resized): do not wait for the frame interval.
+    pub fn request_now(&mut self) {
+        self.owed = true;
+        self.presented = None;
     }
 
     /// A frame was shown at `now`.
@@ -93,5 +106,11 @@ mod tests {
         assert_eq!(p.poll(t0 + Duration::from_millis(4), step), Pace::Wait(Duration::from_millis(6)));
         assert_eq!(p.poll(t0 + step, step), Pace::Due);
         assert_eq!(p.poll(t0 + step, step), Pace::Idle);
+        // the system wants a frame: no waiting
+        p.presented(t0 + step);
+        p.request_now();
+        assert_eq!(p.poll(t0 + step, step), Pace::Due);
+        // a new window owes its first frame
+        assert_eq!(FramePacer::requested().poll(t0, step), Pace::Due);
     }
 }

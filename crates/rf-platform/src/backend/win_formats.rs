@@ -2,12 +2,14 @@
 //!
 //! - text: lines end with CR LF on the clipboard, with LF in the app;
 //! - "HTML Format" (CF_HTML): HTML as UTF-8 behind a small text header
-//!   with byte offsets. Browsers and Office use it.
+//!   with byte offsets. Browsers and Office use it;
+//! - `CF_HDROP`: a list of file names behind a `DROPFILES` header. The
+//!   Explorer uses it for copied and dragged files.
 //!
 //! This file has no OS code, so its tests run on every OS.
 
 // Only the Windows backend and the tests use this file.
-#![cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
 const START_FRAGMENT: &str = "<!--StartFragment-->";
 const END_FRAGMENT: &str = "<!--EndFragment-->";
@@ -30,6 +32,35 @@ pub fn text_to_crlf(text: &str) -> String {
 /// Text from the clipboard: CR LF becomes LF. A lone CR stays.
 pub fn text_from_crlf(text: &str) -> String {
     text.replace("\r\n", "\n")
+}
+
+/// Size of the `DROPFILES` header: the offset of the names (u32), a point
+/// (two i32), a flag (i32) and "the names are UTF-16" (i32).
+const DROPFILES_SIZE: usize = 20;
+
+/// `CF_HDROP` data for these file names: the header, then each name as
+/// UTF-16 with a NUL, then one more NUL.
+pub fn hdrop_encode<S: AsRef<str>>(paths: &[S]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(DROPFILES_SIZE as u32).to_le_bytes()); // pFiles
+    out.extend_from_slice(&[0; 12]); // pt, fNC
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for path in paths {
+        out.extend(path.as_ref().encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+/// The file names in `CF_HDROP` data. Empty when the data is broken.
+/// Names in the old 8 bit form are read as Latin-1.
+pub fn hdrop_decode(data: &[u8]) -> Vec<String> {
+    let u32_at = |at: usize| data.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let (Some(start), Some(wide)) = (u32_at(0), u32_at(16)) else { return Vec::new() };
+    let Some(names) = data.get(start as usize..) else { return Vec::new() };
+    let units: Vec<u16> = if wide != 0 { names.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect() } else { names.iter().map(|&b| b as u16).collect() };
+    // The list ends at an empty name (two NULs in a row).
+    units.split(|&u| u == 0).take_while(|name| !name.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
 /// Wraps an HTML fragment for the clipboard.
@@ -100,6 +131,34 @@ mod tests {
         assert_eq!(text_from_crlf("a\r\nb\r\n"), "a\nb\n");
         assert_eq!(text_from_crlf("a\rb\nc"), "a\rb\nc");
         assert_eq!(text_from_crlf(&text_to_crlf("x\ny\r\nz")), "x\ny\nz");
+    }
+
+    #[test]
+    fn hdrop_round_trip() {
+        let paths = ["C:\\Users\\me\\a b.txt", "D:\\日本語.png"];
+        let data = hdrop_encode(&paths);
+        assert_eq!(&data[..4], &[20, 0, 0, 0]);
+        assert_eq!(&data[16..20], &[1, 0, 0, 0]);
+        // the first name starts right after the header, as UTF-16
+        assert_eq!(&data[20..24], &[b'C', 0, b':', 0]);
+        assert_eq!(&data[data.len() - 4..], &[0, 0, 0, 0]);
+        assert_eq!(hdrop_decode(&data), paths);
+        assert_eq!(hdrop_decode(&hdrop_encode::<&str>(&[])), Vec::<String>::new());
+        // bytes after the end of the list (the memory block is larger)
+        let mut padded = data.clone();
+        padded.extend_from_slice(&[b'x', 0, 0, 0]);
+        assert_eq!(hdrop_decode(&padded), paths);
+    }
+
+    #[test]
+    fn hdrop_of_other_apps() {
+        // the 8 bit form, with the names at another offset
+        let mut data = vec![24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9, 9, 9];
+        data.extend_from_slice(b"C:\\a.txt\0C:\\b\0\0");
+        assert_eq!(hdrop_decode(&data), ["C:\\a.txt", "C:\\b"]);
+        // broken data
+        assert!(hdrop_decode(&[]).is_empty());
+        assert!(hdrop_decode(&[200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]).is_empty());
     }
 
     #[test]

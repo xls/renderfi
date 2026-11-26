@@ -154,7 +154,9 @@ impl WindowState {
             key_from_vk(vk, char::from_u32(base).filter(|_| base != 0))
         });
         let repeat = pressed && flags & KF_REPEAT != 0;
-        self.push(Event::Key { window: self.id(), key, pressed, repeat, mods: self.modifiers() });
+        // An open menu gets the keys of the focused window.
+        let window = self.shared.key_target(self.id());
+        self.push(Event::Key { window, key, pressed, repeat, mods: self.modifiers() });
         result
     }
 
@@ -189,7 +191,8 @@ impl WindowState {
         let Some(c) = c else { return };
         let text = c.to_string();
         if is_text(&text) {
-            self.push(Event::Text { window: self.id(), text });
+            let window = self.shared.key_target(self.id());
+            self.push(Event::Text { window, text });
         }
     }
 
@@ -259,6 +262,14 @@ impl WindowState {
                     } else if before != 0 && after == 0 && GetCapture() == self.hwnd() {
                         ReleaseCapture();
                     }
+                }
+                if pressed {
+                    // Menus close on a press outside of them. The press
+                    // itself still goes to the window under the pointer.
+                    let mut at = POINT { x: px, y: py };
+                    // SAFETY: a valid point and our own window.
+                    unsafe { ClientToScreen(self.hwnd(), &mut at) };
+                    self.shared.close_popups_outside(Some(at));
                 }
                 input.hovered.set(true);
                 self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() });

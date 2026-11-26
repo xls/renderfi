@@ -3,7 +3,7 @@
 //! every OS.
 
 // Only the Windows backend and the tests use these helpers so far.
-#![cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
 /// `s` as UTF-16 with a NUL at the end, for the `W` functions of Win32.
 pub fn to_wide(s: &str) -> Vec<u16> {

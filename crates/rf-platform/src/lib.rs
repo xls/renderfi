@@ -398,8 +398,8 @@ pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
 }
 
 /// Device pixels to logical pixels for a window size, for window systems
-/// that count in device pixels: rounded, at least 1.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// that count in device pixels (X11, Windows): rounded, at least 1.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) fn logical_size(px: u32, scale: f32) -> u32 {
     ((px as f32 / scale).round() as u32).max(1)
 }

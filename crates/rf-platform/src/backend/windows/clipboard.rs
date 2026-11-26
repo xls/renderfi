@@ -8,25 +8,30 @@
 //! Unlike on Wayland and X11, reading does not need the other app: the
 //! data is there at once. The backend still answers with an event, so
 //! apps work the same everywhere.
+//!
+//! Which MIME type is which Windows format: see `formats.rs`.
+//!
+//! Windows has no primary selection (the Linux "select to copy, middle
+//! click to paste"): setting it does nothing, asking for it gives `None`.
 
 use std::time::Duration;
 
 use super::ffi::*;
+use super::formats::{format_of, from_windows, global_alloc, global_bytes, mime_of, to_windows};
 use super::last_error;
-use crate::Error;
-use crate::backend::win_formats::{text_from_crlf, text_to_crlf};
-use crate::utf16::{from_wide, to_wide_bytes, units_from_bytes};
+use crate::backend::clipboard::{Answer, Want, pick};
+use crate::{Error, Event, MimeData, Selection, WindowId};
 
 /// The open clipboard. Closed on drop.
-pub struct Clipboard(());
+struct Clipboard(());
 
 impl Clipboard {
     /// Opens the clipboard for `owner`. Another program may have it open
     /// for a moment (clipboard managers do that after every copy), so try
     /// a few times.
-    pub fn open(owner: HWND) -> Result<Clipboard, Error> {
+    fn open(owner: HWND) -> Result<Clipboard, Error> {
         for attempt in 0..10 {
-            // SAFETY: `owner` is our window or 0.
+            // SAFETY: `owner` is our window.
             if unsafe { OpenClipboard(owner) } != 0 {
                 return Ok(Clipboard(()));
             }
@@ -37,29 +42,38 @@ impl Clipboard {
         Err(last_error("OpenClipboard"))
     }
 
+    /// The formats on the clipboard that we can read, with their MIME
+    /// types, in the order the owner put them (best first).
+    fn offers(&self) -> Vec<(u32, String)> {
+        let mut offers = Vec::new();
+        let mut format = 0;
+        loop {
+            // SAFETY: the clipboard is open. Gives the format after
+            // `format`, 0 at the end.
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                return offers;
+            }
+            if let Some(mime) = mime_of(format) {
+                offers.push((format, mime));
+            }
+        }
+    }
+
     /// The data of one format, or `None` when the clipboard does not
     /// have it.
-    pub fn get(&self, format: u32) -> Option<Vec<u8>> {
-        // SAFETY: the clipboard is open. The handle belongs to the
-        // clipboard: we lock it, copy its bytes and unlock it.
+    fn get(&self, format: u32) -> Option<Vec<u8>> {
+        // SAFETY: the clipboard is open. The handle stays the
+        // clipboard's: we only copy its bytes.
         unsafe {
             let mem = GetClipboardData(format);
-            if mem == 0 {
-                return None;
-            }
-            let ptr = GlobalLock(mem) as *const u8;
-            if ptr.is_null() {
-                return None;
-            }
-            let bytes = std::slice::from_raw_parts(ptr, GlobalSize(mem)).to_vec();
-            GlobalUnlock(mem);
-            Some(bytes)
+            if mem == 0 { None } else { global_bytes(mem) }
         }
     }
 
     /// Removes everything and makes the window given to `open` the owner.
     /// Call before the first `set`.
-    pub fn clear(&self) -> Result<(), Error> {
+    fn clear(&self) -> Result<(), Error> {
         // SAFETY: the clipboard is open.
         if unsafe { EmptyClipboard() } == 0 {
             return Err(last_error("EmptyClipboard"));
@@ -68,22 +82,12 @@ impl Clipboard {
     }
 
     /// Puts `bytes` on the clipboard as `format`.
-    pub fn set(&self, format: u32, bytes: &[u8]) -> Result<(), Error> {
-        // SAFETY: the memory block is at least as large as `bytes`. After
-        // a successful SetClipboardData the clipboard owns the block; on
-        // failure it is still ours to free.
+    fn set(&self, format: u32, bytes: &[u8]) -> Result<(), Error> {
+        let mem = global_alloc(bytes).ok_or_else(|| last_error("GlobalAlloc"))?;
+        // SAFETY: the clipboard is open. After a successful
+        // SetClipboardData the clipboard owns the block; on failure it is
+        // still ours to free.
         unsafe {
-            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
-            if mem == 0 {
-                return Err(last_error("GlobalAlloc"));
-            }
-            let ptr = GlobalLock(mem) as *mut u8;
-            if ptr.is_null() {
-                GlobalFree(mem);
-                return Err(last_error("GlobalLock"));
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-            GlobalUnlock(mem);
             if SetClipboardData(format, mem) == 0 {
                 let error = last_error("SetClipboardData");
                 GlobalFree(mem);
@@ -101,28 +105,39 @@ impl Drop for Clipboard {
     }
 }
 
-/// `CF_UNICODETEXT` data: UTF-16 with a NUL at the end, lines end with
-/// CR LF.
-pub fn encode_text(text: &str) -> Vec<u8> {
-    to_wide_bytes(&text_to_crlf(text))
-}
-
-/// The text of `CF_UNICODETEXT` data. The memory block can be larger than
-/// the text: it ends at the first NUL.
-pub fn decode_text(bytes: &[u8]) -> String {
-    text_from_crlf(&from_wide(&units_from_bytes(bytes)))
-}
-
-/// Copies `text` to the clipboard.
-pub fn set_text(owner: HWND, text: &str) -> Result<(), Error> {
+/// Copies `data` to the clipboard, in all its formats. (Windows itself
+/// adds the old 8 bit text formats to `CF_UNICODETEXT`.)
+pub fn set(owner: HWND, selection: Selection, data: &MimeData) -> Result<(), Error> {
+    if selection != Selection::Clipboard {
+        return Ok(());
+    }
     let clipboard = Clipboard::open(owner)?;
     clipboard.clear()?;
-    clipboard.set(CF_UNICODETEXT, &encode_text(text))
+    for item in &data.items {
+        let format = format_of(&item.mime);
+        if let (true, Some(bytes)) = (format != 0, to_windows(&item.mime, &item.bytes)) {
+            clipboard.set(format, &bytes)?;
+        }
+    }
+    Ok(())
 }
 
-/// The clipboard's text. Windows converts the older text formats
-/// (`CF_TEXT`) to `CF_UNICODETEXT` by itself.
-pub fn get_text(owner: HWND) -> Option<String> {
-    let clipboard = Clipboard::open(owner).ok()?;
-    clipboard.get(CF_UNICODETEXT).map(|bytes| decode_text(&bytes))
+/// Reads what the app asked for and makes the answer event. Always gives
+/// an event: without a matching format (or when the clipboard cannot be
+/// opened) the event says "nothing".
+pub fn request(owner: HWND, window: WindowId, selection: Selection, want: &Want) -> Event {
+    let nothing = || Answer::for_want(window, selection, want).event(None);
+    if selection != Selection::Clipboard {
+        return nothing();
+    }
+    let Ok(clipboard) = Clipboard::open(owner) else { return nothing() };
+    let offers = clipboard.offers();
+    match pick(&offers, |offer| offer.1.as_str(), want) {
+        Some(choice) => {
+            let (format, mime) = &choice.offer;
+            let bytes = clipboard.get(*format).and_then(|bytes| from_windows(mime, &bytes));
+            Answer::for_pick(window, selection, want, &choice).event(bytes)
+        }
+        None => nothing(),
+    }
 }

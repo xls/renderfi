@@ -170,16 +170,6 @@ pub struct HIGHCONTRASTW {
     pub lpszDefaultScheme: *mut u16,
 }
 
-/// The header of `CF_HDROP` data: a list of file names follows at `pFiles`.
-#[repr(C)]
-pub struct DROPFILES {
-    pub pFiles: u32,
-    pub pt: POINT,
-    pub fNC: BOOL,
-    pub fWide: BOOL,
-}
-const _: () = assert!(size_of::<DROPFILES>() == 20);
-
 // ---- window classes, styles, creation ----
 pub const CW_USEDEFAULT: i32 = 0x8000_0000_u32 as i32;
 /// Parent of windows that only receive messages (never shown).
@@ -193,11 +183,11 @@ pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 pub const WS_POPUP: u32 = 0x8000_0000;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
-pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
+/// The window never becomes the active window (menus, tooltips).
+pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const GWLP_USERDATA: i32 = -21;
 pub const SW_SHOW: i32 = 5;
 pub const SW_SHOWNOACTIVATE: i32 = 4;
-pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
@@ -207,7 +197,6 @@ pub const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_MOVE: u32 = 0x0003;
 pub const WM_SIZE: u32 = 0x0005;
-pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_SETFOCUS: u32 = 0x0007;
 pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const WM_PAINT: u32 = 0x000F;
@@ -215,10 +204,13 @@ pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_SYSCOLORCHANGE: u32 = 0x0015;
 pub const WM_SETTINGCHANGE: u32 = 0x001A;
+pub const WM_ACTIVATEAPP: u32 = 0x001C;
 pub const WM_SETCURSOR: u32 = 0x0020;
 pub const WM_MOUSEACTIVATE: u32 = 0x0021;
 pub const WM_DISPLAYCHANGE: u32 = 0x007E;
 pub const WM_NCDESTROY: u32 = 0x0082;
+pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+pub const WM_NCRBUTTONDOWN: u32 = 0x00A4;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
@@ -230,21 +222,16 @@ pub const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
 pub const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
 pub const WM_IME_COMPOSITION: u32 = 0x010F;
 pub const WM_SYSCOMMAND: u32 = 0x0112;
-pub const WM_TIMER: u32 = 0x0113;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
-pub const WM_LBUTTONDBLCLK: u32 = 0x0203;
 pub const WM_RBUTTONDOWN: u32 = 0x0204;
 pub const WM_RBUTTONUP: u32 = 0x0205;
-pub const WM_RBUTTONDBLCLK: u32 = 0x0206;
 pub const WM_MBUTTONDOWN: u32 = 0x0207;
 pub const WM_MBUTTONUP: u32 = 0x0208;
-pub const WM_MBUTTONDBLCLK: u32 = 0x0209;
 pub const WM_MOUSEWHEEL: u32 = 0x020A;
 pub const WM_XBUTTONDOWN: u32 = 0x020B;
 pub const WM_XBUTTONUP: u32 = 0x020C;
-pub const WM_XBUTTONDBLCLK: u32 = 0x020D;
 pub const WM_MOUSEHWHEEL: u32 = 0x020E;
 pub const WM_ENTERMENULOOP: u32 = 0x0211;
 pub const WM_EXITMENULOOP: u32 = 0x0212;
@@ -262,7 +249,6 @@ pub const WM_APP: u32 = 0x8000;
 /// `WM_UNICHAR` asks with this value whether we take `WM_UNICHAR`.
 pub const UNICODE_NOCHAR: WPARAM = 0xFFFF;
 pub const SIZE_MINIMIZED: WPARAM = 1;
-pub const WA_INACTIVE: WPARAM = 0;
 pub const MA_NOACTIVATE: LRESULT = 3;
 /// `WM_SETCURSOR`: the pointer is over the client area.
 pub const HTCLIENT: u32 = 1;
@@ -362,8 +348,20 @@ pub const GMEM_MOVEABLE: u32 = 0x0002;
 
 // ---- COM and OLE drag and drop ----
 pub const S_OK: HRESULT = 0;
+pub const E_NOTIMPL: HRESULT = 0x8000_4001_u32 as i32;
 pub const E_NOINTERFACE: HRESULT = 0x8000_4002_u32 as i32;
-pub const E_UNEXPECTED: HRESULT = 0x8000_FFFF_u32 as i32;
+pub const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
+/// `IDataObject`: we do not have data in the asked format.
+pub const DV_E_FORMATETC: HRESULT = 0x8004_0064_u32 as i32;
+/// `IDataObject::DAdvise`: we do not tell about changes.
+pub const OLE_E_ADVISENOTSUPPORTED: HRESULT = 0x8004_0003_u32 as i32;
+/// `OleInitialize`: the thread already uses COM in the multi-threaded way.
+pub const RPC_E_CHANGED_MODE: HRESULT = 0x8001_0106_u32 as i32;
+/// `IDropSource::QueryContinueDrag`: drop now / stop the drag.
+pub const DRAGDROP_S_DROP: HRESULT = 0x0004_0100;
+pub const DRAGDROP_S_CANCEL: HRESULT = 0x0004_0101;
+/// `IDropSource::GiveFeedback`: Windows shows its own drag cursors.
+pub const DRAGDROP_S_USEDEFAULTCURSORS: HRESULT = 0x0004_0102;
 pub const DROPEFFECT_NONE: u32 = 0;
 pub const DROPEFFECT_COPY: u32 = 1;
 pub const DROPEFFECT_MOVE: u32 = 2;
@@ -381,10 +379,14 @@ pub struct GUID {
     pub data4: [u8; 8],
 }
 
-/// `IUnknown`: {00000000-0000-0000-C000-000000000046}
-pub const IID_IUNKNOWN: GUID = GUID { data1: 0, data2: 0, data3: 0, data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46] };
-/// `IDropTarget`: {00000122-0000-0000-C000-000000000046}
-pub const IID_IDROPTARGET: GUID = GUID { data1: 0x122, data2: 0, data3: 0, data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46] };
+/// The interface ids of OLE all look like {000001xx-0000-0000-C000-000000000046}.
+const fn ole_iid(data1: u32) -> GUID {
+    GUID { data1, data2: 0, data3: 0, data4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46] }
+}
+pub const IID_IUNKNOWN: GUID = ole_iid(0x000);
+pub const IID_IDATAOBJECT: GUID = ole_iid(0x10E);
+pub const IID_IDROPSOURCE: GUID = ole_iid(0x121);
+pub const IID_IDROPTARGET: GUID = ole_iid(0x122);
 
 /// A clipboard format and how its data is stored.
 #[repr(C)]
@@ -405,6 +407,10 @@ pub struct STGMEDIUM {
     pub pUnkForRelease: *mut c_void,
 }
 
+// COM vtables. `this` is the object: a pointer to a struct whose first
+// field points to the vtable. The order of the entries is the order in
+// the SDK headers and must not change.
+
 /// The first three entries of every COM vtable.
 #[repr(C)]
 pub struct IUnknownVtbl {
@@ -413,46 +419,46 @@ pub struct IUnknownVtbl {
     pub Release: unsafe extern "system" fn(this: *mut c_void) -> u32,
 }
 
-/// The vtable we provide to OLE for a window that takes drops.
+/// A window that takes drops. We provide it.
 #[repr(C)]
 pub struct IDropTargetVtbl {
     pub base: IUnknownVtbl,
-    pub DragEnter: unsafe extern "system" fn(this: *mut c_void, data: *mut IDataObject, keys: u32, pt: POINT, effect: *mut u32) -> HRESULT,
+    pub DragEnter: unsafe extern "system" fn(this: *mut c_void, data: *mut c_void, keys: u32, pt: POINT, effect: *mut u32) -> HRESULT,
     pub DragOver: unsafe extern "system" fn(this: *mut c_void, keys: u32, pt: POINT, effect: *mut u32) -> HRESULT,
     pub DragLeave: unsafe extern "system" fn(this: *mut c_void) -> HRESULT,
-    pub Drop: unsafe extern "system" fn(this: *mut c_void, data: *mut IDataObject, keys: u32, pt: POINT, effect: *mut u32) -> HRESULT,
+    pub Drop: unsafe extern "system" fn(this: *mut c_void, data: *mut c_void, keys: u32, pt: POINT, effect: *mut u32) -> HRESULT,
 }
 
-/// The dragged data, provided by the source app. We only call it.
+/// The source of a drag: decides when the drag ends. We provide it.
 #[repr(C)]
-pub struct IDataObject {
-    pub vtbl: *const IDataObjectVtbl,
+pub struct IDropSourceVtbl {
+    pub base: IUnknownVtbl,
+    pub QueryContinueDrag: unsafe extern "system" fn(this: *mut c_void, escape_pressed: BOOL, keys: u32) -> HRESULT,
+    pub GiveFeedback: unsafe extern "system" fn(this: *mut c_void, effect: u32) -> HRESULT,
 }
 
+/// Dragged data. We call the one of another app (a drop on us) and
+/// provide one (a drag out of us).
 #[repr(C)]
 pub struct IDataObjectVtbl {
     pub base: IUnknownVtbl,
-    pub GetData: unsafe extern "system" fn(this: *mut IDataObject, format: *const FORMATETC, medium: *mut STGMEDIUM) -> HRESULT,
-    pub GetDataHere: usize,
-    pub QueryGetData: unsafe extern "system" fn(this: *mut IDataObject, format: *const FORMATETC) -> HRESULT,
-    pub GetCanonicalFormatEtc: usize,
-    pub SetData: usize,
-    pub EnumFormatEtc: unsafe extern "system" fn(this: *mut IDataObject, direction: u32, out: *mut *mut IEnumFORMATETC) -> HRESULT,
-    pub DAdvise: usize,
-    pub DUnadvise: usize,
-    pub EnumDAdvise: usize,
+    pub GetData: unsafe extern "system" fn(this: *mut c_void, format: *const FORMATETC, medium: *mut STGMEDIUM) -> HRESULT,
+    pub GetDataHere: unsafe extern "system" fn(this: *mut c_void, format: *const FORMATETC, medium: *mut STGMEDIUM) -> HRESULT,
+    pub QueryGetData: unsafe extern "system" fn(this: *mut c_void, format: *const FORMATETC) -> HRESULT,
+    pub GetCanonicalFormatEtc: unsafe extern "system" fn(this: *mut c_void, format: *const FORMATETC, out: *mut FORMATETC) -> HRESULT,
+    pub SetData: unsafe extern "system" fn(this: *mut c_void, format: *const FORMATETC, medium: *const STGMEDIUM, release: BOOL) -> HRESULT,
+    pub EnumFormatEtc: unsafe extern "system" fn(this: *mut c_void, direction: u32, out: *mut *mut c_void) -> HRESULT,
+    pub DAdvise: unsafe extern "system" fn(this: *mut c_void, format: *const FORMATETC, flags: u32, sink: *mut c_void, connection: *mut u32) -> HRESULT,
+    pub DUnadvise: unsafe extern "system" fn(this: *mut c_void, connection: u32) -> HRESULT,
+    pub EnumDAdvise: unsafe extern "system" fn(this: *mut c_void, out: *mut *mut c_void) -> HRESULT,
 }
 
-/// The list of formats of an `IDataObject`.
-#[repr(C)]
-pub struct IEnumFORMATETC {
-    pub vtbl: *const IEnumFORMATETCVtbl,
-}
-
+/// The list of formats of an `IDataObject`. We only call it.
 #[repr(C)]
 pub struct IEnumFORMATETCVtbl {
     pub base: IUnknownVtbl,
-    pub Next: unsafe extern "system" fn(this: *mut IEnumFORMATETC, count: u32, out: *mut FORMATETC, fetched: *mut u32) -> HRESULT,
+    /// Returns `S_OK` while it gave `count` formats, 1 (`S_FALSE`) at the end.
+    pub Next: unsafe extern "system" fn(this: *mut c_void, count: u32, out: *mut FORMATETC, fetched: *mut u32) -> HRESULT,
     pub Skip: usize,
     pub Reset: usize,
     pub Clone: usize,
@@ -462,7 +468,6 @@ pub struct IEnumFORMATETCVtbl {
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
     pub fn GetLastError() -> u32;
-    pub fn GetCurrentThreadId() -> u32;
     pub fn GlobalAlloc(flags: u32, bytes: usize) -> HGLOBAL;
     pub fn GlobalFree(mem: HGLOBAL) -> HGLOBAL;
     pub fn GlobalLock(mem: HGLOBAL) -> *mut c_void;
@@ -532,6 +537,7 @@ unsafe extern "system" {
     pub fn SetProcessDpiAwarenessContext(context: isize) -> BOOL;
     pub fn GetDpiForWindow(hwnd: HWND) -> u32;
     pub fn MonitorFromWindow(hwnd: HWND, flags: u32) -> HMONITOR;
+    pub fn MonitorFromPoint(point: POINT, flags: u32) -> HMONITOR;
     pub fn GetMonitorInfoW(monitor: HMONITOR, info: *mut MONITORINFOEXW) -> BOOL;
     pub fn EnumDisplaySettingsW(device: *const u16, mode: u32, out: *mut DEVMODEW) -> BOOL;
     pub fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, update: u32) -> BOOL;
@@ -594,13 +600,16 @@ unsafe extern "system" {
     pub fn OleInitialize(reserved: *mut c_void) -> HRESULT;
     pub fn RegisterDragDrop(hwnd: HWND, target: *mut c_void) -> HRESULT;
     pub fn RevokeDragDrop(hwnd: HWND) -> HRESULT;
+    /// Runs until the user drops or cancels. `effect`: what the target did.
+    pub fn DoDragDrop(data: *mut c_void, source: *mut c_void, ok_effects: u32, effect: *mut u32) -> HRESULT;
     pub fn ReleaseStgMedium(medium: *mut STGMEDIUM);
+    pub fn CoTaskMemFree(mem: *mut c_void);
 }
 
 #[link(name = "shell32")]
 unsafe extern "system" {
-    /// `index` 0xFFFFFFFF: returns the number of files.
-    pub fn DragQueryFileW(drop: isize, index: u32, name: *mut u16, max: u32) -> u32;
+    /// A ready-made format list for our own `IDataObject`.
+    pub fn SHCreateStdEnumFmtEtc(count: u32, formats: *const FORMATETC, out: *mut *mut c_void) -> HRESULT;
 }
 
 /// The low 16 bits of a message parameter.

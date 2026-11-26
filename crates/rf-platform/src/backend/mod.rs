@@ -27,10 +27,12 @@ use crate::{
 use clipboard::Want;
 
 // Shared by the backends (pure Rust, no OS calls).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod clipboard;
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 mod ime;
 mod pacer;
+mod popup;
 mod win_formats;
 pub mod headless;
 
@@ -52,8 +54,9 @@ mod x11;
 // #[cfg(target_os = "android")]
 // mod android;   // NativeActivity / GameActivity, ANativeWindow
 
-/// One notch of a mouse wheel, in logical pixels (`Event::Wheel`).
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+/// One notch of a mouse wheel, in logical pixels (`Event::Wheel`). The
+/// same on every backend.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) const WHEEL_NOTCH_PX: f32 = 48.0;
 
 /// Prints a debug line to stderr when `RF_PLATFORM_LOG` is set. The example

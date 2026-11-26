@@ -2,7 +2,7 @@
 //! so its tests run on every OS.
 
 // Only the Windows backend and the tests use this table.
-#![cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
 use crate::Key;
 
@@ -12,7 +12,6 @@ pub const VK_CONTROL: u32 = 0x11;
 pub const VK_MENU: u32 = 0x12;
 pub const VK_LWIN: u32 = 0x5B;
 pub const VK_RWIN: u32 = 0x5C;
-pub const VK_LCONTROL: u32 = 0xA2;
 pub const VK_RCONTROL: u32 = 0xA3;
 /// The right Alt key. On many layouts it is AltGr.
 pub const VK_RMENU: u32 = 0xA5;

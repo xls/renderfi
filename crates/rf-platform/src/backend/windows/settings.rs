@@ -114,6 +114,17 @@ pub fn set_dark_title_bar(hwnd: HWND, dark: bool) {
     }
 }
 
+/// The work area (the screen without the taskbar) of the monitor at a
+/// screen position, in device pixels. An empty rectangle if Windows does
+/// not tell.
+pub fn work_area(at: POINT) -> RECT {
+    let mut monitor = MONITORINFOEXW { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() };
+    // SAFETY: MONITOR_DEFAULTTONEAREST always gives a monitor; the struct
+    // has its size set.
+    unsafe { GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut monitor) };
+    monitor.rcWork
+}
+
 /// What we know about the monitor a window is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorInfo {

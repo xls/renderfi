@@ -72,14 +72,12 @@ use self::transfer::{Step, Transfer};
 use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
-use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 
-/// Logical pixels scrolled by one wheel notch.
-const WHEEL_NOTCH_PX: f32 = 48.0;
 /// `wl_shm` format code of ARGB8888.
 const SHM_FORMAT_ARGB8888: u32 = 0;
 /// A window never keeps more buffers than this.

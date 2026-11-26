@@ -11,12 +11,16 @@
 //! | `input.rs` | mouse and keyboard messages to events (AltGr, surrogate pairs) |
 //! | `ime.rs` | input methods through IMM32 |
 //! | `clipboard.rs` | the clipboard |
+//! | `dnd.rs` | drag and drop through OLE (drops in, drags out) |
+//! | `formats.rs` | MIME types and Windows clipboard formats |
+//! | `com.rs` | COM objects by hand, for `dnd.rs` |
 //! | `settings.rs` | dark mode, accent color, ClearType, the monitor's refresh rate |
 //! | `ffi.rs` | Win32 declarations |
 //!
 //! Code without Win32 calls that can be tested on any OS is outside this
 //! folder: `vkey.rs` (virtual keys), `utf16.rs`, `backend/win_formats.rs`
-//! (clipboard data layouts), `backend/pacer.rs`, `backend/ime.rs`.
+//! (clipboard data layouts), `backend/pacer.rs`, `backend/ime.rs`,
+//! `backend/popup.rs`, `backend/clipboard.rs` (which format to pick).
 //!
 //! # How events flow
 //!
@@ -52,8 +56,11 @@
 //! - Pen and touch input (`WM_POINTER`).
 
 mod clipboard;
+mod com;
+mod dnd;
 mod ffi;
 mod fiber;
+mod formats;
 mod ime;
 mod input;
 mod settings;
@@ -137,6 +144,9 @@ pub(self) struct Shared {
     /// The desktop settings, read at start and when Windows says they
     /// changed.
     settings: Cell<Settings>,
+    /// A drag out of a window that `start_drag` asked for. The message
+    /// loop runs it (see `dnd.rs`).
+    pending_drag: RefCell<Option<dnd::DragOut>>,
 }
 
 impl Shared {
@@ -240,9 +250,47 @@ impl Shared {
         }
     }
 
+    /// In the middle of a callback from Windows: lets `wait_events` return
+    /// so the app sees the events so far, and continues when the app asks
+    /// for events again. Does nothing without fibers, or when the app's
+    /// own stack runs (see `fiber.rs`).
+    fn yield_to_app(&self) {
+        if self.fibers.in_pump() {
+            self.fibers.yield_to_main();
+        }
+    }
+
+    /// The open popups that close on a click elsewhere, newest last.
+    fn grab_popups(&self) -> Vec<Rc<WindowState>> {
+        self.open_windows().into_iter().filter(|w| w.grabs()).collect()
+    }
+
+    /// The window that gets the keyboard instead of `focused`: the newest
+    /// popup with a grab (a menu), if one is open.
+    fn key_target(&self, focused: WindowId) -> WindowId {
+        self.grab_popups().last().map_or(focused, |w| w.id())
+    }
+
+    /// A mouse press at a screen position (`None`: somewhere that is
+    /// surely outside, like another program): popups with a grab that do
+    /// not contain it are asked to close.
+    fn close_popups_outside(&self, at: Option<POINT>) {
+        for popup in self.grab_popups() {
+            if !at.is_some_and(|p| popup.contains_screen_point(p)) {
+                popup.request_close();
+            }
+        }
+    }
+
     /// The message loop: runs until `wait_events` has something to return.
     fn pump_until_ready(&self) {
         loop {
+            // Take the drag out of the cell first: the drag runs for a
+            // long time and calls back into us.
+            let drag = self.pending_drag.borrow_mut().take();
+            if let Some(drag) = drag {
+                self.run_drag(drag);
+            }
             self.dispatch_pending();
             let now = Instant::now();
             let next_redraw = self.collect_redraws(now);
@@ -384,6 +432,14 @@ impl WindowsBackend {
             if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
                 trace!("DPI awareness was already set (manifest or host app)");
             }
+            // OLE, for drag and drop. It stays on for the life of the
+            // thread: windows and their drop targets can outlive us.
+            let ole = OleInitialize(null_mut());
+            if ole < 0 {
+                // RPC_E_CHANGED_MODE: the host set the thread up for
+                // multi-threaded COM, which OLE cannot use.
+                trace!("OleInitialize failed ({ole:#x}{}): no drag and drop", if ole == RPC_E_CHANGED_MODE { ", the thread is multi-threaded COM" } else { "" });
+            }
             let hinstance = GetModuleHandleW(null());
             register_class(hinstance, &to_wide(window::CLASS_NAME), window::window_proc)?;
             let helper_class = to_wide("renderfi.helper");
@@ -406,6 +462,7 @@ impl WindowsBackend {
                 deadline: Cell::new(None),
                 timer,
                 settings: Cell::new(Settings::read()),
+                pending_drag: RefCell::new(None),
             });
             let ptr = Rc::as_ptr(&shared);
             SetWindowLongPtrW(helper, GWLP_USERDATA, ptr as isize);
