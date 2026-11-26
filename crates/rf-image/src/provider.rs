@@ -242,6 +242,7 @@ impl Registry {
         r.add_decoder(Arc::new(PsdDecoder));
         r.add_decoder(Arc::new(HdrDecoder));
         r.add_decoder(Arc::new(DdsDecoder));
+        r.add_decoder(Arc::new(WebpDecoder));
         r.add_decoder(Arc::new(TgaDecoder));
         r.add_encoder(Arc::new(crate::bmp::BmpEncoder));
         r
