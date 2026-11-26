@@ -166,6 +166,9 @@ pub(crate) struct InputState {
     pub autoscroll: Option<f64>,
     /// IME composition shown in the edited field.
     pub preedit: String,
+    /// The IME area of a view that edits text its own way (a terminal),
+    /// used while no field is edited: see `Ui::set_ime_area`.
+    pub ime_area: Option<crate::Rect>,
     /// A splitter being dragged.
     pub split: Option<SplitDrag>,
     /// Where the primary button went down.

@@ -1052,17 +1052,34 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
    and decoding without blocking the UI.
 3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
    per visible row with a `span` per color run, absolute boxes for cell
-   backgrounds, lines and the cursor; only changed rows are touched.
+   backgrounds and the cursor; only changed rows are touched.
    200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
-   (plain lines) to 4 ms (a new color every 4 cells); see
+   (plain lines) to 4.3 ms (a new color every 4 cells); typing (one row
+   changes) about 1 ms, most of it a full relayout of the 3200 nodes, so
+   incremental layout in the core will help most; see
    `cargo run --release -p vterm --example bench`.
    The font is the system's monospace font at a size in points, and the
    cell comes from its metrics rounded to device pixels, as in ghostty;
    box drawing, blocks, Powerline and braille are shapes on a per-row
-   canvas, snapped to device pixels, so lines have no gaps.
+   canvas, snapped to device pixels, so lines have no gaps; underlines
+   (single, double, curly, dotted, dashed, in their own color) and
+   strikethrough are drawn there too.
+   Daily use: reflow on resize (soft-wrapped lines wrap again in the screen
+   and the history; the cursor and image anchors stay on their text; the
+   alternate screen is not reflowed), selection by word, line and
+   rectangle, OSC 52 (reading off by default), OSC 8 links and URLs
+   (Ctrl+click opens http, https, file and mailto with `xdg-open`, no
+   shell), the kitty keyboard protocol (legacy stays the default), IME
+   pre-edit at the cursor (`Ui::set_ime_area` gives the candidate window
+   the cursor cell), synchronized output (mode 2026, with a timeout), and
+   an `rf-term` terminfo entry (`vterm --install-terminfo`). The terminal
+   asks the app for clipboard and link actions as requests, so tests use
+   no real clipboard. Rare cell attributes (underline color, link,
+   placeholder position) live in a table indexed by 16 bits of the cell,
+   so a cell stays 16 bytes. Pty writes run on their own thread.
    Images: the kitty graphics protocol (PNG and any rf-image format, raw
    RGB/RGBA, zlib, chunks, files and shared memory, placements, z-index,
-   delete), iTerm2 inline images and sixel. rf-term keeps images and
+   delete, unicode placeholders for tmux), iTerm2 inline images and sixel. rf-term keeps images and
    placements (anchored to cells: they scroll into the history and are
    erased as in kitty and xterm; each screen has its own; a byte budget
    drops the oldest) and gives new image data to the app, which decodes it

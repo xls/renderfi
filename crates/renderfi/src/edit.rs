@@ -406,15 +406,22 @@ impl Ui {
 
     /// Where the caret is, in window coordinates (logical): the place for an
     /// input method's candidate window. For a focused native widget: the
-    /// area it gave with `WidgetCx::set_ime_area`. None when no field is
-    /// edited and no native widget gave an area.
+    /// area it gave with `WidgetCx::set_ime_area`. Else, while no field is
+    /// edited, the area set with [`Ui::set_ime_area`]; else None.
     pub fn ime_area(&self) -> Option<crate::Rect> {
-        let Some(e) = self.input.edit else { return self.native_ime_area() };
+        let Some(e) = self.input.edit else { return self.native_ime_area().or(self.input.ime_area) };
         let l = self.frame.layout(e.node)?;
         let b = l.field.as_ref()?;
         let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(self.caret_offset(&e)) };
         let (sx, sy) = self.scroll_offset(e.node);
         Some(crate::Rect::new(l.content.x + x - sx, l.content.y + top - sy, 2.0, h))
+    }
+
+    /// The IME area of a view that takes typed text its own way (a terminal
+    /// puts its cursor cell here), in window coordinates (logical). Used by
+    /// [`Ui::ime_area`] while no field is edited. `None` clears it.
+    pub fn set_ime_area(&mut self, area: Option<crate::Rect>) {
+        self.input.ime_area = area;
     }
 
     /// Start editing a field: an input with its whole text selected, a
