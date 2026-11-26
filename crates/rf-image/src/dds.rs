@@ -4,6 +4,7 @@
 
 use crate::texture::{self, Tex};
 use crate::util::{check_size, corrupt, le32, unsupported};
+use crate::deep::DeepImage;
 use crate::image::{ImageBuf, ImageMeta, Orientation, Result};
 use crate::provider::{DecodeOptions, DecoderProvider, Source};
 
@@ -187,6 +188,15 @@ impl DecoderProvider for DdsDecoder {
         })
     }
 
+    fn decode_deep(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<Option<DeepImage>> {
+        options.cancel.check()?;
+        let d = source.bytes();
+        let h = header(d)?;
+        check_size(h.width, h.height)?;
+        let data = d.get(h.data_at..).ok_or_else(|| corrupt(FORMAT, "truncated texture data"))?;
+        texture::decode_deep(h.format, data, h.width, h.height, FORMAT)
+    }
+
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
         let d = source.bytes();
@@ -194,6 +204,6 @@ impl DecoderProvider for DdsDecoder {
         check_size(h.width, h.height)?;
         let data = d.get(h.data_at..).ok_or_else(|| corrupt(FORMAT, "truncated texture data"))?;
         // DXT2 and DXT4 colour is already premultiplied: our output format.
-        texture::decode(h.format, data, h.width, h.height, FORMAT, h.premultiplied)
+        texture::decode(h.format, data, h.width, h.height, FORMAT, h.premultiplied, options.tone_map)
     }
 }

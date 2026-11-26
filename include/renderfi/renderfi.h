@@ -111,8 +111,31 @@ typedef enum RfInputType {
     RF_INPUT_DROP_LEAVE = 11, /* the drag left the window or was cancelled */
     RF_INPUT_DROP = 12, /* x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped */
     RF_INPUT_POINTER_CANCEL = 13, /* the system took the pointer (an OS drag started): ends a press or drag without a click */
+    RF_INPUT_SCROLL_WHEEL = 14, /* dx, dy from a mouse wheel with notches: the view glides to the new place (RF_INPUT_WHEEL follows exactly, for touchpads and precise wheels) */
+    RF_INPUT_SCROLL_TOUCH = 15, /* dx, dy: a finger on a touch screen moved (between RF_INPUT_SCROLL_BEGIN and RF_INPUT_SCROLL_END) */
+    RF_INPUT_SCROLL_BEGIN = 16, /* fingers touched the touchpad or the screen: a running fling stops */
+    RF_INPUT_SCROLL_END = 17, /* the fingers left: the view flings on (or springs back from a rubber band, or snaps) */
+    RF_INPUT_MOMENTUM_BEGIN = 18, /* the system scrolls on by itself after the fingers left (macOS): no fling of our own */
+    RF_INPUT_MOMENTUM_END = 19, /* the system's momentum scroll ended */
     RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfInputType;
+
+/* How rfScrollTo and rfScrollIntoView move the view. */
+typedef enum RfScrollBehavior {
+    RF_SCROLL_BEHAVIOR_AUTO = 0, /* As the scroll container's scroll-behavior says. */
+    RF_SCROLL_BEHAVIOR_SMOOTH = 1, /* Glide (a jump when the system asks for reduced motion). */
+    RF_SCROLL_BEHAVIOR_INSTANT = 2, /* Jump. */
+    RF_SCROLL_BEHAVIOR_MAX_ENUM = 0x7FFFFFFF
+} RfScrollBehavior;
+
+/* Where rfScrollIntoView puts a node in the view of a scroll container. */
+typedef enum RfScrollAlign {
+    RF_SCROLL_ALIGN_NEAREST = 0, /* Move as little as possible: not at all when the node shows already. */
+    RF_SCROLL_ALIGN_START = 1, /* At the start (top or left) of the view. */
+    RF_SCROLL_ALIGN_CENTER = 2, /* In the middle. */
+    RF_SCROLL_ALIGN_END = 3, /* At the end (bottom or right). */
+    RF_SCROLL_ALIGN_MAX_ENUM = 0x7FFFFFFF
+} RfScrollAlign;
 
 /* Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character. */
 typedef enum RfKey {
@@ -276,6 +299,15 @@ typedef struct RfInputEvent {
     const void* data; /* RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput. */
     size_t dataLength;
 } RfInputEvent;
+
+/* Where rfScrollTo scrolls a scroll container. */
+typedef struct RfScrollToInfo {
+    float x; /* The new horizontal offset in logical pixels, used when setX is true. */
+    float y; /* The new vertical offset, used when setY is true. */
+    RfBool32 setX;
+    RfBool32 setY;
+    RfScrollBehavior behavior;
+} RfScrollToInfo;
 
 /* Something the user did that the app may act on (see the on-* properties). */
 typedef struct RfAction {
@@ -650,6 +682,8 @@ typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, s
 typedef RfResult (RF_CALL *PFN_rfSetPropertySchema)(RfContext context, const char* name, size_t nameLength, const RfPropertyField* pFields, uint32_t fieldCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfScrollTo)(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfScrollIntoView)(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMime, size_t* pMimeLength);
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
@@ -1040,7 +1074,7 @@ RF_API RfResult RF_CALL rfDestroyTarget(RfContext context, const char* name, siz
  */
 RF_API RfResult RF_CALL rfRenderNodeToTarget(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
 
-/* Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
+/* Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
  * name (in, len=nameLength)
  * pBytes (in, len=byteCount): The whole file.
  */
@@ -1076,6 +1110,15 @@ RF_API RfResult RF_CALL rfBind(RfContext context, RfNode node, RfAtom property, 
 
 /* Feed an input event. Actions it triggers are read with rfNextAction. [thread: owner] */
 RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
+
+/* Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container. [thread: owner] */
+RF_API RfResult RF_CALL rfScrollTo(RfContext context, RfNode node, const RfScrollToInfo* pInfo);
+
+/* Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust. [thread: owner]
+ * block (in): Vertical place.
+ * inlineAlign (in): Horizontal place.
+ */
+RF_API RfResult RF_CALL rfScrollIntoView(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 
 /* After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [thread: owner]
  * pMime (out)

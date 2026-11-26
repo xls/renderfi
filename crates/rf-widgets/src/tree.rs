@@ -130,6 +130,16 @@ pub fn prop(name: &str, kind: Kind, default: impl Into<Value>, doc: &str) -> Pro
     PropDesc::new(name, kind, default).with_doc(doc)
 }
 
+/// The form rule `validate` (rf-app-kit checks it inside a `form`).
+pub(crate) fn validate_prop() -> PropDesc {
+    prop("validate", Kind::String, "", "Form validation: names of validators the app registered, separated by spaces.")
+}
+
+/// The form rules `required` (what it means for this widget) and `validate`.
+pub(crate) fn rules(required: &str) -> Vec<PropDesc> {
+    vec![prop("required", Kind::Bool, false, required), validate_prop()]
+}
+
 /// Register a type that derives from `base`. `defaults` gives other default
 /// values to properties of the base (as CSS text), so stylesheets can still
 /// change them. The engine reads type defaults everywhere (cursor, role,

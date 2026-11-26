@@ -46,6 +46,8 @@ struct WindowState {
     mapped: bool,
     /// A popup waits for its parent's first frame.
     waiting: bool,
+    /// `WindowDesc::position`, or (0, 0).
+    position: (i32, i32),
     /// `CloseRequested` was sent by a press outside.
     close_sent: bool,
 }
@@ -173,6 +175,7 @@ impl BackendImpl for HeadlessBackend {
             mapped: false,
             waiting,
             close_sent: false,
+            position: desc.position.unwrap_or_default(),
         });
         if !waiting {
             st.announce(id);
@@ -280,6 +283,10 @@ impl WindowImpl for HeadlessWindow {
 
     fn subpixel(&self) -> Subpixel {
         self.state.borrow().windows.get(&self.id.0).map_or(Subpixel::Unknown, |w| w.subpixel)
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        self.state.borrow().windows.get(&self.id.0).map(|w| w.position)
     }
 
     fn set_title(&mut self, _title: &str) {}

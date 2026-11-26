@@ -214,6 +214,16 @@ impl FatmapRenderer {
 
     /// Render `list` into `target`. `scale` = device pixels per logical pixel.
     pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
+        self.render_pass(list, fonts, target, scale, Some(clear));
+    }
+
+    /// Render `list` on top of what `target` shows (an overlay): nothing is
+    /// cleared. Text is drawn gray, the target may not be opaque.
+    pub fn render_over(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32) {
+        self.render_pass(list, fonts, target, scale, None);
+    }
+
+    fn render_pass(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: Option<u32>) {
         let t0 = std::time::Instant::now();
         rf_trace::zone!("cpu.render");
         self.frame += 1;
@@ -223,7 +233,7 @@ impl FatmapRenderer {
             fonts,
             scale,
             // LCD text needs an opaque target
-            lcd: clear >> 24 == 0xFF,
+            lcd: clear.is_some_and(|c| c >> 24 == 0xFF),
             size: (target.width(), target.height()),
             keep_paths: Vec::new(),
             keep_images: Vec::new(),
@@ -240,7 +250,9 @@ impl FatmapRenderer {
                 fm::fm2d_set_executor(ctx, self.executor);
                 fm::fm2d_set_deferred(ctx, 1);
             }
-            fm::fm2d_clear(ctx, clear);
+            if let Some(clear) = clear {
+                fm::fm2d_clear(ctx, clear);
+            }
             fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
             self.draw(&mut pass, &list.cmds, (0.0, 0.0));
             fm::fm2d_flush(ctx);

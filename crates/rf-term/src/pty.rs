@@ -1,9 +1,9 @@
 //! Pseudo terminals: run a program (the shell) with a pty as its terminal.
 //!
 //! The public API is the same on every OS. The OS code is in one module
-//! below (Linux and macOS: libc functions declared by hand, no crates;
-//! the two differ only in a few numbers). On other systems [`Pty::spawn`]
-//! returns `Unsupported`.
+//! below: Linux and macOS use libc functions declared by hand, no crates
+//! (the two differ only in a few numbers); Windows uses ConPTY (Windows 10
+//! 1809 and later). On other systems [`Pty::spawn`] returns `Unsupported`.
 
 use std::fs::File;
 use std::io;
@@ -12,8 +12,11 @@ use std::io;
 /// [`Pty::reader`] (blocking; use a thread), write input with
 /// [`Pty::write`]. Dropping it hangs up the terminal.
 pub struct Pty {
-    master: File,
-    pid: i32,
+    /// The program's output.
+    output: File,
+    /// The program's input. On Unix the same pty as `output`.
+    input: File,
+    child: sys::Child,
 }
 
 /// What to run.
@@ -38,7 +41,19 @@ impl Command {
     /// `TERM_PROGRAM=app`, `TERM_PROGRAM_VERSION=version`. On macOS it is a
     /// login shell, like in Terminal.app: apps started from the Finder have
     /// a bare environment, and the login files set `PATH`.
+    ///
+    /// On Windows: `$SHELL` when it names a program found there, else
+    /// PowerShell 7 (`pwsh.exe`), else Windows PowerShell, else `%COMSPEC%`
+    /// (`cmd.exe`).
     pub fn shell(app: &str, version: &str) -> Command {
+        if cfg!(windows) {
+            let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty() && find_program(s).is_some_and(|p| p.is_file()));
+            let program = shell
+                .or_else(|| ["pwsh.exe", "powershell.exe"].into_iter().find(|p| find_program(p).is_some()).map(String::from))
+                .or_else(|| std::env::var("COMSPEC").ok())
+                .unwrap_or_else(|| "cmd.exe".into());
+            return Command { program, env: crate::terminfo::env(app, version), ..Default::default() };
+        }
         let program = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
         let arg0 = if cfg!(target_os = "macos") { format!("-{}", program.rsplit('/').next().unwrap_or(&program)) } else { String::new() };
         Command { program, arg0, env: crate::terminfo::env(app, version), ..Default::default() }
@@ -72,21 +87,21 @@ pub struct Size {
 impl Pty {
     /// Start `cmd` on a new pty of `size`.
     pub fn spawn(cmd: &Command, size: Size) -> io::Result<Pty> {
-        let (master, pid) = sys::spawn(cmd, size)?;
-        Ok(Pty { master, pid })
+        let (output, input, child) = sys::spawn(cmd, size)?;
+        Ok(Pty { output, input, child })
     }
 
     /// A second handle to read the program's output from (blocking reads;
     /// a read error or 0 bytes means the program exited).
     pub fn reader(&self) -> io::Result<File> {
-        self.master.try_clone()
+        self.output.try_clone()
     }
 
     /// A writer on its own thread: [`Writer::send`] never blocks, so a big
     /// paste does not stall the caller (the UI) while the program reads
     /// it slowly. Bytes arrive in the order sent.
     pub fn writer(&self) -> io::Result<Writer> {
-        let mut file = self.master.try_clone()?;
+        let mut file = self.input.try_clone()?;
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         std::thread::Builder::new().name("pty writer".into()).spawn(move || {
             use io::Write as _;
@@ -103,39 +118,43 @@ impl Pty {
     /// does not read.
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         use io::Write as _;
-        (&self.master).write_all(bytes)
+        (&self.input).write_all(bytes)
     }
 
-    /// Tell the program the new window size (it gets SIGWINCH).
+    /// Tell the program the new window size (it gets SIGWINCH; on Windows
+    /// the console is resized).
     pub fn resize(&self, size: Size) -> io::Result<()> {
-        sys::set_size(&self.master, size)
+        sys::set_size(&self.child, size)
     }
 
     /// The child's process id.
     pub fn pid(&self) -> i32 {
-        self.pid
+        self.child.pid()
     }
 
     /// The exit status if the program has ended (does not block).
     pub fn try_wait(&self) -> Option<i32> {
-        sys::try_wait(self.pid)
+        sys::try_wait(&self.child)
     }
 }
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        sys::hang_up(self.pid);
+        sys::hang_up(&self.child);
     }
 }
 
-/// `program` found in `PATH` (or as given when it holds a '/').
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+/// `program` found in `PATH` (or as given when it holds a '/', or on
+/// Windows a '\\'). On Windows the name may leave out `.exe`, `.com`,
+/// `.bat` or `.cmd`.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(dead_code))]
 fn find_program(program: &str) -> Option<std::path::PathBuf> {
-    if program.contains('/') {
+    if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
         return Some(program.into());
     }
+    let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".com", ".bat", ".cmd"] } else { &[""] };
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(program)).find(|p| p.is_file())
+    std::env::split_paths(&path).flat_map(|d| exts.iter().map(move |e| d.join(format!("{program}{e}")))).find(|p| p.is_file())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -223,14 +242,31 @@ mod sys {
         CString::new(s).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL byte in a command string"))
     }
 
-    pub fn set_size(master: &File, size: Size) -> io::Result<()> {
+    /// The child and the pty's master side (for the size).
+    pub struct Child {
+        pid: i32,
+        master: File,
+    }
+
+    impl Child {
+        pub fn pid(&self) -> i32 {
+            self.pid
+        }
+    }
+
+    pub fn set_size(child: &Child, size: Size) -> io::Result<()> {
+        set_master_size(&child.master, size)
+    }
+
+    fn set_master_size(master: &File, size: Size) -> io::Result<()> {
         let ws = Winsize { ws_row: size.rows, ws_col: size.cols, ws_xpixel: size.width_px, ws_ypixel: size.height_px };
         // SAFETY: the fd is open; TIOCSWINSZ reads one Winsize.
         check(unsafe { ioctl(master.as_raw_fd(), TIOCSWINSZ, &ws as *const Winsize as *const c_void) })?;
         Ok(())
     }
 
-    pub fn spawn(cmd: &Command, size: Size) -> io::Result<(File, i32)> {
+    /// The output and input handles (both the pty) and the child.
+    pub fn spawn(cmd: &Command, size: Size) -> io::Result<(File, File, Child)> {
         // everything the child needs is made before fork: after fork only
         // async-signal-safe calls are allowed
         let path = find_program(&cmd.program).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} not found", cmd.program)))?;
@@ -261,7 +297,7 @@ mod sys {
                 // Linux returns the error number, macOS -1 with errno set
                 return Err(if r > 0 { io::Error::from_raw_os_error(r) } else { io::Error::last_os_error() });
             }
-            set_size(&master, size)?;
+            set_master_size(&master, size)?;
             let slave = check(open(name.as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC))?;
             let pid = fork();
             if pid < 0 {
@@ -288,18 +324,19 @@ mod sys {
                 _exit(127);
             }
             close(slave);
-            Ok((master, pid))
+            Ok((master.try_clone()?, master.try_clone()?, Child { pid, master }))
         }
     }
 
-    pub fn try_wait(pid: i32) -> Option<i32> {
+    pub fn try_wait(child: &Child) -> Option<i32> {
         let mut status = 0;
         // SAFETY: waitpid on our own child.
-        let r = unsafe { waitpid(pid, &mut status, WNOHANG) };
-        (r == pid).then_some(status)
+        let r = unsafe { waitpid(child.pid, &mut status, WNOHANG) };
+        (r == child.pid).then_some(status)
     }
 
-    pub fn hang_up(pid: i32) {
+    pub fn hang_up(child: &Child) {
+        let pid = child.pid;
         // SAFETY: signals to our own child; reap it if it already ended.
         unsafe {
             kill(pid, SIGHUP);
@@ -309,26 +346,38 @@ mod sys {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod sys {
     use super::{Command, Size};
     use std::fs::File;
     use std::io;
 
+    pub struct Child;
+
+    impl Child {
+        pub fn pid(&self) -> i32 {
+            0
+        }
+    }
+
     fn unsupported() -> io::Error {
         io::Error::new(io::ErrorKind::Unsupported, "no pty support on this OS yet")
     }
-    pub fn spawn(_cmd: &Command, _size: Size) -> io::Result<(File, i32)> {
+    pub fn spawn(_cmd: &Command, _size: Size) -> io::Result<(File, File, Child)> {
         Err(unsupported())
     }
-    pub fn set_size(_master: &File, _size: Size) -> io::Result<()> {
+    pub fn set_size(_child: &Child, _size: Size) -> io::Result<()> {
         Err(unsupported())
     }
-    pub fn try_wait(_pid: i32) -> Option<i32> {
+    pub fn try_wait(_child: &Child) -> Option<i32> {
         None
     }
-    pub fn hang_up(_pid: i32) {}
+    pub fn hang_up(_child: &Child) {}
 }
+
+#[cfg(windows)]
+#[path = "pty_windows.rs"]
+mod sys;
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {

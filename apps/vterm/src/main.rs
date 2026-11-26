@@ -5,8 +5,10 @@
 //!
 //! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes (on macOS
 //!   also Cmd+C and Cmd+V).
-//! - Ctrl+Shift+P opens the profiler over the terminal (`RF_PROFILE=1`
-//!   records from the start).
+//! - Ctrl+Shift+P shows and hides the profiler, over the terminal or in
+//!   its own window (its Detach and Attach buttons move it; `RF_PROFILE=1`
+//!   records from the start, `RF_PROFILE=window` opens it in its own
+//!   window).
 //! - Drag with the left button to select; double click selects a word,
 //!   triple click a line, Alt+drag a rectangle, Shift+click extends. Hold
 //!   Shift when the program uses the mouse. The selection is also the
@@ -138,8 +140,8 @@ fn main() {
     let send = |bytes: &[u8]| {
         writer.send(bytes);
     };
-    // the profiler: Ctrl+Shift+P opens it over the terminal
-    let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
+    // the profiler: Ctrl+Shift+P shows it over the terminal or in its own window
+    let mut profiler = rf_app::ProfilerHost::new(&mut ui).expect("profiler");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     let mut force = true;
@@ -157,11 +159,12 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now))].into_iter().flatten().min()
+            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), profiler.timeout(&ui)].into_iter().flatten().min()
         };
         for event in platform.wait_events(timeout) {
-            if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
-                force = true;
+            if profiler.event(&mut ui, &event) {
+                // (the profiler's own window never makes the terminal draw)
+                force |= event.window() == window.id();
                 continue;
             }
             // any input shows the cursor again
@@ -320,17 +323,18 @@ fn main() {
         }
         let t_sync = Instant::now();
         let synced = vt.sync(&mut ui);
+        vt.update_access(&mut ui, access.is_active()); // the screen as text for screen readers (nothing while none runs)
         let sync_us = t_sync.elapsed().as_micros();
-        let profiler_changed = profiler.frame(&mut ui);
+        let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
         let drew = ui.needs_render(lw, lh) || profiler_changed || force;
-        access.update(&ui, drew);
+        rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
             continue;
         }
         let layout = ui.stats();
         force = false;
         let t = Instant::now();
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         // the input method's candidate list goes next to the cursor

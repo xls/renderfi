@@ -88,6 +88,25 @@ enum RfInputType int32_t "Kind of an RfInputEvent."
   RF_INPUT_DROP_LEAVE 11 "the drag left the window or was cancelled"
   RF_INPUT_DROP 12 "x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped"
   RF_INPUT_POINTER_CANCEL 13 "the system took the pointer (an OS drag started): ends a press or drag without a click"
+  RF_INPUT_SCROLL_WHEEL 14 "dx, dy from a mouse wheel with notches: the view glides to the new place (RF_INPUT_WHEEL follows exactly, for touchpads and precise wheels)"
+  RF_INPUT_SCROLL_TOUCH 15 "dx, dy: a finger on a touch screen moved (between RF_INPUT_SCROLL_BEGIN and RF_INPUT_SCROLL_END)"
+  RF_INPUT_SCROLL_BEGIN 16 "fingers touched the touchpad or the screen: a running fling stops"
+  RF_INPUT_SCROLL_END 17 "the fingers left: the view flings on (or springs back from a rubber band, or snaps)"
+  RF_INPUT_MOMENTUM_BEGIN 18 "the system scrolls on by itself after the fingers left (macOS): no fling of our own"
+  RF_INPUT_MOMENTUM_END 19 "the system's momentum scroll ended"
+end
+
+enum RfScrollBehavior int32_t "How rfScrollTo and rfScrollIntoView move the view."
+  RF_SCROLL_BEHAVIOR_AUTO 0 "As the scroll container's scroll-behavior says."
+  RF_SCROLL_BEHAVIOR_SMOOTH 1 "Glide (a jump when the system asks for reduced motion)."
+  RF_SCROLL_BEHAVIOR_INSTANT 2 "Jump."
+end
+
+enum RfScrollAlign int32_t "Where rfScrollIntoView puts a node in the view of a scroll container."
+  RF_SCROLL_ALIGN_NEAREST 0 "Move as little as possible: not at all when the node shows already."
+  RF_SCROLL_ALIGN_START 1 "At the start (top or left) of the view."
+  RF_SCROLL_ALIGN_CENTER 2 "In the middle."
+  RF_SCROLL_ALIGN_END 3 "At the end (bottom or right)."
 end
 
 enum RfKey int32_t "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."
@@ -228,6 +247,14 @@ struct RfInputEvent "One input event in logical pixels. Fields not used by the t
   size_t textLength ""
   const void* data "RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput."
   size_t dataLength ""
+end
+
+struct RfScrollToInfo "Where rfScrollTo scrolls a scroll container."
+  float x "The new horizontal offset in logical pixels, used when setX is true."
+  float y "The new vertical offset, used when setY is true."
+  RfBool32 setX ""
+  RfBool32 setY ""
+  RfScrollBehavior behavior ""
 end
 
 struct RfAction "Something the user did that the app may act on (see the on-* properties)."
@@ -1020,7 +1047,7 @@ fn rfRenderNodeToTarget -> RfResult thread=owner "Draw a node and its subtree in
   in uint32_t clearColor "Background of the target, straight alpha 0xAARRGGBB."
 end
 
-fn rfLoadImage -> RfResult thread=owner "Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."
+fn rfLoadImage -> RfResult thread=owner "Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."
   in RfContext context ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -1070,6 +1097,20 @@ end
 fn rfInput -> RfResult thread=owner "Feed an input event. Actions it triggers are read with rfNextAction."
   in RfContext context ""
   in const RfInputEvent* pEvent ""
+end
+
+fn rfScrollTo -> RfResult thread=owner "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container."
+  in RfContext context ""
+  in RfNode node ""
+  in const RfScrollToInfo* pInfo ""
+end
+
+fn rfScrollIntoView -> RfResult thread=owner "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust."
+  in RfContext context ""
+  in RfNode node ""
+  in RfScrollAlign block "Vertical place."
+  in RfScrollAlign inlineAlign "Horizontal place."
+  in RfScrollBehavior behavior ""
 end
 
 fn rfAcceptDrop -> RfResult thread=owner "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."
@@ -1235,7 +1276,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
   category Accessibility
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox|terminal|table|grid|treegrid|row|cell|gridcell|columnheader|rowheader) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
   prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."
@@ -1245,6 +1286,13 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop inert bool false flags= "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows."
   prop modal bool false flags= "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was."
   prop active-descendant string "" flags= "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused."
+  prop labelled-by string "" flags= "id of a node whose text names this one (when it has no label). Screen readers also hear that this node labels it."
+  prop controls string "" flags= "ids (space separated) of the nodes this one changes, such as the panel of a tab or the list of a combo box."
+  prop caret-offset int -1 flags= "The caret of a node that shows text but is not a text field (a terminal's cursor), in characters from the start of its value-text. -1: none."
+  prop row-count int -1 flags= "A table or grid: how many rows it has, also those not made (a long list shows only the rows in view). -1: count the rows inside."
+  prop col-count int -1 flags= "A table or grid: how many columns it has. -1: count the cells of a row."
+  prop row-index int -1 flags= "A row or cell of a table: its row, from 0. -1: its place among the rows."
+  prop col-index int -1 flags= "A cell of a table: its column, from 0. -1: its place in the row."
   category Behavior
   prop focusable bool false flags= "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."
   category Events
@@ -1260,6 +1308,12 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop drop-accept string "" flags= "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."
   prop validity enum(none|valid|invalid|user-invalid) none flags=paint "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."
   prop described-by string "" flags= "id of a node whose text describes this one, such as an error message; screen readers read it after the name."
+  category Scrolling
+  prop scroll-behavior enum(auto|smooth) auto flags= "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion."
+  prop overscroll-behavior enum(auto|contain|none) auto flags= "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows."
+  prop scroll-snap-type string "" flags= "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."
+  prop scroll-snap-align string "" flags= "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."
+  prop scroll-padding edges 0 flags= "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."
 end
 
 type box : node "A rectangle that lays out its children (like an HTML div)."
@@ -1330,6 +1384,7 @@ type image : node "Pixels the app provides with Ui::set_image (a 3D view, a phot
   prop on-load string "" flags= "Action name sent when the src file has loaded."
   prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
+  prop playing bool true flags=paint "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame."
 end
 
 type include : box "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then."

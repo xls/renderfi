@@ -274,7 +274,7 @@ impl VulkanRenderer {
             final_layout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         let slot = self.begin_frame()?;
-        self.record(slot, &attachment, list, fonts, scale, clear)?;
+        self.record(slot, &attachment, list, None, fonts, scale, clear)?;
         self.submit(slot, &[], &[])?;
         if let Some(target) = self.targets.table.map.get_mut(name) {
             target.filled();

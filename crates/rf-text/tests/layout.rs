@@ -633,18 +633,11 @@ fn text_block_stacks_paragraphs() {
     use std::sync::Arc;
     let fc = coll();
     let text = "first line\n\nthe third paragraph wraps here";
-    let mut start = 0;
-    let parts: Vec<(usize, Arc<TextLayout>)> = text
-        .split('\n')
-        .map(|p| {
-            start += p.len() + 1;
-            (start - p.len() - 1, Arc::new(lay(&fc, p, Some(120.0), TextAlign::Start)))
-        })
-        .collect();
+    let parts: Vec<Arc<TextLayout>> = text.split('\n').map(|p| Arc::new(lay(&fc, p, Some(120.0), TextAlign::Start))).collect();
     let whole = lay(&fc, text, Some(120.0), TextAlign::Start);
     let b = TextBlock::new(parts);
     assert_eq!(b.text_len, text.len());
-    assert_eq!(b.paragraphs.len(), 3);
+    assert_eq!(b.len(), 3);
     assert!((b.height - whole.height).abs() < EPS, "same height as one layout");
     // carets, hit tests and lines match the layout of the whole text
     for i in 0..=text.len() {
@@ -653,15 +646,30 @@ fn text_block_stacks_paragraphs() {
         assert!((x - wx).abs() < EPS && (top - wtop).abs() < EPS && (h - wh).abs() < EPS, "caret {i}");
         assert_eq!(b.hit_test(x, top + h * 0.5), whole.hit_test(x, top + h * 0.5), "hit test at caret {i}");
     }
-    let third = b.line_of(text.len()).unwrap();
+    let third = b.line_of(text.len(), false).unwrap();
     assert!(!third.soft && third.end == text.len());
-    let wrapped = b.line_of(12).unwrap();
+    let wrapped = b.line_of(12, false).unwrap();
     assert!(wrapped.soft, "the third paragraph wraps");
-    assert_eq!((wrapped.start, wrapped.last_unit + 1), (12, wrapped.end));
+    assert_eq!(wrapped.start, 12);
+    // the end of the wrapped line: the start of the next line, or (upstream) the end of this one
+    let next = b.line_of(wrapped.end, false).unwrap();
+    assert_eq!(next.start, wrapped.end);
+    assert_eq!(b.line_of(wrapped.end, true), Some(wrapped));
+    let (ux, utop, _) = b.caret_at(wrapped.end, true);
+    assert_eq!((ux, utop), (wrapped.width, wrapped.top));
+    assert_eq!(b.caret_at(wrapped.end, false).1, next.top);
+    // a click right of the wrapped line's text lands at its end, upstream
+    assert_eq!(b.hit(wrapped.width + 5.0, wrapped.top + 1.0), (wrapped.end, true));
+    assert_eq!(b.hit(1.0, wrapped.top + 1.0), (wrapped.start, false));
     let lines: Vec<_> = b.lines_in(0.0, b.height).map(|(_, l)| l.start).collect();
     assert_eq!(lines, whole.lines.iter().map(|l| l.start).collect::<Vec<_>>());
     // a band holds only what reaches into it
-    let first_h = b.paragraphs[0].layout.height;
-    assert_eq!(b.visible(first_h + 1.0, first_h + 2.0).len(), 1);
+    let first_h = b.paragraph(0).unwrap().layout.height;
+    assert_eq!(b.visible(first_h + 1.0, first_h + 2.0).count(), 1);
+    // a splice moves the paragraphs after it
+    let mut c = b.clone();
+    c.splice(1..2, vec![Arc::new(lay(&fc, "new", Some(120.0), TextAlign::Start)), Arc::new(lay(&fc, "x", Some(120.0), TextAlign::Start))]);
+    assert_eq!((c.len(), c.text_len), (4, text.len() + 5));
+    assert_eq!(c.paragraph(3).unwrap().start, b.paragraph(2).unwrap().start + 5);
     assert_eq!(b.lines_in(0.0, 1.0).count(), 1);
 }

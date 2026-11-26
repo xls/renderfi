@@ -509,6 +509,7 @@ unsafe extern "system" {
     pub fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;
     pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, width: i32, height: i32, flags: u32) -> BOOL;
     pub fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> BOOL;
+    pub fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> BOOL;
     pub fn ClientToScreen(hwnd: HWND, point: *mut POINT) -> BOOL;
     pub fn ScreenToClient(hwnd: HWND, point: *mut POINT) -> BOOL;
     pub fn AdjustWindowRectExForDpi(rect: *mut RECT, style: u32, menu: BOOL, ex_style: u32, dpi: u32) -> BOOL;

@@ -118,8 +118,9 @@ pub fn write_test_png(path: &Path) {
     surface.write_png(path).unwrap();
 }
 
-/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, BMP, ICO, TGA, QOI, PSD,
-/// HDR and DDS work. On an error the image stays as it was, and you get the reason.
+/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, GIF, WebP, TIFF, BMP, ICO,
+/// TGA, QOI, PSD, HDR and DDS work; animated files play. On an error the image stays as it
+/// was, and you get the reason.
 pub fn show_picture(ui: &mut Ui, path: &Path) -> Result<(), rf_image::Error> {
     ui.load_image_file("photo", path) // from memory: ui.load_image("photo", &bytes)
 }

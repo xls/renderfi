@@ -111,6 +111,8 @@ pub(crate) struct EditView {
     pub anchor: usize,
     /// Byte length of an IME composition shown at the caret (0 = none).
     pub preedit: usize,
+    /// The caret is at the end of a wrapped line, not at the start of the next.
+    pub upstream: bool,
 }
 
 /// What styling needs besides the tree.
@@ -205,7 +207,7 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
-    fields: crate::textfield::FieldCache,
+    pub(crate) fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
@@ -642,8 +644,9 @@ fn pieces<'a>(
         if hidden {
             text = Cow::Owned(mask_text(&text));
         }
-        // a password field shows no composition (input methods are off there, as in browsers)
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden) {
+        // a password field shows no composition (input methods are off there,
+        // as in browsers); a textarea shows it in its own layout (textfield.rs)
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden && !is_kind(ctx, node, types.textarea)) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
             let at = caret.min(base.len());
@@ -1603,7 +1606,9 @@ impl FrameState {
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
         if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.layout_dirty.is_empty() {
+            // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
+            self.stats.styled = 0;
             return self.stats;
         }
         let t0 = Instant::now();
@@ -1854,6 +1859,8 @@ impl FrameState {
         rf_trace::zone!(_phase => "ui.text");
         let changed = std::mem::take(&mut self.local.get_mut().changed);
         self.last_changed = changed.len();
+        // incremental layout: how many boxes this update changed
+        rf_trace::counter!("new boxes", changed.len());
         // nodes to build again (the others only move)
         let mut rebuild: FastSet<NodeId> = relaid.iter().chain(&redo).copied().collect();
         rebuild.extend(changed.iter().filter(|c| c.1).map(|c| c.0));
@@ -1941,7 +1948,14 @@ impl FrameState {
                     }
                     let w = final_widths(ctx, id, types, &own, content.width);
                     if is_kind(ctx, id, types.textarea) {
-                        field = p.list.first().map(|piece| self.fields.layout(ctx, fonts, &set, id, piece, &own, w));
+                        let ime = inputs.ime.filter(|i| i.0 == id).map(|i| (i.1, i.2));
+                        // drop the old block first: the field then changes it in place
+                        nl.field = None;
+                        if let Some(piece) = p.list.first() {
+                            let (block, shows_placeholder) = self.fields.layout(ctx, fonts, &set, id, piece, p.placeholder, &own, w, ime);
+                            field = Some(block);
+                            placeholder = shows_placeholder;
+                        }
                         None
                     } else {
                         let boxes = boxes_at(&p.inlines, |c| self.inline.get(&c).map(|b| b.bx));
@@ -2288,8 +2302,11 @@ impl FrameState {
             return;
         }
         let sy = scroll.get(&id).map_or(0.0, |s| s.1);
+        // a rubber band past an edge squeezes the thumb
+        let over = (-sy).max(sy - max_y).max(0.0);
+        let sy = sy.clamp(0.0, max_y);
         let h = l.rect.height;
-        let thumb = (h * h / l.content_size.1).max(24.0).min(h);
+        let thumb = ((h * h / l.content_size.1).max(24.0).min(h) - over).max(8.0);
         let y = l.rect.y - off.1 + (h - thumb) * (sy / max_y);
         let x = l.rect.x - off.0 + l.rect.width - 8.0;
         dl.rect(Rect::new(x, y + 2.0, 5.0, thumb - 4.0), 2.5, Fill::Solid(0x66FF_FFFF));
@@ -2343,6 +2360,24 @@ impl FrameState {
         // (a node squashed to nothing cannot be hit: any answer will do)
         let (x, y) = rf_render::invert(&self.node_to_screen(ctx, scroll, node)).map_or((x, y), |back| rf_render::map_point(&back, x, y));
         (x - l.content.x, y - l.content.y)
+    }
+
+    /// The names of the images that `image` nodes show on screen (inside
+    /// the `viewport`, after scrolling) without `playing="false"`. Animated
+    /// images not in this set wait.
+    pub(crate) fn playing_images(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, viewport: (f32, f32)) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for l in self.layouts.iter().flatten() {
+            if !matches!(l.image, Some(Graphic::Pixels(_))) || ctx.get(l.id, atoms::PLAYING) == Ok(Value::Bool(false)) {
+                continue;
+            }
+            let Some(name) = ctx.node(l.id).and_then(|n| n.get_set(atoms::SRC)).and_then(Value::as_str) else { continue };
+            let r = self.rect_out(ctx, scroll, l.id, Rect::new(0.0, 0.0, l.content.width, l.content.height));
+            if r.x < viewport.0 && r.y < viewport.1 && r.x + r.width > 0.0 && r.y + r.height > 0.0 {
+                out.insert(name.to_string());
+            }
+        }
+        out
     }
 
     /// Hook for native widgets (native.rs): the other way of `point_in`.

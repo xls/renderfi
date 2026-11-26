@@ -47,7 +47,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-input", "Action name sent with the event 'input' when the typed text changes (for suggestions the app looks up)."),
             s("tooltip", "Text shown after the pointer rests on the node."),
             s("tooltip-key", "Language key of the tooltip."),
-        ])?;
+        ].into_iter().chain(crate::tree::rules("Form validation: the value must not be empty.")).collect())?;
     add_type(ctx, "combo-input", "input", "The text field of a combo-box. Made by the widget.",
         &[("on-change", action::COMBO_INPUT), ("role", "combobox"), ("expanded", "false"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
     add_type(ctx, "combo-arrow", "svg", "The arrow of a combo-box: a click opens the list. Made by the widget.",

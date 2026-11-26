@@ -43,6 +43,10 @@ fn main() {
                 return;
             }
         }
+        // what a screen reader asked of any window (Orca: one app, a frame per window)
+        if !app.screen_reader(&mut platform) {
+            return;
+        }
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
             println!("{} card(s); tools window open: {}, menu open: {}", app.cards.len(), app.tools.is_some(), app.menu.is_some());
             return;

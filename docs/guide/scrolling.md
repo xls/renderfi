@@ -1,0 +1,162 @@
+# Scrolling
+
+A node with `overflow: scroll` is a **scroll container**: its children can be larger than it, and the user scrolls them with the wheel, a touchpad, a finger or keys. renderfi gives every scroll container the feel of a native app:
+
+- **Wheel notches glide.** Each notch moves the view smoothly to its target in about 120 ms. A notch that comes while the view still moves adds to the target, and quick notches in a row go further each time.
+- **Touchpads follow the fingers exactly.** When the fingers leave, the view **flings** on with the speed they had and slows down. A new touch stops it.
+- **Rubber band.** A touchpad can pull the view a little past its edge; it springs back when the fingers leave. A fling that hits an edge bounces. This is on by default on macOS and off elsewhere.
+- **Snapping.** A container can come to rest where an item lines up (photos, pages, rows).
+- **Keys.** Arrows, Page Up, Page Down, Space, Home and End glide the scroll container around the focused node (unless an `on-key` handler is nearer).
+- **Reduced motion.** When the user asks the system for less motion, nothing glides, flings or bounces: the view jumps.
+
+A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists (`repeat` with `row-height`, `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
+
+## The CSS
+
+| property | on | values | default |
+|---|---|---|---|
+| `scroll-behavior` | the container | `auto`, `smooth`: `scroll_to` and `scroll_into_view` glide | `auto` |
+| `overscroll-behavior` | the container | `auto` (at the end, the scroll goes on to the container around it), `contain` (it stays here), `none` (it stays here, and no rubber band) | `auto` |
+| `scroll-snap-type` | the container | `none`, or `x`, `y`, `both` (also `inline`, `block`), then `mandatory` or `proximity` | `none` |
+| `scroll-snap-align` | an item | `none`, `start`, `center`, `end`; two values: vertical, then horizontal | `none` |
+| `scroll-padding` | the container | edges (top right bottom left): space at the edges of the view that snapping and `scroll_into_view` leave free, such as under a header | `0` |
+
+With `mandatory` the view always comes to rest on a snap position. With `proximity` it snaps only when one is near (within 30% of the view). It snaps after a fling, after a burst of wheel notches (150 ms after the last one), and keys go to the next snap position.
+
+```css
+.pages { overflow: scroll; scroll-snap-type: x mandatory; overscroll-behavior: contain }
+.page { width: 100%; flex-shrink: 0; scroll-snap-align: center }
+.chat { overflow: scroll; flex-direction: column; scroll-behavior: smooth; scroll-padding: 48 0 0 0 }
+```
+
+A complete example, a photo strip and a list under a header:
+
+```rust
+// from: crates/renderfi/examples/guide_scroll.rs#gallery
+/// A strip of photos that always comes to rest with one photo lined up at
+/// the left, and a 40 px header over the top of a list that snapping and
+/// `scroll_into_view` leave free.
+const GALLERY: &str = r##"
+<box style="flex-direction: column; width: 320; height: 400">
+  <style>
+    .strip { overflow: scroll; height: 120; gap: 0;
+             scroll-snap-type: x mandatory; scroll-behavior: smooth; overscroll-behavior: contain }
+    .photo { width: 200; height: 120; flex-shrink: 0; scroll-snap-align: start; background-color: #445 }
+    .list { overflow: scroll; flex-direction: column; flex-grow: 1; scroll-padding: 40 0 0 0 }
+    .row { height: 30; flex-shrink: 0 }
+  </style>
+  <box id="strip" class="strip">
+    <box id="p0" class="photo"/><box id="p1" class="photo"/><box id="p2" class="photo"/>
+    <box id="p3" class="photo"/><box id="p4" class="photo"/><box id="p5" class="photo"/>
+  </box>
+  <box id="list" class="list">
+    <box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/>
+    <box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/>
+    <box class="row"/><box class="row"/><box class="row"/><box class="row"/><box class="row"/>
+  </box>
+</box>"##;
+```
+
+## Scrolling from code
+
+`ui.scroll_to(container, ScrollOptions)` scrolls a container to an offset. `ui.scroll_into_view(node, ScrollIntoView)` scrolls every container around a node so it shows: `block` is the vertical place and `inline` the horizontal one (`Start`, `Center`, `End`, or `Nearest`, which moves as little as possible). `behavior` is `Auto` (the container's `scroll-behavior`), `Smooth` or `Instant`. `ui.scroll_target(container)` tells where a moving container will rest, and `ui.set_scroll_offset` jumps at once.
+
+```rust
+// from: crates/renderfi/examples/guide_scroll.rs#scroll-to
+/// Show photo 3: the strip glides there (its `scroll-behavior` is smooth).
+/// Scrolls need a layout, so call them after an update.
+pub fn show_photo(ui: &mut Ui, strip: NodeId) {
+    let photo = ui.find("p3").unwrap();
+    ui.scroll_into_view(photo, ScrollIntoView { inline: ScrollAlign::Start, ..Default::default() });
+    // where it will rest; it gets there over the next frames
+    assert_eq!(ui.scroll_target(strip), (600.0, 0.0));
+    // back to the start at once
+    ui.scroll_to(strip, ScrollOptions { x: Some(0.0), behavior: ScrollBehavior::Instant, ..Default::default() });
+    assert_eq!(ui.scroll_offset(strip), (0.0, 0.0));
+}
+```
+
+In C it is `rfScrollTo(context, node, &info)` with an `RfScrollToInfo` and `rfScrollIntoView(context, node, block, inline, behavior)`.
+
+## Input from the platform
+
+`rf_app::map_event` turns the platform's wheel events into `Input::Scroll { dx, dy, source }` and its touchpad phases into `Input::ScrollPhase(..)`. The source says what made the scroll:
+
+| `ScrollSource` | what | how it scrolls |
+|---|---|---|
+| `Wheel` | a mouse wheel with notches | glides |
+| `Touchpad` | a touchpad, or a wheel with fine steps | follows exactly; flings after `ScrollPhase::Ended` |
+| `Touch` | a finger on a touch screen (send the phases too) | like a touchpad |
+| `Unknown` | the platform does not say | steps of 24 px or more glide, smaller ones follow |
+
+`Input::Wheel { dx, dy }` scrolls by exactly that much at once, like a touchpad.
+
+What each platform tells:
+
+| platform | wheel or touchpad | fingers down and up | momentum |
+|---|---|---|---|
+| macOS | yes (`hasPreciseScrollingDeltas`) | yes | the system's own (`MomentumBegan`, `MomentumEnded`): renderfi does not fling |
+| Wayland | yes (`axis_source`, `axis_value120`) | yes (`axis_source` finger, `axis_stop`) | renderfi flings |
+| Windows | guessed: whole notches (120) are a wheel | no | a precision touchpad sends its own |
+| X11 | always a wheel (core buttons 4 to 7) | no | none |
+
+Without phases there is no fling and no rubber band, and a snapping container snaps 150 ms after the last scroll. Native widgets get each scroll as it comes, as `Event::Wheel`.
+
+Tests send the same events with a set clock, so they never sleep:
+
+```rust
+// from: crates/renderfi/examples/guide_scroll.rs#fling
+/// A touchpad swipe as the platform sends it: the fingers touch, move, and
+/// leave. The strip flings on and comes to rest on a photo. A test sets the
+/// clock (`set_time`) instead of sleeping.
+pub fn fling(ui: &mut Ui, strip: NodeId) {
+    ui.input(Input::PointerMove { x: 100.0, y: 60.0 });
+    ui.set_time(1.0);
+    ui.input(Input::ScrollPhase(ScrollPhase::Began));
+    for i in 1..=8 {
+        ui.set_time(1.0 + i as f64 * 0.01);
+        ui.input(Input::Scroll { dx: 12.0, dy: 0.0, source: ScrollSource::Touchpad });
+    }
+    ui.set_time(1.09);
+    ui.input(Input::ScrollPhase(ScrollPhase::Ended));
+    assert!(ui.is_animating(), "it flings on: draw frames");
+    ui.set_time(5.0);
+    ui.update(320.0, 400.0);
+    assert!(!ui.is_animating(), "at rest: the app loop sleeps");
+    assert_eq!(ui.scroll_offset(strip).0 % 200.0, 0.0, "a photo lines up");
+}
+```
+
+```rust
+// from: crates/renderfi/examples/guide_scroll.rs#notches
+/// Wheel notches glide; quick notches in a row go further each time.
+pub fn notches(ui: &mut Ui, strip: NodeId) {
+    let list = ui.find("list").unwrap();
+    ui.input(Input::PointerMove { x: 100.0, y: 200.0 });
+    ui.set_time(10.0);
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    assert_eq!(ui.scroll_offset(list), (0.0, 0.0), "it glides from here...");
+    assert_eq!(ui.scroll_target(list), (0.0, 48.0), "...to here");
+    ui.set_time(10.5);
+    ui.update(320.0, 400.0);
+    assert_eq!(ui.scroll_offset(list), (0.0, 48.0));
+    let _ = strip;
+}
+```
+
+## How it feels
+
+`ui.set_scroll_config(ScrollConfig { .. })` sets the rubber band (`rubber_band`), gliding notches (`smooth_wheel`) and reduced motion (`reduced_motion`, also `ui.set_reduced_motion`). rf-app's `AppWindow` takes reduced motion from `Platform::appearance()`; an app with its own loop calls `ui.set_reduced_motion(platform.appearance().reduced_motion)`.
+
+```rust
+// from: crates/renderfi/examples/guide_scroll.rs#settings
+/// How scrolling feels. rf-app's `AppWindow` sets reduced motion from the
+/// system (`Platform::appearance().reduced_motion`); then nothing glides.
+pub fn settings(ui: &mut Ui) {
+    ui.set_scroll_config(ScrollConfig { rubber_band: true, ..ScrollConfig::default() });
+    ui.set_reduced_motion(true);
+    let list = ui.find("list").unwrap();
+    ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    assert_eq!(ui.scroll_offset(list), (0.0, 96.0), "a jump");
+}
+```

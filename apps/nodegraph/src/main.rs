@@ -93,7 +93,7 @@ fn main() {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let drew = ui.needs_render(pw as f32 / scale, ph as f32 / scale) || force;
-        access.update(&ui, drew);
+        rf_app::update_access(&mut access, &window, &ui, drew);
         if !drew {
             continue;
         }

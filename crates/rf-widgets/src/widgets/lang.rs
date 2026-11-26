@@ -1,5 +1,5 @@
-//! The words the widgets show (OK, Cancel, month and day names), as
-//! language keys with English and German tables.
+//! The words the widgets show (OK, Cancel, Today), as language keys with
+//! English and German tables.
 //!
 //! Every text node a widget makes has a `text-key` and the English text, so
 //! without a language table the widgets show English. To translate them,
@@ -10,6 +10,13 @@
 //! let app_de = "menu.file = Datei";
 //! ui.set_language_text("de", &format!("{}\n{app_de}", rf_widgets::LANG_DE));
 //! ```
+//!
+//! Month and day names, AM and PM are not `rf.*` keys: they are the
+//! `locale.*` keys of `renderfi::locale` (`locale.months`,
+//! `locale.days-short`, `locale.am`, ...), which `{d:date}` placeholders
+//! read too. So one line of a language table changes both. The tables
+//! here have them, in the same format; the English ones are the engine's
+//! defaults.
 
 /// The English texts, as `key = text` lines (for `Ui::set_language_text`).
 pub const LANG_EN: &str = "\
@@ -17,28 +24,13 @@ rf.ok = OK
 rf.cancel = Cancel
 rf.close = Close
 rf.today = Today
-rf.am = AM
-rf.pm = PM
-rf.month.1 = January
-rf.month.2 = February
-rf.month.3 = March
-rf.month.4 = April
-rf.month.5 = May
-rf.month.6 = June
-rf.month.7 = July
-rf.month.8 = August
-rf.month.9 = September
-rf.month.10 = October
-rf.month.11 = November
-rf.month.12 = December
-rf.weekday.short.1 = Mo
-rf.weekday.short.2 = Tu
-rf.weekday.short.3 = We
-rf.weekday.short.4 = Th
-rf.weekday.short.5 = Fr
-rf.weekday.short.6 = Sa
-rf.weekday.short.7 = Su
 rf.week.short = Wk
+locale.months = January, February, March, April, May, June, July, August, September, October, November, December
+locale.months-short = Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
+locale.days = Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday
+locale.days-short = Mon, Tue, Wed, Thu, Fri, Sat, Sun
+locale.am = AM
+locale.pm = PM
 ";
 
 /// The German texts.
@@ -47,28 +39,13 @@ rf.ok = OK
 rf.cancel = Abbrechen
 rf.close = Schließen
 rf.today = Heute
-rf.am = AM
-rf.pm = PM
-rf.month.1 = Januar
-rf.month.2 = Februar
-rf.month.3 = März
-rf.month.4 = April
-rf.month.5 = Mai
-rf.month.6 = Juni
-rf.month.7 = Juli
-rf.month.8 = August
-rf.month.9 = September
-rf.month.10 = Oktober
-rf.month.11 = November
-rf.month.12 = Dezember
-rf.weekday.short.1 = Mo
-rf.weekday.short.2 = Di
-rf.weekday.short.3 = Mi
-rf.weekday.short.4 = Do
-rf.weekday.short.5 = Fr
-rf.weekday.short.6 = Sa
-rf.weekday.short.7 = So
 rf.week.short = KW
+locale.months = Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember
+locale.months-short = Jan., Feb., März, Apr., Mai, Juni, Juli, Aug., Sept., Okt., Nov., Dez.
+locale.days = Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag, Sonntag
+locale.days-short = Mo., Di., Mi., Do., Fr., Sa., So.
+locale.am = AM
+locale.pm = PM
 ";
 
 /// The English text of a key (the text a widget shows without a table).
@@ -82,6 +59,17 @@ pub(crate) fn set_text(ui: &mut renderfi::Ui, node: renderfi::NodeId, key: &str)
     ui.set(node, renderfi::atoms::TEXT, english(key))
 }
 
+/// Set a text node to show part of a date the language's way: `pattern`
+/// is a `renderfi::locale` date pattern (`MMMM` the month's name, `EEE`
+/// the short day name). It is a `text-args` placeholder, so the names
+/// come from the `locale.*` keys and follow a language switch by
+/// themselves.
+pub(crate) fn set_date_text(ui: &mut renderfi::Ui, node: renderfi::NodeId, pattern: &str, date: renderfi::locale::Date) -> Result<(), renderfi::Error> {
+    ui.set(node, renderfi::atoms::TEXT_KEY, renderfi::Value::Null)?;
+    ui.set(node, renderfi::atoms::TEXT, format!("{{d:date:{pattern}}}"))?;
+    ui.set(node, renderfi::atoms::TEXT_ARGS, format!("d={date}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +78,22 @@ mod tests {
     fn both_tables_have_the_same_keys() {
         let keys = |t: &str| t.lines().filter_map(|l| l.split_once(" = ")).map(|(k, _)| k.to_string()).collect::<Vec<_>>();
         assert_eq!(keys(LANG_EN), keys(LANG_DE));
-        assert_eq!(english("rf.month.11"), "November");
+        assert_eq!(english("rf.today"), "Today");
+    }
+
+    #[test]
+    fn english_names_are_the_engine_defaults() {
+        use renderfi::locale::{Locale, Weekday};
+        let table = LANG_EN.lines().filter_map(|l| l.split_once(" = ")).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let (en, default) = (Locale::from_table(&table), Locale::ENGLISH);
+        for short in [false, true] {
+            for m in 1..=12 {
+                assert_eq!(en.month_name(m, short), default.month_name(m, short));
+            }
+            for d in 1..=7 {
+                assert_eq!(en.day_name(Weekday::from_number(d), short), default.day_name(Weekday::from_number(d), short));
+            }
+            assert_eq!(en.am_pm(short), default.am_pm(short));
+        }
     }
 }

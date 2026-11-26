@@ -49,6 +49,11 @@
 //! [`frame_mark`] ends a frame. A frame is the time from one mark to the
 //! next, on the thread that makes the marks. `rf-app`'s renderer makes one
 //! after each presented frame.
+//!
+//! Work for a frame that runs later on another lane (the GPU draws a frame
+//! while the CPU builds the next one) is tied to its frame: take
+//! [`frame_number`] when the work is made and add its zone with
+//! [`Lane::frame_zone`]. The capture keeps these ties as [`FrameWork`].
 
 mod binary;
 mod buffer;
@@ -56,9 +61,9 @@ mod chrome;
 pub mod clock;
 mod collect;
 
-pub use buffer::{Lane, LaneKind, LaneScope, RING_RECORDS, Site, Zone, begin, counter_at, counter_id, end, event_at, frame_mark, intern, set_thread_name};
+pub use buffer::{Lane, LaneKind, LaneScope, RING_RECORDS, Site, Zone, begin, counter_at, counter_id, end, event_at, frame_mark, frame_number, intern, set_thread_name};
 pub use clock::now_ns;
-pub use collect::{Capture, Collector, Event, Frame, Thread, Track, ZoneRec};
+pub use collect::{Capture, Collector, Event, Frame, FrameWork, Thread, Track, ZoneRec};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

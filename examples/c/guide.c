@@ -208,6 +208,31 @@ static int register_knob(RfContext ctx) {
 }
 /* endregion */
 
+/* region: c-trace */
+/* Profiling: zones time your code, counters record numbers, a frame mark
+   ends each frame. Get a name's id once and keep it. While tracing is off
+   each call costs one branch. rfTraceSave writes Chrome trace JSON for
+   ui.perfetto.dev, or (another file name) a capture the profiler loads. */
+static int traced_frames(RfContext ctx, const char* path) {
+    static uint32_t frame_work, items;
+    if (!frame_work) {
+        frame_work = rfTraceName("app.frame", 9);
+        items = rfTraceName("app.items", 9);
+    }
+    rfTraceSetEnabled(1);
+    for (int i = 0; i < 3; i++) {
+        rfTraceBegin(frame_work);
+        rfTraceCounter(items, 10.0 * i);
+        CHECK(rfUpdate(ctx, 480, 300)); /* the engine's own zones nest inside */
+        rfTraceEnd();
+        rfTraceFrameMark();
+    }
+    CHECK(rfTraceSave(path, strlen(path)));
+    rfTraceSetEnabled(0);
+    return 0;
+}
+/* endregion */
+
 int main(void) {
     RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
     RfContext ctx;
@@ -236,6 +261,8 @@ int main(void) {
     if (thumbnail(ctx, root)) return 1;
     if (load_image_file(ctx, "snap", out)) return 1; /* the PNG we just wrote */
     if (register_knob(ctx)) return 1;
+    if (traced_frames(ctx, "out/guide_c_trace.json")) return 1;
+    printf("wrote out/guide_c_trace.json\n");
     const char* knob_markup = "<knob id='gain' value='0.8'/>";
     RfNode knob;
     CHECK(rfLoadMarkup(ctx, knob_markup, strlen(knob_markup), &knob));

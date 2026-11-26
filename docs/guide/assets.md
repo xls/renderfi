@@ -197,7 +197,7 @@ const GALLERY: &str = r##"
 
 /// `own`: an app fetcher, else the built-in HTTP client (HTTPS through the
 /// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows).
-pub fn url_source(ui: &mut Ui, own: Option<MyFetcher>) {
+pub fn url_source(ui: &mut Ui, own: Option<impl AssetSource>) {
     match own {
         Some(fetcher) => ui.set_url_source(fetcher),
         None => ui.set_url_source(HttpAssets::new().timeout(Duration::from_secs(20))),

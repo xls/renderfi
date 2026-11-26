@@ -6,12 +6,12 @@
 //! Their work runs on the profiler's own trace lane (see [`Shared`]), so
 //! it does not count as the app's.
 
-use crate::flame::{self, FlameBox, FlameColors, FlameSource, Marks};
+use crate::flame::{self, FlameBox, FlameColors, FlameSource, Marks, fit_text};
 use crate::model::{Column, Hit, Model, ZoneStat, duration_text, value_text};
 use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, WidgetCx};
 use renderfi::style::{FontFamily, TextStyle};
 use renderfi::{Error, PointerButton, Ui, Value};
-use rf_trace::{Capture, Lane, LaneKind, ZoneRec};
+use rf_trace::{Capture, Lane, LaneKind, Track, ZoneRec};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// What the profiler and its widgets share. The widgets live in the `Ui`,
@@ -57,7 +57,7 @@ pub fn register(ui: &mut Ui, shared: &Arc<Shared>) -> Result<(), Error> {
     let s = shared.clone();
     ui.register_native(TABLE, "box", vec![], &focusable, move |_| Box::new(Table { shared: s.clone(), scroll: 0.0, hover: None }))?;
     let s = shared.clone();
-    ui.register_native(COUNTERS, "box", vec![], &focusable, move |_| Box::new(Counters { shared: s.clone(), scroll: 0.0, content: 0.0 }))?;
+    ui.register_native(COUNTERS, "box", vec![], &focusable, move |_| Box::new(Counters { shared: s.clone(), scroll: 0.0, content: 0.0, pointer: None }))?;
     Ok(())
 }
 
@@ -99,8 +99,6 @@ fn alpha(color: u32, a: u32) -> u32 {
 }
 
 const FONT: f32 = 11.0;
-/// The width of a letter of the mono font.
-const LETTER: f32 = FONT * 0.6;
 
 /// The widget's text style as small mono text in `color`.
 fn mono(cx: &WidgetCx, color: u32) -> TextStyle {
@@ -109,23 +107,17 @@ fn mono(cx: &WidgetCx, color: u32) -> TextStyle {
     s
 }
 
-fn text_width(text: &str) -> f32 {
-    text.chars().count() as f32 * LETTER
-}
-
 /// Text with its right edge at `right`.
 fn text_right(p: &mut Painter, text: &str, style: &TextStyle, right: f32, y: f32) {
-    p.text(text, style, right - text_width(text), y);
+    let layout = p.text_layout(text, style, None);
+    p.draw_text(&layout, right - layout.width(), y, style.color);
 }
 
-/// `text` cut to fit `width` pixels.
-fn fit_text(text: &str, width: f32) -> std::borrow::Cow<'_, str> {
-    let room = (width / LETTER) as usize;
-    if text.chars().count() <= room {
-        return text.into();
+/// `text` cut to fit `width` pixels, at (x, y).
+fn text_fit(p: &mut Painter, text: &str, style: &TextStyle, width: f32, x: f32, y: f32) {
+    if let Some(layout) = fit_text(p, text, style, width) {
+        p.draw_text(&layout, x, y, style.color);
     }
-    let cut: String = text.chars().take(room.saturating_sub(1)).collect();
-    format!("{cut}…").into()
 }
 
 // ---- frame bars -----------------------------------------------------------------
@@ -289,6 +281,7 @@ impl<'a> TraceSource<'a> {
             LaneKind::Thread => 1,
             LaneKind::Gpu => 2,
             LaneKind::Tool => 3,
+            LaneKind::GpuTool => 4,
         };
         order.sort_by_key(|&t| rank(t));
         TraceSource { capture, order }
@@ -306,6 +299,7 @@ impl FlameSource for TraceSource<'_> {
             LaneKind::Thread => t.name.clone(),
             LaneKind::Gpu => format!("{}  (GPU time on the CPU clock)", t.name),
             LaneKind::Tool => format!("{}  (the viewer's own work, not the app's)", t.name),
+            LaneKind::GpuTool => format!("{}  (the viewer's own GPU work, not the app's)", t.name),
         }
     }
     fn rows_in(&self, lane: usize, from: f64, to: f64) -> usize {
@@ -359,7 +353,9 @@ impl Flame {
             format!("{}   depth {}   at {}", thread.name, hit.depth, duration_text((hit.zone.start as f64 - m.origin).max(0.0) as u64)),
         ];
         let size = cx.size();
-        let w = lines.iter().map(|l| text_width(l)).fold(0.0, f32::max) + 16.0;
+        let (fg, muted) = (mono(cx, c.fg), mono(cx, c.muted));
+        let layouts: Vec<_> = lines.iter().enumerate().map(|(i, l)| p.text_layout(l, if i == 0 { &fg } else { &muted }, None)).collect();
+        let w = layouts.iter().enumerate().map(|(i, l)| l.width() + if i == 0 { 13.0 } else { 0.0 }).fold(0.0, f32::max) + 16.0;
         let h = lines.len() as f32 * 15.0 + 10.0;
         // next to the pointer, inside the widget
         let x = (self.pointer.0 + 14.0).min(size.width - w - 4.0).max(4.0);
@@ -368,9 +364,9 @@ impl Flame {
         p.rounded_rect(Rect::new(x, y, w, h), 5.0, c.tip);
         p.border(Rect::new(x, y, w, h), 5.0, 1.0, c.line);
         p.rect(Rect::new(x + 8.0, y + 9.0, 8.0, 8.0), flame::color_of(capture.name(hit.zone.name)));
-        p.text(&lines[0], &mono(cx, c.fg), x + 21.0, y + 5.0);
-        for (i, line) in lines.iter().enumerate().skip(1) {
-            p.text(line, &mono(cx, c.muted), x + 8.0, y + 5.0 + i as f32 * 15.0);
+        p.draw_text(&layouts[0], x + 21.0, y + 5.0, c.fg);
+        for (i, line) in layouts.iter().enumerate().skip(1) {
+            p.draw_text(line, x + 8.0, y + 5.0 + i as f32 * 15.0, c.muted);
         }
     }
 }
@@ -580,7 +576,7 @@ impl NativeWidget for Table {
             let share = (row.total as f32 / largest as f32) * (NUMBERS[1].2 - 8.0);
             p.rect(Rect::new(edges[1] + 4.0, y + TABLE_ROW - 3.0, share.max(1.0), 2.0), alpha(c.accent, 0xB0));
             p.rounded_rect(Rect::new(8.0, y + 6.0, 8.0, 8.0), 2.0, flame::color_of(&row.label));
-            p.text(&fit_text(&row.label, edges[0] - 30.0), &fg, 22.0, y + 3.0);
+            text_fit(p, &row.label, &fg, edges[0] - 30.0, 22.0, y + 3.0);
             for (k, (column, _, w)) in NUMBERS.iter().enumerate() {
                 text_right(p, &Table::value(row, *column), if *column == m.sort.0 { &fg } else { &muted }, edges[k] + w - 6.0, y + 3.0);
             }
@@ -663,11 +659,74 @@ const CELL_WIDTH: f32 = 176.0;
 const CELL_HEIGHT: f32 = 48.0;
 
 /// Every counter as a small graph over the time of the frame bars, with
-/// its newest value and its range.
+/// its newest value and its range. Hover shows the value at a time.
 pub struct Counters {
     shared: Arc<Shared>,
     scroll: f32,
     content: f32,
+    /// The pointer, while it is over the widget.
+    pointer: Option<(f32, f32)>,
+}
+
+/// Where the graphs are, for a widget `width` wide.
+struct Grid {
+    per_row: usize,
+    cell: f32,
+    /// The time the graphs cover: the time of the bars.
+    from: u64,
+    to: u64,
+}
+
+impl Grid {
+    fn of(m: &Model, width: f32) -> Grid {
+        let (from, to) = match (m.bars.first(), m.bars.last()) {
+            (Some(a), Some(b)) => (a.start, b.end),
+            _ => m.capture().time_range().unwrap_or((0, 1)),
+        };
+        let per_row = ((width / CELL_WIDTH) as usize).max(1);
+        Grid { per_row, cell: width / per_row as f32, from, to: to.max(from + 1) }
+    }
+
+    /// The graph area of counter `i`: x, y, width, height.
+    fn graph(&self, i: usize, scroll: f32) -> (f32, f32, f32, f32) {
+        let (x, y) = ((i % self.per_row) as f32 * self.cell, (i / self.per_row) as f32 * CELL_HEIGHT - scroll);
+        (x + 8.0, y + 21.0, self.cell - 18.0, CELL_HEIGHT - 28.0)
+    }
+
+    /// The time at column `col` of a graph `width` wide (the end of the column).
+    fn time_at(&self, col: f32, width: f32) -> u64 {
+        self.from + ((col + 1.0).max(0.0) as f64 / width as f64 * (self.to - self.from) as f64) as u64
+    }
+}
+
+/// The counters sorted by name, as the graphs show them.
+fn sorted_tracks(capture: &Capture) -> Vec<&Track> {
+    let mut tracks: Vec<_> = capture.counters.iter().collect();
+    tracks.sort_by_key(|t| capture.name(t.name));
+    tracks
+}
+
+/// The value of a counter at time `t`: its last sample before.
+fn value_at(track: &Track, t: u64) -> Option<f64> {
+    let next = track.samples.partition_point(|s| s.0 <= t);
+    next.checked_sub(1).map(|i| track.samples[i].1)
+}
+
+impl Counters {
+    /// The counter value under the pointer: name, time, value.
+    fn hover(&self, m: &Model, width: f32) -> Option<(u32, u64, f64)> {
+        let (x, y) = self.pointer?;
+        let grid = Grid::of(m, width);
+        let tracks = sorted_tracks(m.capture());
+        let i = (((y + self.scroll) / CELL_HEIGHT) as usize) * grid.per_row + ((x / grid.cell) as usize).min(grid.per_row - 1);
+        let track = tracks.get(i)?;
+        let (gx, gy, gw, gh) = grid.graph(i, self.scroll);
+        if x < gx || x >= gx + gw || y < gy - 4.0 || y > gy + gh + 4.0 {
+            return None;
+        }
+        let t = grid.time_at((x - gx).floor(), gw);
+        Some((track.name, t, value_at(track, t)?))
+    }
 }
 
 impl NativeWidget for Counters {
@@ -682,19 +741,12 @@ impl NativeWidget for Counters {
             p.text("no counters yet", &muted, 8.0, 6.0);
             return;
         }
-        // the time of the bars, so the graphs line up with the frames
-        let (from, to) = match (m.bars.first(), m.bars.last()) {
-            (Some(a), Some(b)) => (a.start, b.end),
-            _ => capture.time_range().unwrap_or((0, 1)),
-        };
-        let per_row = ((size.width / CELL_WIDTH) as usize).max(1);
-        let cell = size.width / per_row as f32;
-        self.content = capture.counters.len().div_ceil(per_row) as f32 * CELL_HEIGHT;
+        let grid = Grid::of(&m, size.width);
+        self.content = capture.counters.len().div_ceil(grid.per_row) as f32 * CELL_HEIGHT;
         self.scroll = self.scroll.clamp(0.0, (self.content - size.height).max(0.0));
-        let mut tracks: Vec<_> = capture.counters.iter().collect();
-        tracks.sort_by_key(|t| capture.name(t.name));
-        for (i, track) in tracks.iter().enumerate() {
-            let (x, y) = ((i % per_row) as f32 * cell, (i / per_row) as f32 * CELL_HEIGHT - self.scroll);
+        for (i, track) in sorted_tracks(capture).iter().enumerate() {
+            let (gx, gy, gw, gh) = grid.graph(i, self.scroll);
+            let (x, y) = (gx - 8.0, gy - 21.0);
             if y + CELL_HEIGHT < 0.0 || y > size.height {
                 continue;
             }
@@ -703,16 +755,15 @@ impl NativeWidget for Counters {
             let (lo, hi) = samples.iter().fold((f64::MAX, f64::MIN), |r, s| (r.0.min(s.1), r.1.max(s.1)));
             let lo = lo.min(0.0);
             let range = (hi - lo).max(1e-9);
-            p.text(&fit_text(capture.name(track.name), cell - 70.0), &muted, x + 8.0, y + 4.0);
-            text_right(p, &value_text(last), &fg, x + cell - 10.0, y + 4.0);
+            text_fit(p, capture.name(track.name), &muted, grid.cell - 70.0, x + 8.0, y + 4.0);
+            text_right(p, &value_text(last), &fg, x + grid.cell - 10.0, y + 4.0);
             // one column per pixel: the last value at that time
-            let (gx, gy, gw, gh) = (x + 8.0, y + 21.0, cell - 18.0, CELL_HEIGHT - 28.0);
             p.rect(Rect::new(gx, gy + gh, gw, 1.0), alpha(c.line, 0xC0));
             let color = flame::color_of(capture.name(track.name));
-            let mut next = samples.partition_point(|s| s.0 < from);
+            let mut next = samples.partition_point(|s| s.0 < grid.from);
             let mut value = next.checked_sub(1).map(|i| samples[i].1);
             for col in 0..gw as usize {
-                let t = from + ((col + 1) as f64 / gw as f64 * (to - from) as f64) as u64;
+                let t = grid.time_at(col as f32, gw);
                 while next < samples.len() && samples[next].0 <= t {
                     value = Some(samples[next].1);
                     next += 1;
@@ -723,18 +774,44 @@ impl NativeWidget for Counters {
                     p.rect(Rect::new(gx + col as f32, gy + gh - h - 2.0, 1.0, 1.5), color);
                 }
             }
+            // the value under the pointer, and when it was
+            if let Some((name, t, v)) = m.counter_hover.filter(|h| h.0 == track.name) {
+                let col = ((t - grid.from) as f64 / (grid.to - grid.from) as f64 * gw as f64) as f32 - 1.0;
+                p.rect(Rect::new(gx + col.clamp(0.0, gw - 1.0), gy - 2.0, 1.0, gh + 3.0), c.fg);
+                let frame = m.bars.iter().find(|f| f.start <= t && t < f.end).map(|f| format!(" · frame {}", f.index)).unwrap_or_default();
+                let text = format!("{} at {}{frame}", value_text(v), duration_text(t - grid.from));
+                let layout = p.text_layout(&text, &fg, None);
+                let w = layout.width() + 10.0;
+                let tx = (gx + col - w / 2.0).clamp(x + 2.0, x + grid.cell - w - 2.0).max(x);
+                p.rounded_rect(Rect::new(tx, y + 2.0, w, 16.0), 3.0, c.tip);
+                p.border(Rect::new(tx, y + 2.0, w, 16.0), 3.0, 1.0, c.line);
+                p.draw_text(&layout, tx + 5.0, y + 3.0, c.fg);
+                debug_assert_eq!(name, track.name);
+            }
         }
     }
 
     fn event(&mut self, cx: &mut WidgetCx, event: &Event) -> Handled {
-        if let Event::Wheel { dy, .. } = *event {
-            let scroll = (self.scroll + dy).clamp(0.0, (self.content - cx.size().height).max(0.0));
-            if scroll != self.scroll {
+        tool_scope!(self.shared, "profiler.event.counters");
+        let mut m = self.shared.model();
+        let width = cx.size().width;
+        match *event {
+            Event::Wheel { dy, .. } => {
+                let scroll = (self.scroll + dy).clamp(0.0, (self.content - cx.size().height).max(0.0));
+                if scroll == self.scroll {
+                    return Handled::No;
+                }
                 self.scroll = scroll;
-                cx.request_repaint();
-                return Handled::Yes;
             }
+            Event::PointerMove { x, y, .. } => self.pointer = Some((x, y)),
+            Event::PointerLeave => self.pointer = None,
+            _ => return Handled::No,
         }
-        Handled::No
+        let hover = self.hover(&m, width);
+        if hover != m.counter_hover || matches!(event, Event::Wheel { .. }) {
+            m.counter_hover = hover;
+            cx.request_repaint();
+        }
+        if matches!(event, Event::Wheel { .. }) { Handled::Yes } else { Handled::No }
     }
 }

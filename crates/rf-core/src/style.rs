@@ -418,6 +418,90 @@ pub struct ComputedStyle {
     pub paint: PaintStyle,
     pub text: TextStyle,
     pub vertical_align: VerticalAlign,
+    pub scroll: ScrollStyle,
+}
+
+/// The scrolling properties of a node: scroll snapping, `overscroll-behavior`
+/// and `scroll-behavior`. They change no layout and no paint; the scroll
+/// physics read them.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct ScrollStyle {
+    /// `scroll-snap-type` of a scroll container: which axes snap.
+    pub snap_x: bool,
+    pub snap_y: bool,
+    /// `mandatory`: always come to rest on a snap position. Else (`proximity`)
+    /// only when one is near.
+    pub snap_mandatory: bool,
+    /// `scroll-snap-align` of an item: (block = vertical, inline = horizontal).
+    pub snap_align: (SnapAlign, SnapAlign),
+    /// `scroll-padding`: top, right, bottom, left.
+    pub padding: [f32; 4],
+    pub overscroll: Overscroll,
+    /// `scroll-behavior: smooth`.
+    pub smooth: bool,
+}
+
+impl ScrollStyle {
+    /// `scroll-snap-type`: `none`, or `x`, `y`, `both`, `block`, `inline`,
+    /// then `mandatory` or `proximity` (the default). None: not valid.
+    pub fn parse_snap_type(s: &str) -> Option<(bool, bool, bool)> {
+        let t = split_spaces(s.trim());
+        let (x, y) = match t.first().copied() {
+            None | Some("none") if t.len() <= 1 => return Some((false, false, false)),
+            Some("x" | "inline") => (true, false),
+            Some("y" | "block") => (false, true),
+            Some("both") => (true, true),
+            _ => return None,
+        };
+        let mandatory = match t.get(1).copied() {
+            None | Some("proximity") => false,
+            Some("mandatory") => true,
+            _ => return None,
+        };
+        (t.len() <= 2).then_some((x, y, mandatory))
+    }
+
+    /// `scroll-snap-align`: one value for both axes, or the block then the
+    /// inline value. None: not valid.
+    pub fn parse_snap_align(s: &str) -> Option<(SnapAlign, SnapAlign)> {
+        let one = |t: &str| {
+            Some(match t {
+                "none" => SnapAlign::None,
+                "start" => SnapAlign::Start,
+                "center" => SnapAlign::Center,
+                "end" => SnapAlign::End,
+                _ => return None,
+            })
+        };
+        match split_spaces(s.trim())[..] {
+            [] => Some((SnapAlign::None, SnapAlign::None)),
+            [b] => one(b).map(|b| (b, b)),
+            [b, i] => Some((one(b)?, one(i)?)),
+            _ => None,
+        }
+    }
+}
+
+/// `scroll-snap-align`: where an item rests in its scroll container's view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SnapAlign {
+    #[default]
+    None,
+    Start,
+    Center,
+    End,
+}
+
+/// `overscroll-behavior`: what happens at the end of a scroll container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Overscroll {
+    /// The scroll goes on to the container around it; a rubber band may show.
+    #[default]
+    Auto,
+    /// No chaining; a rubber band may show.
+    Contain,
+    /// No chaining and no rubber band.
+    None,
 }
 
 fn len(v: Value) -> L::Dimension {
@@ -583,7 +667,7 @@ struct Late<'v> {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default() }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -764,6 +848,18 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: A
                 _ => VerticalAlign::Baseline,
             }
         }
+        a::SCROLL_BEHAVIOR => cs.scroll.smooth = atom(v()) == a::SMOOTH,
+        a::OVERSCROLL_BEHAVIOR => {
+            cs.scroll.overscroll = match atom(v()) {
+                x if x == a::CONTAIN => Overscroll::Contain,
+                x if x == a::NONE => Overscroll::None,
+                _ => Overscroll::Auto,
+            }
+        }
+        // a value that cannot be read counts as none
+        a::SCROLL_SNAP_TYPE => (cs.scroll.snap_x, cs.scroll.snap_y, cs.scroll.snap_mandatory) = ScrollStyle::parse_snap_type(text()).unwrap_or_default(),
+        a::SCROLL_SNAP_ALIGN => cs.scroll.snap_align = ScrollStyle::parse_snap_align(text()).unwrap_or_default(),
+        a::SCROLL_PADDING => cs.scroll.padding = edges(v()).map(|e| e.max(0.0)),
         _ => {}
     }
 }

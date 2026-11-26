@@ -112,7 +112,7 @@ impl DecoderProvider for IcoDecoder {
         let e = best(d)?;
         let payload = payload_of(d, &e);
         if payload.starts_with(&[0x89, b'P', b'N', b'G']) {
-            crate::png::decode_with(payload, &options.cancel)
+            crate::png::decode_with(payload, options)
         } else {
             crate::bmp::decode_dib(payload, 0, None, true, &options.cancel)
         }

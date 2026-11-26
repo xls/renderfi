@@ -13,8 +13,8 @@
 //! Keys in the calendar: arrows move a day or a week, Page Up / Page Down
 //! a month (with Shift a year), Home / End to the start or end of the
 //! week, Enter or Space choose, Escape closes. Month and day names come
-//! from the language keys `rf.month.1` ... and `rf.weekday.short.1` ...
-//! (see [`crate::LANG_EN`]).
+//! from the language keys `locale.months` and `locale.days-short`, the
+//! same as `{d:date}` placeholders use (see [`crate::LANG_EN`]).
 //!
 //! Parts: `date-input` and `date-button`. The popup has the class
 //! `calendar-popup`, with `.calendar-header` (`calendar-nav` buttons and a
@@ -42,7 +42,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-change", "Action name sent when the date changes."),
             s("tooltip", "Text shown after the pointer rests on the node."),
             s("tooltip-key", "Language key of the tooltip."),
-        ])?;
+        ].into_iter().chain(crate::tree::rules("Form validation: a date must be set. In a form, min and max are rules too: a date outside them (set by code) is wrong.")).collect())?;
     add_type(ctx, "date-input", "input", "The text field of a date-picker. Made by the widget.",
         &[("on-submit", action::DATE_INPUT), ("on-change", action::DATE_INPUT), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
     add_type(ctx, "date-button", "svg", "The button of a date-picker that opens the calendar. Made by the widget.",
@@ -152,7 +152,7 @@ impl Calendar {
                 ui.set(w, atoms::TEXT, thu.iso_week().1.to_string())?;
             }
         }
-        lang::set_text(ui, self.title_month, &format!("rf.month.{}", self.month.month))?;
+        lang::set_date_text(ui, self.title_month, "MMMM", self.month)?;
         ui.set(self.title_year, atoms::TEXT, self.month.year.to_string())?;
         let first = self.month;
         let last = self.month.add_months(1).add_days(-1);
@@ -194,12 +194,12 @@ impl Widgets {
             ui.set(h, atoms::CLASS, "calendar-weekday")?;
             lang::set_text(ui, h, "rf.week.short")?;
         }
-        let mut wd = week_start;
-        for _ in 0..7 {
+        // the days of a week that starts on week_start: 2024-01-01 was a Monday
+        let monday = Date::new(2024, 1, 1).ok_or(Error::InvalidArgument("date"))?;
+        for i in 0..7 {
             let h = ui.add(Some(grid), "text", "")?;
             ui.set(h, atoms::CLASS, "calendar-weekday")?;
-            lang::set_text(ui, h, &format!("rf.weekday.short.{}", wd.number()))?;
-            wd = wd.next();
+            lang::set_date_text(ui, h, "EEE", monday.add_days(i64::from(week_start.number()) - 1 + i))?;
         }
         let (mut days, mut weeks) = (Vec::with_capacity(42), Vec::new());
         for i in 0..42 {

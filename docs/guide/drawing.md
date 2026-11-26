@@ -200,8 +200,9 @@ pub fn write_test_png(path: &Path) {
     surface.write_png(path).unwrap();
 }
 
-/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, BMP, ICO, TGA, QOI, PSD,
-/// HDR and DDS work. On an error the image stays as it was, and you get the reason.
+/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, GIF, WebP, TIFF, BMP, ICO,
+/// TGA, QOI, PSD, HDR and DDS work; animated files play. On an error the image stays as it
+/// was, and you get the reason.
 pub fn show_picture(ui: &mut Ui, path: &Path) -> Result<(), rf_image::Error> {
     ui.load_image_file("photo", path) // from memory: ui.load_image("photo", &bytes)
 }
@@ -216,7 +217,10 @@ pub fn viewer_action(ui: &mut Ui, a: &Action) {
 
 ## Image files
 
-`rf-image` decodes image files with no dependencies: PNG, JPEG (baseline, progressive, lossless), BMP, ICO, TGA, QOI, PSD, HDR and DDS. The output is premultiplied `0xAARRGGBB`, upright (EXIF orientation is applied), and goes to the `image` node without a copy. 16-bit and float formats are reduced to 8 bits.
+`rf-image` decodes image files with no dependencies: PNG and APNG, JPEG (baseline, progressive, lossless, arithmetic coded, 12-bit), GIF, WebP (lossless, lossy, alpha, animated), TIFF, BMP, ICO, TGA, QOI, PSD, HDR and DDS (BC1 to BC7). The output is premultiplied `0xAARRGGBB`, upright (EXIF orientation is applied), and goes to the `image` node without a copy.
+
+- **Colour.** Files with an ICC profile (sRGB, Display P3, Adobe RGB and other matrix profiles) or PNG `gAMA`/`cHRM` are converted to sRGB. sRGB files cost nothing extra. `DecodeOptions::color = ColorMode::Raw` keeps the stored values.
+- **Depth.** 16-bit and float files are reduced to 8 bits. HDR values above 1.0 are tone mapped (ACES by default, `DecodeOptions::tone_map`). An app that wants the deep samples calls `Registry::decode_deep`: a `DeepImage` of 16-bit (`Rgba16`) or half-float linear (`RgbaF16`) samples.
 
 | function | what it does |
 |---|---|
@@ -229,7 +233,26 @@ pub fn viewer_action(ui: &mut Ui, a: &Action) {
 
 - On failure the image stays as it was, the error is returned (and reported as a warning). A bad file never panics: sizes are limited (65535 per side) and checked against the file size.
 - The latest `load_image*`, `set_image` or `remove_image` of a name wins over an older async load.
+- Errors never panic: a fuzz test mutates every test file of every format.
 - C: `rfLoadImage(ctx, name, len, bytes, count)` (decodes on the calling thread; `RF_ERROR_PARSE` with the reason in `rfGetLastError`).
+
+### Animated images
+
+GIF, APNG and animated WebP files play by themselves: load them like any image.
+
+```html
+<box class="row">
+  <image src="spinner.gif"/>
+  <image id="clip" src="clip.webp" playing="false"/>
+</box>
+```
+
+- The frames follow the UI clock (`ui.now()`, or `set_time` in tests). `update` shows a frame when it is due; the frames after it are decoded ahead on the image worker threads, so the UI thread never waits.
+- An animation plays only while one of its `image` nodes is on screen and has `playing="true"` (the default). Off screen or paused, it waits on its frame and costs nothing; it goes on where it stopped.
+- `ui.next_frame_in()` tells an event loop how long it may sleep until the next frame (rf-app's `AppWindow::timeout` uses it). `ui.is_animating()` stays false for animated images, so a window with a GIF is idle between frames.
+- Each frame updates the same image (same id, new version): a GPU backend uploads only the new frame.
+- Small animations (up to 64 MB of pixels) keep all frames after the first pass; bigger ones decode as they play.
+- The loop count of the file is kept; after the last pass the last frame stays. `ui.animation_frame(name)` gives the frame on screen and the frame count. `set_image` or `remove_image` stops the animation.
 
 A viewer that loads a real file (the recipe first writes a PNG with `Surface::write_png`, so it needs no fixture):
 
@@ -266,8 +289,9 @@ pub fn write_test_png(path: &Path) {
     surface.write_png(path).unwrap();
 }
 
-/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, BMP, ICO, TGA, QOI, PSD,
-/// HDR and DDS work. On an error the image stays as it was, and you get the reason.
+/// Decode a file and show it in `<image src="photo"/>`. PNG, JPEG, GIF, WebP, TIFF, BMP, ICO,
+/// TGA, QOI, PSD, HDR and DDS work; animated files play. On an error the image stays as it
+/// was, and you get the reason.
 pub fn show_picture(ui: &mut Ui, path: &Path) -> Result<(), rf_image::Error> {
     ui.load_image_file("photo", path) // from memory: ui.load_image("photo", &bytes)
 }

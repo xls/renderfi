@@ -95,6 +95,27 @@ static void add_from_thread(rf::Context& ui, RfNode parent) {
 }
 // endregion
 
+// region: cpp-trace
+// Profiling: rf::trace::Zone times the rest of a scope, counter() records a
+// number, frameMark() ends a frame. Keep the name ids (static). While tracing
+// is off each call costs one branch.
+static void traced_frames(rf::Context& ui, std::string_view path) {
+    static const uint32_t frame_work = rf::trace::name("app.frame");
+    static const uint32_t items = rf::trace::name("app.items");
+    rf::trace::setEnabled(1);
+    for (int i = 0; i < 3; i++) {
+        {
+            rf::trace::Zone zone(frame_work);
+            rf::trace::counter(items, 10.0 * i);
+            ui.update(480, 300);  // the engine's own zones nest inside
+        }
+        rf::trace::frameMark();
+    }
+    rf::trace::save(path);  // .json: Chrome trace events for ui.perfetto.dev
+    rf::trace::setEnabled(0);
+}
+// endregion
+
 int main() {
     try {
         rf::Context ui(1);
@@ -107,6 +128,8 @@ int main() {
         RfRenderToPngInfo png{RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, nullptr, out, std::strlen(out), 480, 300, 1.0f};
         ui.renderToPng(&png);
         std::printf("wrote %s\n", out);
+        traced_frames(ui, "out/guide_cpp_trace.json");
+        std::printf("wrote out/guide_cpp_trace.json\n");
         try {
             ui.loadMarkup("<box><nope/></box>");
         } catch (const rf::Error& e) {

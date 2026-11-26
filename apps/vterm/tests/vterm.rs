@@ -278,3 +278,24 @@ fn shell_output_through_a_pty() {
     assert_eq!(vt.term.screen.line(0).text(0, 80, true), format!("ok {}", rf_term::terminfo::term()));
     assert_eq!(vt.term.screen.line(0).cells[0].attr.fg, rf_term::Color::Indexed(2));
 }
+
+#[test]
+fn screen_readers_get_the_screen_as_text() {
+    let (mut ui, mut vt) = setup();
+    vt.feed(b"$ ls\r\nsrc  docs\r\n$ ");
+    vt.sync(&mut ui);
+    // no screen reader: nothing is set
+    vt.update_access(&mut ui, false);
+    ui.update(W, H);
+    let dump = ui.dump_accessibility();
+    assert!(dump.starts_with("terminal \"Terminal\"") && !dump.contains("value="), "{dump}");
+    // with one: the rows are the text, the cursor is the caret
+    vt.update_access(&mut ui, true);
+    ui.update(W, H);
+    let term = ui.accessibility_tree().unwrap();
+    assert_eq!(term.role, "terminal");
+    let text = term.value.as_deref().unwrap();
+    assert!(text.starts_with("$ ls\nsrc  docs\n$ \n"), "{text:?}");
+    assert_eq!(term.caret, Some("$ ls\nsrc  docs\n$ ".chars().count()));
+    assert!(term.focused && term.children.is_empty(), "the keys go to it; the rows are its text, not children");
+}

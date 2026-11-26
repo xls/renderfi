@@ -43,7 +43,69 @@ pub struct AccessNode {
     pub selected: bool,
     /// Actions the node supports: "click", "drag", "dismiss", "edit".
     pub actions: Vec<&'static str>,
+    /// Other nodes this one points to: its label, its description, the
+    /// nodes it controls. Screen readers also get the other direction
+    /// (label for, description for, controlled by) from these.
+    pub relations: Vec<(Relation, NodeId)>,
+    /// A node that shows text but is not a text field (a terminal): the
+    /// caret, in characters of `value` (`caret-offset`).
+    pub caret: Option<usize>,
+    /// Tables, rows and cells: counts and positions (see [`TableInfo`]).
+    pub table: TableInfo,
     pub children: Vec<AccessNode>,
+}
+
+/// How a node points to another one (see [`AccessNode::relations`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Relation {
+    /// The other node's text names this one: `labelled-by`, or the label
+    /// text just before it in a row.
+    LabelledBy,
+    /// The other node's text describes this one: `described-by`.
+    DescribedBy,
+    /// This node changes the other one: `controls`.
+    Controls,
+}
+
+/// The table part of an accessible node. All are None when not set: then
+/// a screen reader bridge counts the rows and cells it sees.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableInfo {
+    /// A table or grid: all its rows and columns, also those not made
+    /// (`row-count`, `col-count`).
+    pub rows: Option<u32>,
+    pub cols: Option<u32>,
+    /// A row or cell: its row, from 0 (`row-index`).
+    pub row: Option<u32>,
+    /// A cell or column header: its column, from 0 (`col-index`).
+    pub col: Option<u32>,
+}
+
+impl AccessNode {
+    /// A node with only these set; the rest is empty.
+    pub(crate) fn new(node: NodeId, role: String, bounds: Rect) -> AccessNode {
+        AccessNode {
+            node,
+            virtual_id: 0,
+            role,
+            name: String::new(),
+            description: String::new(),
+            value: None,
+            multiline: false,
+            bounds,
+            focused: false,
+            disabled: false,
+            checked: None,
+            expanded: None,
+            level: 0,
+            selected: false,
+            actions: Vec::new(),
+            relations: Vec::new(),
+            caret: None,
+            table: TableInfo::default(),
+            children: Vec::new(),
+        }
+    }
 }
 
 impl Ui {
@@ -55,31 +117,10 @@ impl Ui {
         let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
         let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)), active);
         kids.extend(self.native_access(root)); // the parts inside a native widget (native.rs)
-        match node {
-            Some(mut n) => {
-                n.children = kids;
-                Some(n)
-            }
-            // the root is a plain box: a group around everything
-            None => Some(AccessNode {
-                node: root,
-                virtual_id: 0,
-                role: "group".into(),
-                name: String::new(),
-                description: String::new(),
-                value: None,
-                multiline: false,
-                bounds: self.screen_rect(root).unwrap_or_default(),
-                focused: false,
-                disabled: false,
-                checked: None,
-                expanded: None,
-                level: 0,
-                selected: false,
-                actions: Vec::new(),
-                children: std::mem::take(&mut kids),
-            }),
-        }
+        // the root is a plain box: a group around everything
+        let mut n = node.unwrap_or_else(|| AccessNode::new(root, "group".into(), self.screen_rect(root).unwrap_or_default()));
+        n.children = kids;
+        Some(n)
     }
 
     /// One line per node, indented: `button "Save" [x y w h] (click)`.
@@ -216,7 +257,8 @@ impl Ui {
     }
 
     /// The accessible node for `node` with its `role` (from `access_role`).
-    /// `active`: the focused node's active descendant.
+    /// `active`: the focused node's active descendant. Its bounds are where
+    /// the node is on screen: scrolled and transformed like the picture.
     fn access_node(&self, node: NodeId, role: String, active: Option<NodeId>) -> Option<AccessNode> {
         let l = self.layout(node)?;
         let mut actions = Vec::new();
@@ -234,18 +276,27 @@ impl Ui {
             actions.push("edit");
         }
         let field_text = || {
-            let t = self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
-            if self.is_password(node) { crate::frame::mask_text(t) } else { t.to_string() }
+            // (Ui::get: a long text may not be in the property yet)
+            let t = self.get(node, atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            if self.is_password(node) { crate::frame::mask_text(&t) } else { t }
         };
         let value = if is_input { Some(field_text()) } else { self.own_string(node, atoms::VALUE_TEXT) };
         // label-key (translated) or label first. A node with a value is not
         // named by the text inside (that is the value): a label next to it
         // names it, else an input's placeholder. Containers are not named
         // by their contents, only leaf-like roles are.
+        let mut relations = Vec::new();
+        // labelled-by names a node by id; else the text just before a node with a value
+        let label_node = self.own_string(node, atoms::LABELLED_BY).and_then(|id| self.find(&id)).or_else(|| value.as_ref().and_then(|_| self.labelling_sibling(node)));
+        if let Some(l) = label_node {
+            relations.push((Relation::LabelledBy, l));
+        }
         let name = self
             .translated(node, atoms::LABEL_KEY, atoms::LABEL)
+            .or_else(|| label_node.map(|l| self.text_content(l)).filter(|t| !t.is_empty()))
             .or_else(|| match value {
-                Some(_) => self.labelling_sibling(node).or_else(|| if is_input { self.translated(node, atoms::PLACEHOLDER_KEY, atoms::PLACEHOLDER) } else { None }),
+                Some(_) if is_input => self.translated(node, atoms::PLACEHOLDER_KEY, atoms::PLACEHOLDER),
+                Some(_) => None,
                 None if named_by_content(&role) => Some(self.text_content(node)),
                 None => None,
             })
@@ -265,35 +316,44 @@ impl Ui {
             _ => 0,
         };
         // described-by names a node (an error message) by id; a hidden one says nothing
-        let description = self
+        let described = self
             .own_string(node, atoms::DESCRIBED_BY)
             .and_then(|id| self.find(&id))
-            .filter(|&d| self.layout(d).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))
-            .map(|d| self.text_content(d))
-            .unwrap_or_default();
-        Some(AccessNode {
-            node,
-            virtual_id: 0,
-            role,
-            name,
-            description,
-            value,
-            multiline: self.is_textarea(node),
-            bounds: self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, l.rect),
-            focused: self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node),
-            disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),
-            checked,
-            expanded,
-            level,
-            selected: self.ctx.get_set(node, atoms::SELECTED) == Some(&Value::Bool(true)),
-            actions,
-            children: Vec::new(),
-        })
+            .filter(|&d| self.layout(d).is_some_and(|l| l.style.layout.display != rf_layout::Display::None));
+        if let Some(d) = described {
+            relations.push((Relation::DescribedBy, d));
+        }
+        for id in self.own_string(node, atoms::CONTROLS).iter().flat_map(|s| s.split_whitespace()) {
+            if let Some(c) = self.find(id) {
+                relations.push((Relation::Controls, c));
+            }
+        }
+        // the ints of tables and the caret: -1 (the default) is not set
+        let int = |p: Atom| match self.ctx.get_set(node, p) {
+            Some(Value::Int(i)) if *i >= 0 => Some((*i).min(u32::MAX as i64) as u32),
+            _ => None,
+        };
+        let mut n = AccessNode::new(node, role, self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, l.rect));
+        n.name = name;
+        n.description = described.map(|d| self.text_content(d)).unwrap_or_default();
+        n.value = value;
+        n.multiline = self.is_textarea(node);
+        n.focused = self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node);
+        n.disabled = self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true));
+        n.checked = checked;
+        n.expanded = expanded;
+        n.level = level;
+        n.selected = self.ctx.get_set(node, atoms::SELECTED) == Some(&Value::Bool(true));
+        n.actions = actions;
+        n.relations = relations;
+        n.caret = int(atoms::CARET_OFFSET).map(|c| c as usize);
+        n.table = TableInfo { rows: int(atoms::ROW_COUNT), cols: int(atoms::COL_COUNT), row: int(atoms::ROW_INDEX), col: int(atoms::COL_INDEX) };
+        Some(n)
     }
 
-    /// The text that labels `node`: the plain text node just before it in a
-    /// row, like "Roughness" in `<text>Roughness</text><slider/>`.
-    fn labelling_sibling(&self, node: NodeId) -> Option<String> {
+    /// The text node that labels `node`: the plain text node just before it
+    /// in a row, like "Roughness" in `<text>Roughness</text><slider/>`.
+    fn labelling_sibling(&self, node: NodeId) -> Option<NodeId> {
         let parent = self.ctx.node(node)?.parent?;
         let row = self.layout(parent).is_some_and(|l| matches!(l.style.layout.flex_direction, rf_layout::FlexDirection::Row | rf_layout::FlexDirection::RowReverse));
         if !row {
@@ -303,8 +363,7 @@ impl Ui {
         let at = kids.iter().position(|&c| c == node)?;
         let prev = kids[..at].iter().rev().copied().find(|&c| self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))?;
         let is_text = self.is_type(prev, atoms::TEXT) && !self.is_type(prev, atoms::INPUT) && !self.has_handler(prev, atoms::ON_CLICK);
-        let t = if is_text { self.text_content(prev) } else { String::new() };
-        (!t.is_empty()).then_some(t)
+        (is_text && !self.text_content(prev).is_empty()).then_some(prev)
     }
 
     /// The text shown inside a node: its own and its descendants', in tree
@@ -339,11 +398,11 @@ impl Ui {
 /// Roles named by the text inside them when they have no label.
 /// Containers (lists, menus, toolbars, groups) are not.
 fn named_by_content(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "radio" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
+    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "radio" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell" | "gridcell" | "columnheader" | "rowheader")
 }
 
 /// Roles read as one item: the text inside is their name or value, so it
 /// is not listed again as children.
 fn is_leaf(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "radio" | "link" | "combobox" | "spinbutton")
+    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "radio" | "link" | "combobox" | "spinbutton" | "terminal" | "cell" | "gridcell" | "columnheader" | "rowheader")
 }

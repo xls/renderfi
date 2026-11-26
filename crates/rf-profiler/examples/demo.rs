@@ -4,7 +4,8 @@
 //!   cargo run --release -p rf-profiler --example demo
 //!
 //! Writes to `out/profiler/`:
-//! - `frames.png`, `flame.png`, `table.png`, `light.png`, `docked.png`: the viewer;
+//! - `frames.png`, `flame.png`, `table.png`, `light.png`, `docked.png`,
+//!   `window.png` (in a window of its own): the viewer;
 //! - `demo.json`: Chrome trace events (open it in ui.perfetto.dev);
 //! - `demo.rftrace`: the binary capture (the viewer's Load reads it).
 //!
@@ -163,15 +164,25 @@ impl Demo {
             }
         }
         self.profiler.frame(ui);
-        match &mut self.gpu {
-            Some(gpu) => {
-                let (list, fonts) = ui.prepare_frame(W, H);
-                gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).expect("gpu frame");
+        // the app's frame, with the viewer over it while it is open (what
+        // rf_app::Renderer::draw_profiled does in a window)
+        let (list, fonts) = ui.prepare_frame(W, H);
+        match (&mut self.gpu, self.profiler.overlay()) {
+            (Some(gpu), Some(rf_profiler::OverlayFrame { ui: viewer, mut lane })) => {
+                let over = {
+                    let _lane = lane.enter();
+                    viewer.prepare_frame(W, H).0
+                };
+                let over = rf_vulkan::Overlay { list: over, lane: &mut lane };
+                gpu.draw_offscreen_with_overlay(list, Some(over), fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).expect("gpu frame");
             }
-            None => {
-                // no GPU: the frame ends with the display list
-                ui.prepare_frame(W, H);
+            (Some(gpu), None) => gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).expect("gpu frame"),
+            // no GPU: the frame ends with the display lists
+            (None, Some(rf_profiler::OverlayFrame { ui: viewer, mut lane })) => {
+                let _lane = lane.enter();
+                viewer.prepare_frame(W, H);
             }
+            (None, None) => {}
         }
         rf_trace::frame_mark();
         self.frame += 1;
@@ -191,7 +202,8 @@ impl Demo {
     }
 
     fn rect(&self, part: &str) -> Rect {
-        self.ui.layout(self.profiler.node(part).expect("the viewer is open")).expect("laid out").rect
+        let ui = self.profiler.ui().unwrap_or(&self.ui);
+        ui.layout(self.profiler.node(part).expect("the viewer is open")).expect("laid out").rect
     }
 
     fn move_to(&mut self, x: f32, y: f32) {
@@ -214,7 +226,16 @@ impl Demo {
     fn png(&mut self, name: &str) {
         self.settle();
         let path = format!("out/profiler/{name}.png");
-        self.ui.render_to_png(path.as_ref(), W as u32, H as u32, 1.0).expect("png");
+        let mut surface = renderfi::Surface::new(W as u32, H as u32);
+        self.ui.render_into(&mut surface, 1.0);
+        if let Some(mut o) = self.profiler.overlay() {
+            let _lane = o.lane.enter();
+            o.ui.render_over(&mut surface, 1.0);
+            for warning in o.ui.take_warnings() {
+                eprintln!("warning: {warning}");
+            }
+        }
+        surface.write_png(path.as_ref()).expect("png");
         for warning in self.ui.take_warnings() {
             eprintln!("warning: {warning}");
         }
@@ -322,7 +343,10 @@ fn main() {
     if let Some(gpu) = &mut demo.gpu {
         demo.ui.set_pixel_scale(1.0);
         let (list, fonts) = demo.ui.prepare_frame(W, H);
-        let surface = gpu.render_to_surface(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000).expect("gpu picture");
+        let rf_profiler::OverlayFrame { ui: viewer, mut lane } = demo.profiler.overlay().expect("open over the app");
+        viewer.set_pixel_scale(1.0);
+        let over = rf_vulkan::Overlay { list: viewer.prepare_frame(W, H).0, lane: &mut lane };
+        let surface = gpu.render_to_surface_with_overlay(list, Some(over), fonts, W as u32, H as u32, 1.0, 0xFF00_0000).expect("gpu picture");
         surface.write_png("out/profiler/table-gpu.png".as_ref()).expect("png");
         println!("wrote out/profiler/table-gpu.png (Vulkan: {} draw calls, {} instances)", gpu.stats().draws, gpu.stats().build.instances);
     }
@@ -347,5 +371,17 @@ fn main() {
     demo.profiler.load_capture(loaded);
     demo.settle();
     demo.png("docked");
+
+    // 5. in its own window (rf-app makes the window; here only its picture)
+    demo.profiler.set_mode(&mut demo.ui, rf_profiler::Mode::Window).expect("own window");
+    demo.settle();
+    let (ww, wh) = (1000, 640);
+    if let Some(mut o) = demo.profiler.window_frame(ww as f32, wh as f32, true) {
+        let _lane = o.lane.enter();
+        let mut surface = renderfi::Surface::new(ww, wh);
+        o.ui.render_into(&mut surface, 1.0);
+        surface.write_png("out/profiler/window.png".as_ref()).expect("png");
+        println!("wrote out/profiler/window.png");
+    }
     rf_trace::set_enabled(false);
 }

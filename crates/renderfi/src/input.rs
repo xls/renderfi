@@ -5,6 +5,7 @@
 //! the app decides what to do. This keeps input free of callbacks, the same
 //! from every language, and easy to test.
 
+use crate::scroll::{ScrollPhase, ScrollSource};
 use crate::{NodeId, Ui, atoms};
 use rf_core::{Atom, Value};
 use rf_markup::state;
@@ -56,8 +57,17 @@ pub enum Input {
     PointerDown { x: f32, y: f32, button: PointerButton, mods: Modifiers },
     PointerUp { x: f32, y: f32, button: PointerButton },
     PointerLeave,
-    /// Positive `dy` scrolls content up (wheel towards the user).
+    /// Scroll by exactly this much, now: positive `dy` scrolls content up
+    /// (wheel towards the user). The same as `Scroll` with
+    /// [`ScrollSource::Touchpad`].
     Wheel { dx: f32, dy: f32 },
+    /// A scroll and what made it. Wheel notches glide to the new place,
+    /// touchpads follow exactly and fling on after [`ScrollPhase::Ended`]
+    /// (see the `scroll` module docs).
+    Scroll { dx: f32, dy: f32, source: ScrollSource },
+    /// Fingers touched or left a touchpad or touch screen, or the system's
+    /// momentum scroll began or ended.
+    ScrollPhase(ScrollPhase),
     Key { key: Key, pressed: bool, mods: Modifiers },
     Text(String),
     /// An input method's composition (not committed yet). Empty text clears it.
@@ -152,14 +162,20 @@ fn button_index(b: PointerButton) -> u32 {
 
 #[derive(Default)]
 pub(crate) struct InputState {
+    /// Counts the input a user means (keys, text, presses; not pointer
+    /// moves): see [`Ui::input_serial`].
+    pub serial: u64,
     pub pointer: Option<(f32, f32)>,
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
     pub focused: Option<NodeId>,
     /// `rf_markup::state` bits per node (for :hover, :active, :focus).
     pub states: HashMap<NodeId, u32>,
-    /// Scroll offset per scroll container.
+    /// Scroll offset per scroll container. Past the edge (below 0 or above
+    /// the largest offset) while a rubber band is pulled.
     pub scroll: HashMap<NodeId, (f32, f32)>,
+    /// Glides, flings, bounces and snaps (scroll.rs).
+    pub physics: crate::scroll::Physics,
     /// The field (input, textarea) being edited.
     pub edit: Option<crate::edit::EditState>,
     /// Undo history per field.
@@ -169,6 +185,10 @@ pub(crate) struct InputState {
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
     /// A drag selection is scrolling its field: the time of the last step.
     pub autoscroll: Option<f64>,
+    /// How fast a drag selection scrolls (`Ui::set_drag_scroll_speed`).
+    pub drag_scroll: DragScroll,
+    /// A style chosen at the caret for the next typed text: (caret, style).
+    pub typing: Option<(usize, rf_text::Attrs)>,
     /// IME composition shown in the edited field.
     pub preedit: String,
     /// The IME area of a view that edits text its own way (a terminal),
@@ -202,6 +222,17 @@ pub(crate) struct InputState {
     pub dropped_images: u64,
 }
 
+/// The speed of a drag selection's scrolling: pixels per second, and more
+/// for each pixel the pointer is outside the field.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DragScroll(pub f32, pub f32);
+
+impl Default for DragScroll {
+    fn default() -> DragScroll {
+        DragScroll(60.0, 10.0)
+    }
+}
+
 /// Distance the pointer must move while pressed before a drag starts.
 pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
 /// Most time between the two clicks of a double-click (seconds).
@@ -223,6 +254,9 @@ impl Ui {
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
         rf_trace::zone!("ui.input");
+        if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. }) {
+            self.input.serial += 1;
+        }
         // native widgets (native.rs) get captured moves, the wheel and keys first
         let native_after = match self.native_before(&event) {
             Ok(after) => after,
@@ -306,13 +340,9 @@ impl Ui {
                     }
                 }
             }
-            Input::Wheel { dx, dy } => {
-                if let Some((x, y)) = self.input.pointer
-                    && let Some(t) = self.hit_test_any(x, y)
-                {
-                        self.scroll_from(t, dx, dy);
-                    }
-            }
+            Input::Wheel { dx, dy } => self.scroll_input(dx, dy, ScrollSource::Touchpad),
+            Input::Scroll { dx, dy, source } => self.scroll_input(dx, dy, source),
+            Input::ScrollPhase(phase) => self.scroll_phase(phase),
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.drag.is_some() => {
                 // Escape cancels a running drag
                 let (node, name) = self.input.drag.take().unwrap();
@@ -328,9 +358,19 @@ impl Ui {
             Input::Key { key, pressed: true, mods } => {
                 // keys never reach inert nodes; with no focus they go to the focus scope
                 let from = self.input.focused.filter(|&f| self.takes_input(f)).or(self.input.scope);
-                if let Some(f) = from
-                    && let Some((node, name)) = self.find_handler(f, atoms::ON_KEY)
+                let handler = from.and_then(|f| self.find_handler(f, atoms::ON_KEY));
+                // scroll keys move the nearest scroll container, unless a key
+                // handler is nearer (a tree view, a list that moves a selection);
+                // Space on something clickable is not a scroll
+                let nearer = |h: NodeId, s: NodeId| h == s || !self.ctx.tree().is_ancestor(h, s);
+                if let Some(f) = from.or(self.input.hovered.filter(|&h| self.in_scope(h)))
+                    && let Some(s) = self.nearest_scroller(f)
+                    && handler.as_ref().is_none_or(|(h, _)| !nearer(*h, s))
+                    && (key != Key::Char(' ') || self.find_handler(f, atoms::ON_CLICK).is_none_or(|(h, _)| !nearer(h, s)))
                 {
+                    self.scroll_key(s, &key, mods);
+                }
+                if let (Some(f), Some((node, name))) = (from, handler) {
                     let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
                     actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: 0, key: Some(key), mods, payload: Value::Null });
                 }
@@ -370,7 +410,7 @@ impl Ui {
 
     /// Like `hit_test`, but walks up from nodes that ignore the pointer, so
     /// scrolling still works over `pointer-events: none` content.
-    fn hit_test_any(&self, x: f32, y: f32) -> Option<NodeId> {
+    pub(crate) fn hit_test_any(&self, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test(x, y).or_else(|| self.input.scope.or(self.ctx.root()))
     }
 
@@ -465,6 +505,13 @@ impl Ui {
         self.input.hovered.and_then(|n| self.frame.layout(n)).map_or(atoms::DEFAULT, |l| l.cursor)
     }
 
+    /// Goes up by one for each input a user means: keys, typed text,
+    /// presses, the wheel, drops, `insert_text` (not pointer moves). Screen reader bridges
+    /// use it to send the tree at once after input.
+    pub fn input_serial(&self) -> u64 {
+        self.input.serial
+    }
+
     /// Scroll offset of a scroll container.
     pub fn scroll_offset(&self, node: NodeId) -> (f32, f32) {
         self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0))
@@ -480,30 +527,19 @@ impl Ui {
         }
     }
 
-    /// Scroll the nearest scroll container at or above `node` that can still move.
-    fn scroll_from(&mut self, node: NodeId, dx: f32, dy: f32) {
+    /// The nearest scroll container at or above `node`.
+    fn nearest_scroller(&self, node: NodeId) -> Option<NodeId> {
         let mut cur = Some(node);
         while let Some(n) = cur {
-            if let Some(l) = self.frame.layout(n)
-                && l.style.layout.overflow == rf_layout::Overflow::Scroll {
-                    let (mx, my) = self.frame.max_scroll(n);
-                    let (sx, sy) = self.scroll_offset(n);
-                    let can = (dy > 0.0 && sy < my) || (dy < 0.0 && sy > 0.0) || (dx > 0.0 && sx < mx) || (dx < 0.0 && sx > 0.0);
-                    if can {
-                        self.set_scroll_offset(n, sx + dx, sy + dy);
-                        // the pointer may now be over another node
-                        if let Some((x, y)) = self.input.pointer {
-                            let hit = self.hit_test(x, y);
-                            self.set_hovered(hit);
-                        }
-                        return;
-                    }
-                }
+            if self.frame.layout(n).is_some_and(|l| l.style.layout.overflow == rf_layout::Overflow::Scroll) {
+                return Some(n);
+            }
             cur = self.ctx.node(n).and_then(|x| x.parent);
         }
+        None
     }
 
-    fn set_hovered(&mut self, hit: Option<NodeId>) {
+    pub(crate) fn set_hovered(&mut self, hit: Option<NodeId>) {
         if hit == self.input.hovered {
             return;
         }

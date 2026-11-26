@@ -134,6 +134,38 @@ pub const RF_INPUT_DROP_LEAVE: RfInputType = 11;
 pub const RF_INPUT_DROP: RfInputType = 12;
 /// the system took the pointer (an OS drag started): ends a press or drag without a click
 pub const RF_INPUT_POINTER_CANCEL: RfInputType = 13;
+/// dx, dy from a mouse wheel with notches: the view glides to the new place (RF_INPUT_WHEEL follows exactly, for touchpads and precise wheels)
+pub const RF_INPUT_SCROLL_WHEEL: RfInputType = 14;
+/// dx, dy: a finger on a touch screen moved (between RF_INPUT_SCROLL_BEGIN and RF_INPUT_SCROLL_END)
+pub const RF_INPUT_SCROLL_TOUCH: RfInputType = 15;
+/// fingers touched the touchpad or the screen: a running fling stops
+pub const RF_INPUT_SCROLL_BEGIN: RfInputType = 16;
+/// the fingers left: the view flings on (or springs back from a rubber band, or snaps)
+pub const RF_INPUT_SCROLL_END: RfInputType = 17;
+/// the system scrolls on by itself after the fingers left (macOS): no fling of our own
+pub const RF_INPUT_MOMENTUM_BEGIN: RfInputType = 18;
+/// the system's momentum scroll ended
+pub const RF_INPUT_MOMENTUM_END: RfInputType = 19;
+
+/// How rfScrollTo and rfScrollIntoView move the view.
+pub type RfScrollBehavior = i32;
+/// As the scroll container's scroll-behavior says.
+pub const RF_SCROLL_BEHAVIOR_AUTO: RfScrollBehavior = 0;
+/// Glide (a jump when the system asks for reduced motion).
+pub const RF_SCROLL_BEHAVIOR_SMOOTH: RfScrollBehavior = 1;
+/// Jump.
+pub const RF_SCROLL_BEHAVIOR_INSTANT: RfScrollBehavior = 2;
+
+/// Where rfScrollIntoView puts a node in the view of a scroll container.
+pub type RfScrollAlign = i32;
+/// Move as little as possible: not at all when the node shows already.
+pub const RF_SCROLL_ALIGN_NEAREST: RfScrollAlign = 0;
+/// At the start (top or left) of the view.
+pub const RF_SCROLL_ALIGN_START: RfScrollAlign = 1;
+/// In the middle.
+pub const RF_SCROLL_ALIGN_CENTER: RfScrollAlign = 2;
+/// At the end (bottom or right).
+pub const RF_SCROLL_ALIGN_END: RfScrollAlign = 3;
 
 /// Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.
 pub type RfKey = i32;
@@ -355,6 +387,19 @@ pub struct RfInputEvent {
     /// RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput.
     pub data: *const c_void,
     pub dataLength: usize,
+}
+
+/// Where rfScrollTo scrolls a scroll container.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfScrollToInfo {
+    /// The new horizontal offset in logical pixels, used when setX is true.
+    pub x: f32,
+    /// The new vertical offset, used when setY is true.
+    pub y: f32,
+    pub setX: RfBool32,
+    pub setY: RfBool32,
+    pub behavior: RfScrollBehavior,
 }
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -859,6 +904,8 @@ pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *
 pub type PFN_rfSetPropertySchema = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfPropertyField, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
+pub type PFN_rfScrollTo = unsafe extern "C" fn(RfContext, RfNode, *const RfScrollToInfo) -> RfResult;
+pub type PFN_rfScrollIntoView = unsafe extern "C" fn(RfContext, RfNode, RfScrollAlign, RfScrollAlign, RfScrollBehavior) -> RfResult;
 pub type PFN_rfAcceptDrop = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
@@ -966,6 +1013,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetPropertySchema = rfSetPropertySchema;
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
+        const _: $crate::generated::PFN_rfScrollTo = rfScrollTo;
+        const _: $crate::generated::PFN_rfScrollIntoView = rfScrollIntoView;
         const _: $crate::generated::PFN_rfAcceptDrop = rfAcceptDrop;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
@@ -1072,6 +1121,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetPropertySchema", "owner"),
     ("rfBind", "owner"),
     ("rfInput", "owner"),
+    ("rfScrollTo", "owner"),
+    ("rfScrollIntoView", "owner"),
     ("rfAcceptDrop", "owner"),
     ("rfGetImeArea", "owner"),
     ("rfDumpTree", "owner"),

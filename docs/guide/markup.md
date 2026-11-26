@@ -46,7 +46,7 @@ The built-in types:
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
-| `image` | Pixels the app provides, or an image file. | `src`, `fit`, `placeholder`, `on-load`, `on-error` |
+| `image` | Pixels the app provides, or an image file. | `src`, `fit`, `playing`, `placeholder`, `on-load`, `on-error` |
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
@@ -114,7 +114,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 
 ### textarea
 
-A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` (markup content is not read: write `text`). Lines are separated by `\n`.
+A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` or write it between the tags: like HTML, the content keeps its spaces and line breaks (a line break right after `<textarea>` is dropped). Lines are separated by `\n`.
 
 ```html
 <textarea id="notes" placeholder="Write something" tab-inserts on-change="notes.edit" on-submit="notes.save" style="height: 120; padding: 8"/>
@@ -128,7 +128,11 @@ A multi-line field. It shares the editing core of `input`: caret, selection, und
 - Undo: Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y. Typing at one place merges into one step. Setting the text from code drops the history.
 - `tab-inserts` makes Tab type a tab character. Escape, then Tab, still leaves the field. Without it Tab moves the focus.
 - Pasted `\r\n` becomes `\n`. The accessibility role is `textbox` and it is marked multi-line.
-- Not yet: rich text or boxes inside it, and raw text between the tags.
+- End on a wrapped line goes to the end of that line, and the caret stays there.
+- Long texts stay fast: typing costs the same in a million lines. A text over 64 KB is written to `text` when you read it with `ui.get`, at the end of the edit, or on `ui.sync_field_text()`; call that before reading it through `ui.context()`.
+- A drag selection scrolls the field when the pointer leaves it; `ui.set_drag_scroll_speed(60.0, 10.0)` sets how fast (pixels per second, plus per pixel outside).
+- Rich text: `ui.set_rich_text(node, true)` turns on Ctrl+B, Ctrl+I, Ctrl+U and HTML paste. From code: `ui.field_toggle_style(node, FieldStyle::Bold)`, `field_set_color`, `field_set_link`, `field_html`, `set_field_html`. For the clipboard, `ui.copy_selection()` gives text and HTML, and `ui.paste(text, html)` takes them.
+- Not yet: boxes inside it.
 
 ```rust
 // from: crates/renderfi/examples/guide_forms.rs#notes-editor
@@ -176,7 +180,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 ```
 
 - `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
-- `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`.
+- `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
 
@@ -493,7 +497,7 @@ Rules to know:
 
 | attribute | meaning |
 |---|---|
-| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `none`. Default `auto`: from the type and handlers. |
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `terminal` (its `value-text` is the screen, its `caret-offset` the cursor), `table`, `grid`, `treegrid`, `row`, `cell`, `gridcell`, `columnheader`, `rowheader`, `none`. Default `auto`: from the type and handlers. |
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |
@@ -502,6 +506,11 @@ Rules to know:
 | `selected` | The item is selected (tree items, list options). |
 | `active-descendant` | The `id` of the item the user is on in a list that keeps the focus elsewhere: a combo box's input sets it to the highlighted suggestion, which a screen reader then reads as focused. |
 | `described-by` | The `id` of a node whose text describes this one (an error message, a hint). Screen readers read it after the name; `dump_accessibility` shows it as `description="..."`. |
+| `labelled-by` | The `id` of a node whose text names this one when it has no `label`. Screen readers also learn that the other node is its label (without it, the text just before a node with a value in a row is its label). |
+| `controls` | The `id`s (space separated) of the nodes this one changes: the panel of a tab, the list of a combo box. |
+| `caret-offset` | The caret of a node that shows text but is not a text field (a terminal's cursor), in characters of its `value-text`. -1: none. |
+| `row-count`, `col-count` | A table or grid: all its rows and columns, also those not made (a long list makes only the rows in view). -1: count the ones inside. A `tree` with `col-count` is a tree table. |
+| `row-index`, `col-index` | A row or cell of a table: its row and column, from 0. -1: its place among the rows, or in its row. |
 | `validity` | Set by form validation: `valid`, `invalid`, `user-invalid` (default `none`). CSS reads it as `:valid`, `:invalid` and `:user-invalid`. See [App kit](app-kit.md#form-validation). |
 
 `ui.accessible_name(node)` gives the name of one node, as the tree computes it.

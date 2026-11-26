@@ -25,6 +25,12 @@ pub(crate) const KIND_ZONE: u64 = 0;
 pub(crate) const KIND_COUNTER: u64 = 1;
 pub(crate) const KIND_EVENT: u64 = 2;
 pub(crate) const KIND_FRAME: u64 = 3;
+/// Ties the zone written just before it on the same lane to a frame:
+/// (the zone's start in ticks, the frame number).
+pub(crate) const KIND_WORK: u64 = 4;
+
+/// Frame marks made so far (see [`frame_number`]).
+static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 /// What a lane of the trace shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -36,6 +42,8 @@ pub enum LaneKind {
     Gpu,
     /// A tool's own work (the profiler viewer), kept apart from the app's.
     Tool,
+    /// A tool's own work on the GPU, kept apart from the app's GPU time.
+    GpuTool,
 }
 
 impl LaneKind {
@@ -46,6 +54,7 @@ impl LaneKind {
         match v {
             1 => LaneKind::Gpu,
             2 => LaneKind::Tool,
+            3 => LaneKind::GpuTool,
             _ => LaneKind::Thread,
         }
     }
@@ -355,35 +364,44 @@ pub fn end() {
     });
 }
 
-fn record(kind: u64, name: u32, value: f64) {
+fn record(kind: u64, name: u32, value: u64) {
     let now = clock::ticks();
-    let _ = LOCAL.try_with(|l| l.buf().push(now, value.to_bits(), meta(name, l.depth.get(), kind)));
+    let _ = LOCAL.try_with(|l| l.buf().push(now, value, meta(name, l.depth.get(), kind)));
 }
 
 /// Record a counter value. Use [`counter!`](crate::counter).
 pub fn counter_at(site: &'static Site, value: f64) {
-    record(KIND_COUNTER, site.id(), value);
+    record(KIND_COUNTER, site.id(), value.to_bits());
 }
 
 /// Record a counter value by name id (from [`intern`]).
 pub fn counter_id(name: u32, value: f64) {
     if crate::enabled() && name != 0 {
-        record(KIND_COUNTER, name, value);
+        record(KIND_COUNTER, name, value.to_bits());
     }
 }
 
 /// Record an instant event. Use [`event!`](crate::event).
 pub fn event_at(site: &'static Site, value: f64) {
-    record(KIND_EVENT, site.id(), value);
+    record(KIND_EVENT, site.id(), value.to_bits());
 }
 
 /// Mark the end of a frame on the calling thread. The collector cuts the
 /// trace into frames at these marks: a frame is the time from one mark to
 /// the next. Call it once per shown frame, after presenting.
 pub fn frame_mark() {
+    let number = FRAMES.fetch_add(1, Ordering::Relaxed);
     if crate::enabled() {
-        record(KIND_FRAME, 0, 0.0);
+        record(KIND_FRAME, 0, number);
     }
+}
+
+/// The number of the frame being made now: how many frame marks were made
+/// before (by any thread). Work done for this frame on another lane (the
+/// GPU) is tied to it with [`Lane::frame_zone`], so it shows under this
+/// frame even when it runs during a later one.
+pub fn frame_number() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
 }
 
 /// A lane that is not a thread: GPU work, or a tool's own work.
@@ -410,6 +428,17 @@ impl Lane {
     pub fn zone(&mut self, site: &'static Site, start_ns: u64, end_ns: u64, depth: u16) {
         if crate::enabled() {
             self.buf.push(clock::ns_to_ticks(start_ns), clock::ns_to_ticks(end_ns.max(start_ns)), meta(site.id(), depth, KIND_ZONE));
+        }
+    }
+
+    /// A zone of depth 0 that is the work of frame `frame` (a
+    /// [`frame_number`] taken when the work was made). The viewer counts it
+    /// in that frame, whenever it ran.
+    pub fn frame_zone(&mut self, site: &'static Site, start_ns: u64, end_ns: u64, frame: u64) {
+        if crate::enabled() {
+            let start = clock::ns_to_ticks(start_ns);
+            self.buf.push(start, clock::ns_to_ticks(end_ns.max(start_ns)), meta(site.id(), 0, KIND_ZONE));
+            self.buf.push(start, frame, meta(0, 0, KIND_WORK));
         }
     }
 

@@ -1,17 +1,20 @@
 //! Text editing for `input` and `textarea` nodes: caret, selection, typing,
 //! keys, mouse, undo.
 //!
-//! The text lives in the node's `text` property and every edit goes through
-//! `Context::set`, like any other change. Positions are byte offsets, moved
-//! by whole characters (a character and its combining marks move together,
-//! as in rf-text). Moves by line use the field's laid-out text
+//! The text lives in the field's buffer (`rf_text::TextBuffer`, kept in
+//! textfield.rs), which writes it to the node's `text` property. Positions
+//! are byte offsets, moved by whole characters (a character and its
+//! combining marks move together, as in rf-text). Character and word moves
+//! look only at the paragraphs around the caret, so they cost the same in
+//! a big text. Moves by line use the field's laid-out text
 //! (`NodeLayout::field`), so they follow wrapped lines. A one-line `input`
 //! is a field with one line: the same code serves both.
 
 use crate::input::{Action, DOUBLE_CLICK_TIME, DRAG_THRESHOLD, Key, Modifiers};
-use crate::{NodeId, Ui, atoms};
+use crate::{FieldStyle, NodeId, Ui, atoms};
 use rf_core::{Atom, Value};
-use rf_text::{TextBlock, grapheme};
+use rf_text::{RichText, TextBlock, TextBuffer, grapheme};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// What a click selected: a double click a word, a triple click a line.
@@ -39,11 +42,15 @@ pub(crate) struct EditState {
     pub unit_range: (usize, usize),
     /// Scroll the caret into view at the next frame.
     pub reveal: bool,
+    /// The caret is where a line wraps, drawn at the end of the wrapped
+    /// line (after End or a click right of it) rather than at the start of
+    /// the next line. Both are the same offset.
+    pub upstream: bool,
 }
 
 impl EditState {
     fn new(node: NodeId, caret: usize, anchor: usize) -> EditState {
-        EditState { node, caret, anchor, dragging: false, goal_x: None, unit: Unit::Char, unit_range: (caret, caret), reveal: true }
+        EditState { node, caret, anchor, dragging: false, goal_x: None, unit: Unit::Char, unit_range: (caret, caret), reveal: true, upstream: false }
     }
 
     pub fn selection(&self) -> (usize, usize) {
@@ -54,20 +61,21 @@ impl EditState {
 /// How an edit joins the undo history: runs of typing (or of deleting)
 /// at one place merge into one step.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Typing,
     Delete,
     Other,
 }
 
-/// One undo step: at `at`, `removed` was replaced by `inserted`.
-struct Step {
-    at: usize,
-    removed: String,
-    inserted: String,
+/// One undo step: at `at`, `removed` was replaced by `inserted` (with
+/// their styles; a change of style only replaces text with itself).
+pub(crate) struct Step {
+    pub at: usize,
+    pub removed: RichText,
+    pub inserted: RichText,
     /// Caret and anchor before the edit (undo puts them back).
-    before: (usize, usize),
-    kind: Kind,
+    pub before: (usize, usize),
+    pub kind: Kind,
 }
 
 /// The undo history of one field.
@@ -75,9 +83,10 @@ struct Step {
 pub(crate) struct History {
     undo: Vec<Step>,
     redo: Vec<Step>,
-    /// The text after the last edit. When the field's text is another
-    /// string, the app changed it: the history no longer fits and is dropped.
-    text: Option<Arc<str>>,
+    /// The version of the field's buffer it belongs to. When the app sets
+    /// another text the version grows: the history no longer fits and is
+    /// dropped.
+    version: u64,
     /// The caret moved since the last edit: the next edit starts a new step.
     sealed: bool,
 }
@@ -175,6 +184,43 @@ fn line_at(text: &str, i: usize) -> (usize, usize) {
     (a, b)
 }
 
+/// Run `f` (a function of a text and an offset in it, giving a range) on
+/// the paragraphs around `i` instead of the whole text. While its answer
+/// touches the edge of that window, the window grows. Returns the answer as
+/// offsets in the whole text.
+fn near(doc: &TextBuffer, i: usize, f: impl Fn(&str, usize) -> (usize, usize)) -> (usize, usize) {
+    let mut k = 1;
+    loop {
+        let (start, text) = doc.window(i, k);
+        let (a, b) = f(&text, i - start);
+        let open = (a == 0 && start > 0) || (b == text.len() && start + text.len() < doc.len());
+        if !open || k >= doc.paragraph_count() {
+            return (start + a, start + b);
+        }
+        k *= 8;
+    }
+}
+
+/// Like [`near`] for a function that gives one offset.
+fn near1(doc: &TextBuffer, i: usize, f: impl Fn(&str, usize) -> usize) -> usize {
+    near(doc, i, |t, j| {
+        let r = f(t, j);
+        (r, r)
+    })
+    .0
+}
+
+/// `i` clamped to the text and moved back to the start of the character
+/// (grapheme cluster) it is in. Clusters never cross a line break, so the
+/// paragraph of `i` is enough.
+fn fit(doc: &TextBuffer, i: usize) -> usize {
+    let i = i.min(doc.len());
+    match doc.paragraph(doc.paragraph_of(i)) {
+        Some((start, p)) => start + snap(&p.text, i - start),
+        None => 0,
+    }
+}
+
 /// `i` clamped to the text and moved back to the start of the character
 /// (grapheme cluster) it is in.
 fn snap(text: &str, i: usize) -> usize {
@@ -191,11 +237,27 @@ impl Ui {
         self.is_type(node, atoms::TEXTAREA)
     }
 
+    /// The `text` property (for a password, whose input always keeps it
+    /// up to date).
     fn text_of(&self, node: NodeId) -> Arc<str> {
         match self.ctx.get_set(node, atoms::TEXT) {
             Some(Value::String(s)) => s.clone(),
             _ => Arc::from(""),
         }
+    }
+
+    /// The text of a field: its buffer (textfield.rs), or one made from
+    /// the property when the app has just set another text.
+    pub(crate) fn doc_view(&self, node: NodeId) -> Cow<'_, TextBuffer> {
+        match self.frame.fields.synced(&self.ctx, node) {
+            Some(f) => Cow::Borrowed(&f.doc),
+            None => Cow::Owned(TextBuffer::new(&self.text_of(node))),
+        }
+    }
+
+    /// The field of `node`, its buffer brought in line with its property.
+    pub(crate) fn field(&mut self, node: NodeId) -> &mut crate::textfield::Field {
+        self.frame.fields.field(&self.ctx, node)
     }
 
     /// The laid-out text of a field (None while it shows its placeholder).
@@ -206,19 +268,21 @@ impl Ui {
     /// The edit state, with the caret and the anchor put back inside the
     /// text. The app may set the `text` of the field being edited (clear it,
     /// shorten it); the old offsets then point past its end.
-    fn fitted_edit(&self) -> Option<EditState> {
+    pub(crate) fn fitted_edit(&self) -> Option<EditState> {
         let e = self.input.edit?;
-        let text = self.text_of(e.node);
-        let fit = |i: usize| snap(&text, i);
-        let (caret, anchor) = (fit(e.caret), fit(e.anchor));
+        let doc = self.doc_view(e.node);
+        let (caret, anchor) = (fit(&doc, e.caret), fit(&doc, e.anchor));
         if (caret, anchor) == (e.caret, e.anchor) {
             return Some(e);
         }
-        Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, unit_range: (caret, caret), reveal: true, ..e })
+        Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, unit_range: (caret, caret), reveal: true, upstream: false, ..e })
     }
 
-    /// Like [`Ui::fitted_edit`], and keeps the fixed state.
-    fn edit_state(&mut self) -> Option<EditState> {
+    /// Like [`Ui::fitted_edit`], and keeps the fixed state (and the field's
+    /// buffer in line with its property).
+    pub(crate) fn edit_state(&mut self) -> Option<EditState> {
+        let node = self.input.edit?.node;
+        self.field(node);
         let e = self.fitted_edit()?;
         self.input.edit = Some(e);
         Some(e)
@@ -246,30 +310,39 @@ impl Ui {
         if self.is_password(e.node) { self.layout_offset(e, e.caret) } else { e.caret + self.input.preedit.len() }
     }
 
+    /// The caret of `e` in its layout: (x, line top, line height).
+    fn caret_in(&self, b: &TextBlock, e: &EditState) -> (f32, f32, f32) {
+        b.caret_at(self.caret_offset(e), e.upstream && self.input.preedit.is_empty())
+    }
+
     /// A field with `password` set: its layout holds one dot per character.
     pub(crate) fn is_password(&self, node: NodeId) -> bool {
         crate::frame::is_password(&self.ctx, node)
     }
 
     /// An offset in the layout as a text offset (see `layout_offset`).
-    fn text_offset(&self, node: NodeId, i: usize, text: &str) -> usize {
+    fn text_offset(&self, node: NodeId, i: usize) -> usize {
         if self.is_password(node) {
-            return crate::frame::unmask_offset(text, i);
+            return crate::frame::unmask_offset(&self.text_of(node), i);
         }
         let pre = self.preedit_in(node);
         let i = match self.input.edit {
             Some(e) if pre > 0 && i > e.caret => i.saturating_sub(pre).max(e.caret),
             _ => i,
         };
-        snap(text, i)
+        fit(&self.doc_view(node), i)
     }
 
-    /// Byte offset under a point, from the last layout.
-    fn offset_at(&self, node: NodeId, x: f32, y: f32) -> usize {
-        let (Some(l), Some(b)) = (self.frame.layout(node), self.field_text(node)) else { return 0 };
+    /// Byte offset under a window point, from the last layout, and whether
+    /// it is the end of a wrapped line (see `EditState::upstream`). The
+    /// scrolling and transforms of the field and of the nodes above it are
+    /// undone first.
+    fn offset_at(&self, node: NodeId, x: f32, y: f32) -> (usize, bool) {
+        let Some(b) = self.field_text(node) else { return (0, false) };
+        let (px, py) = self.frame.point_in(&self.ctx, &self.input.scroll, node, x, y);
         let (sx, sy) = self.scroll_offset(node);
-        let i = b.hit_test(x - l.content.x + sx, y - l.content.y + sy);
-        self.text_offset(node, i, &self.text_of(node))
+        let (i, upstream) = b.hit(px + sx, py + sy);
+        (self.text_offset(node, i), upstream)
     }
 
     /// Lay out what changed before a move that needs the lines (the text
@@ -295,17 +368,17 @@ impl Ui {
             self.stop_edit();
             return;
         };
-        let at = self.offset_at(n, x, y);
+        self.field(n);
+        let (at, upstream) = self.offset_at(n, x, y);
         let now = self.now();
         let clicks = match self.input.text_clicks {
             Some((m, c, t, (px, py))) if m == n && now - t <= DOUBLE_CLICK_TIME && (x - px).hypot(y - py) <= DRAG_THRESHOLD => c % 3 + 1,
             _ => 1,
         };
         self.input.text_clicks = Some((n, clicks, now, (x, y)));
-        let text = self.text_of(n);
         let (unit, range) = match clicks {
-            2 => (Unit::Word, word_at(&text, at)),
-            3 => (Unit::Line, line_at(&text, at)),
+            2 => (Unit::Word, near(&self.doc_view(n), at, word_at)),
+            3 => (Unit::Line, near(&self.doc_view(n), at, line_at)),
             _ => (Unit::Char, (at, at)),
         };
         let old = self.input.edit;
@@ -319,6 +392,7 @@ impl Ui {
         s.dragging = true;
         s.unit = unit;
         s.unit_range = range;
+        s.upstream = upstream && unit == Unit::Char;
         self.seal_history(n);
         self.input.edit = Some(s);
         self.frame.invalidate_paint();
@@ -326,19 +400,19 @@ impl Ui {
 
     pub(crate) fn edit_drag(&mut self, x: f32, y: f32) {
         let Some(e) = self.input.edit.filter(|e| e.dragging) else { return };
-        let at = self.offset_at(e.node, x, y);
+        let (at, mut upstream) = self.offset_at(e.node, x, y);
         let (caret, anchor) = match e.unit {
             Unit::Char => (at, e.anchor),
             unit => {
                 // whole words or lines, keeping the first one selected
-                let text = self.text_of(e.node);
-                let r = if unit == Unit::Word { word_at(&text, at) } else { line_at(&text, at) };
+                upstream = false;
+                let r = near(&self.doc_view(e.node), at, if unit == Unit::Word { word_at } else { line_at });
                 let (a, b) = e.unit_range;
                 if at < a { (r.0, b) } else { (r.1.max(b), a) }
             }
         };
-        if (caret, anchor) != (e.caret, e.anchor) {
-            self.input.edit = Some(EditState { caret, anchor, goal_x: None, ..e });
+        if (caret, anchor, upstream) != (e.caret, e.anchor, e.upstream) {
+            self.input.edit = Some(EditState { caret, anchor, upstream, goal_x: None, ..e });
             self.frame.invalidate_paint();
         }
     }
@@ -350,15 +424,24 @@ impl Ui {
         self.input.autoscroll = None;
     }
 
+    /// How fast a drag selection scrolls its field when the pointer is
+    /// outside it: `base` pixels per second, plus `per_px` for each pixel
+    /// the pointer is out. The default is 60 and 10.
+    pub fn set_drag_scroll_speed(&mut self, base: f32, per_px: f32) {
+        self.input.drag_scroll = crate::input::DragScroll(base.max(0.0), per_px.max(0.0));
+    }
+
     /// While a drag selection is outside the field, scroll towards the
     /// pointer (faster the further out it is) and extend the selection.
     /// Runs every update; `is_animating` stays true meanwhile.
     pub(crate) fn edit_autoscroll(&mut self) {
-        let over = |p: f32, lo: f32, size: f32| if p < lo { p - lo } else if p > lo + size { p - lo - size } else { 0.0 };
+        let over = |p: f32, size: f32| if p < 0.0 { p } else if p > size { p - size } else { 0.0 };
         let target = self.input.edit.filter(|e| e.dragging).and_then(|e| {
             let (px, py) = self.input.pointer?;
             let c = self.frame.layout(e.node)?.content;
-            Some((e.node, px, py, over(px, c.x, c.width), over(py, c.y, c.height)))
+            // the pointer as seen from the field (scrolled or moved containers undone)
+            let (lx, ly) = self.frame.point_in(&self.ctx, &self.input.scroll, e.node, px, py);
+            Some((e.node, px, py, over(lx, c.width), over(ly, c.height)))
         });
         let Some((node, px, py, ox, oy)) = target.filter(|t| t.3 != 0.0 || t.4 != 0.0) else {
             self.input.autoscroll = None;
@@ -367,7 +450,8 @@ impl Ui {
         let now = self.now();
         let dt = self.input.autoscroll.map_or(0.0, |t| (now - t).clamp(0.0, 0.1)) as f32;
         self.input.autoscroll = Some(now);
-        let speed = |o: f32| if o == 0.0 { 0.0 } else { o.signum() * (o.abs() * 10.0 + 60.0) * dt };
+        let crate::input::DragScroll(base, per_px) = self.input.drag_scroll;
+        let speed = |o: f32| if o == 0.0 { 0.0 } else { o.signum() * (o.abs() * per_px + base) * dt };
         let (sx, sy) = self.scroll_offset(node);
         self.set_scroll_offset(node, sx + speed(ox), sy + speed(oy));
         self.edit_drag(px, py);
@@ -376,27 +460,30 @@ impl Ui {
     /// Show an IME composition at the caret (empty clears it). Needs a relayout:
     /// the field's text changes size.
     pub(crate) fn set_preedit(&mut self, text: String) {
-        if self.input.edit.is_none() || text == self.input.preedit {
+        let Some(e) = self.input.edit else { return };
+        if text == self.input.preedit {
             return;
         }
         self.input.preedit = text;
         if let Some(e) = self.input.edit.as_mut() {
             e.reveal = true;
         }
-        self.frame.invalidate();
+        // a textarea lays out only the paragraph of the caret again (textfield.rs)
+        self.ctx.mark_layout_dirty(e.node);
     }
 
     /// Where the caret is, in window coordinates (logical): the place for an
     /// input method's candidate window. For a focused native widget: the
     /// area it gave with `WidgetCx::set_ime_area`. Else, while no field is
-    /// edited, the area set with [`Ui::set_ime_area`]; else None.
+    /// edited, the area set with [`Ui::set_ime_area`]; else None. Scrolled
+    /// and transformed containers around the field are taken into account.
     pub fn ime_area(&self) -> Option<crate::Rect> {
         let Some(e) = self.input.edit else { return self.native_ime_area().or(self.input.ime_area) };
         let l = self.frame.layout(e.node)?;
         let b = l.field.as_ref()?;
-        let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(self.caret_offset(&e)) };
+        let (x, top, h) = if l.placeholder { (0.0, 0.0, b.height) } else { self.caret_in(b, &e) };
         let (sx, sy) = self.scroll_offset(e.node);
-        Some(crate::Rect::new(l.content.x + x - sx, l.content.y + top - sy, 2.0, h))
+        Some(self.frame.rect_out(&self.ctx, &self.input.scroll, e.node, crate::Rect::new(x - sx, top - sy, 2.0, h)))
     }
 
     /// The IME area of a view that takes typed text its own way (a terminal
@@ -418,25 +505,36 @@ impl Ui {
         let s = if self.is_textarea(node) {
             EditState { reveal: false, ..EditState::new(node, 0, 0) }
         } else {
-            EditState::new(node, self.text_of(node).len(), 0)
+            EditState::new(node, self.field(node).doc.len(), 0)
         };
         self.input.edit = Some(s);
         self.frame.invalidate_paint();
     }
 
-    /// Stop editing (the text stays as it is). A one-line field shows its
-    /// start again.
+    /// Stop editing (the text stays as it is, and is written to the `text`
+    /// property). A one-line field shows its start again.
     pub fn stop_edit(&mut self) {
         let Some(e) = self.input.edit.take() else { return };
         if !self.input.preedit.is_empty() {
             self.input.preedit.clear();
-            self.frame.invalidate();
+            self.ctx.mark_layout_dirty(e.node);
         }
         if !self.is_textarea(e.node) {
             self.input.scroll.remove(&e.node);
         }
+        self.frame.fields.sync(&mut self.ctx, e.node);
         self.input.autoscroll = None;
+        self.input.typing = None;
         self.frame.invalidate_paint();
+    }
+
+    /// Write the text of every field whose `text` property is behind its
+    /// buffer. A long text (over 64 KB) is not written after each edit, so
+    /// typing stays fast; [`Ui::get`] and the end of the edit see the new
+    /// text anyway. Call this before reading `text` through
+    /// [`Ui::context`] or another thread.
+    pub fn sync_field_text(&mut self) {
+        self.frame.fields.sync_all(&mut self.ctx);
     }
 
     /// The node being edited, if any.
@@ -452,17 +550,55 @@ impl Ui {
         })
     }
 
+    /// Selects the bytes `start..end` of a text field (equal: only the
+    /// caret there), as a user would: the field gets the focus and is
+    /// edited. Offsets are clamped and snap to whole characters. A screen
+    /// reader moves the caret with this.
+    pub fn select_text(&mut self, node: NodeId, start: usize, end: usize) {
+        if self.editing() != Some(node) {
+            self.focus(Some(node));
+        }
+        let Some(e) = self.input.edit.filter(|e| e.node == node) else { return };
+        let text = self.text_of(node);
+        let (anchor, caret) = (snap(&text, start.min(text.len())), snap(&text, end.min(text.len())));
+        self.seal_history(node);
+        self.input.edit = Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, reveal: true, ..e });
+        self.frame.invalidate_paint();
+    }
+
     /// The selected text, for copy (the app owns the clipboard).
     pub fn selected_text(&self) -> Option<String> {
         let (n, a, b) = self.selection()?;
         // a password is never copied
-        (a < b && !self.is_password(n)).then(|| self.text_of(n)[a..b].to_string())
+        (a < b && !self.is_password(n)).then(|| self.doc_view(n).slice(a, b))
+    }
+
+    /// `s` in the style that typing at `at` gives: the style chosen at the
+    /// caret (see [`Ui::field_toggle_style`]), else that of the character
+    /// before (without its link).
+    pub(crate) fn styled(&self, e: &EditState, at: usize, s: &str) -> RichText {
+        let mut t = RichText::default();
+        t.push(s, &self.typing_attrs(e, at));
+        t
+    }
+
+    /// The style typing at `at` gives (see [`Ui::styled`]).
+    pub(crate) fn typing_attrs(&self, e: &EditState, at: usize) -> rf_text::Attrs {
+        match &self.input.typing {
+            Some((c, t)) if *c == e.caret => t.clone(),
+            _ => {
+                let mut a = self.doc_view(e.node).attrs_at(at);
+                a.link = None;
+                a
+            }
+        }
     }
 
     /// Replace the selection with `s` (typing, paste). An input drops line
     /// breaks and control characters; a textarea keeps line breaks (as
     /// `\n`) and tabs.
     pub fn insert_text(&mut self, s: &str) -> Vec<Action> {
+        self.input.serial += 1; // pasted text is input too (see `input_serial`)
         let Some(e) = self.edit_state() else { return Vec::new() };
         let clean: String = if self.is_textarea(e.node) {
             s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect()
@@ -475,42 +611,42 @@ impl Ui {
         }
         // one typed character joins the typing run; a paste is a step of its own
         let typed = clean.chars().count() == 1 && clean != "\n";
-        self.replace(e, (a, b), &clean, if typed { Kind::Typing } else { Kind::Other })
+        let t = self.styled(&e, a, &clean);
+        self.replace(e, (a, b), &t, if typed { Kind::Typing } else { Kind::Other })
     }
 
     /// The one way text changes: replace `from..to` with `insert`, record it
     /// for undo, put the caret after it.
-    fn replace(&mut self, e: EditState, (from, to): (usize, usize), insert: &str, kind: Kind) -> Vec<Action> {
-        let text = self.text_of(e.node);
-        let mut new = String::with_capacity(text.len() - (to - from) + insert.len());
-        new.push_str(&text[..from]);
-        new.push_str(insert);
-        new.push_str(&text[to..]);
-        let step = Step { at: from, removed: text[from..to].to_string(), inserted: insert.to_string(), before: (e.caret, e.anchor), kind };
-        self.record(e.node, &text, step);
+    pub(crate) fn replace(&mut self, e: EditState, (from, to): (usize, usize), insert: &RichText, kind: Kind) -> Vec<Action> {
+        let f = self.field(e.node);
+        let removed = f.doc.slice_rich(from, to);
+        let version = f.version;
+        let change = f.doc.replace(from, to, insert);
+        let step = Step { at: from, removed, inserted: insert.clone(), before: (e.caret, e.anchor), kind };
+        self.record(e.node, version, step);
         let caret = from + insert.len();
-        self.set_field_text(e, new, (caret, caret))
+        self.input.edit = Some(EditState { caret, anchor: caret, goal_x: None, unit: Unit::Char, reveal: true, upstream: false, ..e });
+        self.field_changed(e.node, change, true)
     }
 
-    fn set_field_text(&mut self, e: EditState, new: String, (caret, anchor): (usize, usize)) -> Vec<Action> {
-        let _ = self.ctx.set(e.node, atoms::TEXT, new);
-        let text = self.text_of(e.node);
-        if let Some(h) = self.input.history.get_mut(&e.node) {
-            h.text = Some(text);
-        }
-        self.input.edit = Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, reveal: true, ..e });
+    /// After the buffer of `node` changed: lay out and paint again, write
+    /// the property (see `textfield.rs`), and send `on-change`.
+    pub(crate) fn field_changed(&mut self, node: NodeId, change: rf_text::Change, text_changed: bool) -> Vec<Action> {
+        let eager = !self.is_textarea(node);
+        self.frame.fields.edited(&mut self.ctx, node, change, text_changed, eager);
         self.frame.invalidate_paint();
-        self.handler(e.node, atoms::ON_CHANGE, "change").into_iter().collect()
+        self.handler(node, atoms::ON_CHANGE, "change").into_iter().collect()
     }
 
-    /// Add an edit to the undo history of `node` (`old` is the text before it).
-    fn record(&mut self, node: NodeId, old: &Arc<str>, step: Step) {
+    /// Add an edit to the undo history of `node` (`version`: of the field's
+    /// buffer before the edit).
+    pub(crate) fn record(&mut self, node: NodeId, version: u64, step: Step) {
         if self.input.history.len() > 32 && !self.input.history.contains_key(&node) {
             self.input.history.retain(|n, _| self.ctx.node(*n).is_some());
         }
         let h = self.input.history.entry(node).or_default();
-        if !h.text.as_ref().is_some_and(|t| Arc::ptr_eq(t, old)) {
-            *h = History::default();
+        if h.version != version {
+            *h = History { version, ..History::default() };
         }
         h.redo.clear();
         let merged = !h.sealed
@@ -518,18 +654,20 @@ impl Ui {
                 Some(last) if last.kind == step.kind => match step.kind {
                     // typing on where the last typing ended
                     Kind::Typing if step.removed.is_empty() && last.at + last.inserted.len() == step.at => {
-                        last.inserted.push_str(&step.inserted);
+                        last.inserted.push_rich(&step.inserted);
                         true
                     }
                     // Backspace just before the last deletion
                     Kind::Delete if step.at + step.removed.len() == last.at => {
-                        last.removed.insert_str(0, &step.removed);
+                        let mut r = step.removed.clone();
+                        r.push_rich(&last.removed);
+                        last.removed = r;
                         last.at = step.at;
                         true
                     }
                     // Delete at the same place
                     Kind::Delete if step.at == last.at => {
-                        last.removed.push_str(&step.removed);
+                        last.removed.push_rich(&step.removed);
                         true
                     }
                     _ => false,
@@ -547,25 +685,25 @@ impl Ui {
 
     /// Ctrl+Z: take back the last step.
     fn undo(&mut self, redo: bool) -> Vec<Action> {
-        let Some(e) = self.input.edit else { return Vec::new() };
-        let text = self.text_of(e.node);
-        let Some(h) = self.input.history.get_mut(&e.node).filter(|h| h.text.as_ref().is_some_and(|t| Arc::ptr_eq(t, &text))) else {
-            return Vec::new();
-        };
+        let Some(e) = self.edit_state() else { return Vec::new() };
+        let version = self.field(e.node).version;
+        let Some(h) = self.input.history.get_mut(&e.node).filter(|h| h.version == version) else { return Vec::new() };
         let Some(s) = (if redo { h.redo.pop() } else { h.undo.pop() }) else { return Vec::new() };
-        let (gone, put) = if redo { (&s.removed, &s.inserted) } else { (&s.inserted, &s.removed) };
-        let new = format!("{}{put}{}", &text[..s.at], &text[s.at + gone.len()..]);
-        let sel = if redo { (s.at + put.len(), s.at + put.len()) } else { s.before };
         h.sealed = true;
-        if redo { h.undo.push(s) } else { h.redo.push(s) }
-        self.set_field_text(e, new, sel)
+        let (gone, put) = if redo { (&s.removed, &s.inserted) } else { (&s.inserted, &s.removed) };
+        let change = self.field(e.node).doc.replace(s.at, s.at + gone.len(), put);
+        let sel = if redo { (s.at + put.len(), s.at + put.len()) } else { s.before };
+        if let Some(h) = self.input.history.get_mut(&e.node) {
+            if redo { h.undo.push(s) } else { h.redo.push(s) }
+        }
+        self.input.edit = Some(EditState { caret: sel.0, anchor: sel.1, goal_x: None, unit: Unit::Char, reveal: true, upstream: false, ..e });
+        self.field_changed(e.node, change, true)
     }
 
     /// Keys while a field is being edited. Returns actions (change, submit).
     pub(crate) fn edit_key(&mut self, key: &Key, mods: Modifiers) -> Vec<Action> {
         let Some(e) = self.edit_state() else { return Vec::new() };
         let multi = self.is_textarea(e.node);
-        let text = self.text_of(e.node);
         let (a, b) = e.selection();
         let word = mods.ctrl || mods.alt;
         // in a password, word moves go to the ends: they would tell where the words are
@@ -579,26 +717,41 @@ impl Ui {
         if ctrl('y') {
             return self.undo(true);
         }
+        if self.field(e.node).rich {
+            let style = [('b', FieldStyle::Bold), ('i', FieldStyle::Italic), ('u', FieldStyle::Underline)].into_iter().find(|&(c, _)| ctrl(c));
+            if let Some((_, style)) = style {
+                self.field_toggle_style(e.node, style);
+                return self.handler(e.node, atoms::ON_CHANGE, "change").into_iter().collect();
+            }
+        }
         match key {
             Key::Escape => {
                 self.stop_edit();
                 return Vec::new();
             }
-            Key::Enter if multi && !mods.ctrl => return self.replace(e, (a, b), "\n", Kind::Other),
+            Key::Enter if multi && !mods.ctrl => {
+                let t = self.styled(&e, a, "\n");
+                return self.replace(e, (a, b), &t, Kind::Other);
+            }
             Key::Enter => return self.handler(e.node, atoms::ON_SUBMIT, "submit").into_iter().collect(),
-            Key::Tab if multi => return self.replace(e, (a, b), "\t", Kind::Typing),
+            Key::Tab if multi => {
+                let t = self.styled(&e, a, "\t");
+                return self.replace(e, (a, b), &t, Kind::Typing);
+            }
             Key::Backspace | Key::Delete => {
+                let doc = self.doc_view(e.node);
                 let (from, to) = if a != b {
                     (a, b)
                 } else if *key == Key::Backspace {
-                    (if word { prev_word(&text, a) } else { prev(&text, a) }, a)
+                    (if word { near1(&doc, a, prev_word) } else { near1(&doc, a, prev) }, a)
                 } else {
-                    (a, if word { next_word(&text, a) } else { next(&text, a) })
+                    (a, if word { near1(&doc, a, next_word) } else { near1(&doc, a, next) })
                 };
+                drop(doc);
                 if from == to {
                     return Vec::new();
                 }
-                return self.replace(e, (from, to), "", if a != b { Kind::Other } else { Kind::Delete });
+                return self.replace(e, (from, to), &RichText::default(), if a != b { Kind::Other } else { Kind::Delete });
             }
             _ => {}
         }
@@ -606,25 +759,32 @@ impl Ui {
         if vertical || (matches!(key, Key::Home | Key::End) && !mods.ctrl) {
             self.fresh_layout();
         }
+        let len = self.doc_view(e.node).len();
         let mut goal_x = None;
+        let mut upstream = false;
         let (caret, anchor) = match key {
-            _ if ctrl('a') => (text.len(), 0),
+            _ if ctrl('a') => (len, 0),
             Key::Left if a != b && !mods.shift => (a, a),
             Key::Right if a != b && !mods.shift => (b, b),
-            Key::Left => (if word { prev_word(&text, e.caret) } else { prev(&text, e.caret) }, e.anchor),
-            Key::Right => (if word { next_word(&text, e.caret) } else { next(&text, e.caret) }, e.anchor),
+            Key::Left => (if word { near1(&self.doc_view(e.node), e.caret, prev_word) } else { near1(&self.doc_view(e.node), e.caret, prev) }, e.anchor),
+            Key::Right => (if word { near1(&self.doc_view(e.node), e.caret, next_word) } else { near1(&self.doc_view(e.node), e.caret, next) }, e.anchor),
             Key::Home if mods.ctrl => (0, e.anchor),
-            Key::End if mods.ctrl => (text.len(), e.anchor),
-            Key::Home | Key::End => (self.line_edge(&e, *key == Key::End, &text), e.anchor),
+            Key::End if mods.ctrl => (len, e.anchor),
+            Key::Home | Key::End => {
+                let (to, up) = self.line_edge(&e, *key == Key::End);
+                upstream = up;
+                (to, e.anchor)
+            }
             Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
-                let (to, gx) = self.vertical(&e, key, &text);
+                let (to, gx, up) = self.vertical(&e, key);
                 goal_x = gx;
+                upstream = up;
                 (to, e.anchor)
             }
             _ => return Vec::new(),
         };
         let anchor = if mods.shift || ctrl('a') { anchor } else { caret };
-        let s = EditState { caret, anchor, goal_x, unit: Unit::Char, reveal: true, ..e };
+        let s = EditState { caret, anchor, goal_x, upstream, unit: Unit::Char, reveal: true, ..e };
         self.seal_history(e.node);
         if s != e {
             self.input.edit = Some(s);
@@ -634,26 +794,28 @@ impl Ui {
     }
 
     /// Home and End: the start or end of the visual line of the caret.
-    /// End on a wrapped line stops before its last character (the space it
-    /// wraps at), because the line's end offset is drawn on the next line.
-    fn line_edge(&self, e: &EditState, end: bool, text: &str) -> usize {
-        let line = self.field_text(e.node).and_then(|b| b.line_of(self.layout_offset(e, e.caret)));
+    /// End on a wrapped line goes to its end, and the caret stays there
+    /// (`upstream`) instead of showing at the start of the next line.
+    fn line_edge(&self, e: &EditState, end: bool) -> (usize, bool) {
+        let line = self.field_text(e.node).and_then(|b| b.line_of(self.layout_offset(e, e.caret), e.upstream));
         match line {
-            Some(ln) => self.text_offset(e.node, if !end { ln.start } else if ln.soft { ln.last_unit } else { ln.end }, text),
-            None if end => text.len(),
-            None => 0,
+            Some(ln) if end => (self.text_offset(e.node, ln.end), ln.soft),
+            Some(ln) => (self.text_offset(e.node, ln.start), false),
+            None if end => (self.doc_view(e.node).len(), false),
+            None => (0, false),
         }
     }
 
     /// Up, Down, PageUp and PageDown: the place one line or one view above or
     /// below, at the x the caret keeps. Past the first or last line: the
     /// start or end of the text. A page also scrolls the view by a page.
-    fn vertical(&mut self, e: &EditState, key: &Key, text: &str) -> (usize, Option<f32>) {
+    fn vertical(&mut self, e: &EditState, key: &Key) -> (usize, Option<f32>, bool) {
         let up = matches!(key, Key::Up | Key::PageUp);
+        let len = self.doc_view(e.node).len();
         let (Some(b), Some(view)) = (self.field_text(e.node), self.frame.layout(e.node).map(|l| l.content.height)) else {
-            return (if up { 0 } else { text.len() }, None);
+            return (if up { 0 } else { len }, None, false);
         };
-        let (x, top, h) = b.caret(self.layout_offset(e, e.caret));
+        let (x, top, h) = b.caret_at(self.layout_offset(e, e.caret), e.upstream);
         let gx = e.goal_x.unwrap_or(x);
         let page = (view - h).max(h);
         let y = match key {
@@ -666,14 +828,15 @@ impl Ui {
             let (sx, sy) = self.scroll_offset(e.node);
             self.set_scroll_offset(e.node, sx, if up { sy - page } else { sy + page });
         }
-        let to = if y < 0.0 {
-            0
+        let (to, upstream) = if y < 0.0 {
+            (0, false)
         } else if y >= b.height {
-            text.len()
+            (len, false)
         } else {
-            self.text_offset(e.node, b.hit_test(gx, y), text)
+            let (i, upstream) = b.hit(gx, y);
+            (self.text_offset(e.node, i), upstream)
         };
-        (to, Some(gx))
+        (to, Some(gx), upstream)
     }
 
     /// Tab types a tab in the edited field (a textarea with `tab-inserts`).
@@ -694,7 +857,7 @@ impl Ui {
         }
         let (vw, vh) = (l.content.width.max(1.0), l.content.height.max(1.0));
         let (x, top, h) = match self.field_text(e.node) {
-            Some(b) => b.caret(self.caret_offset(&e)),
+            Some(b) => self.caret_in(&b, &e),
             None => (0.0, 0.0, 0.0),
         };
         let (mut sx, mut sy) = self.scroll_offset(e.node);
@@ -760,7 +923,22 @@ mod tests {
         assert_eq!(word_at(t, 13), (13, 14), "punctuation is a word of its own");
         assert_eq!(line_at(t, 2), (0, 7));
         assert_eq!(line_at(t, 10), (8, t.len()));
-        assert_eq!(snap("é", 1), 0);
+        assert_eq!(fit(&TextBuffer::new("é"), 1), 0);
+    }
+
+    #[test]
+    fn moves_look_at_the_paragraphs_near_the_caret() {
+        // the window grows until the answer is inside it
+        let doc = TextBuffer::new("one two
+
+
+
+three");
+        assert_eq!(near1(&doc, 10, prev_word), 4, "back over three empty lines to the word");
+        assert_eq!(near1(&doc, 7, next_word), 16, "on over the empty lines");
+        assert_eq!(near(&doc, 12, word_at), (11, 16));
+        assert_eq!(near(&doc, 9, line_at), (9, 9));
+        assert_eq!(near1(&doc, 8, prev), 7);
     }
 
     #[test]

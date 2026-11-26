@@ -56,7 +56,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, slider: NodeId) -> Result<(), Error> 
 
 impl Widgets {
     /// Change the value from the user: snap, show, and send `on-change` if it changed.
-    fn set_slider(&mut self, ui: &mut Ui, slider: NodeId, v: f64) -> Result<(), Error> {
+    pub(crate) fn set_slider(&mut self, ui: &mut Ui, slider: NodeId, v: f64) -> Result<(), Error> {
         let (min, max, step) = range(ui, &self.n, slider);
         let v = snap(v, min, max, step);
         if v == value(ui, slider) {

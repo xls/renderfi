@@ -4,6 +4,9 @@
 //! startup (usually [`Registry::standard`]) and add their own providers.
 //! Nothing loads code at run time.
 
+use crate::anim::{AnimatedImage, AnimationDecoder, Still};
+use crate::color::ColorMode;
+use crate::deep::{DeepImage, ToneMap};
 use crate::image::{Error, ImageBuf, ImageMeta, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -115,13 +118,23 @@ pub fn extension_of(path: &Path) -> Option<String> {
 pub struct DecodeOptions {
     /// Lets the caller give up on a decode that is no longer needed.
     pub cancel: CancelToken,
+    /// Convert colour profiles to sRGB (the default) or keep raw values.
+    pub color: ColorMode,
+    /// How HDR data becomes 8 bits (only data above 1.0 is mapped).
+    pub tone_map: ToneMap,
 }
 
 impl DecodeOptions {
     /// Options with a cancel token.
     pub fn with_cancel(cancel: CancelToken) -> DecodeOptions {
-        DecodeOptions { cancel }
+        DecodeOptions { cancel, ..DecodeOptions::default() }
     }
+}
+
+/// A decoded still image or an opened animation (see [`Registry::load`]).
+pub enum Loaded<'a> {
+    Still(ImageBuf),
+    Animated(Box<dyn AnimationDecoder + 'a>),
 }
 
 /// Reads one or more file formats.
@@ -156,6 +169,19 @@ pub trait DecoderProvider: Send + Sync {
     /// Decode the file, upright (any stored orientation applied). Must be
     /// safe to call from several threads at once.
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf>;
+
+    /// Decode keeping more than 8 bits per sample, when the file has them
+    /// (16-bit PNG, HDR...). `None` (the default) means the format has no
+    /// deep data; [`Registry::decode_deep`] then widens the 8-bit image.
+    fn decode_deep(&self, _source: &Source<'_>, _options: &DecodeOptions) -> Result<Option<DeepImage>> {
+        Ok(None)
+    }
+
+    /// The frames of an animated file. `None` (the default) for still
+    /// images and formats without animation.
+    fn decode_animation<'a>(&self, _source: &Source<'a>, _options: &DecodeOptions) -> Result<Option<Box<dyn AnimationDecoder + 'a>>> {
+        Ok(None)
+    }
 }
 
 /// Settings for one encode call.
@@ -209,12 +235,15 @@ impl Registry {
         let mut r = Registry::new();
         r.add_decoder(Arc::new(PngDecoder));
         r.add_decoder(Arc::new(JpegDecoder));
+        r.add_decoder(Arc::new(GifDecoder));
         r.add_decoder(Arc::new(BmpDecoder));
         r.add_decoder(Arc::new(IcoDecoder));
         r.add_decoder(Arc::new(QoiDecoder));
         r.add_decoder(Arc::new(PsdDecoder));
+        r.add_decoder(Arc::new(TiffDecoder));
         r.add_decoder(Arc::new(HdrDecoder));
         r.add_decoder(Arc::new(DdsDecoder));
+        r.add_decoder(Arc::new(WebpDecoder));
         r.add_decoder(Arc::new(TgaDecoder));
         r.add_encoder(Arc::new(crate::bmp::BmpEncoder));
         r
@@ -313,6 +342,42 @@ impl Registry {
     pub fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
         self.run(source, |p| p.decode(source, options))
+    }
+
+    /// Decode a source keeping 16-bit or float samples when the file has
+    /// them; other files come back as `Rgba16` widened from 8 bits.
+    pub fn decode_deep(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<DeepImage> {
+        options.cancel.check()?;
+        self.run(source, |p| match p.decode_deep(source, options)? {
+            Some(img) => Ok(img),
+            None => Ok(DeepImage::from_image(&p.decode(source, options)?)),
+        })
+    }
+
+    /// The frames of a source, one by one. A still image gives one frame.
+    pub fn animation<'a>(&self, source: &Source<'a>, options: &DecodeOptions) -> Result<Box<dyn AnimationDecoder + 'a>> {
+        options.cancel.check()?;
+        self.run(source, |p| match p.decode_animation(source, options)? {
+            Some(dec) => Ok(dec),
+            None => Ok(Box::new(Still::new(p.decode(source, options)?)) as Box<dyn AnimationDecoder + 'a>),
+        })
+    }
+
+    /// Decode a still image, or open an animation (a file with more than
+    /// one frame) without decoding its frames yet. Players use this: still
+    /// images are not copied into a one-frame animation.
+    pub fn load<'a>(&self, source: &Source<'a>, options: &DecodeOptions) -> Result<Loaded<'a>> {
+        options.cancel.check()?;
+        self.run(source, |p| match p.decode_animation(source, options)? {
+            Some(dec) if dec.frame_count() > 1 => Ok(Loaded::Animated(dec)),
+            _ => Ok(Loaded::Still(p.decode(source, options)?)),
+        })
+    }
+
+    /// Decode every frame of a source (one frame for a still image).
+    pub fn decode_animated(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<AnimatedImage> {
+        let mut dec = self.animation(source, options)?;
+        crate::util::guard("animation", || AnimatedImage::from_decoder(dec.as_mut(), &options.cancel))
     }
 
     fn run<T>(&self, source: &Source<'_>, f: impl Fn(&dyn DecoderProvider) -> Result<T>) -> Result<T> {
