@@ -137,6 +137,21 @@ fn mutated_files_never_panic() {
                     Ok(Err(_)) => {}
                     Err(_) => panic!("{name}: mutation {i} panicked in {}: {bytes:02X?}", p.id()),
                 }
+                // the deep and animated paths of the same file
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    if let Ok(Some(img)) = p.decode_deep(&src, &opts) {
+                        assert_eq!(img.samples().len(), (img.width() * img.height() * 4) as usize);
+                    }
+                    if let Ok(Some(mut anim)) = p.decode_animation(&src, &opts) {
+                        for _ in 0..64 {
+                            match anim.next_frame() {
+                                Ok(Some(f)) => assert_eq!((f.image.width(), f.image.height()), (anim.width(), anim.height())),
+                                _ => break,
+                            }
+                        }
+                    }
+                }));
+                assert!(r.is_ok(), "{name}: mutation {i} panicked in {} (deep or animation): {bytes:02X?}", p.id());
             }
         }
     }
@@ -148,7 +163,7 @@ fn mutated_files_never_panic() {
 fn every_prefix_fails_cleanly() {
     // All truncations of a few files, including the empty file.
     let reg = Registry::standard();
-    for name in ["g420.jpg", "gprog.jpg", "c3d4i.png", "c6d16.png"] {
+    for name in ["g420.jpg", "gprog.jpg", "c3d4i.png", "c6d16.png", "anim.gif", "anim.png"] {
         let file = data(name);
         for cut in 0..file.len() {
             let src = Source::from_bytes(&file[..cut], Some(name.into()));

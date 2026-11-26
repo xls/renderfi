@@ -8,10 +8,6 @@ use rf_image::{DecodeOptions, DecoderProvider, EncodeOptions, ImageBuf, Orientat
 
 // ---- PNG ---------------------------------------------------------------
 
-fn sample16(x: u32, y: u32, ch: u32) -> u32 {
-    ((x * 37 + y * 91 + ch * 53) * 2179) % 65536
-}
-
 /// The pixel gen.py wrote at (x, y), straight RGBA8.
 fn png_expected(color: u8, depth: u32, trns: bool, x: u32, y: u32) -> [u8; 4] {
     let raw = |x, y, ch| sample16(x, y, ch) >> (16 - depth);

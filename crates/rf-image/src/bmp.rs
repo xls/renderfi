@@ -164,7 +164,7 @@ pub(crate) fn decode_dib(
         return if h.compression == BI_JPEG {
             crate::jpeg::decode_with(payload, cancel)
         } else {
-            crate::png::decode_with(payload, cancel)
+            crate::png::decode_with(payload, &DecodeOptions::with_cancel(cancel.clone()))
         };
     }
 

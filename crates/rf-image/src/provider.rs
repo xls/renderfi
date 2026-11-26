@@ -229,6 +229,7 @@ impl Registry {
         let mut r = Registry::new();
         r.add_decoder(Arc::new(PngDecoder));
         r.add_decoder(Arc::new(JpegDecoder));
+        r.add_decoder(Arc::new(GifDecoder));
         r.add_decoder(Arc::new(BmpDecoder));
         r.add_decoder(Arc::new(IcoDecoder));
         r.add_decoder(Arc::new(QoiDecoder));

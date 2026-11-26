@@ -1,10 +1,15 @@
-//! PNG decoder: all colour types and bit depths, palette and tRNS, Adam7
-//! interlace, the eXIf orientation. 16-bit samples are reduced to 8 bits;
-//! gamma and colour profiles are ignored; chunk CRCs are not checked.
+//! PNG and APNG decoder: all colour types and bit depths, palette and
+//! tRNS, Adam7 interlace, the eXIf orientation, colour management (`sRGB`,
+//! `iCCP`, `cHRM` and `gAMA`), 16-bit deep output, and APNG animation
+//! (`acTL`, `fcTL`, `fdAT`, with every blend and dispose op). Chunk CRCs
+//! are not checked.
 
+use crate::anim::{AnimFrame, AnimationDecoder, Blend, Canvas, Dispose};
+use crate::color::{Profile, Transform};
+use crate::deep::{DeepFormat, DeepImage};
 use crate::image::{ImageBuf, ImageMeta, Orientation, Result};
 use crate::provider::{CancelToken, DecodeOptions, DecoderProvider, Source};
-use crate::util::{self, be32, corrupt, opaque, premul, unsupported};
+use crate::util::{self, be16, be32, corrupt, opaque, premul, unsupported};
 use std::borrow::Cow;
 
 const FORMAT: &str = "png";
@@ -12,7 +17,7 @@ const FORMAT: &str = "png";
 /// The 8 bytes every PNG file starts with.
 pub const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
-/// Decodes PNG files.
+/// Decodes PNG and APNG files.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PngDecoder;
 
@@ -24,7 +29,7 @@ impl DecoderProvider for PngDecoder {
         "PNG image"
     }
     fn extensions(&self) -> &'static [&'static str] {
-        &["png"]
+        &["png", "apng"]
     }
     fn sniff(&self, header: &[u8]) -> bool {
         header.starts_with(&SIGNATURE)
@@ -41,13 +46,38 @@ impl DecoderProvider for PngDecoder {
         })
     }
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
-        decode_with(source.bytes(), &options.cancel)
+        decode_with(source.bytes(), options)
+    }
+    fn decode_deep(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<Option<DeepImage>> {
+        let p = parse(source.bytes())?;
+        if p.h.depth != 16 {
+            return Ok(None);
+        }
+        let conv = Converter::new(&p.h, p.palette, p.trns);
+        let px = decode_image(&p.h, &join(source.bytes(), &p.idat), &options.cancel, |row, out| conv.row16(row, out))?;
+        let mut img = DeepImage::new(p.h.width, p.h.height, DeepFormat::Rgba16, px.into_iter().flatten().collect())?;
+        if let Some(t) = Transform::new(p.profile.as_ref(), options) {
+            t.apply_deep(&mut img);
+        }
+        crate::orient::orient_deep(img, p.orientation).map(Some)
+    }
+    fn decode_animation<'a>(&self, source: &Source<'a>, options: &DecodeOptions) -> Result<Option<Box<dyn AnimationDecoder + 'a>>> {
+        let p = parse(source.bytes())?;
+        if p.frames.is_empty() {
+            return Ok(None);
+        }
+        let canvas = Canvas::new(p.h.width, p.h.height)?;
+        let transform = Transform::new(p.profile.as_ref(), options);
+        let conv = Converter::new(&p.h, p.palette, p.trns);
+        let (h, orientation, loops) = (p.h, p.orientation, p.plays);
+        let frames = p.frames;
+        Ok(Some(Box::new(Apng { source: source.clone(), h, conv, orientation, loops, frames, next: 0, canvas, transform, cancel: options.cancel.clone() })))
     }
 }
 
-/// Decode a PNG file.
+/// Decode a PNG file (the default image of an APNG).
 pub fn decode(data: &[u8]) -> Result<ImageBuf> {
-    decode_with(data, &CancelToken::new())
+    decode_with(data, &DecodeOptions::default())
 }
 
 #[derive(Clone, Copy)]
@@ -76,12 +106,40 @@ impl Header {
     }
 }
 
+/// An APNG frame: its `fcTL` fields and where its compressed data is.
+#[derive(Clone)]
+struct FrameDef {
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    delay_ms: u32,
+    dispose: Dispose,
+    blend: Blend,
+    /// Byte ranges of the zlib stream (IDAT bodies, or fdAT bodies without
+    /// the sequence number).
+    data: Vec<(usize, usize)>,
+}
+
 struct Parsed<'a> {
     h: Header,
     palette: Option<&'a [u8]>,
     trns: Option<&'a [u8]>,
-    idat: Cow<'a, [u8]>,
+    /// Byte ranges of the IDAT bodies.
+    idat: Vec<(usize, usize)>,
     orientation: Orientation,
+    profile: Option<Profile>,
+    /// APNG frames (empty for a still PNG) and the play count (0 = forever).
+    frames: Vec<FrameDef>,
+    plays: u32,
+}
+
+/// The bytes of `ranges` in one piece (borrowed when there is one range).
+fn join<'a>(d: &'a [u8], ranges: &[(usize, usize)]) -> Cow<'a, [u8]> {
+    match ranges {
+        [(a, b)] => Cow::Borrowed(&d[*a..*b]),
+        _ => Cow::Owned(ranges.iter().flat_map(|&(a, b)| &d[a..b]).copied().collect()),
+    }
 }
 
 fn parse(d: &[u8]) -> Result<Parsed<'_>> {
@@ -91,14 +149,21 @@ fn parse(d: &[u8]) -> Result<Parsed<'_>> {
     let mut pos = 8;
     let mut h = None;
     let (mut palette, mut trns, mut orientation) = (None, None, Orientation::Normal);
-    let mut idat: Vec<&[u8]> = Vec::new();
+    let (mut srgb, mut iccp, mut gama, mut chrm) = (false, None, None, None);
+    let mut idat = Vec::new();
+    let (mut actl, mut frames, mut seen_idat) = (None, Vec::<FrameDef>::new(), false);
+    // an fcTL before the first IDAT makes the default image frame 0
+    let mut default_is_frame = false;
+    // a bad fcTL drops the animation, the default image still shows
+    let mut broken = false;
     while let Some(len) = be32(d, pos) {
         let len = len as usize;
         let kind = d.get(pos + 4..pos + 8).ok_or_else(|| corrupt(FORMAT, "truncated chunk"))?;
-        let Some(body) = d.get(pos + 8..(pos + 8).saturating_add(len)) else {
+        let start = pos + 8;
+        let Some(body) = d.get(start..start.saturating_add(len)) else {
             // A cut-off last chunk: use what is there for IDAT, stop otherwise.
             if kind == b"IDAT" {
-                idat.push(&d[(pos + 8).min(d.len())..]);
+                idat.push((start.min(d.len()), d.len()));
             }
             break;
         };
@@ -131,8 +196,32 @@ fn parse(d: &[u8]) -> Result<Parsed<'_>> {
             }
             b"PLTE" => palette = Some(body),
             b"tRNS" => trns = Some(body),
-            b"IDAT" => idat.push(body),
+            b"IDAT" => {
+                idat.push((start, start + len));
+                seen_idat = true;
+                if default_is_frame && let Some(f) = frames.first_mut() {
+                    f.data.push((start, start + len));
+                }
+            }
             b"eXIf" => orientation = crate::exif::orientation_from_exif(body),
+            b"sRGB" => srgb = true,
+            b"iCCP" => iccp = Some(body),
+            b"gAMA" => gama = be32(body, 0),
+            b"cHRM" if body.len() >= 32 => chrm = Some(std::array::from_fn::<f64, 8, _>(|i| be32(body, 4 * i).unwrap_or(0) as f64 / 100_000.0)),
+            b"acTL" if !seen_idat => actl = Some((be32(body, 0).unwrap_or(0), be32(body, 4).unwrap_or(0))),
+            b"fcTL" if actl.is_some() => {
+                let hd = h.ok_or_else(|| corrupt(FORMAT, "fcTL before IHDR"))?;
+                default_is_frame |= !seen_idat && frames.is_empty();
+                match frame_def(body, &hd) {
+                    Ok(f) => frames.push(f),
+                    Err(_) => broken = true,
+                }
+            }
+            b"fdAT" if body.len() >= 4 => {
+                if let Some(f) = frames.last_mut() {
+                    f.data.push((start + 4, start + len));
+                }
+            }
             b"IEND" => break,
             _ => {}
         }
@@ -145,8 +234,62 @@ fn parse(d: &[u8]) -> Result<Parsed<'_>> {
     if idat.is_empty() {
         return Err(corrupt(FORMAT, "no image data"));
     }
-    let idat = if idat.len() == 1 { Cow::Borrowed(idat[0]) } else { Cow::Owned(idat.concat()) };
-    Ok(Parsed { h, palette, trns, idat, orientation })
+    frames.retain(|f| !f.data.is_empty());
+    if broken {
+        frames.clear();
+    }
+    if let Some((n, _)) = actl {
+        frames.truncate(n as usize);
+    }
+    let profile = profile(srgb, iccp, gama, chrm);
+    Ok(Parsed { h, palette, trns, idat, orientation, profile, frames, plays: actl.map_or(0, |a| a.1) })
+}
+
+fn frame_def(b: &[u8], h: &Header) -> Result<FrameDef> {
+    if b.len() < 26 {
+        return Err(corrupt(FORMAT, "short fcTL"));
+    }
+    let v = |i| be32(b, i).unwrap_or(0);
+    let (width, height, x, y) = (v(4), v(8), v(12), v(16));
+    if width == 0 || height == 0 || x.checked_add(width).is_none_or(|e| e > h.width) || y.checked_add(height).is_none_or(|e| e > h.height) {
+        return Err(corrupt(FORMAT, "frame outside the image"));
+    }
+    let (num, den) = (be16(b, 20).unwrap_or(0) as u32, be16(b, 22).unwrap_or(0) as u32);
+    let den = if den == 0 { 100 } else { den };
+    let dispose = match b[24] {
+        1 => Dispose::Clear,
+        2 => Dispose::Previous,
+        _ => Dispose::Keep,
+    };
+    let blend = if b[25] == 1 { Blend::Over } else { Blend::Source };
+    Ok(FrameDef { width, height, x, y, delay_ms: num * 1000 / den, dispose, blend, data: Vec::new() })
+}
+
+/// The colour space, by the PNG rules: `sRGB` wins, then `iCCP`, then
+/// `cHRM` with `gAMA`, then `gAMA` alone. `None` means sRGB.
+fn profile(srgb: bool, iccp: Option<&[u8]>, gama: Option<u32>, chrm: Option<[f64; 8]>) -> Option<Profile> {
+    if srgb {
+        return None;
+    }
+    if let Some(body) = iccp {
+        // name, 0, compression method, zlib data
+        let name_end = body.iter().take(80).position(|&b| b == 0)?;
+        let data = body.get(name_end + 2..)?;
+        let icc = crate::inflate::zlib(data, 4096, 16 << 20).ok()?;
+        return Profile::from_icc(&icc);
+    }
+    let g = gama.filter(|&g| g > 0)?;
+    // 45455 is 1 / 2.2: what sRGB files write, shown as sRGB like browsers do
+    let srgb_like = g.abs_diff(45455) <= 500;
+    let gamma = 100_000.0 / g as f64;
+    match chrm {
+        Some(c) => {
+            let p = Profile::from_chromaticities([c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]], gamma)?;
+            Some(if srgb_like { p.with_srgb_curves() } else { p })
+        }
+        None if srgb_like => None,
+        None => Some(Profile::from_gamma(gamma)),
+    }
 }
 
 const PASSES: [(u32, u32, u32, u32); 7] = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
@@ -167,20 +310,27 @@ fn passes(h: &Header) -> Vec<(u32, u32, u32, u32, u32, u32)> {
         .collect()
 }
 
-pub(crate) fn decode_with(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
+pub(crate) fn decode_with(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
     let p = parse(d)?;
-    let h = p.h;
-    let passes = passes(&h);
+    let conv = Converter::new(&p.h, p.palette, p.trns);
+    let px = decode_image(&p.h, &join(d, &p.idat), &options.cancel, |row, out| conv.row(row, out))?;
+    let img = crate::color::convert(ImageBuf::new(p.h.width, p.h.height, px)?, p.profile.as_ref(), options);
+    crate::orient::apply_orientation(img, p.orientation)
+}
+
+/// Inflate, unfilter and convert one `h.width x h.height` image (the
+/// default image or an APNG frame). `row` turns one unfiltered row into
+/// output pixels.
+fn decode_image<T: Copy + Default + Send>(h: &Header, zdata: &[u8], cancel: &CancelToken, row: impl Fn(&[u8], &mut [T]) + Sync) -> Result<Vec<T>> {
+    let passes = passes(h);
     let need: usize = passes.iter().map(|q| q.5 as usize * (1 + h.row_bytes(q.4))).sum();
-    let raw = crate::inflate::zlib(&p.idat, need, need)?;
+    let mut raw = crate::inflate::zlib(zdata, need, need)?;
     if raw.len() < need {
         return Err(corrupt(FORMAT, "image data ends too early"));
     }
     cancel.check()?;
-    let conv = Converter::new(&h, p.palette, p.trns);
     let n = util::check_size(h.width, h.height)?;
-    let mut px = util::alloc::<u32>(n, h.width, h.height)?;
-    let mut raw = raw;
+    let mut px = util::alloc::<T>(n, h.width, h.height)?;
     let mut off = 0;
     let mut tmp = Vec::new();
     for &(x0, y0, dx, dy, pw, ph) in &passes {
@@ -194,14 +344,13 @@ pub(crate) fn decode_with(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
             let block = &*block;
             util::parallel_rows(&mut px, w, |y0, band| {
                 for (i, out) in band.chunks_exact_mut(w).enumerate() {
-                    let row = &block[(y0 + i) * stride + 1..(y0 + i + 1) * stride];
-                    conv.row(row, out);
+                    row(&block[(y0 + i) * stride + 1..(y0 + i + 1) * stride], out);
                 }
             });
         } else {
-            tmp.resize(pw as usize, 0);
+            tmp.resize(pw as usize, T::default());
             for py in 0..ph as usize {
-                conv.row(&block[py * stride + 1..(py + 1) * stride], &mut tmp);
+                row(&block[py * stride + 1..(py + 1) * stride], &mut tmp);
                 let y = (y0 + py as u32 * dy) as usize;
                 let line = &mut px[y * h.width as usize..(y + 1) * h.width as usize];
                 for (i, &v) in tmp.iter().enumerate() {
@@ -211,7 +360,62 @@ pub(crate) fn decode_with(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
         }
         off += stride * ph as usize;
     }
-    crate::orient::apply_orientation(ImageBuf::new(h.width, h.height, px)?, p.orientation)
+    Ok(px)
+}
+
+/// The frames of an APNG, decoded one at a time.
+struct Apng<'a> {
+    source: Source<'a>,
+    h: Header,
+    conv: Converter,
+    orientation: Orientation,
+    loops: u32,
+    frames: Vec<FrameDef>,
+    next: usize,
+    canvas: Canvas,
+    transform: Option<Transform>,
+    cancel: CancelToken,
+}
+
+impl AnimationDecoder for Apng<'_> {
+    fn width(&self) -> u32 {
+        self.orientation.oriented(self.h.width, self.h.height).0
+    }
+    fn height(&self) -> u32 {
+        self.orientation.oriented(self.h.width, self.h.height).1
+    }
+    fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+    fn loop_count(&self) -> u32 {
+        self.loops
+    }
+    fn next_frame(&mut self) -> Result<Option<AnimFrame>> {
+        let Some(f) = self.frames.get(self.next) else { return Ok(None) };
+        self.cancel.check()?;
+        let d = self.source.bytes();
+        let fh = Header { width: f.width, height: f.height, ..self.h };
+        let conv = &self.conv;
+        let px = decode_image(&fh, &join(d, &f.data), &self.cancel, |row, out| conv.row(row, out))?;
+        // the first frame replaces the canvas, and "previous" means "clear" there
+        let (blend, dispose) = match self.next {
+            0 => (Blend::Source, if f.dispose == Dispose::Previous { Dispose::Clear } else { f.dispose }),
+            _ => (f.blend, f.dispose),
+        };
+        self.canvas.draw(f.x, f.y, f.width, f.height, &px, blend, dispose);
+        self.next += 1;
+        let mut img = self.canvas.image()?;
+        if let Some(t) = &self.transform {
+            t.apply(&mut img);
+        }
+        let image = crate::orient::apply_orientation(img, self.orientation)?;
+        Ok(Some(AnimFrame { image, delay_ms: f.delay_ms }))
+    }
+    fn rewind(&mut self) -> Result<()> {
+        self.next = 0;
+        self.canvas.reset();
+        Ok(())
+    }
 }
 
 /// Undo the per-row filters of one pass in place. Each row is a filter
@@ -418,6 +622,31 @@ impl Converter {
                     *o = premul(s[0], s[2], s[4], s[6]);
                 }
             }
+        }
+    }
+
+    /// A 16-bit row as straight-alpha RGBA16 (deep output).
+    fn row16(&self, row: &[u8], out: &mut [[u16; 4]]) {
+        let samples = row.as_chunks::<2>().0.iter().map(|s| u16::from_be_bytes(*s));
+        let keyed = |v: [u16; 3]| if self.key == Some(v) { 0 } else { 65535 };
+        let mut s = samples;
+        for o in out.iter_mut() {
+            let mut next = || s.next().unwrap_or(0);
+            *o = match self.h.color {
+                0 => {
+                    let g = next();
+                    [g, g, g, keyed([g, g, g])]
+                }
+                2 => {
+                    let (r, g, b) = (next(), next(), next());
+                    [r, g, b, keyed([r, g, b])]
+                }
+                4 => {
+                    let (g, a) = (next(), next());
+                    [g, g, g, a]
+                }
+                _ => [next(), next(), next(), next()],
+            };
         }
     }
 }

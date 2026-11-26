@@ -34,6 +34,7 @@ pub mod color;
 mod dds;
 mod deep;
 mod exif;
+mod gif;
 mod hdr;
 mod ico;
 mod image;
@@ -68,6 +69,7 @@ pub mod encoders {
 pub mod decoders {
     pub use crate::bmp::BmpDecoder;
     pub use crate::dds::DdsDecoder;
+    pub use crate::gif::GifDecoder;
     pub use crate::hdr::HdrDecoder;
     pub use crate::ico::IcoDecoder;
     pub use crate::jpeg::JpegDecoder;

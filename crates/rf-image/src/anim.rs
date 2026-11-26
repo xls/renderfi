@@ -180,14 +180,10 @@ impl Canvas {
         self.pending = None;
     }
 
-    /// Fill the whole canvas with one colour (premultiplied).
-    pub(crate) fn fill(&mut self, color: u32) {
-        self.pixels.fill(color);
-    }
-
     /// Draw a `w x h` frame of premultiplied pixels at (x, y). Parts outside
     /// the canvas are cut off. The previous frame's disposal runs first;
     /// `dispose` is remembered for the next call.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(&mut self, x: u32, y: u32, w: u32, h: u32, src: &[u32], blend: Blend, dispose: Dispose) {
         self.dispose_pending();
         let r = self.clip(x, y, w, h);
@@ -287,7 +283,7 @@ mod tests {
     #[test]
     fn canvas_disposal() {
         let mut c = Canvas::new(3, 2).unwrap();
-        c.fill(0xFF00_00FF);
+        c.draw(0, 0, 3, 2, &[0xFF00_00FF; 6], Blend::Source, Dispose::Keep);
         c.draw(1, 0, 2, 1, &[0xFFFF_0000, 0xFFFF_0000], Blend::Source, Dispose::Previous);
         assert_eq!(c.image().unwrap().pixels()[..3], [0xFF00_00FF, 0xFFFF_0000, 0xFFFF_0000]);
         // the next frame first puts the old pixels back
