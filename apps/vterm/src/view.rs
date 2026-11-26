@@ -33,6 +33,10 @@ use std::collections::HashMap;
 /// The theme stylesheet.
 pub const THEME_CSS: &str = include_str!("../theme.css");
 
+/// The app's asset files: only theme.css, in the binary (path, 0 = stored
+/// as is, size, bytes), for `renderfi::BundleAssets::new`.
+pub static ASSETS: &[(&str, u8, u32, &[u8])] = &[("theme.css", 0, THEME_CSS.len() as u32, THEME_CSS.as_bytes())];
+
 /// Colors of the terminal, straight 0xAARRGGBB.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -185,7 +189,12 @@ const PROBE: &str = "MMMMMMMMMMMMMMMMMMMM";
 impl TermView {
     /// Load the theme and make the nodes. The view becomes the root.
     pub fn new(ui: &mut Ui) -> TermView {
-        ui.set_stylesheet("vterm-theme", THEME_CSS).expect("theme.css parses");
+        // from the assets when the app has them (RF_ASSETS_DIR=apps/vterm reloads it live)
+        if ui.read_asset("theme.css").is_some() {
+            ui.set_stylesheet_file("vterm-theme", "theme.css").expect("theme.css");
+        } else {
+            ui.set_stylesheet("vterm-theme", THEME_CSS).expect("theme.css parses");
+        }
         let add = |ui: &mut Ui, parent: Option<NodeId>, ty: &str, class: &str| {
             let n = ui.add(parent, ty, "").expect("node");
             if !class.is_empty() {

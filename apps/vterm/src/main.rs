@@ -52,6 +52,8 @@ fn main() {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
+    // theme.css is in the binary; RF_ASSETS_DIR=apps/vterm edits it live
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(vterm::view::ASSETS));
     for f in vterm::add_fallback_fonts(&mut ui) {
         if verbose {
             println!("fallback font: {f}");
