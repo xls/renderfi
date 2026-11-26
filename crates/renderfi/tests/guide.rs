@@ -32,6 +32,9 @@ mod guide_api;
 #[path = "../examples/guide_app.rs"]
 mod guide_app;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_assets.rs"]
+mod guide_assets;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
@@ -80,6 +83,10 @@ fn example_forms() {
 #[test]
 fn example_dialogs() {
     guide_dialogs::main();
+}
+#[test]
+fn example_assets() {
+    guide_assets::main();
 }
 #[test]
 fn example_data() {
@@ -502,7 +509,7 @@ fn every_type_and_property_is_documented() {
     rf_timeline::register(&mut ui).unwrap();
     let ctx = ui.context();
     let reg = ctx.registry();
-    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas"];
+    let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include"];
     // parts the widgets make themselves are listed as part names in the styling table
     let mut missing = Vec::new();
     for id in reg.ids() {

@@ -31,8 +31,10 @@
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
 
-// The files of examples/modeler, embedded by build.rs (rf-bundle).
+// region: include-assets
+// The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+// endregion
 mod views;
 
 use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
@@ -59,9 +61,11 @@ fn main() {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
+    // region: use-assets
     // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
     // reads the files from disk instead and reloads CSS, languages and icons live
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
+    // endregion
     let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0), playing: None };
     // the widgets (menus, fields, popups, tooltips), and the timeline
     // panel (rf-timeline) with the animation it shows

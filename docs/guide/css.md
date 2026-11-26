@@ -10,13 +10,16 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
 | inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
-| `ui.set_stylesheet(name, css)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
+| `<link rel="stylesheet" href="app.css"/>` in markup | a file from the [assets](assets.md), in order with the `<style>` blocks | |
+| `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
 Inside the sheets, the normal cascade applies: `!important`, then specificity (ids, then classes/attributes/states, then types), then source order.
 Values set on the node itself (inline style, attributes, code) beat all sheet rules and cannot use `var()`.
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
+
+`@import "theme.css";` (or `@import url(theme.css);`) at the top of a sheet loads that [asset file](assets.md) first: its rules come before the sheet's own, so the importing sheet wins. Files that import each other are reported once and skipped. In files, problems are warnings with the file and line, and the rules that parse are used.
 
 ## Selectors
 
@@ -35,6 +38,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
+| `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
 | descendant | `.panel text` | |
 | child | `.toolbar > .btn` | |
 | list | `.a, .b` | |

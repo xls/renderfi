@@ -29,6 +29,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | tree | `rfCreateNode`, `rfDestroyNode`, `rfAppendChild`, `rfInsertChild`, `rfDetachNode`, `rfSetRoot` |
 | properties | `rfSetProperty` (a null-typed value resets it), `rfGetProperty` |
 | markup and style | `rfLoadMarkup`, `rfSetStylesheet`, `rfSetLanguageText`, `rfAddSvg` |
+| files ([assets](assets.md#c-and-c)) | `rfSetAssetBundle` (an archive from `rf-bundle pack`, also as a C array), `rfSetAssetDirectory`, `rfLoadMarkupFile`, `rfSetStylesheetFile`, `rfLoadLanguageFile`, `rfAssetsPending`; `RF_ACTION_LOAD` / `RF_ACTION_ERROR` actions |
 | data | `rfSetData`, `rfSetList`, `rfBind` |
 | pictures | `rfSetImage`, `rfLoadImage` (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS), `rfSetDrawing` |
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |

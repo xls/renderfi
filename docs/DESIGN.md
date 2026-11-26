@@ -727,6 +727,27 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - Adding an OS = one new gated module + one line in that function.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
+- **Optional system libraries go through `rf-syslib`.** Each library is a
+  table of function pointers, written once with the `syslib!` macro (one
+  list of C signatures, variadics allowed). The table is filled one of two
+  ways, chosen by a cargo feature of the crate that uses it: by `dlopen` at
+  run time (the default on desktops: a missing library is a clear error,
+  not a crash), or by normal or static linking at build time (an `extern
+  "C"` block; needed on iOS, where apps may not load libraries). The code
+  that calls the functions is the same either way. libcurl (`rf-http`,
+  features `curl-dynamic`, `curl-static`, `no-curl`) is the first user.
+- Moving Vulkan, Wayland and X11 onto it: today `rf-vulkan/src/loader.rs`
+  and `rf-platform/src/backend/linux_sys.rs` have their own dlopen code, and
+  `linux_sys.rs` already has a `dylib!` macro of the same shape. Replace
+  `dylib!` with `syslib!` (parameter names, `dynamic:` library names, a
+  `linked_if:` feature such as `wayland-linked`) and `Xlib::load(names)`
+  with `Xlib::get()`. Wayland also reads data symbols (the
+  `wl_*_interface` tables): from `rf_syslib::Library::sym` when dynamic, from
+  an `extern { static ... }` block when linked. Vulkan needs only
+  `vkGetInstanceProcAddr` in its table; everything else is loaded through
+  it, so the rest of rf-vulkan does not change. One difference: syslib
+  tables are `&'static` and never close their library, while the old
+  loaders close theirs on drop.
 - The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
@@ -779,6 +800,54 @@ Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
 ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
 TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
 later, for example by porting more of pandite.
+
+### 6.3 Asset files
+
+An app's markup, CSS, language tables, SVGs, images and fonts are read
+through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
+
+- **Sources.** `DirAssets` (a folder, with modification times), the bundle
+  (`rf-bundle`: a sorted table in the binary, or an `.rfb` archive for C),
+  `ChainAssets` (first hit wins), `HttpAssets`, or an app's own type. Paths
+  are from the root with `/`, normalized, and may not leave it. URLs go to
+  a separate URL source, which is off by default.
+- **Sync and async.** `read` answers at once (folder, bundle); an async
+  source answers `request` later, from any thread, through an
+  `AssetSink`. Local files are read when asked, so a shipped app's first
+  frame is complete. Async files never block a frame: one request per
+  path, cancelled when no node wants it (checked only while loads run),
+  kept in a size-limited cache, applied at the next `update`, and announced
+  through `on-load` / `on-error` actions, `asset_events` and the wake
+  callback.
+- **References.** `<link rel="stylesheet">` and `@import` are parsed by
+  rf-markup as imports; a stylesheet slot made of files is put together
+  again when a part arrives or changes (imports first, later sheets win).
+  A local `<include>` is spliced into the document before building (no
+  node left; `Document::files` keeps which file each node came from, for
+  error messages); a remote one stays an `include` node that is filled
+  later. `svg` / `image` `src` that is not a registered name is a file: the
+  frame reports such nodes, and the Ui loads them (`:loading`,
+  `placeholder`). Problems are warnings with file and line.
+- **Security.** A file from a URL resolves relative paths against itself
+  and may only reach its own origin; it can never name a local file.
+- **Hot reload.** Files read from a source with modification times are
+  watched (inotify on Linux, else polling, on one thread that wakes the
+  event loop). Stylesheets, languages, SVGs and images apply in place.
+  Markup from `load_markup_file` is rebuilt and replaces the old tree,
+  reported as `MarkupReplaced` (node ids go stale): we chose a rebuild over
+  "restart needed" because data, bindings and styles carry over and an app
+  that keeps node ids can opt out by using `load_markup`.
+- **Bundles.** `rf_bundle::embed` in build.rs writes `include_bytes!`
+  entries and `rerun-if-changed` lines; files of 4 KiB and more are
+  deflated when that saves 10% (our own compressor; the decoder is
+  rf-image's inflate, already in every binary). `rf-bundle pack` writes the
+  same files as `.rfb` or a C array. The modeler: 28.6 KB of files take
+  14.7 KB; the asset code is about 85 KB. No source set means no thread and
+  no per-frame work.
+- **Network.** rf-http: plain HTTP over `TcpStream` everywhere; HTTPS
+  through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
+  Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
+  later, through JNI). Apps with their own TLS plug in an async source.
 
 ## 7. Acceptance apps
 
