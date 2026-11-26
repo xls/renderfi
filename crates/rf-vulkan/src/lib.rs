@@ -575,9 +575,13 @@ impl VulkanRenderer {
             gpu.transition(cmd, texture.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             texture.ready = true;
         }
-        // The dummies are never read, but a bound texture needs the right layout.
+        // The dummies are never read, but a bound texture needs defined
+        // contents and the right layout: clear them once.
         for dummy in self.dummies.iter_mut().filter(|d| !d.ready) {
-            gpu.transition(cmd, dummy.image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            gpu.transition(cmd, dummy.image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            let zero = VkClearValue::default();
+            unsafe { (gpu.fns.vkCmdClearColorImage)(cmd, dummy.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &gpu::COLOR_RANGE) };
+            gpu.transition(cmd, dummy.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             dummy.ready = true;
         }
         self.builder.uploads_done();
