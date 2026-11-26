@@ -244,6 +244,9 @@ pub struct Frame<'a> {
     pub instances: &'a [Instance],
     pub clips: &'a [Clip],
     pub batches: &'a [Batch],
+    /// The first batch of the overlay, if one was built
+    /// ([`Builder::build_with_overlay`]): its batches come last.
+    pub overlay: Option<usize>,
 }
 
 /// View plain `repr(C)` data as bytes for an upload.
@@ -313,6 +316,8 @@ pub struct Builder {
     targets: Vec<std::sync::Arc<crate::Image>>,
     /// How many `PushTransform` are open.
     transform_depth: u32,
+    /// See `Frame::overlay`.
+    overlay: Option<usize>,
     stats: BuildStats,
 }
 
@@ -331,6 +336,7 @@ impl Builder {
             lcd: false,
             targets: Vec::new(),
             transform_depth: 0,
+            overlay: None,
             stats: BuildStats::default(),
         }
     }
@@ -369,6 +375,14 @@ impl Builder {
     /// Build the frame for a `width x height` target in device pixels.
     /// `scale` = device pixels per logical pixel.
     pub fn build(&mut self, list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
+        self.build_with_overlay(list, None, fonts, width, height, scale)
+    }
+
+    /// [`Builder::build`] with a tool's picture on top. The overlay's
+    /// batches come last and start a batch of their own (`Frame::overlay`),
+    /// so a backend can time them apart; the work for them is recorded on
+    /// the overlay's lane.
+    pub fn build_with_overlay(&mut self, list: &DisplayList, overlay: Option<&mut crate::Overlay>, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = std::time::Instant::now();
         rf_trace::zone!("gpu.build");
         if self.sprites.atlas().bytes() > self.options.atlas_budget {
@@ -399,6 +413,15 @@ impl Builder {
         self.walk(&list.cmds, (0.0, 0.0), fonts, scale);
         rf_trace::counter!("instances", self.instances.len());
         rf_trace::counter!("glyphs", glyph_count(&list.cmds));
+        self.overlay = None;
+        if let Some(overlay) = overlay {
+            let _lane = overlay.lane.enter();
+            rf_trace::zone!("gpu.build.overlay");
+            let first = self.instances.len() as u32;
+            self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
+            self.overlay = Some(self.batches.len() - 1);
+            self.walk(&overlay.list.cmds, (0.0, 0.0), fonts, scale);
+        }
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
             glyphs_drawn,
@@ -596,7 +619,7 @@ impl Builder {
 
     /// The frame made by the last `build`.
     pub fn frame(&self) -> Frame<'_> {
-        Frame { instances: &self.instances, clips: &self.clips, batches: &self.batches }
+        Frame { instances: &self.instances, clips: &self.clips, batches: &self.batches, overlay: self.overlay }
     }
 
     /// Index of the active clip, and how its instances are placed.

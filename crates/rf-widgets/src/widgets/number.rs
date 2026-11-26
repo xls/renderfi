@@ -123,7 +123,7 @@ pub(crate) fn show_text(ui: &mut Ui, field: NodeId, text: &str) -> Result<(), Er
 
 impl Widgets {
     /// Change the value from the user: round, show, send `on-change` if it changed.
-    fn set_number(&mut self, ui: &mut Ui, field: NodeId, v: f64) -> Result<(), Error> {
+    pub(crate) fn set_number(&mut self, ui: &mut Ui, field: NodeId, v: f64) -> Result<(), Error> {
         let v = limit(ui, &self.n, field, v);
         if v == value(ui, field) {
             return Ok(());

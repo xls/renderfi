@@ -245,6 +245,51 @@ fn lanes_take_gpu_zones_and_a_tools_own_zones() {
 
 #[test]
 #[cfg_attr(feature = "disable", ignore = "nothing is recorded")]
+fn gpu_work_shows_under_the_frame_that_made_it() {
+    let (_turn, mut collector) = start("work-main");
+    let mut gpu = Lane::new("work-gpu", LaneKind::Gpu);
+    let site = rf_trace::site!("gpu frame");
+    rf_trace::frame_mark(); // frame 0 starts here
+    // frame 0 submits work that the GPU only runs during frame 1 (vsync)
+    let made = rf_trace::frame_number();
+    {
+        zone!("record");
+        spin(100);
+    }
+    rf_trace::frame_mark();
+    let t = rf_trace::now_ns();
+    gpu.frame_zone(site, t + 10_000, t + 60_000, made);
+    // the collector may read the GPU lane before the frame thread: the work waits for its mark
+    collector.collect();
+    let frame1 = rf_trace::frame_number();
+    rf_trace::frame_mark();
+    let t = rf_trace::now_ns();
+    gpu.frame_zone(site, t + 5_000, t + 9_000, frame1);
+    // work of a frame that is not marked yet waits
+    let frame2 = rf_trace::frame_number();
+    gpu.frame_zone(site, t + 20_000, t + 30_000, frame2);
+    collector.collect();
+    let c = collector.capture().clone();
+    assert_eq!(c.frames.len(), 2);
+    let g = c.threads.iter().position(|t| t.name == "work-gpu").unwrap() as u32;
+    let work: Vec<_> = c.work.iter().map(|w| (w.frame, w.thread)).collect();
+    assert_eq!(work, [(0, g), (1, g)]);
+    // frame 0 ended before its GPU work began: start time alone would put it in frame 1
+    let w0 = c.work[0];
+    assert!(w0.start > c.frames[0].end && (w0.end - w0.start).abs_diff(50_000) <= 2, "{w0:?}");
+    assert_eq!(c.work_of(0, LaneKind::Gpu).count(), 1);
+    assert_eq!(c.work_of(0, LaneKind::Thread).count(), 0);
+    rf_trace::frame_mark();
+    collector.collect();
+    rf_trace::set_enabled(false);
+    assert_eq!(collector.capture().work.back().map(|w| w.frame), Some(2));
+    // the ties survive the file
+    let c = collector.capture();
+    assert_eq!(Capture::from_bytes(&c.to_bytes()).unwrap().work, c.work);
+}
+
+#[test]
+#[cfg_attr(feature = "disable", ignore = "nothing is recorded")]
 fn the_lane_of_an_ended_thread_goes_when_it_is_empty() {
     let (_turn, mut collector) = start("ended-main");
     collector.set_keep(0.01);
@@ -280,6 +325,7 @@ fn sample() -> Capture {
         c.push_zone(main, update, t + 1000, t + 900_500, 0);
         c.push_zone(main, layout, t + 2000, t + 400_000, 1);
         c.push_zone(gpu, pass, t + 950_000, t + 1_200_000, 0);
+        c.push_work(gpu, f, t + 950_000, t + 1_200_000);
         c.push_counter(nodes, t + 500, 100.0 + f as f64 * 0.5);
         c.push_frame(0, t + 16_000_000);
     }
@@ -302,9 +348,13 @@ fn a_capture_survives_the_binary_file() {
     assert_eq!(loaded.unwrap(), c);
     // a broken file is an error, never a panic
     assert!(Capture::from_bytes(b"something else").is_err());
-    for cut in 0..bytes.len() {
+    // (a file from before the work section ends after `lost`: it loads without work)
+    let old_end = bytes.len() - 4 - 28 * c.work.len();
+    for cut in (0..bytes.len()).filter(|&cut| cut != old_end) {
         assert!(Capture::from_bytes(&bytes[..cut]).is_err(), "cut at {cut}");
     }
+    let old = Capture::from_bytes(&bytes[..old_end]).unwrap();
+    assert!(old.work.is_empty() && old.zone_count() == c.zone_count());
     let mut seed = 12345u32;
     for _ in 0..2000 {
         let mut broken = bytes.clone();
@@ -509,8 +559,12 @@ fn zones_cost_next_to_nothing_while_tracing_is_off() {
         std::hint::black_box(sum);
         t.elapsed().as_nanos() as f64 / n as f64
     };
-    run(100_000);
-    let best = (0..5).map(|_| run(2_000_000)).fold(f64::MAX, f64::min);
+    // The best of many short runs, each batch on a new thread: on a busy
+    // machine (other builds, other tests) a thread can land on a core that
+    // is slow for a while.
+    let best = (0..8)
+        .map(|_| std::thread::spawn(move || (0..10).map(|_| run(250_000)).fold(f64::MAX, f64::min)).join().unwrap())
+        .fold(f64::MAX, f64::min);
     println!("a zone and a counter with tracing off: {best:.2} ns (with the call around them)");
     assert!(best < 10.0, "a zone costs {best:.2} ns while tracing is off");
 }

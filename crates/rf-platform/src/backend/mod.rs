@@ -127,7 +127,17 @@ pub trait WindowImpl {
     fn subpixel(&self) -> Subpixel {
         Subpixel::Unknown
     }
+    /// Where the window is on the screen (see `Window::position`). X11:
+    /// the content's corner, as `screen_position` gives it.
+    fn position(&self) -> Option<(i32, i32)> {
+        self.screen_position()
+    }
     fn set_title(&mut self, title: &str);
+    /// The top left corner on the screen in device pixels, when the
+    /// window system tells (X11). Wayland does not.
+    fn screen_position(&self) -> Option<(i32, i32)> {
+        None
+    }
     fn set_cursor(&mut self, cursor: CursorIcon);
     fn request_redraw(&mut self);
     /// The arguments were checked by `Window::present`: `width`, `height` > 0,

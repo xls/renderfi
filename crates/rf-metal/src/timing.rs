@@ -28,9 +28,16 @@ pub(crate) struct Timing {
     lane: Option<Lane>,
     /// Where the last zone ended: zones of one lane must not overlap.
     last_end: u64,
+    /// All work is a tool's (the profiler's window): lane "GPU tools".
+    tool: bool,
 }
 
 impl Timing {
+    /// All GPU work is a tool's. Set it before the first frame is timed.
+    pub fn set_tool(&mut self, on: bool) {
+        self.tool = on;
+    }
+
     /// Add the zone of a finished command buffer.
     ///
     /// # Safety
@@ -45,7 +52,8 @@ impl Timing {
         let on_trace = |seconds: f64| (trace as f64 + (seconds - host) * 1e9).max(0.0) as u64;
         let start = on_trace(start).max(self.last_end);
         let end = on_trace(end).max(start);
-        self.lane.get_or_insert_with(|| Lane::new("GPU", LaneKind::Gpu)).zone(rf_trace::site!("gpu.frame"), start, end, 0);
+        let (name, kind) = if self.tool { ("GPU tools", LaneKind::GpuTool) } else { ("GPU", LaneKind::Gpu) };
+        self.lane.get_or_insert_with(|| Lane::new(name, kind)).zone(rf_trace::site!("gpu.frame"), start, end, 0);
         self.last_end = end;
     }
 }

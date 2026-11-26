@@ -51,6 +51,7 @@ impl Capture {
                 LaneKind::Thread => thread.name.clone(),
                 LaneKind::Gpu => format!("{} (GPU)", thread.name),
                 LaneKind::Tool => format!("{} (tool)", thread.name),
+                LaneKind::GpuTool => format!("{} (tool, GPU)", thread.name),
             };
             write!(out, ",\n{{\"ph\":\"M\",\"pid\":1,\"tid\":{tid},\"name\":\"thread_name\",\"args\":{{\"name\":{}}}}}", quoted(&name))?;
             write!(out, ",\n{{\"ph\":\"M\",\"pid\":1,\"tid\":{tid},\"name\":\"thread_sort_index\",\"args\":{{\"sort_index\":{tid}}}}}")?;

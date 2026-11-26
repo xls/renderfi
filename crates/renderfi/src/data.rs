@@ -351,7 +351,8 @@ impl Ui {
                     if let Some(l) = self.frame.layout(c)
                         && l.style.layout.overflow == rf_layout::Overflow::Scroll
                     {
-                        let sy = self.input.scroll.get(&c).map_or(0.0, |s| s.1);
+                        // (past an edge while a rubber band is pulled)
+                        let sy = self.input.scroll.get(&c).map_or(0.0, |s| s.1.max(0.0));
                         view = Some((l.rect.y + sy, l.rect.height));
                         break;
                     }

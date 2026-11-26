@@ -230,6 +230,8 @@ pub const VK_FENCE_CREATE_SIGNALED_BIT: VkFlags = 0x1;
 pub const VK_PIPELINE_BIND_POINT_GRAPHICS: i32 = 0;
 
 pub const VK_COLOR_SPACE_SRGB_NONLINEAR_KHR: i32 = 0;
+pub const VK_PRESENT_MODE_IMMEDIATE_KHR: i32 = 0;
+pub const VK_PRESENT_MODE_MAILBOX_KHR: i32 = 1;
 pub const VK_PRESENT_MODE_FIFO_KHR: i32 = 2;
 pub const VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR: VkFlags = 0x1;
 pub const VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR: VkFlags = 0x1;
@@ -1061,6 +1063,7 @@ vk_functions!(
         vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice: VkPhysicalDevice, queueFamilyIndex: u32, surface: VkSurfaceKHR, pSupported: *mut VkBool32) -> VkResult;
         vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice: VkPhysicalDevice, surface: VkSurfaceKHR, pSurfaceCapabilities: *mut VkSurfaceCapabilitiesKHR) -> VkResult;
         vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice: VkPhysicalDevice, surface: VkSurfaceKHR, pSurfaceFormatCount: *mut u32, pSurfaceFormats: *mut VkSurfaceFormatKHR) -> VkResult;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice: VkPhysicalDevice, surface: VkSurfaceKHR, pPresentModeCount: *mut u32, pPresentModes: *mut i32) -> VkResult;
     }
 );
 

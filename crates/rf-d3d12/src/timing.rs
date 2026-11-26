@@ -55,6 +55,13 @@ impl Timing {
         Timing(Some(GpuTiming { heap, results, zones: GpuZones::new(frames, 1.0e9 / frequency as f64, 64), calibrated, done: vec![0; frames] }))
     }
 
+    /// All GPU work is a tool's (`GpuZones::set_tool`).
+    pub fn set_tool(&mut self, on: bool) {
+        if let Some(t) = &mut self.0 {
+            t.zones.set_tool(on);
+        }
+    }
+
     /// `None`: the GPU has no timestamps. Else whether GPU times are mapped
     /// to the CPU clock with `GetClockCalibration`.
     pub fn calibrated(&self) -> Option<bool> {

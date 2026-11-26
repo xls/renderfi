@@ -369,7 +369,7 @@ impl TimelineView {
     /// everything else goes to `Widgets::input`, and the timeline's
     /// actions are handled. Returns the actions for the app.
     pub fn input(&mut self, ui: &mut Ui, widgets: &mut Widgets, model: &mut Timeline, event: Input) -> Vec<Action> {
-        if let Input::Wheel { dx, dy } = event
+        if let Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } = event
             && !widgets.popup_open()
             && self.wheel(ui, widgets, model, dx, dy)
         {

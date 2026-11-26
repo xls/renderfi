@@ -8,7 +8,7 @@
 //! It runs twice: with the built-in rows, and with a row template of four
 //! widgets (checkbox, select, number-field, a bound text) under columns.
 
-use renderfi::{Input, Key, Modifiers, PointerButton, Ui};
+use renderfi::{Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Ui};
 use rf_widgets::Widgets;
 use rf_widgets::tree_view::{ItemId, Toggle, TreeModel};
 use std::time::Instant;
@@ -105,6 +105,34 @@ fn bench(template: &str) {
         frame(&mut ui, &mut w);
     });
     println!("scroll jump (anywhere): {us:.1} us");
+    ui.set_scroll_offset(tree, 0.0, 0.0);
+    frame(&mut ui, &mut w);
+
+    // a touchpad fling (3000 px/s), then frames at 60 Hz until it rests
+    // (the clock is set: the fling moves the same in every run)
+    let (mut frames, mut total, mut worst) = (0, 0.0f64, 0.0f64);
+    for run in 0..10 {
+        let t0 = 1000.0 + run as f64 * 10.0;
+        ui.set_time(t0);
+        ui.input(Input::PointerMove { x: 100.0, y: 100.0 });
+        w.input(&mut ui, Input::ScrollPhase(ScrollPhase::Began));
+        for i in 1..=6 {
+            ui.set_time(t0 + i as f64 * 0.01);
+            w.input(&mut ui, Input::Scroll { dx: 0.0, dy: 30.0, source: ScrollSource::Touchpad });
+        }
+        ui.set_time(t0 + 0.07);
+        w.input(&mut ui, Input::ScrollPhase(ScrollPhase::Ended));
+        let mut i = 0;
+        while ui.is_animating() {
+            i += 1;
+            ui.set_time(t0 + 0.07 + i as f64 / 60.0);
+            let t = Instant::now();
+            frame(&mut ui, &mut w);
+            let us = t.elapsed().as_secs_f64() * 1e6;
+            (frames, total, worst) = (frames + 1, total + us, worst.max(us));
+        }
+    }
+    println!("fling frame: {:.1} us average, {worst:.1} us worst ({} frames per fling)", total / frames as f64, frames / 10);
     ui.set_scroll_offset(tree, 0.0, 0.0);
     frame(&mut ui, &mut w);
 

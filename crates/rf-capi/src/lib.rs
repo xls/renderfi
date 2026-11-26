@@ -17,6 +17,7 @@ mod schema;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
+use renderfi::{ScrollAlign, ScrollBehavior, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 use std::collections::VecDeque;
 use renderfi::LengthUnit;
 use std::cell::{RefCell, UnsafeCell};
@@ -1257,6 +1258,12 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
             Input::Drop { x: e.x, y: e.y, mime, data }
         }
         RF_INPUT_POINTER_CANCEL => Input::PointerCancel,
+        RF_INPUT_SCROLL_WHEEL => Input::Scroll { dx: e.dx, dy: e.dy, source: ScrollSource::Wheel },
+        RF_INPUT_SCROLL_TOUCH => Input::Scroll { dx: e.dx, dy: e.dy, source: ScrollSource::Touch },
+        RF_INPUT_SCROLL_BEGIN => Input::ScrollPhase(ScrollPhase::Began),
+        RF_INPUT_SCROLL_END => Input::ScrollPhase(ScrollPhase::Ended),
+        RF_INPUT_MOMENTUM_BEGIN => Input::ScrollPhase(ScrollPhase::MomentumBegan),
+        RF_INPUT_MOMENTUM_END => Input::ScrollPhase(ScrollPhase::MomentumEnded),
         _ => return None,
     })
 }
@@ -1414,6 +1421,57 @@ fn key_to_c(k: &Key) -> RfKey {
         Key::F(_) => RF_KEY_FUNCTION,
         Key::Other(_) => RF_KEY_UNKNOWN,
     }
+}
+
+fn scroll_behavior(b: RfScrollBehavior) -> Option<ScrollBehavior> {
+    Some(match b {
+        RF_SCROLL_BEHAVIOR_AUTO => ScrollBehavior::Auto,
+        RF_SCROLL_BEHAVIOR_SMOOTH => ScrollBehavior::Smooth,
+        RF_SCROLL_BEHAVIOR_INSTANT => ScrollBehavior::Instant,
+        _ => return None,
+    })
+}
+
+fn scroll_align(a: RfScrollAlign) -> Option<ScrollAlign> {
+    Some(match a {
+        RF_SCROLL_ALIGN_NEAREST => ScrollAlign::Nearest,
+        RF_SCROLL_ALIGN_START => ScrollAlign::Start,
+        RF_SCROLL_ALIGN_CENTER => ScrollAlign::Center,
+        RF_SCROLL_ALIGN_END => ScrollAlign::End,
+        _ => return None,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfScrollTo(context: RfContext, node: RfNode, pInfo: *const RfScrollToInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return RF_ERROR_INVALID_ARGUMENT };
+        let Some(behavior) = scroll_behavior(info.behavior) else { return RF_ERROR_INVALID_ARGUMENT };
+        let options = ScrollOptions { x: (info.setX != 0).then_some(info.x), y: (info.setY != 0).then_some(info.y), behavior };
+        if ui.scroll_to(NodeId(node), options) { RF_SUCCESS } else { RF_ERROR_INVALID_ARGUMENT }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfScrollIntoView(context: RfContext, node: RfNode, block: RfScrollAlign, inlineAlign: RfScrollAlign, behavior: RfScrollBehavior) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let (Some(block), Some(inline), Some(behavior)) = (scroll_align(block), scroll_align(inlineAlign), scroll_behavior(behavior)) else {
+            return RF_ERROR_INVALID_ARGUMENT;
+        };
+        if ui.context().node(NodeId(node)).is_none() {
+            return RF_ERROR_INVALID_HANDLE;
+        }
+        ui.scroll_into_view(NodeId(node), ScrollIntoView { block, inline, behavior });
+        RF_SUCCESS
+    })
 }
 
 #[unsafe(no_mangle)]

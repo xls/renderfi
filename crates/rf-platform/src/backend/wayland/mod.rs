@@ -104,8 +104,8 @@ use super::linux_appearance::Watcher;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
-    WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, GesturePhase, MimeData, Modifiers, MouseButton, RawHandle, Selection,
+    Subpixel, WheelSource, WindowDesc, WindowId,
 };
 
 /// `wl_shm` format code of ARGB8888.
@@ -401,7 +401,14 @@ struct AxisFrame {
     v120: [i32; 2],
     /// Sum of `axis_discrete` (1 = one notch). Older seats only.
     discrete: [i32; 2],
+    /// `axis_source` of the frame: 0 wheel, 1 finger, 2 continuous, 3 wheel tilt.
+    source: Option<u32>,
+    /// An `axis_stop` came: the fingers left the touchpad.
+    stop: bool,
 }
+
+/// `wl_pointer.axis_source` of a touchpad.
+const AXIS_SOURCE_FINGER: u32 = 1;
 
 impl AxisFrame {
     /// `(dx, dy)` in logical pixels. Wheels use a fixed step per notch,
@@ -417,6 +424,17 @@ impl AxisFrame {
             }
         };
         (axis(1), axis(0))
+    }
+
+    /// What sent the frame: notches are a wheel, `finger` and `continuous`
+    /// (a pointing stick) follow exactly.
+    fn source(&self) -> WheelSource {
+        match self.source {
+            _ if self.v120 != [0, 0] || self.discrete != [0, 0] => WheelSource::Wheel,
+            Some(0 | 3) => WheelSource::Wheel,
+            Some(_) => WheelSource::Touchpad,
+            None => WheelSource::Unknown,
+        }
     }
 }
 
@@ -584,6 +602,8 @@ struct Conn {
     /// Serial of the last `wl_pointer.enter`; cursor changes need it.
     enter_serial: u32,
     axis: AxisFrame,
+    /// Fingers are scrolling on the touchpad: `ScrollPhase` began and has not ended.
+    finger_scroll: bool,
     keyboard_focus: Option<WindowId>,
     mods: Modifiers,
     repeat: Option<Repeat>,
@@ -1286,17 +1306,33 @@ impl Conn {
             (ev::EV_AXIS_VALUE120, [Arg::Uint(axis), Arg::Int(value)]) if *axis < 2 => {
                 self.axis.v120[*axis as usize] += *value;
             }
+            (ev::EV_AXIS_SOURCE, [Arg::Uint(source)]) => self.axis.source = Some(*source),
+            (ev::EV_AXIS_STOP, [Arg::Uint(_time), Arg::Uint(_axis)]) => self.axis.stop = true,
             (ev::EV_FRAME, _) => self.flush_axis(),
             _ => {}
         }
     }
 
+    /// One pointer frame of scrolling: the wheel event, and for fingers
+    /// on a touchpad the start (first move) and the end (`axis_stop`) of
+    /// the scroll as `ScrollPhase`, so the UI can fling on after it.
     fn flush_axis(&mut self) {
-        let (dx, dy) = std::mem::take(&mut self.axis).deltas();
-        if let Some(window) = self.pointer_focus
-            && (dx != 0.0 || dy != 0.0)
-        {
-            self.events.push(Event::Wheel { window, dx, dy, mods: self.mods });
+        let frame = std::mem::take(&mut self.axis);
+        let (dx, dy) = frame.deltas();
+        let Some(window) = self.pointer_focus else {
+            self.finger_scroll = false;
+            return;
+        };
+        if dx != 0.0 || dy != 0.0 {
+            if frame.source == Some(AXIS_SOURCE_FINGER) && !self.finger_scroll {
+                self.finger_scroll = true;
+                self.events.push(Event::ScrollPhase { window, phase: GesturePhase::Began, momentum: false });
+            }
+            self.events.push(Event::Wheel { window, dx, dy, mods: self.mods, source: frame.source() });
+        }
+        if frame.stop && self.finger_scroll {
+            self.finger_scroll = false;
+            self.events.push(Event::ScrollPhase { window, phase: GesturePhase::Ended, momentum: false });
         }
     }
 
@@ -2104,6 +2140,7 @@ impl WaylandBackend {
             pointer_pos: (0.0, 0.0),
             enter_serial: 0,
             axis: AxisFrame::default(),
+            finger_scroll: false,
             keyboard_focus: None,
             mods: Modifiers::default(),
             repeat: None,
@@ -2411,11 +2448,17 @@ mod tests {
         let f = AxisFrame { px: [12.5, -3.0], ..AxisFrame::default() };
         assert_eq!(f.deltas(), (-3.0, 12.5));
         // Wheel with value120: one notch down, half a notch left.
-        let f = AxisFrame { px: [15.0, -7.5], v120: [120, -60], discrete: [0, 0] };
+        let f = AxisFrame { px: [15.0, -7.5], v120: [120, -60], ..AxisFrame::default() };
         assert_eq!(f.deltas(), (-WHEEL_NOTCH_PX / 2.0, WHEEL_NOTCH_PX));
+        assert_eq!(f.source(), WheelSource::Wheel);
         // Old seats: discrete steps.
-        let f = AxisFrame { px: [-30.0, 0.0], v120: [0, 0], discrete: [-2, 0] };
+        let f = AxisFrame { px: [-30.0, 0.0], discrete: [-2, 0], ..AxisFrame::default() };
         assert_eq!(f.deltas(), (0.0, -2.0 * WHEEL_NOTCH_PX));
+        // The source decides when there are no notches.
+        let f = AxisFrame { px: [3.0, 0.0], source: Some(AXIS_SOURCE_FINGER), ..AxisFrame::default() };
+        assert_eq!(f.source(), WheelSource::Touchpad);
+        assert_eq!(AxisFrame { source: Some(3), ..f }.source(), WheelSource::Wheel);
+        assert_eq!(AxisFrame { source: None, ..f }.source(), WheelSource::Unknown);
     }
 
     #[test]

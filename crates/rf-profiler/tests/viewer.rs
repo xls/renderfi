@@ -1,10 +1,12 @@
 //! The viewer, driven like a user would: input goes to `Profiler::event`,
 //! and the tests look at what the viewer then shows. Most tests use a
-//! capture made by hand, so every number is known.
+//! capture made by hand, so every number is known. Over the app the viewer
+//! is a UI of its own (`Profiler::ui`); most tests make it modal, so that
+//! it covers the whole window.
 
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Rect, Ui};
 use rf_profiler::flame::{HEADER_HEIGHT, ROW_HEIGHT};
-use rf_profiler::{Column, Options, Profiler};
+use rf_profiler::{Column, FileAction, FileRequest, Options, Profiler};
 use rf_trace::{Capture, LaneKind};
 use std::sync::{Mutex, MutexGuard};
 
@@ -31,15 +33,18 @@ static TURN: Mutex<()> = Mutex::new(());
 /// render   5.0 .. 6.0   (after update)
 /// ```
 ///
-/// On "GPU": pass, 0.5 ms, right after render. On "worker": one job of 3 ms
-/// in every second frame. On "profiler" (a tool): 0.4 ms inside render.
+/// On "GPU": pass, 0.5 ms, right after render, tied to its frame; inside it
+/// 0.1 ms of the viewer's own GPU work ("draw", on "GPU tools"). On "worker": one
+/// job of 3 ms in every second frame. On "profiler" (a tool): 0.4 ms
+/// inside render.
 fn capture() -> Capture {
     let mut c = Capture::new();
     let main = c.add_thread("main", LaneKind::Thread);
     let worker = c.add_thread("worker", LaneKind::Thread);
     let gpu = c.add_thread("GPU", LaneKind::Gpu);
     let tool = c.add_thread("profiler", LaneKind::Tool);
-    let [update, style, layout, text, render, pass, job, paint, nodes] = ["update", "style", "layout", "text", "render", "pass", "job", "paint", "nodes"].map(|n| c.name_id(n));
+    let gpu_tool = c.add_thread("GPU tools", LaneKind::GpuTool);
+    let [update, style, layout, text, render, pass, job, paint, draw, nodes] = ["update", "style", "layout", "text", "render", "pass", "job", "paint", "draw", "nodes"].map(|n| c.name_id(n));
     for f in 0..FRAMES {
         let t = f * 16 * MS;
         let end = if f == SLOW { 14 * MS } else { 5 * MS };
@@ -50,6 +55,9 @@ fn capture() -> Capture {
         c.push_zone(main, render, t + end, t + end + MS, 0);
         c.push_zone(tool, paint, t + end + 100_000, t + end + 500_000, 0);
         c.push_zone(gpu, pass, t + end + MS, t + end + MS + 500_000, 0);
+        c.push_work(gpu, f, t + end + MS, t + end + MS + 500_000);
+        c.push_zone(gpu_tool, draw, t + end + MS + 300_000, t + end + MS + 400_000, 0);
+        c.push_work(gpu_tool, f, t + end + MS + 300_000, t + end + MS + 400_000);
         if f.is_multiple_of(2) {
             c.push_zone(worker, job, t + 4 * MS, t + 7 * MS, 0);
         }
@@ -82,7 +90,7 @@ impl Harness {
         let root = ui.load_markup(r#"<box id="app"><box id="button" on-click="app.click" style="width: 200; height: 100"/></box>"#).unwrap();
         ui.set_root(root).unwrap();
         ui.update(W, H);
-        let options = Options { background: false, open_at_start: false, ..Options::default() };
+        let options = Options { background: false, open_at_start: false, modal: true, ..Options::default() };
         let profiler = Profiler::with_options(&mut ui, options).unwrap();
         let mut h = Harness { ui, profiler, _turn: turn };
         h.key(Key::Char('P'), Modifiers { ctrl: true, shift: true, ..Modifiers::default() });
@@ -109,8 +117,18 @@ impl Harness {
         self.input(Input::Key { key, pressed: true, mods })
     }
 
+    /// The viewer's own UI.
+    fn viewer(&self) -> &Ui {
+        self.profiler.ui().expect("open over the app")
+    }
+
     fn rect(&self, part: &str) -> Rect {
-        self.ui.layout(self.profiler.node(part).unwrap()).unwrap().rect
+        self.viewer().layout(self.profiler.node(part).unwrap()).unwrap().rect
+    }
+
+    /// Draw the app and the viewer over it, as rf-app does.
+    fn render(&mut self) {
+        draw(&mut self.ui, &mut self.profiler);
     }
 
     fn move_to(&mut self, (x, y): (f32, f32)) {
@@ -171,6 +189,18 @@ impl Harness {
     }
 }
 
+/// Draw the app and the viewer over it into one picture, as rf-app's CPU
+/// renderer does: the viewer's drawing on the profiler's lane.
+fn draw(ui: &mut Ui, profiler: &mut Profiler) -> renderfi::Surface {
+    let mut surface = renderfi::Surface::new(W as u32, H as u32);
+    ui.render_into(&mut surface, 1.0);
+    if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = profiler.overlay() {
+        let _lane = lane.enter();
+        viewer.render_over(&mut surface, 1.0);
+    }
+    surface
+}
+
 const CTRL: Modifiers = Modifiers { ctrl: true, shift: false, alt: false, logo: false };
 
 #[test]
@@ -208,7 +238,8 @@ fn frame_bars_show_cpu_and_gpu_time_without_the_viewers_own_work() {
     assert_eq!((f.index, f.start, f.end), (3, 48 * MS, 64 * MS));
     // update 3 ms + render 1 ms, less the 0.4 ms the viewer painted inside render
     assert_eq!(f.cpu, 4 * MS - 400_000);
-    assert_eq!(f.gpu, 500_000);
+    // the GPU pass, less the viewer's own GPU work in it
+    assert_eq!(f.gpu, 400_000);
     assert_eq!(bars[SLOW as usize].cpu, 13 * MS - 400_000);
     // nothing selected: the flame chart shows the newest frame, where it works
     assert_eq!(h.profiler.selection(), None);
@@ -278,7 +309,7 @@ fn ctrl_wheel_zooms_at_the_pointer_and_a_drag_pans() {
         other => panic!("{name} is {other:?}"),
     };
     let origin = (160 * MS + 2 * MS) as f64;
-    assert!((number(&h.ui, "start") - (zoomed.0 - origin)).abs() < 1.0 && (number(&h.ui, "end") - (zoomed.1 - origin)).abs() < 1.0);
+    assert!((number(h.viewer(), "start") - (zoomed.0 - origin)).abs() < 1.0 && (number(h.viewer(), "end") - (zoomed.1 - origin)).abs() < 1.0);
 
     // the wheel without Ctrl does not zoom
     h.wheel(at, -200.0, Modifiers::default());
@@ -352,7 +383,7 @@ fn the_table_sorts_by_the_clicked_column() {
     // no selection: the zones of all frames, the largest total first
     assert_eq!(h.profiler.sort(), (Column::Total, true));
     // (the same total: by name)
-    assert_eq!(h.row_names(), ["update", "job", "layout", "render", "style", "pass", "text", "paint"]);
+    assert_eq!(h.row_names(), ["update", "job", "layout", "render", "style", "pass", "text", "paint", "draw"]);
     let rows = h.profiler.rows();
     let update = &rows[0];
     // 39 frames of 3 ms and the slow one of 12 ms
@@ -368,7 +399,7 @@ fn the_table_sorts_by_the_clicked_column() {
     // the same title again: the smallest first
     h.click(h.column_title(0));
     assert_eq!(h.profiler.sort(), (Column::SelfTime, false));
-    assert_eq!(h.row_names()[0], "paint");
+    assert_eq!(h.row_names()[0], "draw");
     // Max
     h.click(h.column_title(1));
     assert_eq!(h.profiler.sort(), (Column::Max, true));
@@ -381,7 +412,7 @@ fn the_table_sorts_by_the_clicked_column() {
     let t = h.rect("table");
     h.click((t.x + 40.0, t.y + 11.0));
     assert_eq!(h.profiler.sort(), (Column::Name, false));
-    assert_eq!(h.row_names(), ["job", "layout", "paint", "pass", "render", "style", "text", "update"]);
+    assert_eq!(h.row_names(), ["draw", "job", "layout", "paint", "pass", "render", "style", "text", "update"]);
     h.click((t.x + 40.0, t.y + 11.0));
     assert_eq!(h.row_names()[0], "update");
 }
@@ -390,10 +421,10 @@ fn the_table_sorts_by_the_clicked_column() {
 fn the_filter_narrows_the_table_and_a_row_click_marks_the_zones() {
     let mut h = Harness::new();
     let window = h.profiler.node("window").unwrap();
-    let filter = rf_widgets::tree::find_class(&h.ui, window, "pf-filter").unwrap();
-    let r = h.ui.layout(filter).unwrap().rect;
+    let filter = rf_widgets::tree::find_class(h.viewer(), window, "pf-filter").unwrap();
+    let r = h.viewer().layout(filter).unwrap().rect;
     h.click((r.x + r.width / 2.0, r.y + r.height / 2.0));
-    assert_eq!(h.ui.editing(), Some(filter), "a click starts typing in the filter box");
+    assert_eq!(h.viewer().editing(), Some(filter), "a click starts typing in the filter box");
     h.input(Input::Text("AT".into()));
     // "update" has the letters, in any case
     assert_eq!(h.row_names(), ["update"]);
@@ -415,36 +446,37 @@ fn the_filter_narrows_the_table_and_a_row_click_marks_the_zones() {
     // no text again: all rows
     h.click((r.x + r.width / 2.0, r.y + r.height / 2.0));
     h.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
-    assert_eq!(h.row_names().len(), 8);
+    assert_eq!(h.row_names().len(), 9);
 }
 
 #[test]
 fn the_widgets_paint_only_when_something_changed() {
     let mut h = Harness::new();
-    h.ui.render(W as u32, H as u32, 1.0);
-    let paints = |h: &Harness| ["bars", "flame", "table", "counters"].map(|p| h.ui.native_stats(h.profiler.node(p).unwrap()).unwrap().paints);
+    h.render();
+    let paints = |h: &Harness| ["bars", "flame", "table", "counters"].map(|p| h.viewer().native_stats(h.profiler.node(p).unwrap()).unwrap().paints);
     let before = paints(&h);
     assert!(before.iter().all(|&n| n >= 1));
     // idle frames: nothing is painted again
     for _ in 0..3 {
         assert!(!h.profiler.frame(&mut h.ui));
-        h.ui.render(W as u32, H as u32, 1.0);
+        h.render();
     }
     assert_eq!(paints(&h), before);
     // a pointer move over the flame chart's empty part: still nothing
     let r = h.rect("flame");
     h.move_to((r.x + 50.0, r.y + r.height - 10.0));
-    h.ui.render(W as u32, H as u32, 1.0);
+    h.render();
     h.move_to((r.x + 60.0, r.y + r.height - 10.0));
-    h.ui.render(W as u32, H as u32, 1.0);
+    h.render();
     let moved = paints(&h);
     assert_eq!([moved[0], moved[2], moved[3]], [before[0], before[2], before[3]]);
     // a selection: every part shows it
     h.click(h.bar(10));
-    h.ui.render(W as u32, H as u32, 1.0);
+    h.render();
     let after = paints(&h);
     assert!(after.iter().zip(&moved).all(|(a, b)| a > b), "{moved:?} -> {after:?}");
     assert!(h.ui.take_warnings().is_empty());
+    assert!(h.profiler.overlay().unwrap().ui.take_warnings().is_empty());
 }
 
 /// The real thing: an app that records, with the viewer open and live.
@@ -458,7 +490,7 @@ fn a_live_viewer_gathers_frames_and_keeps_its_own_work_on_its_own_lane() {
     let root = ui.load_markup(r#"<box id="app"><text id="t">frame</text></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.update(W, H);
-    let options = Options { background: false, open_at_start: false, path: path.to_string_lossy().into_owned(), ..Options::default() };
+    let options = Options { background: false, open_at_start: false, path: path.to_string_lossy().into_owned(), modal: true, ..Options::default() };
     let mut profiler = Profiler::with_options(&mut ui, options).unwrap();
     rf_trace::set_thread_name("live-main");
     // closed: nothing is recorded, frame() does nothing
@@ -478,7 +510,7 @@ fn a_live_viewer_gathers_frames_and_keeps_its_own_work_on_its_own_lane() {
         clock += 0.2; // the viewer refreshes ten times a second
         ui.set_time(clock);
         profiler.frame(ui);
-        ui.render(W as u32, H as u32, 1.0);
+        draw(ui, profiler);
         rf_trace::frame_mark();
     };
     for i in 0..12 {
@@ -500,6 +532,14 @@ fn a_live_viewer_gathers_frames_and_keeps_its_own_work_on_its_own_lane() {
     assert!(own(tool) >= 12, "profiler.frame and the widgets' paints: {}", own(tool));
     assert_eq!(own(&c.threads[main]), 0);
     assert!(tool.rows.iter().flatten().any(|z| c.name(z.name) == "profiler.paint.flame"));
+    // the viewer's UI (style, layout, display list, drawing) runs on its
+    // lane too: the app's lane has one display list and one render per frame
+    let count = |t: &rf_trace::Thread, name: &str| t.rows.iter().flatten().filter(|z| c.name(z.name) == name).count();
+    for name in ["ui.update", "ui.layout", "ui.display_list", "cpu.render"] {
+        assert!(count(tool, name) > 0, "the viewer's {name} is on its lane");
+    }
+    let frames = c.frames.len();
+    assert!(count(&c.threads[main], "cpu.render") <= frames + 1 && count(&c.threads[main], "ui.display_list") <= frames + 1, "only the app's own UI work is on its lane");
     // the bars leave the viewer's painting out of the app's time
     let f = c.frames.iter().find(|f| f.index == bars[bars.len() - 2].index).unwrap();
     let all: u64 = c.threads[main].zones_in(0, f.start, f.end).map(|z| z.duration()).sum();
@@ -575,6 +615,410 @@ fn mounted_in_a_node_it_is_a_panel_and_the_app_keeps_its_input() {
     }
     assert_eq!(profiler.selection(), Some((7, 7)));
     profiler.close(&mut ui);
+    rf_trace::set_enabled(false);
+    drop(turn);
+}
+
+/// An app with a button at the top and one at the bottom, and the viewer
+/// over it, not modal.
+fn app_with_viewer(options: Options) -> (Ui, Profiler) {
+    let mut ui = Ui::new();
+    ui.set_time(0.0);
+    let markup = r#"<box id="app" style="flex-direction: column; justify-content: space-between; background-color: #204060">
+        <box id="top" on-click="app.top" style="height: 100; background-color: #ff0000"/>
+        <box id="bottom" on-click="app.bottom" style="height: 100; background-color: #00ff00"/></box>"#;
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let mut profiler = Profiler::with_options(&mut ui, Options { background: false, open_at_start: false, ..options }).unwrap();
+    profiler.open(&mut ui).unwrap();
+    profiler.load_capture(capture());
+    for _ in 0..3 {
+        profiler.frame(&mut ui);
+        ui.update(W, H);
+    }
+    (ui, profiler)
+}
+
+fn names(actions: &[Action]) -> Vec<String> {
+    actions.iter().filter(|a| a.event == "click").map(|a| a.name.to_string()).collect()
+}
+
+/// Input as an app's loop gives it: first to the profiler, the rest to the app's UI.
+fn feed(ui: &mut Ui, profiler: &mut Profiler, input: Input) -> (bool, Vec<Action>) {
+    let used = profiler.event(ui, &input);
+    let actions = if used { Vec::new() } else { ui.input(input) };
+    profiler.frame(ui);
+    ui.update(W, H);
+    (used, actions)
+}
+
+fn click(ui: &mut Ui, profiler: &mut Profiler, (x, y): (f32, f32)) -> (bool, Vec<Action>) {
+    feed(ui, profiler, Input::PointerMove { x, y });
+    let (used, mut actions) = feed(ui, profiler, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    actions.extend(feed(ui, profiler, Input::PointerUp { x, y, button: PointerButton::Primary }).1);
+    (used, actions)
+}
+
+#[test]
+fn over_the_app_the_viewer_takes_only_the_input_over_it() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut ui, mut profiler) = app_with_viewer(Options::default());
+    assert!(profiler.is_open() && !profiler.is_modal() && !profiler.is_docked());
+    let window = profiler.ui().unwrap().layout(profiler.node("panel").unwrap()).unwrap().rect;
+    assert!(window.y > H * 0.3 && (window.y + window.height - H).abs() < 1.0, "the lower part of the window: {window:?}");
+
+    // the app above the viewer works as usual
+    let (used, actions) = click(&mut ui, &mut profiler, (50.0, 50.0));
+    assert!(!used);
+    assert_eq!(names(&actions), ["app.top"]);
+    // the app's bottom button lies under the viewer: the viewer gets the click
+    let (used, actions) = click(&mut ui, &mut profiler, (50.0, H - 50.0));
+    assert!(used && actions.is_empty());
+    // the pointer went from the app onto the viewer: the app saw it leave
+    assert_eq!(ui.hovered(), None);
+    // after a click into the viewer the keys are its own: Escape closes it
+    assert!(profiler.takes_keys());
+    assert!(feed(&mut ui, &mut profiler, Input::Key { key: Key::Char('q'), pressed: true, mods: Modifiers::default() }).0);
+    // a click into the app gives the keys back
+    click(&mut ui, &mut profiler, (50.0, 50.0));
+    assert!(!profiler.takes_keys());
+    assert!(!feed(&mut ui, &mut profiler, Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() }).0);
+    assert!(profiler.is_open());
+    // a drag that starts in the app stays the app's over the viewer
+    feed(&mut ui, &mut profiler, Input::PointerDown { x: 50.0, y: 50.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    assert!(!feed(&mut ui, &mut profiler, Input::PointerMove { x: 50.0, y: H - 50.0 }).0);
+    assert!(!feed(&mut ui, &mut profiler, Input::PointerUp { x: 50.0, y: H - 50.0, button: PointerButton::Primary }).0);
+    // and the wheel goes where the pointer is
+    feed(&mut ui, &mut profiler, Input::PointerMove { x: 600.0, y: H - 100.0 });
+    assert!(feed(&mut ui, &mut profiler, Input::Wheel { dx: 0.0, dy: 10.0 }).0);
+    feed(&mut ui, &mut profiler, Input::PointerMove { x: 600.0, y: 50.0 });
+    assert!(!feed(&mut ui, &mut profiler, Input::Wheel { dx: 0.0, dy: 10.0 }).0);
+    // modal again: all input is the viewer's, the app's top button too
+    profiler.set_modal(true);
+    let (used, actions) = click(&mut ui, &mut profiler, (50.0, 50.0));
+    assert!(used && actions.is_empty() && profiler.is_modal());
+    profiler.set_modal(false);
+    // Escape with the keys: closed
+    click(&mut ui, &mut profiler, (600.0, H - 100.0));
+    assert!(feed(&mut ui, &mut profiler, Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() }).0);
+    assert!(!profiler.is_open());
+    rf_trace::set_enabled(false);
+}
+
+#[test]
+fn the_app_and_the_viewer_are_drawn_into_one_picture() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut ui, mut profiler) = app_with_viewer(Options::default());
+    let picture = draw(&mut ui, &mut profiler);
+    // the app's top button shows above the viewer, its bottom one is under it
+    assert_eq!(picture.pixel(50, 50) & 0xFF_FFFF, 0xFF_0000);
+    let under = picture.pixel(50, H as u32 - 50) & 0xFF_FFFF;
+    assert_ne!(under, 0x00_FF00, "the viewer covers the bottom button");
+    // the viewer follows the app's theme values
+    ui.set_stylesheet("theme", ":root { --panel: #102030; --field: #102030; --header: #102030 }").unwrap();
+    ui.update(W, H);
+    assert!(profiler.frame(&mut ui), "a new theme draws the viewer again");
+    let picture = draw(&mut ui, &mut profiler);
+    let window = profiler.ui().unwrap().layout(profiler.node("panel").unwrap()).unwrap().rect;
+    assert_eq!(picture.pixel(window.x as u32 + 5, window.y as u32 + 5) & 0xFF_FFFF, 0x10_2030);
+    // closed: nothing over the app
+    profiler.close(&mut ui);
+    assert!(profiler.overlay().is_none());
+    let picture = draw(&mut ui, &mut profiler);
+    assert_eq!(picture.pixel(50, H as u32 - 50) & 0xFF_FFFF, 0x00_FF00);
+}
+
+#[test]
+fn the_live_view_asks_to_be_woken_ten_times_a_second() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = Ui::new();
+    ui.set_time(1.0);
+    let root = ui.load_markup(r#"<box/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let mut profiler = Profiler::with_options(&mut ui, Options { background: false, open_at_start: false, ..Options::default() }).unwrap();
+    assert_eq!(profiler.timeout(&ui), None, "closed: no timer");
+    profiler.open(&mut ui).unwrap();
+    profiler.frame(&mut ui);
+    assert_eq!(profiler.timeout(&ui), Some(std::time::Duration::from_millis(100)));
+    ui.set_time(1.04);
+    let left = profiler.timeout(&ui).unwrap().as_secs_f64();
+    assert!((left - 0.06).abs() < 1e-6, "{left}");
+    ui.set_time(1.5);
+    assert_eq!(profiler.timeout(&ui), Some(std::time::Duration::ZERO), "overdue: look now");
+    // a turn of the loop looks, and the next look is 100 ms later
+    profiler.frame(&mut ui);
+    assert_eq!(profiler.timeout(&ui), Some(std::time::Duration::from_millis(100)));
+    profiler.set_paused(true);
+    assert_eq!(profiler.timeout(&ui), None, "paused: nothing to look for");
+    profiler.close(&mut ui);
+    rf_trace::set_enabled(false);
+}
+
+#[test]
+fn records_lost_before_they_were_gathered_are_counted_in_the_toolbar() {
+    let mut h = Harness::new();
+    assert_eq!(h.profiler.state_text(&h.ui).1, "");
+    let mut c = capture();
+    c.lost = 1234;
+    h.profiler.load_capture(c);
+    h.settle();
+    let (state, lost) = h.profiler.state_text(&h.ui);
+    assert!(state.starts_with("paused"));
+    assert_eq!(lost, "1234 records lost");
+}
+
+#[test]
+fn a_counter_graph_tells_the_value_and_the_time_under_the_pointer() {
+    let mut h = Harness::new();
+    let r = h.rect("counters");
+    // "nodes" is the only counter: its graph is in the first cell
+    let bars = h.profiler.bars();
+    let (from, to) = (bars[0].start, bars.last().unwrap().end);
+    let cell = r.width / ((r.width / 176.0) as usize).max(1) as f32;
+    let (gx, gw) = (r.x + 8.0, cell - 18.0);
+    // the middle of the graph: frame 20 (the value is set at 2 ms into each frame)
+    let t = |x: f32| from + (((x - gx).floor() + 1.0) as f64 / gw as f64 * (to - from) as f64) as u64;
+    let x = gx + gw * 0.5 + 0.5;
+    h.move_to((x, r.y + 21.0 + 10.0));
+    let (name, time, value) = h.profiler.counter_hovered().expect("a value under the pointer");
+    assert_eq!(name, "nodes");
+    assert_eq!(time, t(x));
+    let frame = (time - 2 * MS) / (16 * MS);
+    assert_eq!(value, 100.0 + frame as f64, "the last value before {time}");
+    // off the graphs: nothing
+    h.move_to((r.x + r.width - 2.0, r.y + r.height - 2.0));
+    assert_eq!(h.profiler.counter_hovered(), None);
+}
+
+#[test]
+fn save_load_and_export_can_ask_the_app_for_a_file() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = Ui::new();
+    let root = ui.load_markup(r#"<box/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let options = Options { background: false, open_at_start: false, ask_for_files: true, path: "trace.rftrace".into(), ..Options::default() };
+    let mut profiler = Profiler::with_options(&mut ui, options).unwrap();
+    profiler.open(&mut ui).unwrap();
+    profiler.load_capture(capture());
+    profiler.frame(&mut ui);
+    // no path field: the app's file dialog names the file
+    let path_field = profiler.node("path").unwrap();
+    assert_eq!(profiler.ui().unwrap().get(path_field, renderfi::atoms::DISPLAY).unwrap(), renderfi::Value::Atom(renderfi::atoms::NONE));
+    let click = |name: &str| Action { name: format!("rf-profiler:{name}").into(), event: "click", ..Action::default() };
+    assert!(profiler.handle(&mut ui, &click("export")));
+    assert_eq!(profiler.take_file_request(), Some(FileRequest { action: FileAction::Export, suggested: "trace.json".into() }));
+    assert_eq!(profiler.take_file_request(), None, "taken once");
+    profiler.handle(&mut ui, &click("save"));
+    let request = profiler.take_file_request().unwrap();
+    assert_eq!((request.action, request.suggested.as_str()), (FileAction::Save, "trace.rftrace"));
+    let file = std::env::temp_dir().join(format!("rf-profiler-ask-{}.rftrace", std::process::id()));
+    profiler.file_chosen(&mut ui, FileAction::Save, Some(&file));
+    assert_eq!(Capture::load(&file).unwrap(), capture());
+    // canceled: nothing happens
+    profiler.handle(&mut ui, &click("load"));
+    profiler.file_chosen(&mut ui, FileAction::Load, None);
+    profiler.file_chosen(&mut ui, FileAction::Load, Some(&file));
+    assert_eq!(profiler.capture(), capture());
+    let _ = std::fs::remove_file(&file);
+    profiler.close(&mut ui);
+    rf_trace::set_enabled(false);
+}
+
+/// With vsync the GPU draws a frame while the CPU builds the next one. The
+/// GPU time belongs to the frame that submitted the work.
+#[test]
+fn gpu_work_counts_for_the_frame_that_submitted_it() {
+    let mut c = Capture::new();
+    let main = c.add_thread("main", LaneKind::Thread);
+    let gpu = c.add_thread("GPU", LaneKind::Gpu);
+    let [work, pass] = ["work", "pass"].map(|n| c.name_id(n));
+    for f in 0..10u64 {
+        let t = f * 16 * MS;
+        c.push_zone(main, work, t + MS, t + 3 * MS, 0);
+        // frame f's GPU pass runs 1 ms into frame f + 1, for 2 + f/10 ms
+        let (start, end) = (t + 17 * MS, t + 19 * MS + f * 100_000);
+        c.push_zone(gpu, pass, start, end, 0);
+        c.push_work(gpu, f, start, end);
+        c.push_frame(0, t + 16 * MS);
+    }
+    c.frame_thread = Some(main);
+    let mut h = Harness::new();
+    h.profiler.load_capture(c);
+    h.settle();
+    let bars = h.profiler.bars();
+    for (f, bar) in bars.iter().enumerate() {
+        assert_eq!(bar.gpu, 2 * MS + f as u64 * 100_000, "frame {f}");
+    }
+    // a selected frame shows its GPU work too, though it ran in the next frame
+    h.profiler.select(Some((4, 4)));
+    let (_, to) = h.profiler.view();
+    assert!(to >= (4 * 16 * MS + 19 * MS + 400_000) as f64, "{to}");
+}
+
+/// Flame chart labels are cut where the real text stops fitting, not at a
+/// guessed letter width.
+#[test]
+fn labels_are_cut_where_the_measured_text_stops_fitting() {
+    use renderfi::native::{NativeWidget, Painter, WidgetCx};
+    use std::sync::Arc;
+    type Found = Arc<Mutex<Vec<(f32, String)>>>;
+    struct Probe(Found);
+    impl NativeWidget for Probe {
+        fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
+            let style = cx.text_style();
+            let mut found = self.0.lock().unwrap();
+            for width in [400.0, 61.0, 2.0] {
+                // a proportional font: "W" is much wider than "i"
+                for text in ["WWWW wide letters", "iiii narrow letters"] {
+                    let whole = p.text_layout(text, &style, None).width();
+                    let Some(fit) = rf_profiler::flame::fit_text(p, text, &style, width) else {
+                        found.push((width, String::new()));
+                        continue;
+                    };
+                    assert!(fit.width() <= width + 0.01, "{text} in {width}: {}", fit.width());
+                    if fit.width() == whole {
+                        found.push((width, text.to_string()));
+                        continue;
+                    }
+                    // cut: one more letter would not fit
+                    let cut = fit.text_len() - "…".len();
+                    let next = text[cut..].chars().next().unwrap();
+                    let longer = p.text_layout(&format!("{}{next}…", &text[..cut]), &style, None).width();
+                    assert!(longer > width, "{text} in {width}: one more letter fits ({longer})");
+                    found.push((width, text[..cut].to_string()));
+                }
+            }
+        }
+    }
+    let found: Found = Arc::default();
+    let mut ui = Ui::new();
+    let f = found.clone();
+    ui.register_native("label-probe", "box", vec![], &[], move |_| Box::new(Probe(f.clone()))).unwrap();
+    let root = ui.load_markup(r#"<label-probe style="width: 100; height: 20; font-size: 13"/>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.render(100, 20, 1.0);
+    let found = found.lock().unwrap();
+    let shown: Vec<&str> = found.iter().map(|f| f.1.as_str()).collect();
+    assert_eq!(shown.len(), 6);
+    assert_eq!(shown[..2], ["WWWW wide letters", "iiii narrow letters"], "room for all of it");
+    // in the same width, wide letters are cut earlier than narrow ones
+    assert!(!shown[2].is_empty() && shown[2].len() < shown[3].len(), "{shown:?}");
+    assert_eq!(shown[4..], ["", ""], "not even one letter");
+}
+
+const HOTKEY_MODS: Modifiers = Modifiers { ctrl: true, shift: true, alt: false, logo: false };
+
+#[test]
+fn the_viewer_moves_between_its_three_places_and_keeps_what_it_shows() {
+    use rf_profiler::Mode;
+    let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ui = Ui::new();
+    ui.set_time(0.0);
+    let root = ui.load_markup(r#"<box id="app" style="flex-direction: column"><box style="height: 100"/><box id="panel" style="flex-grow: 1; flex-direction: column"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(W, H);
+    let mut profiler = Profiler::with_options(&mut ui, Options { background: false, open_at_start: false, ..Options::default() }).unwrap();
+    assert_eq!(profiler.mode(), Mode::Overlay);
+    profiler.open(&mut ui).unwrap();
+    let mut clock = 0.0;
+    let mut turn_once = |ui: &mut Ui, profiler: &mut Profiler| {
+        {
+            rf_trace::zone!("app.work");
+        }
+        clock += 0.2;
+        ui.set_time(clock);
+        let redraw = profiler.frame(ui);
+        ui.update(W, H);
+        rf_trace::frame_mark();
+        redraw
+    };
+    for _ in 0..5 {
+        turn_once(&mut ui, &mut profiler);
+    }
+    profiler.select(Some((1, 2)));
+    let first = profiler.capture().frames.front().copied().expect("frames were gathered");
+    let kept = |profiler: &Profiler| {
+        assert!(profiler.is_open());
+        assert_eq!(profiler.capture().frames.front().copied(), Some(first), "the capture is kept");
+        assert_eq!(profiler.selection(), Some((1, 2)), "the selection is kept");
+    };
+    let click = |name: &str| Action { name: format!("rf-profiler:{name}").into(), event: "click", ..Action::default() };
+    let detach_text = |profiler: &Profiler, ui: &Ui| {
+        let viewer = profiler.ui().unwrap_or(ui);
+        let button = rf_widgets::tree::find_class(viewer, profiler.node("window").unwrap(), "pf-detach-text").unwrap();
+        viewer.get(button, renderfi::atoms::TEXT).unwrap().as_str().unwrap().to_string()
+    };
+
+    // over the app -> its own window: the app draws once more (the overlay
+    // went), then the viewer's changes are the window's, not the app's
+    profiler.set_mode(&mut ui, Mode::Window).unwrap();
+    assert_eq!(profiler.mode(), Mode::Window);
+    kept(&profiler);
+    assert!(profiler.overlay().is_none());
+    assert!(turn_once(&mut ui, &mut profiler), "the overlay went away");
+    assert!(profiler.window_frame(800.0, 600.0, false).is_some(), "the window has a first picture");
+    if let Some(f) = profiler.window_frame(800.0, 600.0, false) {
+        f.ui.prepare_frame(800.0, 600.0);
+    }
+    assert!(profiler.window_frame(800.0, 600.0, false).is_none(), "nothing changed since");
+    for _ in 0..3 {
+        assert!(!turn_once(&mut ui, &mut profiler), "the app does not draw for the viewer");
+    }
+    assert!(profiler.window_frame(800.0, 600.0, false).is_some(), "the live view refreshed");
+    assert_eq!(detach_text(&profiler, &ui), "Attach");
+    // all input of its window is the viewer's; the app's is not (but the shortcut)
+    let move_to = Input::PointerMove { x: 10.0, y: 10.0 };
+    assert!(!profiler.event(&mut ui, &move_to));
+    assert!(profiler.window_event(&move_to, Modifiers::default()));
+    // the viewer fills its window
+    if let Some(f) = profiler.window_frame(800.0, 600.0, true) {
+        f.ui.prepare_frame(800.0, 600.0);
+    }
+    let viewer = profiler.ui().unwrap();
+    assert_eq!(viewer.layout(profiler.node("panel").unwrap()).unwrap().rect.height, 600.0);
+    kept(&profiler);
+
+    // its own window -> a panel -> its own window again
+    let panel = ui.find("panel").unwrap();
+    profiler.mount(&mut ui, panel).unwrap();
+    assert!(profiler.mode() == Mode::Panel && profiler.is_docked() && profiler.ui().is_none());
+    turn_once(&mut ui, &mut profiler);
+    kept(&profiler);
+    assert_eq!(detach_text(&profiler, &ui), "Detach");
+    assert!(profiler.handle(&mut ui, &click("detach")));
+    turn_once(&mut ui, &mut profiler);
+    assert_eq!(profiler.mode(), Mode::Window);
+    assert!(ui.find_by_class("pf-window").is_empty(), "the panel's nodes are gone");
+    kept(&profiler);
+    // Attach goes back to the panel it came from: the app makes the panel
+    assert!(profiler.handle(&mut ui, &click("detach")));
+    turn_once(&mut ui, &mut profiler);
+    assert_eq!(profiler.mode(), Mode::Overlay, "over the app until the app docks it");
+    assert_eq!(profiler.take_request(), Some(Mode::Panel));
+    assert_eq!(profiler.take_request(), None);
+    profiler.mount(&mut ui, panel).unwrap();
+    kept(&profiler);
+    // a panel back to over the app, also without closing
+    profiler.set_mode(&mut ui, Mode::Overlay).unwrap();
+    assert!(profiler.mode() == Mode::Overlay && profiler.ui().is_some());
+    assert!(profiler.set_mode(&mut ui, Mode::Panel).is_err());
+    kept(&profiler);
+
+    // the shortcut shows and hides the viewer where it is, and never moves it
+    profiler.set_mode(&mut ui, Mode::Window).unwrap();
+    let hotkey = Input::Key { key: Key::Char('P'), pressed: true, mods: HOTKEY_MODS };
+    assert!(profiler.window_event(&hotkey, HOTKEY_MODS));
+    assert!(!profiler.is_open() && profiler.mode() == Mode::Window);
+    assert!(profiler.event(&mut ui, &hotkey));
+    assert!(profiler.is_open() && profiler.mode() == Mode::Window);
+    assert!(profiler.event(&mut ui, &hotkey));
+    assert!(!profiler.is_open());
+    // while closed, a move is kept for the next time
+    profiler.set_mode(&mut ui, Mode::Overlay).unwrap();
+    assert!(!profiler.is_open() && profiler.mode() == Mode::Overlay);
     rf_trace::set_enabled(false);
     drop(turn);
 }

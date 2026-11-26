@@ -468,6 +468,22 @@ impl Ui {
         })
     }
 
+    /// Selects the bytes `start..end` of a text field (equal: only the
+    /// caret there), as a user would: the field gets the focus and is
+    /// edited. Offsets are clamped and snap to whole characters. A screen
+    /// reader moves the caret with this.
+    pub fn select_text(&mut self, node: NodeId, start: usize, end: usize) {
+        if self.editing() != Some(node) {
+            self.focus(Some(node));
+        }
+        let Some(e) = self.input.edit.filter(|e| e.node == node) else { return };
+        let text = self.text_of(node);
+        let (anchor, caret) = (snap(&text, start.min(text.len())), snap(&text, end.min(text.len())));
+        self.seal_history(node);
+        self.input.edit = Some(EditState { caret, anchor, goal_x: None, unit: Unit::Char, reveal: true, ..e });
+        self.frame.invalidate_paint();
+    }
+
     /// The selected text, for copy (the app owns the clipboard).
     pub fn selected_text(&self) -> Option<String> {
         let (n, a, b) = self.selection()?;
@@ -501,6 +517,7 @@ impl Ui {
     /// breaks and control characters; a textarea keeps line breaks (as
     /// `\n`) and tabs.
     pub fn insert_text(&mut self, s: &str) -> Vec<Action> {
+        self.input.serial += 1; // pasted text is input too (see `input_serial`)
         // (a focused native widget, such as a code editor, gets it as text)
         let Some(e) = self.edit_state() else { return self.native_text(s) };
         let clean: String = if self.is_textarea(e.node) {

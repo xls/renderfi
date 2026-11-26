@@ -36,7 +36,7 @@ use crate::backend::WHEEL_NOTCH_PX;
 use crate::keysym::is_text;
 use crate::utf16::Utf16Decoder;
 use crate::vkey::{VK_CONTROL, VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT, key_from_vk};
-use crate::{Event, Key, Modifiers, MouseButton};
+use crate::{Event, Key, Modifiers, MouseButton, WheelSource};
 
 /// `VK_LMENU`: the left Alt key.
 const VK_LMENU: u32 = 0xA4;
@@ -233,11 +233,15 @@ impl WindowState {
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                 // The high word is the signed rotation: 120 per notch,
                 // smaller steps from precise wheels and touchpads.
-                let notches = hiword(wparam) as u16 as i16 as f32 / WHEEL_DELTA;
+                let raw = hiword(wparam) as u16 as i16;
+                let notches = raw as f32 / WHEEL_DELTA;
+                // Windows does not say what sent it: whole notches come
+                // from a wheel, smaller steps from a touchpad or a precise wheel.
+                let source = if raw as f32 % WHEEL_DELTA == 0.0 { WheelSource::Wheel } else { WheelSource::Touchpad };
                 // Vertical: positive is away from the user, which scrolls
                 // content up (negative dy). Horizontal: positive is right.
                 let (dx, dy) = if msg == WM_MOUSEWHEEL { (0.0, -notches * WHEEL_NOTCH_PX) } else { (notches * WHEEL_NOTCH_PX, 0.0) };
-                self.push(Event::Wheel { window: id, dx, dy, mods: self.modifiers() });
+                self.push(Event::Wheel { window: id, dx, dy, mods: self.modifiers(), source });
             }
             _ => {
                 let x_button = hiword(wparam);

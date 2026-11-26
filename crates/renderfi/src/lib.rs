@@ -32,16 +32,18 @@ pub mod locale;
 mod markup;
 pub mod native;
 mod query;
+pub mod scroll;
 pub mod schema;
 mod targets;
 mod vectors;
 
-pub use access::AccessNode;
+pub use access::{AccessNode, Relation, TableInfo};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
@@ -521,6 +523,7 @@ impl Ui {
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
+        self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -555,6 +558,7 @@ impl Ui {
         stats
     }
 
+
     /// Seconds since the UI was created, or the time given to `set_time`.
     pub fn now(&self) -> f64 {
         self.fixed_time.unwrap_or_else(|| self.started.elapsed().as_secs_f64())
@@ -580,9 +584,10 @@ impl Ui {
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
-    /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
+    /// True while a transition runs, a scroll container moves by itself
+    /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating()
+        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
@@ -668,6 +673,17 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        self.render_with(target, scale, Some(0xFF00_0000))
+    }
+
+    /// Like [`Ui::render_into`], drawn on top of what `target` shows: an
+    /// overlay UI (a tool over an app) is drawn after the app's.
+    pub fn render_over(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        self.render_with(target, scale, None)
+    }
+
+    /// `clear`: the color to start from, `None` to draw over the target.
+    fn render_with(&mut self, target: &mut Surface, scale: f32, clear: Option<u32>) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
@@ -677,7 +693,10 @@ impl Ui {
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);
-        renderer.render(dl, fonts, target, scale, 0xFF00_0000);
+        match clear {
+            Some(clear) => renderer.render(dl, fonts, target, scale, clear),
+            None => renderer.render_over(dl, fonts, target, scale),
+        }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.renderer = Some(renderer);
@@ -746,5 +765,7 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;

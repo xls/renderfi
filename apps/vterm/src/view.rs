@@ -279,6 +279,12 @@ impl TermView {
         ui.set(preedit, atoms::OPACITY, 0.0f32).expect("opacity");
         ui.set(cursor, atoms::OPACITY, 0.0f32).expect("opacity");
         ui.set_root(root).expect("root");
+        // screen readers: a terminal whose text is the screen (see `Vterm::update_access`);
+        // it has the focus, as the keys go to it
+        ui.set(root, atoms::ROLE, "terminal").expect("role");
+        ui.set(root, atoms::LABEL, "Terminal").expect("label");
+        ui.set(root, atoms::FOCUSABLE, true).expect("focusable");
+        ui.focus(Some(root));
         // decoders for the terminal's raw image data (kitty RGB, RGBA, zlib)
         ui.decoders_mut().add_decoder_first(std::sync::Arc::new(rf_term::graphics::RawDecoder));
         let images = ImageView::new([under_bg, under_text, over_text]);
