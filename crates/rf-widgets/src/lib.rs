@@ -12,9 +12,12 @@
 //!   (Blender style), [`color`] picker, tooltips and `button`, and the
 //!   [`tree_view`] outliner (100,000 items stay fast).
 //!   See the [`widgets`] module for how to use them.
+//! - [`nodegraph`]: a node editor written as a native widget (it draws and
+//!   handles input itself; see `renderfi::native`).
 
 pub mod dock;
-mod tree;
+pub mod nodegraph;
+pub mod tree;
 pub mod widgets;
 
-pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, select, slider, snap, tree_view};
+pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, ruler, select, shortcut, slider, snap, tree_view};

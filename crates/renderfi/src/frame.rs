@@ -9,7 +9,7 @@ use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, Vert
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
 use rf_markup::{Element, StyleIndex, Vars};
-use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
+use rf_render::{DisplayList, Fill, GlyphInstance, Rect, Transform, with_opacity};
 use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -34,6 +34,8 @@ pub struct FrameStats {
     pub glyphs: usize,
     /// False when nothing changed and the previous layout was reused.
     pub relayout: bool,
+    /// Nodes that got a new style in the update (the others kept theirs).
+    pub styled: usize,
 }
 
 /// Layout result of one node.
@@ -64,7 +66,32 @@ pub struct NodeLayout {
     pub spans: Vec<(usize, NodeId)>,
     /// This node is a span inside a text node: it has no box of its own.
     pub is_span: bool,
+    /// A transition or animation is changing the `transform` in this frame.
+    pub transform_animating: bool,
 }
+
+/// How a CSS `transform` places a node and its children.
+enum Placement {
+    /// Only moved: the new offset, used like a scroll offset. Boxes still
+    /// snap to the pixel grid.
+    Offset((f32, f32)),
+    /// Turned or scaled: drawn and hit through this matrix.
+    Matrix(Transform),
+}
+
+impl NodeLayout {
+    /// The node's transform, given the offset `off` of its box (scrolling
+    /// and moves above it). `None`: no transform.
+    #[inline]
+    fn placement(&self, off: (f32, f32)) -> Option<Placement> {
+        let m = self.style.paint.transform.as_ref()?.matrix([self.rect.x - off.0, self.rect.y - off.1, self.rect.width, self.rect.height]);
+        Some(if m[..4] == [1.0, 0.0, 0.0, 1.0] { Placement::Offset((off.0 - m[4], off.1 - m[5])) } else { Placement::Matrix(m) })
+    }
+}
+
+/// What the display list does when it leaves a node (bits).
+const POP_CLIP: u8 = 1;
+const POP_TRANSFORM: u8 = 2;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -90,6 +117,10 @@ pub(crate) struct StyleInputs<'a> {
     /// `@keyframes` by name.
     pub keyframes: &'a HashMap<String, rf_markup::Keyframes>,
     pub ime: Ime<'a>,
+    /// Native widgets (native.rs); None when the UI has none.
+    pub native: Option<&'a RefCell<crate::native::NativeStore>>,
+    /// The focused node (native widgets ask for it).
+    pub focused: Option<NodeId>,
 }
 
 #[derive(Default)]
@@ -130,6 +161,10 @@ pub(crate) struct FrameState {
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
     pub(crate) pixel_scale: f32,
+    /// The screen's color stripes (`None`: unknown or none) and the text
+    /// contrast (`None`: the default): see `text_render`.
+    pub(crate) subpixel_order: Option<rf_render::SubpixelOrder>,
+    pub(crate) text_contrast: Option<f32>,
 }
 
 /// Round a box's edges to the device pixel grid (painting only; layout keeps
@@ -327,6 +362,14 @@ impl TextCache {
             self.entries = 0;
         }
         tl
+    }
+}
+
+// Hook for native widgets (native.rs): plain text through the same cache.
+impl TextCache {
+    pub(crate) fn plain(&mut self, fonts: &FontCollection, set: &FontSet, text: &str, style: &TextStyle, wrap: Option<f32>) -> Arc<TextLayout> {
+        let piece = [Piece { text: Cow::Borrowed(text), style: *style, node: NodeId::NULL }];
+        self.layout(fonts, set, &piece, &[], style, Widths::wrap(wrap))
     }
 }
 
@@ -536,6 +579,8 @@ struct Adapter<'a> {
     /// The boxes inside text nodes laid out so far.
     inline: RefCell<FastMap<NodeId, InlineChild>>,
     text_cache: &'a RefCell<TextCache>,
+    /// Native widgets (native.rs) measure themselves.
+    native: Option<crate::native::LayoutHook<'a>>,
 }
 
 impl<'a> Adapter<'a> {
@@ -664,6 +709,12 @@ impl L::LayoutTree for &Adapter<'_> {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
+        // native widgets (native.rs) measure themselves; results are cached
+        if let Some(n) = &self.native
+            && let Some(size) = n.measure(self.ctx, node, self.computed(node), crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }, known, available)
+        {
+            return Some(size);
+        }
         if !is_kind(self.ctx, node, self.types.text) {
             return None;
         }
@@ -729,6 +780,22 @@ impl FrameState {
     /// Recompute the styles of these nodes and their subtrees only.
     pub fn invalidate_style_of(&mut self, nodes: &[NodeId]) {
         self.style_dirty.extend(nodes.iter().copied());
+    }
+
+    // ---- hooks for native widgets (native.rs) ----
+
+    /// Lay out again on the next update (a native widget's wanted size changed).
+    pub(crate) fn invalidate_layout(&mut self) {
+        self.force = true;
+    }
+
+    pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
+        &self.text_cache
+    }
+
+    /// The CSS variables in effect at `node`.
+    pub(crate) fn vars_of(&self, node: NodeId) -> Option<&Arc<Vars>> {
+        self.vars.get(node.index()?)?.as_ref()
     }
 
     /// Force a new display list (for paint-only changes such as scrolling).
@@ -827,27 +894,31 @@ impl FrameState {
         //    variables flow from parent to child.
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
-        let mut extra: Vec<(NodeId, Atom, bool)> = vec![(NodeId::NULL, Atom::NONE, false); 0];
+        // (node, cursor, ignores the pointer, transform is animating)
+        let mut extra: Vec<(NodeId, Atom, bool, bool)> = Vec::new();
         let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
         let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
+        let mut styled = 0;
         if self.vars.len() < cap {
             self.vars.resize(cap, None);
         }
         while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores, parent_dirty)) = stack.pop() {
             let i = id.index().unwrap();
-            let is_dirty = parent_dirty
-                || dirty.contains(&id)
-                || ctx.node(id).is_some_and(|n| n.dirty != 0)
-                || self.animator.is_active(id);
+            let node_dirty = ctx.node(id).map_or(0, |n| n.dirty);
+            // A state change (hover) or a running animation can reach the
+            // nodes below through selectors and inherited values. A changed
+            // property does so only when its dirty bit says so.
+            let deep = parent_dirty || dirty.contains(&id) || node_dirty & rf_core::tree::dirty::SUBTREE != 0 || self.animator.is_active(id);
+            let is_dirty = deep || node_dirty != 0;
             // clean node in a targeted restyle: keep its last style
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
             {
                 let (text, cursor, ignores, vars) = (prev.style.text, prev.cursor, prev.ignores_pointer, vars.clone());
                 styles[i] = Some(prev.style.clone());
-                extra.push((id, cursor, ignores));
+                extra.push((id, cursor, ignores, false));
                 self.order.push(id);
                 if let Some(n) = ctx.node(id) {
                     for &c in n.children.iter().rev() {
@@ -904,7 +975,7 @@ impl FrameState {
                 None => (Vec::new(), parent_vars.clone()),
             };
             let lookup = |a: Atom| sheet_values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
-            let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup);
+            let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup, &mut new_warnings);
             if id == root {
                 // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
                 if cs.layout.size.width == L::Dimension::Auto {
@@ -916,12 +987,15 @@ impl FrameState {
             }
             // set on the node, else CSS, else the node type's own default
             let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
+            let mut transform_animating = false;
+            let no_transform = cs.paint.transform.is_none();
             match explicit(atoms::TRANSITION) {
                 Some(Value::String(t)) if !t.is_empty() => {
                     let specs = self.animator.specs(&t, &mut new_warnings);
                     let last = self.layouts.get(i).and_then(|l| l.as_ref()).map(|l| (l.rect.width, l.rect.height));
                     let r = self.animator.apply(id, &mut cs, &specs, inputs.now, last);
                     any_running |= r.any;
+                    transform_animating |= r.transform;
                 }
                 _ => self.animator.clear(id),
             }
@@ -929,8 +1003,13 @@ impl FrameState {
                 Some(Value::String(a)) if !a.is_empty() => {
                     let r = self.animator.animate(id, &mut cs, &a, inputs.keyframes, inputs.now, &mut new_warnings);
                     any_running |= r.any;
+                    transform_animating |= r.transform;
                 }
                 _ => self.animator.stop_animations(id),
+            }
+            if no_transform && let Some(t) = &mut cs.paint.transform {
+                // an animation brought a transform: now its origin matters
+                t.origin = style::transform_origin(explicit(atoms::TRANSFORM_ORIGIN), &mut new_warnings);
             }
             let cursor = match explicit(atoms::CURSOR) {
                 Some(Value::Atom(c)) => c,
@@ -939,14 +1018,15 @@ impl FrameState {
             let ignores = parent_ignores
                 || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
                 || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
-            extra.push((id, cursor, ignores));
+            extra.push((id, cursor, ignores, transform_animating));
             let text = cs.text;
             styles[i] = Some(cs);
             self.vars[i] = Some(vars.clone());
             self.order.push(id);
+            styled += 1;
             if let Some(n) = ctx.node(id) {
                 for &c in n.children.iter().rev() {
-                    stack.push((c, text, vars.clone(), cursor, ignores, true));
+                    stack.push((c, text, vars.clone(), cursor, ignores, deep));
                 }
             }
         }
@@ -974,14 +1054,15 @@ impl FrameState {
                     l.style = cs;
                 }
             }
-            for (id, cursor, ignores) in extra {
+            for (id, cursor, ignores, transform_animating) in extra {
                 if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()) {
                     l.cursor = cursor;
                     l.ignores_pointer = ignores;
+                    l.transform_animating = transform_animating;
                 }
             }
             ctx.clear_dirty();
-            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, ..Default::default() };
+            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, styled, ..Default::default() };
             return self.stats;
         }
         self.layouts.clear();
@@ -995,9 +1076,9 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
-        let mut extra_by_index: Vec<(Atom, bool)> = vec![(atoms::DEFAULT, false); cap];
-        for (id, c, ig) in extra {
-            extra_by_index[id.index().unwrap()] = (c, ig);
+        let mut extra_by_index: Vec<(Atom, bool, bool)> = vec![(atoms::DEFAULT, false, false); cap];
+        for (id, c, ig, moving) in extra {
+            extra_by_index[id.index().unwrap()] = (c, ig, moving);
         }
         self.layouts = vec![None; cap];
         let mut stack = vec![(root, 0.0f32, 0.0f32)];
@@ -1064,6 +1145,7 @@ impl FrameState {
                             field: None,
                             spans: Vec::new(),
                             is_span: true,
+                            transform_animating: false,
                         });
                     }
                 }
@@ -1072,7 +1154,7 @@ impl FrameState {
                     stack.push((c, rect.x, rect.y));
                 }
             }
-            let (cursor, ignores_pointer) = extra_by_index[i];
+            let (cursor, ignores_pointer, transform_animating) = extra_by_index[i];
             let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(e)) => {
@@ -1100,6 +1182,7 @@ impl FrameState {
                 field,
                 spans,
                 is_span: false,
+                transform_animating,
             });
         }
         ctx.clear_dirty();
@@ -1111,6 +1194,7 @@ impl FrameState {
             flex_micros: t_flex - t_style,
             text_micros: total - t_flex,
             relayout: true,
+            styled,
             ..Default::default()
         };
         self.stats
@@ -1146,7 +1230,7 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start, nowrap: true };
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::Mono, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node, or below it when there is no room
@@ -1212,6 +1296,7 @@ impl FrameState {
             out: RefCell::new(vec![None; styles.len()]),
             inline: RefCell::default(),
             text_cache: &self.text_cache,
+            native: inputs.native.map(|store| crate::native::LayoutHook { store, vars: &self.vars, scale: self.pixel_scale, now: inputs.now, focused: inputs.focused }),
         };
         L::compute_layout(
             &mut &adapter,
@@ -1227,12 +1312,35 @@ impl FrameState {
         (adapter.out.into_inner(), adapter.inline.into_inner())
     }
 
+    /// How text of style `t` in `color` (straight alpha) is drawn: resolves
+    /// `font-smooth` and `text-rendering` for this screen.
+    ///
+    /// LCD smoothing blends each color channel on its own, which is only
+    /// right for opaque text. `auto` also wants a known stripe order and a
+    /// scale below 2 (above that the pixels are too small to gain from it).
+    pub(crate) fn text_render(&self, t: &TextStyle, color: u32) -> rf_render::TextRender {
+        use rf_render::Smoothing;
+        use style::{FontSmooth, TextRendering};
+        let lcd = match t.smooth {
+            FontSmooth::Subpixel => true,
+            FontSmooth::Auto => self.pixel_scale < 2.0 && t.rendering != TextRendering::OptimizeSpeed,
+            FontSmooth::Grayscale | FontSmooth::None => false,
+        };
+        let smoothing = match self.subpixel_order {
+            _ if t.smooth == FontSmooth::None => Smoothing::None,
+            Some(order) if lcd && color >> 24 == 0xFF => Smoothing::Lcd(order),
+            _ => Smoothing::Gray,
+        };
+        rf_render::TextRender { smoothing, hint: t.rendering != TextRendering::GeometricPrecision, contrast: self.text_contrast.unwrap_or(rf_render::TextRender::CONTRAST) }
+    }
+
     pub fn paint_state(&self, ctx: &Context) -> (u64, u64, u64, u32, u32) {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }
 
     /// The display list of `node` and its subtree, with the node's top left
     /// corner at 0,0 (for render targets). The frame's own list is kept.
+    #[allow(clippy::too_many_arguments)]
     pub fn subtree_list(
         &mut self,
         node: NodeId,
@@ -1241,11 +1349,12 @@ impl FrameState {
         edit: Option<EditView>,
         images: &HashMap<String, Arc<rf_render::Image>>,
         drawings: &HashMap<String, crate::canvas::Prepared>,
+        native: Option<crate::native::PaintHook>,
     ) -> DisplayList {
         let (frame_list, stats) = (std::mem::take(&mut self.display_list), self.stats);
         self.paint_root = Some(node);
         // the kept list is empty now, so this paints
-        self.display_list(ctx, scroll, edit, images, drawings);
+        self.display_list(ctx, scroll, edit, images, drawings, native);
         self.paint_root = None;
         self.stats = stats;
         std::mem::replace(&mut self.display_list, frame_list)
@@ -1258,7 +1367,11 @@ impl FrameState {
         edit: Option<EditView>,
         images: &HashMap<String, Arc<rf_render::Image>>,
         drawings: &HashMap<String, crate::canvas::Prepared>,
+        native: Option<crate::native::PaintHook>,
     ) -> &DisplayList {
+        if let Some(n) = &native {
+            n.frame_shown();
+        }
         let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
             return &self.display_list;
@@ -1270,14 +1383,20 @@ impl FrameState {
         if let Some(root) = self.paint_root.or(ctx.root()) {
             // a subtree is painted with its top left corner at 0,0
             let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
-            // (node, opacity, scroll offset applied to this node, entering?)
-            let mut stack = vec![(root, 1.0f32, origin, true)];
-            while let Some((id, parent_opacity, off, enter)) = stack.pop() {
+            // (node, opacity, offset applied to this node (scrolling and moves),
+            //  what to pop when leaving (0 = entering), snap boxes to pixels?)
+            let mut stack = vec![(root, 1.0f32, origin, 0u8, true)];
+            while let Some((id, parent_opacity, mut off, leave, mut snapping)) = stack.pop() {
                 let Some(l) = self.layout(id) else { continue };
-                if !enter {
-                    // leaving a clipping node: draw its scrollbar on top, then pop the clip
-                    self.scrollbar(&mut dl, id, off, scroll);
-                    dl.pop_clip();
+                if leave != 0 {
+                    if leave & POP_CLIP != 0 {
+                        // leaving a clipping node: draw its scrollbar on top, then pop the clip
+                        self.scrollbar(&mut dl, id, off, scroll);
+                        dl.pop_clip();
+                    }
+                    if leave & POP_TRANSFORM != 0 {
+                        dl.pop_transform();
+                    }
                     continue;
                 }
                 if l.style.layout.display == L::Display::None || l.is_span {
@@ -1288,7 +1407,19 @@ impl FrameState {
                 if op <= 0.0 {
                     continue;
                 }
-                let r = snap(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height), self.pixel_scale);
+                let mut leave = 0;
+                match l.placement(off) {
+                    None => {}
+                    Some(Placement::Offset(moved)) => off = moved,
+                    Some(Placement::Matrix(m)) => {
+                        dl.push_transform(m, l.transform_animating);
+                        leave |= POP_TRANSFORM;
+                        // turned or scaled: there is no pixel grid to snap to
+                        snapping = false;
+                    }
+                }
+                let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
+                let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
                 if let Some(sh) = ps.shadow {
                     let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
                     dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
@@ -1317,6 +1448,10 @@ impl FrameState {
                     let c = l.content;
                     d.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), op);
                 }
+                // a native widget (native.rs): its own drawing, cached per node
+                if let Some(n) = &native {
+                    n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), images });
+                }
                 if let Some(img) = &l.image {
                     let c = l.content;
                     let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
@@ -1334,24 +1469,27 @@ impl FrameState {
                             if cut {
                                 dl.push_clip(content, 0.0);
                             }
-                            dl.image(snap(r, self.pixel_scale), p.clone());
+                            dl.image(snapped(r), p.clone());
                             if cut {
                                 dl.pop_clip();
                             }
                         }
                     }
                 }
-                let Some(n) = ctx.node(id) else { continue };
                 let mut child_off = off;
                 if ps.clip {
                     dl.push_clip(r, ps.border_radius);
-                    stack.push((id, op, off, false));
+                    leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
                 }
+                if leave != 0 {
+                    stack.push((id, op, off, leave, snapping));
+                }
+                let Some(n) = ctx.node(id) else { continue };
                 for &c in n.children.iter().rev() {
-                    stack.push((c, op, child_off, true));
+                    stack.push((c, op, child_off, 0, snapping));
                 }
             }
         }
@@ -1387,10 +1525,46 @@ impl FrameState {
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0))
     }
 
+    /// Hook for native widgets (native.rs): the window point (x, y) seen
+    /// from the content box of `node`, with the scrolling and the transforms
+    /// at and above the node undone (the way `hit` walks down).
+    pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        let mut chain = vec![node];
+        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
+            chain.push(p);
+        }
+        let (mut x, mut y, mut off) = (x, y, (0.0, 0.0));
+        for &id in chain.iter().rev() {
+            let Some(l) = self.layout(id) else { continue };
+            match l.placement(off) {
+                None => {}
+                Some(Placement::Offset(moved)) => off = moved,
+                Some(Placement::Matrix(m)) => (x, y) = rf_render::invert(&m).map_or((x, y), |inv| rf_render::map_point(&inv, x, y)),
+            }
+            if id == node {
+                return (x - (l.content.x - off.0), y - (l.content.y - off.1));
+            }
+            if l.style.paint.clip
+                && let Some(s) = scroll.get(&id)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        (x, y)
+    }
+
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None || l.is_span {
             return None;
+        }
+        // a transformed node is hit by the shape it is drawn with: look at
+        // the point from inside the transform
+        let (mut x, mut y, mut off) = (x, y, off);
+        match l.placement(off) {
+            None => {}
+            Some(Placement::Offset(moved)) => off = moved,
+            Some(Placement::Matrix(m)) => (x, y) = rf_render::map_point(&rf_render::invert(&m)?, x, y),
         }
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;

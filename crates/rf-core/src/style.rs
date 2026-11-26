@@ -32,6 +32,31 @@ pub enum VerticalAlign {
     Bottom,
 }
 
+/// `font-smooth`: how text edges are smoothed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FontSmooth {
+    /// LCD (subpixel) smoothing where it works well, else gray.
+    #[default]
+    Auto,
+    Subpixel,
+    Grayscale,
+    /// On/off pixels.
+    None,
+}
+
+/// `text-rendering`: what matters most when glyphs are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextRendering {
+    #[default]
+    Auto,
+    /// Glyphs are fitted to the pixel rows (the same as `Auto`).
+    OptimizeLegibility,
+    /// The exact outlines, no hinting: for animated or zoomed text.
+    GeometricPrecision,
+    /// Hinting, and never LCD smoothing.
+    OptimizeSpeed,
+}
+
 /// Inherited text properties.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -43,6 +68,8 @@ pub struct TextStyle {
     pub align: TextAlign,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
+    pub smooth: FontSmooth,
+    pub rendering: TextRendering,
 }
 
 /// One CSS box shadow.
@@ -66,22 +93,8 @@ impl Shadow {
         }
         let mut nums = Vec::new();
         let mut color = None;
-        // split on spaces outside parentheses: rgba(0, 0, 0, 0.4) stays whole
-        let (mut depth, mut start) = (0, 0);
-        let mut tokens = Vec::new();
-        for (i, ch) in s.char_indices() {
-            match ch {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ' ' | '\t' if depth == 0 => {
-                    tokens.push(&s[start..i]);
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        tokens.push(&s[start..]);
-        for t in tokens.into_iter().map(str::trim).filter(|t| !t.is_empty()) {
+        // rgba(0, 0, 0, 0.4) stays whole
+        for t in split_spaces(s) {
             if t.eq_ignore_ascii_case("inset") {
                 return None;
             }
@@ -103,6 +116,237 @@ impl Shadow {
     }
 }
 
+/// Split on spaces that are not inside parentheses.
+fn split_spaces(s: &str) -> Vec<&str> {
+    let (mut depth, mut start) = (0, 0);
+    let mut tokens = Vec::new();
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ' ' | '\t' | '\n' if depth == 0 => {
+                tokens.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    tokens.push(&s[start..]);
+    tokens.retain(|t| !t.is_empty());
+    tokens
+}
+
+/// A length as (px, percent). `auto` is not a length here.
+fn px_percent(s: &str) -> Option<(f32, f32)> {
+    let (percent, px) = dimension(Length::parse(s)?).linear()?;
+    Some((px, percent))
+}
+
+/// One function of a CSS `transform` list.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum TransformFn {
+    /// An unused slot of the list.
+    #[default]
+    None,
+    /// Move by px plus a percentage of the node's own border box.
+    Translate { x: f32, y: f32, x_percent: f32, y_percent: f32 },
+    /// Degrees, clockwise.
+    Rotate(f32),
+    Scale(f32, f32),
+}
+
+impl TransformFn {
+    /// This function, or for an unused slot the function of `other`'s kind
+    /// that changes nothing.
+    fn or_still_like(self, other: &TransformFn) -> TransformFn {
+        match (self, other) {
+            (TransformFn::None, TransformFn::Translate { .. }) => TransformFn::Translate { x: 0.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 },
+            (TransformFn::None, TransformFn::Rotate(_)) => TransformFn::Rotate(0.0),
+            (TransformFn::None, TransformFn::Scale(..)) => TransformFn::Scale(1.0, 1.0),
+            _ => self,
+        }
+    }
+}
+
+/// A CSS `transform` value: a short list of functions. As in CSS the list
+/// reads like nested boxes: `translate(10px, 0) rotate(45deg)` turns the node
+/// and then moves it. Empty = no transform.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct TransformList(pub [TransformFn; TransformList::MAX]);
+
+impl TransformList {
+    /// The most functions one list can hold.
+    pub const MAX: usize = 4;
+
+    pub fn is_none(&self) -> bool {
+        self.0[0] == TransformFn::None
+    }
+
+    /// `none`, or functions separated by spaces: `translate(x[, y])`,
+    /// `translateX(x)`, `translateY(y)` (px or %), `rotate(angle)` (deg, rad,
+    /// turn, grad), `scale(s[, sy])`, `scaleX(s)`, `scaleY(s)`.
+    /// The error says what is wrong, for a warning.
+    pub fn parse(s: &str) -> Result<TransformList, String> {
+        let s = s.trim();
+        let mut list = TransformList::default();
+        if s.is_empty() || s.eq_ignore_ascii_case("none") {
+            return Ok(list);
+        }
+        let functions = split_spaces(s);
+        if functions.len() > Self::MAX {
+            return Err(format!("transform: '{s}' has more than {} functions", Self::MAX));
+        }
+        for (slot, text) in list.0.iter_mut().zip(functions) {
+            let (name, args) = text.strip_suffix(')').and_then(|t| t.split_once('(')).ok_or_else(|| format!("transform: '{text}' is not a function"))?;
+            let args: Vec<&str> = args.split(',').map(str::trim).collect();
+            let bad = || format!("transform: wrong arguments in '{text}'");
+            let length = |i: usize| args.get(i).map_or(Some((0.0, 0.0)), |a| px_percent(a)).ok_or_else(bad);
+            let number = |i: usize| args[i].parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
+            let count = |range: std::ops::RangeInclusive<usize>| if range.contains(&args.len()) { Ok(()) } else { Err(bad()) };
+            *slot = match name {
+                "translate" | "translateX" | "translateY" => {
+                    count(1..=if name == "translate" { 2 } else { 1 })?;
+                    let (first, second) = (length(0)?, length(1)?);
+                    let (x, y) = if name == "translateY" { (second, first) } else { (first, second) };
+                    TransformFn::Translate { x: x.0, y: y.0, x_percent: x.1, y_percent: y.1 }
+                }
+                "rotate" => {
+                    count(1..=1)?;
+                    TransformFn::Rotate(parse_angle(args[0]).ok_or_else(bad)?)
+                }
+                "scale" => {
+                    count(1..=2)?;
+                    let x = number(0)?;
+                    TransformFn::Scale(x, if args.len() == 2 { number(1)? } else { x })
+                }
+                "scaleX" => {
+                    count(1..=1)?;
+                    TransformFn::Scale(number(0)?, 1.0)
+                }
+                "scaleY" => {
+                    count(1..=1)?;
+                    TransformFn::Scale(1.0, number(0)?)
+                }
+                _ => {
+                    return Err(format!(
+                        "transform: '{name}' is not supported (only translate, translateX, translateY, rotate, scale, scaleX, scaleY; no matrix, skew or 3D)"
+                    ));
+                }
+            };
+        }
+        Ok(list)
+    }
+
+    /// The list between `self` (at `t` = 0) and `to` (at 1), function by
+    /// function. A missing function counts as one that does nothing, so
+    /// `none` animates to any list. `None` when a pair of functions differs
+    /// in kind: CSS would mix the matrices; callers here switch at the end.
+    pub fn mix(&self, to: &TransformList, t: f32) -> Option<TransformList> {
+        let l = |a: f32, b: f32| a + (b - a) * t;
+        let mut out = TransformList::default();
+        for (slot, pair) in out.0.iter_mut().zip(self.0.iter().zip(&to.0)) {
+            *slot = match (pair.0.or_still_like(pair.1), pair.1.or_still_like(pair.0)) {
+                (TransformFn::None, _) => TransformFn::None,
+                (TransformFn::Translate { x, y, x_percent, y_percent }, TransformFn::Translate { x: x1, y: y1, x_percent: xp1, y_percent: yp1 }) => {
+                    TransformFn::Translate { x: l(x, x1), y: l(y, y1), x_percent: l(x_percent, xp1), y_percent: l(y_percent, yp1) }
+                }
+                (TransformFn::Rotate(a), TransformFn::Rotate(b)) => TransformFn::Rotate(l(a, b)),
+                (TransformFn::Scale(x, y), TransformFn::Scale(x1, y1)) => TransformFn::Scale(l(x, x1), l(y, y1)),
+                _ => return None,
+            };
+        }
+        Some(out)
+    }
+
+    /// The matrix `a b c d e f` (x' = a x + c y + e, y' = b x + d y + f) for a
+    /// node with the border box `x, y, width, height`.
+    pub fn matrix(&self, origin: &TransformOrigin, rect: [f32; 4]) -> [f32; 6] {
+        let [x, y, width, height] = rect;
+        let (ox, oy) = (x + origin.x + origin.x_percent * width / 100.0, y + origin.y + origin.y_percent * height / 100.0);
+        // move the origin to its place, apply the functions, move the origin to (0, 0) first
+        let mut m = [1.0, 0.0, 0.0, 1.0, ox, oy];
+        let translate = |m: &mut [f32; 6], tx: f32, ty: f32| {
+            m[4] += m[0] * tx + m[2] * ty;
+            m[5] += m[1] * tx + m[3] * ty;
+        };
+        for f in self.0 {
+            match f {
+                TransformFn::None => break,
+                TransformFn::Translate { x, y, x_percent, y_percent } => translate(&mut m, x + x_percent * width / 100.0, y + y_percent * height / 100.0),
+                TransformFn::Rotate(degrees) => {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    m = [m[0] * cos + m[2] * sin, m[1] * cos + m[3] * sin, m[2] * cos - m[0] * sin, m[3] * cos - m[1] * sin, m[4], m[5]];
+                }
+                TransformFn::Scale(sx, sy) => m = [m[0] * sx, m[1] * sx, m[2] * sy, m[3] * sy, m[4], m[5]],
+            }
+        }
+        translate(&mut m, -ox, -oy);
+        m
+    }
+}
+
+/// `45deg`, `0.5turn`, `1.57rad`, `50grad`, or a plain number (degrees). Result in degrees.
+fn parse_angle(s: &str) -> Option<f32> {
+    let (number, to_degrees) = [("deg", 1.0), ("grad", 0.9), ("rad", 180.0 / std::f32::consts::PI), ("turn", 360.0)]
+        .iter()
+        .find_map(|(unit, k)| s.strip_suffix(unit).map(|n| (n, *k)))
+        .unwrap_or((s, 1.0));
+    number.trim().parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v * to_degrees)
+}
+
+/// CSS `transform-origin`: the point a transform turns and scales around, as
+/// px plus a percentage of the border box, from its top left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransformOrigin {
+    pub x: f32,
+    pub y: f32,
+    pub x_percent: f32,
+    pub y_percent: f32,
+}
+
+impl Default for TransformOrigin {
+    fn default() -> Self {
+        TransformOrigin::CENTER
+    }
+}
+
+impl TransformOrigin {
+    pub const CENTER: TransformOrigin = TransformOrigin { x: 0.0, y: 0.0, x_percent: 50.0, y_percent: 50.0 };
+
+    /// One or two of: `left`, `center`, `right`, `top`, `bottom`, a length or
+    /// a percentage. A missing value is `center`.
+    pub fn parse(s: &str) -> Result<TransformOrigin, String> {
+        let bad = || format!("transform-origin: '{s}' is not one or two of left, center, right, top, bottom, a length or a percentage");
+        let mut tokens = split_spaces(s.trim());
+        if tokens.is_empty() {
+            return Ok(TransformOrigin::CENTER);
+        }
+        if tokens.len() > 2 {
+            return Err(bad());
+        }
+        // `top left` and a lone `top` name the y axis first
+        let is_y = |t: &str| t == "top" || t == "bottom";
+        let is_x = |t: &str| t == "left" || t == "right";
+        if tokens.len() == 1 {
+            tokens.push("center");
+        }
+        if is_y(tokens[0]) || is_x(tokens[1]) {
+            tokens.swap(0, 1);
+        }
+        if is_y(tokens[0]) || is_x(tokens[1]) {
+            return Err(bad());
+        }
+        let value = |t: &str| match t {
+            "left" | "top" => Some((0.0, 0.0)),
+            "center" => Some((0.0, 50.0)),
+            "right" | "bottom" => Some((0.0, 100.0)),
+            _ => px_percent(t),
+        };
+        let (x, y) = (value(tokens[0]).ok_or_else(bad)?, value(tokens[1]).ok_or_else(bad)?);
+        Ok(TransformOrigin { x: x.0, y: y.0, x_percent: x.1, y_percent: y.1 })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintStyle {
     pub background: u32,
@@ -114,6 +358,41 @@ pub struct PaintStyle {
     pub opacity: f32,
     pub clip: bool,
     pub shadow: Option<Shadow>,
+    /// CSS `transform`: changes painting and hit testing, never layout.
+    /// `None` for nearly every node, and boxed so that their styles stay small.
+    pub transform: Option<Box<NodeTransform>>,
+}
+
+/// The transform of one node: a list with at least one function, and the
+/// point it turns and scales around.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeTransform {
+    pub list: TransformList,
+    pub origin: TransformOrigin,
+}
+
+impl NodeTransform {
+    /// The matrix for a node with the border box `x, y, width, height` (see [`TransformList::matrix`]).
+    pub fn matrix(&self, rect: [f32; 4]) -> [f32; 6] {
+        self.list.matrix(&self.origin, rect)
+    }
+}
+
+impl PaintStyle {
+    /// The functions of the `transform` (an empty list if there is none).
+    pub fn transform_list(&self) -> TransformList {
+        self.transform.as_ref().map_or_else(TransformList::default, |t| t.list)
+    }
+
+    /// Set the functions of the `transform` and keep its origin. An empty
+    /// list removes the transform; a first one starts around the center.
+    pub fn set_transform_list(&mut self, list: TransformList) {
+        match &mut self.transform {
+            _ if list.is_none() => self.transform = None,
+            Some(t) => t.list = list,
+            None => self.transform = Some(Box::new(NodeTransform { list, origin: TransformOrigin::CENTER })),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +438,25 @@ fn edges(v: Value) -> [f32; 4] {
     }
 }
 
+/// A text property read with `parse`. A value that cannot be read is
+/// reported in `warnings` and counts as not set.
+fn parsed<T: Default>(value: Option<Value>, parse: fn(&str) -> Result<T, String>, warnings: &mut Vec<String>) -> T {
+    match value {
+        Some(Value::String(text)) if !text.is_empty() => parse(&text).unwrap_or_else(|e| {
+            warnings.push(e);
+            T::default()
+        }),
+        _ => T::default(),
+    }
+}
+
+/// The `transform-origin` from its property value. [`compute_layered`] reads
+/// it only for a node with a transform; a caller that gives a node a
+/// transform later (an animation) reads it with this.
+pub fn transform_origin(value: Option<Value>, warnings: &mut Vec<String>) -> TransformOrigin {
+    parsed(value, TransformOrigin::parse, warnings)
+}
+
 fn atom(v: Value) -> crate::atom::Atom {
     match v {
         Value::Atom(x) => x,
@@ -175,23 +473,28 @@ impl TextStyle {
         line_height: 1.25,
         align: TextAlign::Start,
         nowrap: false,
+        smooth: FontSmooth::Auto,
+        rendering: TextRendering::Auto,
     };
 }
 
 /// Compute the style of `node` given its parent's text style.
 pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> ComputedStyle {
-    compute_layered(ctx, node, parent_text, &|_| None)
+    compute_layered(ctx, node, parent_text, &|_| None, &mut Vec::new())
 }
 
 /// Like [`compute`], with a stylesheet layer. A value comes from, in order:
 /// the node itself (set from code or inline `style`), then `sheet` (the CSS
 /// cascade, values already converted to the property's kind), then the
 /// parent (inherited properties only), then the type default.
+/// Values that cannot be used (an unsupported `transform`) are skipped and
+/// reported in `warnings`.
 pub fn compute_layered(
     ctx: &Context,
     node: NodeId,
     parent_text: &TextStyle,
     sheet: &dyn Fn(crate::atom::Atom) -> Option<Value>,
+    warnings: &mut Vec<String>,
 ) -> ComputedStyle {
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
@@ -304,6 +607,11 @@ pub fn compute_layered(
         _ => L::Overflow::Visible,
     };
 
+    // `set`, not `g`: nearly no node has a transform, so look as little as
+    // possible. The origin only matters with a transform.
+    let list: TransformList = parsed(set(a::TRANSFORM), TransformList::parse, warnings);
+    let transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(set(a::TRANSFORM_ORIGIN), warnings) }));
+
     let paint = PaintStyle {
         background: color(g(a::BACKGROUND_COLOR)),
         gradient_to: color(g(a::BACKGROUND_GRADIENT_TO)),
@@ -313,6 +621,7 @@ pub fn compute_layered(
         opacity: f(g(a::OPACITY), 1.0).clamp(0.0, 1.0),
         clip: s.overflow != L::Overflow::Visible,
         shadow: g(a::BOX_SHADOW).as_str().and_then(Shadow::parse),
+        transform,
     };
 
     let text = TextStyle {
@@ -331,6 +640,22 @@ pub fn compute_layered(
             })
             .unwrap_or(parent_text.align),
         nowrap: set(a::WHITE_SPACE).map(|v| matches!(atom(v), a::NOWRAP | a::PRE)).unwrap_or(parent_text.nowrap),
+        smooth: set(a::FONT_SMOOTH)
+            .map(|v| match atom(v) {
+                x if x == a::SUBPIXEL => FontSmooth::Subpixel,
+                x if x == a::GRAYSCALE => FontSmooth::Grayscale,
+                x if x == a::NONE => FontSmooth::None,
+                _ => FontSmooth::Auto,
+            })
+            .unwrap_or(parent_text.smooth),
+        rendering: set(a::TEXT_RENDERING)
+            .map(|v| match atom(v) {
+                x if x == a::OPTIMIZELEGIBILITY => TextRendering::OptimizeLegibility,
+                x if x == a::GEOMETRICPRECISION => TextRendering::GeometricPrecision,
+                x if x == a::OPTIMIZESPEED => TextRendering::OptimizeSpeed,
+                _ => TextRendering::Auto,
+            })
+            .unwrap_or(parent_text.rendering),
     };
 
     let vertical_align = match atom(g(a::VERTICAL_ALIGN)) {

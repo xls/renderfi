@@ -8,7 +8,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 | source | how | strength |
 |---|---|---|
 | a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
-| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `cursor` come from the parent | |
+| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
 | `ui.set_stylesheet(name, css)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
@@ -121,6 +121,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `border-radius` | one number | `0` |
 | `box-shadow` | `x y [blur [spread]] [color]`, or `none` | none |
 | `opacity` | number 0 to 1 | `1` |
+| `transform` | up to four of `translate`, `translateX`, `translateY`, `rotate`, `scale`, `scaleX`, `scaleY`, or `none` (see [Transform](#transform)) | none |
+| `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
 
 ### Text
 
@@ -133,6 +135,8 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
 | `text-align` | `start`, `center`, `end` | `start` | yes |
 | `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
+| `font-smooth` | `auto`, `subpixel`, `grayscale`, `none` (see [Crisp text](#crisp-text)) | `auto` | yes |
+| `text-rendering` | `auto`, `optimizeLegibility`, `geometricPrecision`, `optimizeSpeed` (spelled exactly like this) | `auto` | yes |
 
 ### Identity, input and motion
 
@@ -264,11 +268,69 @@ Not supported: several shadows (comma list), `inset`.
 .flat { box-shadow: none }
 ```
 
+### Crisp text
+
+Text is fitted to the pixel rows (light hinting): the baseline, the height of small and capital letters and thin horizontal strokes land on whole pixels. Only heights move, so widths and the layout stay exactly the same. Light text on a dark background is strengthened a little, and the strokes of small text are made a little wider. Two inherited properties change this:
+
+| `font-smooth` | text edges |
+|---|---|
+| `auto` | LCD (subpixel) smoothing when it works well, else gray |
+| `subpixel` | LCD smoothing at any scale |
+| `grayscale` | gray smoothing, no color fringes |
+| `none` | pixels are on or off |
+
+| `text-rendering` | glyph shapes |
+|---|---|
+| `auto`, `optimizeLegibility` | hinted: crisp |
+| `geometricPrecision` | the exact outlines, no hinting. For text that is animated or zoomed, so it does not jump from row to row |
+| `optimizeSpeed` | hinted, and never LCD smoothing |
+
+LCD smoothing uses the red, green and blue stripes of the screen's pixels as extra resolution. It needs to know their order: the window layer reports it and the app passes it on with `ui.set_subpixel_order` (C: `rfSetSubpixelOrder`; apps that draw with `rf_app::Renderer` get this for free; `RF_SUBPIXEL=rgb` forces an order). Without an order all text is gray. `auto` uses LCD smoothing at a scale below 2. LCD text always falls back to gray where it would be wrong: text that is not opaque (an `opacity` or a color with alpha), a window that is not opaque, text inside a `transform` that turns or scales, and GPUs without dual-source blending. Text inside such a transform is also drawn without hinting.
+
+`ui.set_text_contrast(0.0..=1.0)` (C: `rfSetTextContrast`) sets how much light text is strengthened and small strokes are widened. The default is `0.5`; `0` draws the plain outlines.
+
+```css
+:root { font-smooth: subpixel }
+.photo-caption { font-smooth: grayscale }
+.anim { text-rendering: geometricPrecision }
+.pixel-font { font-smooth: none }
+```
+
+Set them on `:root` for the whole app. A theme can override them like any other rule.
+
+### Transform
+
+`transform` moves, turns and scales a node and everything in it. It changes what is painted and where the pointer hits. It never changes the layout: the neighbors stay where they are.
+
+- `translate(x[, y])`, `translateX(x)`, `translateY(y)`: px, or `%` of the node's own size.
+- `rotate(angle)`: `deg`, `rad`, `turn` or `grad`. Positive turns clockwise.
+- `scale(s[, sy])`, `scaleX(s)`, `scaleY(s)`: plain numbers.
+- A list has up to four functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
+- `transform-origin` is the point the node turns and scales around. Default: its center.
+
+Not supported: `matrix`, `skew` and all 3D functions (a warning, and no transform). `transform-origin` does not animate.
+
+```css
+.arrow { transition: transform 200ms ease-in-out }
+.closed > .arrow { transform: rotate(-90deg) }
+.btn:active { transform: scale(0.95) }
+.diamond { width: 10; height: 10; transform: rotate(45deg) }
+.badge { transform: translate(50%, -50%) scale(1.2); transform-origin: top right }
+@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+@keyframes pop-in { from { transform: scale(0.8); opacity: 0 } }
+@keyframes slide-in { from { transform: translateX(-100%) } }
+.spinner { animation: spin 1s linear infinite }
+.popup { animation: pop-in 150ms ease-out; transform-origin: top left }
+.item { animation: slide-in 200ms ease-out }
+```
+
+Transforms animate with `transition` and `@keyframes`. Two lists with the same functions in the same order blend smoothly, and so does any list with `none`. Lists with different functions switch at the end, so keep the same functions in both states.
+
 ### Transitions
 
 `transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
 
-Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`.
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`.
 `px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`.
 
 ```css
@@ -317,7 +379,8 @@ Only animatable properties change. The core runs the animation. No script runs p
 | `visibility` | unknown property | `display: none` or `opacity: 0` |
 | `overflow: auto` | error | `scroll` |
 | `align-items: baseline`, `order`, `wrap-reverse` | error / unknown | not supported |
-| `transform`, `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+| `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
+| `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
 
 ```css bad
 .card { border: 1px solid #3a3d44; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 600; opacity: 50% }

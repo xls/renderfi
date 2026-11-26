@@ -517,6 +517,66 @@ fn drag_events_and_drop_target() {
 }
 
 #[test]
+fn a_property_change_restyles_only_what_it_can_reach() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "s",
+        ".on .leaf { width: 30 } box[axis=column] .leaf { height: 7 } .leaf { width: 10; height: 5 }",
+    )
+    .unwrap();
+    ui.context_mut().register_type(crate::TypeDesc {
+        name: "pane".into(),
+        base: Some("box".into()),
+        doc: "".into(),
+        props: vec![crate::PropDesc { name: "axis".into(), kind: crate::Kind::String, default: "".into(), flags: 0, doc: "".into() }],
+    })
+    .unwrap();
+    let root = ui.load_markup(r#"<box><pane id="p"><box class="leaf" id="a"/><box class="leaf"/><box class="leaf"/></pane></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let (p, a) = (ui.find("p").unwrap(), ui.find("a").unwrap());
+    // a place or a size: only the node itself gets a new style
+    ui.set(p, "left", 5.0).unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 1);
+    // a class can match rules of the children: the subtree
+    ui.add_class(p, "on").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().rect.width, 30.0);
+    // so can a property that an attribute selector reads
+    ui.set_stylesheet("s", ".on .leaf { width: 30 } pane[axis=column] .leaf { height: 7 } .leaf { width: 10; height: 5 }").unwrap();
+    ui.update(300.0, 100.0);
+    ui.set(p, "axis", "column").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().rect.height, 7.0);
+    // and a value the children inherit
+    ui.set(p, "color", "#ff0000").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 4);
+    assert_eq!(ui.layout(a).unwrap().style.text.color, 0xFFFF_0000);
+    // a new child: its parent's subtree (first-child and last-child may change)
+    ui.add(Some(p), "box", "").unwrap();
+    assert_eq!(ui.update(300.0, 100.0).styled, 5);
+}
+
+#[test]
+fn press_and_click_actions_carry_the_modifier_keys() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><box style="width: 200; height: 30" on-press="p" on-click="c" on-key="k"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    let a = ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: shift });
+    assert_eq!((a[0].event, a[0].mods), ("press", shift));
+    assert_eq!(ui.modifiers(), shift);
+    let a = ui.input(Input::PointerUp { x: 10.0, y: 10.0, button: PointerButton::Primary });
+    let click = a.iter().find(|x| x.event == "click").unwrap();
+    assert_eq!(click.mods, shift);
+    // function keys reach on-key like any other key
+    let a = ui.input(Input::Key { key: Key::F(9), pressed: true, mods: Modifiers::default() });
+    assert_eq!((a[0].event, a[0].key.clone()), ("key", Some(Key::F(9))));
+    assert_eq!(ui.modifiers(), Modifiers::default());
+}
+
+#[test]
 fn drag_actions_carry_the_modifier_keys() {
     let mut ui = Ui::with_threads(1);
     let root = ui.load_markup(r#"<box><box id="h" style="width: 200; height: 30" on-drag="d"/></box>"#).unwrap();
@@ -1516,6 +1576,200 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
     assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
 }
 
+// ---- transform ---------------------------------------------------------------
+
+/// The `PushTransform` commands of the display list: (matrix, animating).
+fn transforms(ui: &mut Ui) -> Vec<(rf_render::Transform, bool)> {
+    let cmds = &ui.display_list().cmds;
+    cmds.iter().filter_map(|c| if let rf_render::Cmd::PushTransform { transform, animating } = c { Some((*transform, *animating)) } else { None }).collect()
+}
+
+#[test]
+fn transform_paints_and_hits_but_keeps_the_layout() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 200; height: 200; background-color: #000000").unwrap();
+    // 100 x 20 at (50, 90); turned a quarter around its center (100, 100) it covers x 90..110, y 50..150
+    let bar = ui.add(Some(root), "box", "position: absolute; left: 50; top: 90; width: 100; height: 20; background-color: #ff0000; on-click: bar").unwrap();
+    let tip = ui.add(Some(bar), "box", "width: 10; height: 20; background-color: #00ff00; on-click: tip").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let plain = ui.display_list().clone();
+    assert!(transforms(&mut ui).is_empty(), "no transform: no command");
+
+    ui.set(bar, "transform", "rotate(90deg)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert!(!ui.stats().relayout, "a transform is paint only");
+    assert_eq!(ui.layout(bar).unwrap().rect, Rect::new(50.0, 90.0, 100.0, 20.0), "the layout box stays");
+    assert_eq!(s.pixel(100, 140), 0xFFFF_0000, "turned: the bar is upright now");
+    assert_eq!(s.pixel(60, 100), 0xFF00_0000, "its old left end is empty");
+    assert_eq!(s.pixel(100, 55), 0xFF00_FF00, "the child turned with it: the left tip is on top");
+    assert_eq!(ui.display_list().len(), plain.len() + 2, "one push and one pop");
+
+    // hit by the shape on screen; action coordinates stay screen coordinates
+    assert_eq!(ui.hit_test(100.0, 140.0), Some(bar));
+    assert_eq!(ui.hit_test(100.0, 55.0), Some(tip));
+    assert_eq!(ui.hit_test(60.0, 100.0), Some(root));
+    let acts = click(&mut ui, 100.0, 55.0);
+    let c = acts.iter().find(|a| a.event == "click").unwrap();
+    assert_eq!((&*c.name, c.x, c.y), ("tip", 100.0, 55.0));
+
+    // scale around a corner, then nested: the child's own transform comes on top
+    ui.set_style(bar, "transform: scale(0.5); transform-origin: top left").unwrap();
+    ui.set(tip, "transform", "translate(100%, 0) scale(2)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert_eq!(s.pixel(90, 95), 0xFFFF_0000, "half the size from the top left: x 50..100, y 90..100");
+    assert_eq!(s.pixel(120, 95), 0xFF00_0000);
+    // tip: 10 x 20 at (50, 90), twice the size around its center and one width right, then halved with the bar
+    assert_eq!(s.pixel(57, 95), 0xFF00_FF00);
+    assert_eq!(ui.hit_test(57.0, 91.0), Some(tip));
+    assert_eq!(ui.hit_test(51.0, 95.0), Some(bar));
+    assert_eq!(transforms(&mut ui).len(), 2);
+
+    // only moved: no transform command, the boxes are simply somewhere else (and still on whole pixels)
+    ui.set(tip, "transform", "none").unwrap();
+    ui.set_style(bar, "transform: translate(10.4px, -50%)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert!(transforms(&mut ui).is_empty());
+    assert_eq!(ui.display_list().len(), plain.len());
+    assert_eq!(s.pixel(155, 85), 0xFFFF_0000);
+    assert_eq!(s.pixel(159, 85), 0xFFFF_0000, "snapped: x 60..160");
+    assert_eq!(s.pixel(160, 85), 0xFF00_0000);
+    assert_eq!(ui.hit_test(155.0, 85.0), Some(bar));
+    assert_eq!(ui.hit_test(62.0, 85.0), Some(tip));
+    assert_eq!(ui.hit_test(55.0, 95.0), Some(root));
+
+    // gone again: exactly the first display list
+    ui.set(bar, "transform", "").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.display_list(), &plain);
+
+    // scale(0): nothing to see or hit
+    ui.set(bar, "transform", "scale(0)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert_eq!(s.pixel(100, 100), 0xFF00_0000);
+    assert_eq!(ui.hit_test(100.0, 100.0), Some(root));
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn transform_does_not_snap_inside_and_clips_turn() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 200; height: 200; background-color: #000000").unwrap();
+    let frame = ui.add(Some(root), "box", "position: absolute; left: 50; top: 50; width: 100; height: 100; overflow: hidden; transform: rotate(45deg)").unwrap();
+    let fill = ui.add(Some(frame), "box", "position: absolute; left: -50.3; top: -50.3; width: 200.6; height: 200.6; background-color: #ffffff").unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(200, 200, 1.0);
+    // the clip is a diamond now: its corners reach 71 pixels from the center
+    assert_eq!(s.pixel(100, 35), 0xFFFF_FFFF, "above the old top edge, inside the diamond");
+    assert_eq!(s.pixel(55, 55), 0xFF00_0000, "the old corner is cut off");
+    assert_eq!(ui.hit_test(100.0, 35.0), Some(fill));
+    assert_eq!(ui.hit_test(55.0, 55.0), Some(root), "outside the turned clip");
+    let rects: Vec<Rect> = ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Rect { rect, .. } = c { Some(*rect) } else { None }).collect();
+    assert!((rects[1].x + 0.3).abs() < 1e-3 && (rects[1].width - 200.6).abs() < 1e-3, "not snapped inside a turn: {:?}", rects[1]);
+}
+
+#[test]
+fn transform_transitions_and_keyframes() {
+    use rf_core::style::TransformFn;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+         @keyframes pop { from { transform: scale(0.5) } }
+         .arrow { width: 20; height: 20; transform: rotate(-90deg); transition: transform 100ms linear }
+         .arrow.open { transform: none }
+         .button { width: 60; height: 20; transition: transform 100ms linear }
+         .button:active { transform: scale(0.9) }
+         .spinner { width: 20; height: 20; animation: spin 1s linear infinite; transform-origin: top left }
+         .popup { width: 20; height: 20; animation: pop 100ms linear }
+         .jump { width: 20; height: 20; transform: rotate(10deg); transition: transform 100ms linear }
+         .jump.open { transform: scale(2) }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let mut make = |class: &str| {
+        let n = ui.add(Some(root), "box", "").unwrap();
+        ui.set(n, "class", class).unwrap();
+        n
+    };
+    let (arrow, button, spinner, popup, jump) = (make("arrow"), make("button"), make("spinner"), make("popup"), make("jump"));
+    ui.set_root(root).unwrap();
+    let first = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.paint.transform_list().0[0];
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 300.0);
+    };
+    at(&mut ui, 0.0);
+    assert_eq!(first(&ui, arrow), TransformFn::Rotate(-90.0));
+    assert_eq!(first(&ui, popup), TransformFn::Scale(0.5, 0.5), "the from frame");
+    at(&mut ui, 0.05);
+    assert_eq!(first(&ui, popup), TransformFn::Scale(0.75, 0.75), "half way to the node's own value: no transform");
+    assert_eq!(first(&ui, spinner), TransformFn::Rotate(18.0));
+    assert!(ui.layout(spinner).unwrap().transform_animating && ui.layout(popup).unwrap().transform_animating);
+    assert!(!ui.layout(arrow).unwrap().transform_animating, "the arrow is turned but still");
+    // the spinner has no transform of its own, but its origin counts for the animated one
+    let corner = ui.layout(spinner).unwrap().rect;
+    let spin = transforms(&mut ui).into_iter().find(|t| t.1 && t.0[1] > 0.0).unwrap().0;
+    let moved = rf_render::map_point(&spin, corner.x, corner.y);
+    assert!((moved.0 - corner.x).abs() < 1e-3 && (moved.1 - corner.y).abs() < 1e-3, "turns around its top left corner: {moved:?}");
+    at(&mut ui, 0.2);
+    assert!(ui.layout(popup).unwrap().style.paint.transform.is_none(), "popped in: no transform left");
+    assert!(!ui.layout(popup).unwrap().transform_animating);
+
+    // open the section: the arrow turns from -90 degrees to none
+    ui.set(arrow, "class", "arrow open").unwrap();
+    ui.set(jump, "class", "jump open").unwrap();
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.05);
+    assert_eq!(first(&ui, arrow), TransformFn::Rotate(-45.0));
+    assert!(ui.layout(arrow).unwrap().transform_animating);
+    assert!(!ui.stats().relayout, "animating a transform never lays out");
+    assert_eq!(first(&ui, jump), TransformFn::Rotate(10.0), "different functions: no blend, the old value until the end");
+    let moving = transforms(&mut ui);
+    assert!(moving.iter().filter(|t| t.1).count() >= 2, "the arrow and the spinner are marked as animating: {moving:?}");
+    at(&mut ui, 1.2);
+    assert!(ui.layout(arrow).unwrap().style.paint.transform.is_none());
+    assert!(!ui.layout(arrow).unwrap().transform_animating);
+    assert_eq!(first(&ui, jump), TransformFn::Scale(2.0, 2.0));
+
+    // press the button: it shrinks a little, and grows back on release
+    let (x, y) = (30.0, ui.layout(button).unwrap().rect.y + 10.0);
+    ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    at(&mut ui, 2.0);
+    at(&mut ui, 2.05);
+    assert!(matches!(first(&ui, button), TransformFn::Scale(s, _) if (s - 0.95).abs() < 1e-4));
+    at(&mut ui, 2.2);
+    assert_eq!(first(&ui, button), TransformFn::Scale(0.9, 0.9));
+    assert_eq!(transforms(&mut ui).iter().filter(|t| !t.1).count(), 2, "held: a still transform, drawn sharp (and the jump box)");
+    ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
+    at(&mut ui, 3.0);
+    at(&mut ui, 3.2);
+    assert!(ui.layout(button).unwrap().style.paint.transform.is_none());
+    assert!(ui.is_animating(), "the spinner goes on");
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn unsupported_transforms_warn() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".a { transform: matrix(1, 0, 0, 1, 0, 0) } .b { transform: rotateX(45deg) } .c { transform-origin: 1px 2px 3px; transform: scale(2) }").unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    for class in ["a", "b", "c"] {
+        let n = ui.add(Some(root), "box", "width: 10; height: 10").unwrap();
+        ui.set(n, "class", class).unwrap();
+    }
+    let skew = ui.add(Some(root), "box", "transform: skew(10deg)").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    let w = ui.take_warnings();
+    assert_eq!(w.len(), 4, "{w:?}");
+    for name in ["matrix", "rotateX", "skew", "transform-origin"] {
+        assert!(w.iter().any(|w| w.contains(name)), "{name}: {w:?}");
+    }
+    assert!(ui.layout(skew).unwrap().style.paint.transform.is_none(), "an unsupported transform is no transform");
+    assert!(transforms(&mut ui).len() == 1, "only .c, with the default origin");
+}
+
 // ---- textarea --------------------------------------------------------------
 
 /// A focused textarea, 200 x 90 (six lines of 15 px), monospace 10 px.
@@ -1952,7 +2206,8 @@ fn textarea_selection_paints_line_by_line_to_the_edge() {
     assert!(selected(px(c.width - 3.0, 1.0)), "so does the empty line");
     assert!(!selected(px(c.width - 3.0, 2.0)), "the last selected line stops at the caret");
     assert!(!selected(px(c.width - 3.0, 3.0)));
-    assert!(!selected(px(1.0, 0.0)), "before the selection start");
+    // the top row of the line, above the letters
+    assert!(!selected(s.pixel((c.x + 1.0) as u32, (c.y + 1.0) as u32) & 0xFF), "before the selection start");
 }
 
 #[test]
@@ -2004,6 +2259,67 @@ fn state_changes_restyle_only_what_rules_can_affect_but_still_apply() {
     let s = ui.render(100, 100, 1.0);
     assert_eq!(s.pixel(5, 5), 0xFF00_0000);
     assert_ne!(s.pixel(5, 25), 0xFF00_FF00);
+}
+
+#[test]
+fn font_smooth_and_text_rendering_come_from_css_and_the_screen() {
+    use rf_render::{Cmd, Smoothing, SubpixelOrder, TextRender};
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box id="page">
+                 <text id="plain" text="plain"/>
+                 <box class="exact"><text id="exact" text="exact"/></box>
+                 <text id="gray" text="gray" style="font-smooth: grayscale"/>
+                 <text id="mono" text="mono" style="font-smooth: none"/>
+                 <text id="fast" text="fast" style="text-rendering: optimizeSpeed"/>
+                 <text id="forced" text="forced" style="font-smooth: subpixel"/>
+                 <text id="faded" text="faded" style="opacity: 0.5"/>
+                 <text id="alpha" text="alpha" style="color: #ffffff80"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_stylesheet("t", ".exact { text-rendering: geometricPrecision }").unwrap();
+    // the render mode of each text, in document order
+    let modes = |ui: &mut Ui, scale: f32| -> Vec<TextRender> {
+        ui.set_pixel_scale(scale);
+        ui.update(400.0, 300.0);
+        ui.display_list().cmds.iter().filter_map(|c| if let Cmd::Glyphs { render, .. } = c { Some(*render) } else { None }).collect()
+    };
+    let contrast = TextRender::CONTRAST;
+    let gray = TextRender { smoothing: Smoothing::Gray, hint: true, contrast };
+    let lcd = TextRender { smoothing: Smoothing::Lcd(SubpixelOrder::Rgb), ..gray };
+    let off = TextRender { smoothing: Smoothing::None, ..gray };
+
+    // the stripe order is not known: gray, hinted; geometricPrecision is inherited
+    let unhinted = TextRender { hint: false, ..gray };
+    assert_eq!(modes(&mut ui, 1.0), [gray, unhinted, gray, off, gray, gray, gray, gray]);
+
+    // a known order: auto is LCD for opaque text; optimizeSpeed stays gray
+    ui.set_subpixel_order(Some(SubpixelOrder::Rgb));
+    assert!(ui.needs_render(400.0, 300.0), "the setting repaints");
+    assert_eq!(modes(&mut ui, 1.0), [lcd, TextRender { hint: false, ..lcd }, gray, off, gray, lcd, gray, gray]);
+    assert_eq!(modes(&mut ui, 1.75)[0], lcd);
+    // from scale 2 on auto is gray; `subpixel` asks for LCD at any scale
+    assert_eq!(modes(&mut ui, 2.0), [gray, unhinted, gray, off, gray, lcd, gray, gray]);
+
+    // app-wide defaults from :root, and a theme (a later sheet) can change them
+    ui.set_stylesheet("defaults", ":root { font-smooth: grayscale; text-rendering: geometricPrecision }").unwrap();
+    assert_eq!(modes(&mut ui, 1.0), [unhinted, unhinted, unhinted, TextRender { hint: false, ..off }, gray, TextRender { hint: false, ..lcd }, unhinted, unhinted]);
+    ui.set_stylesheet("theme", ":root { font-smooth: auto; text-rendering: auto }").unwrap();
+    assert_eq!(modes(&mut ui, 1.0)[0], lcd);
+
+    // contrast
+    ui.set_text_contrast(0.0);
+    assert_eq!(modes(&mut ui, 1.0)[0], TextRender { contrast: 0.0, ..lcd });
+    ui.set_text_contrast(f32::NAN);
+    assert_eq!(modes(&mut ui, 1.0)[0], lcd);
+    // none of this changes the layout
+    let width = ui.layout(ui.find("plain").unwrap()).unwrap().rect.width;
+    ui.set_subpixel_order(None);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(ui.find("plain").unwrap()).unwrap().rect.width, width);
 }
 
 #[test]

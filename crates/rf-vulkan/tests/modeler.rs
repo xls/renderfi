@@ -16,7 +16,13 @@ use std::time::Instant;
 
 /// The modeler's display list for a 1600 x 1000 logical pixel window.
 fn modeler_list(theme: &str) -> (renderfi::Ui, DisplayList) {
+    modeler_list_on(theme, None)
+}
+
+/// The same for a screen with known color stripes: opaque text is LCD text.
+fn modeler_list_on(theme: &str, order: Option<renderfi::SubpixelOrder>) -> (renderfi::Ui, DisplayList) {
     let mut ui = renderfi::Ui::with_threads(0);
+    ui.set_subpixel_order(order);
     modeler::load(&mut ui, theme, "en");
     ui.update(1600.0, 1000.0);
     let list = ui.display_list().clone();
@@ -33,7 +39,7 @@ fn median(mut v: Vec<u128>) -> u128 {
 /// builds the pipeline, draws every sprite and uploads the atlas.
 fn report(list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> u128 {
     let frames = 200;
-    let mut gpu = VulkanRenderer::new(&VulkanOptions::default()).unwrap();
+    let mut gpu = VulkanRenderer::new(&VulkanOptions { ..Default::default() }).unwrap();
     let first = Instant::now();
     gpu.draw_offscreen(list, fonts, width, height, scale, 0xFF00_0000, false).unwrap();
     let (first_micros, first_stats) = (first.elapsed().as_micros(), gpu.stats());
@@ -60,11 +66,24 @@ fn report(list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, s
             })
             .collect(),
     );
+    // the least of many runs: what batching costs when nothing else runs
+    let least = {
+        let mut b = rf_render::gpu::Builder::new(Default::default());
+        (0..2000).map(|_| b.build(list, fonts, width, height, scale).instances.len()).for_each(drop);
+        (0..2000)
+            .map(|_| {
+                let t0 = Instant::now();
+                b.build(list, fonts, width, height, scale);
+                t0.elapsed().as_nanos()
+            })
+            .min()
+            .unwrap()
+    };
     let build = median(build);
     eprintln!(
         "modeler {width}x{height} (scale {scale}): {} cmds -> {} instances, {} clips, {} draw call(s), {} KiB uploaded per frame\n\
-         \x20 first frame: {} us total ({} sprites drawn, {} KiB of atlas uploaded)\n\
-         \x20 steady frame (median of {frames}): CPU batching {} us | upload + record {} us | submit + GPU until done {} us | whole frame {} us\n\
+         \x20 first frame: {} us total ({} sprites drawn in {} us, of which {} glyphs in {} us; {} KiB of atlas uploaded)\n\
+         \x20 steady frame (median of {frames}): CPU batching {} us (least: {} ns) | upload + record {} us | submit + GPU until done {} us | whole frame {} us\n\
          \x20 fatmap (CPU, all cores) for the same list: {} us",
         list.cmds.len(),
         s.build.instances,
@@ -73,8 +92,12 @@ fn report(list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, s
         s.buffer_bytes / 1024,
         first_micros,
         first_stats.build.sprites_drawn,
+        first_stats.build.micros,
+        first_stats.build.glyphs_drawn,
+        first_stats.build.glyph_micros,
         first_stats.atlas_bytes / 1024,
         build,
+        least,
         median(record),
         median(submit),
         median(total),
@@ -99,6 +122,15 @@ fn modeler_matches_fatmap_and_is_fast() {
 
     let (light_ui, light) = modeler_list("light");
     compare(&mut gpu, "modeler-light-1x", &light, light_ui.fonts(), 1600, 1000, 1.0, limits);
+
+    // LCD text: more draw calls (text and large shapes use different blends)
+    let (lcd_ui, lcd) = modeler_list_on("dark", Some(renderfi::SubpixelOrder::Rgb));
+    if gpu.lcd_text() {
+        compare(&mut gpu, "modeler-dark-lcd-1x", &lcd, lcd_ui.fonts(), 1600, 1000, 1.0, limits);
+        eprintln!("LCD text: {} draw calls", gpu.stats().draws);
+        eprintln!("with LCD text:");
+        report(&lcd, lcd_ui.fonts(), 1600, 1000, 1.0);
+    }
 
     let build_1x = report(&list, fonts, 1600, 1000, 1.0);
     let build_2x = report(&list, fonts, 3200, 2000, 2.0);

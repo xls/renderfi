@@ -43,14 +43,15 @@ fn main() {
 fn shot(theme: &str, lang: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widgets)) {
     let mut ui = Ui::with_threads(0);
     ui.set_time(0.0);
-    modeler::load(&mut ui, theme, lang);
-    ui.update(W, H);
-    let mut w = Widgets::new(&mut ui).unwrap();
-    act(&mut ui, &mut w);
-    frame(&mut ui, &mut w);
+    let mut m = modeler::open(&mut ui, theme, lang);
+    m.frame(&mut ui, W, H);
+    act(&mut ui, &mut m.widgets);
+    frame(&mut ui, &mut m.widgets);
     // past the popups' fade-in
     ui.set_time(ui.now() + 1.0);
-    frame(&mut ui, &mut w);
+    frame(&mut ui, &mut m.widgets);
+    // the timeline's waveforms and film strip
+    m.frame(&mut ui, W, H);
     let path = format!("out/widgets-{name}-{theme}.png");
     ui.render_to_png(path.as_ref(), W as u32, H as u32, 1.0).unwrap();
     for warning in ui.take_warnings() {

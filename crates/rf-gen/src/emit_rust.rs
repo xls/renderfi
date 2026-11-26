@@ -93,6 +93,13 @@ pub fn capi(spec: &Spec) -> String {
                 }
                 o.push_str("}\n\n");
             }
+            Item::Callback(f) => {
+                doc_comment(&mut o, &f.doc);
+                // nullable, like a C function pointer
+                let params: Vec<String> = f.params.iter().map(|p| rust_ty(&p.ty)).collect();
+                let ret = if f.ret.is_void() { String::new() } else { format!(" -> {}", rust_ty(&f.ret)) };
+                let _ = writeln!(o, "pub type {} = Option<unsafe extern \"C\" fn({}){ret}>;\n", f.name, params.join(", "));
+            }
             Item::Fn(_) | Item::Type(_) => {}
         }
     }

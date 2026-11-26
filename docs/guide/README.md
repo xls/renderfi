@@ -180,6 +180,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
+| [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [cookbook.md](cookbook.md) | 29 complete recipes: forms, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
@@ -191,7 +192,7 @@ More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and
 2. **Update before input.** `ui.update(w, h)` makes the layout that input hits. Set images and register SVGs before the first update.
 3. **One root.** Markup has exactly one root element. Wrap in a `<box>`.
 4. **Use `widgets.input`** when you use widgets, and route actions to `dock.handle` first.
-5. **CSS is a subset.** No `border` shorthand, no `em`, no `flex: 1` (silently ignored), no `transform` yet. Read [what is not supported](css.md#what-is-not-supported).
+5. **CSS is a subset.** No `border` shorthand, no `em`, no `flex: 1` (silently ignored), no `matrix` or `skew` in `transform`. Read [what is not supported](css.md#what-is-not-supported).
 6. **`var()` only in stylesheets**, not in `style="..."`.
 7. **Row keys are path-safe**: letters, digits, `_`, `-`.
 8. **Keep the truth in the app.** The UI shows state; actions tell the app what the user did. Setting a property from code never sends an action.
@@ -213,8 +214,6 @@ scripts/check_guide.sh                              # build and run the C, C++ a
 
 Other work is in progress. These are **not** in this guide because they do not exist yet:
 
-- CSS `transform` (translate, rotate, scale).
-- Crisp text options (`font-smooth`, `text-rendering`).
 - Native widgets (platform controls behind the same node API).
 - Colour emoji.
 - A timeline crate (tracks, keyframes, curves).

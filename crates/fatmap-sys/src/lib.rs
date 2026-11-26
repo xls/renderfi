@@ -32,7 +32,9 @@ pub const FM3D_LEQUAL: c_int = 3;
 pub const FM3D_DEPTH_ZERO_ONE: c_int = 1;
 
 pub const FM_OP_SRC_OVER: c_int = 0;
+pub const FM_OP_LIGHTER: c_int = 8;
 pub const FM_OP_COPY: c_int = 9;
+pub const FM_OP_MULTIPLY: c_int = 12;
 
 #[repr(C)]
 #[derive(Debug)]
@@ -145,6 +147,7 @@ unsafe extern "C" {
     pub fn fm2d_reset(ctx: *mut fm2d_ctx);
     pub fn fm2d_translate(ctx: *mut fm2d_ctx, x: f32, y: f32);
     pub fn fm2d_scale(ctx: *mut fm2d_ctx, x: f32, y: f32);
+    pub fn fm2d_transform(ctx: *mut fm2d_ctx, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32);
     pub fn fm2d_set_transform(ctx: *mut fm2d_ctx, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32);
     pub fn fm2d_reset_transform(ctx: *mut fm2d_ctx);
     pub fn fm2d_set_global_alpha(ctx: *mut fm2d_ctx, alpha: f32);

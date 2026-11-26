@@ -73,7 +73,8 @@ impl Ui {
             return Err(Error::InvalidArgument("the node has no layout (call update first)"));
         }
         let edit = self.edit_view();
-        Ok(self.frame.subtree_list(node, &self.ctx, &self.input.scroll, edit, &self.images, &self.drawings))
+        let native = crate::native::PaintHook::new(&self.native, &self.fonts, self.font_set, self.now(), self.input.focused);
+        Ok(self.frame.subtree_list(node, &self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native))
     }
 
     /// The display lists waiting for their targets. A GPU app calls this

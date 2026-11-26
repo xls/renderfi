@@ -6,12 +6,15 @@
 //! glyphs into atlas draws.
 
 mod fatmap;
+mod fatmap_text;
+pub mod glyph;
 pub mod gpu;
 pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
 
 pub use fatmap::{FatmapRenderer, Surface};
+pub use glyph::{Smoothing, SubpixelOrder, TextRender};
 
 use rf_text::{FontId, GlyphId};
 use std::sync::Arc;
@@ -179,6 +182,27 @@ pub fn mul(m: &Transform, n: &Transform) -> Transform {
     ]
 }
 
+/// The point (x, y) after `t`.
+pub fn map_point(t: &Transform, x: f32, y: f32) -> (f32, f32) {
+    (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5])
+}
+
+/// The transform that undoes `t`. `None` when `t` squashes everything into a
+/// line or a point (like `scale(0)`): nothing of it can be seen or hit.
+pub fn invert(t: &Transform) -> Option<Transform> {
+    let det = t[0] * t[3] - t[1] * t[2];
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return None;
+    }
+    let (a, b, c, d) = (t[3] / det, -t[1] / det, -t[2] / det, t[0] / det);
+    Some([a, b, c, d, -(a * t[4] + c * t[5]), -(b * t[4] + d * t[5])])
+}
+
+/// True when `t` keeps the x and y axes apart (only scales and moves).
+pub fn is_axis_aligned(t: &Transform) -> bool {
+    t[1] == 0.0 && t[2] == 0.0
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     /// Straight alpha 0xAARRGGBB.
@@ -219,7 +243,7 @@ pub struct StrokeStyle {
 pub enum Cmd {
     Rect { rect: Rect, radius: f32, fill: Fill },
     Border { rect: Rect, radius: f32, width: f32, color: u32 },
-    Glyphs { color: u32, glyphs: Vec<GlyphInstance> },
+    Glyphs { color: u32, glyphs: Vec<GlyphInstance>, render: TextRender },
     /// A vector path (SVG icons, canvas drawing). Fill first, then stroke.
     Path {
         path: Arc<Path>,
@@ -229,6 +253,16 @@ pub enum Cmd {
     },
     PushClip { rect: Rect, radius: f32 },
     PopClip,
+    /// Draw everything up to the matching `PopTransform` through `transform`
+    /// (CSS `transform`). It maps the coordinates of the commands inside to
+    /// the coordinates around the push, so nested transforms compose. Clips
+    /// pushed inside are transformed too; clips pushed before stay as they are.
+    ///
+    /// `animating`: the transform changes from frame to frame. A backend that
+    /// keeps rasterized glyphs and paths then reuses the untransformed ones
+    /// (filtered) instead of drawing sharp ones for a transform it sees once.
+    PushTransform { transform: Transform, animating: bool },
+    PopTransform,
     /// An image scaled into `rect`.
     Image { rect: Rect, image: Arc<Image> },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
@@ -262,9 +296,13 @@ impl DisplayList {
             self.cmds.push(Cmd::Border { rect, radius, width, color });
         }
     }
+    /// Glyphs drawn the default way: hinted, gray smoothing.
     pub fn glyphs(&mut self, color: u32, glyphs: Vec<GlyphInstance>) {
+        self.glyphs_with(color, glyphs, TextRender::default());
+    }
+    pub fn glyphs_with(&mut self, color: u32, glyphs: Vec<GlyphInstance>, render: TextRender) {
         if color >> 24 != 0 && !glyphs.is_empty() {
-            self.cmds.push(Cmd::Glyphs { color, glyphs });
+            self.cmds.push(Cmd::Glyphs { color, glyphs, render });
         }
     }
     pub fn path(&mut self, path: Arc<Path>, transform: Transform, fill: Option<(Paint, FillRule)>, stroke: Option<(Paint, StrokeStyle)>) {
@@ -287,6 +325,12 @@ impl DisplayList {
     }
     pub fn pop_clip(&mut self) {
         self.cmds.push(Cmd::PopClip);
+    }
+    pub fn push_transform(&mut self, transform: Transform, animating: bool) {
+        self.cmds.push(Cmd::PushTransform { transform, animating });
+    }
+    pub fn pop_transform(&mut self) {
+        self.cmds.push(Cmd::PopTransform);
     }
     pub fn len(&self) -> usize {
         self.cmds.len()

@@ -17,6 +17,9 @@ RfAtom = ctypes.c_uint32
 RfTypeId = ctypes.c_uint32
 RfContext = ctypes.c_void_p
 RfNode = ctypes.c_uint64
+RfWidget = ctypes.c_void_p
+RfPainter = ctypes.c_void_p
+RfAccessBuilder = ctypes.c_void_p
 RfResult = ctypes.c_int32
 RF_SUCCESS = 0
 RF_INCOMPLETE = 1
@@ -34,6 +37,7 @@ RF_ERROR_CYCLE = -9
 RF_ERROR_READ_ONLY = -10
 RF_ERROR_INTERNAL = -11
 RF_ERROR_PARSE = -12
+RF_ERROR_BUSY = -13
 
 RfStructureType = ctypes.c_int32
 RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1
@@ -41,6 +45,7 @@ RF_STRUCTURE_TYPE_TYPE_INFO = 2
 RF_STRUCTURE_TYPE_PROPERTY_INFO = 3
 RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4
 RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5
+RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO = 6
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -92,6 +97,7 @@ RF_ACTION_DRAG_CANCEL = 10
 RF_ACTION_KEY = 11
 RF_ACTION_ENTER = 12
 RF_ACTION_LEAVE = 13
+RF_ACTION_EMIT = 14
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -110,6 +116,14 @@ RF_LENGTH_UNIT_PX = 0
 RF_LENGTH_UNIT_PERCENT = 1
 RF_LENGTH_UNIT_AUTO = 2
 RF_LENGTH_UNIT_CALC = 3
+
+RfSubpixelOrder = ctypes.c_int32
+RF_SUBPIXEL_ORDER_UNKNOWN = 0
+RF_SUBPIXEL_ORDER_NONE = 1
+RF_SUBPIXEL_ORDER_RGB = 2
+RF_SUBPIXEL_ORDER_BGR = 3
+RF_SUBPIXEL_ORDER_VERTICAL_RGB = 4
+RF_SUBPIXEL_ORDER_VERTICAL_BGR = 5
 
 RfPropertyFlags = ctypes.c_uint32
 RF_PROPERTY_LAYOUT_BIT = 1
@@ -192,6 +206,7 @@ class RfAction(ctypes.Structure):
         ("key", RfKey),
         ("character", ctypes.c_uint32),
         ("modifiers", RfModifierFlags),
+        ("payload", RfValue),
     ]
 
 
@@ -234,6 +249,94 @@ class RfTypeCreateInfo(ctypes.Structure):
         ("propertyCount", ctypes.c_uint32),
         ("pDefaults", ctypes.POINTER(RfField)),
         ("defaultCount", ctypes.c_uint32),
+    ]
+
+RfWidgetEventType = ctypes.c_int32
+RF_WIDGET_EVENT_POINTER_DOWN = 0
+RF_WIDGET_EVENT_POINTER_MOVE = 1
+RF_WIDGET_EVENT_POINTER_UP = 2
+RF_WIDGET_EVENT_POINTER_ENTER = 3
+RF_WIDGET_EVENT_POINTER_LEAVE = 4
+RF_WIDGET_EVENT_WHEEL = 5
+RF_WIDGET_EVENT_KEY_DOWN = 6
+RF_WIDGET_EVENT_KEY_UP = 7
+RF_WIDGET_EVENT_TEXT = 8
+RF_WIDGET_EVENT_IME_PREEDIT = 9
+RF_WIDGET_EVENT_FOCUS_IN = 10
+RF_WIDGET_EVENT_FOCUS_OUT = 11
+RF_WIDGET_EVENT_FRAME = 12
+RF_WIDGET_EVENT_ACCESS_ACTION = 13
+
+
+class RfWidgetEvent(ctypes.Structure):
+    """One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0."""
+    _fields_ = [
+        ("type", RfWidgetEventType),
+        ("x", ctypes.c_float),
+        ("y", ctypes.c_float),
+        ("dx", ctypes.c_float),
+        ("dy", ctypes.c_float),
+        ("button", ctypes.c_uint32),
+        ("buttons", ctypes.c_uint32),
+        ("key", RfKey),
+        ("character", ctypes.c_uint32),
+        ("modifiers", RfModifierFlags),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("time", ctypes.c_double),
+        ("accessId", ctypes.c_uint64),
+    ]
+
+
+class RfWidgetState(ctypes.Structure):
+    """What a native widget can ask about its node."""
+    _fields_ = [
+        ("context", RfContext),
+        ("node", RfNode),
+        ("width", ctypes.c_float),
+        ("height", ctypes.c_float),
+        ("pixelScale", ctypes.c_float),
+        ("time", ctypes.c_double),
+        ("focused", RfBool32),
+        ("color", ctypes.c_uint32),
+        ("fontSize", ctypes.c_float),
+        ("bold", RfBool32),
+        ("monospace", RfBool32),
+    ]
+
+
+class RfTextStyle(ctypes.Structure):
+    """How to draw or measure text in a native widget. Start from the RfWidgetState values."""
+    _fields_ = [
+        ("color", ctypes.c_uint32),
+        ("fontSize", ctypes.c_float),
+        ("bold", RfBool32),
+        ("monospace", RfBool32),
+    ]
+
+RfWidgetCreateFn = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, RfWidget)
+RfWidgetDestroyFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+RfWidgetMeasureFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float))
+RfWidgetPaintFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfPainter)
+RfWidgetEventFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget, ctypes.POINTER(RfWidgetEvent))
+RfWidgetCursorFn = ctypes.CFUNCTYPE(RfAtom, ctypes.c_void_p, ctypes.c_float, ctypes.c_float)
+RfWidgetPropsChangedFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctypes.POINTER(RfAtom), ctypes.c_uint32)
+RfWidgetAccessFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfAccessBuilder)
+
+class RfNativeWidgetInfo(ctypes.Structure):
+    """Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("userData", ctypes.c_void_p),
+        ("create", RfWidgetCreateFn),
+        ("destroy", RfWidgetDestroyFn),
+        ("measure", RfWidgetMeasureFn),
+        ("paint", RfWidgetPaintFn),
+        ("event", RfWidgetEventFn),
+        ("cursor", RfWidgetCursorFn),
+        ("propsChanged", RfWidgetPropsChangedFn),
+        ("access", RfWidgetAccessFn),
     ]
 
 
@@ -307,6 +410,30 @@ _SIGNATURES = {
     "rfGetAtomName": (RfResult, [RfContext, RfAtom, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfEnumerateTypes": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfTypeId)]),
     "rfRegisterType": (RfResult, [RfContext, ctypes.POINTER(RfTypeCreateInfo), ctypes.POINTER(RfTypeId)]),
+    "rfWidgetGetState": (RfResult, [RfWidget, ctypes.POINTER(RfWidgetState)]),
+    "rfWidgetGetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
+    "rfWidgetGetVariable": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfWidgetMeasureText": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfTextStyle), ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float)]),
+    "rfWidgetRequestRepaint": (RfResult, [RfWidget]),
+    "rfWidgetRequestLayout": (RfResult, [RfWidget]),
+    "rfWidgetRequestFrame": (RfResult, [RfWidget]),
+    "rfWidgetFocus": (RfResult, [RfWidget]),
+    "rfWidgetEmit": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
+    "rfWidgetSetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
+    "rfPaintRect": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_uint32]),
+    "rfPaintGradient": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_uint32, ctypes.c_uint32]),
+    "rfPaintBorder": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_float, ctypes.c_uint32]),
+    "rfPaintText": (RfResult, [RfPainter, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfTextStyle), ctypes.c_float, ctypes.c_float]),
+    "rfPaintPath": (RfResult, [RfPainter, ctypes.POINTER(RfDrawCommand), ctypes.c_size_t]),
+    "rfPaintImage": (RfResult, [RfPainter, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRect)]),
+    "rfPaintPushClip": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float]),
+    "rfPaintPopClip": (RfResult, [RfPainter]),
+    "rfPaintPushTransform": (RfResult, [RfPainter, ctypes.POINTER(ctypes.c_float)]),
+    "rfPaintPopTransform": (RfResult, [RfPainter]),
+    "rfAccessBegin": (RfResult, [RfAccessBuilder, ctypes.c_uint64, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRect)]),
+    "rfAccessSetValue": (RfResult, [RfAccessBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfAccessAddAction": (RfResult, [RfAccessBuilder, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfAccessEnd": (RfResult, [RfAccessBuilder]),
     "rfFindType": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfTypeId)]),
     "rfGetTypeInfo": (RfResult, [RfContext, RfTypeId, ctypes.POINTER(RfTypeInfo)]),
     "rfGetPropertyInfo": (RfResult, [RfContext, RfTypeId, ctypes.c_uint32, ctypes.POINTER(RfPropertyInfo)]),
@@ -342,6 +469,8 @@ _SIGNATURES = {
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfSetDebugOverlay": (RfResult, [RfContext, RfBool32]),
+    "rfSetSubpixelOrder": (RfResult, [RfContext, RfSubpixelOrder]),
+    "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToPng": (RfResult, [RfContext, ctypes.POINTER(RfRenderToPngInfo)]),

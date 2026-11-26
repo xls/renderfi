@@ -7,7 +7,8 @@
 //!   or a sprite from the atlas (a glyph, a path). The fragment shader draws
 //!   rounded corners and borders from a distance function, so nothing is
 //!   tessellated.
-//! - **clips**: a table of [`Clip`]s. Each instance names one by index.
+//! - **clips**: a table of [`Clip`]s. Each instance names one by index. An
+//!   entry holds the clip and the transform of a group of instances.
 //! - **batches**: ranges of instances that use the same atlas pages. One batch
 //!   is one draw call. A normal UI frame is a single batch.
 //! - **atlas** ([`Builder::atlas`]): CPU pixels of the sprite pages and the
@@ -25,13 +26,42 @@
 //!    instance and `as_bytes(frame.clips)` into a buffer the vertex shader reads.
 //! 4. For each batch: bind its mask page and its color page (or any dummy
 //!    texture for [`NO_PAGE`]) and draw 4 vertices (triangle strip) times
-//!    `batch.count` instances, starting at instance `batch.first`.
+//!    `batch.count` instances, starting at instance `batch.first`. A batch
+//!    with `transformed` set needs the fragment shader built with
+//!    `TRANSFORMS`; every other batch uses the plain, faster one. A batch
+//!    with `lcd` set is drawn with the blend per color channel (see below).
 //!
 //! The shaders in `shaders/ui.vert` and `shaders/ui.frag` define how the fields
 //! are used. Blending is premultiplied source-over on a UNORM target (not an
 //! sRGB format), so colors blend as encoded values, like fatmap and CSS.
 //!
+//! LCD text ([`KIND_LCD`]) has one coverage per color channel. A backend
+//! that can blend that way (dual-source blending: the shader's second
+//! output is what each channel of the target loses) calls
+//! [`Builder::set_lcd`] for opaque targets. Without it LCD text is gray.
+//! Such batches are marked ([`Batch::lcd`]): the blend can cost more per
+//! pixel (on a Radeon 8060S a frame took 60% longer with it everywhere), so
+//! a frame without LCD text never uses it and large shapes stay out of it.
+//!
 //! In a steady frame nothing in the atlas changes and only step 3 uploads data.
+//!
+//! # Transforms
+//!
+//! Without a transform an instance is in device pixels and nothing here costs
+//! anything: such batches are even drawn with a fragment shader that has no
+//! transform code in it. (That code makes every pixel about 10% slower on
+//! the GPU, used or not, so only batches with a transform pay for it.) Inside a `PushTransform` the group's [`Clip`] entry carries the
+//! transform, and:
+//!
+//! - rectangles, borders, shadows and images are instances in *local pixels*
+//!   (the pixels before the transform) with the [`KIND_LOCAL`] flag. The
+//!   vertex shader moves the corners; the fragment shader maps each pixel
+//!   back and evaluates the shape there, so edges stay sharp at any angle.
+//! - glyphs and paths of a transform that stays are drawn by fatmap for that
+//!   exact transform (sharp, cached) and are plain device pixel sprites.
+//! - glyphs and paths of an *animating* transform reuse the untransformed
+//!   sprites as `KIND_LOCAL` instances, read with bilinear filtering: no
+//!   new sprites while something turns or grows.
 //!
 //! Render targets (textures the backend fills and an image shows) are the
 //! one more thing a backend does: see `target.rs` and [`RenderTargets`].
@@ -41,9 +71,19 @@
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
 //!   rounded clip keeps its round corners; outer rounded clips act as plain
 //!   rectangles.
-//! - Glyphs sit at 4 positions per pixel along x, so text edges can differ
-//!   from fatmap by a fraction of a pixel. Overlapping glyphs of one run blend
-//!   twice where fatmap fills them once.
+//! - Clips and transforms: a clip pushed inside a transform is exact. Clips
+//!   from outside a transform stay exact too, except that a rounded clip
+//!   keeps its corners only through transforms that scale and move, and a
+//!   clip that is itself rotated acts as its bounding box inside a further
+//!   nested transform.
+//! - Only the first 65536 clip entries can have a transform; what is drawn
+//!   through a later one does not show.
+//! - An image inside a rotation is filtered from its untransformed pixels, and
+//!   the tiles of an image larger than an atlas page show a seam there.
+//! - Text: see `crate::glyph`. LCD text needs `Builder::set_lcd`. Text inside
+//!   a transform is gray, not hinted and has no contrast correction, like
+//!   fatmap's; there glyphs sit at 4 positions per pixel while fatmap uses
+//!   the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
 mod sprites;
@@ -53,9 +93,10 @@ pub use atlas::{Atlas, Page, PageFormat, Region};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
-use crate::{Cmd, DisplayList, Fill, Paint, Rect, Surface};
+use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
 use rf_text::FontCollection;
-use sprites::{GlyphKey, PathPart, Sprites, split_subpixel};
+use crate::glyph::{GlyphRun, Smoothing, TextRender, coverage_gamma, round_i32, split_subpixel};
+use sprites::{PathPart, Sprites, TransformedGlyphKey};
 
 /// A solid or gradient rectangle with optional round corners and border.
 pub const KIND_RECT: u32 = 0;
@@ -67,6 +108,15 @@ pub const KIND_COLOR: u32 = 2;
 /// `radius` its corner radius and `border_width` the Gaussian sigma.
 pub const KIND_SHADOW: u32 = 3;
 
+/// A glyph from a color page that holds the coverage of each color channel
+/// (LCD text), tinted with `color0`. Needs a blend per channel: see
+/// [`Builder::set_lcd`]. Never inside a transform.
+pub const KIND_LCD: u32 = 5;
+
+/// A flag added to a kind: `rect` (and `radius`, `border_width`) are in the
+/// local pixels of the group's transform, not in device pixels.
+pub const KIND_LOCAL: u32 = 0x100;
+
 /// "This batch uses no page of this format."
 pub const NO_PAGE: u32 = u32::MAX;
 
@@ -77,9 +127,10 @@ pub const NO_PAGE: u32 = u32::MAX;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Instance {
-    /// x0, y0, x1, y1 in device pixels.
+    /// x0, y0, x1, y1 in device pixels (local pixels with `KIND_LOCAL`).
     pub rect: [f32; 4],
-    /// Corner radius in device pixels (rectangles only).
+    /// Corner radius in device pixels (rectangles). For glyphs: the exponent
+    /// applied to the coverage (`glyph::coverage_gamma`), 0 = none.
     pub radius: f32,
     /// Border width in device pixels, 0 = no border (rectangles only).
     pub border_width: f32,
@@ -90,23 +141,61 @@ pub struct Instance {
     pub border_color: u32,
     /// Index into [`Frame::clips`].
     pub clip: u32,
-    /// `KIND_RECT`, `KIND_MASK` or `KIND_COLOR`.
+    /// One of the `KIND_*` constants, plus `KIND_LOCAL`.
     pub kind: u32,
     /// Top left texel of the sprite in its atlas page. One texel is one pixel.
     pub uv: [u16; 2],
 }
 
-/// One entry of the clip table (48 bytes, three `vec4` in a shader).
+/// One entry of the clip table: the clip and the transform of a group of
+/// instances (80 bytes, five `vec4` in a shader).
+///
+/// "Local pixels" are the pixels before the transform. Without a transform
+/// they are the device pixels.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clip {
-    /// Intersection of all clip rectangles on the stack: x0, y0, x1, y1.
+    /// Device pixels: intersection of all clip rectangles on the stack
+    /// (of their bounding boxes where they are rotated): x0, y0, x1, y1.
     pub bounds: [f32; 4],
-    /// The innermost rounded clip rectangle (the viewport if none).
+    /// Local pixels: the innermost rounded clip rectangle (the viewport or
+    /// [`EVERYTHING`] if none).
     pub round: [f32; 4],
+    /// Local pixels: intersection of the clips that are exact only there.
+    /// Not used without a transform (`bounds` is exact then).
+    pub local: [f32; 4],
+    /// Local to device pixels: a b c d of a [`Transform`].
+    pub transform: [f32; 4],
+    /// e f of the transform.
+    pub offset: [f32; 2],
     /// Corner radius of `round`.
     pub radius: f32,
-    pub _pad: [f32; 3],
+    /// 1 when there is a transform, else 0.
+    pub transformed: f32,
+}
+
+/// A clip rectangle that cuts nothing.
+pub const EVERYTHING: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
+
+impl Clip {
+    /// Local to device pixels.
+    fn matrix(&self) -> Transform {
+        let (t, o) = (self.transform, self.offset);
+        [t[0], t[1], t[2], t[3], o[0], o[1]]
+    }
+}
+
+/// How the instances of a group are placed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Space {
+    /// No transform: device pixels. Nearly everything.
+    Device,
+    /// A transform that stays: sprites are drawn sharp for it.
+    Fixed,
+    /// A transform that changes each frame: sprites are the untransformed ones, filtered.
+    Animating,
+    /// A transform like `scale(0)`: nothing shows.
+    Hidden,
 }
 
 /// A range of instances drawn with one pair of atlas pages.
@@ -118,7 +207,20 @@ pub struct Batch {
     pub mask_page: u32,
     /// Page index of the color texture, or `NO_PAGE`.
     pub color_page: u32,
+    /// An instance of the batch is inside a transform: draw the batch with
+    /// the fragment shader variant that knows transforms (see `shaders/ui.frag`).
+    pub transformed: bool,
+    /// The batch holds LCD text (`KIND_LCD`): draw it with the blend per
+    /// color channel. That blend is right for every kind but can cost more
+    /// per pixel, so only small instances share a batch with LCD text, and
+    /// none that is inside a transform (`lcd` and `transformed` are never
+    /// both set).
+    pub lcd: bool,
 }
+
+/// An instance up to this many pixels may join a batch of LCD text. Larger
+/// ones (panel backgrounds) get their own batch with the plain blend.
+const LCD_BATCH_AREA: f32 = 64.0 * 64.0;
 
 /// Everything a backend draws for one frame.
 #[derive(Clone, Copy, Debug)]
@@ -134,7 +236,7 @@ pub fn as_bytes<T: Copy>(data: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
 }
 
-const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 48);
+const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 80);
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuilderOptions {
@@ -158,6 +260,9 @@ pub struct BuildStats {
     pub clips: usize,
     /// Sprites drawn by fatmap in this frame (0 in a steady frame).
     pub sprites_drawn: usize,
+    /// Glyphs among `sprites_drawn`, and the time to draw them.
+    pub glyphs_drawn: usize,
+    pub glyph_micros: u128,
     /// Times the atlas was dropped because it was over budget.
     pub atlas_resets: usize,
     pub micros: u128,
@@ -170,10 +275,13 @@ pub struct Builder {
     instances: Vec<Instance>,
     clips: Vec<Clip>,
     batches: Vec<Batch>,
-    /// Indices into `clips` of the open clips. The last one is active.
-    clip_stack: Vec<u32>,
+    /// The open clips and transforms: index into `clips`, and how its
+    /// instances are placed. The last one is active.
+    clip_stack: Vec<(u32, Space)>,
     /// Scratch list for the sprites of one path.
     path_sprites: Vec<(Region, [i32; 2])>,
+    /// The backend can draw `KIND_LCD` into the next target.
+    lcd: bool,
     /// The render targets this frame shows (see `target.rs`).
     targets: Vec<std::sync::Arc<crate::Image>>,
     stats: BuildStats,
@@ -191,6 +299,7 @@ impl Builder {
             batches: Vec::new(),
             clip_stack: Vec::new(),
             path_sprites: Vec::new(),
+            lcd: false,
             targets: Vec::new(),
             stats: BuildStats::default(),
         }
@@ -219,6 +328,14 @@ impl Builder {
         self.sprites.clear_fonts();
     }
 
+    /// Allow LCD text (`KIND_LCD`) in the next frames. A backend turns it on
+    /// when it blends each color channel with its own coverage (dual-source
+    /// blending, see shaders/ui.frag) and the target is opaque. Off (the
+    /// default): LCD text is drawn with gray smoothing.
+    pub fn set_lcd(&mut self, on: bool) {
+        self.lcd = on;
+    }
+
     /// Build the frame for a `width x height` target in device pixels.
     /// `scale` = device pixels per logical pixel.
     pub fn build(&mut self, list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
@@ -235,22 +352,58 @@ impl Builder {
         self.clip_stack.clear();
         self.targets.clear();
         let viewport = [0.0, 0.0, width as f32, height as f32];
-        self.clips.push(Clip { bounds: viewport, round: viewport, radius: 0.0, _pad: [0.0; 3] });
-        self.clip_stack.push(0);
-        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE });
+        self.clips.push(Clip {
+            bounds: viewport,
+            round: viewport,
+            local: EVERYTHING,
+            transform: [1.0, 0.0, 0.0, 1.0],
+            offset: [0.0; 2],
+            radius: 0.0,
+            transformed: 0.0,
+        });
+        self.clip_stack.push((0, Space::Device));
+        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd: false });
 
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
         for cmd in &list.cmds {
             let before = last_rect.take();
+            let (group, space) = self.top();
+            // `KIND_LOCAL` for shapes the shader transforms, else nothing
+            let local = if space == Space::Device { 0 } else { KIND_LOCAL };
             match cmd {
+                Cmd::PushClip { rect, radius } => {
+                    let parent = self.clips[group];
+                    let r = device_rect(rect, scale);
+                    let mut clip = Clip { bounds: intersect(&parent.bounds, &device_box(&r, &parent)), ..parent };
+                    let mut space = space;
+                    if space != Space::Device {
+                        clip.local = intersect(&parent.local, &r);
+                        if self.clips.len() >= 1 << 16 {
+                            space = Space::Hidden; // see `push_transform`
+                        }
+                    }
+                    if *radius > 0.0 {
+                        (clip.round, clip.radius) = (r, clamp_radius(rect, *radius) * scale);
+                    }
+                    self.clip_stack.push((self.clips.len() as u32, space));
+                    self.clips.push(clip);
+                }
+                Cmd::PushTransform { transform, animating } => self.push_transform(transform, *animating, scale),
+                Cmd::PopClip | Cmd::PopTransform => {
+                    if self.clip_stack.len() > 1 {
+                        self.clip_stack.pop();
+                    }
+                }
+                _ if space == Space::Hidden => {}
                 Cmd::Rect { rect, radius, fill } => {
                     let (color0, color1) = match *fill {
                         Fill::Solid(c) => (c, c),
                         Fill::VerticalGradient(a, b) => (a, b),
                     };
                     let radius = clamp_radius(rect, *radius) * scale;
-                    if self.push(Instance { rect: device_rect(rect, scale), radius, color0, color1, ..Instance::default() }, None) {
+                    let kind = KIND_RECT | local;
+                    if self.push(Instance { rect: device_rect(rect, scale), radius, color0, color1, kind, ..Instance::default() }, None) {
                         last_rect = Some(self.instances.len() - 1);
                     }
                 }
@@ -261,6 +414,7 @@ impl Builder {
                         radius: clamp_radius(rect, *radius) * scale,
                         border_width,
                         border_color: *color,
+                        kind: KIND_RECT | local,
                         ..Instance::default()
                     };
                     // A border on the rectangle just drawn joins its instance:
@@ -275,19 +429,35 @@ impl Builder {
                         }
                     }
                 }
-                Cmd::Glyphs { color, glyphs } => {
-                    for g in glyphs {
-                        let (x, sub_x) = split_subpixel(g.x * scale);
-                        // the baseline is snapped to the pixel grid, like fatmap does
-                        let y = (g.y * scale).round() as i32;
-                        let key = GlyphKey { font: g.font, glyph: g.glyph, size: (g.size * scale).to_bits(), sub_x };
-                        let s = self.sprites.glyph(key, fonts);
-                        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, *color);
+                Cmd::Glyphs { color, glyphs, render } if space == Space::Fixed => {
+                    let m = self.clips[group].matrix();
+                    match crate::glyph::moved(glyphs, &[m[0] * scale, m[1], m[2], m[3] * scale, m[4], m[5]], scale) {
+                        // only moved: still on the pixel grid, so hinted as usual
+                        // (gray: the shader for transforms has no LCD text)
+                        Some(moved) => self.push_glyphs(*color, &moved, render, fonts, scale, false, 0),
+                        None => self.push_fixed_glyphs(*color, glyphs, fonts, scale),
                     }
                 }
+                // Inside a transform that changes: the plain outlines, gray (the
+                // pixel rows and color stripes of the screen do not turn or grow
+                // with the text), and the same sprites every frame.
+                Cmd::Glyphs { color, glyphs, .. } if space == Space::Animating => {
+                    let plain = TextRender { smoothing: Smoothing::Gray, hint: false, contrast: 0.0 };
+                    self.push_glyphs(*color, glyphs, &plain, fonts, scale, false, KIND_LOCAL)
+                }
+                Cmd::Glyphs { color, glyphs, render } => self.push_glyphs(*color, glyphs, render, fonts, scale, self.lcd, 0),
                 Cmd::Path { path, transform, fill, stroke } => {
-                    let device = transform.map(|v| v * scale);
-                    let visible = self.clips[self.clip()].bounds;
+                    let clip = &self.clips[group];
+                    let mut device = transform.map(|v| v * scale);
+                    let mut visible = clip.bounds;
+                    match space {
+                        // sharp sprites, drawn for this transform
+                        Space::Fixed => device = mul(&clip.matrix(), &device),
+                        // the untransformed sprites: what can show, in their pixels
+                        Space::Animating => visible = invert(&clip.matrix()).map_or(EVERYTHING, |back| bounding_box(&visible, &back)),
+                        _ => {}
+                    }
+                    let local = if space == Space::Animating { KIND_LOCAL } else { 0 };
                     let mut sprites = std::mem::take(&mut self.path_sprites);
                     let solid = |p: &Paint| if let Paint::Solid(c) = p { Some(*c) } else { None };
                     let fill_color = fill.as_ref().map(|(p, _)| solid(p));
@@ -295,43 +465,31 @@ impl Builder {
                     if fill_color == Some(None) || stroke_color == Some(None) {
                         // a gradient: fatmap draws fill and stroke in color into one sprite
                         self.sprites.path(path, &device, PathPart::Color(fill.clone(), stroke.clone()), &visible, &mut sprites);
-                        self.push_sprites(&mut sprites, KIND_COLOR, 0);
+                        self.push_sprites(&mut sprites, KIND_COLOR | local, 0);
                     } else {
                         if let (Some((_, rule)), Some(Some(color))) = (fill, fill_color) {
                             self.sprites.path(path, &device, PathPart::Fill(*rule), &visible, &mut sprites);
-                            self.push_sprites(&mut sprites, KIND_MASK, color);
+                            self.push_sprites(&mut sprites, KIND_MASK | local, color);
                         }
                         if let (Some((_, style)), Some(Some(color))) = (stroke, stroke_color) {
                             self.sprites.path(path, &device, PathPart::Stroke(style.clone()), &visible, &mut sprites);
-                            self.push_sprites(&mut sprites, KIND_MASK, color);
+                            self.push_sprites(&mut sprites, KIND_MASK | local, color);
                         }
                     }
                     self.path_sprites = sprites;
                 }
-                Cmd::PushClip { rect, radius } => {
-                    let parent = self.clips[self.clip()];
-                    let r = device_rect(rect, scale);
-                    let b = parent.bounds;
-                    let (x0, y0) = (b[0].max(r[0]), b[1].max(r[1]));
-                    let bounds = [x0, y0, b[2].min(r[2]).max(x0), b[3].min(r[3]).max(y0)];
-                    let clip = if *radius > 0.0 {
-                        Clip { bounds, round: r, radius: clamp_radius(rect, *radius) * scale, _pad: [0.0; 3] }
-                    } else {
-                        Clip { bounds, ..parent }
-                    };
-                    self.clip_stack.push(self.clips.len() as u32);
-                    self.clips.push(clip);
-                }
-                Cmd::PopClip => {
-                    if self.clip_stack.len() > 1 {
-                        self.clip_stack.pop();
-                    }
-                }
                 Cmd::Image { rect, image } => {
-                    // whole device pixels: the shader copies texels 1:1
-                    let r = device_rect(rect, scale).map(f32::round);
+                    // whole pixels: the shader copies texels 1:1. A transform that
+                    // only scales and moves is applied here: scaled once, sharp.
+                    let clip = &self.clips[group];
+                    let mut r = device_rect(rect, scale);
+                    let mut local = local;
+                    if local != 0 && is_axis_aligned(&clip.matrix()) {
+                        (r, local) = (device_box(&r, clip), 0);
+                    }
+                    let r = r.map(f32::round);
                     if image.target_name().is_some() {
-                        self.push_target(image, r);
+                        self.push_target(image, r, local);
                         continue;
                     }
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
@@ -340,7 +498,7 @@ impl Builder {
                     for (_, at) in tiles.iter_mut() {
                         *at = [r[0] as i32 + at[0], r[1] as i32 + at[1]];
                     }
-                    self.push_sprites(&mut tiles, KIND_COLOR, 0);
+                    self.push_sprites(&mut tiles, KIND_COLOR | local, 0);
                     self.path_sprites = tiles;
                 }
                 Cmd::Shadow { rect, radius, blur, color } => {
@@ -354,7 +512,7 @@ impl Builder {
                             border_width: sigma,
                             color0: *color,
                             color1: *color,
-                            kind: KIND_SHADOW,
+                            kind: KIND_SHADOW | local,
                             ..Instance::default()
                         },
                         None,
@@ -362,7 +520,10 @@ impl Builder {
                 }
             }
         }
+        let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
+            glyphs_drawn,
+            glyph_micros,
             instances: self.instances.len(),
             batches: self.batches.len(),
             clips: self.clips.len(),
@@ -378,22 +539,127 @@ impl Builder {
         Frame { instances: &self.instances, clips: &self.clips, batches: &self.batches }
     }
 
-    /// Index of the active clip.
-    fn clip(&self) -> usize {
-        *self.clip_stack.last().expect("the viewport clip is always there") as usize
+    /// Index of the active clip, and how its instances are placed.
+    fn top(&self) -> (usize, Space) {
+        let (clip, space) = *self.clip_stack.last().expect("the viewport clip is always there");
+        (clip as usize, space)
+    }
+
+    /// Open a transform group: a new clip entry that carries the matrix.
+    /// Kept out of `build`, like everything only transforms need, so that
+    /// loop stays small and fast.
+    #[inline(never)]
+    fn push_transform(&mut self, t: &Transform, animating: bool, scale: f32) {
+        let (group, space) = self.top();
+        let parent = self.clips[group];
+        let t = [t[0], t[1], t[2], t[3], t[4] * scale, t[5] * scale];
+        let matrix = mul(&parent.matrix(), &t);
+        let space = match space {
+            Space::Hidden => Space::Hidden,
+            _ if invert(&matrix).is_none() || !matrix.iter().all(|v| v.is_finite()) => Space::Hidden,
+            // the shaders pack the index of an entry with a transform into 16 bits
+            _ if self.clips.len() >= 1 << 16 => Space::Hidden,
+            Space::Device if t == IDENTITY => Space::Device,
+            Space::Animating => Space::Animating,
+            _ if animating => Space::Animating,
+            _ => Space::Fixed,
+        };
+        if matches!(space, Space::Device | Space::Hidden) {
+            // nothing new to tell the shaders
+            self.clip_stack.push((group as u32, space));
+            return;
+        }
+        // The clips so far are rectangles in the parent's pixels. A
+        // transform that only scales and moves keeps them rectangles.
+        let (mut round, mut inner, mut radius) = (EVERYTHING, EVERYTHING, 0.0);
+        if let Some(back) = invert(&t).filter(|_| is_axis_aligned(&t)) {
+            let into = |r: &[f32; 4]| bounding_box(r, &back);
+            round = into(&parent.round);
+            radius = parent.radius * (back[0] * back[3]).abs().sqrt();
+            if parent.transformed != 0.0 {
+                inner = into(&parent.local);
+            }
+        }
+        self.clip_stack.push((self.clips.len() as u32, space));
+        self.clips.push(Clip {
+            bounds: parent.bounds,
+            round,
+            local: inner,
+            transform: [matrix[0], matrix[1], matrix[2], matrix[3]],
+            offset: [matrix[4], matrix[5]],
+            radius,
+            transformed: 1.0,
+        });
+    }
+
+    /// Glyphs on the pixel grid (or, with `local` = `KIND_LOCAL`, the same
+    /// sprites read through an animating transform). `lcd`: LCD text can
+    /// be drawn as such here.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn push_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], render: &TextRender, fonts: &FontCollection, scale: f32, lcd: bool, local: u32) {
+        let gamma = coverage_gamma(color, render.contrast);
+        // the shader skips the exponent when it is 0
+        let gamma = if gamma == 1.0 { 0.0 } else { gamma };
+        let mut run = GlyphRun::new(render, scale, lcd);
+        let kind = if run.is_lcd() { KIND_LCD } else { KIND_MASK | local };
+        for g in glyphs {
+            let (key, [x, y]) = run.place(g);
+            let s = self.sprites.glyph(key, fonts);
+            self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], kind, color, gamma);
+        }
+    }
+
+    /// Glyphs inside a transform that stays: sharp sprites drawn for it.
+    #[inline(never)]
+    fn push_fixed_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], fonts: &FontCollection, scale: f32) {
+        let m = self.clips[self.top().0].matrix();
+        let aligned = is_axis_aligned(&m);
+        for g in glyphs {
+            let size = g.size * scale;
+            let (ox, oy) = map_point(&m, g.x * scale, g.y * scale);
+            let (x, sub_x) = split_subpixel(ox);
+            // an upright baseline is snapped to the pixel grid, like fatmap does
+            let (y, sub_y) = if aligned { (round_i32(oy), 0) } else { split_subpixel(oy) };
+            let linear = [m[0] * size, m[1] * size, m[2] * size, m[3] * size].map(f32::to_bits);
+            let key = TransformedGlyphKey { font: g.font, glyph: g.glyph, linear, sub: [sub_x, sub_y] };
+            let s = self.sprites.transformed_glyph(key, fonts);
+            self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, color, 0.0);
+        }
     }
 
     /// Add an instance to the current batch unless the clip hides it. `page`
     /// is the atlas page it samples. Returns false when it was culled.
+    /// (Always inlined, with `push_sprite`: a call per glyph costs a quarter
+    /// of the whole build.)
+    #[inline(always)]
     fn push(&mut self, mut instance: Instance, page: Option<(PageFormat, u32)>) -> bool {
-        let clip = self.clip();
-        let (r, b) = (&instance.rect, &self.clips[clip].bounds);
+        let (clip, _) = self.top();
+        let transformed = self.clips[clip].transformed != 0.0;
+        let b = &self.clips[clip].bounds;
+        let moved;
+        let r = if instance.kind & KIND_LOCAL == 0 {
+            &instance.rect
+        } else {
+            moved = device_box(&instance.rect, &self.clips[clip]);
+            &moved
+        };
         if !(r[0].max(b[0]) < r[2].min(b[2]) && r[1].max(b[1]) < r[3].min(b[3])) {
             return false;
         }
         instance.clip = clip as u32;
         let first = self.instances.len() as u32;
         let mut batch = self.batches.last_mut().expect("there is always a batch");
+        // LCD text needs its blend; large shapes should not pay for it, and
+        // the shader for transforms is never used with it
+        let lcd = if instance.kind == KIND_LCD { true } else { batch.lcd && !transformed && (r[2] - r[0]) * (r[3] - r[1]) <= LCD_BATCH_AREA };
+        let new_batch = Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, transformed: false, lcd };
+        if batch.count == 0 {
+            batch.lcd = lcd;
+        } else if batch.lcd != lcd || (lcd && batch.transformed) {
+            self.batches.push(new_batch);
+            batch = self.batches.last_mut().expect("just pushed");
+        }
         if let Some((format, page)) = page {
             let used = |b: &mut Batch| match format {
                 PageFormat::A8 => b.mask_page,
@@ -401,7 +667,7 @@ impl Builder {
             };
             if used(batch) != NO_PAGE && used(batch) != page {
                 // the batch already uses another page of this format: start a new batch
-                self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE });
+                self.batches.push(new_batch);
                 batch = self.batches.last_mut().expect("just pushed");
             }
             match format {
@@ -410,18 +676,22 @@ impl Builder {
             }
         }
         batch.count += 1;
+        batch.transformed |= transformed;
         self.instances.push(instance);
         true
     }
 
-    fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32) {
+    /// `gamma`: the coverage exponent of a glyph, 0 for none.
+    #[inline(always)]
+    fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32, gamma: f32) {
         if region.width == 0 {
             return;
         }
         let (x, y) = (at[0] as f32, at[1] as f32);
-        let format = if kind == KIND_COLOR { PageFormat::Bgra8 } else { PageFormat::A8 };
+        let format = if kind & !KIND_LOCAL == KIND_MASK { PageFormat::A8 } else { PageFormat::Bgra8 };
         let instance = Instance {
             rect: [x, y, x + region.width as f32, y + region.height as f32],
+            radius: gamma,
             color0: color,
             kind,
             uv: [region.x as u16, region.y as u16],
@@ -432,13 +702,34 @@ impl Builder {
 
     fn push_sprites(&mut self, sprites: &mut Vec<(Region, [i32; 2])>, kind: u32, color: u32) {
         for (region, at) in sprites.drain(..) {
-            self.push_sprite(region, at, kind, color);
+            self.push_sprite(region, at, kind, color, 0.0);
         }
     }
 }
 
 fn device_rect(r: &Rect, scale: f32) -> [f32; 4] {
     [r.x * scale, r.y * scale, (r.x + r.width) * scale, (r.y + r.height) * scale]
+}
+
+/// The part two rectangles share (empty at the first one's corner if none).
+fn intersect(a: &[f32; 4], b: &[f32; 4]) -> [f32; 4] {
+    let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
+    [x0, y0, a[2].min(b[2]).max(x0), a[3].min(b[3]).max(y0)]
+}
+
+/// The smallest upright rectangle around `r` after `t`.
+fn bounding_box(r: &[f32; 4], t: &Transform) -> [f32; 4] {
+    let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for (x, y) in [(r[0], r[1]), (r[2], r[1]), (r[0], r[3]), (r[2], r[3])] {
+        let (x, y) = map_point(t, x, y);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    b
+}
+
+/// A rectangle in the local pixels of `clip`, in device pixels (its bounding box).
+fn device_box(r: &[f32; 4], clip: &Clip) -> [f32; 4] {
+    if clip.transformed == 0.0 { *r } else { bounding_box(r, &clip.matrix()) }
 }
 
 /// The API shape every GPU backend offers, so tests and hosts can be written

@@ -63,10 +63,27 @@ pub fn compare(
     scale: f32,
     limits: Limits,
 ) -> Difference {
+    compare_on(gpu, name, list, fonts, width, height, scale, CLEAR, limits).0
+}
+
+/// [`compare`] on a target cleared to `clear` (straight 0xAARRGGBB). Also
+/// returns the Vulkan image.
+#[allow(clippy::too_many_arguments)]
+pub fn compare_on(
+    gpu: &mut VulkanRenderer,
+    name: &str,
+    list: &DisplayList,
+    fonts: &FontCollection,
+    width: u32,
+    height: u32,
+    scale: f32,
+    clear: u32,
+    limits: Limits,
+) -> (Difference, Surface) {
     let mut want = Surface::new(width, height);
-    FatmapRenderer::new(0).render(list, fonts, &mut want, scale, CLEAR);
-    let got = gpu.render_to_surface(list, fonts, width, height, scale, CLEAR).expect("vulkan render");
-    compare_surfaces(name, &want, &got, limits)
+    FatmapRenderer::new(0).render(list, fonts, &mut want, scale, clear);
+    let got = gpu.render_to_surface(list, fonts, width, height, scale, clear).expect("vulkan render");
+    (compare_surfaces(name, &want, &got, limits), got)
 }
 
 /// The background of the pictures `compare` makes.

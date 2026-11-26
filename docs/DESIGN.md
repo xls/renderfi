@@ -36,7 +36,8 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-layout     flexbox (grid later)
   rf-text       fonts · shaping · line breaking · hit testing
   rf-markup     HTML/CSS subset (milestone 2)
-  rf-widgets    dock, tree, list, timeline… built on the public API only
+  rf-widgets    dock, tree, list, forms… built on the public API only
+  rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -219,6 +220,17 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - Paint-only changes (hover colors, color transitions, theme colors) keep the
   layout: styles are recomputed, and layout runs only if a layout-relevant
   value changed.
+- A changed property restyles only what it can reach. Most properties
+  (`left`, `width`, `text`, a widget's `value`) give a new style to their
+  node only. The whole subtree is restyled when the children can see the
+  change: a property they inherit (`color`, `font-size`), `class`, `id`,
+  `checked`, `disabled`, `pointer-events`, a property that a stylesheet
+  reads with `[attr]`, a new or removed child, a state change (`:hover`),
+  or a running animation. So moving or sizing a box with a thousand nodes
+  inside costs one style, not a thousand (`FrameStats::styled` counts them).
+- Press, release and click actions carry the modifier keys, like key and
+  drag actions. `Ui::modifiers` gives them for wheel events. Function keys
+  are `Key::F(n)`.
 
 ### 2.4.3 Accessibility
 
@@ -247,6 +259,67 @@ Plain layout boxes and unlabelled icons are left out.
 Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
 tree; the bridges come with the platform work. `dump_accessibility()` gives
 tests and AI agents a semantic view of a UI.
+
+### 2.4.4 Native widgets
+
+Some widgets are too complex for boxes and CSS: a node-graph editor, a
+spreadsheet with a million cells, a code editor, an oscilloscope. A **native
+widget** is one node whose measuring, painting, input and accessibility are
+native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
+
+- **Still a normal node.** The type is registered like any other
+  (`Ui::register_native`, or `rfRegisterType` with an `RfNativeWidgetInfo`
+  in `pNext`), so markup, CSS, typed properties, data bindings, layout,
+  z-order, clipping, opacity, transforms, hit testing, focus, Tab order,
+  tooltips and accessibility need no special code. The engine keeps one
+  widget instance per node and drops it with the node.
+- **Callbacks:** measure, paint, event, cursor, properties changed, access.
+  Only paint is required. Coordinates are local to the content box.
+- **Requests, not calls.** A callback gets a context (`WidgetCx`,
+  `RfWidget`) to read from. What it asks for (repaint, layout, a frame,
+  focus, a property change, an action) is applied when it returns. So a
+  widget never sees or makes a half-changed tree, and the C API can refuse
+  re-entrant calls (`RF_ERROR_BUSY`) instead of being undefined.
+- **Actions out.** `cx.emit("graph.connect", payload)` is a normal action
+  (event "emit", `Action::payload`): input still never calls app code.
+- **Caching.** The paint output is a piece of display list kept per node. It
+  is reused until the widget asks for a repaint or its size, scale, opacity,
+  text style, CSS variables or properties change; a widget that only moved
+  is shifted. Measure results are kept per (known size, room). Trees without
+  native widgets pay one branch per hook.
+- **Painting is display-list commands** (`Painter`): the same on fatmap and
+  on every GPU backend, with no per-primitive node overhead. Moves and
+  scales are applied while recording; turned drawing uses the list's
+  transform commands.
+- **Threads.** Instances live on the owner thread; all callbacks run there.
+  Other threads reach a widget through properties (`Remote`, `Transaction`,
+  `DataSender`), which land at the frame boundary as "properties changed".
+  Instances are `Send` because a `Ui` can move to another thread.
+- **Children: simple form now.** A native widget may have child nodes. The
+  engine lays them out by the node's `display`, paints them over the
+  widget's drawing and gives them their own input. Letting the widget place
+  its children (a layout callback) comes later, when a widget needs it.
+- **C and C++.** The spec has `callback` blocks (function pointer types).
+  The table of callbacks is a struct chained through `pNext`; the context,
+  painter and access builder are handles valid during one callback. The
+  C++ wrapper makes a base class with virtual methods from the table.
+  Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
+- **Not yet:** a layout callback for children; the caret area of an input
+  method for native text editors; text layout handles in C (C can measure
+  text, not hit test it); a nested display-list command, which would save
+  the copy of a cached drawing into the frame's list (about 12 ns per
+  command; 1.2 ms for 100 000).
+
+Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
+`cargo run --release -p rf-vulkan --example native_stress`):
+
+| Case | Commands | Widget paint | Whole GPU frame |
+|---|---|---|---|
+| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.2 ms | 0.5 ms |
+| 100 000 rectangles, repainted every frame | 100 000 | 1.6 ms | 4.4 ms |
+| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
+| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
+| Idle | | none | none |
 
 ### 2.5 Layout conventions
 
@@ -313,11 +386,78 @@ without old quirks such as floats or table layout.
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
 - **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
+- **Also now:** `transform` and `transform-origin`:
+  - Functions: `translate`, `translateX`, `translateY` (px or % of the
+    node's own size), `rotate` (deg, rad, turn, grad), `scale`, `scaleX`,
+    `scaleY`; up to four in a list, applied as in CSS. `matrix`, `skew` and
+    3D functions give a warning and no transform.
+  - It changes painting and hit testing, never layout. A press hits a node
+    by its transformed shape; action coordinates stay screen coordinates.
+  - It animates with `transition` and `@keyframes`. Lists with the same
+    functions blend function by function, and `none` blends with any list.
+    Lists with different functions switch at the end (CSS would blend the
+    matrices).
+  - A transform that only moves is an offset, like scrolling: boxes still
+    snap to the pixel grid. Inside a rotation or a scale nothing snaps.
+  - Cost: a node without a transform pays one property lookup when it is
+    styled, and nothing when it is painted (§4).
+  - Not handled: `transform-origin` does not animate; code that reads a
+    node's box (debug overlay, accessibility bounds, widgets that place
+    popups or follow the pointer) sees the box before the transform.
 - **Also now:** code reads custom properties with `Ui::css_var(node,
   "--name")`, so palettes for canvas drawings or a terminal live in CSS.
-- **Planned:** CSS Nesting; `calc()`; units `em`, `rem`, `%`,
-  `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
+- **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
+
+### 2.7 The timeline (rf-timeline)
+
+A timeline editor in the style of After Effects and Final Cut Pro. It is
+a crate of its own on top of renderfi and rf-widgets, with no access to
+the engine, and shows that the public API is enough for an editor of this
+size.
+
+- **Model.** `Timeline` > `Track` (a layer, an audio clip, a video clip)
+  > `Property` > `Keyframe`. It has no UI types. A key has a time, up to
+  four values, an interpolation into and out of it (linear, bezier, easy
+  ease, hold, auto bezier) and bezier handles. `Property::evaluate(time)`
+  gives the values; every interpolation is a cubic bezier segment with
+  handles that follow from its kind, so the curve drawn in the graph is
+  exactly the curve evaluated.
+- **View.** `TimelineView` builds the nodes for a model and edits the
+  model on input. Like `Widgets` it has `input`, `handle` and `frame`,
+  and it reports what happened as events (playhead, keys, selection...).
+- **Time is percent.** Bars, clips and keys are placed in percent inside
+  a few boxes that are as wide as the whole timeline at the current zoom
+  (`tl-scaled`). Zoom and pan set `left` and `width` of these boxes and
+  the range of the ruler; no key is touched and only those boxes get new
+  styles.
+- **State is paint.** Selected keys, rows and switches use `checked`
+  (`:checked` in CSS); hover uses `:hover`. Neither needs a layout.
+- **Dense things are canvases.** A waveform is one filled shape with a
+  point per pixel column, read from a pyramid of sample peaks
+  (`Audio::min_max`), drawn for the part in view and half a view on each
+  side. The graph editor draws grid, curves and handle lines on one
+  canvas; only keys and handles are nodes (to hover and drag). Film strips
+  have image nodes only for the pictures in view. A new drawing is a
+  repaint.
+- **Colors of drawings come from CSS.** Code reads the computed `color`
+  of small nodes (`tl-c-grid`, `tl-c-curve-0`, ...), so themes also reach
+  what is drawn in code.
+- **One layout per step.** After the view sets widget properties (a value
+  field, the ruler's range) it calls `Widgets::sync` for that widget at
+  once, so the next layout already shows the result.
+
+- **The time axis has no UI.** `TimeAxis` holds the whole range and the
+  part in view, and does the math: zoom at a pixel, pan, the scrollbar
+  thumb, the box that stands for the whole range. Other views with a
+  time axis can use it.
+
+Measured with 400 keys in 30 rows (1592 nodes, release): hover 0.15 ms
+(no layout), scrub 0.54 ms, pan 0.47 ms, zoom 0.49 ms, dragging a key
+0.46 ms; a zoom step with three waveforms on screen 0.23 ms of layout
+plus 0.1 ms for the new drawings. A layout always walks the whole tree
+(about 0.3 us per node); a layout that only visits what changed is the
+next step for the core.
 
 ## 3. The C ABI and the spec
 
@@ -331,7 +471,7 @@ regenerates:
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
-| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions |
+| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
@@ -360,8 +500,26 @@ older or equal minor version.
 ## 4. Rendering
 
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
-  rounded), borders, glyph runs and clips. Shadows, images, paths and layers
-  come next. Every backend consumes the same list.
+  rounded), borders, glyph runs, paths, images, shadows, clips and
+  transforms. Layers come next. Every backend consumes the same list.
+- **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
+  in an affine transform; groups nest. A list without them is drawn exactly
+  as before, at the same speed.
+  - fatmap applies the transform to its canvas.
+  - On the GPU the group's entry in the clip table carries the matrix.
+    Rectangles, borders, shadows and images stay in their own pixels: the
+    vertex shader moves the corners, the fragment shader maps each pixel
+    back and evaluates the shape there, so edges are sharp at any angle.
+  - Glyphs and paths: for a transform that stays, fatmap draws them for
+    that exact transform (sharp, cached). The display list marks a transform
+    that is animating; its glyphs and paths reuse the untransformed sprites
+    with bilinear filtering, so an animation draws no new sprites.
+  - The fragment shader is compiled twice from one source. Batches with a
+    transform use the variant with the transform code; all others use the
+    plain one. (The code alone made every pixel about 10% slower, used or
+    not.) A frame with a transform needs no extra draw call.
+  - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
+    nested transforms).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
   the system C compiler (no `cc` crate). It renders deterministically on every
   thread count and SIMD level, which makes it the reference for golden tests,
@@ -490,6 +648,49 @@ Complex scripts (Arabic, Indic) will use `harfrust` behind an optional
 `complex-shaping` feature rather than a shaper of our own. Unicode tables will be
 generated offline from Unicode data and checked in. Fonts are parsed and laid out
 in Rust; fatmap only rasterizes outlines.
+
+### 5.1 How glyphs are drawn
+
+Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
+
+- **Light hinting** (`rf-text/src/hint.rs`). Like FreeType's "light" mode:
+  only `y` moves, so widths, advances and layout do not change. Per font,
+  once: the shared heights (baseline, x-height, cap height, ascender,
+  descender and their overshoots) are measured from the outlines. Per glyph
+  and device size: the flat parts of the outline are grouped into edges and
+  horizontal stems; edges in a zone go to the zone's pixel row, stems get a
+  whole number of pixels (at least one), and all other points are
+  interpolated. Line baselines are rounded to whole device pixels, so a line
+  shares one grid.
+- **One place for glyph pixels** (`rf-render/src/glyph.rs`), used by the CPU
+  and the GPU backends, so they agree to a level or two. The cache key holds
+  font, glyph, device size, position within the pixel (4 steps on x) and the
+  mode (hinting, smoothing, stem widening).
+- **Smoothing**: gray; LCD (3 samples per pixel across the stripes, FreeType's
+  5-tap filter, RGB / BGR / vertical orders); or on/off pixels.
+- **LCD blending** needs one coverage per color channel. Vulkan uses
+  dual-source blending (`dualSrcBlend`): the fragment shader's second output
+  is what each channel of the target loses. All other shapes output their
+  alpha there, so one pipeline and one draw call still draw everything.
+  fatmap does the same with a multiply and an add. LCD text falls back to
+  gray when the GPU lacks the feature, when the target or the text is not
+  opaque, when the stripe order is unknown, and (for `auto`) at scale 2 and up.
+- **Contrast**: blending is done on encoded colors (§4), which makes light
+  text on dark look thin. The coverage is raised to a power below 1 for light
+  text colors, and stems of small text are widened a little, sideways only
+  (FreeType's and macOS's stem darkening). `Ui::set_text_contrast` (0 to 1)
+  scales both.
+- **CSS** (inherited, so `:root` sets app defaults and a theme can override):
+  `font-smooth: auto | subpixel | grayscale | none` and `text-rendering: auto |
+  optimizeLegibility | geometricPrecision | optimizeSpeed`
+  (`geometricPrecision` turns hinting off for animated or zoomed text).
+- **The screen**: `Ui::set_subpixel_order` (C: `rfSetSubpixelOrder`). The
+  platform layer reports it (`Window::subpixel`: Wayland `wl_output` geometry,
+  X11 `Xft.rgba`, or `RF_SUBPIXEL`).
+
+Gaps: no TrueType bytecode and no horizontal hinting; zones are measured from
+Latin letters only (other scripts get stem fitting but no shared heights);
+transformed text should use `geometricPrecision` and gray smoothing.
 
 Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 `assets/fonts/OFL.txt`), behind the `default-fonts` feature.
@@ -654,7 +855,12 @@ later, for example by porting more of pandite.
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
 8. **Developer tools** (like a browser's devtools, built with renderfi and
-   opened from any app):
+   opened from any app). Real time: the panels follow the running app
+   live — tree changes, property and style changes, animations and
+   :hover/:active states show as they happen, and edits apply at once.
+   They subscribe to the engine's change tracking (node dirty bits,
+   layout and paint versions), so only what changed is refreshed and
+   inspecting a big tree stays cheap.
    - **Elements:** the live node tree (tree-view), with hover-to-highlight
      and pick-an-element, and edits to properties in place (reflection).
    - **Styles:** the matched CSS rules per node in cascade order, with

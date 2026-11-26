@@ -34,8 +34,9 @@ impl Builder {
         &self.targets
     }
 
-    /// Add the quad that shows the target of `image` in `rect` (device pixels).
-    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4]) {
+    /// Add the quad that shows the target of `image` in `rect`: device
+    /// pixels, or local pixels when `local` is `KIND_LOCAL` (else 0).
+    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32) {
         let name = image.target_name();
         let index = match self.targets.iter().position(|t| t.target_name() == name) {
             Some(i) => i,
@@ -44,7 +45,7 @@ impl Builder {
                 self.targets.len() - 1
             }
         };
-        let instance = Instance { rect, kind: KIND_TARGET, ..Instance::default() };
+        let instance = Instance { rect, kind: KIND_TARGET | local, ..Instance::default() };
         self.push(instance, Some((PageFormat::Bgra8, TARGET_PAGE | index as u32)));
     }
 }
