@@ -204,14 +204,42 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
 }
 
-pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
+/// The font of a text style. Plain sans and mono text (nearly all text)
+/// is answered right here; other faces and families are looked up once and
+/// then remembered by the font collection.
+#[inline]
+pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
     match (t.family, t.bold, t.italic) {
-        (FontFamily::Mono, false, false) => set.mono,
-        (FontFamily::Mono, true, false) => set.mono_bold,
-        (FontFamily::Mono, false, true) => set.mono_italic,
-        (FontFamily::Mono, true, true) => set.mono_bold_italic,
-        (_, true, _) => set.sans_bold,
-        _ => set.sans,
+        (FontFamily::SANS, false, false) => set.sans,
+        (FontFamily::SANS, true, false) => set.sans_bold,
+        (FontFamily::MONO, false, false) => set.mono,
+        _ => styled_font(fonts, set, t),
+    }
+}
+
+fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
+    match t.family {
+        FontFamily::MONO => {
+            // a face the app put in the set, else one found or made from the regular face
+            let face = match (t.bold, t.italic) {
+                (true, true) => set.mono_bold_italic,
+                (true, false) => set.mono_bold,
+                _ => set.mono_italic,
+            };
+            if face != set.mono { face } else { fonts.styled(set.mono, t.bold, t.italic) }
+        }
+        FontFamily::SANS => fonts.styled(if t.bold { set.sans_bold } else { set.sans }, false, t.italic),
+        // found when the node's style was computed (`remember_family`)
+        FontFamily(list) => fonts.family(list.0, t.bold, t.italic, || None).unwrap_or(set.sans),
+    }
+}
+
+/// Find the font of a `font-family` that is not one of the built-in two,
+/// so that `font_for` knows it.
+fn remember_family(ctx: &Context, fonts: &FontCollection, set: &FontSet, t: &TextStyle) {
+    let FontFamily(list) = t.family;
+    if t.family != FontFamily::SANS && t.family != FontFamily::MONO {
+        fonts.family(list.0, t.bold, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
     }
 }
 
@@ -300,7 +328,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         .map(|p| Span {
             text: &p.text,
             style: rf_text::TextStyle {
-                font: font_for(set, &p.style),
+                font: font_for(fonts, set, &p.style),
                 size: p.style.font_size,
                 line_height: p.style.line_height,
                 letter_spacing: p.style.letter_spacing,
@@ -348,7 +376,7 @@ impl TextCache {
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
             let st = &p.style;
-            sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
+            sig.extend_from_slice(&font_for(fonts, set, st).0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
@@ -538,7 +566,7 @@ fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<S
 }
 
 /// Type names by type id, for selector matching.
-fn type_names(ctx: &Context) -> Vec<Arc<str>> {
+pub(crate) fn type_names(ctx: &Context) -> Vec<Arc<str>> {
     std::iter::once(Arc::<str>::from(""))
         .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
         .collect()
@@ -558,12 +586,12 @@ pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, stat
 
 /// Adapts a node to `rf_markup::Element` for selector matching.
 #[derive(Clone, Copy)]
-struct El<'a> {
-    ctx: &'a Context,
-    id: NodeId,
-    type_names: &'a [Arc<str>],
-    atom_names: &'a [Arc<str>],
-    states: &'a HashMap<NodeId, u32>,
+pub(crate) struct El<'a> {
+    pub ctx: &'a Context,
+    pub id: NodeId,
+    pub type_names: &'a [Arc<str>],
+    pub atom_names: &'a [Arc<str>],
+    pub states: &'a HashMap<NodeId, u32>,
 }
 
 impl<'a> El<'a> {
@@ -1159,6 +1187,9 @@ impl FrameState {
             };
             let lookup = |a: Atom| sheet_values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
             let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup, &mut new_warnings);
+            if let Some(set) = &font_set {
+                remember_family(ctx, fonts, set, &cs.text);
+            }
             if id == root {
                 // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
                 if cs.layout.size.width == L::Dimension::Auto {
@@ -1434,7 +1465,7 @@ impl FrameState {
             }
         }
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
-        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::Mono, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
+        let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, family: FontFamily::MONO, line_height: 1.3, nowrap: true, ..TextStyle::ROOT };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
         let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node, or below it when there is no room

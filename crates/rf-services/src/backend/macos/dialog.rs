@@ -4,7 +4,8 @@
 //! filters are allowed together (`setAllowedFileTypes:`; a `*` pattern
 //! allows everything). MIME type patterns are skipped.
 
-use super::objc::*;
+use super::ns;
+use rf_objc::{Id, array_items, block1, class, file_nsurl, msg, ns_array, url_path};
 use crate::backend::DialogKind;
 use crate::{Event, FileDialog, Handle, ParentWindow, RequestId};
 
@@ -26,48 +27,48 @@ pub(super) fn show(id: RequestId, kind: DialogKind, d: &FileDialog, handle: Hand
     // SAFETY: documented NSSavePanel / NSOpenPanel methods on the main thread.
     unsafe {
         let panel: Id = match kind {
-            DialogKind::Save => msg(class(c"NSSavePanel"), c"savePanel"),
-            _ => msg(class(c"NSOpenPanel"), c"openPanel"),
+            DialogKind::Save => msg![_; class!("NSSavePanel"), "savePanel"],
+            _ => msg![_; class!("NSOpenPanel"), "openPanel"],
         };
         if panel.is_null() {
             handle.failed(id, "no file panel");
             return;
         }
         // kept until the completion block runs
-        let _: Id = msg(panel, c"retain");
+        let _: Id = msg![_; panel, "retain"];
         if !d.title.is_empty() {
-            let t = nsstring(&d.title);
-            msg1::<Id, ()>(panel, c"setTitle:", t);
+            let t = ns(&d.title);
+            msg![(): panel, "setTitle:", t => Id];
             // recent macOS shows the message, not the title
-            msg1::<Id, ()>(panel, c"setMessage:", t);
+            msg![(): panel, "setMessage:", t => Id];
         }
         if !d.accept_label.is_empty() {
-            msg1::<Id, ()>(panel, c"setPrompt:", nsstring(&d.accept_label));
+            msg![(): panel, "setPrompt:", ns(&d.accept_label) => Id];
         }
         if let Some(folder) = &d.folder {
-            msg1::<Id, ()>(panel, c"setDirectoryURL:", file_nsurl(folder));
+            msg![(): panel, "setDirectoryURL:", file_nsurl(folder) => Id];
         }
         if kind != DialogKind::Folder
             && let Some(exts) = extensions(d)
         {
-            let items: Vec<Id> = exts.iter().map(|e| nsstring(e)).collect();
-            msg1::<Id, ()>(panel, c"setAllowedFileTypes:", nsarray(&items));
+            let items: Vec<Id> = exts.iter().map(|e| ns(e)).collect();
+            msg![(): panel, "setAllowedFileTypes:", ns_array(&items) => Id];
         }
         match kind {
             DialogKind::Open => {
-                msg1::<bool, ()>(panel, c"setCanChooseFiles:", true);
-                msg1::<bool, ()>(panel, c"setCanChooseDirectories:", false);
-                msg1::<bool, ()>(panel, c"setAllowsMultipleSelection:", d.multiple);
+                msg![(): panel, "setCanChooseFiles:", true => bool];
+                msg![(): panel, "setCanChooseDirectories:", false => bool];
+                msg![(): panel, "setAllowsMultipleSelection:", d.multiple => bool];
             }
             DialogKind::Folder => {
-                msg1::<bool, ()>(panel, c"setCanChooseFiles:", false);
-                msg1::<bool, ()>(panel, c"setCanChooseDirectories:", true);
-                msg1::<bool, ()>(panel, c"setCanCreateDirectories:", true);
+                msg![(): panel, "setCanChooseFiles:", false => bool];
+                msg![(): panel, "setCanChooseDirectories:", true => bool];
+                msg![(): panel, "setCanCreateDirectories:", true => bool];
             }
             DialogKind::Save => {
-                msg1::<bool, ()>(panel, c"setCanCreateDirectories:", true);
+                msg![(): panel, "setCanCreateDirectories:", true => bool];
                 if !d.name.is_empty() {
-                    msg1::<Id, ()>(panel, c"setNameFieldStringValue:", nsstring(&d.name));
+                    msg![(): panel, "setNameFieldStringValue:", ns(&d.name) => Id];
                 }
             }
         }
@@ -76,16 +77,16 @@ pub(super) fn show(id: RequestId, kind: DialogKind, d: &FileDialog, handle: Hand
             let panel = p as Id;
             // NSModalResponseOK
             let paths = if response == 1 {
-                if kind == DialogKind::Save { url_path(msg(panel, c"URL")).into_iter().collect() } else { array_items(msg(panel, c"URLs")).into_iter().filter_map(url_path).collect() }
+                if kind == DialogKind::Save { url_path(msg![_; panel, "URL"]).into_iter().collect() } else { array_items(msg![_; panel, "URLs"]).into_iter().filter_map(|u| url_path(u)).collect() }
             } else {
                 Vec::new()
             };
-            msg::<()>(panel, c"release");
+            msg![(): panel, "release"];
             handle.send(Event::Files { request: id, paths });
         });
         match d.parent {
-            ParentWindow::AppKit(w) if w != 0 => msg2::<Id, Id, ()>(panel, c"beginSheetModalForWindow:completionHandler:", w as Id, done.as_ptr()),
-            _ => msg1::<Id, ()>(panel, c"beginWithCompletionHandler:", done.as_ptr()),
+            ParentWindow::AppKit(w) if w != 0 => msg![(): panel, "beginSheetModalForWindow:completionHandler:", w as Id => Id, done.as_ptr() => Id],
+            _ => msg![(): panel, "beginWithCompletionHandler:", done.as_ptr() => Id],
         }
     }
 }

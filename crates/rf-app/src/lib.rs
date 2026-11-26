@@ -1,8 +1,8 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS, Vulkan
-//!   elsewhere: [`GpuRenderer`]), else the CPU reference renderer (fatmap).
-//!   `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS,
+//!   Direct3D 12 on Windows, Vulkan elsewhere: [`GpuRenderer`]), else the
+//!   CPU reference renderer (fatmap). `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -30,15 +30,24 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
-/// The GPU backend of this system: Metal on macOS and iOS, Vulkan elsewhere.
+/// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
+/// Windows, Vulkan elsewhere.
 /// Both have the same methods (`rf_render::gpu::Renderer`, `RenderTargets`).
 #[cfg(target_vendor = "apple")]
 pub use rf_metal::{LayerTarget as GpuTarget, MetalOptions as GpuOptions, MetalRenderer as GpuRenderer};
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(windows)]
+pub use rf_d3d12::{D3d12Options as GpuOptions, D3d12Renderer as GpuRenderer, SwapchainTarget as GpuTarget};
+#[cfg(not(any(target_vendor = "apple", windows)))]
 pub use rf_vulkan::{SwapchainTarget as GpuTarget, VulkanOptions as GpuOptions, VulkanRenderer as GpuRenderer};
 
 /// Name of the GPU API behind [`GpuRenderer`].
-pub const GPU_API: &str = if cfg!(target_vendor = "apple") { "Metal" } else { "Vulkan" };
+pub const GPU_API: &str = if cfg!(target_vendor = "apple") {
+    "Metal"
+} else if cfg!(windows) {
+    "Direct3D 12"
+} else {
+    "Vulkan"
+};
 
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
 /// several windows (a tool palette, popups) keep one per window: feed each
@@ -191,10 +200,12 @@ impl Renderer {
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
         let target = match window.raw_handle() {
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(not(any(target_vendor = "apple", windows)))]
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
-            #[cfg(not(target_vendor = "apple"))]
+            #[cfg(not(any(target_vendor = "apple", windows)))]
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            #[cfg(windows)]
+            pf::RawHandle::Win32 { hwnd, .. } => gpu.create_hwnd_target(hwnd),
             // SAFETY: the platform gives its live view, and windows are made
             // and drawn on the main thread.
             #[cfg(target_os = "macos")]
@@ -274,8 +285,11 @@ pub fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
     }
 }
 
+/// The UI's shortcuts are written with Ctrl (Ctrl+C, Ctrl+A, Ctrl+Z). On
+/// macOS the Command key does that job, so there Command also counts as
+/// Ctrl for the UI (see `pf::Modifiers::command`).
 pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+    Modifiers { shift: m.shift, ctrl: m.ctrl || (cfg!(target_os = "macos") && m.logo), alt: m.alt, logo: m.logo }
 }
 
 pub fn map_button(b: pf::MouseButton) -> PointerButton {
@@ -464,6 +478,17 @@ pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_se
 pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
     let waker = platform.waker();
     services.set_waker(move || waker.wake());
+    // What the OS asks of the running app (macOS: files and links to open,
+    // a click on the Dock icon) comes through the platform layer.
+    let handle = services.handle();
+    platform.set_app_handler(move |event| {
+        handle.send(match event {
+            pf::AppEvent::OpenUrls(urls) => {
+                rf_services::Event::Launch(rf_services::Launch { args: Vec::new(), cwd: std::env::current_dir().unwrap_or_default(), urls })
+            }
+            pf::AppEvent::Reopen => rf_services::Event::Reopen,
+        })
+    });
 }
 
 /// The window as a dialog parent. On Linux the portal gets

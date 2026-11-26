@@ -83,6 +83,64 @@ fn wide_and_missing_characters_keep_the_grid() {
 }
 
 #[test]
+fn emoji_sequences_take_two_cells_and_draw_in_colour() {
+    // a family, a flag, a thumb with a skin tone, a keycap and a heart with
+    // the emoji selector: two cells each, so the red bar is at column 10
+    let line = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}\u{1F1E9}\u{1F1EA}\u{1F44D}\u{1F3FD}1\u{FE0F}\u{20E3}\u{2764}\u{FE0F}";
+    // the grid holds with any fonts; colour needs an emoji font, which the
+    // small test fonts of rf-text stand in for ("the system" here)
+    for emoji_font in [false, true] {
+        let (mut ui, mut vt) = setup();
+        if emoji_font {
+            let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/rf-text/tests/fonts"));
+            ui.fonts_mut().set_system_fonts(renderfi::rf_text::system::FontIndex::scan(&[dir], None));
+        }
+        let m = vt.view.metrics().unwrap();
+        vt.feed(format!("{line}\x1b[31m|\x1b[0m\r\n0123456789\x1b[31m|").as_bytes());
+        assert_eq!(vt.term.screen.cursor(), (11, 1));
+        vt.sync(&mut ui);
+        let s = ui.render(W as u32, H as u32, 1.0);
+        let red = vt.view.palette().unwrap().ansi[1];
+        for row in 0..2 {
+            // (a red heart is in row 0: only look from column 10 on)
+            let (x0, x1) = (8.0 + 10.0 * m.cell_w, 8.0 + 11.0 * m.cell_w);
+            let xs: Vec<u32> = columns_with(&s, &vt, row, red).into_iter().filter(|&x| x as f32 >= x0 - 1.0).collect();
+            assert!(!xs.is_empty(), "row {row}: no red bar");
+            assert!(xs.iter().all(|&x| x as f32 <= x1 + 1.0), "row {row}: bar at {xs:?}, cell 10 is {x0}..{x1}");
+        }
+        if emoji_font {
+            // the family is drawn in colour: many different colours in its two cells
+            let (x0, y0) = (8, 6);
+            let mut colors: Vec<u32> = (y0..y0 + m.cell_h as u32).flat_map(|y| (x0..x0 + (2.0 * m.cell_w) as u32).map(move |x| (x, y))).map(|(x, y)| s.pixel(x, y) & 0x00F0_F0F0).collect();
+            colors.sort_unstable();
+            colors.dedup();
+            assert!(colors.len() > 12, "{} colours", colors.len());
+            // copying gives the sequences back whole
+            assert_eq!(vt.term.screen.line(0).text(0, 10, true), line);
+        }
+    }
+}
+
+#[test]
+fn bold_and_italic_cells_use_other_faces() {
+    let (mut ui, mut vt) = setup();
+    vt.feed(b"mmmm \x1b[1mmmmm\x1b[0m \x1b[3mmmmm\x1b[0m");
+    vt.sync(&mut ui);
+    let s = ui.render(W as u32, H as u32, 1.0);
+    let m = vt.view.metrics().unwrap();
+    // light pixels of the cells `from..from + 4` of the first row
+    let ink = |from: usize| -> u32 {
+        let (x0, x1) = ((8.0 + from as f32 * m.cell_w) as u32, (8.0 + (from + 4) as f32 * m.cell_w) as u32);
+        (6..6 + m.cell_h as u32).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| (s.pixel(x, y) >> 8) & 0xFF).sum()
+    };
+    let (regular, bold, italic) = (ink(0), ink(5), ink(10));
+    assert!(bold as f32 > regular as f32 * 1.15, "bold {bold}, regular {regular}");
+    assert!(italic.abs_diff(regular) < regular / 5, "italic {italic}, regular {regular}");
+    // the faces keep the grid: all three words are four cells
+    assert_eq!(vt.term.screen.cursor(), (14, 0));
+}
+
+#[test]
 fn only_changed_rows_are_rebuilt() {
     let (mut ui, mut vt) = setup();
     vt.feed(&demo::shell_session());

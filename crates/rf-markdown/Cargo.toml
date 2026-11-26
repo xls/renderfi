@@ -1,0 +1,9 @@
+[package]
+name = "rf-markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A Markdown viewer for renderfi: a CommonMark subset parser and a renderer to nodes that updates only the changed blocks"
+
+[dependencies]
+renderfi = { path = "../renderfi" }

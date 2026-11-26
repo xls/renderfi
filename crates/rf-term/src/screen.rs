@@ -156,6 +156,12 @@ pub struct Screen {
     /// How many lines the view is scrolled back into the scrollback.
     view_offset: usize,
     last_char: Option<char>,
+    /// Finds the edges of grapheme clusters in the printed text.
+    breaker: rf_text::grapheme::Breaker,
+    /// The cell (x, y) of the character printed last, while nothing but
+    /// printing happened since: a character that continues its cluster
+    /// joins that cell.
+    cluster_cell: Option<(usize, usize)>,
     /// Bumped by every change that can change the picture.
     version: u64,
     /// Images of the screen in use, and of the other one.
@@ -212,6 +218,8 @@ impl Screen {
             responses: Vec::new(),
             view_offset: 0,
             last_char: None,
+            breaker: Default::default(),
+            cluster_cell: None,
             version: 1,
             graphics: Graphics::default(),
             other_graphics: Graphics::default(),
@@ -505,7 +513,7 @@ impl Screen {
             self.dropped += 1;
             self.scrollback.pop_front().unwrap()
         } else {
-            Row { cells: Vec::with_capacity(self.cols), wrapped: false }
+            Row::default()
         };
         r.reset(self.cols, blank);
         r
@@ -637,11 +645,23 @@ impl Screen {
             Charset::LineDrawing => line_drawing(c),
             Charset::Ascii => c,
         };
+        // A character that continues the grapheme cluster of the one before
+        // (a combining mark, a joiner, the second half of a flag, a skin
+        // tone) goes into the same cell.
+        let starts_cluster = self.breaker.push(c);
+        if self.last_char == Some(PLACEHOLDER) && char_width(c) == 0 {
+            // the diacritics of a kitty image placeholder say which part
+            // of the image the cell shows: they are not text
+            self.placeholder_mark(c);
+            return;
+        }
+        if let Some(at) = self.cluster_cell.filter(|_| !starts_cluster) {
+            self.extend_cluster(at, c);
+            return;
+        }
         let w = char_width(c);
         if w == 0 {
-            // combining marks and joiners: grapheme clusters are not kept
-            // yet, but the diacritics of a kitty image placeholder are
-            self.placeholder_mark(c);
+            // a mark or joiner with nothing to join
             return;
         }
         if self.cursor.pending_wrap && self.modes.autowrap {
@@ -681,6 +701,7 @@ impl Screen {
         } else {
             row[x] = Cell { ch: c, attr };
         }
+        self.cluster_cell = Some((x, y));
         if x + w >= self.cols {
             self.cursor.x = self.cols - 1;
             self.cursor.pending_wrap = true;
@@ -689,6 +710,38 @@ impl Screen {
         }
         self.last_char = Some(c);
         self.version += 1;
+    }
+
+    /// Add `c` to the cluster in cell `(x, y)`. A cluster that now shows as
+    /// an emoji (U+FE0F after a text symbol, a keycap, a flag) takes two
+    /// cells: the cell becomes wide when the next cell is free for it.
+    fn extend_cluster(&mut self, (x, y): (usize, usize), c: char) {
+        let cols = self.cols;
+        let Some(text) = self.grid[y].extend_cluster(x, c) else { return };
+        let widen = rf_text::grapheme::is_emoji_cluster(text) && !self.grid[y].cells[x].attr.has(flags::WIDE);
+        self.version += 1;
+        // only right after the character was printed: the cursor is just behind it
+        if !widen || x + 1 >= cols || self.cursor.y != y || self.cursor.x != x + 1 || self.cursor.pending_wrap {
+            return;
+        }
+        self.break_wide(y, x + 1);
+        let row = &mut self.grid[y].cells;
+        row[x].attr.flags |= flags::WIDE;
+        let attr = row[x].attr;
+        row[x + 1] = Cell { ch: ' ', attr: Attr { flags: (attr.flags & !(flags::WIDE | flags::CLUSTER)) | flags::SPACER, ..attr } };
+        if x + 2 >= cols {
+            self.cursor.x = cols - 1;
+            self.cursor.pending_wrap = true;
+        } else {
+            self.cursor.x = x + 2;
+        }
+    }
+
+    /// Something other than printing happened: the next character starts a
+    /// new cluster, whatever it is.
+    fn end_cluster(&mut self) {
+        self.cluster_cell = None;
+        self.breaker.reset();
     }
 
     fn insert_cells(&mut self, n: usize) {
@@ -1046,6 +1099,7 @@ impl Perform for Screen {
     }
 
     fn execute(&mut self, b: u8) {
+        self.end_cluster();
         match b {
             0x07 => self.bell = true,
             0x08 => {
@@ -1074,6 +1128,7 @@ impl Perform for Screen {
     }
 
     fn csi_dispatch(&mut self, p: &Params, inter: &[u8], ignore: bool, action: u8) {
+        self.end_cluster();
         if ignore {
             return;
         }
@@ -1230,6 +1285,7 @@ impl Perform for Screen {
     }
 
     fn esc_dispatch(&mut self, inter: &[u8], ignore: bool, b: u8) {
+        self.end_cluster();
         if ignore {
             return;
         }
@@ -1263,6 +1319,7 @@ impl Perform for Screen {
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], bell: bool) {
+        self.end_cluster();
         match params {
             [b"0", rest @ ..] | [b"2", rest @ ..] => {
                 // the title may itself contain ';'

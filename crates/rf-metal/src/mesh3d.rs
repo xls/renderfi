@@ -16,7 +16,7 @@
 //! The shaders are in `shaders/msl/mesh3d.metal`.
 
 use crate::mtl::{self, Buffer, Error, FORMAT_DEPTH32, Gpu, LOAD_CLEAR, STORE_DONT_CARE, TRIANGLES, USAGE_RENDER_TARGET, made};
-use crate::objc::{Id, NIL, Obj, class, msg};
+use rf_objc::{Id, NIL, Obj, class, msg};
 use crate::shaders::{self, Library, PipelineInfo};
 use crate::targets::TargetPass;
 use crate::{FRAMES_IN_FLIGHT, TARGET_FORMAT};

@@ -10,6 +10,7 @@ description = "renderfi Metal backend: draws rf-render::gpu frames on macOS and 
 rf-render = { path = "../rf-render" }
 rf-text = { path = "../rf-text" }
 rf-trace = { path = "../rf-trace" }
+rf-objc = { path = "../rf-objc" }
 
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]
 rf-widgets = { path = "../rf-widgets" }

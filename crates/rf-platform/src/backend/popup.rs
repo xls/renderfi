@@ -1,5 +1,6 @@
 //! Popup rules shared by the backends: where a popup goes when the
-//! backend places it itself (X11), and which popups a press closes. Pure
+//! backend places it itself (X11, macOS; Wayland leaves it to the
+//! compositor), and which popups a press closes. Pure
 //! code without OS calls, so it can be tested.
 
 use crate::WindowId;

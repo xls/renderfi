@@ -1,5 +1,5 @@
 //! macOS: AppKit panels, UserNotifications and NSWorkspace, through the
-//! Objective-C runtime (`objc.rs`). Public APIs only, App Store and
+//! Objective-C runtime (the shared `rf-objc` crate). Public APIs only, App Store and
 //! sandbox safe.
 //!
 //! - Dialogs: `NSOpenPanel` / `NSSavePanel`, as a sheet on the parent
@@ -23,12 +23,19 @@
 //!   `Handle::send(Event::Launch(..))`, and `applicationShouldHandleReopen:hasVisibleWindows:`
 //!   as `Event::Reopen`.
 //!
-//! Everything AppKit runs on the main thread (`objc::on_main`), so the
+//! Everything AppKit runs on the main thread (`rf_objc::on_main`), so the
 //! calls work from any thread.
 
 mod dialog;
 mod notify;
-mod objc;
+
+use rf_objc::{Id, class, msg, nsstring};
+
+/// An `NSString` to pass as an argument: it lives until the current
+/// autorelease pool ends (`rf_objc::on_main` opens one).
+fn ns(s: &str) -> Id {
+    nsstring(s).autorelease()
+}
 
 use super::{Backend, DialogKind};
 use crate::{Event, FileDialog, Handle, Notification, Options, RequestId};
@@ -49,27 +56,27 @@ unsafe extern "C" {}
 impl Backend for MacOs {
     fn dialog(&mut self, id: RequestId, kind: DialogKind, d: &FileDialog) {
         let (d, handle) = (d.clone(), self.handle.clone());
-        objc::on_main(move || dialog::show(id, kind, &d, handle));
+        rf_objc::on_main(move || dialog::show(id, kind, &d, handle));
     }
 
     fn notify(&mut self, id: RequestId, n: &Notification) {
         let (n, handle) = (n.clone(), self.handle.clone());
-        objc::on_main(move || notify::show(id, &n, handle));
+        rf_objc::on_main(move || notify::show(id, &n, handle));
     }
 
     fn close_notification(&mut self, id: RequestId) {
         let handle = self.handle.clone();
-        objc::on_main(move || notify::close(id, handle));
+        rf_objc::on_main(move || notify::close(id, handle));
     }
 
     fn open(&mut self, id: RequestId, url: &str) {
         let (url, handle) = (url.to_string(), self.handle.clone());
-        objc::on_main(move || {
+        rf_objc::on_main(move || {
             // SAFETY: documented NSURL and NSWorkspace methods
             let opened = unsafe {
-                let u: objc::Id = objc::msg1(objc::class(c"NSURL"), c"URLWithString:", objc::nsstring(&url));
-                let ws: objc::Id = objc::msg(objc::class(c"NSWorkspace"), c"sharedWorkspace");
-                !u.is_null() && objc::msg1::<objc::Id, bool>(ws, c"openURL:", u)
+                let u: Id = msg![_; class!("NSURL"), "URLWithString:", ns(&url)];
+                let ws: Id = msg![_; class!("NSWorkspace"), "sharedWorkspace"];
+                !u.is_null() && msg![bool: ws, "openURL:", u => Id]
             };
             if opened {
                 handle.send(Event::Opened { request: id });

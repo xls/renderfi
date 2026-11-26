@@ -4,8 +4,9 @@
 //! input events). This crate is the standalone path for desktop apps.
 //!
 //! Backends: Linux Wayland (primary), Linux X11 (fallback; selected when
-//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), headless (tests). Windows,
-//! macOS, iOS and Android come later behind the same API.
+//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), macOS (AppKit; see
+//! `docs/platforms/macos.md`), headless (tests). Windows, iOS and Android
+//! come later behind the same API.
 //!
 //! Presentation for now is CPU pixels (fatmap renders into a buffer, the
 //! window shows it). GPU surfaces (Vulkan/Metal) will be exposed through
@@ -71,6 +72,7 @@ use std::sync::Arc;
 
 mod backend;
 mod data;
+mod keycode;
 mod keysym;
 
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
@@ -143,6 +145,53 @@ pub struct Modifiers {
     pub alt: bool,
     /// Super / Command / Windows key.
     pub logo: bool,
+}
+
+impl Modifiers {
+    /// The modifier of shortcuts on this OS: Command on macOS, Ctrl
+    /// elsewhere. Use it for copy, paste, undo, save and friends, so they
+    /// are Cmd+C on a Mac and Ctrl+C on Linux and Windows.
+    pub fn command(&self) -> bool {
+        if cfg!(target_os = "macos") { self.logo } else { self.ctrl }
+    }
+}
+
+/// The stage of a touchpad gesture (a two-finger scroll, a pinch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GesturePhase {
+    Began,
+    Changed,
+    Ended,
+    Cancelled,
+}
+
+/// What the OS asks of the app as a whole, not of one window. See
+/// [`Platform::set_app_handler`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppEvent {
+    /// Open these URLs: files the user opened with the app (`file://`) and
+    /// links with one of the app's own schemes. macOS sends this to the
+    /// running app (`application:openURLs:`); elsewhere they come as
+    /// program arguments.
+    OpenUrls(Vec<String>),
+    /// macOS: the Dock icon was clicked while the app runs. Show a window
+    /// if none is open.
+    Reopen,
+}
+
+/// What the system looks like: the user's settings that an app should
+/// follow. See [`Platform::appearance`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Appearance {
+    /// Dark mode.
+    pub dark: bool,
+    /// The accent colour (selection, focus rings, default buttons) as
+    /// 0xAARRGGBB, not premultiplied. `None` when the system has none.
+    pub accent: Option<u32>,
+    /// The user asked for less animation.
+    pub reduced_motion: bool,
+    /// The user asked for more contrast.
+    pub high_contrast: bool,
 }
 
 /// Layout-independent named keys plus characters for everything else.
@@ -270,6 +319,16 @@ pub enum Event {
     /// the target did: after `Move` delete the data. `None`: cancelled, or
     /// dropped where nobody took it.
     DragEnded { window: WindowId, action: Option<DragAction> },
+    /// A touchpad scroll started or ended (optional; macOS only for now).
+    /// The scroll itself comes as [`Event::Wheel`]. With `momentum` the
+    /// fingers are off the pad and the system keeps scrolling: stop a
+    /// running momentum scroll when the user touches again (`Began` with
+    /// `momentum: false`).
+    ScrollPhase { window: WindowId, phase: GesturePhase, momentum: bool },
+    /// A touchpad pinch at (x, y) (optional; macOS only for now). `delta`
+    /// is the change in zoom since the last event: multiply your zoom by
+    /// `1.0 + delta`.
+    Pinch { window: WindowId, x: f32, y: f32, delta: f32, phase: GesturePhase },
 }
 
 impl Event {
@@ -293,7 +352,9 @@ impl Event {
             | Event::DragMove { window, .. }
             | Event::DragLeave { window }
             | Event::Drop { window, .. }
-            | Event::DragEnded { window, .. } => *window,
+            | Event::DragEnded { window, .. }
+            | Event::ScrollPhase { window, .. }
+            | Event::Pinch { window, .. } => *window,
         }
     }
 }
@@ -337,6 +398,8 @@ pub enum RawHandle {
     AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
     /// iOS: the `UIView*` the app draws into.
     UiKit { ui_view: *mut std::ffi::c_void },
+    /// Windows: the window (`HWND`) and the program's module (`HINSTANCE`).
+    Win32 { hwnd: *mut std::ffi::c_void, hinstance: *mut std::ffi::c_void },
     Headless,
 }
 
@@ -345,6 +408,8 @@ pub enum RawHandle {
 pub enum Backend {
     Wayland,
     X11,
+    /// macOS (AppKit).
+    Macos,
     Headless,
 }
 
@@ -437,6 +502,22 @@ impl Platform {
     /// backends queue a `Drop` with the first item.
     pub fn inject_drop(&mut self, window: WindowId, x: f32, y: f32, data: &MimeData) {
         self.backend.inject_drop(window, x, y, data);
+    }
+    /// The system's look: dark mode, accent colour, reduced motion, high
+    /// contrast. Cheap (the backend keeps it up to date). When the user
+    /// changes a setting, every window gets a `RedrawRequested`: read it
+    /// again when you draw. Backends that cannot tell give the default.
+    pub fn appearance(&self) -> Appearance {
+        self.backend.appearance()
+    }
+    /// Gives `handler` what the OS asks of the app as a whole
+    /// ([`AppEvent`]). It is called on the UI thread, from inside
+    /// `wait_events`; requests that came before (at launch) are given at
+    /// once. Keep it short: hand the event to your own queue.
+    /// `rf_app::wake_services` connects it to `rf-services`. Backends
+    /// without such requests drop the handler.
+    pub fn set_app_handler(&self, handler: impl Fn(AppEvent) + 'static) {
+        self.backend.set_app_handler(Box::new(handler));
     }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {

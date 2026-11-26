@@ -1015,8 +1015,8 @@
       {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "category": "Text", "doc": "Text color."},
       {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "category": "Text", "doc": "Pixels."},
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": ""},
-      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "category": "Text", "doc": ""},
-      {"name": "font-style", "kind": "enum", "values": ["normal", "italic"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "italic uses the italic face of the font set when it has one (FontSet::mono_italic for mono text); else the regular face."},
+      {"name": "font-family", "kind": "string", "values": [], "default": "sans", "flags": ["layout", "inherited"], "category": "Text", "doc": "A list of font families, the first that exists is used: 'sans' and 'mono' (the built-in fonts; also sans-serif, monospace, system-ui), the family of a font the app added, and with system fonts on (Ui::enable_system_fonts) any installed family or CSS generic family (serif, cursive, emoji, ...), e.g. '\"Noto Serif\", serif'. Characters the font lacks come from the fallback fonts either way."},
+      {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "normal", "flags": ["layout", "inherited"], "category": "Text", "doc": "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."},
       {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "category": "Text", "doc": "Multiple of font-size."},
       {"name": "letter-spacing", "kind": "float", "values": [], "default": "0", "flags": ["layout", "inherited"], "category": "Text", "doc": "Pixels added after each character (negative: closer). A terminal sets it so a mono font's advance is a whole number of device pixels. Ligatures are off when it is not 0."},
       {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "category": "Text", "doc": ""},
@@ -1098,7 +1098,10 @@
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "bold", "flags": ["layout", "inherited"], "category": "", "doc": "Bold by default."}
     ]},
     {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
-      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "category": "", "doc": "Mono by default."}
+      {"name": "font-family", "kind": "string", "values": [], "default": "mono", "flags": ["layout", "inherited"], "category": "", "doc": "Mono by default."}
+    ]},
+    {"kind": "nodeType", "name": "i", "base": "span", "doc": "Italic rich text.", "properties": [
+      {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "italic", "flags": ["layout", "inherited"], "category": "", "doc": "Italic by default."}
     ]},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}

@@ -19,7 +19,7 @@
 //!
 //! # How Metal is called
 //!
-//! Through the Objective-C runtime (`objc.rs`), with no crates. Only
+//! Through the Objective-C runtime (the shared `rf-objc` crate), with no crates. Only
 //! **public API** is used: the frameworks Metal, QuartzCore (`CAMetalLayer`,
 //! `CACurrentMediaTime`), Foundation, and CoreGraphics on macOS (linked so
 //! a command line program gets a default device). No private selectors, no
@@ -49,7 +49,6 @@
 mod layer;
 mod mesh3d;
 mod mtl;
-mod objc;
 mod shaders;
 mod targets;
 mod timing;
@@ -60,7 +59,7 @@ pub use rf_render::gpu::FrameStats;
 pub use targets::{TargetPass, TargetRenderer};
 
 use mtl::{Buffer, FORMAT_BGRA8, FORMAT_R8, Gpu, Region, STATUS_COMPLETED, STORAGE_MANAGED, TRIANGLE_STRIP, USAGE_RENDER_TARGET, USAGE_SHADER_READ};
-use objc::{Id, NIL, Obj, Pool, msg};
+use rf_objc::{Id, NIL, Obj, Pool, msg};
 use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, PipelineKind, TARGET_PAGE, as_bytes, premultiplied_rgba};
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;

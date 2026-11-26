@@ -2,7 +2,7 @@
 //! it: buffers, textures, command buffers. Also the numbers of the Metal
 //! headers that are used (enum values are part of the public API).
 
-use crate::objc::{Id, Obj, class, error_text, msg, string_of};
+use rf_objc::{Id, Obj, class, error_text, msg, string_from};
 use std::ffi::c_void;
 
 #[link(name = "Metal", kind = "framework")]
@@ -152,7 +152,7 @@ impl Gpu {
         unsafe {
             let device = Obj::owned(MTLCreateSystemDefaultDevice()).ok_or(Error::NoDevice)?;
             let queue = made("newCommandQueue", msg![Id: device.id(), "newCommandQueue"], std::ptr::null_mut())?;
-            let name = string_of(msg![Id: device.id(), "name"]);
+            let name = string_from(msg![Id: device.id(), "name"]);
             Ok(Gpu { device, queue, name })
         }
     }
