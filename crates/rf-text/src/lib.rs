@@ -26,6 +26,7 @@ mod color;
 mod colr;
 mod font;
 mod glyf;
+pub mod grapheme;
 mod gsub;
 mod hint;
 mod kern;
