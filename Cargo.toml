@@ -18,6 +18,7 @@ members = [
     "crates/rf-term",
     "crates/rf-app",
     "apps/modeler",
+    "apps/vterm",
 ]
 
 [workspace.package]
