@@ -1,0 +1,127 @@
+//! Render targets: textures the GPU backend owns and the UI shows.
+//!
+//! A display list shows a target with a plain `Cmd::Image` whose image was
+//! made by [`Image::target`](crate::Image::target). So the UI side is the
+//! same for CPU pixels and for targets: fit, clip and corner radius work as
+//! for every image.
+//!
+//! The builder turns such an image into one [`KIND_TARGET`] instance. Its
+//! batch names the target instead of a color page: `color_page` is
+//! [`TARGET_PAGE`]` | index` into [`Builder::targets`]. The backend binds the
+//! target's texture (with linear filtering) where the color page goes.
+//!
+//! [`RenderTargets`] is the API every GPU backend offers to make and fill
+//! targets. A frame that shows no target pays nothing for any of this.
+
+use super::{Builder, Instance, PageFormat};
+use crate::scene3d::Scene3d;
+use crate::{DisplayList, Image};
+use rf_text::FontCollection;
+use std::sync::Arc;
+
+/// A render target's texture, stretched over `rect` (linear filtering).
+pub const KIND_TARGET: u32 = 4;
+
+/// Set in `Batch::color_page` when the batch samples a render target. The
+/// other bits are the index into [`Builder::targets`]. (`NO_PAGE` has all
+/// bits set: test for it first.)
+pub const TARGET_PAGE: u32 = 1 << 31;
+
+impl Builder {
+    /// The render targets the last frame shows, in the order of first use.
+    /// Each image gives the target's name and its size in device pixels.
+    pub fn targets(&self) -> &[Arc<Image>] {
+        &self.targets
+    }
+
+    /// Add the quad that shows the target of `image` in `rect`: device
+    /// pixels, or local pixels when `local` is `KIND_LOCAL` (else 0).
+    pub(super) fn push_target(&mut self, image: &Arc<Image>, rect: [f32; 4], local: u32) {
+        let name = image.target_name();
+        let index = match self.targets.iter().position(|t| t.target_name() == name) {
+            Some(i) => i,
+            None => {
+                self.targets.push(image.clone());
+                self.targets.len() - 1
+            }
+        };
+        let instance = Instance { rect, kind: KIND_TARGET | local, ..Instance::default() };
+        self.push(instance, Some((PageFormat::Bgra8, TARGET_PAGE | index as u32)));
+    }
+}
+
+/// App code that fills a render target. `P` is the backend's pass type: its
+/// native handles (see [`RenderTargets::Pass`]).
+pub type TargetRenderer<P> = Box<dyn FnMut(&P) + Send>;
+
+/// A display list waiting to be drawn into a render target. The UI makes
+/// these (`Ui::render_node_to_target`); a GPU app gives each one to
+/// [`RenderTargets::run_target_job`].
+#[derive(Clone, Debug)]
+pub struct TargetJob {
+    /// Name of the target.
+    pub name: String,
+    /// Size of the target in device pixels.
+    pub width: u32,
+    pub height: u32,
+    pub list: DisplayList,
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+    /// Background, straight alpha 0xAARRGGBB.
+    pub clear: u32,
+}
+
+/// Render targets of a GPU backend. A target is a named texture, sized in
+/// device pixels, that `Cmd::Image` shows (see the module text).
+///
+/// Ways to fill a target:
+/// - [`render_to_target`](Self::render_to_target): draw a display list into
+///   it now (thumbnails, cached UI, effects);
+/// - [`set_target_scene`](Self::set_target_scene): the backend's built-in 3D
+///   pipeline draws a [`Scene3d`];
+/// - [`set_target_renderer`](Self::set_target_renderer): app code draws with
+///   the native API (bring your own engine).
+///
+/// Scenes and custom renderers run only in frames where the target is
+/// **dirty** and shown, inside the frame's command buffer and before the UI
+/// pass. A frame with no dirty target does no target work.
+pub trait RenderTargets {
+    type Error: std::fmt::Debug;
+    /// What a custom renderer gets: the native handles of this backend
+    /// (device, command buffer, image, size, frame index).
+    type Pass;
+
+    /// Make the target, or give it a new size (its content is lost and it
+    /// becomes dirty). The same size again does nothing. A backend also does
+    /// this by itself for every target a frame shows, from the image's size.
+    fn create_target(&mut self, name: &str, width: u32, height: u32) -> Result<(), Self::Error>;
+
+    /// Free the target's texture and forget its scene and renderer.
+    fn destroy_target(&mut self, name: &str);
+
+    /// Size of the target's texture in device pixels.
+    fn target_size(&self, name: &str) -> Option<(u32, u32)>;
+
+    /// The target's scene or custom renderer must draw again in the next
+    /// frame that shows it.
+    fn mark_target_dirty(&mut self, name: &str);
+
+    /// Draw `list` into the target now. `scale` = device pixels per logical
+    /// pixel; `clear` is straight alpha 0xAARRGGBB. The target must exist.
+    fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Self::Error>;
+
+    /// Make the job's target if it is missing or has another size, and draw
+    /// the job's list into it now.
+    fn run_target_job(&mut self, job: &TargetJob, fonts: &FontCollection) -> Result<(), Self::Error> {
+        self.create_target(&job.name, job.width, job.height)?;
+        self.render_to_target(&job.name, &job.list, fonts, job.scale, job.clear)
+    }
+
+    /// Fill the target with a 3D scene (antialiased, depth tested). Marks the
+    /// target dirty. The target may be made later.
+    fn set_target_scene(&mut self, name: &str, scene: Scene3d);
+
+    /// Fill the target with app code. `renderer` is called in each frame that
+    /// shows the target while it is dirty. `None` removes it.
+    fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer<Self::Pass>>);
+}

@@ -1,0 +1,120 @@
+<!-- The fixed parts of a timeline. TimelineView moves the children of this
+     box into the <timeline> node; {id} is the number of the view. Rows,
+     lanes, keys and clips are added in code. Looks: timeline.css. -->
+<box>
+  <!-- left: the layer list -->
+  <box class="tl-left" id="tl-left-{id}">
+    <box class="tl-info">
+      <box class="tl-clock">
+        <text class="tl-timecode">0:00:00:00</text>
+        <text class="tl-frames">00000 (25.00 fps)</text>
+      </box>
+      <box class="tl-search-box">
+        <svg class="tl-search-icon" src="tl-search"/>
+        <input class="tl-search" placeholder="Search" placeholder-key="timeline.search" on-change="timeline:search"/>
+      </box>
+      <box class="tl-tools">
+        <button class="tl-tool" on-click="timeline:tool" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"><svg src="tl-shy"/></button>
+        <button class="tl-tool" on-click="timeline:tool" tooltip="Frame blending" tooltip-key="timeline.tip.blend"><svg src="tl-blend"/></button>
+        <button class="tl-tool" on-click="timeline:tool" tooltip="Motion blur" tooltip-key="timeline.tip.blur"><svg src="tl-blur"/></button>
+        <button class="tl-tool tl-snap-btn" checked on-click="timeline:snap" tooltip="Snap keys to the playhead and markers" tooltip-key="timeline.tip.snap"><svg src="tl-snap"/></button>
+      </box>
+      <box class="tl-grow"/>
+      <box class="tl-segments" role="tablist">
+        <button class="tl-segment tl-mode-layers" role="tab" on-click="timeline:mode-layers" tooltip="Bars and keyframes" tooltip-key="timeline.tip.layers"><svg src="tl-layers"/><text text-key="timeline.layers">Layers</text></button>
+        <button class="tl-segment tl-mode-graph" role="tab" on-click="timeline:mode-graph" tooltip="Value curves of the selected properties" tooltip-key="timeline.tip.graph"><svg src="tl-graph"/><text text-key="timeline.graph">Graph Editor</text></button>
+      </box>
+    </box>
+    <box class="tl-cols">
+      <box class="tl-switches">
+        <svg class="tl-col-icon" src="tl-eye"/><svg class="tl-col-icon" src="tl-audio"/><svg class="tl-col-icon" src="tl-solo"/><svg class="tl-col-icon" src="tl-lock"/>
+      </box>
+      <box class="tl-label tl-col-label"/>
+      <text class="tl-num">#</text>
+      <text class="tl-col-name" text-key="timeline.col.name">Layer Name</text>
+      <text class="tl-mode tl-col" text-key="timeline.col.mode">Mode</text>
+      <text class="tl-t tl-col">T</text>
+      <text class="tl-matte tl-col" text-key="timeline.col.matte">Track Matte</text>
+      <text class="tl-col-parent tl-col" text-key="timeline.col.parent">Parent &amp; Link</text>
+    </box>
+    <box class="tl-names"/>
+    <box class="tl-foot">
+      <button class="tl-tool" on-click="timeline:tool" tooltip="Composition settings" tooltip-key="timeline.tip.comp"><svg src="tl-comp"/></button>
+      <svg class="tl-foot-icon" src="tl-render"/>
+      <text class="tl-status">Frame Render Time 5ms</text>
+      <box class="tl-grow"/>
+      <button class="tl-text-button" on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"><text text-key="timeline.toggle">Toggle Switches / Modes</text></button>
+    </box>
+  </box>
+  <splitter class="tl-split" resizes="tl-left-{id}"/>
+
+  <!-- right: time -->
+  <box class="tl-right">
+    <box class="tl-nav" on-press="timeline:nav-jump">
+      <box class="tl-nav-thumb" on-drag="timeline:nav">
+        <box class="tl-nav-handle tl-start" on-drag="timeline:nav-start"/>
+        <box class="tl-nav-handle tl-end" on-drag="timeline:nav-end"/>
+      </box>
+    </box>
+    <time-ruler class="tl-ruler" format="short" on-change="timeline:scrub"/>
+    <box class="tl-strip">
+      <box class="tl-scaled tl-strip-time">
+        <box class="tl-work" on-drag="timeline:work">
+          <box class="tl-work-line"/>
+          <box class="tl-work-handle tl-start" on-drag="timeline:work-start"/>
+          <box class="tl-work-handle tl-end" on-drag="timeline:work-end"/>
+        </box>
+      </box>
+    </box>
+    <box class="tl-view">
+      <box class="tl-lanes" on-click="timeline:lanes" on-drag="timeline:lanes">
+        <box class="tl-scaled tl-time">
+          <box class="tl-lane-col"/>
+          <box class="tl-shade tl-shade-before"/>
+          <box class="tl-shade tl-shade-after"/>
+        </box>
+      </box>
+      <box class="tl-graph" on-click="timeline:graph" on-drag="timeline:graph">
+        <canvas class="tl-graph-canvas"/>
+        <box class="tl-graph-labels"/>
+        <box class="tl-scaled tl-graph-world"/>
+        <box class="tl-graph-tools">
+          <button class="tl-tool" on-click="timeline:fit" tooltip="Fit all curves to the view" tooltip-key="timeline.tip.fit"><svg src="tl-fit"/></button>
+        </box>
+      </box>
+      <box class="tl-marquee"/>
+    </box>
+    <box class="tl-foot tl-foot-right">
+      <svg class="tl-zoom-icon" src="tl-zoom-out"/>
+      <slider class="tl-zoom" min="0" max="1" on-change="timeline:zoom" tooltip="Zoom" tooltip-key="timeline.tip.zoom"/>
+      <svg class="tl-zoom-icon" src="tl-zoom-in"/>
+      <box class="tl-hscroll" on-press="timeline:nav-jump">
+        <box class="tl-hscroll-thumb" on-drag="timeline:nav"/>
+      </box>
+    </box>
+    <!-- the playhead lies over the ruler, the strip and the view -->
+    <box class="tl-play-layer">
+      <box class="tl-scaled">
+        <box class="tl-playhead"><svg class="tl-playhead-head" src="tl-playhead"/><box class="tl-playhead-line"/></box>
+      </box>
+    </box>
+  </box>
+
+  <!-- right-click on a key -->
+  <context-menu class="tl-key-menu">
+    <menu-item on-click="timeline:interp-linear" text-key="timeline.interp.linear">Linear</menu-item>
+    <menu-item on-click="timeline:interp-ease" shortcut="F9" text-key="timeline.interp.ease">Easy Ease</menu-item>
+    <menu-item on-click="timeline:interp-ease-in" shortcut="Shift+F9" text-key="timeline.interp.ease-in">Easy Ease In</menu-item>
+    <menu-item on-click="timeline:interp-ease-out" shortcut="Ctrl+Shift+F9" text-key="timeline.interp.ease-out">Easy Ease Out</menu-item>
+    <menu-item on-click="timeline:interp-hold" text-key="timeline.interp.hold">Hold</menu-item>
+    <menu-item on-click="timeline:interp-auto" text-key="timeline.interp.auto">Auto Bezier</menu-item>
+    <menu-separator/>
+    <menu-item on-click="timeline:delete-keys" text-key="timeline.delete-keys">Delete Keyframes</menu-item>
+  </context-menu>
+
+  <!-- colors for the drawings: code reads the computed `color` of these -->
+  <box class="tl-colors">
+    <box class="tl-c-grid"/><box class="tl-c-axis"/><box class="tl-c-handle"/>
+    <box class="tl-c-curve-0"/><box class="tl-c-curve-1"/><box class="tl-c-curve-2"/><box class="tl-c-curve-3"/><box class="tl-c-curve-4"/><box class="tl-c-curve-5"/>
+  </box>
+</box>

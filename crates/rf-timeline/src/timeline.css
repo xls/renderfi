@@ -1,0 +1,234 @@
+/* rf-timeline: the default look. Every color is a theme variable with a
+   fallback: the --tl-* ones are the timeline's own, the others are the
+   rf-widgets ones (--panel, --header, --bg, --fg, --muted, --accent, ...),
+   so an app theme restyles the timeline too. Grey with alpha (#7f7f7f..)
+   is used where a color must work on dark and on light. Row heights are
+   set in code (rows.rs), so the list and the lanes always match. */
+
+.tl { background-color: var(--tl-line, var(--bg, #1d1f23)); color: var(--fg, #d8dbe0); font-size: 11 }
+.tl-grow { flex-grow: 1 }
+
+/* ---- left: the layer list ------------------------------------------------ */
+
+.tl-left { width: 600; min-width: 300; max-width: 900; flex-shrink: 0; flex-direction: column;
+           background-color: var(--tl-row, var(--panel, #26282d)) }
+.tl-split { width: 3; flex-shrink: 0; background-color: var(--tl-line, var(--bg, #1d1f23)); cursor: ew-resize }
+.tl-split:hover, .tl-split:active { background-color: var(--tl-accent, var(--accent, #4a8cff)) }
+
+/* the time code, search and tools: as tall as the navigator and the ruler */
+.tl-info { height: 30; flex-shrink: 0; flex-direction: row; align-items: center; gap: 8; padding: 0 8 0 0;
+           background-color: var(--tl-header, var(--header, #2f3238)) }
+.tl-clock { flex-direction: column; justify-content: center; padding: 0 0 0 8; width: 104; flex-shrink: 0 }
+.tl-timecode { font-size: 15; font-weight: bold; line-height: 1.1; white-space: nowrap; color: var(--tl-accent, var(--accent, #4a8cff)) }
+.tl-frames { font-size: 9; line-height: 1.1; white-space: nowrap; color: var(--muted, #9aa0aa) }
+.tl-search-box { flex-direction: row; align-items: center; gap: 4; width: 96; height: 18; padding: 0 6; border-radius: 9;
+                 background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44) }
+.tl-search-icon { width: 11; height: 11; flex-shrink: 0; color: var(--muted, #9aa0aa) }
+.tl-search { flex-grow: 1; height: 16; justify-content: center; overflow: hidden; cursor: text; font-size: 10 }
+.tl-tools { flex-direction: row; gap: 2 }
+.tl-tool { width: 20; height: 20; border-radius: 4; justify-content: center; color: var(--muted, #9aa0aa) }
+.tl-tool > svg { width: 14; height: 14 }
+.tl-tool:hover { background-color: var(--button-hover, #454953); color: var(--fg, #d8dbe0) }
+.tl-tool:checked { color: var(--tl-accent, var(--accent, #4a8cff)); background-color: #7f7f7f2c }
+
+/* Layers | Graph Editor */
+.tl-segments { flex-direction: row; height: 20; flex-shrink: 0; border-radius: 5; overflow: hidden;
+               background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44) }
+.tl-segment { padding: 0 8; gap: 5; color: var(--muted, #9aa0aa); white-space: nowrap }
+.tl-segment > svg { width: 12; height: 12 }
+.tl-segment:hover { color: var(--fg, #d8dbe0) }
+.tl-segment:checked { background-color: var(--tl-accent, var(--accent, #4a8cff)); color: var(--accent-fg, #ffffff) }
+
+/* columns: the titles and every row use the same classes, so they line up */
+.tl-cols, .tl-row { flex-direction: row; align-items: center; gap: 4; padding: 0 8 0 0; flex-shrink: 0 }
+.tl-cols { height: 18; font-size: 10; color: var(--muted, #9aa0aa); white-space: nowrap;
+           background-color: var(--tl-header, var(--header, #2f3238)) }
+.tl-switches { width: 72; flex-shrink: 0; flex-direction: row; align-items: center; justify-content: center }
+.tl-col-icon, .tl-switch { width: 14; height: 14; margin: 0 2 }
+.tl-col-icon { opacity: 0.7 }
+.tl-label { width: 11; height: 11; flex-shrink: 0; margin: 0 2; border-radius: 2 }
+.tl-col-label { border-width: 1; border-color: var(--muted, #9aa0aa); opacity: 0.6 }
+.tl-num { width: 16; flex-shrink: 0; text-align: center; color: var(--muted, #9aa0aa) }
+.tl-col-name { flex-grow: 1; flex-basis: 0; min-width: 0; margin: 0 0 0 36 }
+/* a box around the name text cuts it off when the column is narrow */
+.tl-name { flex-grow: 1; flex-basis: 0; min-width: 0; flex-direction: row; overflow: hidden; white-space: nowrap }
+.tl-name > text { flex-shrink: 0 }
+.tl-mode { width: 84; flex-shrink: 0 }
+.tl-t { width: 18; flex-shrink: 0; justify-content: center; text-align: center }
+.tl-matte { width: 88; flex-shrink: 0 }
+.tl-whip { width: 14; height: 14; flex-shrink: 0; color: var(--muted, #9aa0aa) }
+.tl-parent { width: 96; flex-shrink: 0 }
+.tl-col-parent { width: 114; flex-shrink: 0 }
+.tl-hide-modes .tl-mode, .tl-hide-modes .tl-t, .tl-hide-modes .tl-matte { display: none }
+
+/* rows: 1 px of the list's background shows between them */
+.tl-names { flex-grow: 1; min-height: 0; flex-direction: column; gap: 1; overflow: scroll;
+            background-color: var(--tl-line, var(--bg, #1d1f23)) }
+.tl-row { background-color: var(--tl-row, var(--panel, #26282d)) }
+.tl-row:checked { background-color: var(--tl-row-selected, var(--button, #383b42)) }
+.tl-switch { cursor: pointer; opacity: 0.14 }
+.tl-switch:hover { opacity: 0.5 }
+.tl-switch:checked { opacity: 0.85 }
+.tl-locked:checked { color: var(--tl-warn, #e0a030) }
+.tl-solo:checked { color: var(--tl-warn, #e0a030) }
+.tl-twirl { width: 14; height: 14; flex-shrink: 0; cursor: pointer; color: var(--muted, #9aa0aa) }
+.tl-twirl:hover { color: var(--fg, #d8dbe0) }
+.tl-twirl.tl-empty { opacity: 0 }
+.tl-type { width: 14; height: 14; flex-shrink: 0; color: var(--muted, #9aa0aa) }
+.tl-row select { height: 18; padding: 0 2 0 6; font-size: 10; background-color: var(--field, #1b1d21) }
+.tl-row select:hover { background-color: var(--button, #383b42) }
+.tl-row .select-arrow { width: 12; height: 12 }
+.tl-row check-box { width: 12; height: 12 }
+
+/* property rows */
+.tl-prop { color: var(--muted, #9aa0aa) }
+.tl-prop:checked { color: var(--fg, #d8dbe0) }
+.tl-nav-arrow, .tl-nav-key { width: 14; height: 14; margin: 0 1; cursor: pointer; opacity: 0.45 }
+.tl-nav-arrow:hover, .tl-nav-key:hover { opacity: 1 }
+.tl-nav-key { opacity: 0.25 }
+.tl-nav-key:checked { opacity: 1; color: var(--tl-accent, var(--accent, #4a8cff)) }
+.tl-stopwatch { width: 14; height: 14; flex-shrink: 0; margin: 0 0 0 42; cursor: pointer; opacity: 0.6 }
+.tl-graph-btn { width: 14; height: 14; flex-shrink: 0; cursor: pointer; opacity: 0.35 }
+.tl-stopwatch:hover, .tl-graph-btn:hover { opacity: 1 }
+.tl-stopwatch:checked, .tl-graph-btn:checked { opacity: 1; color: var(--tl-accent, var(--accent, #4a8cff)) }
+.tl-prop > .tl-name { flex-grow: 0; flex-basis: auto; width: 96; flex-shrink: 0 }
+.tl-values { flex-grow: 1; flex-direction: row; align-items: center; gap: 2 }
+.tl-value { height: 16; padding: 0 4; border-width: 0; border-radius: 3; font-size: 11; background-color: #00000000;
+            color: var(--tl-value, var(--tl-accent, var(--accent, #4a8cff))) }
+.tl-value:hover, .tl-value.editing { background-color: var(--field, #1b1d21) }
+.tl-value number-arrow { display: none }
+.tl-value number-editor { padding: 0; min-width: 44 }
+
+/* clip rows: a level meter where layers have their mode */
+.tl-meter { height: 5; border-radius: 2; overflow: hidden; background-color: #7f7f7f30 }
+.tl-meter-fill { width: 0%; background-color: var(--tl-meter, #3fbf6a) }
+
+/* the bars at the bottom */
+.tl-foot { height: 22; flex-shrink: 0; flex-direction: row; align-items: center; gap: 6; padding: 0 8;
+           background-color: var(--tl-header, var(--header, #2f3238)); color: var(--muted, #9aa0aa); font-size: 10 }
+.tl-foot-icon { width: 12; height: 12 }
+.tl-status { white-space: nowrap }
+.tl-text-button { height: 16; padding: 0 8; border-radius: 8; border-width: 1; border-color: var(--line, #3a3d44); white-space: nowrap }
+.tl-text-button:hover { background-color: var(--button-hover, #454953); color: var(--fg, #d8dbe0) }
+
+/* ---- right: time --------------------------------------------------------- */
+
+.tl-right { flex-grow: 1; flex-basis: 0; min-width: 0; flex-direction: column; overflow: hidden }
+/* boxes as wide as the whole timeline at the current zoom; code sets left and width */
+.tl-scaled { position: absolute; top: 0; bottom: 0 }
+
+/* the navigator: the view inside the whole timeline */
+.tl-nav { height: 14; flex-shrink: 0; background-color: var(--tl-header, var(--header, #2f3238)) }
+.tl-nav-thumb { position: absolute; top: 3; bottom: 3; border-radius: 4; background-color: #7f7f7f66; cursor: grab }
+.tl-nav-thumb:hover, .tl-nav-thumb:active { background-color: #7f7f7f99 }
+.tl-nav-handle { position: absolute; top: -2; bottom: -2; width: 8; border-radius: 4; cursor: ew-resize;
+                 background-color: var(--tl-accent, var(--accent, #4a8cff)) }
+.tl-nav-handle.tl-start { left: 0 }
+.tl-nav-handle.tl-end { right: 0 }
+
+.tl-ruler { height: 22; background-color: var(--tl-header, var(--header, #2f3238)) }
+.tl-ruler ruler-badge { display: none }
+
+/* under the ruler: the work area and the markers */
+.tl-strip { height: 12; flex-shrink: 0; overflow: hidden; background-color: var(--tl-line, var(--bg, #1d1f23)) }
+.tl-work { position: absolute; top: 2; bottom: 2; border-radius: 2; background-color: #7f7f7f59; cursor: grab }
+.tl-work-line { position: absolute; left: 0; right: 0; top: 0; height: 2; border-radius: 1; pointer-events: none;
+                background-color: var(--tl-work, #3fbf6a) }
+.tl-work-handle { position: absolute; top: 0; bottom: 0; width: 6; border-radius: 2; cursor: ew-resize;
+                  background-color: var(--tl-accent, var(--accent, #4a8cff)) }
+.tl-work-handle.tl-start { left: 0 }
+.tl-work-handle.tl-end { right: 0 }
+.tl-marker { position: absolute; top: 0; width: 11; height: 11; margin: 0 0 0 -5.5; cursor: pointer }
+.tl-marker > svg { width: 11; height: 11 }
+
+.tl-view { flex-grow: 1; min-height: 0; overflow: hidden; background-color: var(--tl-line, var(--bg, #1d1f23)) }
+.tl-lanes { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: scroll }
+.tl-time { bottom: auto; min-height: 100%; flex-direction: column }
+.tl-lane-col { flex-direction: column; gap: 1 }
+.tl-lane { flex-shrink: 0; background-color: var(--tl-lane, #7f7f7f17) }
+.tl-lane.tl-prop { background-color: var(--tl-lane-prop, #7f7f7f0b) }
+.tl-lane:checked { background-color: var(--tl-lane-selected, #7f7f7f2e) }
+/* before the first and after the last frame */
+.tl-shade { position: absolute; top: 0; bottom: 0; pointer-events: none; background-color: #00000038 }
+.tl-shade-before { left: 0 }
+.tl-shade-after { right: 0 }
+
+/* layer bars */
+.tl-bar { position: absolute; top: 3; bottom: 3; border-radius: 3; border-width: 1; border-color: #00000030; cursor: grab }
+.tl-bar:hover { border-color: #ffffff66 }
+.tl-lane:checked > .tl-bar { border-color: #ffffffb0 }
+
+/* keyframes: the icon shows the interpolation, the color the state */
+tl-key { top: 4; width: 13; height: 13; margin: 0 0 0 -6.5; border-radius: 7; color: var(--tl-key, var(--fg, #d8dbe0)) }
+tl-key:hover { background-color: #7f7f7f66 }
+tl-key:checked { color: var(--tl-key-selected, var(--tl-accent, var(--accent, #4a8cff))); background-color: #7f9fff40 }
+
+/* clips: a title bar in the label color, a darker body with the waveform */
+.tl-clip { position: absolute; top: 2; bottom: 3; border-radius: 5; overflow: hidden; flex-direction: column;
+           border-width: 1; cursor: grab }
+.tl-lane:checked > .tl-clip { border-color: #ffffffd0 }
+.tl-clip-title { height: 15; flex-shrink: 0; flex-direction: row; align-items: center; gap: 4; padding: 0 6;
+                 font-size: 10; white-space: nowrap; color: #ffffffe6; pointer-events: none }
+.tl-clip-title > svg { width: 10; height: 10; flex-shrink: 0 }
+.tl-wave { flex-grow: 1; min-height: 0; pointer-events: none }
+.tl-film { height: 40; flex-shrink: 0; overflow: hidden; pointer-events: none; background-color: #00000040 }
+.tl-thumb { position: absolute; top: 0; height: 100%; border-width: 0 }
+/* the line from a connected clip up to the main clip */
+.tl-stem { position: absolute; width: 1; pointer-events: none; background-color: var(--tl-stem, #7f7f7fb0) }
+.tl-clip-marker { position: absolute; top: 4; width: 11; height: 11; margin: 0 0 0 -5.5; pointer-events: none }
+
+/* the graph editor takes the place of the lanes */
+.tl-graph { display: none; position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden }
+.tl-show-graph > .tl-graph { display: flex }
+.tl-show-graph > .tl-lanes { display: none }
+.tl-graph-canvas { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none }
+.tl-graph-labels { position: absolute; left: 0; top: 0; bottom: 0; width: 80; pointer-events: none }
+.tl-graph-label { position: absolute; left: 6; margin: -14 0 0 0; font-size: 10; font-family: mono; white-space: nowrap;
+                  color: var(--muted, #9aa0aa) }
+.tl-graph-world { bottom: auto }
+tl-graph-key { width: 7; height: 7; margin: -3.5 0 0 -3.5; border-width: 1.5;
+               background-color: var(--tl-line, var(--bg, #1d1f23)) }
+tl-graph-key:hover { background-color: #ffffff }
+tl-graph-key:checked { background-color: var(--tl-key-picked, #ffd24a); border-color: var(--tl-key-picked, #ffd24a) }
+tl-graph-handle { width: 7; height: 7; margin: -3.5 0 0 -3.5; border-radius: 3.5; cursor: crosshair;
+                  background-color: var(--tl-key-picked, #ffd24a) }
+tl-graph-handle:hover { background-color: #ffffff }
+.tl-graph-tools { position: absolute; right: 10; top: 6; flex-direction: row; gap: 2; padding: 2; border-radius: 5;
+                  background-color: var(--tl-header, var(--header, #2f3238)) }
+
+/* the selection box (hidden in code while no box is dragged) */
+.tl-marquee { position: absolute; pointer-events: none; border-width: 1; border-radius: 1;
+              border-color: var(--tl-accent, var(--accent, #4a8cff)); background-color: #4a8cff2e }
+
+/* zoom and scroll */
+.tl-zoom-icon { width: 14; height: 14; flex-shrink: 0 }
+.tl-zoom { width: 110; flex-shrink: 0 }
+.tl-hscroll { flex-grow: 1; height: 10; margin: 0 0 0 6; border-radius: 5; background-color: #7f7f7f24 }
+.tl-hscroll-thumb { position: absolute; top: 0; bottom: 0; border-radius: 5; background-color: #7f7f7f80; cursor: grab }
+.tl-hscroll-thumb:hover, .tl-hscroll-thumb:active { background-color: #7f7f7fb0 }
+
+/* the playhead: over the ruler, the strip and the view */
+.tl-play-layer { position: absolute; left: 0; right: 0; top: 14; bottom: 22; overflow: hidden; pointer-events: none }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 13; margin: 0 0 0 -6.5; flex-direction: column; align-items: center;
+               color: var(--tl-accent, var(--accent, #4a8cff)) }
+.tl-playhead-head { width: 13; height: 18; flex-shrink: 0; margin: 3 0 0 0 }
+.tl-playhead-line { width: 1; flex-grow: 1; margin: -3 0 0 0; background-color: var(--tl-accent, var(--accent, #4a8cff)) }
+
+/* narrow windows: time gets more room, the Mode and Track Matte columns go */
+@media (max-width: 1000px) {
+  .tl-left { width: 400 }
+  .tl-mode, .tl-t, .tl-matte, .tl-search-box { display: none }
+}
+
+/* ---- colors of the drawings ---------------------------------------------- */
+/* Curves and grids are drawn in code with the `color` of these nodes. */
+.tl-colors { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none }
+.tl-c-grid { color: var(--tl-grid, #7f7f7f33) }
+.tl-c-axis { color: var(--tl-axis, #7f7f7f8c) }
+.tl-c-handle { color: var(--tl-key-picked, #ffd24a) }
+.tl-c-curve-0 { color: var(--tl-curve-x, #ff5d5d) }
+.tl-c-curve-1 { color: var(--tl-curve-y, #4fd66b) }
+.tl-c-curve-2 { color: var(--tl-curve-z, #5aa0ff) }
+.tl-c-curve-3 { color: var(--tl-curve-a, #f0a04a) }
+.tl-c-curve-4 { color: var(--tl-curve-b, #c58af9) }
+.tl-c-curve-5 { color: var(--tl-curve-c, #4fd6d0) }

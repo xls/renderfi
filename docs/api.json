@@ -77,7 +77,7 @@
       {"name": "RF_ACTION_PRESS", "value": 1, "doc": "on-press"},
       {"name": "RF_ACTION_RELEASE", "value": 2, "doc": "on-release"},
       {"name": "RF_ACTION_CHANGE", "value": 3, "doc": "on-change (input edited)"},
-      {"name": "RF_ACTION_SUBMIT", "value": 4, "doc": "on-submit (Enter in an input)"},
+      {"name": "RF_ACTION_SUBMIT", "value": 4, "doc": "on-submit (Enter in an input, Ctrl+Enter in a textarea)"},
       {"name": "RF_ACTION_DRAG_START", "value": 5, "doc": "on-drag: the pointer moved 4 px while pressed"},
       {"name": "RF_ACTION_DRAG", "value": 6, "doc": "on-drag: the pointer moved during a drag"},
       {"name": "RF_ACTION_DRAG_END", "value": 7, "doc": "on-drag: the button was released; target is the drop target"},
@@ -619,6 +619,40 @@
       {"name": "pPixels", "type": "const uint32_t*", "dir": "in", "len": "pixelCount", "optional": false, "doc": ""},
       {"name": "pixelCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": "Must be width * height."}
     ]},
+    {"kind": "function", "name": "rfCreateTarget", "returns": "RfResult", "thread": "owner", "doc": "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Device pixels, at least 1."},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Device pixels, at least 1."}
+    ]},
+    {"kind": "function", "name": "rfResizeTarget", "returns": "RfResult", "thread": "owner", "doc": "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyTarget", "returns": "RfResult", "thread": "owner", "doc": "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRenderNodeToTarget", "returns": "RfResult", "thread": "owner", "doc": "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "scale", "type": "float", "dir": "in", "len": null, "optional": false, "doc": "Device pixels per logical pixel."},
+      {"name": "clearColor", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": "Background of the target, straight alpha 0xAARRGGBB."}
+    ]},
+    {"kind": "function", "name": "rfLoadImage", "returns": "RfResult", "thread": "owner", "doc": "Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole file."},
+      {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfSetDrawing", "returns": "RfResult", "thread": "owner", "doc": "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
@@ -722,13 +756,15 @@
       {"name": "border-radius", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "doc": ""},
       {"name": "box-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it."},
       {"name": "opacity", "kind": "float", "values": [], "default": "1", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "transform", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "doc": "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."},
+      {"name": "transform-origin", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."},
       {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "doc": "Text color."},
       {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "doc": ""},
       {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "doc": ""},
       {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "doc": "Multiple of font-size."},
       {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "doc": ""},
-      {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap"], "default": "normal", "flags": ["layout", "inherited"], "doc": "nowrap keeps text on one line."},
+      {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre"], "default": "normal", "flags": ["layout", "inherited"], "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."},
       {"name": "vertical-align", "kind": "enum", "values": ["baseline", "middle", "top", "bottom"], "default": "baseline", "flags": ["layout"], "doc": "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."},
       {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Name used by markup, scripts and tests to find the node."},
       {"name": "class", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Space-separated class names for CSS selectors."},
@@ -738,10 +774,13 @@
       {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
       {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
-      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
+      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem"], "default": "auto", "flags": [], "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
       {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."},
       {"name": "label-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Like label, from the active language table."},
       {"name": "value-text", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."},
+      {"name": "level", "kind": "int", "values": [], "default": "0", "flags": [], "doc": "Accessible level of a tree item: 1 for a top-level item. 0: not set."},
+      {"name": "expanded", "kind": "enum", "values": ["none", "true", "false"], "default": "none", "flags": [], "doc": "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."},
+      {"name": "selected", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Accessible state: the item is selected (tree items, list options)."},
       {"name": "focusable", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when a pointer button goes down on the node."},
@@ -765,7 +804,11 @@
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Shown, faded, while the text is empty."},
       {"name": "placeholder-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Like placeholder, from the active language table."},
       {"name": "on-change", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent after each edit."},
-      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed."}
+      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."}
+    ]},
+    {"kind": "nodeType", "name": "textarea", "base": "input", "doc": "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.", "properties": [
+      {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "scroll", "flags": ["layout", "paint"], "doc": "Scrolls by default."},
+      {"name": "tab-inserts", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."}
     ]},
     {"kind": "nodeType", "name": "splitter", "base": "box", "doc": "A bar you drag to resize another node (panels, docks).", "properties": [
       {"name": "resizes", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of the node to resize."},
@@ -784,8 +827,8 @@
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
     ]},
-    {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image."},
+    {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image or Ui::create_target."},
       {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
     ]},
     {"kind": "nodeType", "name": "canvas", "base": "node", "doc": "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.", "properties": [

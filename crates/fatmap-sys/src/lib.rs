@@ -145,6 +145,7 @@ unsafe extern "C" {
     pub fn fm2d_reset(ctx: *mut fm2d_ctx);
     pub fn fm2d_translate(ctx: *mut fm2d_ctx, x: f32, y: f32);
     pub fn fm2d_scale(ctx: *mut fm2d_ctx, x: f32, y: f32);
+    pub fn fm2d_transform(ctx: *mut fm2d_ctx, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32);
     pub fn fm2d_set_transform(ctx: *mut fm2d_ctx, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32);
     pub fn fm2d_reset_transform(ctx: *mut fm2d_ctx);
     pub fn fm2d_set_global_alpha(ctx: *mut fm2d_ctx, alpha: f32);

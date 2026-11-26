@@ -45,8 +45,10 @@
 //!   used only when it has no children. A widget cannot place children
 //!   itself yet.
 //! - **Transforms.** [`Painter::push_transform`] maps what the widget draws
-//!   (pan and zoom). Rectangles and text follow translation and scale; under
-//!   rotation rectangles become paths and text keeps its direction.
+//!   (pan, zoom, rotation). Moving and scaling cost nothing: the painter
+//!   maps the coordinates itself. Turned drawing goes through the display
+//!   list's transform commands. A CSS `transform` on the node or above it
+//!   works too; events arrive in the widget's own coordinates.
 
 use crate::canvas::{Drawing, Prepared};
 use crate::frame::{NodeLayout, TextCache};
@@ -416,28 +418,6 @@ fn is_simple(t: &Transform) -> bool {
     t[1] == 0.0 && t[2] == 0.0 && t[0] > 0.0 && t[3] > 0.0
 }
 
-/// A rounded rectangle as path commands.
-fn round_rect_verbs(r: Rect, radius: f32) -> Vec<PathVerb> {
-    let rad = radius.max(0.0).min(r.width * 0.5).min(r.height * 0.5);
-    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
-    if rad <= 0.0 {
-        return vec![PathVerb::MoveTo(x0, y0), PathVerb::LineTo(x1, y0), PathVerb::LineTo(x1, y1), PathVerb::LineTo(x0, y1), PathVerb::Close];
-    }
-    let k = rad * 0.447_715_25; // distance of a control point from the corner
-    vec![
-        PathVerb::MoveTo(x0 + rad, y0),
-        PathVerb::LineTo(x1 - rad, y0),
-        PathVerb::CubicTo(x1 - k, y0, x1, y0 + k, x1, y0 + rad),
-        PathVerb::LineTo(x1, y1 - rad),
-        PathVerb::CubicTo(x1, y1 - k, x1 - k, y1, x1 - rad, y1),
-        PathVerb::LineTo(x0 + rad, y1),
-        PathVerb::CubicTo(x0 + k, y1, x0, y1 - k, x0, y1 - rad),
-        PathVerb::LineTo(x0, y0 + rad),
-        PathVerb::CubicTo(x0, y0 + k, x0 + k, y0, x0 + rad, y0),
-        PathVerb::Close,
-    ]
-}
-
 fn stroke_style(width: f32) -> StrokeStyle {
     StrokeStyle { width, cap: LineCap::Round, join: LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 }
 }
@@ -472,8 +452,8 @@ impl Painter<'_> {
         if self.simple {
             self.dl.rect(self.map(rect), radius * self.cur[0], Fill::Solid(self.color(color)));
         } else {
-            let fill = (Paint::Solid(self.color(color)), FillRule::NonZero);
-            self.dl.path(Self::temp_path(round_rect_verbs(rect, radius)), self.cur, Some(fill), None);
+            let fill = Fill::Solid(self.color(color));
+            self.turned(|dl| dl.rect(rect, radius, fill));
         }
     }
 
@@ -483,27 +463,37 @@ impl Painter<'_> {
         if self.simple {
             self.dl.rect(self.map(rect), radius * self.cur[0], Fill::VerticalGradient(top, bottom));
         } else {
-            let paint = Paint::Linear { x1: 0.0, y1: rect.y, x2: 0.0, y2: rect.y + rect.height, stops: Arc::from([(0.0, top), (1.0, bottom)]), spread: Default::default(), transform: IDENTITY };
-            self.dl.path(Self::temp_path(round_rect_verbs(rect, radius)), self.cur, Some((paint, FillRule::NonZero)), None);
+            self.turned(|dl| dl.rect(rect, radius, Fill::VerticalGradient(top, bottom)));
         }
     }
 
     /// A border drawn inside `rect`, `width` wide.
     pub fn border(&mut self, rect: Rect, radius: f32, width: f32, color: u32) {
+        let color = self.color(color);
         if self.simple {
-            self.dl.border(self.map(rect), radius * self.cur[0], width * self.cur[0], self.color(color));
-        } else if width > 0.0 {
-            let h = width * 0.5;
-            let inner = Rect::new(rect.x + h, rect.y + h, rect.width - width, rect.height - width);
-            let stroke = (Paint::Solid(self.color(color)), stroke_style(width));
-            self.dl.path(Self::temp_path(round_rect_verbs(inner, (radius - h).max(0.0))), self.cur, None, Some(stroke));
+            self.dl.border(self.map(rect), radius * self.cur[0], width * self.cur[0], color);
+        } else {
+            self.turned(|dl| dl.border(rect, radius, width, color));
         }
     }
 
     /// A blurred shadow of a rounded box (like CSS `box-shadow`).
     pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {
-        let k = self.cur[0].abs();
-        self.dl.shadow(self.bounds(rect), radius * k, blur * k, self.color(color));
+        let color = self.color(color);
+        if self.simple {
+            let k = self.cur[0];
+            self.dl.shadow(self.map(rect), radius * k, blur * k, color);
+        } else {
+            self.turned(|dl| dl.shadow(rect, radius, blur, color));
+        }
+    }
+
+    /// Draw in local coordinates through the display list's own transform
+    /// (for rotated and flipped drawing; the fast path maps rectangles itself).
+    fn turned(&mut self, draw: impl FnOnce(&mut DisplayList)) {
+        self.dl.push_transform(self.cur, false);
+        draw(self.dl);
+        self.dl.pop_transform();
     }
 
     /// The box around `rect` after the current transform.
@@ -529,19 +519,16 @@ impl Painter<'_> {
 
     /// Draw text shaped before ([`WidgetCx::text_layout`], [`Painter::text_layout`]).
     pub fn draw_text(&mut self, layout: &TextLayout, x: f32, y: f32, color: u32) {
-        let t = &self.cur;
-        // text keeps its direction; its size follows the scale
-        let k = if self.simple { t[0] } else { (t[0] * t[3] - t[1] * t[2]).abs().sqrt() };
-        let glyphs = layout
-            .inner
-            .glyphs
-            .iter()
-            .map(|g| {
-                let (lx, ly) = (x + g.x, y + g.y);
-                GlyphInstance { font: g.font, glyph: g.glyph, x: lx * t[0] + ly * t[2] + t[4], y: lx * t[1] + ly * t[3] + t[5], size: g.size * k }
-            })
-            .collect();
-        self.dl.glyphs(self.color(color), glyphs);
+        let color = self.color(color);
+        // moved and scaled text is placed here; turned text goes through
+        // the display list's transform
+        let t = if self.simple { self.cur } else { IDENTITY };
+        let glyphs = layout.inner.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] }).collect();
+        if self.simple {
+            self.dl.glyphs(color, glyphs);
+        } else {
+            self.turned(|dl| dl.glyphs(color, glyphs));
+        }
     }
 
     /// Shape text (the same as [`WidgetCx::text_layout`]).
@@ -579,7 +566,12 @@ impl Painter<'_> {
     pub fn image(&mut self, name: &str, rect: Rect) -> bool {
         match self.images.get(name) {
             Some(img) => {
-                self.dl.image(self.bounds(rect), img.clone());
+                let img = img.clone();
+                if self.simple {
+                    self.dl.image(self.map(rect), img);
+                } else {
+                    self.turned(|dl| dl.image(rect, img));
+                }
                 true
             }
             None => false,
@@ -593,7 +585,7 @@ impl Painter<'_> {
     }
 
     /// Cut what is drawn next to a (rounded) rectangle, until `pop_clip`.
-    /// Under rotation the clip is the box around the rectangle.
+    /// Under rotation the clip is the box around the turned rectangle.
     pub fn push_clip(&mut self, rect: Rect, radius: f32) {
         self.dl.push_clip(self.bounds(rect), radius * self.cur[0].abs());
         self.clips += 1;
@@ -652,8 +644,20 @@ fn shift(cmds: &mut [Cmd], dx: f32, dy: f32) {
         r.x += dx;
         r.y += dy;
     };
+    // commands inside a transform are in its coordinates: only the
+    // outermost transform moves
+    let mut depth = 0;
     for c in cmds {
         match c {
+            Cmd::PushTransform { transform, .. } => {
+                if depth == 0 {
+                    transform[4] += dx;
+                    transform[5] += dy;
+                }
+                depth += 1;
+            }
+            Cmd::PopTransform => depth -= 1,
+            _ if depth > 0 => {}
             Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::PushClip { rect, .. } | Cmd::Image { rect, .. } | Cmd::Shadow { rect, .. } => mv(rect),
             Cmd::Glyphs { glyphs, .. } => {
                 for g in glyphs {
@@ -710,10 +714,14 @@ impl AccessBuilder {
             role: role.to_string(),
             name: name.to_string(),
             value: None,
+            multiline: false,
             bounds: Rect::new(bounds.x + self.origin.0, bounds.y + self.origin.1, bounds.width, bounds.height),
             focused: false,
             disabled: false,
             checked: None,
+            expanded: None,
+            level: 0,
+            selected: false,
             actions: Vec::new(),
             children: Vec::new(),
         });
@@ -746,6 +754,13 @@ impl AccessBuilder {
     pub fn focused(&mut self, focused: bool) {
         if let Some(n) = self.top() {
             n.focused = focused;
+        }
+    }
+
+    /// The node is part of the selection (a cell, a graph node).
+    pub fn selected(&mut self, selected: bool) {
+        if let Some(n) = self.top() {
+            n.selected = selected;
         }
     }
 
@@ -1166,21 +1181,10 @@ impl Ui {
         !self.native.borrow().frames.is_empty()
     }
 
-    /// The content box of `node` on screen (scroll offsets applied).
-    fn native_origin(&self, node: NodeId) -> (f32, f32) {
-        let Some(l) = self.frame.layout(node) else { return (0.0, 0.0) };
-        let (mut x, mut y) = (l.content.x, l.content.y);
-        let mut cur = self.ctx.node(node).and_then(|n| n.parent);
-        while let Some(p) = cur {
-            if let (Some(pl), Some(s)) = (self.frame.layout(p), self.input.scroll.get(&p))
-                && pl.style.paint.clip
-            {
-                x -= s.0;
-                y -= s.1;
-            }
-            cur = self.ctx.node(p).and_then(|n| n.parent);
-        }
-        (x, y)
+    /// A window point in the local coordinates of `node` (its content box;
+    /// scrolling and CSS transforms undone).
+    fn native_local(&self, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        self.frame.point_in(&self.ctx, &self.input.scroll, node, x, y)
     }
 
     /// Call the widget of `node` with a context, then apply what it asked for.
@@ -1438,8 +1442,8 @@ impl Ui {
 
     /// Send a pointer event to a widget with local coordinates.
     fn native_pointer(&mut self, node: NodeId, x: f32, y: f32, make: impl FnOnce(f32, f32, u32, Modifiers) -> Event) -> Option<Handled> {
-        let (ox, oy) = self.native_origin(node);
-        let e = make(x - ox, y - oy, self.native.get_mut().buttons, self.input.mods);
+        let (x, y) = self.native_local(node, x, y);
+        let e = make(x, y, self.native.get_mut().buttons, self.input.mods);
         self.native_event(node, &e)
     }
 
@@ -1528,8 +1532,8 @@ impl Ui {
         let node = store.capture.or(self.input.hovered)?;
         let slot = store.slot(node)?;
         let (x, y) = self.input.pointer?;
-        let (ox, oy) = self.native_origin(node);
-        self.ctx.lookup_atom(slot.widget.cursor(x - ox, y - oy)?)
+        let (x, y) = self.native_local(node, x, y);
+        self.ctx.lookup_atom(slot.widget.cursor(x, y)?)
     }
 
     // ---- accessibility (hook in access.rs) --------------------------------

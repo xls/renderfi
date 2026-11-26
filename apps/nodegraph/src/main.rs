@@ -8,17 +8,16 @@
 //! to pan, wheel to zoom, Delete removes the selected node, F shows all.
 //! Esc quits. `RF_RENDERER=cpu` forces the CPU renderer; `RF_NODES=2000`
 //! starts with a large generated graph; `RF_AUTOCLOSE_MS` closes the window
-//! after that time (for checks).
+//! after that time (for checks). The window glue (renderer, event mapping)
+//! is rf-app, shared with the other apps.
 
 #[path = "../../../examples/nodegraph/demo.rs"]
 mod demo;
-#[path = "../../common/shell.rs"]
-mod shell;
 
 use renderfi::Ui;
+use rf_app::{Renderer, cursor_icon, map_event};
 use rf_platform as pf;
 use rf_widgets::nodegraph::NodeGraph;
-use shell::{Renderer, cursor_icon, map_event};
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -43,7 +42,7 @@ fn main() {
 
     let mut force = true;
     let mut last_cursor = pf::CursorIcon::Default;
-    let auto_close = std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok());
+    let auto_close = rf_app::auto_close();
     let started = Instant::now();
     let mut frames = 0u32;
 
@@ -71,7 +70,7 @@ fn main() {
                 actions = ui.take_actions();
             }
         }
-        if auto_close.is_some_and(|ms| started.elapsed().as_millis() as u64 >= ms) {
+        if auto_close.is_some_and(|after| started.elapsed() >= after) {
             break;
         }
         // render only when the picture would change (idle = no work)

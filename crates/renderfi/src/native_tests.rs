@@ -477,7 +477,7 @@ impl NativeWidget for Zoomed {
         p.push_clip(Rect::new(0.0, 0.0, 6.0, 6.0), 0.0); // not popped: the painter closes it
         p.pop_transform();
         p.pop_transform();
-        // rotated by 90 degrees: a rectangle becomes a path
+        // rotated by 90 degrees: through the display list's transform
         p.push_transform([0.0, 1.0, -1.0, 0.0, 50.0, 0.0]);
         p.rect(Rect::new(0.0, 0.0, 10.0, 5.0), 0xFF00_00FF);
         p.pop_transform();
@@ -486,7 +486,7 @@ impl NativeWidget for Zoomed {
 }
 
 #[test]
-fn painter_transforms_map_rects_and_fall_back_to_paths() {
+fn painter_transforms_map_rects_and_use_list_transforms_when_turned() {
     let mut ui = Ui::with_threads(1);
     ui.register_native("zoomed", "box", Vec::new(), &[], |_| Box::new(Zoomed)).unwrap();
     let root = ui.load_markup(r#"<box style="padding: 100"><zoomed style="width: 100; height: 100"/></box>"#).unwrap();
@@ -497,7 +497,9 @@ fn painter_transforms_map_rects_and_fall_back_to_paths() {
     assert_eq!(dl.cmds[at + 1], Cmd::Rect { rect: Rect::new(112.0, 124.0, 6.0, 8.0), radius: 0.0, fill: Fill::Solid(0xFFFF_FFFF) });
     assert_eq!(dl.cmds[at + 2], Cmd::Border { rect: Rect::new(110.0, 120.0, 10.0, 10.0), radius: 2.0, width: 1.0, color: 0xFFFF_FFFF });
     assert_eq!(dl.cmds[at + 3], Cmd::PushClip { rect: Rect::new(110.0, 120.0, 12.0, 12.0), radius: 0.0 });
-    assert!(matches!(&dl.cmds[at + 4], Cmd::Path { transform, fill: Some(_), .. } if *transform == [0.0, 1.0, -1.0, 0.0, 150.0, 100.0]));
-    assert!(matches!(&dl.cmds[at + 5], Cmd::Path { stroke: Some(_), .. }));
-    assert_eq!(&dl.cmds[at + 6..at + 8], [Cmd::PopClip, Cmd::PopClip]);
+    assert_eq!(dl.cmds[at + 4], Cmd::PushTransform { transform: [0.0, 1.0, -1.0, 0.0, 150.0, 100.0], animating: false });
+    assert_eq!(dl.cmds[at + 5], Cmd::Rect { rect: Rect::new(0.0, 0.0, 10.0, 5.0), radius: 0.0, fill: Fill::Solid(0xFF00_00FF) });
+    assert_eq!(dl.cmds[at + 6], Cmd::PopTransform);
+    assert!(matches!(&dl.cmds[at + 7], Cmd::Path { stroke: Some(_), .. }));
+    assert_eq!(&dl.cmds[at + 8..at + 10], [Cmd::PopClip, Cmd::PopClip]);
 }

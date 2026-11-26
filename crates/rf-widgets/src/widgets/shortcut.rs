@@ -112,6 +112,8 @@ mod tests {
         assert_eq!(parse("X"), Some((Key::Char('x'), Modifiers::default())));
         assert_eq!(parse("Ctrl++"), Some((Key::Char('+'), ctrl)));
         assert_eq!(parse("Delete"), Some((Key::Delete, Modifiers::default())));
+        assert_eq!(parse("Ctrl+F12"), Some((Key::F(12), ctrl)));
+        assert_eq!(parse("F0"), None);
         assert_eq!(parse("Hyper+Q"), None);
         assert_eq!(parse("Ctrl+F12"), Some((Key::F(12), ctrl)));
         assert_eq!(parse("F25"), None);

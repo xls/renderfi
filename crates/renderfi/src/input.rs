@@ -88,7 +88,7 @@ pub struct Action {
     pub button: u32,
     /// The key of a "key" action.
     pub key: Option<Key>,
-    /// Modifier keys held when it happened (key events and drags).
+    /// Modifier keys held when it happened (keys, presses, clicks and drags).
     pub mods: Modifiers,
     /// What a native widget sent with `WidgetCx::emit` ("emit" actions), else null.
     pub payload: Value,
@@ -113,8 +113,15 @@ pub(crate) struct InputState {
     pub states: HashMap<NodeId, u32>,
     /// Scroll offset per scroll container.
     pub scroll: HashMap<NodeId, (f32, f32)>,
-    /// The input being edited.
+    /// The field (input, textarea) being edited.
     pub edit: Option<crate::edit::EditState>,
+    /// Undo history per field.
+    pub history: HashMap<NodeId, crate::edit::History>,
+    /// The last press on a field: (field, click count, time, position),
+    /// for double and triple clicks.
+    pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
+    /// A drag selection is scrolling its field: the time of the last step.
+    pub autoscroll: Option<f64>,
     /// IME composition shown in the edited field.
     pub preedit: String,
     /// A splitter being dragged.
@@ -132,9 +139,9 @@ pub(crate) struct InputState {
 }
 
 /// Distance the pointer must move while pressed before a drag starts.
-const DRAG_THRESHOLD: f32 = 4.0;
+pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
 /// Most time between the two clicks of a double-click (seconds).
-const DOUBLE_CLICK_TIME: f64 = 0.4;
+pub(crate) const DOUBLE_CLICK_TIME: f64 = 0.4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SplitDrag {
@@ -245,6 +252,8 @@ impl Ui {
                 actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
+            // a textarea with tab-inserts types the tab
+            Input::Key { key: Key::Tab, pressed: true, mods } if !mods.shift && !mods.ctrl && self.tab_inserts() => actions.extend(self.edit_key(&Key::Tab, mods)),
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
             Input::Key { key, pressed: true, mods } if self.input.edit.is_some() => actions.extend(self.edit_key(&key, mods)),
             Input::Key { key, pressed: true, mods } => {
@@ -361,13 +370,20 @@ impl Ui {
         self.input.mods = mods;
     }
 
+    /// The modifier keys down now (from the last key or press event, or
+    /// [`Ui::set_modifiers`]). Wheel events carry none: read them here.
+    pub fn modifiers(&self) -> Modifiers {
+        self.input.mods
+    }
+
     /// Where the pointer is (logical px), if over the window.
     pub fn pointer(&self) -> Option<(f32, f32)> {
         self.input.pointer
     }
 
     /// Give `node` the keyboard focus (None clears it). An input starts
-    /// editing with its whole text selected.
+    /// editing with its whole text selected, a textarea with the caret at
+    /// its start.
     pub fn focus(&mut self, node: Option<NodeId>) {
         self.set_focus(node);
         match node.filter(|&n| self.is_input(n)) {
@@ -432,13 +448,13 @@ impl Ui {
     /// (like :hover and :active in CSS).
     fn set_state_chain(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(self.chain(old), self.chain(new), bit);
-        self.restyle(&changed);
+        self.restyle(&changed, bit);
     }
 
     /// Move a state bit from one node to another (no ancestors, like :focus).
     fn set_state_chain_single(&mut self, old: Option<NodeId>, new: Option<NodeId>, bit: u32) {
         let changed = self.update_bits(old.into_iter().collect(), new.into_iter().collect(), bit);
-        self.restyle(&changed);
+        self.restyle(&changed, bit);
     }
 
     fn chain(&self, node: Option<NodeId>) -> Vec<NodeId> {
@@ -477,10 +493,17 @@ impl Ui {
     }
 
     /// Only stylesheets react to state (:hover etc.): restyle the nodes whose
-    /// state changed and their subtrees, nothing else.
-    fn restyle(&mut self, changed: &[NodeId]) {
-        if !changed.is_empty() && self.style_index.is_some() {
-            self.frame.invalidate_style_of(changed);
+    /// `bit` state changed and that some rule can react to, with their
+    /// subtrees. Pressing gives :active to the whole ancestor chain, but
+    /// usually only the pressed button has an :active rule.
+    fn restyle(&mut self, changed: &[NodeId], bit: u32) {
+        let Some(index) = &self.style_index else { return };
+        if changed.is_empty() {
+            return;
+        }
+        let dirty = crate::frame::state_sensitive(&self.ctx, index, &self.input.states, changed, bit);
+        if !dirty.is_empty() {
+            self.frame.invalidate_style_of(&dirty);
         }
     }
 
@@ -601,7 +624,7 @@ impl Ui {
     /// Send the action of the nearest handler at or above `node`.
     fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
-            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
         }
     }
 }

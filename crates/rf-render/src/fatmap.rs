@@ -183,6 +183,9 @@ impl FatmapRenderer {
             }
             fm::fm2d_clear(ctx, clear);
             fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
+            // The open `PushTransform`s: logical pixels inside each one to
+            // device pixels. Empty for nearly every command.
+            let mut transforms: Vec<Transform> = Vec::new();
 
             for cmd in &list.cmds {
                 match cmd {
@@ -231,7 +234,11 @@ impl FatmapRenderer {
                             let Some(gp) = entry else { continue };
                             let k = g.size / font.metrics().units_per_em.max(1) as f32;
                             // snap the baseline to the device pixel grid: crisper text
-                            let y = (g.y * scale).round() / scale;
+                            let y = match transforms.last() {
+                                None => (g.y * scale).round() / scale,
+                                Some(t) if crate::is_axis_aligned(t) && t[3] != 0.0 => ((t[3] * g.y + t[5]).round() - t[5]) / t[3],
+                                Some(_) => g.y, // rotated: there is no pixel row to sit on
+                            };
                             let m = fm::fm_affine { a: k, b: 0.0, c: 0.0, d: -k, e: g.x, f: y };
                             fm::fm2d_path_add_path(run.0, gp.0, &m);
                             glyph_count += 1;
@@ -244,7 +251,10 @@ impl FatmapRenderer {
                         let id = path.id();
                         let entry = self.paths.entry(id).or_insert_with(|| (build_path(&path.verbs), 0));
                         entry.1 = self.frame;
-                        let t = transform.map(|v| v * scale);
+                        let t = match transforms.last() {
+                            None => transform.map(|v| v * scale),
+                            Some(outer) => crate::mul(outer, transform),
+                        };
                         draw_path(ctx, &entry.0, &t, fill.as_ref(), stroke.as_ref(), &mut keep_paints);
                     }
                     Cmd::PushClip { rect, radius } => {
@@ -259,6 +269,19 @@ impl FatmapRenderer {
                         fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
                     }
                     Cmd::PopClip => fm::fm2d_restore(ctx),
+                    Cmd::PushTransform { transform: t, .. } => {
+                        fm::fm2d_save(ctx);
+                        fm::fm2d_transform(ctx, t[0], t[1], t[2], t[3], t[4], t[5]);
+                        let outer = transforms.last().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
+                        transforms.push(crate::mul(&outer, t));
+                    }
+                    Cmd::PopTransform => {
+                        if transforms.pop().is_some() {
+                            fm::fm2d_restore(ctx);
+                        }
+                    }
+                    // a render target without CPU pixels: only a GPU can show it
+                    Cmd::Image { image, .. } if image.pixels.is_empty() => {}
                     Cmd::Image { rect, image } => {
                         let frame = self.frame;
                         let entry = self.images.entry(image.id()).or_insert_with(|| (0, Surface::new(image.width.max(1), image.height.max(1)), frame));
@@ -278,10 +301,12 @@ impl FatmapRenderer {
                         fm::fm2d_draw_image_scaled(ctx, entry.1.raw, rect.x, rect.y, rect.width, rect.height);
                     }
                     Cmd::Shadow { rect, radius, blur, color } => {
-                        // device pixels; the box is snapped to whole pixels (a blur hides it)
+                        // The shadow is an image in device pixels. Its box is snapped to
+                        // whole pixels (a blur hides it), unless a transform moves it anyway.
                         let sigma = crate::shadow::sigma(blur * scale);
                         let reach = crate::shadow::reach(sigma).ceil();
-                        let (x0, y0) = ((rect.x * scale).round(), (rect.y * scale).round());
+                        let snap = |v: f32| if transforms.is_empty() { v.round() } else { v };
+                        let (x0, y0) = (snap(rect.x * scale), snap(rect.y * scale));
                         let (bw, bh) = ((rect.width * scale).round().max(1.0), (rect.height * scale).round().max(1.0));
                         let (w, h) = ((bw + 2.0 * reach) as u32, (bh + 2.0 * reach) as u32);
                         let r = radius * scale;
@@ -293,7 +318,11 @@ impl FatmapRenderer {
                         let entry = self.shadows.entry(key).or_insert_with(|| (shadow_image(w, h, reach, r, sigma, *color), frame));
                         entry.1 = frame;
                         fm::fm2d_save(ctx);
-                        fm::fm2d_reset_transform(ctx);
+                        match transforms.last() {
+                            None => fm::fm2d_reset_transform(ctx),
+                            // the image's pixels are logical pixels times `scale`
+                            Some(t) => fm::fm2d_set_transform(ctx, t[0] / scale, t[1] / scale, t[2] / scale, t[3] / scale, t[4], t[5]),
+                        }
                         fm::fm2d_draw_image(ctx, entry.0.raw, x0 - reach, y0 - reach);
                         fm::fm2d_restore(ctx);
                     }
@@ -508,6 +537,29 @@ mod tests {
         assert_eq!(s.pixel(11, 30), 0xFF00_FF00, "border");
         assert_eq!(s.pixel(30, 50), 0xFF00_00FF, "inside clip");
         assert_eq!(s.pixel(70, 50), 0xFFFF_0000, "outside clip");
+    }
+
+    #[test]
+    fn transforms_compose_and_turn_clips() {
+        let mut s = Surface::new(100, 100);
+        let mut dl = DisplayList::new();
+        // a quarter turn around (50, 50), then twice the size around the same point
+        dl.push_transform([0.0, 1.0, -1.0, 0.0, 100.0, 0.0], false);
+        dl.push_transform([2.0, 0.0, 0.0, 2.0, -50.0, -50.0], false);
+        dl.rect(Rect::new(50.0, 40.0, 20.0, 4.0), 0.0, Fill::Solid(0xFFFF_0000)); // right of the center: ends up below it
+        dl.push_clip(Rect::new(30.0, 50.0, 10.0, 10.0), 0.0);
+        dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_00FF));
+        dl.pop_clip();
+        dl.pop_transform();
+        dl.pop_transform();
+        dl.rect(Rect::new(0.0, 0.0, 4.0, 4.0), 0.0, Fill::Solid(0xFF00_FF00)); // no transform again
+        let mut r = FatmapRenderer::new(1);
+        r.render(&dl, &FontCollection::new(), &mut s, 1.0, 0xFF00_0000);
+        assert_eq!(s.pixel(66, 70), 0xFFFF_0000, "the turned, scaled rect");
+        assert_eq!(s.pixel(70, 40), 0xFF00_0000, "not where it was");
+        assert_eq!(s.pixel(40, 20), 0xFF00_00FF, "the clip turned and grew too");
+        assert_eq!(s.pixel(20, 20), 0xFF00_0000);
+        assert_eq!(s.pixel(2, 2), 0xFF00_FF00);
     }
 
     #[test]

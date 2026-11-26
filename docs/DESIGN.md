@@ -36,7 +36,9 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-layout     flexbox (grid later)
   rf-text       fonts · shaping · line breaking · hit testing
   rf-markup     HTML/CSS subset (milestone 2)
-  rf-widgets    dock, tree, list, timeline… built on the public API only
+  rf-widgets    dock, tree, list, forms… built on the public API only
+  rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
+  rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
   fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
@@ -158,6 +160,51 @@ A scriptable editor is one use case, not the product. The core supports it with:
   click and drag, scrolling to keep the caret visible, and `on-change` /
   `on-submit` actions. The app owns the clipboard (`selected_text`,
   `insert_text`).
+- `textarea` (a kind of `input`): a multi-line text field. Both share one
+  editing core (`edit.rs`); an input is a field with one line.
+  - Text: lines wrap to the width (`white-space: nowrap` or `pre` keeps
+    each line on one line and scrolls sideways); line breaks are kept;
+    pasted CR LF and CR become LF; tabs are kept. It does not grow with its
+    text (default 10 em by 3 lines): size it with CSS. It scrolls
+    (`overflow: scroll` by default, with the normal scrollbar and wheel),
+    and the view follows the caret after a move or an edit, not after the
+    wheel.
+  - Keys: Enter makes a new line (Ctrl+Enter sends `on-submit`; in an
+    input Enter submits). Up/Down move by visual line and keep the x.
+    Home/End go to the visual line's ends (End on a wrapped line stops
+    before the space it wraps at), Ctrl+Home/End to the text's ends.
+    PageUp/PageDown move and scroll by a view. Ctrl+Left/Right and
+    Ctrl+Backspace/Delete work by word (runs of letters, of punctuation,
+    and spaces). Shift extends every move. Tab types a tab when
+    `tab-inserts` is set (Shift+Tab, or Escape then Tab, still leaves);
+    otherwise it moves the focus.
+  - Mouse: a double click selects a word, a triple click a line, and a
+    drag after them extends by words or lines. A drag selection outside
+    the field scrolls it, faster the further out the pointer is
+    (`is_animating` stays true meanwhile).
+  - Undo: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Typing at one place (and
+    Backspace or Delete runs) merge into one step; a caret move, Enter or a
+    paste starts a new one. A step stores only the replaced and inserted
+    text, so a big text costs nothing extra; 500 steps per field. When the
+    app sets the text itself, the history no longer fits and is dropped.
+  - Painting: the selection is drawn per line, and a selected line break
+    reaches to the right edge (like code editors). The IME composition sits
+    at the caret on any line, underlined; `ime_area` follows it.
+  - Accessibility: role `textbox` with `multiline` set.
+  - Speed: the text is laid out per paragraph (`rf_text::TextBlock`).
+    After an edit the old and new text are compared from both ends, and only
+    the paragraphs in between are laid out again; the others are shared
+    (those after the change just move). The last two layouts are kept, so
+    undoing a big change is fast too. Only the lines in view are drawn.
+    Many paragraphs to lay out (a new text, a new width) are shared out
+    over threads. 10,000 lines (500 KB, Ryzen, release, `--example notes`):
+    first layout or a width change about 6 ms (35 ms on one thread),
+    typing about 0.2 ms per key (edit, layout and display list), a caret
+    move or a wheel step about 0.003 ms, select all about 0.03 ms, undo of
+    replacing everything about 0.25 ms.
+  - Not yet: rich text and boxes inside text fields, raw text inside
+    `<textarea>` in markup (set `text`), a caret that remembers which side
+    of a wrap it is on, bidirectional text.
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
@@ -173,12 +220,24 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - Paint-only changes (hover colors, color transitions, theme colors) keep the
   layout: styles are recomputed, and layout runs only if a layout-relevant
   value changed.
+- A changed property restyles only what it can reach. Most properties
+  (`left`, `width`, `text`, a widget's `value`) give a new style to their
+  node only. The whole subtree is restyled when the children can see the
+  change: a property they inherit (`color`, `font-size`), `class`, `id`,
+  `checked`, `disabled`, `pointer-events`, a property that a stylesheet
+  reads with `[attr]`, a new or removed child, a state change (`:hover`),
+  or a running animation. So moving or sizing a box with a thousand nodes
+  inside costs one style, not a thousand (`FrameStats::styled` counts them).
+- Press, release and click actions carry the modifier keys, like key and
+  drag actions. `Ui::modifiers` gives them for wheel events. Function keys
+  are `Key::F(n)`.
 
 ### 2.4.3 Accessibility
 
 `Ui::accessibility_tree()` builds the semantic tree once, the same on every
 OS:
-- **Roles** come from `role`, or are inferred: `input` is a textbox, a node
+- **Roles** come from `role`, or are inferred: `input` is a textbox
+  (`textarea` too, marked `multiline`), a node
   with `on-click` is a button, `repeat` is a list, and text is text.
 - **Names** come from `label` (or `label-key`). Without one, a node with a
   value (sliders, spin buttons, text fields) is named by the text just
@@ -191,6 +250,9 @@ OS:
   not listed again as children.
 - **Each entry also has** the text field value, bounds, focus and disabled
   state, and the actions the node supports.
+- **Trees**: the roles `tree` and `treeitem`, and the properties `level`
+  (1 for top-level items), `expanded` (`none`, `true`, `false`) and
+  `selected` on any node. The `tree-view` widget sets them on its rows.
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -263,9 +325,78 @@ without old quirks such as floats or table layout.
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
 - **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
-- **Planned:** CSS Nesting; `calc()`; units `em`, `rem`, `%`,
-  `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
+- **Also now:** `transform` and `transform-origin`:
+  - Functions: `translate`, `translateX`, `translateY` (px or % of the
+    node's own size), `rotate` (deg, rad, turn, grad), `scale`, `scaleX`,
+    `scaleY`; up to four in a list, applied as in CSS. `matrix`, `skew` and
+    3D functions give a warning and no transform.
+  - It changes painting and hit testing, never layout. A press hits a node
+    by its transformed shape; action coordinates stay screen coordinates.
+  - It animates with `transition` and `@keyframes`. Lists with the same
+    functions blend function by function, and `none` blends with any list.
+    Lists with different functions switch at the end (CSS would blend the
+    matrices).
+  - A transform that only moves is an offset, like scrolling: boxes still
+    snap to the pixel grid. Inside a rotation or a scale nothing snaps.
+  - Cost: a node without a transform pays one property lookup when it is
+    styled, and nothing when it is painted (§4).
+  - Not handled: `transform-origin` does not animate; code that reads a
+    node's box (debug overlay, accessibility bounds, widgets that place
+    popups or follow the pointer) sees the box before the transform.
+- **Also now:** code reads custom properties with `Ui::css_var(node,
+  "--name")`, so palettes for canvas drawings or a terminal live in CSS.
+- **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
+
+### 2.7 The timeline (rf-timeline)
+
+A timeline editor in the style of After Effects and Final Cut Pro. It is
+a crate of its own on top of renderfi and rf-widgets, with no access to
+the engine, and shows that the public API is enough for an editor of this
+size.
+
+- **Model.** `Timeline` > `Track` (a layer, an audio clip, a video clip)
+  > `Property` > `Keyframe`. It has no UI types. A key has a time, up to
+  four values, an interpolation into and out of it (linear, bezier, easy
+  ease, hold, auto bezier) and bezier handles. `Property::evaluate(time)`
+  gives the values; every interpolation is a cubic bezier segment with
+  handles that follow from its kind, so the curve drawn in the graph is
+  exactly the curve evaluated.
+- **View.** `TimelineView` builds the nodes for a model and edits the
+  model on input. Like `Widgets` it has `input`, `handle` and `frame`,
+  and it reports what happened as events (playhead, keys, selection...).
+- **Time is percent.** Bars, clips and keys are placed in percent inside
+  a few boxes that are as wide as the whole timeline at the current zoom
+  (`tl-scaled`). Zoom and pan set `left` and `width` of these boxes and
+  the range of the ruler; no key is touched and only those boxes get new
+  styles.
+- **State is paint.** Selected keys, rows and switches use `checked`
+  (`:checked` in CSS); hover uses `:hover`. Neither needs a layout.
+- **Dense things are canvases.** A waveform is one filled shape with a
+  point per pixel column, read from a pyramid of sample peaks
+  (`Audio::min_max`), drawn for the part in view and half a view on each
+  side. The graph editor draws grid, curves and handle lines on one
+  canvas; only keys and handles are nodes (to hover and drag). Film strips
+  have image nodes only for the pictures in view. A new drawing is a
+  repaint.
+- **Colors of drawings come from CSS.** Code reads the computed `color`
+  of small nodes (`tl-c-grid`, `tl-c-curve-0`, ...), so themes also reach
+  what is drawn in code.
+- **One layout per step.** After the view sets widget properties (a value
+  field, the ruler's range) it calls `Widgets::sync` for that widget at
+  once, so the next layout already shows the result.
+
+- **The time axis has no UI.** `TimeAxis` holds the whole range and the
+  part in view, and does the math: zoom at a pixel, pan, the scrollbar
+  thumb, the box that stands for the whole range. Other views with a
+  time axis can use it.
+
+Measured with 400 keys in 30 rows (1592 nodes, release): hover 0.15 ms
+(no layout), scrub 0.54 ms, pan 0.47 ms, zoom 0.49 ms, dragging a key
+0.46 ms; a zoom step with three waveforms on screen 0.23 ms of layout
+plus 0.1 ms for the new drawings. A layout always walks the whole tree
+(about 0.3 us per node); a layout that only visits what changed is the
+next step for the core.
 
 ## 3. The C ABI and the spec
 
@@ -308,8 +439,26 @@ older or equal minor version.
 ## 4. Rendering
 
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
-  rounded), borders, glyph runs and clips. Shadows, images, paths and layers
-  come next. Every backend consumes the same list.
+  rounded), borders, glyph runs, paths, images, shadows, clips and
+  transforms. Layers come next. Every backend consumes the same list.
+- **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
+  in an affine transform; groups nest. A list without them is drawn exactly
+  as before, at the same speed.
+  - fatmap applies the transform to its canvas.
+  - On the GPU the group's entry in the clip table carries the matrix.
+    Rectangles, borders, shadows and images stay in their own pixels: the
+    vertex shader moves the corners, the fragment shader maps each pixel
+    back and evaluates the shape there, so edges are sharp at any angle.
+  - Glyphs and paths: for a transform that stays, fatmap draws them for
+    that exact transform (sharp, cached). The display list marks a transform
+    that is animating; its glyphs and paths reuse the untransformed sprites
+    with bilinear filtering, so an animation draws no new sprites.
+  - The fragment shader is compiled twice from one source. Batches with a
+    transform use the variant with the transform code; all others use the
+    plain one. (The code alone made every pixel about 10% slower, used or
+    not.) A frame with a transform needs no extra draw call.
+  - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
+    nested transforms).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
   the system C compiler (no `cc` crate). It renders deterministically on every
   thread count and SIMD level, which makes it the reference for golden tests,
@@ -338,6 +487,57 @@ older or equal minor version.
   browsers, on every backend, so CPU and GPU screenshots match.
 - **Android.** The GPU surface is lost whenever the app goes to the background,
   so every GPU resource must be rebuildable from CPU-side data.
+
+### 4.0 Render targets, custom renderers and 3D
+
+A **render target** is a named texture the GPU backend owns. `<image
+src="name"/>` shows it exactly like app pixels (fit, clip, corner radius),
+so the UI does not care where the pixels come from.
+
+- **UI side** (`renderfi/src/targets.rs`): `Ui::create_target(name, w, h)`
+  (device pixels) makes the image of the target. In the display list it is
+  a normal `Cmd::Image` whose image is `Image::target(name, w, h)`: no new
+  command, no new paint code.
+- **Backend side** (`rf_render::gpu::RenderTargets`, the same trait for
+  Vulkan, D3D12 and Metal): the backend makes the texture when a frame
+  shows the target, and makes it again when the size changes. The shared
+  builder emits one `KIND_TARGET` quad; its batch names the target where a
+  color page would be, so the UI shader gets one more branch and no new
+  pipeline.
+- **Ways to fill a target:**
+  1. *A display list* (UI to texture: thumbnails, cached panels, effects):
+     `render_to_target(name, list, ...)`. From the UI:
+     `Ui::render_node_to_target(name, node, ...)` paints one subtree. The
+     CPU renderer draws such waiting lists itself in `render_into`; a GPU
+     app takes them with `Ui::take_target_jobs` and calls
+     `run_target_job` for each.
+  2. *A 3D scene* with the built-in pipeline: `set_target_scene(name,
+     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera and a list of
+     draw calls (mesh, model matrix, color, lit or unlit). The CPU
+     (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x MSAA,
+     depth, one light) draw the same scene to the same picture, so an app
+     writes its view code once (`apps/modeler/src/views.rs`).
+  3. *App code* (bring your own engine): `set_target_renderer(name,
+     callback)`. The callback gets the backend's native handles. On Vulkan
+     that is `rf_vulkan::TargetPass`: instance, physical device, device,
+     queue family, the frame's command buffer, the target's image, view,
+     format and size, and the frame index. Each backend has its own pass
+     type (the trait's `Pass`); the rest of the API is the same everywhere.
+- **Dirty targets.** A scene or a callback runs only in a frame that shows
+  its target while the target is dirty (`mark_target_dirty`, a new scene,
+  a new size). It runs inside the frame's command buffer, before the UI
+  pass. A frame without dirty targets does no target work, and a UI
+  without targets pays nothing.
+- **Vulkan details.** The texture is a color attachment while it is filled
+  and is moved to the shader-read layout before the UI pass, with barriers
+  that pass the validation layer's synchronization checks. The 3D pipeline
+  shares one multisampled color and depth image between all targets and
+  resolves into the target's texture.
+- **C API:** `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and
+  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**: the
+  C API has no GPU backend yet, so there is nothing that could call it.
+  When it gets one, the callback will be a function pointer plus user
+  data, with one pass struct per backend.
 
 ### 4.1 fatmap API v2 (planned)
 
@@ -370,7 +570,10 @@ Before committing to the batched UI path, benchmark a mock modeler frame at 4K
   GPOS and `kern` kerning, and collections;
 - rich text spans, font fallback, simplified UAX #14 line breaking, alignment,
   hit testing and caret positions;
-- inline boxes (`layout_inline`): room for boxes that flow in the text.
+- inline boxes (`layout_inline`): room for boxes that flow in the text;
+- `TextBlock`: one layout per paragraph, stacked, with carets, hit testing,
+  visual lines and the paragraphs in a band (text fields use it so an edit
+  lays out one paragraph and painting skips what is out of view).
 
 Gaps:
 
@@ -393,7 +596,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 | tier | allowed |
 |---|---|
 | core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
-| optional features | small pure-Rust crates such as `harfrust` and AccessKit; image decoders |
+| optional features | small pure-Rust crates such as `harfrust` and AccessKit (image decoders are our own: `rf-image`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
 **Platforms**: Windows, macOS, Linux, iOS and Android.
@@ -424,10 +627,54 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
 
-**Images**: the core accepts decoded pixels and a decoder interface registered at
-runtime. Pandite's SIMD codecs (`github.com/xls/pandite`) can plug in as an
-optional decoder provider. They are not in the core because they depend on about
-20 crates.
+### 6.2 Image files
+
+`rf-image` decodes image files with no dependencies. Its design follows
+pandite (`github.com/xls/pandite`, same author), and several of its codecs
+are ported from pandite.
+
+- **Providers.** Each format is a `DecoderProvider`: an id, a name, its
+  extensions, `sniff` (the first 64 bytes), `probe` (size without
+  decoding) and `decode` (with a `CancelToken`). `EncoderProvider` is the
+  same for writing (BMP only so far). A new format is a new provider.
+- **Registry.** `Registry::standard()` holds the built-in providers. A file
+  is matched by its signature first and its extension second (TGA has no
+  signature). A provider with the same id replaces the old one;
+  `add_decoder_first` puts an app's decoder before the others. If a
+  provider answers `Unsupported`, the next matching one is tried, so an app
+  decoder can handle only some variants. A panic in a provider becomes an
+  error.
+- **Output.** Premultiplied 0xAARRGGBB, upright (EXIF orientation applied),
+  the `rf_render::Image` layout, so pixels go to `set_image` without a copy.
+  16-bit and float formats are reduced to 8 bits (sRGB).
+- **Safety.** No `unsafe`. Every length and offset is checked, sizes are
+  limited (65535 per side, 2^30 pixels) and checked against the file size
+  before large allocations. A fuzz test mutates valid files of every format
+  with a fixed seed.
+- **Speed.** JPEG: entropy decoding on one thread, then the inverse DCT
+  (f32, skips zero coefficients) and the colour conversion on all cores.
+  PNG: a table-driven inflate, then the filters, then the colour conversion
+  on all cores. 4000 x 3000 JPEG (q90, noisy): about 55 ms baseline,
+  170 ms progressive (libjpeg-turbo with SIMD: 53 ms and 166 ms). A
+  2000 x 1500 RGB PNG: 22 to 28 ms (inflate is about 20 ms of it).
+- **renderfi.** `Ui::load_image`, `load_image_file` (C: `rfLoadImage`)
+  decode on the calling thread. `load_image_async` and
+  `load_image_file_async` decode on up to 4 worker threads; the result is
+  shown at the next `update`, and the latest load or `set_image` of a name
+  wins. `set_image_loaded_callback` lets an event loop wake up. Errors are
+  returned and reported by `take_warnings`.
+
+| id | formats |
+|---|---|
+| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation |
+| `jpeg` | baseline, extended and progressive Huffman, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation |
+| `bmp`, `ico` | 1 to 32 bits, RLE4/8, bit fields, OS/2 headers, PNG or JPEG inside; ICO and CUR |
+| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed and BC1 to BC5 |
+
+Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
+ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
+TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
+later, for example by porting more of pandite.
 
 ## 7. Acceptance apps
 
@@ -437,6 +684,12 @@ optional decoder provider. They are not in the core because they depend on about
    Milestone 1 renders its static layout: `cargo run --release -p renderfi --example modeler`.
 2. **Pandite port**: tests huge textures, a virtualized thumbnail strip, HDR,
    and decoding without blocking the UI.
+3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
+   per visible row with a `span` per color run, absolute boxes for cell
+   backgrounds, lines and the cursor; only changed rows are touched.
+   200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
+   (plain lines) to 4 ms (a new color every 4 cells); see
+   `cargo run --release -p vterm --example bench`.
 
 ## 8. Performance targets (checked by benches)
 
@@ -465,15 +718,17 @@ optional decoder provider. They are not in the core because they depend on about
    - block flow and Grid, pixel snapping
    - accessibility tree, debug overlay
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
-     number field, colour picker, tooltip)
+     number field, colour picker, tooltip, time ruler, tree-view)
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**
 
-4. **3D**: the `viewport-3d` node. An app renderer draws into a texture the
-   UI composites: Vulkan first, fatmap's fm3d for the CPU path.
-5. **Data-heavy widgets**: a virtualized tree (outliner), the
-   reflection-generated inspector, timeline and curve editor.
+4. **3D**: render targets, the built-in 3D pipeline and custom renderers
+   are done on Vulkan (§4.0), with fatmap's fm3d as the CPU path. Open:
+   the native callback in the C API, and D3D12 and Metal.
+5. **Data-heavy widgets**: the reflection-generated inspector, timeline
+   and curve editor. The virtualized tree (`tree-view`, the modeler's
+   outliner) is done.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
@@ -481,6 +736,25 @@ optional decoder provider. They are not in the core because they depend on about
    - more platform layers
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
+8. **Developer tools** (like a browser's devtools, built with renderfi and
+   opened from any app). Real time: the panels follow the running app
+   live — tree changes, property and style changes, animations and
+   :hover/:active states show as they happen, and edits apply at once.
+   They subscribe to the engine's change tracking (node dirty bits,
+   layout and paint versions), so only what changed is refreshed and
+   inspecting a big tree stays cheap.
+   - **Elements:** the live node tree (tree-view), with hover-to-highlight
+     and pick-an-element, and edits to properties in place (reflection).
+   - **Styles:** the matched CSS rules per node in cascade order, with
+     overridden declarations crossed out, computed values, `var()` values,
+     and live editing of rules and of the stylesheet slots.
+   - **Box model:** margin, border, padding and content, with layout
+     sizes.
+   - **Accessibility:** the accessibility tree.
+   - **Other panels:** animations and transitions (scrub and slow down),
+     data bindings and the data store, a console for warnings, and the
+     profiler (rf-profiler) as one tab.
+   - **Remote:** inspecting an app in another process over a socket.
 
 Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 
@@ -490,8 +764,24 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | Hover move | about 0.01 ms |
 | Dock tab drag | about 0.1 ms per move |
 | GPU frame | about 0.1 ms (one draw call) |
+| GPU frame with the four 3D views drawn again (4x MSAA) | about 0.22 ms at 1600 x 1000, 0.6 ms at 3200 x 2000 |
+| The four 3D views on the CPU (soft3d, 4x MSAA) | about 5.6 ms at 1600 x 1000, 19 ms at 3200 x 2000 |
 | Scrolling a 100k-row virtual list | about 0.14 ms per step |
 | Idle | zero work |
+
+`tree-view` with 100,000 items ten levels deep, all open (a 400x800
+view, 49 row nodes; `cargo run --release -p rf-widgets --example
+tree_bench`; each step includes the update and a new display list):
+
+| Operation | Time |
+|---|---|
+| First frame (flatten 100k items, build rows) | about 1.6 ms |
+| Wheel scroll step (60 px) | about 0.17 ms |
+| Jump to any scroll position | about 0.6 ms |
+| Click to select | about 0.42 ms (a click on a plain box: 0.34 ms) |
+| Up / Down key | about 0.15 ms |
+| Collapse or expand an item with 90,000 rows inside | about 0.7 ms |
+| Filter on or off | about 0.8 ms |
 
 ## 10. Build notes
 
@@ -504,3 +794,8 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
   uses the generated Python binding.
 - `scripts/compile_shaders.sh` rebuilds the SPIR-V after a shader change (the
   `.spv` files are checked in).
+- Vulkan tests with the validation layer and its synchronization checks:
+  `RF_VULKAN_VALIDATION=1 VK_LAYER_VALIDATE_SYNC=1
+  VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1 cargo test --release -p rf-vulkan`.
+  The last variable makes the layer also check what shaders read (render
+  targets are read by the UI shader); it is off by default.

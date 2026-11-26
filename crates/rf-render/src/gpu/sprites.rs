@@ -21,6 +21,7 @@ use std::hash::{Hash, Hasher};
 pub const SUBPIXEL_STEPS: i32 = 4;
 
 /// Split a device coordinate into a whole pixel and a subpixel step.
+#[inline]
 pub fn split_subpixel(v: f32) -> (i32, u8) {
     let q = (v * SUBPIXEL_STEPS as f32).round() as i32;
     (q.div_euclid(SUBPIXEL_STEPS), q.rem_euclid(SUBPIXEL_STEPS) as u8)
@@ -47,6 +48,17 @@ pub struct GlyphKey {
     /// Bits of the size in device pixels per em.
     pub size: u32,
     pub sub_x: u8,
+}
+
+/// A glyph drawn for one transform (rotated or scaled text that stays).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TransformedGlyphKey {
+    pub font: FontId,
+    pub glyph: GlyphId,
+    /// Bits of the 2x2 part of the device transform times the size in pixels per em.
+    pub linear: [u32; 4],
+    /// Position within the pixel, x and y.
+    pub sub: [u8; 2],
 }
 
 type FillPaint = (Paint, FillRule);
@@ -197,6 +209,7 @@ type ImageKey = (u64, u64, u32, u32);
 pub struct Sprites {
     atlas: Atlas,
     glyphs: FastMap<GlyphKey, Sprite>,
+    transformed_glyphs: FastMap<TransformedGlyphKey, Sprite>,
     paths: FastMap<PathKey, Sprite>,
     /// Font outlines in font units (y up). `None`: the glyph has no outline.
     outlines: FastMap<(FontId, GlyphId), Option<Shape>>,
@@ -217,6 +230,7 @@ impl Sprites {
         Sprites {
             atlas: Atlas::new(page_size),
             glyphs: FastMap::default(),
+            transformed_glyphs: FastMap::default(),
             paths: FastMap::default(),
             outlines: FastMap::default(),
             shapes: FastMap::default(),
@@ -249,6 +263,7 @@ impl Sprites {
     /// Forget every sprite and free the atlas. Font outlines are kept.
     pub fn reset(&mut self) {
         self.glyphs.clear();
+        self.transformed_glyphs.clear();
         self.paths.clear();
         self.images.clear();
         self.atlas.reset();
@@ -304,27 +319,42 @@ impl Sprites {
     }
 
     /// The sprite of a glyph. The origin is the pen position, snapped.
+    #[inline]
     pub fn glyph(&mut self, key: GlyphKey, fonts: &FontCollection) -> Sprite {
         if let Some(s) = self.glyphs.get(&key) {
             return *s;
         }
-        let sprite = self.draw_glyph(key, fonts).unwrap_or_default();
+        let size = f32::from_bits(key.size);
+        let sprite = self.draw_glyph(key.font, key.glyph, [size, 0.0, 0.0, size], [key.sub_x, 0], fonts).unwrap_or_default();
         self.glyphs.insert(key, sprite);
         sprite
     }
 
-    fn draw_glyph(&mut self, key: GlyphKey, fonts: &FontCollection) -> Option<Sprite> {
-        let font = fonts.get(key.font)?;
-        let k = f32::from_bits(key.size) / font.metrics().units_per_em.max(1) as f32;
-        let outline = self.outlines.entry((key.font, key.glyph)).or_insert_with(|| {
+    /// The sprite of a glyph seen through a transform. The origin is where
+    /// the pen position lands, snapped.
+    pub fn transformed_glyph(&mut self, key: TransformedGlyphKey, fonts: &FontCollection) -> Sprite {
+        if let Some(s) = self.transformed_glyphs.get(&key) {
+            return *s;
+        }
+        let sprite = self.draw_glyph(key.font, key.glyph, key.linear.map(f32::from_bits), key.sub, fonts).unwrap_or_default();
+        self.transformed_glyphs.insert(key, sprite);
+        sprite
+    }
+
+    /// Draw a glyph. `linear` maps a 1 em square (y down) to device pixels;
+    /// `sub` is the position within the pixel.
+    fn draw_glyph(&mut self, font_id: FontId, glyph: GlyphId, linear: [f32; 4], sub: [u8; 2], fonts: &FontCollection) -> Option<Sprite> {
+        let font = fonts.get(font_id)?;
+        let em = font.metrics().units_per_em.max(1) as f32;
+        let outline = self.outlines.entry((font_id, glyph)).or_insert_with(|| {
             let path = Path2D::new();
             let mut sink = ShapeSink { path: PathSink(&path), bounds: NO_BOUNDS };
-            let bounds = font.outline(key.glyph, &mut sink).then_some(sink.bounds)?;
+            let bounds = font.outline(glyph, &mut sink).then_some(sink.bounds)?;
             Some(Shape { path, bounds })
         });
         let Shape { path, bounds } = outline.as_ref()?;
         // font units are y up, device pixels are y down
-        let t = [k, 0.0, 0.0, -k, subpixel_offset(key.sub_x), 0.0];
+        let t = [linear[0] / em, linear[1] / em, -linear[2] / em, -linear[3] / em, subpixel_offset(sub[0]), subpixel_offset(sub[1])];
         let b = device_bounds(bounds, &t)?;
         let page = self.atlas.page_size() as i32;
         if b[2] - b[0] > page || b[3] - b[1] > page {

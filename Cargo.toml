@@ -11,11 +11,16 @@ members = [
     "crates/rf-capi",
     "crates/renderfi",
     "crates/rf-widgets",
+    "crates/rf-timeline",
     "crates/rf-markup",
     "crates/rf-platform",
     "crates/rf-svg",
+    "crates/rf-image",
     "crates/rf-vulkan",
+    "crates/rf-term",
+    "crates/rf-app",
     "apps/modeler",
+    "apps/vterm",
     "apps/nodegraph",
 ]
 

@@ -1,11 +1,11 @@
 //! Widget tests. Everything runs headless: load markup, feed input events,
 //! update, and look at properties, actions, layout rects and dumps.
 
-use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Rect, Ui, Value};
-use rf_widgets::{Widgets, check, color, number, select, slider};
+use renderfi::{Input, Key, Modifiers, PointerButton, Value};
+use rf_widgets::{check, color, number, select, slider};
 
-const W: f32 = 800.0;
-const H: f32 = 600.0;
+mod common;
+use common::{H, Test, W};
 
 const FORM: &str = r##"
 <box id="root" style="flex-direction: column; padding: 10; gap: 8; align-items: flex-start">
@@ -33,132 +33,6 @@ const FORM: &str = r##"
   <box id="area" on-press="area.press" style="width: 300; height: 100"/>
   <context-menu id="ctx"><menu-item on-click="ctx.a">Add</menu-item><menu-item on-click="ctx.b">Delete</menu-item></context-menu>
 </box>"##;
-
-struct Test {
-    ui: Ui,
-    w: Widgets,
-}
-
-impl Test {
-    fn new(markup: &str) -> Test {
-        let mut ui = Ui::with_threads(1);
-        rf_widgets::register(&mut ui).unwrap();
-        ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
-        let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
-        ui.set_root(root).unwrap();
-        ui.set_time(0.0);
-        ui.update(W, H);
-        let w = Widgets::new(&mut ui).unwrap();
-        let mut t = Test { ui, w };
-        t.update();
-        let warnings = t.ui.take_warnings();
-        assert!(warnings.is_empty(), "{warnings:#?}");
-        t
-    }
-
-    /// Update and let the widgets react, a few rounds (popups are placed
-    /// after their first layout, editors focused after theirs).
-    fn update(&mut self) {
-        for _ in 0..3 {
-            self.ui.update(W, H);
-            self.w.frame(&mut self.ui);
-        }
-        self.ui.update(W, H);
-    }
-
-    fn input(&mut self, event: Input) -> Vec<Action> {
-        let out = self.w.input(&mut self.ui, event);
-        self.update();
-        out
-    }
-
-    fn names(actions: &[Action]) -> Vec<String> {
-        actions.iter().map(|a| format!("{}/{}", a.name, a.event)).collect()
-    }
-
-    fn press_with(&mut self, (x, y): (f32, f32), button: PointerButton, mods: Modifiers) -> Vec<Action> {
-        let mut a = self.input(Input::PointerMove { x, y });
-        a.extend(self.input(Input::PointerDown { x, y, button, mods }));
-        a
-    }
-
-    fn press(&mut self, at: (f32, f32)) -> Vec<Action> {
-        self.press_with(at, PointerButton::Primary, Modifiers::default())
-    }
-
-    fn release(&mut self, (x, y): (f32, f32)) -> Vec<Action> {
-        self.input(Input::PointerUp { x, y, button: PointerButton::Primary })
-    }
-
-    fn click(&mut self, at: (f32, f32)) -> Vec<Action> {
-        let mut a = self.press(at);
-        a.extend(self.release(at));
-        a
-    }
-
-    fn key(&mut self, key: Key) -> Vec<Action> {
-        self.key_with(key, Modifiers::default())
-    }
-
-    fn key_with(&mut self, key: Key, mods: Modifiers) -> Vec<Action> {
-        let mut a = self.input(Input::Key { key: key.clone(), pressed: true, mods });
-        a.extend(self.input(Input::Key { key, pressed: false, mods }));
-        a
-    }
-
-    /// Press at `from`, move to `to` in steps, release.
-    fn drag(&mut self, from: (f32, f32), to: (f32, f32), mods: Modifiers) -> Vec<Action> {
-        let mut a = self.press_with(from, PointerButton::Primary, mods);
-        for i in 1..=4 {
-            let f = i as f32 / 4.0;
-            a.extend(self.input(Input::PointerMove { x: from.0 + (to.0 - from.0) * f, y: from.1 + (to.1 - from.1) * f }));
-        }
-        a.extend(self.release(to));
-        a
-    }
-
-    fn node(&self, id: &str) -> NodeId {
-        self.ui.find(id).unwrap_or_else(|| panic!("no node #{id}"))
-    }
-
-    fn rect(&self, node: NodeId) -> Rect {
-        self.ui.layout(node).expect("laid out").rect
-    }
-
-    fn center(&self, node: NodeId) -> (f32, f32) {
-        let r = self.rect(node);
-        (r.x + r.width / 2.0, r.y + r.height / 2.0)
-    }
-
-    fn at(&self, id: &str) -> (f32, f32) {
-        self.center(self.node(id))
-    }
-
-    fn popup(&self) -> Option<NodeId> {
-        self.w.popup_node()
-    }
-
-    /// The rows of the open popup list.
-    fn rows(&self) -> Vec<NodeId> {
-        let p = self.popup().expect("a popup is open");
-        let row = self.ui.context().registry().find(self.ui.context().intern("popup-item")).unwrap();
-        self.ui.context().node(p).unwrap().children.iter().copied().filter(|&c| self.ui.context().node(c).unwrap().ty == row).collect()
-    }
-
-    /// The text of a popup row.
-    fn row_text(&self, row: NodeId) -> String {
-        let kids = &self.ui.context().node(row).unwrap().children;
-        kids.iter().find_map(|&k| self.ui.get(k, "text").ok().and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.is_empty())).unwrap_or_default()
-    }
-
-    fn row_texts(&self) -> Vec<String> {
-        self.rows().into_iter().map(|r| self.row_text(r)).collect()
-    }
-
-    fn outside(&self) -> (f32, f32) {
-        (700.0, 500.0)
-    }
-}
 
 // ---- accessibility ------------------------------------------------------------
 
@@ -770,4 +644,39 @@ fn time_ruler_scrubs_and_labels() {
     // idle: nothing to do
     t.update();
     assert!(!t.w.frame(&mut t.ui), "an idle ruler makes no work");
+}
+
+#[test]
+fn time_ruler_pans_and_zooms_without_new_ticks() {
+    let mut t = Test::new(r#"<box style="flex-direction: column"><time-ruler id="r" start="0" end="100" min="0" max="1000" value="10" format="short" fps="25" on-change="frame"/></box>"#);
+    let ruler = t.node("r");
+    let ticks = t.ui.context().node(ruler).unwrap().children[0];
+    let kids = |t: &Test| t.ui.context().node(ticks).unwrap().children.clone();
+    let before = kids(&t);
+    // no ticks before `min`; the labels are seconds and frames
+    let dump = t.ui.dump_tree();
+    assert!(dump.contains("text=\"00f\"") && dump.contains("text=\"01:05f\"") && !dump.contains("text=\"-"), "{dump}");
+    // pan by a quarter of the view: the same tick nodes, the box moved
+    let x0 = t.rect(before[0]).x;
+    t.ui.set(ruler, "start", 25.0).unwrap();
+    t.ui.set(ruler, "end", 125.0).unwrap();
+    t.update();
+    assert_eq!(kids(&t), before, "panning inside the box keeps the ticks");
+    assert_eq!(t.rect(before[0]).x, x0 - 200.0);
+    // a small zoom step keeps them too
+    t.ui.set(ruler, "end", 115.0).unwrap();
+    t.update();
+    assert_eq!(kids(&t), before);
+    // far away: new ticks
+    t.ui.set(ruler, "start", 500.0).unwrap();
+    t.ui.set(ruler, "end", 600.0).unwrap();
+    t.update();
+    assert_ne!(kids(&t), before);
+    // scrubbing stops at the last frame of the timeline
+    t.ui.set(ruler, "start", 950.0).unwrap();
+    t.ui.set(ruler, "end", 1050.0).unwrap();
+    t.update();
+    let r = t.rect(ruler);
+    t.press((r.x + r.width - 2.0, r.y + 5.0));
+    assert_eq!(t.ui.get(ruler, "value").unwrap().as_f32(), Some(1000.0));
 }

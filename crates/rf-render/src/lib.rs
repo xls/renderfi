@@ -7,6 +7,7 @@
 
 mod fatmap;
 pub mod gpu;
+pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
 
@@ -99,6 +100,10 @@ impl Path {
 /// Premultiplied 0xAARRGGBB, `width * height` pixels, rows top to bottom.
 /// Backends cache an image by (`id`, `version`): updating it (`next`) keeps
 /// the id and bumps the version, so only changed images are uploaded again.
+///
+/// An image can also stand for a **render target** ([`Image::target`]): a
+/// texture the GPU backend owns and fills (a 3D view, UI drawn to a texture).
+/// It is drawn like any other image. See [`gpu::RenderTargets`].
 #[derive(Debug, PartialEq)]
 pub struct Image {
     id: u64,
@@ -106,19 +111,34 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u32>,
+    /// The name of the render target this image shows.
+    target: Option<Arc<str>>,
 }
 
 impl Image {
     /// `pixels.len()` must be `width * height` (missing pixels are transparent).
     pub fn new(width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         pixels.resize(width as usize * height as usize, 0);
-        Image { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), version: 1, width, height, pixels }
+        Image { id: Self::new_id(), version: 1, width, height, pixels, target: None }
+    }
+    fn new_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The render target `name`, `width x height` device pixels. It has no
+    /// CPU pixels: a GPU backend draws the target's texture. The CPU backend
+    /// draws it only once it got pixels (`next`).
+    pub fn target(name: &str, width: u32, height: u32) -> Image {
+        Image { id: Self::new_id(), version: 1, width, height, pixels: Vec::new(), target: Some(name.into()) }
+    }
+    /// The name of the render target this image shows, if it is one.
+    pub fn target_name(&self) -> Option<&Arc<str>> {
+        self.target.as_ref()
     }
     /// The next version of this image (same id).
     pub fn next(&self, width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
         pixels.resize(width as usize * height as usize, 0);
-        Image { id: self.id, version: self.version + 1, width, height, pixels }
+        Image { id: self.id, version: self.version + 1, width, height, pixels, target: self.target.clone() }
     }
     pub fn id(&self) -> u64 {
         self.id
@@ -157,6 +177,27 @@ pub fn mul(m: &Transform, n: &Transform) -> Transform {
         m[0] * n[4] + m[2] * n[5] + m[4],
         m[1] * n[4] + m[3] * n[5] + m[5],
     ]
+}
+
+/// The point (x, y) after `t`.
+pub fn map_point(t: &Transform, x: f32, y: f32) -> (f32, f32) {
+    (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5])
+}
+
+/// The transform that undoes `t`. `None` when `t` squashes everything into a
+/// line or a point (like `scale(0)`): nothing of it can be seen or hit.
+pub fn invert(t: &Transform) -> Option<Transform> {
+    let det = t[0] * t[3] - t[1] * t[2];
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return None;
+    }
+    let (a, b, c, d) = (t[3] / det, -t[1] / det, -t[2] / det, t[0] / det);
+    Some([a, b, c, d, -(a * t[4] + c * t[5]), -(b * t[4] + d * t[5])])
+}
+
+/// True when `t` keeps the x and y axes apart (only scales and moves).
+pub fn is_axis_aligned(t: &Transform) -> bool {
+    t[1] == 0.0 && t[2] == 0.0
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -209,6 +250,16 @@ pub enum Cmd {
     },
     PushClip { rect: Rect, radius: f32 },
     PopClip,
+    /// Draw everything up to the matching `PopTransform` through `transform`
+    /// (CSS `transform`). It maps the coordinates of the commands inside to
+    /// the coordinates around the push, so nested transforms compose. Clips
+    /// pushed inside are transformed too; clips pushed before stay as they are.
+    ///
+    /// `animating`: the transform changes from frame to frame. A backend that
+    /// keeps rasterized glyphs and paths then reuses the untransformed ones
+    /// (filtered) instead of drawing sharp ones for a transform it sees once.
+    PushTransform { transform: Transform, animating: bool },
+    PopTransform,
     /// An image scaled into `rect`.
     Image { rect: Rect, image: Arc<Image> },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
@@ -267,6 +318,12 @@ impl DisplayList {
     }
     pub fn pop_clip(&mut self) {
         self.cmds.push(Cmd::PopClip);
+    }
+    pub fn push_transform(&mut self, transform: Transform, animating: bool) {
+        self.cmds.push(Cmd::PushTransform { transform, animating });
+    }
+    pub fn pop_transform(&mut self) {
+        self.cmds.push(Cmd::PopTransform);
     }
     pub fn len(&self) -> usize {
         self.cmds.len()

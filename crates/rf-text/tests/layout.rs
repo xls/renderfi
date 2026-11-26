@@ -627,3 +627,41 @@ fn perf_layout_10k_chars() {
     println!("cmap lookup: {:?}", t.elapsed() / 100_000);
     std::hint::black_box(s);
 }
+
+#[test]
+fn text_block_stacks_paragraphs() {
+    use std::sync::Arc;
+    let fc = coll();
+    let text = "first line\n\nthe third paragraph wraps here";
+    let mut start = 0;
+    let parts: Vec<(usize, Arc<TextLayout>)> = text
+        .split('\n')
+        .map(|p| {
+            start += p.len() + 1;
+            (start - p.len() - 1, Arc::new(lay(&fc, p, Some(120.0), TextAlign::Start)))
+        })
+        .collect();
+    let whole = lay(&fc, text, Some(120.0), TextAlign::Start);
+    let b = TextBlock::new(parts);
+    assert_eq!(b.text_len, text.len());
+    assert_eq!(b.paragraphs.len(), 3);
+    assert!((b.height - whole.height).abs() < EPS, "same height as one layout");
+    // carets, hit tests and lines match the layout of the whole text
+    for i in 0..=text.len() {
+        let (x, top, h) = b.caret(i);
+        let (wx, wtop, wh) = whole.caret(i);
+        assert!((x - wx).abs() < EPS && (top - wtop).abs() < EPS && (h - wh).abs() < EPS, "caret {i}");
+        assert_eq!(b.hit_test(x, top + h * 0.5), whole.hit_test(x, top + h * 0.5), "hit test at caret {i}");
+    }
+    let third = b.line_of(text.len()).unwrap();
+    assert!(!third.soft && third.end == text.len());
+    let wrapped = b.line_of(12).unwrap();
+    assert!(wrapped.soft, "the third paragraph wraps");
+    assert_eq!((wrapped.start, wrapped.last_unit + 1), (12, wrapped.end));
+    let lines: Vec<_> = b.lines_in(0.0, b.height).map(|(_, l)| l.start).collect();
+    assert_eq!(lines, whole.lines.iter().map(|l| l.start).collect::<Vec<_>>());
+    // a band holds only what reaches into it
+    let first_h = b.paragraphs[0].layout.height;
+    assert_eq!(b.visible(first_h + 1.0, first_h + 2.0).len(), 1);
+    assert_eq!(b.lines_in(0.0, 1.0).count(), 1);
+}

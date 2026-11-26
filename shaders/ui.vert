@@ -7,10 +7,14 @@ layout(push_constant) uniform Push {
     vec2 viewport; // target size in pixels
 } push;
 
+// The clip and the transform of a group of instances (rf-render::gpu::Clip).
+// "Local pixels" are the pixels before the transform.
 struct Clip {
-    vec4 bounds; // x0 y0 x1 y1
-    vec4 round;  // x0 y0 x1 y1 of the rounded clip
-    vec4 radius; // x = corner radius of `round`
+    vec4 bounds;    // device pixels: x0 y0 x1 y1
+    vec4 round;     // local pixels: x0 y0 x1 y1 of the rounded clip
+    vec4 local;     // local pixels: the clips inside the transform
+    vec4 transform; // local to device pixels: a b c d
+    vec4 rest;      // x y = e f of the transform, z = corner radius of `round`, w = 1 with a transform
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];
@@ -36,6 +40,9 @@ layout(location = 8) flat out uint v_kind;
 layout(location = 9) flat out ivec2 v_texel; // add the pixel position to get the texel
 
 const uint KIND_RECT = 0u;
+const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
+const uint KIND_TRANSFORMED = 0x200u; // the group has a transform (set here for the fragment shader)
+const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
 
 vec4 premultiply(vec4 c) {
     return vec4(c.rgb * c.a, c.a);
@@ -50,14 +57,31 @@ void main() {
     v_border = premultiply(in_border);
     v_clip_bounds = clip.bounds;
     v_clip_round = clip.round;
-    v_clip_radius = clip.radius.x;
-    v_kind = in_clip_kind.y;
+    v_clip_radius = clip.rest.z;
+    uint kind = in_clip_kind.y;
+    // Without a transform the fragment shader gets what it always got. With
+    // one it reads the rest from the clip table itself.
+    v_kind = clip.rest.w != 0.0 ? kind | KIND_TRANSFORMED | (in_clip_kind.x << CLIP_SHIFT) : kind;
     v_texel = ivec2(in_uv) - ivec2(in_rect.xy);
 
-    // A rectangle can cover part of a pixel whose center is outside it, so
-    // its quad grows by half a pixel. Sprites sit on whole pixels.
-    float grow = v_kind == KIND_RECT ? 0.5 : 0.0;
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
-    vec2 pos = mix(in_rect.xy - grow, in_rect.zw + grow, corner);
+    vec2 pos;
+    if ((kind & KIND_LOCAL) == 0u) {
+        // A rectangle can cover part of a pixel whose center is outside it, so
+        // its quad grows by half a pixel. Sprites sit on whole pixels.
+        float grow = kind == KIND_RECT ? 0.5 : 0.0;
+        pos = mix(in_rect.xy - grow, in_rect.zw + grow, corner);
+    } else {
+        // Move the corner with the transform, then push every edge out by one
+        // pixel: soft edges and filtered sprites reach past the shape.
+        vec2 local = mix(in_rect.xy, in_rect.zw, corner);
+        vec2 ax = clip.transform.xy; // where the local x and y axes go
+        vec2 ay = clip.transform.zw;
+        vec2 ux = normalize(ax);
+        vec2 uy = normalize(ay);
+        float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1); // more when the axes lean together
+        vec2 out_dir = corner * 2.0 - 1.0;
+        pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
+    }
     gl_Position = vec4(pos / push.viewport * 2.0 - 1.0, 0.0, 1.0);
 }

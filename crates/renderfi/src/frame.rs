@@ -9,7 +9,7 @@ use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, Vert
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
 use rf_markup::{Element, StyleIndex, Vars};
-use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
+use rf_render::{DisplayList, Fill, GlyphInstance, Rect, Transform, with_opacity};
 use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -34,6 +34,8 @@ pub struct FrameStats {
     pub glyphs: usize,
     /// False when nothing changed and the previous layout was reused.
     pub relayout: bool,
+    /// Nodes that got a new style in the update (the others kept theirs).
+    pub styled: usize,
 }
 
 /// Layout result of one node.
@@ -57,11 +59,39 @@ pub struct NodeLayout {
     pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
+    /// Text fields (`input`, `textarea`): the text by paragraph, for
+    /// editing and painting. A textarea has only this, not `text`.
+    pub field: Option<Arc<rf_text::TextBlock>>,
     /// Rich text: (end byte, span node) per piece, for per-span colors.
     pub spans: Vec<(usize, NodeId)>,
     /// This node is a span inside a text node: it has no box of its own.
     pub is_span: bool,
+    /// A transition or animation is changing the `transform` in this frame.
+    pub transform_animating: bool,
 }
+
+/// How a CSS `transform` places a node and its children.
+enum Placement {
+    /// Only moved: the new offset, used like a scroll offset. Boxes still
+    /// snap to the pixel grid.
+    Offset((f32, f32)),
+    /// Turned or scaled: drawn and hit through this matrix.
+    Matrix(Transform),
+}
+
+impl NodeLayout {
+    /// The node's transform, given the offset `off` of its box (scrolling
+    /// and moves above it). `None`: no transform.
+    #[inline]
+    fn placement(&self, off: (f32, f32)) -> Option<Placement> {
+        let m = self.style.paint.transform.as_ref()?.matrix([self.rect.x - off.0, self.rect.y - off.1, self.rect.width, self.rect.height]);
+        Some(if m[..4] == [1.0, 0.0, 0.0, 1.0] { Placement::Offset((off.0 - m[4], off.1 - m[5])) } else { Placement::Matrix(m) })
+    }
+}
+
+/// What the display list does when it leaves a node (bits).
+const POP_CLIP: u8 = 1;
+const POP_TRANSFORM: u8 = 2;
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +99,6 @@ pub(crate) struct EditView {
     pub node: NodeId,
     pub caret: usize,
     pub anchor: usize,
-    pub scroll_x: f32,
     /// Byte length of an IME composition shown at the caret (0 = none).
     pub preedit: usize,
 }
@@ -101,6 +130,8 @@ pub(crate) struct FrameState {
     layout_key: (u64, u32, u32),
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
+    /// Paint this node's subtree instead of the root's (see `subtree_list`).
+    paint_root: Option<NodeId>,
     pub(crate) stats: FrameStats,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
@@ -125,6 +156,7 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    fields: crate::textfield::FieldCache,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
     /// Device pixels per logical pixel, for snapping box edges when painting.
@@ -147,7 +179,7 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
 }
 
-fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
+pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
     match (t.family, t.bold) {
         (FontFamily::Mono, _) => set.mono,
         (_, true) => set.sans_bold,
@@ -156,11 +188,11 @@ fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
 }
 
 /// One piece of a text node's content: plain text, or one rich-text span.
-struct Piece<'a> {
-    text: Cow<'a, str>,
-    style: TextStyle,
+pub(crate) struct Piece<'a> {
+    pub text: Cow<'a, str>,
+    pub style: TextStyle,
     /// The node it comes from (the text node itself, or a span child).
-    node: NodeId,
+    pub node: NodeId,
 }
 
 /// What a text node shows.
@@ -209,9 +241,9 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
 /// The widths a paragraph is laid out for: `wrap` (None: one line) and
 /// `align`, the width one-line text is aligned in (None: its own width).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Widths {
-    wrap: Option<f32>,
-    align: Option<f32>,
+pub(crate) struct Widths {
+    pub wrap: Option<f32>,
+    pub align: Option<f32>,
 }
 
 impl Widths {
@@ -222,9 +254,9 @@ impl Widths {
 
 /// Widths of a text node whose content box is `width` wide: inputs and
 /// `nowrap` text are one line (`nowrap` text still aligned in its box);
-/// other text wraps to its box.
+/// other text (textareas too) wraps to its box.
 fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Widths {
-    if is_kind(ctx, node, types.input) {
+    if types.one_line(ctx, node) {
         Widths::default()
     } else if text.nowrap {
         Widths { wrap: None, align: Some(width) }
@@ -234,7 +266,7 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 }
 
 /// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
-fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
+pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
     let spans: Vec<Span> = pieces
         .iter()
         .map(|p| Span {
@@ -257,43 +289,68 @@ fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &
 }
 
 /// Text layouts by content: the pieces' text and styles, the sizes of the
-/// boxes in the text, the alignment and the wrap width. Text that did not change is never laid out again, and nothing
-/// needs invalidating (a change makes a different key).
+/// boxes in the text, the alignment and the wrap width. Text that did not
+/// change is never laid out again, and nothing needs invalidating (a change
+/// makes a different key).
 #[derive(Default)]
 pub(crate) struct TextCache {
-    map: FastMap<u64, Vec<(String, Arc<TextLayout>)>>,
+    map: FastMap<u64, Vec<CachedText>>,
     entries: usize,
+    /// The key being built (kept to reuse its allocation).
+    key: Vec<u8>,
 }
+
+/// A text cache entry: its full key and the layout.
+type CachedText = (Box<[u8]>, Arc<TextLayout>);
 
 impl TextCache {
     fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        use std::fmt::Write as _;
         use std::hash::Hasher as _;
-        // the full key as text; its hash finds the bucket
-        let mut sig = String::with_capacity(64);
-        let _ = write!(sig, "{:?}|{}|{}|", para.align, w.wrap.map_or(u32::MAX, f32::to_bits), w.align.map_or(u32::MAX, f32::to_bits));
+        // Start-aligned text does not depend on the width it is aligned
+        // in: measuring and the final layout of `nowrap` text share one entry.
+        let w = if matches!(para.align, TextAlign::Start) { Widths { align: None, ..w } } else { w };
+        // The full key as bytes (numbers as raw bytes: no formatting, as
+        // this runs for every text node in every layout); its hash finds
+        // the bucket. Each piece has a fixed-size header with its length,
+        // so text and numbers cannot be mistaken for each other.
+        let mut sig = std::mem::take(&mut self.key);
+        sig.clear();
+        sig.push(para.align as u8);
+        sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
             let st = &p.style;
-            let _ = write!(sig, "{}|{}|{}|{}|", font_for(set, st).0, st.font_size.to_bits(), st.line_height.to_bits(), p.text.len());
-            sig.push_str(&p.text);
+            sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
+            sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
+            sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
+            sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
+            sig.extend_from_slice(p.text.as_bytes());
         }
+        // boxes after a marker no piece header can hold (a font id of u32::MAX)
+        sig.extend_from_slice(&u32::MAX.to_le_bytes());
         for b in boxes {
-            // a piece starts with a digit, so '#' cannot be mistaken for one
             let (kind, up) = match b.align {
-                InlineAlign::Baseline(up) => ('-', up),
-                InlineAlign::Top => ('t', 0.0),
-                InlineAlign::Bottom => ('b', 0.0),
+                InlineAlign::Baseline(up) => (0u8, up),
+                InlineAlign::Top => (1, 0.0),
+                InlineAlign::Bottom => (2, 0.0),
             };
-            let _ = write!(sig, "#{}|{}|{}|{kind}{}|", b.offset, b.width.to_bits(), b.height.to_bits(), up.to_bits());
+            sig.extend_from_slice(&(b.offset as u64).to_le_bytes());
+            sig.extend_from_slice(&b.width.to_bits().to_le_bytes());
+            sig.extend_from_slice(&b.height.to_bits().to_le_bytes());
+            sig.push(kind);
+            sig.extend_from_slice(&up.to_bits().to_le_bytes());
         }
         let mut h = rf_util::FastHasher::default();
-        h.write(sig.as_bytes());
+        h.write(&sig);
         let bucket = self.map.entry(h.finish()).or_default();
-        if let Some((_, tl)) = bucket.iter().find(|(k, _)| *k == sig) {
-            return tl.clone();
+        if let Some((_, tl)) = bucket.iter().find(|(k, _)| **k == *sig) {
+            let tl = tl.clone();
+            self.key = sig;
+            return tl;
         }
         let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
-        bucket.push((sig, tl.clone()));
+        bucket.push((sig.as_slice().into(), tl.clone()));
+        self.key = sig;
         self.entries += 1;
         if self.entries > 8192 {
             // simple bound: start over (the visible text is laid out again once)
@@ -317,13 +374,19 @@ impl TextCache {
 struct TextTypes {
     text: Option<TypeId>,
     input: Option<TypeId>,
+    textarea: Option<TypeId>,
     span: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), span: r.find(atoms::SPAN) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN) }
+    }
+
+    /// A one-line text field (an `input` that is not a textarea).
+    fn one_line(&self, ctx: &Context, node: NodeId) -> bool {
+        is_kind(ctx, node, self.input) && !is_kind(ctx, node, self.textarea)
     }
 }
 
@@ -413,6 +476,25 @@ fn shown_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<S
         }
     }
     (t, false)
+}
+
+/// Type names by type id, for selector matching.
+fn type_names(ctx: &Context) -> Vec<Arc<str>> {
+    std::iter::once(Arc::<str>::from(""))
+        .chain(ctx.registry().ids().map(|t| ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))))
+        .collect()
+}
+
+/// Of the nodes whose `bits` states changed, the ones some style rule can
+/// react to (see `StyleIndex::reacts_to_state`). The others need no restyle.
+pub(crate) fn state_sensitive(ctx: &Context, index: &rf_markup::StyleIndex, states: &HashMap<NodeId, u32>, nodes: &[NodeId], bits: u32) -> Vec<NodeId> {
+    let (type_names, atom_names) = (type_names(ctx), ctx.atom_names());
+    nodes
+        .iter()
+        .copied()
+        .filter(|&id| ctx.node(id).is_some())
+        .filter(|&id| index.reacts_to_state(El { ctx, id, type_names: &type_names, atom_names: &atom_names, states }, bits))
+        .collect()
 }
 
 /// Adapts a node to `rf_markup::Element` for selector matching.
@@ -633,9 +715,14 @@ impl L::LayoutTree for &Adapter<'_> {
             return None;
         }
         let set = self.font_set?;
-        let p = self.pieces(node);
         let ts = &self.computed(node)?.text;
-        let one_line = is_kind(self.ctx, node, self.types.input) || ts.nowrap;
+        if is_kind(self.ctx, node, self.types.textarea) {
+            // a textarea does not grow with its text (it scrolls): 10 em by 3 lines
+            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.font_size * ts.line_height * 3.0).ceil());
+            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+        }
+        let p = self.pieces(node);
+        let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
             (Some(w), _) => Some(w),
@@ -748,6 +835,13 @@ impl FrameState {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node)
     }
 
+    /// The CSS custom property `name` (with its `--`) in effect at `node`
+    /// after the last update.
+    pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
+        self.layout(node)?;
+        self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
+    }
+
     pub fn update(
         &mut self,
         ctx: &mut Context,
@@ -789,38 +883,38 @@ impl FrameState {
         };
 
         // names for selector matching
-        let type_names: Vec<Arc<str>> = std::iter::once(Arc::<str>::from(""))
-            .chain(ctx.registry().ids().map(|t| {
-                ctx.registry().get(t).and_then(|i| ctx.atom_name(i.name)).unwrap_or_else(|| Arc::from(""))
-            }))
-            .collect();
+        let type_names = type_names(ctx);
         let atom_names = ctx.atom_names();
 
         // 1. cascade + styles, top down. Inherited properties and CSS
         //    variables flow from parent to child.
         let cap = ctx.tree().capacity();
         let mut styles: Vec<Option<ComputedStyle>> = vec![None; cap];
-        let mut extra: Vec<(NodeId, Atom, bool)> = vec![(NodeId::NULL, Atom::NONE, false); 0];
+        // (node, cursor, ignores the pointer, transform is animating)
+        let mut extra: Vec<(NodeId, Atom, bool, bool)> = Vec::new();
         let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
         let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
+        let mut styled = 0;
         if self.vars.len() < cap {
             self.vars.resize(cap, None);
         }
         while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores, parent_dirty)) = stack.pop() {
             let i = id.index().unwrap();
-            let is_dirty = parent_dirty
-                || dirty.contains(&id)
-                || ctx.node(id).is_some_and(|n| n.dirty != 0)
-                || self.animator.is_active(id);
+            let node_dirty = ctx.node(id).map_or(0, |n| n.dirty);
+            // A state change (hover) or a running animation can reach the
+            // nodes below through selectors and inherited values. A changed
+            // property does so only when its dirty bit says so.
+            let deep = parent_dirty || dirty.contains(&id) || node_dirty & rf_core::tree::dirty::SUBTREE != 0 || self.animator.is_active(id);
+            let is_dirty = deep || node_dirty != 0;
             // clean node in a targeted restyle: keep its last style
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
             {
                 let (text, cursor, ignores, vars) = (prev.style.text, prev.cursor, prev.ignores_pointer, vars.clone());
                 styles[i] = Some(prev.style.clone());
-                extra.push((id, cursor, ignores));
+                extra.push((id, cursor, ignores, false));
                 self.order.push(id);
                 if let Some(n) = ctx.node(id) {
                     for &c in n.children.iter().rev() {
@@ -877,7 +971,7 @@ impl FrameState {
                 None => (Vec::new(), parent_vars.clone()),
             };
             let lookup = |a: Atom| sheet_values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
-            let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup);
+            let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup, &mut new_warnings);
             if id == root {
                 // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
                 if cs.layout.size.width == L::Dimension::Auto {
@@ -889,12 +983,15 @@ impl FrameState {
             }
             // set on the node, else CSS, else the node type's own default
             let explicit = |a: Atom| ctx.get_set(id, a).cloned().or_else(|| lookup(a)).or_else(|| ctx.type_default(id, a));
+            let mut transform_animating = false;
+            let no_transform = cs.paint.transform.is_none();
             match explicit(atoms::TRANSITION) {
                 Some(Value::String(t)) if !t.is_empty() => {
                     let specs = self.animator.specs(&t, &mut new_warnings);
                     let last = self.layouts.get(i).and_then(|l| l.as_ref()).map(|l| (l.rect.width, l.rect.height));
                     let r = self.animator.apply(id, &mut cs, &specs, inputs.now, last);
                     any_running |= r.any;
+                    transform_animating |= r.transform;
                 }
                 _ => self.animator.clear(id),
             }
@@ -902,8 +999,13 @@ impl FrameState {
                 Some(Value::String(a)) if !a.is_empty() => {
                     let r = self.animator.animate(id, &mut cs, &a, inputs.keyframes, inputs.now, &mut new_warnings);
                     any_running |= r.any;
+                    transform_animating |= r.transform;
                 }
                 _ => self.animator.stop_animations(id),
+            }
+            if no_transform && let Some(t) = &mut cs.paint.transform {
+                // an animation brought a transform: now its origin matters
+                t.origin = style::transform_origin(explicit(atoms::TRANSFORM_ORIGIN), &mut new_warnings);
             }
             let cursor = match explicit(atoms::CURSOR) {
                 Some(Value::Atom(c)) => c,
@@ -912,14 +1014,15 @@ impl FrameState {
             let ignores = parent_ignores
                 || matches!(explicit(atoms::POINTER_EVENTS), Some(Value::Atom(a)) if a == atoms::NONE)
                 || matches!(explicit(atoms::DISABLED), Some(Value::Bool(true)));
-            extra.push((id, cursor, ignores));
+            extra.push((id, cursor, ignores, transform_animating));
             let text = cs.text;
             styles[i] = Some(cs);
             self.vars[i] = Some(vars.clone());
             self.order.push(id);
+            styled += 1;
             if let Some(n) = ctx.node(id) {
                 for &c in n.children.iter().rev() {
-                    stack.push((c, text, vars.clone(), cursor, ignores, true));
+                    stack.push((c, text, vars.clone(), cursor, ignores, deep));
                 }
             }
         }
@@ -947,14 +1050,15 @@ impl FrameState {
                     l.style = cs;
                 }
             }
-            for (id, cursor, ignores) in extra {
+            for (id, cursor, ignores, transform_animating) in extra {
                 if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()) {
                     l.cursor = cursor;
                     l.ignores_pointer = ignores;
+                    l.transform_animating = transform_animating;
                 }
             }
             ctx.clear_dirty();
-            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, ..Default::default() };
+            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, styled, ..Default::default() };
             return self.stats;
         }
         self.layouts.clear();
@@ -968,9 +1072,9 @@ impl FrameState {
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
         // 3. absolute positions + final text layout
-        let mut extra_by_index: Vec<(Atom, bool)> = vec![(atoms::DEFAULT, false); cap];
-        for (id, c, ig) in extra {
-            extra_by_index[id.index().unwrap()] = (c, ig);
+        let mut extra_by_index: Vec<(Atom, bool, bool)> = vec![(atoms::DEFAULT, false, false); cap];
+        for (id, c, ig, moving) in extra {
+            extra_by_index[id.index().unwrap()] = (c, ig, moving);
         }
         self.layouts = vec![None; cap];
         let mut stack = vec![(root, 0.0f32, 0.0f32)];
@@ -981,6 +1085,7 @@ impl FrameState {
             let content = content_box(rect, &cs.layout);
             let mut placeholder = false;
             let mut spans = Vec::new();
+            let mut field = None;
             let text = match font_set {
                 Some(set) if is_text(id) => {
                     let style_of = |n: NodeId| {
@@ -997,15 +1102,23 @@ impl FrameState {
                         spans.push((end, p.node));
                     }
                     let w = final_widths(ctx, id, types, &cs.text, content.width);
-                    let boxes = boxes_at(&p.inlines, |c| inline.get(&c).map(|b| b.bx));
-                    let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, w);
-                    // the boxes in the text go where the text layout put them
-                    // (on whole pixels, so text inside a box stays sharp)
-                    for (&(_, c), at) in p.inlines.iter().zip(&tl.inlines) {
-                        let m = inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
-                        stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                    if is_kind(ctx, id, types.textarea) {
+                        field = p.list.first().map(|piece| self.fields.layout(ctx, fonts, &set, id, piece, &cs.text, w));
+                        None
+                    } else {
+                        let boxes = boxes_at(&p.inlines, |c| inline.get(&c).map(|b| b.bx));
+                        let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, w);
+                        if is_kind(ctx, id, types.input) {
+                            field = Some(Arc::new(rf_text::TextBlock::single(tl.clone())));
+                        }
+                        // the boxes in the text go where the text layout put them
+                        // (on whole pixels, so text inside a box stays sharp)
+                        for (&(_, c), at) in p.inlines.iter().zip(&tl.inlines) {
+                            let m = inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
+                            stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                        }
+                        Some(tl)
                     }
-                    Some(tl)
                 }
                 _ => None,
             };
@@ -1025,8 +1138,10 @@ impl FrameState {
                             ignores_pointer: true,
                             image: None,
                             placeholder: false,
+                            field: None,
                             spans: Vec::new(),
                             is_span: true,
+                            transform_animating: false,
                         });
                     }
                 }
@@ -1035,7 +1150,7 @@ impl FrameState {
                     stack.push((c, rect.x, rect.y));
                 }
             }
-            let (cursor, ignores_pointer) = extra_by_index[i];
+            let (cursor, ignores_pointer, transform_animating) = extra_by_index[i];
             let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(e)) => {
@@ -1044,19 +1159,26 @@ impl FrameState {
                 }
                 None => None,
             };
+            // a field scrolls over its text (plus room for the caret)
+            let content_size = match &field {
+                Some(b) => (rect.width - content.width + b.width + 2.0, rect.height - content.height + b.height),
+                None => (l.content_size.width, l.content_size.height),
+            };
             self.layouts[i] = Some(NodeLayout {
                 id,
                 rect,
                 content,
-                content_size: (l.content_size.width, l.content_size.height),
+                content_size,
                 style: cs,
                 text,
                 cursor,
                 ignores_pointer,
                 image,
                 placeholder,
+                field,
                 spans,
                 is_span: false,
+                transform_animating,
             });
         }
         ctx.clear_dirty();
@@ -1068,6 +1190,7 @@ impl FrameState {
             flex_micros: t_flex - t_style,
             text_micros: total - t_flex,
             relayout: true,
+            styled,
             ..Default::default()
         };
         self.stats
@@ -1189,6 +1312,27 @@ impl FrameState {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }
 
+    /// The display list of `node` and its subtree, with the node's top left
+    /// corner at 0,0 (for render targets). The frame's own list is kept.
+    pub fn subtree_list(
+        &mut self,
+        node: NodeId,
+        ctx: &Context,
+        scroll: &HashMap<NodeId, (f32, f32)>,
+        edit: Option<EditView>,
+        images: &HashMap<String, Arc<rf_render::Image>>,
+        drawings: &HashMap<String, crate::canvas::Prepared>,
+        native: Option<crate::native::PaintHook>,
+    ) -> DisplayList {
+        let (frame_list, stats) = (std::mem::take(&mut self.display_list), self.stats);
+        self.paint_root = Some(node);
+        // the kept list is empty now, so this paints
+        self.display_list(ctx, scroll, edit, images, drawings, native);
+        self.paint_root = None;
+        self.stats = stats;
+        std::mem::replace(&mut self.display_list, frame_list)
+    }
+
     pub fn display_list(
         &mut self,
         ctx: &Context,
@@ -1209,15 +1353,23 @@ impl FrameState {
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
-        if let Some(root) = ctx.root() {
-            // (node, opacity, scroll offset applied to this node, entering?)
-            let mut stack = vec![(root, 1.0f32, (0.0f32, 0.0f32), true)];
-            while let Some((id, parent_opacity, off, enter)) = stack.pop() {
+        if let Some(root) = self.paint_root.or(ctx.root()) {
+            // a subtree is painted with its top left corner at 0,0
+            let origin = self.paint_root.and_then(|n| self.layout(n)).map_or((0.0f32, 0.0f32), |l| (l.rect.x, l.rect.y));
+            // (node, opacity, offset applied to this node (scrolling and moves),
+            //  what to pop when leaving (0 = entering), snap boxes to pixels?)
+            let mut stack = vec![(root, 1.0f32, origin, 0u8, true)];
+            while let Some((id, parent_opacity, mut off, leave, mut snapping)) = stack.pop() {
                 let Some(l) = self.layout(id) else { continue };
-                if !enter {
-                    // leaving a clipping node: draw its scrollbar on top, then pop the clip
-                    self.scrollbar(&mut dl, id, off, scroll);
-                    dl.pop_clip();
+                if leave != 0 {
+                    if leave & POP_CLIP != 0 {
+                        // leaving a clipping node: draw its scrollbar on top, then pop the clip
+                        self.scrollbar(&mut dl, id, off, scroll);
+                        dl.pop_clip();
+                    }
+                    if leave & POP_TRANSFORM != 0 {
+                        dl.pop_transform();
+                    }
                     continue;
                 }
                 if l.style.layout.display == L::Display::None || l.is_span {
@@ -1228,7 +1380,19 @@ impl FrameState {
                 if op <= 0.0 {
                     continue;
                 }
-                let r = snap(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height), self.pixel_scale);
+                let mut leave = 0;
+                match l.placement(off) {
+                    None => {}
+                    Some(Placement::Offset(moved)) => off = moved,
+                    Some(Placement::Matrix(m)) => {
+                        dl.push_transform(m, l.transform_animating);
+                        leave |= POP_TRANSFORM;
+                        // turned or scaled: there is no pixel grid to snap to
+                        snapping = false;
+                    }
+                }
+                let snapped = |r: Rect| if snapping { snap(r, self.pixel_scale) } else { r };
+                let r = snapped(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height));
                 if let Some(sh) = ps.shadow {
                     let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
                     dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
@@ -1246,61 +1410,8 @@ impl FrameState {
                 let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
                 dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
                 dl.border(r, ps.border_radius, ps.border_width, border);
-                let editing = edit.filter(|e| e.node == id);
-                if let Some(t) = &l.text {
-                    let (mut cx, cy) = (l.content.x - off.0, l.content.y - off.1);
-                    let op = if l.placeholder { op * 0.45 } else { op };
-                    if let Some(e) = editing {
-                        // the field's text scrolls sideways inside its content box
-                        dl.push_clip(Rect::new(cx, cy, l.content.width, l.content.height), 0.0);
-                        cx -= e.scroll_x;
-                        if !l.placeholder {
-                            let (a, b) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
-                            if a < b {
-                                let (x0, top, h) = t.caret(a);
-                                let (x1, _, _) = t.caret(b);
-                                dl.rect(Rect::new(cx + x0, cy + top, x1 - x0, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, 0.3 * op)));
-                            }
-                        }
-                    }
-                    // one style per text node: the color comes from the current style,
-                    // so a color change does not need a new text layout
-                    let glyph = |g: &rf_text::PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: cx + g.x, y: cy + g.y, size: g.size };
-                    if l.spans.is_empty() {
-                        // one style: its current color (no new layout needed when it changes)
-                        dl.glyphs(with_opacity(l.style.text.color, op), t.glyphs.iter().map(glyph).collect());
-                    } else {
-                        // rich text: each run takes its span's current color
-                        let color_at = |cluster: usize| {
-                            let i = l.spans.partition_point(|&(end, _)| end <= cluster).min(l.spans.len() - 1);
-                            self.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
-                        };
-                        let mut run = Vec::new();
-                        let mut color = None;
-                        for g in &t.glyphs {
-                            let c = color_at(g.cluster);
-                            if color.is_some_and(|x| x != c) {
-                                dl.glyphs(with_opacity(color.unwrap(), op), std::mem::take(&mut run));
-                            }
-                            color = Some(c);
-                            run.push(glyph(g));
-                        }
-                        if let Some(c) = color {
-                            dl.glyphs(with_opacity(c, op), run);
-                        }
-                    }
-                    if let Some(e) = editing {
-                        if e.preedit > 0 {
-                            // underline the composition
-                            let (x0, top, h) = t.caret(e.caret.min(t.text_len));
-                            let (x1, _, _) = t.caret((e.caret + e.preedit).min(t.text_len));
-                            dl.rect(Rect::new(cx + x0, cy + top + h - 2.0, x1 - x0, 1.0), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
-                        }
-                        let (x, top, h) = if l.placeholder { (0.0, 0.0, t.height) } else { t.caret((e.caret + e.preedit).min(t.text_len)) };
-                        dl.rect(Rect::new((cx + x).round() - 0.5, cy + top, 1.5, h), 0.0, Fill::Solid(with_opacity(l.style.text.color, op)));
-                        dl.pop_clip();
-                    }
-                }
+                // text, and the selection, composition and caret of the edited field
+                crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, (l.content.x - off.0, l.content.y - off.1), op);
                 // a canvas: the app's drawing, in its content box
                 if !drawings.is_empty()
                     && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
@@ -1331,24 +1442,27 @@ impl FrameState {
                             if cut {
                                 dl.push_clip(content, 0.0);
                             }
-                            dl.image(snap(r, self.pixel_scale), p.clone());
+                            dl.image(snapped(r), p.clone());
                             if cut {
                                 dl.pop_clip();
                             }
                         }
                     }
                 }
-                let Some(n) = ctx.node(id) else { continue };
                 let mut child_off = off;
                 if ps.clip {
                     dl.push_clip(r, ps.border_radius);
-                    stack.push((id, op, off, false));
+                    leave |= POP_CLIP;
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
                 }
+                if leave != 0 {
+                    stack.push((id, op, off, leave, snapping));
+                }
+                let Some(n) = ctx.node(id) else { continue };
                 for &c in n.children.iter().rev() {
-                    stack.push((c, op, child_off, true));
+                    stack.push((c, op, child_off, 0, snapping));
                 }
             }
         }
@@ -1384,10 +1498,46 @@ impl FrameState {
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0))
     }
 
+    /// Hook for native widgets (native.rs): the window point (x, y) seen
+    /// from the content box of `node`, with the scrolling and the transforms
+    /// at and above the node undone (the way `hit` walks down).
+    pub(crate) fn point_in(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, x: f32, y: f32) -> (f32, f32) {
+        let mut chain = vec![node];
+        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
+            chain.push(p);
+        }
+        let (mut x, mut y, mut off) = (x, y, (0.0, 0.0));
+        for &id in chain.iter().rev() {
+            let Some(l) = self.layout(id) else { continue };
+            match l.placement(off) {
+                None => {}
+                Some(Placement::Offset(moved)) => off = moved,
+                Some(Placement::Matrix(m)) => (x, y) = rf_render::invert(&m).map_or((x, y), |inv| rf_render::map_point(&inv, x, y)),
+            }
+            if id == node {
+                return (x - (l.content.x - off.0), y - (l.content.y - off.1));
+            }
+            if l.style.paint.clip
+                && let Some(s) = scroll.get(&id)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        (x, y)
+    }
+
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None || l.is_span {
             return None;
+        }
+        // a transformed node is hit by the shape it is drawn with: look at
+        // the point from inside the transform
+        let (mut x, mut y, mut off) = (x, y, off);
+        match l.placement(off) {
+            None => {}
+            Some(Placement::Offset(moved)) => off = moved,
+            Some(Placement::Matrix(m)) => (x, y) = rf_render::map_point(&rf_render::invert(&m)?, x, y),
         }
         let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
         let inside = x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;

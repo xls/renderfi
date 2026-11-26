@@ -58,308 +58,815 @@ box #root [0 0 860x640]
       option [722 34 0x0] text="Rendered" text-key="shading.rendered" value="rendered" shown="Rendered"
   dock #dock .dock-animate [0 64 860x554]
     dock-split [0 64 860x554] axis=column flex-direction=column
-      dock-split [0 64 860x360] axis=row flex-direction=row
-        dock-area [0 64 46x360] active=0 flex-basis=46px flex-grow=0
+      dock-split [0 64 860x178] axis=row flex-direction=row
+        dock-area [0 64 46x178] active=0 flex-basis=46px flex-grow=0
           dock-tabs [0 64 0x0] display=none
             dock-tab .active [0 64 0x0]
               text [0 64 0x0] text="Tools" text-key="panel.tools" shown="Tools"
             box [0 64 0x0] flex-grow=1
             dock-max [0 64 0x0]
-          dock-panel #tools .tools [0 64 46x360] hide-tab=true title="Tools" title-key="panel.tools"
-            button .tool [7 72 32x32] label-key="tool.select" on-click="tool.select" tooltip="Select" tooltip-key="tool.select"
-              svg .icon [14 79 18x18] src="select"
-            button .tool .active [7 110 32x32] label-key="tool.move" on-click="tool.move" tooltip="Move" tooltip-key="tool.move"
-              svg .icon [14 117 18x18] src="move"
-            button .tool [7 148 32x32] label-key="tool.rotate" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate"
-              svg .icon [14 155 18x18] src="rotate"
-            button .tool [7 186 32x32] label-key="tool.scale" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale"
-              svg .icon [14 193 18x18] src="scale"
-            button .tool [7 224 32x32] label-key="tool.extrude" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude"
-              svg .icon [14 231 18x18] src="extrude"
-            button .tool [7 262 32x32] label-key="tool.knife" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife"
-              svg .icon [14 269 18x18] src="knife"
-        dock-handle [46 64 4x360]
-        dock-area [50 64 566x360] active=0
+          dock-panel #tools .tools [0 64 46x178] hide-tab=true title="Tools" title-key="panel.tools"
+            button .tool [7 72 32x22] label-key="tool.select" on-click="tool.select" tooltip="Select" tooltip-key="tool.select"
+              svg .icon [14 74 18x18] src="select"
+            button .tool .active [7 100 32x22] label-key="tool.move" on-click="tool.move" tooltip="Move" tooltip-key="tool.move"
+              svg .icon [14 102 18x18] src="move"
+            button .tool [7 128 32x22] label-key="tool.rotate" on-click="tool.rotate" tooltip="Rotate" tooltip-key="tool.rotate"
+              svg .icon [14 130 18x18] src="rotate"
+            button .tool [7 156 32x22] label-key="tool.scale" on-click="tool.scale" tooltip="Scale" tooltip-key="tool.scale"
+              svg .icon [14 158 18x18] src="scale"
+            button .tool [7 184 32x22] label-key="tool.extrude" on-click="tool.extrude" tooltip="Extrude" tooltip-key="tool.extrude"
+              svg .icon [14 186 18x18] src="extrude"
+            button .tool [7 212 32x22] label-key="tool.knife" on-click="tool.knife" tooltip="Knife" tooltip-key="tool.knife"
+              svg .icon [14 214 18x18] src="knife"
+        dock-handle [46 64 4x178]
+        dock-area [50 64 566x178] active=0
           dock-tabs [50 64 566x22]
             dock-tab .active [50 64 75x22]
               text [60 67.5 55x15] text="Viewport" text-key="panel.viewport" shown="Viewport"
             box [125 64 475x22] flex-grow=1
             dock-max [600 70 10x10]
-          dock-panel #viewport .views [50 86 566x338] title="Viewport" title-key="panel.viewport"
-            box .views-row [52 88 562x166]
-              box #view-top .view [52 88 280x166] on-click="view.focus" on-press="view.press"
-                image #view-top-3d .view-3d [53 89 278x164] fit=fill src="view-top-3d"
+          dock-panel #viewport .views [50 86 566x156] title="Viewport" title-key="panel.viewport"
+            box .views-row [52 88 562x75]
+              box #view-top .view [52 88 280x75] on-click="view.focus" on-press="view.press"
+                image #view-top-3d .view-3d [53 89 278x73] fit=fill src="view-top-3d"
                 box .view-title [61 95 106x15]
                   text .name [61 95 22x15] text="Top"
                   text .mode [91 95 76x15] text="Orthographic"
-              box #view-front .view [334 88 280x166] on-click="view.focus" on-press="view.press"
-                image #view-front-3d .view-3d [335 89 278x164] fit=fill src="view-front-3d"
+              box #view-front .view [334 88 280x75] on-click="view.focus" on-press="view.press"
+                image #view-front-3d .view-3d [335 89 278x73] fit=fill src="view-front-3d"
                 box .view-title [343 95 117x15]
                   text .name [343 95 33x15] text="Front"
                   text .mode [384 95 76x15] text="Orthographic"
-            box .views-row [52 256 562x166]
-              box #view-right .view [52 256 280x166] on-click="view.focus" on-press="view.press"
-                image #view-right-3d .view-3d [53 257 278x164] fit=fill src="view-right-3d"
-                box .view-title [61 263 117x15]
-                  text .name [61 263 33x15] text="Right"
-                  text .mode [102 263 76x15] text="Orthographic"
-              box #view-persp .view .active [334 256 280x166] on-click="view.focus" on-drag="view.drag" on-press="view.press"
-                image #view-persp-3d .view-3d [335 257 278x164] fit=fill src="view-persp-3d"
-                box .view-title [343 263 177x15]
-                  text .name [343 263 70x15] text="Perspective"
-                  text .mode [421 263 99x15] text="User Persp · Solid"
-        dock-handle [616 64 4x360]
-        dock-split #side [620 64 240x360] axis=column flex-basis=320px flex-direction=column flex-grow=0
-          dock-area [620 64 240x210] active=0 flex-basis=210px flex-grow=0
+            box .views-row [52 165 562x75]
+              box #view-right .view [52 165 280x75] on-click="view.focus" on-press="view.press"
+                image #view-right-3d .view-3d [53 166 278x73] fit=fill src="view-right-3d"
+                box .view-title [61 172 117x15]
+                  text .name [61 172 33x15] text="Right"
+                  text .mode [102 172 76x15] text="Orthographic"
+              box #view-persp .view .active [334 165 280x75] on-click="view.focus" on-drag="view.drag" on-press="view.press"
+                image #view-persp-3d .view-3d [335 166 278x73] fit=fill src="view-persp-3d"
+                box .view-title [343 172 177x15]
+                  text .name [343 172 70x15] text="Perspective"
+                  text .mode [421 172 99x15] text="User Persp · Solid"
+        dock-handle [616 64 4x178]
+        dock-split #side [620 64 240x178] axis=column flex-basis=320px flex-direction=column flex-grow=0
+          dock-area [620 64 240x174] active=0 flex-basis=210px flex-grow=0
             dock-tabs [620 64 240x22]
               dock-tab .active [620 64 70x22]
                 text [630 67.5 50x15] text="Outliner" text-key="panel.outliner" shown="Outliner"
               box [690 64 154x22] flex-grow=1
               dock-max [844 70 10x10]
-            dock-panel #outliner .outliner [620 86 240x188] title="Outliner" title-key="panel.outliner"
+            dock-panel #outliner .outliner [620 86 240x152] title="Outliner" title-key="panel.outliner"
               input .search [628 92 224x22] on-change="outliner.filter" placeholder="Search…" placeholder-key="outliner.search"
-              box .row [628 122 224x20] on-click="select"
-                text [634 124.5 93x15] text="Scene Collection"
-              box .row .depth-1 [628 146 224x20] on-click="select"
-                text [648 148.5 44x15] text="Camera"
-              box .row .depth-1 [628 170 224x20] on-click="select"
-                text [648 172.5 29x15] text="Light"
-              box .row .depth-1 .selected [628 194 224x20] on-click="select"
-                text [648 196.5 30x15] text="Cube"
-              box .row .depth-2 [628 218 224x20] on-click="select"
-                text [662 220.5 82x15] text="Bevel modifier"
-              box .row .depth-1 [628 242 224x20] on-click="select"
-                text [648 244.5 48x15] text="Suzanne"
-          dock-handle [620 274 240x4] cursor=ns-resize
-          dock-area [620 278 240x146] active=0
-            dock-tabs [620 278 240x22]
-              dock-tab .active [620 278 83x22]
-                text [630 281.5 63x15] text="Properties" text-key="panel.properties" shown="Properties"
-              box [703 278 141x22] flex-grow=1
-              dock-max [844 284 10x10]
-            dock-panel #properties .properties [620 300 240x124] title="Properties" title-key="panel.properties"
-              box .section [626 306 228x24] on-click="toggle.transform"
-                text [634 310.5 8x15] text="▾"
-                text [648 310.5 62x15] text="Transform" text-key="panel.transform" shown="Transform"
-              box #transform .section-body [626 334 228x86]
-                box .field-row [634 340 212x22]
-                  text .label [634 343.5 72x15] text="Location" text-key="field.location" shown="Location"
-                  number-field #loc-x [710 341 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                    number-arrow .dec [711 342 14x18] left=0px
-                      svg [712 345 12x12] src="rf-left"
-                    number-label [710 341 0x0] display=none
-                    number-value [711 344 40.666668x14] text="0.00 m"
-                    number-arrow .inc [737.6667 342 14x18] right=0px
-                      svg [738.6667 345 12x12] src="rf-right"
-                    number-editor [710 341 0x0]
-                  number-field #loc-y [756.6667 341 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
-                    number-arrow .dec [757.6667 342 14x18] left=0px
-                      svg [758.6667 345 12x12] src="rf-left"
-                    number-label [756.6667 341 0x0] display=none
-                    number-value [757.6667 344 40.666668x14] text="1.25 m"
-                    number-arrow .inc [784.3334 342 14x18] right=0px
-                      svg [785.3334 345 12x12] src="rf-right"
-                    number-editor [756.6667 341 0x0]
-                  number-field #loc-z [803.3334 341 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
-                    number-arrow .dec [804.3334 342 14x18] left=0px
-                      svg [805.3334 345 12x12] src="rf-left"
-                    number-label [803.3334 341 0x0] display=none
-                    number-value [804.3334 344 40.666668x14] text="0.00 m"
-                    number-arrow .inc [831.00006 342 14x18] right=0px
-                      svg [832.00006 345 12x12] src="rf-right"
-                    number-editor [803.3334 341 0x0]
-                box .field-row [634 366 212x22]
-                  text .label [634 369.5 72x15] text="Rotation" text-key="field.rotation" shown="Rotation"
-                  number-field #rot-x [710 367 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=0 value-text="0°"
-                    number-arrow .dec [711 368 14x18] left=0px
-                      svg [712 371 12x12] src="rf-left"
-                    number-label [710 367 0x0] display=none
-                    number-value [711 370 40.666668x14] text="0°"
-                    number-arrow .inc [737.6667 368 14x18] right=0px
-                      svg [738.6667 371 12x12] src="rf-right"
-                    number-editor [710 367 0x0]
-                  number-field #rot-y [756.6667 367 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=45 value-text="45°"
-                    number-arrow .dec [757.6667 368 14x18] left=0px
-                      svg [758.6667 371 12x12] src="rf-left"
-                    number-label [756.6667 367 0x0] display=none
-                    number-value [757.6667 370 40.666668x14] text="45°"
-                    number-arrow .inc [784.3334 368 14x18] right=0px
-                      svg [785.3334 371 12x12] src="rf-right"
-                    number-editor [756.6667 367 0x0]
-                  number-field #rot-z [803.3334 367 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=0 value-text="0°"
-                    number-arrow .dec [804.3334 368 14x18] left=0px
-                      svg [805.3334 371 12x12] src="rf-left"
-                    number-label [803.3334 367 0x0] display=none
-                    number-value [804.3334 370 40.666668x14] text="0°"
-                    number-arrow .inc [831.00006 368 14x18] right=0px
-                      svg [832.00006 371 12x12] src="rf-right"
-                    number-editor [803.3334 367 0x0]
-                box .field-row [634 392 212x22]
-                  text .label [634 395.5 72x15] text="Scale" text-key="field.scale" shown="Scale"
-                  number-field #scale-x [710 393 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
-                    number-arrow .dec [711 394 14x18] left=0px
-                      svg [712 397 12x12] src="rf-left"
-                    number-label [710 393 0x0] display=none
-                    number-value [711 396 40.666668x14] text="1.000"
-                    number-arrow .inc [737.6667 394 14x18] right=0px
-                      svg [738.6667 397 12x12] src="rf-right"
-                    number-editor [710 393 0x0]
-                  number-field #scale-y [756.6667 393 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
-                    number-arrow .dec [757.6667 394 14x18] left=0px
-                      svg [758.6667 397 12x12] src="rf-left"
-                    number-label [756.6667 393 0x0] display=none
-                    number-value [757.6667 396 40.666668x14] text="1.000"
-                    number-arrow .inc [784.3334 394 14x18] right=0px
-                      svg [785.3334 397 12x12] src="rf-right"
-                    number-editor [756.6667 393 0x0]
-                  number-field #scale-z [803.3334 393 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
-                    number-arrow .dec [804.3334 394 14x18] left=0px
-                      svg [805.3334 397 12x12] src="rf-left"
-                    number-label [803.3334 393 0x0] display=none
-                    number-value [804.3334 396 40.666668x14] text="1.000"
-                    number-arrow .inc [831.00006 394 14x18] right=0px
-                      svg [832.00006 397 12x12] src="rf-right"
-                    number-editor [803.3334 393 0x0]
-              box .section [626 424 228x24] on-click="toggle.material"
-                text [634 428.5 8x15] text="▾"
-                text [648 428.5 51x15] text="Material" text-key="panel.material" shown="Material"
-              box #material .section-body [626 452 228x86]
-                box .field-row [634 458 212x22]
-                  text .label [634 461.5 72x15] text="Base Color" text-key="field.color" shown="Base Color"
-                  color-picker #base-color [710 459 136x20] on-change="material.color" tooltip="Base color" tooltip-key="tip.color" value=#b87333ff value-text="#b87333"
-                    color-swatch [713 462 130x14] background-color=#b87333ff
-                box .field-row [634 484 212x22]
-                  text .label [634 487.5 72x15] text="Metallic" text-key="field.metallic" shown="Metallic"
-                  slider #metallic [710 488 136x14] on-change="material.metallic" step=0.05 value=1 value-text="1"
-                    slider-track [710 493 136x4]
-                      slider-fill [710 493 136x4] width=100%
-                    slider-rail [710 488 122x14]
-                      slider-thumb [832 488 14x14] left=100%
-                box .field-row [634 510 212x22]
-                  text .label [634 513.5 72x15] text="Roughness" text-key="field.roughness" shown="Roughness"
-                  slider #roughness [710 514 136x14] on-change="material.roughness" step=0.05 value=0.35 value-text="0.35"
-                    slider-track [710 519 136x4]
-                      slider-fill [710 519 47.6x4] width=35%
-                    slider-rail [710 514 122x14]
-                      slider-thumb [752.7 514 14x14] left=35%
-              box .section [626 542 228x24] on-click="toggle.modifiers"
-                text [634 546.5 8x15] text="▾"
-                text [648 546.5 57x15] text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
-              box #modifiers .section-body [626 570 228x56]
-                checkbox #mod-bevel [634 576 212x20] checked=true on-change="modifier.bevel" text="Bevel" text-key="mod.bevel" shown="Bevel"
-                  check-box [634 579 14x14]
-                    svg .check-mark [635 580 12x12] src="rf-check"
-                  check-label [654 578.5 31x15] text="Bevel" text-key="mod.bevel" shown="Bevel"
-                checkbox #mod-subdiv [634 600 212x20] on-change="modifier.subdivision" text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
-                  check-box [634 603 14x14]
-                    svg .check-mark [635 604 12x12] src="rf-check"
-                  check-label [654 602.5 65x15] text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
-      dock-handle [0 424 860x4] cursor=ns-resize
-      dock-area [0 428 860x190] active=0 flex-basis=190px flex-grow=0
-        dock-tabs [0 428 860x22]
-          dock-tab .active [0 428 72x22]
-            text [10 431.5 52x15] text="Timeline" text-key="panel.timeline" shown="Timeline"
-          box [72 428 772x22] flex-grow=1
-          dock-max [844 434 10x10]
-        dock-panel #animator .animator [0 450 860x168] title="Timeline" title-key="panel.timeline"
-          box .anim-bar [0 450 860x30]
-            box .button [8 452.5 36x25] label-key="anim.start" on-click="anim.start"
-              text [19 457.5 14x15] text="|<"
-            box .button .active [50 452.5 46x25] on-click="anim.play"
-              text [61 457.5 24x15] text="Play" text-key="anim.play" shown="Play"
-            box .button [102 452.5 36x25] label-key="anim.end" on-click="anim.end"
-              text [113 457.5 14x15] text=">|"
-            text .frame-label [156 457.5 36x15] text="Frame" text-key="anim.frame.label" shown="Frame"
-            number-field #frame .frame [198 455 64x20] max=250 min=1 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=48 value-text="48"
-              number-arrow .dec [199 456 14x18] left=0px
-                svg [200 459 12x12] src="rf-left"
-              number-label [198 455 0x0] display=none
-              number-value [199 458 62x14] text="48"
-              number-arrow .inc [247 456 14x18] right=0px
-                svg [248 459 12x12] src="rf-right"
-              number-editor [198 455 0x0]
-            text .frame-total [268 457.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
-            box .spacer [310 465 542x0]
-          box .anim-body [0 480 860x138]
-            box .track-names [0 480 160x138]
-              box .track-name [0 502 160x24]
-                text [8 506.5 87x15] text="Cube · Location"
-              box .track-name [0 526 160x24]
-                text [8 530.5 87x15] text="Cube · Rotation"
-              box .track-name [0 550 160x24]
-                text [8 554.5 83x15] text="Camera · Focal"
-            box .tracks [160 480 700x138]
-              time-ruler #ruler [160 480 700x22] end=250 format="timecode" fps=24 on-change="anim.frame" start=1 ticks-key="1|250|24|true|24|4" tooltip="Drag to scrub" tooltip-key="tip.scrub" value=48 value-text="00:02:00"
-                ruler-ticks [160 480 700x22]
-                  ruler-tick [174.05623 498 1x4] left=2.008032%
-                  ruler-tick [190.92369 498 1x4] left=4.4176707%
-                  ruler-tick [207.79117 498 1x4] left=6.827309%
-                  ruler-tick .major [224.65863 493 1x9] left=9.236948%
-                  ruler-label [228.65863 483 48x13] left=9.236948% text="00:01:00"
-                  ruler-tick [241.5261 498 1x4] left=11.646586%
-                  ruler-tick [258.3936 498 1x4] left=14.056225%
-                  ruler-tick [275.26105 498 1x4] left=16.465864%
-                  ruler-tick .major [292.1285 493 1x9] left=18.875502%
-                  ruler-label [296.1285 483 48x13] left=18.875502% text="00:02:00"
-                  ruler-tick [308.99597 498 1x4] left=21.285141%
-                  ruler-tick [325.86346 498 1x4] left=23.694778%
-                  ruler-tick [342.7309 498 1x4] left=26.104418%
-                  ruler-tick .major [359.5984 493 1x9] left=28.514057%
-                  ruler-label [363.5984 483 48x13] left=28.514057% text="00:03:00"
-                  ruler-tick [376.46588 498 1x4] left=30.923695%
-                  ruler-tick [393.3333 498 1x4] left=33.333332%
-                  ruler-tick [410.2008 498 1x4] left=35.742973%
-                  ruler-tick .major [427.06827 493 1x9] left=38.15261%
-                  ruler-label [431.06827 483 48x13] left=38.15261% text="00:04:00"
-                  ruler-tick [443.93573 498 1x4] left=40.56225%
-                  ruler-tick [460.8032 498 1x4] left=42.971886%
-                  ruler-tick [477.6707 498 1x4] left=45.381527%
-                  ruler-tick .major [494.53818 493 1x9] left=47.791164%
-                  ruler-label [498.53818 483 48x13] left=47.791164% text="00:05:00"
-                  ruler-tick [511.40564 498 1x4] left=50.2008%
-                  ruler-tick [528.2731 498 1x4] left=52.610443%
-                  ruler-tick [545.1405 498 1x4] left=55.02008%
-                  ruler-tick .major [562.008 493 1x9] left=57.429718%
-                  ruler-label [566.008 483 48x13] left=57.429718% text="00:06:00"
-                  ruler-tick [578.8755 498 1x4] left=59.83936%
-                  ruler-tick [595.743 498 1x4] left=62.248997%
-                  ruler-tick [612.6105 498 1x4] left=64.65864%
-                  ruler-tick .major [629.4779 493 1x9] left=67.068275%
-                  ruler-label [633.4779 483 48x13] left=67.068275% text="00:07:00"
-                  ruler-tick [646.3454 498 1x4] left=69.47791%
-                  ruler-tick [663.2129 498 1x4] left=71.88755%
-                  ruler-tick [680.0803 498 1x4] left=74.29719%
-                  ruler-tick .major [696.94775 493 1x9] left=76.706825%
-                  ruler-label [700.94775 483 48x13] left=76.706825% text="00:08:00"
-                  ruler-tick [713.81525 498 1x4] left=79.11646%
-                  ruler-tick [730.6828 498 1x4] left=81.52611%
-                  ruler-tick [747.55023 498 1x4] left=83.935745%
-                  ruler-tick .major [764.4177 493 1x9] left=86.34538%
-                  ruler-label [768.4177 483 48x13] left=86.34538% text="00:09:00"
-                  ruler-tick [781.28516 498 1x4] left=88.75502%
-                  ruler-tick [798.1526 498 1x4] left=91.16466%
-                  ruler-tick [815.0201 498 1x4] left=93.574295%
-                  ruler-tick .major [831.8875 493 1x9] left=95.98393%
-                  ruler-label [835.8875 483 48x13] left=95.98393% text="00:10:00"
-                  ruler-tick [848.75507 498 1x4] left=98.39358%
-                ruler-badge [261.1285 483 62x16] left=calc(18.875502% - 31px) text="00:02:00" width=62px
-              box .track .odd [160 502 700x24]
-                box .key [188 509 10x10] left=4% on-click="key.select"
-                box .key .selected [377 509 10x10] left=31% on-click="key.select"
-                box .key [664 509 10x10] left=72% on-click="key.select"
-              box .track [160 526 700x24]
-                box .key [244 533 10x10] left=12% on-click="key.select"
-                box .key [545 533 10x10] left=55% on-click="key.select"
-              box .track .odd [160 550 700x24]
-                box .key [314 557 10x10] left=22% on-click="key.select"
-                box .key [776 557 10x10] left=88% on-click="key.select"
-              box .playhead [294.40002 480 2x138]
+              tree-view #outliner-tree .outliner-tree [628 122 224x110] indent=14 label-key="panel.outliner" on-change="outliner.select" on-context-menu="outliner.menu" on-move="outliner.move" on-rename="outliner.rename" on-toggle="outliner.toggle" row-height=20
+                tree-body [628 122 224x140] height=140px
+                  tree-drop-line [628 122 0x0] display=none
+                  tree-row .open [628 122 224x20] expanded=true height=20px level=1 selected=false top=0px
+                    tree-indent [630 132 0x0] width=0px
+                    tree-twirl [632 124 16x16] src="rf-down"
+                    tree-icon [650 124 16x16] src="ol-collection"
+                    tree-label [672 124.5 140x15] text="Scene Collection"
+                    tree-toggle [814 124 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 124 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf .odd [628 142 224x20] expanded=none height=20px level=2 selected=false top=20px
+                    tree-indent [630 152 14x0] width=14px
+                    tree-twirl [646 144 16x16] src="rf-right"
+                    tree-icon [664 144 16x16] src="ol-camera"
+                    tree-label [686 144.5 126x15] text="Camera"
+                    tree-toggle [814 144 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 144 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf [628 162 224x20] expanded=none height=20px level=2 selected=false top=40px
+                    tree-indent [630 172 14x0] width=14px
+                    tree-twirl [646 164 16x16] src="rf-right"
+                    tree-icon [664 164 16x16] src="ol-light"
+                    tree-label [686 164.5 126x15] text="Light"
+                    tree-toggle [814 164 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 164 16x16] label="lock" src="rf-unlock"
+                  tree-row .selected .active .open .odd [628 182 224x20] expanded=true height=20px level=2 selected=true top=60px
+                    tree-indent [630 192 14x0] width=14px
+                    tree-twirl [646 184 16x16] src="rf-down"
+                    tree-icon [664 184 16x16] src="ol-mesh"
+                    tree-label [686 184.5 126x15] text="Cube"
+                    tree-toggle [814 184 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 184 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf [628 202 224x20] expanded=none height=20px level=3 selected=false top=80px
+                    tree-indent [630 212 28x0] width=28px
+                    tree-twirl [660 204 16x16] src="rf-right"
+                    tree-icon [678 204 16x16] src="ol-modifier"
+                    tree-label [700 204.5 112x15] text="Bevel modifier"
+                    tree-toggle [814 204 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 204 16x16] label="lock" src="rf-unlock"
+                  tree-row .leaf .odd [628 222 224x20] expanded=none height=20px level=2 selected=false top=100px
+                    tree-indent [630 232 14x0] width=14px
+                    tree-twirl [646 224 16x16] src="rf-right"
+                    tree-icon [664 224 16x16] src="ol-mesh"
+                    tree-label [686 224.5 126x15] text="Suzanne"
+                    tree-toggle [814 224 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 224 16x16] label="lock" src="rf-unlock"
+                  tree-row [628 242 224x20] expanded=false height=20px level=2 selected=false top=120px
+                    tree-indent [630 252 14x0] width=14px
+                    tree-twirl [646 244 16x16] src="rf-right"
+                    tree-icon [664 244 16x16] src="ol-collection"
+                    tree-label [686 244.5 126x15] text="Big collection"
+                    tree-toggle [814 244 16x16] label="visible" src="rf-eye"
+                    tree-toggle .off [832 244 16x16] label="lock" src="rf-unlock"
+                tree-rename [628 122 0x0]
+          dock-handle [620 238 240x4] cursor=ns-resize
+          dock-area [620 242 240x0] active=0
+            dock-tabs [620 242 240x22]
+              dock-tab .active [620 242 83x22]
+                text [630 245.5 63x15] text="Properties" text-key="panel.properties" shown="Properties"
+              box [703 242 141x22] flex-grow=1
+              dock-max [844 248 10x10]
+            dock-panel #properties .properties [620 264 240x12] title="Properties" title-key="panel.properties"
+              box .section [626 270 228x24] on-click="toggle.transform"
+                text [634 274.5 8x15] text="▾"
+                text [648 274.5 62x15] text="Transform" text-key="panel.transform" shown="Transform"
+              box #transform .section-body [626 298 228x86]
+                box .field-row [634 304 212x22]
+                  text .label [634 307.5 72x15] text="Location" text-key="field.location" shown="Location"
+                  number-field #loc-x [710 305 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
+                    number-arrow .dec [711 306 14x18] left=0px
+                      svg [712 309 12x12] src="rf-left"
+                    number-label [710 305 0x0] display=none
+                    number-value [711 308 40.666668x14] text="0.00 m"
+                    number-arrow .inc [737.6667 306 14x18] right=0px
+                      svg [738.6667 309 12x12] src="rf-right"
+                    number-editor [710 305 0x0]
+                  number-field #loc-y [756.6667 305 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=1.25 value-text="1.25 m"
+                    number-arrow .dec [757.6667 306 14x18] left=0px
+                      svg [758.6667 309 12x12] src="rf-left"
+                    number-label [756.6667 305 0x0] display=none
+                    number-value [757.6667 308 40.666668x14] text="1.25 m"
+                    number-arrow .inc [784.3334 306 14x18] right=0px
+                      svg [785.3334 309 12x12] src="rf-right"
+                    number-editor [756.6667 305 0x0]
+                  number-field #loc-z [803.3334 305 42.666668x20] on-change="transform.location" precision=2 step=0.1 unit=" m" value=0 value-text="0.00 m"
+                    number-arrow .dec [804.3334 306 14x18] left=0px
+                      svg [805.3334 309 12x12] src="rf-left"
+                    number-label [803.3334 305 0x0] display=none
+                    number-value [804.3334 308 40.666668x14] text="0.00 m"
+                    number-arrow .inc [831.00006 306 14x18] right=0px
+                      svg [832.00006 309 12x12] src="rf-right"
+                    number-editor [803.3334 305 0x0]
+                box .field-row [634 330 212x22]
+                  text .label [634 333.5 72x15] text="Rotation" text-key="field.rotation" shown="Rotation"
+                  number-field #rot-x [710 331 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=0 value-text="0°"
+                    number-arrow .dec [711 332 14x18] left=0px
+                      svg [712 335 12x12] src="rf-left"
+                    number-label [710 331 0x0] display=none
+                    number-value [711 334 40.666668x14] text="0°"
+                    number-arrow .inc [737.6667 332 14x18] right=0px
+                      svg [738.6667 335 12x12] src="rf-right"
+                    number-editor [710 331 0x0]
+                  number-field #rot-y [756.6667 331 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=45 value-text="45°"
+                    number-arrow .dec [757.6667 332 14x18] left=0px
+                      svg [758.6667 335 12x12] src="rf-left"
+                    number-label [756.6667 331 0x0] display=none
+                    number-value [757.6667 334 40.666668x14] text="45°"
+                    number-arrow .inc [784.3334 332 14x18] right=0px
+                      svg [785.3334 335 12x12] src="rf-right"
+                    number-editor [756.6667 331 0x0]
+                  number-field #rot-z [803.3334 331 42.666668x20] on-change="transform.rotation" precision=0 speed=0.5 step=5 unit="°" value=0 value-text="0°"
+                    number-arrow .dec [804.3334 332 14x18] left=0px
+                      svg [805.3334 335 12x12] src="rf-left"
+                    number-label [803.3334 331 0x0] display=none
+                    number-value [804.3334 334 40.666668x14] text="0°"
+                    number-arrow .inc [831.00006 332 14x18] right=0px
+                      svg [832.00006 335 12x12] src="rf-right"
+                    number-editor [803.3334 331 0x0]
+                box .field-row [634 356 212x22]
+                  text .label [634 359.5 72x15] text="Scale" text-key="field.scale" shown="Scale"
+                  number-field #scale-x [710 357 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
+                    number-arrow .dec [711 358 14x18] left=0px
+                      svg [712 361 12x12] src="rf-left"
+                    number-label [710 357 0x0] display=none
+                    number-value [711 360 40.666668x14] text="1.000"
+                    number-arrow .inc [737.6667 358 14x18] right=0px
+                      svg [738.6667 361 12x12] src="rf-right"
+                    number-editor [710 357 0x0]
+                  number-field #scale-y [756.6667 357 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
+                    number-arrow .dec [757.6667 358 14x18] left=0px
+                      svg [758.6667 361 12x12] src="rf-left"
+                    number-label [756.6667 357 0x0] display=none
+                    number-value [757.6667 360 40.666668x14] text="1.000"
+                    number-arrow .inc [784.3334 358 14x18] right=0px
+                      svg [785.3334 361 12x12] src="rf-right"
+                    number-editor [756.6667 357 0x0]
+                  number-field #scale-z [803.3334 357 42.666668x20] on-change="transform.scale" step=0.1 value=1 value-text="1.000"
+                    number-arrow .dec [804.3334 358 14x18] left=0px
+                      svg [805.3334 361 12x12] src="rf-left"
+                    number-label [803.3334 357 0x0] display=none
+                    number-value [804.3334 360 40.666668x14] text="1.000"
+                    number-arrow .inc [831.00006 358 14x18] right=0px
+                      svg [832.00006 361 12x12] src="rf-right"
+                    number-editor [803.3334 357 0x0]
+              box .section [626 388 228x24] on-click="toggle.material"
+                text [634 392.5 8x15] text="▾"
+                text [648 392.5 51x15] text="Material" text-key="panel.material" shown="Material"
+              box #material .section-body [626 416 228x86]
+                box .field-row [634 422 212x22]
+                  text .label [634 425.5 72x15] text="Base Color" text-key="field.color" shown="Base Color"
+                  color-picker #base-color [710 423 136x20] on-change="material.color" tooltip="Base color" tooltip-key="tip.color" value=#b87333ff value-text="#b87333"
+                    color-swatch [713 426 130x14] background-color=#b87333ff
+                box .field-row [634 448 212x22]
+                  text .label [634 451.5 72x15] text="Metallic" text-key="field.metallic" shown="Metallic"
+                  slider #metallic [710 452 136x14] on-change="material.metallic" step=0.05 value=1 value-text="1"
+                    slider-track [710 457 136x4]
+                      slider-fill [710 457 136x4] width=100%
+                    slider-rail [710 452 122x14]
+                      slider-thumb [832 452 14x14] left=100%
+                box .field-row [634 474 212x22]
+                  text .label [634 477.5 72x15] text="Roughness" text-key="field.roughness" shown="Roughness"
+                  slider #roughness [710 478 136x14] on-change="material.roughness" step=0.05 value=0.35 value-text="0.35"
+                    slider-track [710 483 136x4]
+                      slider-fill [710 483 47.6x4] width=35%
+                    slider-rail [710 478 122x14]
+                      slider-thumb [752.7 478 14x14] left=35%
+              box .section [626 506 228x24] on-click="toggle.modifiers"
+                text [634 510.5 8x15] text="▾"
+                text [648 510.5 57x15] text="Modifiers" text-key="panel.modifiers" shown="Modifiers"
+              box #modifiers .section-body [626 534 228x56]
+                checkbox #mod-bevel [634 540 212x20] checked=true on-change="modifier.bevel" text="Bevel" text-key="mod.bevel" shown="Bevel"
+                  check-box [634 543 14x14]
+                    svg .check-mark [635 544 12x12] src="rf-check"
+                  check-label [654 542.5 31x15] text="Bevel" text-key="mod.bevel" shown="Bevel"
+                checkbox #mod-subdiv [634 564 212x20] on-change="modifier.subdivision" text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
+                  check-box [634 567 14x14]
+                    svg .check-mark [635 568 12x12] src="rf-check"
+                  check-label [654 566.5 65x15] text="Subdivision" text-key="mod.subdivision" shown="Subdivision"
+      dock-handle [0 242 860x4] cursor=ns-resize
+      dock-area [0 246 860x372] active=0 flex-basis=372px flex-grow=0
+        dock-tabs [0 246 860x22]
+          dock-tab .active [0 246 72x22]
+            text [10 249.5 52x15] text="Timeline" text-key="panel.timeline" shown="Timeline"
+          box [72 246 772x22] flex-grow=1
+          dock-max [844 252 10x10]
+        dock-panel #animator .animator [0 268 860x350] title="Timeline" title-key="panel.timeline"
+          box .anim-bar [0 268 860x30]
+            box .button [8 270.5 36x25] label-key="anim.start" on-click="anim.start"
+              text [19 275.5 14x15] text="|<"
+            box .button [50 270.5 46x25] on-click="anim.play"
+              text [61 275.5 24x15] text="Play" text-key="anim.play" shown="Play"
+            box .button [102 270.5 36x25] label-key="anim.end" on-click="anim.end"
+              text [113 275.5 14x15] text=">|"
+            text .frame-label [156 275.5 36x15] text="Frame" text-key="anim.frame.label" shown="Frame"
+            number-field #frame .frame [198 273 64x20] max=250 min=0 on-change="anim.frame" precision=0 speed=0.25 step=1 tooltip="Current frame" tooltip-key="tip.frame" value=62 value-text="62"
+              number-arrow .dec [199 274 14x18] left=0px
+                svg [200 277 12x12] src="rf-left"
+              number-label [198 273 0x0] display=none
+              number-value [199 276 62x14] text="62"
+              number-arrow .inc [247 274 14x18] right=0px
+                svg [248 277 12x12] src="rf-right"
+              number-editor [198 273 0x0]
+            text .frame-total [268 275.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
+            box .spacer [310 283 542x0]
+          timeline #timeline .tl [0 298 860x320]
+            box #tl-left-146 .tl-left [0 298 400x320]
+              box .tl-info [0 298 400x30]
+                box .tl-clock [0 299.5 104x27]
+                  text .tl-timecode [8 299.5 96x17] text="0:00:02:12"
+                  text .tl-frames [8 316.5 96x10] text="00062 (25.00 fps)"
+                box .tl-search-box [0 298 0x0]
+                  svg .tl-search-icon [0 298 0x0] src="tl-search"
+                  input .tl-search [0 298 0x0] on-change="timeline:search" placeholder="Search" placeholder-key="timeline.search"
+                box .tl-tools [112 303 86x20]
+                  button .tl-tool [112 303 20x20] on-click="timeline:tool" tooltip="Hide shy layers" tooltip-key="timeline.tip.shy"
+                    svg [115 306 14x14] src="tl-shy"
+                  button .tl-tool [134 303 20x20] on-click="timeline:tool" tooltip="Frame blending" tooltip-key="timeline.tip.blend"
+                    svg [137 306 14x14] src="tl-blend"
+                  button .tl-tool [156 303 20x20] on-click="timeline:tool" tooltip="Motion blur" tooltip-key="timeline.tip.blur"
+                    svg [159 306 14x14] src="tl-blur"
+                  button .tl-tool .tl-snap-btn [178 303 20x20] checked=true on-click="timeline:snap" tooltip="Snap keys to the playhead and markers" tooltip-key="timeline.tip.snap"
+                    svg [181 306 14x14] src="tl-snap"
+                box .tl-grow [206 313 10x0]
+                box .tl-segments [224 303 168x20] role=tablist
+                  button .tl-segment .tl-mode-layers [225 304 67x18] checked=true on-click="timeline:mode-layers" role=tab tooltip="Bars and keyframes" tooltip-key="timeline.tip.layers"
+                    svg [233 307 12x12] src="tl-layers"
+                    text [250 306 34x14] text="Layers" text-key="timeline.layers" shown="Layers"
+                  button .tl-segment .tl-mode-graph [292 304 99x18] checked=false on-click="timeline:mode-graph" role=tab tooltip="Value curves of the selected properties" tooltip-key="timeline.tip.graph"
+                    svg [300 307 12x12] src="tl-graph"
+                    text [317 306 66x14] text="Graph Editor" text-key="timeline.graph" shown="Graph Editor"
+              box .tl-cols [0 328 400x18]
+                box .tl-switches [0 330 72x14]
+                  svg .tl-col-icon [2 330 14x14] src="tl-eye"
+                  svg .tl-col-icon [20 330 14x14] src="tl-audio"
+                  svg .tl-col-icon [38 330 14x14] src="tl-solo"
+                  svg .tl-col-icon [56 330 14x14] src="tl-lock"
+                box .tl-label .tl-col-label [78 331.5 11x11]
+                text .tl-num [95 330.5 16x13] text="#"
+                text .tl-col-name [151 330.5 123x13] text="Layer Name" text-key="timeline.col.name" shown="Layer Name"
+                text .tl-mode .tl-col [0 328 0x0] text="Mode" text-key="timeline.col.mode" shown="Mode"
+                text .tl-t .tl-col [0 328 0x0] text="T"
+                text .tl-matte .tl-col [0 328 0x0] text="Track Matte" text-key="timeline.col.matte" shown="Track Matte"
+                text .tl-col-parent .tl-col [278 330.5 114x13] text="Parent & Link" text-key="timeline.col.parent" shown="Parent & Link"
+              box .tl-names [0 346 400x250]
+                box .tl-row .tl-track [0 346 400x24] checked=true height=24px on-click="timeline:row"
+                  box .tl-switches [0 351 72x14]
+                    svg .tl-switch .tl-visible [2 351 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 351 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 351 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 351 14x14] checked=false label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 352.5 11x11] background-color=#b58a9aff
+                  text .tl-num [95 351 16x14] text="1"
+                  svg .tl-twirl [115 351 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl-open"
+                  svg .tl-type [133 351 14x14] src="tl-type-text"
+                  box .tl-name [151 351 123x14]
+                    text [151 351 22x14] text="Title"
+                  select .tl-mode [0 346 0x0] label="Mode" on-change="timeline:mode" value="Normal"
+                    select-text [0 346 0x0] text="Normal"
+                    svg .select-arrow [0 346 0x0] src="rf-down"
+                    option [0 346 0x0] text="Normal" value="Normal"
+                    option [0 346 0x0] text="Darken" value="Darken"
+                    option [0 346 0x0] text="Multiply" value="Multiply"
+                    option [0 346 0x0] text="Add" value="Add"
+                    option [0 346 0x0] text="Lighten" value="Lighten"
+                    option [0 346 0x0] text="Screen" value="Screen"
+                    option [0 346 0x0] text="Overlay" value="Overlay"
+                    option [0 346 0x0] text="Soft Light" value="Soft Light"
+                    option [0 346 0x0] text="Difference" value="Difference"
+                  checkbox .tl-t [0 346 0x0] checked=false label="Preserve transparency" on-change="timeline:transparency"
+                    check-box [0 346 0x0]
+                      svg .check-mark [0 346 0x0] src="rf-check"
+                    check-label [0 346 0x0] display=none
+                  select .tl-matte [0 346 0x0] label="Track matte" on-change="timeline:matte" value="1"
+                    select-text [0 346 0x0] text="2. Mask"
+                    svg .select-arrow [0 346 0x0] src="rf-down"
+                    option [0 346 0x0] text="No Matte" value=""
+                    option [0 346 0x0] text="2. Mask" value="1"
+                    option [0 346 0x0] text="3. Camera Rig" value="2"
+                    option [0 346 0x0] text="4. Background" value="3"
+                  svg .tl-whip [278 351 14x14] src="tl-whip"
+                  select .tl-parent [296 349 96x18] label="Parent" on-change="timeline:parent" value=""
+                    select-text [303 351.5 70x13] text=""
+                    svg .select-arrow [377 352 12x12] src="rf-down"
+                    option [296 349 0x0] text="None" value=""
+                    option [296 349 0x0] text="2. Mask" value="1"
+                    option [296 349 0x0] text="3. Camera Rig" value="2"
+                    option [296 349 0x0] text="4. Background" value="3"
+                box .tl-row .tl-prop [0 371 400x22] checked=false height=22px on-click="timeline:row"
+                  box .tl-switches .tl-key-nav [0 375 72x14]
+                    svg .tl-nav-arrow [13 375 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
+                    svg .tl-nav-key [29 375 14x14] checked=false label="Add or remove a keyframe" on-click="timeline:add-key" src="tl-nav-key"
+                    svg .tl-nav-arrow [45 375 14x14] label="Next keyframe" on-click="timeline:next-key" src="tl-next"
+                  svg .tl-stopwatch [118 375 14x14] checked=true label="Animate" on-click="timeline:stopwatch" src="tl-stopwatch"
+                  svg .tl-graph-btn [136 375 14x14] checked=false label="Show in the graph editor" on-click="timeline:graph-prop" src="tl-graph"
+                  box .tl-name [154 375 96x14]
+                    text [154 375 42x14] text="Position"
+                  box .tl-values [254 374 138x16]
+                    number-field .tl-value [254 374 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=960 value-text="960.0"
+                      number-arrow .dec [254 374 0x0] left=0px
+                        svg [254 374 0x0] src="rf-left"
+                      number-label [254 374 0x0] display=none
+                      number-value [258 375 33x14] text="960.0"
+                      number-arrow .inc [254 374 0x0] right=0px
+                        svg [254 374 0x0] src="rf-right"
+                      number-editor [254 374 0x0]
+                    number-field .tl-value [297 374 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="" value=525.92 value-text="525.9"
+                      number-arrow .dec [297 374 0x0] left=0px
+                        svg [297 374 0x0] src="rf-left"
+                      number-label [297 374 0x0] display=none
+                      number-value [301 375 33x14] text="525.9"
+                      number-arrow .inc [297 374 0x0] right=0px
+                        svg [297 374 0x0] src="rf-right"
+                      number-editor [297 374 0x0]
+                box .tl-row .tl-prop [0 394 400x22] checked=false height=22px on-click="timeline:row"
+                  box .tl-switches .tl-key-nav [0 398 72x14]
+                    svg .tl-nav-arrow [13 398 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
+                    svg .tl-nav-key [29 398 14x14] checked=false label="Add or remove a keyframe" on-click="timeline:add-key" src="tl-nav-key"
+                    svg .tl-nav-arrow [45 398 14x14] label="Next keyframe" on-click="timeline:next-key" src="tl-next"
+                  svg .tl-stopwatch [118 398 14x14] checked=true label="Animate" on-click="timeline:stopwatch" src="tl-stopwatch"
+                  svg .tl-graph-btn [136 398 14x14] checked=false label="Show in the graph editor" on-click="timeline:graph-prop" src="tl-graph"
+                  box .tl-name [154 398 96x14]
+                    text [154 398 40x14] text="Opacity"
+                  box .tl-values [254 397 138x16]
+                    number-field .tl-value [254 397 35x16] max=100 min=0 on-change="timeline:value" precision=0 step=1 unit="%" value=100.00000000000003 value-text="100%"
+                      number-arrow .dec [254 397 0x0] left=0px
+                        svg [254 397 0x0] src="rf-left"
+                      number-label [254 397 0x0] display=none
+                      number-value [258 398 27x14] text="100%"
+                      number-arrow .inc [254 397 0x0] right=0px
+                        svg [254 397 0x0] src="rf-right"
+                      number-editor [254 397 0x0]
+                box .tl-row .tl-track [0 417 400x24] checked=false height=24px on-click="timeline:row"
+                  box .tl-switches [0 422 72x14]
+                    svg .tl-switch .tl-visible [2 422 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 422 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 422 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 422 14x14] checked=false label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 423.5 11x11] background-color=#7fa06cff
+                  text .tl-num [95 422 16x14] text="2"
+                  svg .tl-twirl [115 422 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl-open"
+                  svg .tl-type [133 422 14x14] src="tl-type-shape"
+                  box .tl-name [151 422 123x14]
+                    text [151 422 28x14] text="Mask"
+                  select .tl-mode [0 417 0x0] label="Mode" on-change="timeline:mode" value="Screen"
+                    select-text [0 417 0x0] text="Screen"
+                    svg .select-arrow [0 417 0x0] src="rf-down"
+                    option [0 417 0x0] text="Normal" value="Normal"
+                    option [0 417 0x0] text="Darken" value="Darken"
+                    option [0 417 0x0] text="Multiply" value="Multiply"
+                    option [0 417 0x0] text="Add" value="Add"
+                    option [0 417 0x0] text="Lighten" value="Lighten"
+                    option [0 417 0x0] text="Screen" value="Screen"
+                    option [0 417 0x0] text="Overlay" value="Overlay"
+                    option [0 417 0x0] text="Soft Light" value="Soft Light"
+                    option [0 417 0x0] text="Difference" value="Difference"
+                  checkbox .tl-t [0 417 0x0] checked=false label="Preserve transparency" on-change="timeline:transparency"
+                    check-box [0 417 0x0]
+                      svg .check-mark [0 417 0x0] src="rf-check"
+                    check-label [0 417 0x0] display=none
+                  select .tl-matte [0 417 0x0] label="Track matte" on-change="timeline:matte" value=""
+                    select-text [0 417 0x0] text=""
+                    svg .select-arrow [0 417 0x0] src="rf-down"
+                    option [0 417 0x0] text="No Matte" value=""
+                    option [0 417 0x0] text="1. Title" value="0"
+                    option [0 417 0x0] text="3. Camera Rig" value="2"
+                    option [0 417 0x0] text="4. Background" value="3"
+                  svg .tl-whip [278 422 14x14] src="tl-whip"
+                  select .tl-parent [296 420 96x18] label="Parent" on-change="timeline:parent" value="2"
+                    select-text [303 422.5 70x13] text="3. Camera Rig"
+                    svg .select-arrow [377 423 12x12] src="rf-down"
+                    option [296 420 0x0] text="None" value=""
+                    option [296 420 0x0] text="1. Title" value="0"
+                    option [296 420 0x0] text="3. Camera Rig" value="2"
+                    option [296 420 0x0] text="4. Background" value="3"
+                box .tl-row .tl-prop [0 442 400x22] checked=false height=22px on-click="timeline:row"
+                  box .tl-switches .tl-key-nav [0 446 72x14]
+                    svg .tl-nav-arrow [13 446 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
+                    svg .tl-nav-key [29 446 14x14] checked=false label="Add or remove a keyframe" on-click="timeline:add-key" src="tl-nav-key"
+                    svg .tl-nav-arrow [45 446 14x14] label="Next keyframe" on-click="timeline:next-key" src="tl-next"
+                  svg .tl-stopwatch [118 446 14x14] checked=true label="Animate" on-click="timeline:stopwatch" src="tl-stopwatch"
+                  svg .tl-graph-btn [136 446 14x14] checked=false label="Show in the graph editor" on-click="timeline:graph-prop" src="tl-graph"
+                  box .tl-name [154 446 96x14]
+                    text [154 446 44x14] text="Rotation"
+                  box .tl-values [254 445 138x16]
+                    number-field .tl-value [254 445 41x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=1 step=1 unit="°" value=84.55515151515152 value-text="84.6°"
+                      number-arrow .dec [254 445 0x0] left=0px
+                        svg [254 445 0x0] src="rf-left"
+                      number-label [254 445 0x0] display=none
+                      number-value [258 446 33x14] text="84.6°"
+                      number-arrow .inc [254 445 0x0] right=0px
+                        svg [254 445 0x0] src="rf-right"
+                      number-editor [254 445 0x0]
+                box .tl-row .tl-prop [0 465 400x22] checked=false height=22px on-click="timeline:row"
+                  box .tl-switches .tl-key-nav [0 469 72x14]
+                    svg .tl-nav-arrow [13 469 14x14] label="Previous keyframe" on-click="timeline:prev-key" src="tl-prev"
+                    svg .tl-nav-key [29 469 14x14] checked=false label="Add or remove a keyframe" on-click="timeline:add-key" src="tl-nav-key"
+                    svg .tl-nav-arrow [45 469 14x14] label="Next keyframe" on-click="timeline:next-key" src="tl-next"
+                  svg .tl-stopwatch [118 469 14x14] checked=true label="Animate" on-click="timeline:stopwatch" src="tl-stopwatch"
+                  svg .tl-graph-btn [136 469 14x14] checked=false label="Show in the graph editor" on-click="timeline:graph-prop" src="tl-graph"
+                  box .tl-name [154 469 96x14]
+                    text [154 469 27x14] text="Scale"
+                  box .tl-values [254 468 138x16]
+                    number-field .tl-value [254 468 28x16] max=179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 min=-179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 on-change="timeline:value" precision=0 step=1 unit="%" value=94.08 value-text="94%"
+                      number-arrow .dec [254 468 0x0] left=0px
+                        svg [254 468 0x0] src="rf-left"
+                      number-label [254 468 0x0] display=none
+                      number-value [258 469 20x14] text="94%"
+                      number-arrow .inc [254 468 0x0] right=0px
+                        svg [254 468 0x0] src="rf-right"
+                      number-editor [254 468 0x0]
+                box .tl-row .tl-track [0 488 400x24] checked=false height=24px on-click="timeline:row"
+                  box .tl-switches [0 493 72x14]
+                    svg .tl-switch .tl-visible [2 493 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 493 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 493 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 493 14x14] checked=false label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 494.5 11x11] background-color=#6e8fbdff
+                  text .tl-num [95 493 16x14] text="3"
+                  svg .tl-twirl [115 493 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
+                  svg .tl-type [133 493 14x14] src="tl-type-null"
+                  box .tl-name [151 493 123x14]
+                    text [151 493 60x14] text="Camera Rig"
+                  select .tl-mode [0 488 0x0] label="Mode" on-change="timeline:mode" value="Normal"
+                    select-text [0 488 0x0] text="Normal"
+                    svg .select-arrow [0 488 0x0] src="rf-down"
+                    option [0 488 0x0] text="Normal" value="Normal"
+                    option [0 488 0x0] text="Darken" value="Darken"
+                    option [0 488 0x0] text="Multiply" value="Multiply"
+                    option [0 488 0x0] text="Add" value="Add"
+                    option [0 488 0x0] text="Lighten" value="Lighten"
+                    option [0 488 0x0] text="Screen" value="Screen"
+                    option [0 488 0x0] text="Overlay" value="Overlay"
+                    option [0 488 0x0] text="Soft Light" value="Soft Light"
+                    option [0 488 0x0] text="Difference" value="Difference"
+                  checkbox .tl-t [0 488 0x0] checked=false label="Preserve transparency" on-change="timeline:transparency"
+                    check-box [0 488 0x0]
+                      svg .check-mark [0 488 0x0] src="rf-check"
+                    check-label [0 488 0x0] display=none
+                  select .tl-matte [0 488 0x0] label="Track matte" on-change="timeline:matte" value=""
+                    select-text [0 488 0x0] text=""
+                    svg .select-arrow [0 488 0x0] src="rf-down"
+                    option [0 488 0x0] text="No Matte" value=""
+                    option [0 488 0x0] text="1. Title" value="0"
+                    option [0 488 0x0] text="2. Mask" value="1"
+                    option [0 488 0x0] text="4. Background" value="3"
+                  svg .tl-whip [278 493 14x14] src="tl-whip"
+                  select .tl-parent [296 491 96x18] label="Parent" on-change="timeline:parent" value=""
+                    select-text [303 493.5 70x13] text=""
+                    svg .select-arrow [377 494 12x12] src="rf-down"
+                    option [296 491 0x0] text="None" value=""
+                    option [296 491 0x0] text="1. Title" value="0"
+                    option [296 491 0x0] text="2. Mask" value="1"
+                    option [296 491 0x0] text="4. Background" value="3"
+                box .tl-row .tl-track [0 513 400x24] checked=false height=24px on-click="timeline:row"
+                  box .tl-switches [0 518 72x14]
+                    svg .tl-switch .tl-visible [2 518 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 518 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 518 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 518 14x14] checked=true label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 519.5 11x11] background-color=#a58566ff
+                  text .tl-num [95 518 16x14] text="4"
+                  svg .tl-twirl [115 518 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
+                  svg .tl-type [133 518 14x14] src="tl-type-solid"
+                  box .tl-name [151 518 123x14]
+                    text [151 518 63x14] text="Background"
+                  select .tl-mode [0 513 0x0] label="Mode" on-change="timeline:mode" value="Normal"
+                    select-text [0 513 0x0] text="Normal"
+                    svg .select-arrow [0 513 0x0] src="rf-down"
+                    option [0 513 0x0] text="Normal" value="Normal"
+                    option [0 513 0x0] text="Darken" value="Darken"
+                    option [0 513 0x0] text="Multiply" value="Multiply"
+                    option [0 513 0x0] text="Add" value="Add"
+                    option [0 513 0x0] text="Lighten" value="Lighten"
+                    option [0 513 0x0] text="Screen" value="Screen"
+                    option [0 513 0x0] text="Overlay" value="Overlay"
+                    option [0 513 0x0] text="Soft Light" value="Soft Light"
+                    option [0 513 0x0] text="Difference" value="Difference"
+                  checkbox .tl-t [0 513 0x0] checked=false label="Preserve transparency" on-change="timeline:transparency"
+                    check-box [0 513 0x0]
+                      svg .check-mark [0 513 0x0] src="rf-check"
+                    check-label [0 513 0x0] display=none
+                  select .tl-matte [0 513 0x0] label="Track matte" on-change="timeline:matte" value=""
+                    select-text [0 513 0x0] text=""
+                    svg .select-arrow [0 513 0x0] src="rf-down"
+                    option [0 513 0x0] text="No Matte" value=""
+                    option [0 513 0x0] text="1. Title" value="0"
+                    option [0 513 0x0] text="2. Mask" value="1"
+                    option [0 513 0x0] text="3. Camera Rig" value="2"
+                  svg .tl-whip [278 518 14x14] src="tl-whip"
+                  select .tl-parent [296 516 96x18] label="Parent" on-change="timeline:parent" value=""
+                    select-text [303 518.5 70x13] text=""
+                    svg .select-arrow [377 519 12x12] src="rf-down"
+                    option [296 516 0x0] text="None" value=""
+                    option [296 516 0x0] text="1. Title" value="0"
+                    option [296 516 0x0] text="2. Mask" value="1"
+                    option [296 516 0x0] text="3. Camera Rig" value="2"
+                box .tl-row .tl-track [0 538 400x82] checked=false height=82px on-click="timeline:row"
+                  box .tl-switches [0 572 72x14]
+                    svg .tl-switch .tl-visible [2 572 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 572 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 572 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 572 14x14] checked=false label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 573.5 11x11] background-color=#3d6fc2ff
+                  text .tl-num [95 572 16x14] text="5"
+                  svg .tl-twirl .tl-empty [115 572 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
+                  svg .tl-type [133 572 14x14] src="tl-type-footage"
+                  box .tl-name [151 572 123x14]
+                    text [151 572 69x14] text="Interview-HD"
+                  box .tl-mode .tl-meter [0 538 0x0]
+                    box .tl-meter-fill [0 538 0x0] width=69%
+                  box .tl-t [0 538 0x0]
+                  box .tl-matte [0 538 0x0]
+                  box .tl-whip [278 572 14x14]
+                  box .tl-parent [296 579 96x0]
+                box .tl-row .tl-track [0 621 400x62] checked=false height=62px on-click="timeline:row"
+                  box .tl-switches [0 645 72x14]
+                    svg .tl-switch .tl-visible [2 645 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 645 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 645 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 645 14x14] checked=false label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 646.5 11x11] background-color=#2f9e63ff
+                  text .tl-num [95 645 16x14] text="6"
+                  svg .tl-twirl .tl-empty [115 645 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
+                  svg .tl-type [133 645 14x14] src="tl-type-audio"
+                  box .tl-name [151 645 123x14]
+                    text [151 645 92x14] text="Special People-SD"
+                  box .tl-mode .tl-meter [0 621 0x0]
+                    box .tl-meter-fill [0 621 0x0] width=35%
+                  box .tl-t [0 621 0x0]
+                  box .tl-matte [0 621 0x0]
+                  box .tl-whip [278 645 14x14]
+                  box .tl-parent [296 652 96x0]
+                box .tl-row .tl-track [0 684 400x62] checked=false height=62px on-click="timeline:row"
+                  box .tl-switches [0 708 72x14]
+                    svg .tl-switch .tl-visible [2 708 14x14] checked=true label="Visible" on-click="timeline:visible" src="tl-eye"
+                    svg .tl-switch .tl-audible [20 708 14x14] checked=true label="Audible" on-click="timeline:audible" src="tl-audio"
+                    svg .tl-switch .tl-solo [38 708 14x14] checked=false label="Solo" on-click="timeline:solo" src="tl-solo"
+                    svg .tl-switch .tl-locked [56 708 14x14] checked=false label="Locked" on-click="timeline:locked" src="tl-lock"
+                  box .tl-label [78 709.5 11x11] background-color=#2f9e63ff
+                  text .tl-num [95 708 16x14] text="7"
+                  svg .tl-twirl .tl-empty [115 708 14x14] label="Open" on-click="timeline:twirl" src="tl-twirl"
+                  svg .tl-type [133 708 14x14] src="tl-type-audio"
+                  box .tl-name [151 708 123x14]
+                    text [151 708 52x14] text="Untitled-7"
+                  box .tl-mode .tl-meter [0 684 0x0]
+                    box .tl-meter-fill [0 684 0x0] width=0%
+                  box .tl-t [0 684 0x0]
+                  box .tl-matte [0 684 0x0]
+                  box .tl-whip [278 708 14x14]
+                  box .tl-parent [296 715 96x0]
+              box .tl-foot [0 596 400x22]
+                button .tl-tool [8 597 20x20] on-click="timeline:tool" tooltip="Composition settings" tooltip-key="timeline.tip.comp"
+                  svg [11 600 14x14] src="tl-comp"
+                svg .tl-foot-icon [34 601 12x12] src="tl-render"
+                text .tl-status [52 600.5 115x13] text="Frame Render Time 5ms"
+                box .tl-grow [173 607 79x0]
+                button .tl-text-button [258 599 134x16] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
+                  text [267 600.5 116x13] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="Toggle Switches / Modes"
+            splitter .tl-split [400 298 3x320] resizes="tl-left-146"
+            box .tl-right [403 298 457x320]
+              box .tl-nav [403 298 457x14] on-press="timeline:nav-jump"
+                box .tl-nav-thumb [403 301 457x8] left=0% on-drag="timeline:nav" width=100%
+                  box .tl-nav-handle .tl-start [403 299 8x12] on-drag="timeline:nav-start"
+                  box .tl-nav-handle .tl-end [852 299 8x12] on-drag="timeline:nav-end"
+              time-ruler .tl-ruler [403 312 457x22] end=253 format="short" fps=25 max=250 min=0 on-change="timeline:scrub" start=-3 ticks-from=0 ticks-key="25|Short|50|10|0|250" ticks-to=250 value=62 value-text="02:12f"
+                ruler-ticks [408.35547 312 446.28906x22] left=1.171875% width=97.65625%
+                  ruler-tick .major [408.35547 325 1x9] left=0%
+                  ruler-label [412.35547 315 18x13] left=0% text="00f"
+                  ruler-tick [417.28125 330 1x4] left=2%
+                  ruler-tick [426.20703 330 1x4] left=4%
+                  ruler-tick [435.1328 330 1x4] left=6%
+                  ruler-tick [444.0586 330 1x4] left=8%
+                  ruler-tick [452.98438 330 1x4] left=10%
+                  ruler-tick [461.91016 330 1x4] left=12%
+                  ruler-tick [470.83594 330 1x4] left=14%
+                  ruler-tick [479.76172 330 1x4] left=16%
+                  ruler-tick [488.6875 330 1x4] left=18%
+                  ruler-tick .major [497.61328 325 1x9] left=20%
+                  ruler-label [501.61328 315 36x13] left=20% text="02:00f"
+                  ruler-tick [506.53906 330 1x4] left=22%
+                  ruler-tick [515.46484 330 1x4] left=24%
+                  ruler-tick [524.3906 330 1x4] left=26%
+                  ruler-tick [533.3164 330 1x4] left=28%
+                  ruler-tick [542.2422 330 1x4] left=30%
+                  ruler-tick [551.16797 330 1x4] left=32%
+                  ruler-tick [560.09375 330 1x4] left=34%
+                  ruler-tick [569.01953 330 1x4] left=36%
+                  ruler-tick [577.9453 330 1x4] left=38%
+                  ruler-tick .major [586.8711 325 1x9] left=40%
+                  ruler-label [590.8711 315 36x13] left=40% text="04:00f"
+                  ruler-tick [595.7969 330 1x4] left=42%
+                  ruler-tick [604.72266 330 1x4] left=44%
+                  ruler-tick [613.64844 330 1x4] left=46%
+                  ruler-tick [622.5742 330 1x4] left=48%
+                  ruler-tick [631.5 330 1x4] left=50%
+                  ruler-tick [640.4258 330 1x4] left=52%
+                  ruler-tick [649.35156 330 1x4] left=54%
+                  ruler-tick [658.27734 330 1x4] left=56%
+                  ruler-tick [667.2031 330 1x4] left=58%
+                  ruler-tick .major [676.1289 325 1x9] left=60%
+                  ruler-label [680.1289 315 36x13] left=60% text="06:00f"
+                  ruler-tick [685.0547 330 1x4] left=62%
+                  ruler-tick [693.98047 330 1x4] left=64%
+                  ruler-tick [702.90625 330 1x4] left=66%
+                  ruler-tick [711.83203 330 1x4] left=68%
+                  ruler-tick [720.7578 330 1x4] left=70%
+                  ruler-tick [729.6836 330 1x4] left=72%
+                  ruler-tick [738.6094 330 1x4] left=74%
+                  ruler-tick [747.53516 330 1x4] left=76%
+                  ruler-tick [756.46094 330 1x4] left=78%
+                  ruler-tick .major [765.3867 325 1x9] left=80%
+                  ruler-label [769.3867 315 36x13] left=80% text="08:00f"
+                  ruler-tick [774.3125 330 1x4] left=82%
+                  ruler-tick [783.2383 330 1x4] left=84%
+                  ruler-tick [792.16406 330 1x4] left=86%
+                  ruler-tick [801.08984 330 1x4] left=88%
+                  ruler-tick [810.0156 330 1x4] left=90%
+                  ruler-tick [818.9414 330 1x4] left=92%
+                  ruler-tick [827.8672 330 1x4] left=94%
+                  ruler-tick [836.79297 330 1x4] left=96%
+                  ruler-tick [845.71875 330 1x4] left=98%
+                  ruler-tick .major [854.64453 325 1x9] left=100%
+                  ruler-label [858.64453 315 36x13] left=100% text="10:00f"
+                ruler-badge [403 312 0x0] left=calc(25.390625% - 24.5px) text="02:12f" width=49px
+              box .tl-strip [403 334 457x12]
+                box .tl-scaled .tl-strip-time [403 334 457x12] left=-0% width=100%
+                  box .tl-work [408.35547 336 357.03125x8] left=1.171875% on-drag="timeline:work" width=78.125%
+                    box .tl-work-line [408.35547 336 357.03125x2]
+                    box .tl-work-handle .tl-start [408.35547 336 6x8] on-drag="timeline:work-start"
+                    box .tl-work-handle .tl-end [759.3867 336 6x8] on-drag="timeline:work-end"
+                  button .tl-marker [492.11328 334 11x11] color=#e0a030ff left=20.703125% tooltip="Intro"
+                    svg [492.11328 334 11x11] src="tl-marker"
+                  button .tl-marker [670.6289 334 11x11] color=#d05050ff left=59.765625% tooltip="Drop"
+                    svg [670.6289 334 11x11] src="tl-marker"
+              box .tl-view [403 346 457x250]
+                box .tl-lanes [403 346 457x250] on-click="timeline:lanes" on-drag="timeline:lanes"
+                  box .tl-scaled .tl-time [403 346 457x400] left=-0% width=100%
+                    box .tl-lane-col [403 346 457x400]
+                      box .tl-lane .tl-track [403 346 457x24] checked=true height=24px
+                        box .tl-bar [408.35547 349 446.28906x18] background-color=#bb93a2ff background-gradient-to=#a77f8eff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" width=97.65625%
+                      box .tl-lane .tl-prop [403 371 457x22] checked=false height=22px
+                        tl-key [401.85547 375 13x13] checked=false left=1.171875% src="tl-key-le"
+                        tl-key [455.41016 375 13x13] checked=false left=12.890625% src="tl-key-ee"
+                        tl-key [598.22266 375 13x13] checked=false left=44.140625% src="tl-key-aa"
+                        tl-key [705.33203 375 13x13] checked=false left=67.578125% src="tl-key-el"
+                        tl-key [758.8867 375 13x13] checked=false left=79.296875% src="tl-key-ll"
+                      box .tl-lane .tl-prop [403 394 457x22] checked=false height=22px
+                        tl-key [401.85547 398 13x13] checked=false left=1.171875% src="tl-key-ll"
+                        tl-key [437.5586 398 13x13] checked=false left=8.984375% src="tl-key-ee"
+                        tl-key [723.1836 398 13x13] checked=false left=71.484375% src="tl-key-lh"
+                        tl-key [767.8125 398 13x13] checked=false left=81.25% src="tl-key-hl"
+                      box .tl-lane .tl-track [403 417 457x24] checked=false height=24px
+                        box .tl-bar [426.20703 420 365.95703x18] background-color=#89a878ff background-gradient-to=#759363ff left=5.078125% on-click="timeline:row" on-drag="timeline:bar" width=80.078125%
+                      box .tl-lane .tl-prop [403 442 457x22] checked=false height=22px
+                        tl-key [419.70703 446 13x13] checked=false left=5.078125% src="tl-key-aa"
+                        tl-key [526.8164 446 13x13] checked=false left=28.515625% src="tl-key-aa"
+                        tl-key [616.0742 446 13x13] checked=false left=48.046875% src="tl-key-ee"
+                        tl-key [741.03516 446 13x13] checked=false left=75.390625% src="tl-key-ee"
+                      box .tl-lane .tl-prop [403 465 457x22] checked=false height=22px
+                        tl-key [473.26172 469 13x13] checked=false left=16.796875% src="tl-key-ee"
+                        tl-key [571.4453 469 13x13] checked=false left=38.28125% src="tl-key-ee"
+                        tl-key [651.77734 469 13x13] checked=false left=55.859375% src="tl-key-ee"
+                      box .tl-lane .tl-track [403 488 457x24] checked=false height=24px
+                        box .tl-bar [408.35547 491 446.28906x18] background-color=#7a98c2ff background-gradient-to=#6584aeff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" width=97.65625%
+                      box .tl-lane .tl-track [403 513 457x24] checked=false height=24px
+                        box .tl-bar [408.35547 516 446.28906x18] background-color=#ac8f72ff background-gradient-to=#987a5eff left=1.171875% on-click="timeline:row" on-drag="timeline:bar" width=97.65625%
+                      box .tl-lane .tl-track [403 538 457x82] checked=false height=82px
+                        box .tl-clip [444.0586 540 374.8828x77] background-color=#1f3861ff border-color=#5480c9ff left=8.984375% on-click="timeline:row" on-drag="timeline:bar" width=82.03125%
+                          box .tl-clip-title [445.0586 541 372.8828x15] background-color=#3d6fc2ff padding=0 6 0 6
+                            svg [451.0586 543.5 10x10] src="tl-type-footage"
+                            text [465.0586 542 62x13] text="Interview-HD"
+                          box .tl-film [445.0586 556 372.8828x40]
+                            image .tl-thumb [445.0586 556 70x40] left=0px src="tl146-thumb4-1" width=70px
+                            image .tl-thumb [516.0586 556 70x40] left=71px src="tl146-thumb4-4" width=70px
+                            image .tl-thumb [587.0586 556 70x40] left=142px src="tl146-thumb4-7" width=70px
+                            image .tl-thumb [658.0586 556 70x40] left=213px src="tl146-thumb4-10" width=70px
+                            image .tl-thumb [729.0586 556 70x40] left=284px src="tl146-thumb4-13" width=70px
+                            image .tl-thumb [800.0586 556 70x40] left=355px src="tl146-thumb4-15" width=70px
+                          canvas .tl-wave .tl-small [445.0586 596 372.8828x20] color=#94b0ddff src="tl146-wave4"
+                        svg .tl-clip-marker [574.23047 542 11x11] color=#4a9cffff left=38.671875% src="tl-marker"
+                      box .tl-lane .tl-track [403 621 457x62] checked=false height=62px
+                        box .tl-clip [451.19922 623 258.84766x57] background-color=#184f32ff border-color=#48aa76ff left=10.546875% on-click="timeline:row" on-drag="timeline:bar" width=56.640625%
+                          box .tl-clip-title [452.19922 624 256.84766x15] background-color=#2f9e63ff padding=0 6 0 6
+                            svg [458.19922 626.5 10x10] src="tl-type-audio"
+                            text [472.19922 625 84x13] text="Special People-SD"
+                          canvas .tl-wave [452.19922 639 256.84766x40] color=#8dcaa9ff src="tl146-wave5"
+                        box .tl-stem [456.19922 617 1x7] height=7px left=calc(10.546875% + 5px) top=-4px
+                      box .tl-lane .tl-track [403 684 457x62] checked=false height=62px
+                        box .tl-clip [619.0039 686 223.14453x57] background-color=#184f32ff border-color=#48aa76ff left=47.265625% on-click="timeline:row" on-drag="timeline:bar" width=48.828125%
+                          box .tl-clip-title [620.0039 687 221.14453x15] background-color=#2f9e63ff padding=0 6 0 6
+                            svg [626.0039 689.5 10x10] src="tl-type-audio"
+                            text [640.0039 688 47x13] text="Untitled-7"
+                          canvas .tl-wave [620.0039 702 221.14453x40] color=#8dcaa9ff src="tl146-wave6"
+                        box .tl-stem [624.0039 617 1x70] height=70px left=calc(47.265625% + 5px) top=-67px
+                    box .tl-shade .tl-shade-before [403 346 5.3554688x400] width=1.171875%
+                    box .tl-shade .tl-shade-after [854.64453 346 5.3554688x400] left=98.828125%
+                box .tl-graph [403 346 0x0] on-click="timeline:graph" on-drag="timeline:graph"
+                  canvas .tl-graph-canvas [403 346 0x0] src="tl146-graph"
+                  box .tl-graph-labels [403 346 0x0]
+                  box .tl-scaled .tl-graph-world [403 346 0x0] left=-0% width=100%
+                  box .tl-graph-tools [403 346 0x0]
+                    button .tl-tool [403 346 0x0] on-click="timeline:fit" tooltip="Fit all curves to the view" tooltip-key="timeline.tip.fit"
+                      svg [403 346 0x0] src="tl-fit"
+                box .tl-marquee [403 346 0x0] display=none
+              box .tl-foot .tl-foot-right [403 596 457x22]
+                svg .tl-zoom-icon [411 600 14x14] src="tl-zoom-out"
+                slider .tl-zoom [431 600 110x14] max=1 min=0 on-change="timeline:zoom" tooltip="Zoom" tooltip-key="timeline.tip.zoom" value=-0 value-text="-0"
+                  slider-track [431 605 110x4]
+                    slider-fill [431 605 0x4] width=-0%
+                  slider-rail [431 600 96x14]
+                    slider-thumb [431 600 14x14] left=-0%
+                svg .tl-zoom-icon [547 600 14x14] src="tl-zoom-in"
+                box .tl-hscroll [573 602 279x10] on-press="timeline:nav-jump"
+                  box .tl-hscroll-thumb [573 602 279x10] left=0% on-drag="timeline:nav" width=100%
+              box .tl-play-layer [403 312 457x284]
+                box .tl-scaled [403 312 457x284] left=-0% width=100%
+                  box .tl-playhead [512.53516 312 13x284] left=25.390625%
+                    svg .tl-playhead-head [512.53516 315 13x18] src="tl-playhead"
+                    box .tl-playhead-line [518.53516 330 1x266]
+            context-menu .tl-key-menu [0 298 0x0]
+              menu-item [0 298 0x0] on-click="timeline:interp-linear" text="Linear" text-key="timeline.interp.linear" shown="Linear"
+              menu-item [0 298 0x0] on-click="timeline:interp-ease" shortcut="F9" text="Easy Ease" text-key="timeline.interp.ease" shown="Easy Ease"
+              menu-item [0 298 0x0] on-click="timeline:interp-ease-in" shortcut="Shift+F9" text="Easy Ease In" text-key="timeline.interp.ease-in" shown="Easy Ease In"
+              menu-item [0 298 0x0] on-click="timeline:interp-ease-out" shortcut="Ctrl+Shift+F9" text="Easy Ease Out" text-key="timeline.interp.ease-out" shown="Easy Ease Out"
+              menu-item [0 298 0x0] on-click="timeline:interp-hold" text="Hold" text-key="timeline.interp.hold" shown="Hold"
+              menu-item [0 298 0x0] on-click="timeline:interp-auto" text="Auto Bezier" text-key="timeline.interp.auto" shown="Auto Bezier"
+              menu-separator [0 298 0x0]
+              menu-item [0 298 0x0] on-click="timeline:delete-keys" text="Delete Keyframes" text-key="timeline.delete-keys" shown="Delete Keyframes"
+            box .tl-colors [0 298 0x0]
+              box .tl-c-grid [0 298 0x0]
+              box .tl-c-axis [0 298 0x0]
+              box .tl-c-handle [0 298 0x0]
+              box .tl-c-curve-0 [0 298 0x0]
+              box .tl-c-curve-1 [0 298 0x0]
+              box .tl-c-curve-2 [0 298 0x0]
+              box .tl-c-curve-3 [0 298 0x0]
+              box .tl-c-curve-4 [0 298 0x0]
+              box .tl-c-curve-5 [0 298 0x0]
   context-menu #view-menu [0 0 0x0]
     menu-item [0 0 0x0] on-click="add.cube" text="Cube" text-key="add.cube" shown="Cube"
     menu-item [0 0 0x0] on-click="add.sphere" text="UV Sphere" text-key="add.sphere" shown="UV Sphere"
     menu-item [0 0 0x0] on-click="add.camera" text="Camera" text-key="add.camera" shown="Camera"
     menu-separator [0 0 0x0]
     menu-item [0 0 0x0] on-click="object.delete" shortcut="X" text="Delete" text-key="object.delete" shown="Delete"
+  context-menu #outliner-menu [0 0 0x0]
+    menu-item [0 0 0x0] on-click="outliner.rename-item" shortcut="F2" text="Rename" text-key="outliner.rename" shown="Rename"
+    menu-item [0 0 0x0] on-click="outliner.expand-all" text="Expand All" text-key="outliner.expand" shown="Expand All"
+    menu-item [0 0 0x0] on-click="outliner.collapse-all" text="Collapse All" text-key="outliner.collapse" shown="Collapse All"
+    menu-separator [0 0 0x0]
+    menu-item [0 0 0x0] on-click="outliner.delete" text="Delete" text-key="outliner.delete" shown="Delete"
   box .statusbar [0 618 860x22]
     text [10 621.5 142x15] text="Cube selected · 8 vertices" text-args="name=Cube; verts=8" text-key="status.selection" shown="Cube selected · 8 vertices"
     box .spacer [168 629 514x0]

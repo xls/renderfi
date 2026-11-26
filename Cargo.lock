@@ -11,9 +11,10 @@ name = "modeler"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-app",
  "rf-platform",
  "rf-render",
- "rf-vulkan",
+ "rf-timeline",
  "rf-widgets",
 ]
 
@@ -22,8 +23,8 @@ name = "nodegraph"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-app",
  "rf-platform",
- "rf-vulkan",
  "rf-widgets",
 ]
 
@@ -31,14 +32,28 @@ dependencies = [
 name = "renderfi"
 version = "0.1.0"
 dependencies = [
+ "rf-app",
  "rf-core",
+ "rf-image",
  "rf-layout",
  "rf-markup",
+ "rf-platform",
  "rf-render",
  "rf-svg",
  "rf-text",
+ "rf-timeline",
  "rf-util",
+ "rf-vulkan",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-app"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-platform",
+ "rf-vulkan",
 ]
 
 [[package]]
@@ -57,6 +72,10 @@ dependencies = [
 
 [[package]]
 name = "rf-gen"
+version = "0.1.0"
+
+[[package]]
+name = "rf-image"
 version = "0.1.0"
 
 [[package]]
@@ -88,8 +107,20 @@ name = "rf-svg"
 version = "0.1.0"
 
 [[package]]
+name = "rf-term"
+version = "0.1.0"
+
+[[package]]
 name = "rf-text"
 version = "0.1.0"
+
+[[package]]
+name = "rf-timeline"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
+]
 
 [[package]]
 name = "rf-util"
@@ -103,6 +134,7 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-text",
+ "rf-timeline",
  "rf-widgets",
 ]
 
@@ -111,4 +143,15 @@ name = "rf-widgets"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-timeline",
+]
+
+[[package]]
+name = "vterm"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+ "rf-term",
 ]

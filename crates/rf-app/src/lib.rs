@@ -1,7 +1,15 @@
-//! Shared by the window apps (apps/modeler, apps/nodegraph): the choice of
-//! renderer and the mapping from rf-platform events to renderfi input.
-//! Included with `#[path]`, so there is one copy of this code.
-#![allow(dead_code)]
+//! rf-app: the small glue every renderfi app with a native window needs.
+//!
+//! - [`Renderer`]: Vulkan when available, else the CPU reference renderer
+//!   (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
+//!   renderfi input.
+//! - [`map_event`]: a whole window event as renderfi input, for apps that
+//!   have nothing to do between the two.
+//! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
+//! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
+//!
+//! renderfi itself has no OS code; this crate is where the two meet.
 
 use renderfi::{Input, Key, Modifiers, PointerButton, Surface, Ui};
 use rf_platform as pf;
@@ -14,6 +22,7 @@ pub enum Renderer {
 }
 
 impl Renderer {
+    /// Vulkan on the window's surface, else the CPU renderer (with a note on stderr).
     pub fn new(window: &pf::Window) -> Renderer {
         if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
             return Renderer::Cpu { surface: None };
@@ -40,6 +49,15 @@ impl Renderer {
         }
     }
 
+    /// The GPU renderer, when Vulkan runs (for render targets: 3D views,
+    /// custom renderers).
+    pub fn gpu(&mut self) -> Option<&mut VulkanRenderer> {
+        match self {
+            Renderer::Gpu { gpu, .. } => Some(gpu),
+            Renderer::Cpu { .. } => None,
+        }
+    }
+
     pub fn name(&self) -> String {
         match self {
             Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
@@ -47,6 +65,7 @@ impl Renderer {
         }
     }
 
+    /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         match self {
             Renderer::Gpu { gpu, target } => {
@@ -71,6 +90,15 @@ pub fn map_mods(m: pf::Modifiers) -> Modifiers {
     Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
 }
 
+pub fn map_button(b: pf::MouseButton) -> PointerButton {
+    match b {
+        pf::MouseButton::Left => PointerButton::Primary,
+        pf::MouseButton::Right => PointerButton::Secondary,
+        pf::MouseButton::Middle => PointerButton::Middle,
+        pf::MouseButton::Other(n) => PointerButton::Other(n),
+    }
+}
+
 pub fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
         pf::Key::Char(c) => Key::Char(*c),
@@ -93,6 +121,24 @@ pub fn map_key(k: &pf::Key) -> Option<Key> {
     })
 }
 
+/// The renderfi input for a window event. None: not an input event, or a
+/// key renderfi has no name for. Apps with shortcuts look at key events
+/// before they pass them on.
+pub fn map_event(event: &pf::Event) -> Option<Input> {
+    Some(match event {
+        pf::Event::PointerMoved { x, y, .. } => Input::PointerMove { x: *x, y: *y },
+        pf::Event::PointerLeft { .. } => Input::PointerLeave,
+        pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
+        pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
+        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
+        pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
+        pf::Event::Text { text, .. } => Input::Text(text.clone()),
+        pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
+        _ => return None,
+    })
+}
+
+/// The `cursor` CSS value under the pointer as a platform cursor.
 pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
     let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
     match &*name {
@@ -109,28 +155,8 @@ pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
     }
 }
 
-pub fn map_button(b: pf::MouseButton) -> PointerButton {
-    match b {
-        pf::MouseButton::Left => PointerButton::Primary,
-        pf::MouseButton::Right => PointerButton::Secondary,
-        pf::MouseButton::Middle => PointerButton::Middle,
-        pf::MouseButton::Other(n) => PointerButton::Other(n),
-    }
-}
-
-/// The renderfi input for a window event (None: not an input event, or a
-/// key renderfi has no name for). Apps with shortcuts look at key events
-/// before they pass them on.
-pub fn map_event(event: &pf::Event) -> Option<Input> {
-    Some(match event {
-        pf::Event::PointerMoved { x, y, .. } => Input::PointerMove { x: *x, y: *y },
-        pf::Event::PointerLeft { .. } => Input::PointerLeave,
-        pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
-        pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
-        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
-        pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
-        pf::Event::Text { text, .. } => Input::Text(text.clone()),
-        pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
-        _ => return None,
-    })
+/// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a
+/// window without a person). `None` when unset.
+pub fn auto_close() -> Option<std::time::Duration> {
+    std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
 }

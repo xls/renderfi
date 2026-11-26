@@ -140,7 +140,7 @@ typedef enum RfActionEvent {
     RF_ACTION_PRESS = 1, /* on-press */
     RF_ACTION_RELEASE = 2, /* on-release */
     RF_ACTION_CHANGE = 3, /* on-change (input edited) */
-    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input) */
+    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input, Ctrl+Enter in a textarea) */
     RF_ACTION_DRAG_START = 5, /* on-drag: the pointer moved 4 px while pressed */
     RF_ACTION_DRAG = 6, /* on-drag: the pointer moved during a drag */
     RF_ACTION_DRAG_END = 7, /* on-drag: the button was released; target is the drop target */
@@ -500,6 +500,11 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* n
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+typedef RfResult (RF_CALL *PFN_rfResizeTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+typedef RfResult (RF_CALL *PFN_rfDestroyTarget)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfRenderNodeToTarget)(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
+typedef RfResult (RF_CALL *PFN_rfLoadImage)(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
@@ -754,6 +759,36 @@ RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nam
  * pixelCount (in): Must be width * height.
  */
 RF_API RfResult RF_CALL rfSetImage(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+
+/* Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content. [thread: owner]
+ * name (in, len=nameLength)
+ * width (in): Device pixels, at least 1.
+ * height (in): Device pixels, at least 1.
+ */
+RF_API RfResult RF_CALL rfCreateTarget(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+
+/* Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfResizeTarget(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+
+/* Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfDestroyTarget(RfContext context, const char* name, size_t nameLength);
+
+/* Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate. [thread: owner]
+ * name (in, len=nameLength)
+ * scale (in): Device pixels per logical pixel.
+ * clearColor (in): Background of the target, straight alpha 0xAARRGGBB.
+ */
+RF_API RfResult RF_CALL rfRenderNodeToTarget(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
+
+/* Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
+ * name (in, len=nameLength)
+ * pBytes (in, len=byteCount): The whole file.
+ */
+RF_API RfResult RF_CALL rfLoadImage(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 
 /* Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. [thread: owner]
  * name (in, len=nameLength)

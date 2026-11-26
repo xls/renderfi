@@ -1,12 +1,18 @@
 #!/bin/sh
-# Compile the UI shaders to SPIR-V. The .spv files are checked in, so the Rust
+# Compile the shaders (UI and built-in 3D) to SPIR-V. The .spv files are checked in, so the Rust
 # build never needs glslc. Run this after changing a file in shaders/.
 set -eu
 cd "$(dirname "$0")/../shaders"
-for stage in vert frag; do
-    glslc -O --target-env=vulkan1.3 "ui.$stage" -o "ui.$stage.spv"
+# source, output, extra options
+compile() {
+    glslc -O --target-env=vulkan1.3 $3 "$1" -o "$2"
     if command -v spirv-val >/dev/null; then
-        spirv-val --target-env vulkan1.3 "ui.$stage.spv"
+        spirv-val --target-env vulkan1.3 "$2"
     fi
+}
+for shader in ui.vert ui.frag mesh3d.vert mesh3d.frag; do
+    compile "$shader" "$shader.spv" ""
 done
+# the UI fragment shader for batches with a transform (see ui.frag)
+compile ui.frag ui.transform.frag.spv -DTRANSFORMS
 ls -l ./*.spv

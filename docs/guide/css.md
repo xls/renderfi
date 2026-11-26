@@ -1,0 +1,369 @@
+# CSS
+
+renderfi follows current CSS and supports a documented subset. If you know CSS, write what you know and check this page for what is missing.
+Bad input never crashes: a bad rule is skipped and reported, a bad value is reported once as a warning (`ui.take_warnings()`).
+
+## Where CSS comes from
+
+| source | how | strength |
+|---|---|---|
+| a type's default | set by the type (for example `button` is a row with `cursor: pointer`) | weakest |
+| inherited value | `color`, `font-*`, `line-height`, `text-align`, `white-space`, `cursor` come from the parent | |
+| `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
+| `ui.set_stylesheet(name, css)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
+| `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
+
+Inside the sheets, the normal cascade applies: `!important`, then specificity (ids, then classes/attributes/states, then types), then source order.
+Values set on the node itself (inline style, attributes, code) beat all sheet rules and cannot use `var()`.
+
+`ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
+
+## Selectors
+
+| selector | example | notes |
+|---|---|---|
+| type | `box`, `text`, `slider` | the exact type name. `text` does not match `input` or `b` |
+| universal | `*` | |
+| id | `#save` | the `id` property |
+| class | `.card` | one name from the `class` list. Several: `.a.b` |
+| attribute exists | `[disabled]` | the property is set on the node (a flag or a non-empty value) |
+| attribute equals | `[role=button]`, `[axis="row"]` | matches values set on the node, not type defaults |
+| `:hover` | `.btn:hover` | the pointer is over the node or a child |
+| `:active` | `.btn:active` | the primary button is down on the node or a child |
+| `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
+| `:disabled` | `.btn:disabled` | `disabled` is true |
+| `:checked` | `checkbox:checked` | `checked` is true |
+| `:first-child`, `:last-child` | `.row:last-child` | |
+| `:root` | `:root { --accent: red }` | the node without a parent |
+| descendant | `.panel text` | |
+| child | `.toolbar > .btn` | |
+| list | `.a, .b` | |
+
+Compound selectors combine them: `button.primary:hover`, `#save[disabled]`.
+
+```css
+:root { --accent: #4a8cff }
+box { padding: 8 }
+#save { color: #ffffff }
+.card { background-color: #26282d }
+[disabled] { opacity: 0.45 }
+[role=button] { cursor: pointer }
+.btn:hover { background-color: #454953 }
+.btn:active { opacity: 0.8 }
+input:focus { border-color: #4a8cff }
+checkbox:checked { color: #4a8cff }
+.row:first-child, .row:last-child { margin: 0 }
+.toolbar > .btn { height: 24 }
+.panel text, .panel input { color: #d8dbe0 }
+.btn.primary:hover { background-color: #6aa0ff }
+```
+
+**Not supported** (the rule is skipped and reported): `+` and `~` combinators, `:not()`, `:is()`, `:nth-child()`, `:first-of-type`, pseudo-elements (`::before`, `::after`: use a real child node), attribute operators (`^=`, `$=`, `*=`, `~=`, `|=`), the `i` flag, escapes, CSS nesting.
+
+```css bad
+.a:not(.b) { color: #ff0000 }
+.a + .b { color: #ff0000 }
+.a::before { color: #ff0000 }
+.a[href^=http] { color: #ff0000 }
+@import url(theme.css);
+@font-face { font-family: x }
+```
+
+```text
+1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root; the rule was skipped
+2:4: the '+' (next-sibling) combinator is not supported; use a space (descendant) or '>' (child); the rule was skipped
+3:3: pseudo-elements like '::before' are not supported; use a real child element; the rule was skipped
+4:8: the '^=' attribute operator is not supported; use [attr] or [attr=value]; the rule was skipped
+5:1: unsupported at-rule '@import' was skipped; supported: @media, @keyframes; put the CSS in a <style> element instead
+6:1: unsupported at-rule '@font-face' was skipped; supported: @media, @keyframes; it is not supported yet
+```
+
+## Properties
+
+Every property has a type, a default and flags. All can be set from CSS, from attributes and from code.
+Values that are not valid for the property are a warning: `CSS: width: 2em: expected a length value, got string`.
+
+### Layout
+
+| property | values | default |
+|---|---|---|
+| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex` | `flex` |
+| `position` | `relative`, `absolute` | `relative` |
+| `left`, `top`, `right`, `bottom` | length | `auto` |
+| `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` | length | `auto` |
+| `margin`, `padding` | edges: 1 to 4 numbers (top right bottom left) | `0` |
+| `flex-direction` | `row`, `column`, `row-reverse`, `column-reverse` | `row` |
+| `flex-wrap` | `nowrap`, `wrap` | `nowrap` |
+| `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
+| `align-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
+| `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
+| `flex-grow`, `flex-shrink` | number | `0`, `1` |
+| `flex-basis` | length | `auto` |
+| `gap` | one number (rows and columns) | `0` |
+| `grid-template-columns`, `grid-template-rows` | track list text | none |
+| `grid-auto-columns`, `grid-auto-rows` | one track | `auto` |
+| `grid-auto-flow` | `row`, `column`, `row-dense`, `column-dense` | `row` |
+| `grid-column`, `grid-row` | placement text | `auto` |
+| `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
+| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
+| `overflow` | `visible`, `hidden`, `scroll` | `visible` |
+| `vertical-align` | `baseline`, `middle`, `top`, `bottom` (for a box inside a `text`) | `baseline` |
+
+### Paint
+
+| property | values | default |
+|---|---|---|
+| `background-color` | color | transparent |
+| `background-gradient-to` | color. With it, the background is a vertical gradient from `background-color` (top) to this color (bottom) | transparent |
+| `border-width` | number (all four sides) | `0` |
+| `border-color` | color | transparent |
+| `border-radius` | one number | `0` |
+| `box-shadow` | `x y [blur [spread]] [color]`, or `none` | none |
+| `opacity` | number 0 to 1 | `1` |
+| `transform` | up to four of `translate`, `translateX`, `translateY`, `rotate`, `scale`, `scaleX`, `scaleY`, or `none` (see [Transform](#transform)) | none |
+| `transform-origin` | one or two of `left`, `center`, `right`, `top`, `bottom`, a length or a percentage | the center |
+
+### Text
+
+| property | values | default | inherited |
+|---|---|---|---|
+| `color` | color | `#e6e6e6` | yes |
+| `font-size` | number (pixels) | `13` | yes |
+| `font-weight` | `normal`, `bold` | `normal` | yes |
+| `font-family` | `sans`, `mono` | `sans` | yes |
+| `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
+| `text-align` | `start`, `center`, `end` | `start` | yes |
+| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
+
+### Identity, input and motion
+
+| property | values | default |
+|---|---|---|
+| `id`, `class` | text | empty |
+| `cursor` | `default`, `pointer`, `text`, `move`, `ew-resize`, `ns-resize`, `grab`, `grabbing`, `not-allowed`, `crosshair` (inherited) | `default` |
+| `pointer-events` | `auto`, `none` (the node and its children ignore the pointer) | `auto` |
+| `disabled`, `checked` | true or false | false |
+| `focusable` | true or false | false |
+| `transition` | see below | none |
+| `animation` | see below | none |
+
+The handler properties (`on-click` ...) and the accessibility properties (`role`, `label` ...) are in [markup](markup.md#events-and-actions).
+
+## Value forms
+
+| form | where | examples |
+|---|---|---|
+| number | lengths, floats | `8`, `8px`, `0.5` |
+| length | sizes and insets | `auto`, `120`, `120px`, `50%`, `-4px`, `calc(100% - 24px)` |
+| edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
+| color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `transparent`, `black`, `white`, `red`, `green`, `blue`, `gray`, `grey`, `orange`, `yellow` |
+| keyword | enums | `column`, `space-between` |
+| `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
+
+Units are pixels (logical pixels, the same on every screen) and percent. A bare number is pixels.
+Percent is of the containing block. `em`, `rem`, `vw`, `vh` and `ch` are not supported.
+
+Sizes are **border-box** everywhere: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
+The root fills the window unless it is sized.
+
+```css
+.values {
+  width: 240;
+  height: 50%;
+  min-width: 120px;
+  max-width: calc(100% - 24px);
+  margin: 4 8;
+  padding: 4 8 12 8;
+  background-color: rgba(0, 0, 0, 0.4);
+  border-width: 1;
+  border-color: #4a8cff80;
+  border-radius: 6;
+  color: rgb(255 128 0 / 50%);
+  opacity: 0.8;
+  font-size: 14;
+  font-weight: bold;
+  line-height: 1.4;
+  gap: 8;
+}
+```
+
+### calc()
+
+`calc()` takes pixels, percents and plain numbers with `+ - * /` and parentheses. `*` and `/` need a plain number on one side.
+The result is kept as percent plus pixels, so it costs nothing extra in layout, and `px`, `%` and `calc()` animate into each other.
+
+```css
+.calc {
+  width: calc(100% - 24px);
+  height: calc((50% + 10px) * 2);
+  margin: 0 8;
+  flex-basis: calc(100% / 3);
+}
+```
+
+### Custom properties and var()
+
+`--name: value` defines a variable. It is inherited by the node's descendants. Define theme variables on `:root`.
+`var(--name)` or `var(--name, fallback)` is replaced before the value is read. A variable that is missing and has no fallback drops the declaration. Cycles are invalid.
+Variables are the way to make themes: see [themes and languages](themes-and-languages.md).
+
+```css
+:root { --bg: #1d1f23; --fg: #d8dbe0; --accent: #4a8cff; --gap: 8 }
+.app { background-color: var(--bg); color: var(--fg); gap: var(--gap) }
+.link { color: var(--link, var(--accent)) }
+```
+
+`var()` works in stylesheets and `<style>`. It does not work in `style="..."`, attributes or `ui.set` (those are not cascaded). A value like `var(--x)` there is an error.
+
+```html bad
+<box style="background-color: var(--panel)"/>
+```
+
+```text
+1:6: attribute 'style': expected a color value, got string
+```
+
+(The message names `style` because the whole attribute failed. Look at the declarations inside it.)
+
+### @media
+
+Conditions on the window size, with `min-width`, `max-width`, `min-height` and `max-height` in pixels, joined with `and`. `screen` and `all` are allowed in front.
+Bounds include their value (`min-width: 600px` matches 600).
+
+```css
+.side { width: 280 }
+@media (max-width: 900px) {
+  .side { width: 200 }
+}
+@media screen and (min-width: 1200px) and (max-height: 800px) {
+  .side { width: 360 }
+}
+```
+
+Not supported: comma lists, `not`, `or`, `orientation`, `prefers-color-scheme`, nested `@media`, `@supports`, `@import`, `@font-face`, `@container`.
+
+### Grid
+
+`display: grid` with `fr`, `px`, `%`, `auto`, `minmax()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`) or auto-placed (dense too).
+Not supported: named lines and areas, `auto-fill`, `auto-fit`, subgrid.
+
+```css
+.grid { display: grid; grid-template-columns: 120px 1fr minmax(80px, 200px); grid-auto-rows: auto; gap: 8 }
+.wide { grid-column: 1 / 4 }
+.tall { grid-row: span 2 }
+.repeat { display: grid; grid-template-columns: repeat(3, 1fr) }
+```
+
+### Box shadow
+
+One shadow: `x y [blur [spread]] [color]`. The default color is half-transparent black. `none` removes it.
+Not supported: several shadows (comma list), `inset`.
+
+```css
+.card { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4) }
+.glow { box-shadow: 0 0 0 4px rgba(74, 140, 255, 0.3) }
+.flat { box-shadow: none }
+```
+
+### Transform
+
+`transform` moves, turns and scales a node and everything in it. It changes what is painted and where the pointer hits. It never changes the layout: the neighbors stay where they are.
+
+- `translate(x[, y])`, `translateX(x)`, `translateY(y)`: px, or `%` of the node's own size.
+- `rotate(angle)`: `deg`, `rad`, `turn` or `grad`. Positive turns clockwise.
+- `scale(s[, sy])`, `scaleX(s)`, `scaleY(s)`: plain numbers.
+- A list has up to four functions and reads as in CSS: `translate(10px, 0) rotate(45deg)` turns the node, then moves it.
+- `transform-origin` is the point the node turns and scales around. Default: its center.
+
+Not supported: `matrix`, `skew` and all 3D functions (a warning, and no transform). `transform-origin` does not animate.
+
+```css
+.arrow { transition: transform 200ms ease-in-out }
+.closed > .arrow { transform: rotate(-90deg) }
+.btn:active { transform: scale(0.95) }
+.diamond { width: 10; height: 10; transform: rotate(45deg) }
+.badge { transform: translate(50%, -50%) scale(1.2); transform-origin: top right }
+@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+@keyframes pop-in { from { transform: scale(0.8); opacity: 0 } }
+@keyframes slide-in { from { transform: translateX(-100%) } }
+.spinner { animation: spin 1s linear infinite }
+.popup { animation: pop-in 150ms ease-out; transform-origin: top left }
+.item { animation: slide-in 200ms ease-out }
+```
+
+Transforms animate with `transition` and `@keyframes`. Two lists with the same functions in the same order blend smoothly, and so does any list with `none`. Lists with different functions switch at the end, so keep the same functions in both states.
+
+### Transitions
+
+`transition: property duration [easing] [delay]`, several separated by commas. The property can be `all`. Times are `ms` or `s`. Easings are `linear`, `ease` (default), `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(a, b, c, d)` and `steps(n)`.
+
+Animatable properties: `background-color`, `background-gradient-to`, `border-color`, `border-width`, `border-radius`, `color`, `opacity`, `font-size`, `flex-grow`, `flex-shrink`, `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height`, `flex-basis`, `left`, `top`, `right`, `bottom`, `gap`, `padding`, `margin`, `transform`.
+`px`, `%` and `calc()` lengths animate into each other. `width` and `height` also animate to and from `auto`.
+
+```css
+.btn { background-color: #383b42; transition: background-color 150ms ease-out }
+.btn:hover { background-color: #454953 }
+.panel { transition: width 200ms ease-in-out, opacity 0.2s linear 50ms }
+.fade { transition: all 1s }
+.section { height: auto; transition: height 220ms ease-in-out }
+.section.closed { height: 0 }
+```
+
+A transition starts at the first `update` that sees the change. The core runs it. While it runs, `ui.is_animating()` is true and the app loop should draw again soon.
+
+### Keyframes and animation
+
+`@keyframes name { from { ... } 50% { ... } to { ... } }` and `animation: name duration [easing] [delay] [count|infinite] [alternate] [forwards]`.
+Only animatable properties change. The core runs the animation. No script runs per frame.
+
+```css
+@keyframes pulse { from { opacity: 1 } 50% { opacity: 0.4 } to { opacity: 1 } }
+@keyframes slide { from { left: 0% } to { left: 70% } }
+.pulse { animation: pulse 1s ease-in-out infinite }
+.slide { position: absolute; width: 30%; animation: slide 1.2s ease-in-out infinite alternate }
+.once { animation: pulse 300ms 2 forwards }
+```
+
+## What is not supported
+
+| you may write | what happens | use instead |
+|---|---|---|
+| `border: 1px solid red`, `border-top`, `outline` | unknown property | `border-width` + `border-color` (all sides) |
+| `border-radius: 4px 8px` | error | one number |
+| `background: ...`, `background-image` | unknown property | `background-color`, `background-gradient-to` |
+| `flex: 1` | **silently ignored** | `flex-grow: 1` (and `flex-basis: 0` if needed) |
+| `flex-flow`, `inset`, `overflow-x`, `overflow-y` | unknown property | the longhand properties |
+| `margin: 0 auto`, `margin-left` | error / unknown | `align-self`, `justify-content`, a spacer `box` with `flex-grow: 1` |
+| `padding-left` and other per-side forms | unknown property | `padding: t r b l` |
+| `em`, `rem`, `vw`, `vh`, `calc()` with other units | error | `px`, `%` |
+| `font-weight: 600` | error | `normal` or `bold` |
+| `font-family: Arial` | error | `sans` or `mono` |
+| `font-style`, `text-decoration`, `letter-spacing`, `text-overflow` | unknown property | `<b>`, `<code>` for weight and mono |
+| `color: navy`, `hsl()`, `currentColor` | error | hex or `rgb()` |
+| `opacity: 50%` | error | `0.5` |
+| `position: fixed`, `sticky` | error | `absolute` in the root |
+| `z-index` | unknown property | paint order is tree order: a later node paints on top |
+| `visibility` | unknown property | `display: none` or `opacity: 0` |
+| `overflow: auto` | error | `scroll` |
+| `align-items: baseline`, `order`, `wrap-reverse` | error / unknown | not supported |
+| `transform: matrix(...)`, `skew(...)`, 3D functions | warning, no transform | `translate`, `rotate`, `scale` |
+| `filter`, `aspect-ratio`, `user-select` | unknown property | not supported yet (see [coming soon](README.md#coming-soon)) |
+
+```css bad
+.card { border: 1px solid #3a3d44; width: 2em; color: navy; margin: 0 auto; flex: 1; font-weight: 600; opacity: 50% }
+```
+
+```text
+CSS: unknown property 'border'
+CSS: width: 2em: expected a length value, got string
+CSS: color: navy: expected a color value, got string
+CSS: margin: 0 auto: expected a edges value, got string
+CSS: unknown property 'flex'
+CSS: font-weight: 600: expected a enum value, got string
+CSS: opacity: 50%: expected a float value, got string
+```
+
+(`flex: 1` in a real stylesheet gives no warning at all. The check above is stricter on purpose.)
+
+Two traps with numbers: `line-height: 20px` is read as `20` times the font size. `gap` takes one number, not two.
