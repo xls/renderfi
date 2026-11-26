@@ -559,8 +559,12 @@ fn zones_cost_next_to_nothing_while_tracing_is_off() {
         std::hint::black_box(sum);
         t.elapsed().as_nanos() as f64 / n as f64
     };
-    run(100_000);
-    let best = (0..5).map(|_| run(2_000_000)).fold(f64::MAX, f64::min);
+    // The best of many short runs, each batch on a new thread: on a busy
+    // machine (other builds, other tests) a thread can land on a core that
+    // is slow for a while.
+    let best = (0..8)
+        .map(|_| std::thread::spawn(move || (0..10).map(|_| run(250_000)).fold(f64::MAX, f64::min)).join().unwrap())
+        .fold(f64::MAX, f64::min);
     println!("a zone and a counter with tracing off: {best:.2} ns (with the call around them)");
     assert!(best < 10.0, "a zone costs {best:.2} ns while tracing is off");
 }
