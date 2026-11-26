@@ -202,10 +202,70 @@ fn wide_characters_take_two_cells() {
     // deleting a char that cuts a wide char
     t.feed(b"\x1b[1;3H\x1b[P");
     assert_eq!(lines(&t)[0], " z x");
-    // combining marks are dropped (no grapheme clusters yet), emoji are wide
+    // a combining mark joins the cell of its letter, emoji are wide
     t.feed("\x1b[2;1H\x1b[2Ke\u{301}😀".as_bytes());
-    assert_eq!(lines(&t)[1], "e😀");
+    assert_eq!(lines(&t)[1], "e\u{301}😀");
     assert_eq!(t.screen.cursor(), (3, 1));
+}
+
+#[test]
+fn grapheme_clusters_share_a_cell() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let mut t = term(20, 3);
+    let width = |t: &Terminal, x: usize, y: usize| if cell(t, x, y).attr.has(flags::WIDE) { 2 } else { 1 };
+    let text = |t: &Terminal, x: usize, y: usize| {
+        let row = t.screen.line(y);
+        row.cluster(&row.cells[x]).map(str::to_string)
+    };
+    // a family is one cluster in two cells
+    t.feed(format!("a{family}b").as_bytes());
+    assert_eq!(lines(&t)[0], format!("a{family}b"));
+    assert_eq!((cell(&t, 1, 0).ch, width(&t, 1, 0)), ('\u{1F468}', 2));
+    assert_eq!(text(&t, 1, 0).as_deref(), Some(family));
+    assert!(cell(&t, 2, 0).attr.has(flags::SPACER));
+    assert_eq!((cell(&t, 3, 0).ch, t.screen.cursor()), ('b', (4, 0)));
+    assert_eq!(text(&t, 0, 0), None, "a plain cell has no cluster text");
+    // a skin tone and a flag: two cells each
+    t.feed("\r\n\u{1F44D}\u{1F3FD}\u{1F1E9}\u{1F1EA}\u{1F1EF}\u{1F1F5}x".as_bytes());
+    assert_eq!(text(&t, 0, 1).as_deref(), Some("\u{1F44D}\u{1F3FD}"));
+    assert_eq!(text(&t, 2, 1).as_deref(), Some("\u{1F1E9}\u{1F1EA}"), "two regional indicators make one flag");
+    assert_eq!(text(&t, 4, 1).as_deref(), Some("\u{1F1EF}\u{1F1F5}"));
+    assert_eq!((width(&t, 2, 1), width(&t, 4, 1)), (2, 2));
+    assert_eq!((cell(&t, 6, 1).ch, t.screen.cursor()), ('x', (7, 1)));
+    // U+FE0F makes a text symbol an emoji: the heart grows to two cells;
+    // a keycap is two cells too; U+FE0E keeps the symbol narrow
+    t.feed("\r\n\u{2764}\u{FE0F}1\u{FE0F}\u{20E3}\u{2764}\u{FE0E}y".as_bytes());
+    assert_eq!((width(&t, 0, 2), text(&t, 0, 2).as_deref()), (2, Some("\u{2764}\u{FE0F}")));
+    assert_eq!((cell(&t, 2, 2).ch, width(&t, 2, 2)), ('1', 2));
+    assert_eq!(text(&t, 2, 2).as_deref(), Some("1\u{FE0F}\u{20E3}"));
+    assert_eq!((cell(&t, 4, 2).ch, width(&t, 4, 2)), ('\u{2764}', 1));
+    assert_eq!((cell(&t, 5, 2).ch, t.screen.cursor()), ('y', (6, 2)));
+    // a selection copies whole clusters
+    assert_eq!(lines(&t)[2], "\u{2764}\u{FE0F}1\u{FE0F}\u{20E3}\u{2764}\u{FE0E}y");
+
+    // a mark after a cursor move has nothing to join: dropped, as before
+    let mut t = term(10, 2);
+    t.feed("e\x1b[1;5H\u{301}z".as_bytes());
+    assert_eq!(lines(&t)[0], "e   z");
+    // overwriting a cluster cell leaves a plain cell
+    t.feed("\x1b[1;1Ha\u{308}\x1b[1;1Hb".as_bytes());
+    assert_eq!((cell(&t, 0, 0).ch, cell(&t, 0, 0).cluster), ('b', 0));
+    // an emoji that grows at the right edge wraps the next character
+    let mut t = term(4, 2);
+    t.feed("ab\u{2764}\u{FE0F}c".as_bytes());
+    assert_eq!(lines(&t), ["ab\u{2764}\u{FE0F}", "c"]);
+    // in the last column there is no room to grow: it stays narrow
+    let mut t = term(3, 2);
+    t.feed("ab\u{2764}\u{FE0F}c".as_bytes());
+    assert_eq!(width(&t, 2, 0), 1);
+    assert_eq!(lines(&t), ["ab\u{2764}\u{FE0F}", "c"]);
+    // a line that is rewritten for ever does not pile up cluster texts
+    let mut t = term(8, 1);
+    for i in 0..2000 {
+        t.feed(format!("\re\u{301}{}", i % 10).as_bytes());
+    }
+    assert!(t.screen.line(0).clusters().len() < 40, "{}", t.screen.line(0).clusters().len());
+    assert_eq!(lines(&t)[0], "e\u{301}9");
 }
 
 #[test]

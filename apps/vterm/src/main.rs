@@ -52,11 +52,9 @@ fn main() {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
-    for f in vterm::add_fallback_fonts(&mut ui) {
-        if verbose {
-            println!("fallback font: {f}");
-        }
-    }
+    // emoji in colour, other scripts and real bold and italic faces come
+    // from the fonts of the system (read when first needed)
+    ui.enable_system_fonts();
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();

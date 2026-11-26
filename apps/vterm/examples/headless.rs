@@ -12,8 +12,8 @@ use vterm::{Vterm, demo};
 fn main() {
     let (w, h, scale) = (1000u32, 600u32, 1.0f32);
     let mut ui = Ui::with_threads(0);
-    let fonts = vterm::add_fallback_fonts(&mut ui);
-    println!("fallback fonts: {fonts:?}");
+    // emoji and other scripts come from the fonts of the system
+    ui.enable_system_fonts();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();
     println!("{cols}x{rows} cells, cell {:?}", vt.view.metrics());

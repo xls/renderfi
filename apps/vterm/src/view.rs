@@ -7,9 +7,11 @@
 //!   box.grid                    the cells
 //!     box.row  x rows           one per visible line, height = cell height
 //!       box.layer               backgrounds: one box per run of cells with a color
-//!       text                    the characters: one span per run of one color;
-//!                               a character the mono font lacks, or a wide one,
-//!                               goes in an inline box exactly 1 or 2 cells wide
+//!       text                    the characters: one span per run of one color and
+//!                               face (bold, italic); a character the mono font
+//!                               lacks, a wide one or a grapheme cluster (an emoji
+//!                               sequence, a letter with marks) goes in an inline
+//!                               box exactly 1 or 2 cells wide
 //!       box.layer               underline and strikethrough lines
 //!     box.cursor                absolute; a block shows the character under it
 //!     text.probe                invisible "MMMMMMMMMM": the cell size comes from its layout
@@ -22,12 +24,16 @@
 //!
 //! Colors: the palette comes from CSS variables (`--term-fg`, `--ansi-0` ..
 //! `--ansi-15`, ...) read with `Ui::css_var`; 256-color and truecolor values
-//! are computed. Bold makes the 8 basic colors bright (no bold mono face is
-//! bundled); faint mixes the color halfway to the background.
+//! are computed. Bold text is drawn bold and makes the 8 basic colors
+//! bright; italic text is slanted (real faces of the mono font when the
+//! system has them, else made from the regular one); faint mixes the color
+//! halfway to the background. Emoji are drawn in colour by the emoji font
+//! of the system (`Ui::enable_system_fonts`), which also has the glyphs of
+//! other scripts.
 
 use renderfi::{Length, NodeId, Ui, Value, atoms};
 use rf_term::selection::Selection;
-use rf_term::{Cell, Color, CursorShape, Screen, flags};
+use rf_term::{Cell, Color, CursorShape, Row, Screen, flags};
 use std::collections::HashMap;
 
 /// The theme stylesheet.
@@ -125,7 +131,7 @@ enum Piece {
 /// What a row wants to show (built from the cells).
 #[derive(Default)]
 struct RowPlan {
-    /// Text runs: (text, color) or a boxed character (char, color, cells).
+    /// Text runs, and boxed characters.
     pieces: Vec<PlanPiece>,
     /// Background runs: first cell, cells, color.
     bgs: Vec<(usize, usize, u32)>,
@@ -133,9 +139,16 @@ struct RowPlan {
     lines: Vec<(usize, usize, u32, bool)>,
 }
 
+/// The face of a run: `BOLD`, `ITALIC` or both.
+type Face = u8;
+const BOLD: Face = 1;
+const ITALIC: Face = 2;
+
 enum PlanPiece {
-    Run(String, u32),
-    Boxed(char, u32, usize),
+    /// Text, color, face.
+    Run(String, u32, Face),
+    /// One character (or cluster), color, face, cells wide.
+    Boxed(String, u32, Face, usize),
 }
 
 struct RowView {
@@ -148,6 +161,8 @@ struct RowView {
     lines: Vec<NodeId>,
     /// What the row shows now: the cells and the selected columns.
     cells: Vec<Cell>,
+    /// The cluster texts the cells point to.
+    clusters: Vec<Box<str>>,
     sel: Option<(usize, usize)>,
     valid: bool,
 }
@@ -177,7 +192,7 @@ pub struct TermView {
 }
 
 /// What the cursor shows: column, row, cells wide, shape, focused, character.
-type CursorKey = (usize, usize, usize, CursorShape, bool, char);
+type CursorKey = (usize, usize, usize, CursorShape, bool, String);
 
 /// Characters of the probe; its width / this is the cell width.
 const PROBE: &str = "MMMMMMMMMMMMMMMMMMMM";
@@ -280,7 +295,13 @@ impl TermView {
             let sel = selection.and_then(|s| s.cols_on(screen.line_number(y), cols));
             let cells = &line.cells[..line.cells.len().min(cols)];
             let rv = &self.rows[y];
-            if rv.valid && rv.sel == sel && rv.cells.len() == cols && rv.cells[..cells.len()] == *cells && rv.cells[cells.len()..].iter().all(|c| *c == Cell::default()) {
+            let same = rv.valid
+                && rv.sel == sel
+                && rv.cells.len() == cols
+                && rv.cells[..cells.len()] == *cells
+                && rv.cells[cells.len()..].iter().all(|c| *c == Cell::default())
+                && rv.clusters == line.clusters();
+            if same {
                 continue;
             }
             stats.rows_changed += 1;
@@ -291,12 +312,14 @@ impl TermView {
                     None => true,
                 })
             };
-            plan_row(&mut self.plan, cells, cols, sel, &pal, has_glyph);
+            plan_row(&mut self.plan, line, cols, sel, &pal, has_glyph);
             apply_row(ui, &mut self.rows[y], &self.plan, m);
             let rv = &mut self.rows[y];
             rv.cells.clear();
             rv.cells.extend_from_slice(cells);
             rv.cells.resize(cols, Cell::default());
+            rv.clusters.clear();
+            rv.clusters.extend_from_slice(line.clusters());
             rv.sel = sel;
             rv.valid = true;
         }
@@ -323,23 +346,39 @@ impl TermView {
             let bg_layer = layer(ui);
             let text = ui.add(Some(row), "text", "").expect("text");
             let line_layer = layer(ui);
-            self.rows.push(RowView { row, bg_layer, text, line_layer, pieces: Vec::new(), bgs: Vec::new(), lines: Vec::new(), cells: Vec::new(), sel: None, valid: false });
+            self.rows.push(RowView {
+                row,
+                bg_layer,
+                text,
+                line_layer,
+                pieces: Vec::new(),
+                bgs: Vec::new(),
+                lines: Vec::new(),
+                cells: Vec::new(),
+                clusters: Vec::new(),
+                sel: None,
+                valid: false,
+            });
         }
     }
 
     fn sync_cursor(&mut self, ui: &mut Ui, screen: &Screen, focused: bool, m: Metrics) {
         let shown = screen.view_cursor().map(|(x, y)| {
-            let cell = screen.view_line(y).cells.get(x).copied().unwrap_or_default();
+            let line = screen.view_line(y);
+            let cell = line.cells.get(x).copied().unwrap_or_default();
             let wide = if cell.attr.has(flags::WIDE) { 2 } else { 1 };
-            let ch = if cell.attr.has(flags::HIDDEN) { ' ' } else { cell.ch };
-            (x, y, wide, screen.modes.cursor_shape, focused, ch)
+            let mut text = String::new();
+            if !cell.attr.has(flags::HIDDEN) && cell.ch != ' ' {
+                line.push_text(&cell, &mut text);
+            }
+            (x, y, wide, screen.modes.cursor_shape, focused, text)
         });
         let key = shown.filter(|_| self.blink_on || !focused);
-        if self.cursor_shown == Some(key) {
+        if self.cursor_shown.as_ref() == Some(&key) {
             return;
         }
-        self.cursor_shown = Some(key);
-        let Some((x, y, wide, shape, focused, ch)) = key else {
+        self.cursor_shown = Some(key.clone());
+        let Some((x, y, wide, shape, focused, text)) = key else {
             let _ = ui.set(self.cursor, atoms::OPACITY, 0.0f32);
             return;
         };
@@ -357,25 +396,27 @@ impl TermView {
         let _ = ui.set(self.cursor, atoms::HEIGHT, Length::px(ch_h));
         let _ = ui.set_class(self.cursor, "hollow", !focused);
         // a focused block shows the character under it in the cursor's text color
-        let text = if block && focused && ch != ' ' { ch.to_string() } else { String::new() };
+        let text = if block && focused { text } else { String::new() };
         let _ = ui.set(self.cursor_text, atoms::TEXT, text);
         let _ = ui.set(self.cursor, atoms::OPACITY, 1.0f32);
     }
 }
 
 /// Turn a line's cells into runs of text, backgrounds and lines.
-fn plan_row(plan: &mut RowPlan, cells: &[Cell], cols: usize, sel: Option<(usize, usize)>, pal: &Palette, mut has_glyph: impl FnMut(char) -> bool) {
+fn plan_row(plan: &mut RowPlan, line: &Row, cols: usize, sel: Option<(usize, usize)>, pal: &Palette, mut has_glyph: impl FnMut(char) -> bool) {
+    let cells = &line.cells[..line.cells.len().min(cols)];
     plan.pieces.clear();
     plan.bgs.clear();
     plan.lines.clear();
-    // the current text run: its text and color (None while it holds only spaces)
+    // the current text run: its text, and its color and face (None while it holds only spaces)
     let mut run = String::new();
-    let mut run_color: Option<u32> = None;
-    let flush = |plan: &mut RowPlan, run: &mut String, color: &mut Option<u32>| {
+    let mut run_look: Option<(u32, Face)> = None;
+    let flush = |plan: &mut RowPlan, run: &mut String, look: &mut Option<(u32, Face)>| {
         if !run.is_empty() {
-            plan.pieces.push(PlanPiece::Run(std::mem::take(run), color.unwrap_or(pal.fg)));
+            let (color, face) = look.unwrap_or((pal.fg, 0));
+            plan.pieces.push(PlanPiece::Run(std::mem::take(run), color, face));
         }
-        *color = None;
+        *look = None;
     };
     let blank = Cell::default();
     let mut x = 0;
@@ -405,25 +446,28 @@ fn plan_row(plan: &mut RowPlan, cells: &[Cell], cols: usize, sel: Option<(usize,
             }
         }
         let ch = if a.has(flags::HIDDEN) { ' ' } else { cell.ch };
+        let look = (fg, if a.has(flags::BOLD) { BOLD } else { 0 } | if a.has(flags::ITALIC) { ITALIC } else { 0 });
         if ch == ' ' {
             // spaces join any run: their color does not show
             run.push(' ');
-        } else if w == 2 || (!ch.is_ascii() && !has_glyph(ch)) {
-            // a wide character, or one from a fallback font with another
-            // advance: an inline box keeps the grid
-            flush(plan, &mut run, &mut run_color);
-            plan.pieces.push(PlanPiece::Boxed(ch, fg, w));
+        } else if w == 2 || cell.cluster != 0 || (!ch.is_ascii() && !has_glyph(ch)) {
+            // a wide character, a cluster, or a character from a fallback
+            // font with another advance: an inline box keeps the grid
+            flush(plan, &mut run, &mut run_look);
+            let mut text = String::new();
+            line.push_text(cell, &mut text);
+            plan.pieces.push(PlanPiece::Boxed(text, look.0, look.1, w));
         } else {
-            if run_color.is_some_and(|c| c != fg) {
-                flush(plan, &mut run, &mut run_color);
+            if run_look.is_some_and(|l| l != look) {
+                flush(plan, &mut run, &mut run_look);
             }
-            run_color = Some(fg);
+            run_look = Some(look);
             run.push(ch);
         }
         x += w;
     }
     run.truncate(run.trim_end_matches(' ').len());
-    flush(plan, &mut run, &mut run_color);
+    flush(plan, &mut run, &mut run_look);
 }
 
 /// Make a row's nodes match its plan, reusing nodes by position.
@@ -457,16 +501,17 @@ fn apply_row(ui: &mut Ui, rv: &mut RowView, plan: &RowPlan, m: Metrics) {
             let _ = ui.insert_child(rv.text, i, node);
             rv.pieces.insert(i, piece);
         }
+        let look = |ui: &mut Ui, n: NodeId, text: &str, color: u32, face: Face| {
+            let _ = ui.set(n, atoms::TEXT, text);
+            let _ = ui.set(n, atoms::COLOR, Value::Color(color));
+            let _ = ui.set(n, atoms::FONT_WEIGHT, if face & BOLD != 0 { "bold" } else { "normal" });
+            let _ = ui.set(n, atoms::FONT_STYLE, if face & ITALIC != 0 { "italic" } else { "normal" });
+        };
         match (p, rv.pieces[i]) {
-            (PlanPiece::Run(text, color), Piece::Span(n)) => {
-                let _ = ui.set(n, atoms::TEXT, text.as_str());
-                let _ = ui.set(n, atoms::COLOR, Value::Color(*color));
-            }
-            (PlanPiece::Boxed(ch, color, cells), Piece::Boxed(b, t)) => {
+            (PlanPiece::Run(text, color, face), Piece::Span(n)) => look(ui, n, text, *color, *face),
+            (PlanPiece::Boxed(text, color, face, cells), Piece::Boxed(b, t)) => {
                 let _ = ui.set(b, atoms::WIDTH, Length::px(*cells as f32 * m.cell_w));
-                let mut buf = [0u8; 4];
-                let _ = ui.set(t, atoms::TEXT, &*ch.encode_utf8(&mut buf));
-                let _ = ui.set(t, atoms::COLOR, Value::Color(*color));
+                look(ui, t, text, *color, *face);
             }
             _ => unreachable!(),
         }

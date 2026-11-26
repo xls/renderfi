@@ -218,28 +218,3 @@ impl Vterm {
         out
     }
 }
-
-/// Fonts for characters the bundled fonts lack (CJK), when the system has
-/// them at a usual place. Best effort until renderfi has system font
-/// fallback: the fonts are added to the fallback chain.
-pub fn add_fallback_fonts(ui: &mut Ui) -> Vec<String> {
-    const CANDIDATES: &[&str] = &[
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
-    ];
-    let mut added = Vec::new();
-    for path in CANDIDATES {
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        let Ok(font) = renderfi::Font::from_bytes(bytes) else { continue };
-        let fonts = ui.fonts_mut();
-        let id = fonts.add(font);
-        let mut chain = fonts.fallbacks().to_vec();
-        chain.push(id);
-        fonts.set_fallbacks(chain);
-        added.push(path.to_string());
-        break;
-    }
-    added
-}

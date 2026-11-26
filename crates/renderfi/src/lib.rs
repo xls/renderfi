@@ -46,6 +46,9 @@ pub use rf_text::{Font, FontCollection, FontId, TextBlock};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
 pub use rf_image;
+/// Fonts and text: the index of installed fonts ([`rf_text::system`]),
+/// grapheme clusters ([`rf_text::grapheme`]), text layout.
+pub use rf_text;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
