@@ -113,6 +113,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-trace"
+version = "0.1.0"
+
+[[package]]
 name = "rf-util"
 version = "0.1.0"
 
