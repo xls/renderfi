@@ -1,7 +1,7 @@
 //! GPU texture pixel formats for the DDS decoder: BC1 to BC5 (DXT1 to
 //! DXT5, ATI1/ATI2) block compression and the common uncompressed layouts.
-//! BC6H, BC7, ETC, EAC and ASTC are recognized but not decoded yet. Float
-//! formats are tone mapped to 8-bit sRGB, or kept as half floats by
+//! BC6H and BC7 blocks are decoded by `bptc`. ETC, EAC and ASTC are
+//! recognized but not decoded yet. Float formats are tone mapped to 8-bit sRGB, or kept as half floats by
 //! [`decode_deep`].
 
 use crate::util::{self, check_size, corrupt, unsupported};
@@ -124,7 +124,7 @@ pub(crate) fn decode(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str, premulti
     } else {
         let len = check_size(w, h)? * 4;
         let mut out = util::alloc(len, w, h)?;
-        decode_ldr(fmt, data, w as usize, h as usize, &mut out, what)?;
+        decode_ldr(fmt, data, w as usize, &mut out, what)?;
         if premultiplied {
             let px = out.as_chunks::<4>().0.iter().map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
             return ImageBuf::new(w, h, px);
@@ -157,66 +157,71 @@ pub(crate) fn decode_deep(fmt: Tex, data: &[u8], w: u32, h: u32, what: &str) -> 
     DeepImage::from_linear(w, h, &px).map(Some)
 }
 
-/// Run `f` for each block; `f` fills a scratch tile of `bw * bh` RGBA8
-/// pixels which is then clipped into the image.
-fn for_blocks(
+/// Run `f` for each block on several threads; `f` fills a scratch tile of
+/// `bw * bh` texels (4 values each) which is then clipped into the image.
+fn for_blocks<T: Copy + Default + Send>(
     data: &[u8],
     w: usize,
-    h: usize,
     (bw, bh, bb): (usize, usize, usize),
-    out: &mut [u8],
-    mut f: impl FnMut(&[u8], &mut [u8]),
+    out: &mut [T],
+    f: impl Fn(&[u8], &mut [T]) + Sync,
 ) {
     let bx = w.div_ceil(bw);
-    let mut tile = vec![0u8; bw * bh * 4];
-    for (i, block) in data.chunks_exact(bb).enumerate() {
-        let (x0, y0) = ((i % bx) * bw, (i / bx) * bh);
-        if y0 >= h {
-            break;
+    // One band row is one row of blocks.
+    util::parallel_rows(out, w * 4 * bh, |by0, band| {
+        let mut tile = vec![T::default(); bw * bh * 4];
+        let rows = band.len() / (w * 4);
+        for by in 0..rows.div_ceil(bh) {
+            let y0 = by * bh;
+            let blocks = data.chunks_exact(bb).skip((by0 + by) * bx).take(bx);
+            for (i, block) in blocks.enumerate() {
+                let x0 = i * bw;
+                f(block, &mut tile);
+                let cols = bw.min(w - x0);
+                for ty in 0..bh.min(rows - y0) {
+                    let src = &tile[ty * bw * 4..(ty * bw + cols) * 4];
+                    let o = ((y0 + ty) * w + x0) * 4;
+                    band[o..o + cols * 4].copy_from_slice(src);
+                }
+            }
         }
-        f(block, &mut tile);
-        for ty in 0..bh.min(h - y0) {
-            let cols = bw.min(w - x0);
-            let src = &tile[ty * bw * 4..ty * bw * 4 + cols * 4];
-            let o = ((y0 + ty) * w + x0) * 4;
-            out[o..o + cols * 4].copy_from_slice(src);
-        }
-    }
+    });
 }
 
 fn snorm_to_u8(v: f32) -> u8 {
     ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * 255.0 + 0.5) as u8
 }
 
-fn decode_ldr(fmt: Tex, data: &[u8], w: usize, h: usize, out: &mut [u8], what: &str) -> Result<()> {
+fn decode_ldr(fmt: Tex, data: &[u8], w: usize, out: &mut [u8], what: &str) -> Result<()> {
     let block = fmt.block();
     match fmt {
-        Tex::Bc1 => for_blocks(data, w, h, block, out, |b, t| bc1(b, t, true)),
-        Tex::Bc2 => for_blocks(data, w, h, block, out, |b, t| {
+        Tex::Bc1 => for_blocks(data, w, block, out, |b, t| bc1(b, t, true)),
+        Tex::Bc2 => for_blocks(data, w, block, out, |b, t| {
             bc1(&b[8..], t, false);
             let bits = u64::from_le_bytes(b[..8].try_into().unwrap_or([0; 8]));
             for (i, px) in t.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 px[3] = ((bits >> (4 * i)) & 15) as u8 * 17;
             }
         }),
-        Tex::Bc3 => for_blocks(data, w, h, block, out, |b, t| {
+        Tex::Bc3 => for_blocks(data, w, block, out, |b, t| {
             bc1(&b[8..], t, false);
             let a = bc4(&b[..8], false);
             for (px, v) in t.as_chunks_mut::<4>().0.iter_mut().zip(a) {
                 px[3] = v;
             }
         }),
-        Tex::Bc4 { signed } => for_blocks(data, w, h, block, out, |b, t| {
+        Tex::Bc4 { signed } => for_blocks(data, w, block, out, |b, t| {
             for (px, g) in t.as_chunks_mut::<4>().0.iter_mut().zip(bc4(b, signed)) {
                 px.copy_from_slice(&[g, g, g, 255]);
             }
         }),
-        Tex::Bc5 { signed } => for_blocks(data, w, h, block, out, |b, t| {
+        Tex::Bc5 { signed } => for_blocks(data, w, block, out, |b, t| {
             let (r, g) = (bc4(&b[..8], signed), bc4(&b[8..], signed));
             for (i, px) in t.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 px.copy_from_slice(&[r[i], g[i], 0, 255]);
             }
         }),
+        Tex::Bc7 => for_blocks(data, w, block, out, crate::bptc::bc7),
         Tex::Masked {
             bytes,
             masks,
@@ -335,6 +340,10 @@ fn decode_float(fmt: Tex, data: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
     };
     let h16_at = |p: &[u8], i: usize| f16_to_f32(u16::from_le_bytes([p[2 * i], p[2 * i + 1]]));
     match fmt {
+        Tex::Bc6h { signed } => {
+            out.resize(n * 4, 0.0);
+            for_blocks(data, w, fmt.block(), &mut out, |b, t| crate::bptc::bc6h(b, signed, t));
+        }
         Tex::Rgba32Float => {
             for p in data.as_chunks::<16>().0 {
                 out.extend_from_slice(&[f32_at(p, 0), f32_at(p, 1), f32_at(p, 2), f32_at(p, 3)]);

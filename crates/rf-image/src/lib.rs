@@ -17,7 +17,7 @@
 //! | `qoi` | Quite OK Image |
 //! | `psd` | Photoshop PSD/PSB composite image |
 //! | `hdr` | Radiance HDR (tone mapped to 8 bits) |
-//! | `dds` | DirectDraw Surface, uncompressed layouts |
+//! | `dds` | DirectDraw Surface: uncompressed and float layouts, BC1 to BC7 (BC6H as HDR) |
 //!
 //! Every decoder gives premultiplied 0xAARRGGBB pixels, rows top to bottom,
 //! upright (the `rf_render::Image` layout). Malformed files give an
@@ -30,6 +30,7 @@
 
 mod anim;
 mod bmp;
+mod bptc;
 pub mod color;
 mod dds;
 mod deep;
