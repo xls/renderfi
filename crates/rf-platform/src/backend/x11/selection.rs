@@ -7,11 +7,13 @@
 //! they do not depend on which app window is open.
 //!
 //! - Owner: we answer `SelectionRequest` for `TARGETS` and every name of
-//!   `clipboard::offer_targets`. Data is written in one property; INCR is
-//!   not used for sending, so data larger than the server's maximum request
-//!   (usually 16 MiB or more with BIG-REQUESTS) is refused.
+//!   `clipboard::offer_targets`. Data up to [`Conn::incr_chunk`] bytes is
+//!   written in one property. Larger data is sent with INCR: the property
+//!   first holds its size (type `INCR`); each time the requestor deletes
+//!   the property we write the next chunk, and an empty chunk ends it.
+//!   Several INCR sends can run at once (one per requestor and property).
 //! - Paste: ask for `TARGETS`, pick the format (`clipboard::pick`), ask for
-//!   it. Large data in INCR steps is read. If the owner refuses `TARGETS`,
+//!   it. Large data in INCR steps is read the same way the other way round. If the owner refuses `TARGETS`,
 //!   text requests ask for `UTF8_STRING` directly. A drop asks for the
 //!   accepted format of `XdndSelection` at once. One transfer runs at a
 //!   time; others wait in a queue. All of it is driven by events; nothing
@@ -25,6 +27,7 @@ use std::time::Instant;
 
 use super::Conn;
 use super::ffi::*;
+use super::xdnd::IncrChunks;
 use crate::backend::clipboard::{Answer, PASTE_TIMEOUT, Pick, TextFormat, Want, answer_from, offer_targets, pick, serve};
 use crate::backend::trace;
 use crate::{MimeData, Selection, WindowId};
@@ -82,11 +85,22 @@ pub struct Transfer {
     drop: Option<DropDone>,
 }
 
-/// Transfers: the running one and those waiting.
+/// Data we send in INCR steps.
+struct IncrOut {
+    requestor: XID,
+    property: Atom,
+    /// The type of the data (the requested target).
+    target: Atom,
+    chunks: IncrChunks,
+    deadline: Instant,
+}
+
+/// Transfers: the running one and those waiting, and our INCR sends.
 #[derive(Default)]
 pub struct Transfers {
     running: Option<Transfer>,
     waiting: VecDeque<Transfer>,
+    sending: Vec<IncrOut>,
 }
 
 /// A property read from a window.
@@ -266,15 +280,93 @@ impl Conn {
         self.finish(None);
     }
 
-    /// When the running transfer gives up, if any.
+    /// When the next transfer gives up (a paste, a drop, an INCR send).
     pub(super) fn transfer_deadline(&self) -> Option<Instant> {
-        self.transfers.running.as_ref().map(|t| t.deadline)
+        let t = &self.transfers;
+        t.running.iter().map(|t| t.deadline).chain(t.sending.iter().map(|s| s.deadline)).min()
     }
 
     pub(super) fn expire_transfer(&mut self, now: Instant) {
         if self.transfers.running.as_ref().is_some_and(|t| now >= t.deadline) {
             self.fail();
         }
+        // a requestor that stopped reading (or went away)
+        while let Some(i) = self.transfers.sending.iter().position(|s| now >= s.deadline) {
+            trace!("x11: INCR send gave up");
+            self.end_incr(i);
+        }
+    }
+
+    /// Starts sending `bytes` in INCR steps: the property gets the size,
+    /// and the requestor's property changes tell us when to go on.
+    fn start_incr(&mut self, requestor: XID, property: Atom, target: Atom, bytes: Vec<u8>) {
+        self.transfers.sending.retain(|s| (s.requestor, s.property) != (requestor, property));
+        let chunks = IncrChunks::new(bytes, self.incr_chunk);
+        let size = chunks.len() as c_long;
+        trace!("x11: sending {size} bytes with INCR");
+        // The requestor is another app's window: it may be gone (trapped).
+        // SAFETY: open display; one format 32 item that lives across the call.
+        let started = self.trap(|| unsafe {
+            if requestor != self.helper {
+                (self.x.XSelectInput)(self.display, requestor, PROPERTY_CHANGE_MASK);
+            }
+            let size_ptr = (&size as *const c_long).cast();
+            (self.x.XChangeProperty)(self.display, requestor, property, self.atoms.incr, 32, PROP_MODE_REPLACE, size_ptr, 1);
+        });
+        let deadline = Instant::now() + PASTE_TIMEOUT;
+        let s = IncrOut { requestor, property, target, chunks, deadline };
+        if started.is_some() {
+            self.transfers.sending.push(s);
+        } else {
+            self.unwatch(&s);
+        }
+    }
+
+    /// Ends INCR send `i`.
+    fn end_incr(&mut self, i: usize) {
+        let s = self.transfers.sending.remove(i);
+        self.unwatch(&s);
+    }
+
+    /// Stops watching the requestor of an ended INCR send, when no other
+    /// send needs it.
+    fn unwatch(&self, s: &IncrOut) {
+        let watched = s.requestor == self.helper || self.transfers.sending.iter().any(|o| o.requestor == s.requestor);
+        if !watched {
+            // SAFETY: open display; a window that is gone is fine (trapped).
+            self.trap(|| unsafe { (self.x.XSelectInput)(self.display, s.requestor, 0) });
+        }
+    }
+
+    /// `PropertyNotify` that may belong to an INCR send: the requestor
+    /// deleted the property, so the next chunk goes in. True when used.
+    pub(super) fn on_incr_property(&mut self, ev: &XPropertyEvent) -> bool {
+        if ev.state != PROPERTY_DELETE {
+            return false;
+        }
+        let Some(i) = self.transfers.sending.iter().position(|s| s.requestor == ev.any.window && s.property == ev.atom) else {
+            return false;
+        };
+        // taken out while its chunk is written (`trap` borrows all of us)
+        let mut s = self.transfers.sending.swap_remove(i);
+        let (requestor, property, target) = (s.requestor, s.property, s.target);
+        let go_on = match s.chunks.next_chunk() {
+            // SAFETY: open display; `chunk` lives across the call and Xlib
+            // copies it into the request. The requestor may be gone (trapped).
+            Some(chunk) => self
+                .trap(|| unsafe {
+                    (self.x.XChangeProperty)(self.display, requestor, property, target, 8, PROP_MODE_REPLACE, chunk.as_ptr(), chunk.len() as c_int)
+                })
+                .is_some_and(|_| !chunk.is_empty()),
+            None => false,
+        };
+        if go_on {
+            s.deadline = Instant::now() + PASTE_TIMEOUT;
+            self.transfers.sending.push(s);
+        } else {
+            self.unwatch(&s);
+        }
+        true
     }
 
     /// Reads (and deletes, if `delete`) a property of a window.
@@ -419,6 +511,7 @@ impl Conn {
         // Old clients give no property: use the target name.
         let property = if r.property == 0 { r.target } else { r.property };
         let data = self.owned_slot(r.selection).and_then(|s| self.owned[s].as_ref());
+        let mut incr = None;
         // SAFETY: open display. The property data is `n` items of the
         // given format and lives across the call; Xlib copies it.
         let ok = unsafe {
@@ -431,20 +524,25 @@ impl Conn {
                     true
                 }
                 Some(data) => match serve(data, &self.atom_name(r.target)) {
-                    Some(bytes) if bytes.len() <= self.max_property_bytes => {
+                    Some(bytes) if bytes.len() <= self.incr_chunk => {
                         let (ptr, n) = (bytes.as_ptr(), bytes.len() as c_int);
                         (self.x.XChangeProperty)(self.display, r.requestor, property, r.target, 8, PROP_MODE_REPLACE, ptr, n);
                         true
                     }
-                    Some(bytes) => {
-                        trace!("x11: selection data too large to send ({} bytes)", bytes.len());
-                        false
+                    // too large for one request: INCR (old clients that
+                    // give no property cannot do it)
+                    Some(bytes) if r.property != 0 => {
+                        incr = Some(bytes.into_owned());
+                        true
                     }
-                    None => false,
+                    _ => false,
                 },
                 None => false,
             }
         };
+        if let Some(bytes) = incr {
+            self.start_incr(r.requestor, property, r.target, bytes);
+        }
         let mut reply = XEvent { pad: [0; 24] };
         reply.selection = XSelectionEvent {
             any: XAnyEvent { type_: SELECTION_NOTIFY, serial: 0, send_event: 1, display: self.display, window: r.requestor },

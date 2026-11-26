@@ -7,8 +7,11 @@
 //! into and out of windows) in `dnd.rs` and `xdnd.rs`.
 //!
 //! Popups ([`crate::Popup`]) are override-redirect windows placed next to
-//! their anchor and kept on the screen. With `grab` they take the pointer
-//! and keyboard; a press outside every popup sends `CloseRequested`.
+//! their anchor and flipped to stay inside the monitor under the anchor
+//! (`XRRGetMonitors` of RandR 1.5 from libXrandr, loaded at run time;
+//! without it the whole screen). With `grab` they take the pointer and
+//! keyboard. A press in another of our windows (or, with the grab,
+//! anywhere) closes the popups it is not in (`popup::popups_to_close`).
 //!
 //! # Limits
 //!
@@ -16,9 +19,11 @@
 //!   It does not change while the app runs.
 //! - `request_redraw` is paced by a 60 Hz timer, not by the display.
 //! - Xlib ends the process when the X server goes away. We do not
-//!   replace its error handlers (they are global to the process).
-//! - No XShm. No drag icon. Popups are kept inside the first screen's
-//!   size (no per-monitor bounds).
+//!   replace its error handlers for good (they are global to the
+//!   process); calls on other apps' windows catch errors for a moment
+//!   ([`Conn::trap`]).
+//! - No XShm. Without a grab, a press in another app does not close a
+//!   popup (X11 does not tell us about it).
 
 mod dnd;
 mod ffi;
@@ -31,6 +36,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use self::ffi::*;
@@ -40,6 +46,7 @@ use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
 use super::ime::Preedit;
+use super::popup::{self, Rect};
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
@@ -53,6 +60,9 @@ use std::collections::HashMap;
 const WHEEL_NOTCH_PX: f32 = 48.0;
 /// Shortest time between two frames asked for with `request_redraw`.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
+/// Data larger than this is sent with INCR, in chunks of this size (or
+/// smaller when the server's requests are smaller).
+const INCR_CHUNK: usize = 1 << 20;
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit tested)
@@ -160,6 +170,8 @@ struct XWin {
     redraw: bool,
     /// Time of the last present, to pace redraws.
     presented: Option<Instant>,
+    /// The parent of a popup.
+    popup_parent: Option<WindowId>,
     /// A popup that holds the pointer and keyboard grab.
     grab: bool,
     /// The last `accept_drop`: format and action.
@@ -199,10 +211,20 @@ struct Conn {
     /// Mouse buttons held (presses minus releases on our windows).
     buttons: u32,
     screen: c_int,
-    /// Largest property we can write in one request, in bytes.
-    max_property_bytes: usize,
+    /// Largest data we send in one property, in bytes; larger data goes
+    /// in INCR chunks of this size.
+    incr_chunk: usize,
     /// Server time of the last input event (0 = CurrentTime).
     last_time: c_ulong,
+    /// Root position and modifier keys of the last pointer or key event.
+    last_root: (i32, i32),
+    last_mods: Modifiers,
+    /// RandR 1.5 (monitors for popups), when the library and the server
+    /// have it.
+    xrandr: Option<Xrandr>,
+    /// The SHAPE extension 1.1 (an input shape for the drag icon), when
+    /// the library and the server have it.
+    xext: Option<Xext>,
     scale: f32,
     /// From `Xft.rgba`.
     subpixel: Subpixel,
@@ -229,6 +251,93 @@ impl Conn {
     fn flush(&self) {
         // SAFETY: the display is open until `Conn::drop`.
         unsafe { (self.x.XFlush)(self.display) };
+    }
+
+    /// Runs `f`, catching X errors instead of letting Xlib end the
+    /// process. For calls on other apps' windows, which can go away at any
+    /// time. `None` when an error came. Costs two round trips.
+    fn trap<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        static ERROR: AtomicBool = AtomicBool::new(false);
+        unsafe extern "C" fn note(_: *mut Display, _: *mut std::ffi::c_void) -> c_int {
+            ERROR.store(true, Ordering::Relaxed);
+            0
+        }
+        // SAFETY: open display. Xlib is used from this thread only, so the
+        // handler is ours until it is put back.
+        unsafe {
+            (self.x.XSync)(self.display, 0);
+            ERROR.store(false, Ordering::Relaxed);
+            let old = (self.x.XSetErrorHandler)(Some(note));
+            let value = f();
+            (self.x.XSync)(self.display, 0);
+            (self.x.XSetErrorHandler)(old);
+            (!ERROR.load(Ordering::Relaxed)).then_some(value)
+        }
+    }
+
+    /// Puts premultiplied 0xAARRGGBB rows (`stride` in pixels) into a
+    /// window or pixmap of our visual.
+    fn put_pixels(&self, drawable: XID, gc: GC, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        if width == 0 || height == 0 || stride < width || pixels.len() < (stride * (height - 1) + width) as usize {
+            return Err(Error("put_pixels: the pixels do not fill the size".into()));
+        }
+        let native_order = if cfg!(target_endian = "big") { 1 } else { 0 };
+        let mut image = XImage {
+            width: width as c_int,
+            height: height as c_int,
+            xoffset: 0,
+            format: Z_PIXMAP,
+            // Xlib only reads the pixels in XPutImage.
+            data: pixels.as_ptr() as *mut c_char,
+            byte_order: native_order,
+            bitmap_unit: 32,
+            bitmap_bit_order: native_order,
+            bitmap_pad: 32,
+            depth: self.depth,
+            bytes_per_line: (stride * 4) as c_int,
+            bits_per_pixel: 32,
+            red_mask: 0xff0000,
+            green_mask: 0x00ff00,
+            blue_mask: 0x0000ff,
+            obdata: ptr::null_mut(),
+            funcs: [ptr::null_mut(); 6],
+        };
+        // SAFETY: `image` describes `pixels` exactly (`height` rows of
+        // `stride` pixels; the length was checked above). XPutImage copies
+        // the pixels into the request before it returns.
+        unsafe {
+            if (self.x.XInitImage)(&mut image) == 0 {
+                return Err(Error("XInitImage failed".into()));
+            }
+            (self.x.XPutImage)(self.display, drawable, gc, &mut image, 0, 0, 0, 0, width, height);
+            (self.x.XFlush)(self.display);
+        }
+        Ok(())
+    }
+
+    /// The monitors (root coordinates, device pixels). The whole screen
+    /// when RandR 1.5 is missing.
+    fn monitors(&self) -> Vec<Rect> {
+        let mut out = Vec::new();
+        if let Some(r) = &self.xrandr {
+            let mut n: c_int = 0;
+            // SAFETY: open display; the list has `n` entries and is freed
+            // with XRRFreeMonitors.
+            unsafe {
+                let list = (r.XRRGetMonitors)(self.display, self.root, 1, &mut n);
+                if !list.is_null() {
+                    let monitors = std::slice::from_raw_parts(list, n.max(0) as usize);
+                    out.extend(monitors.iter().map(|m| (m.x, m.y, m.width, m.height)));
+                    (r.XRRFreeMonitors)(list);
+                }
+            }
+        }
+        if out.is_empty() {
+            // SAFETY: open display.
+            let (w, h) = unsafe { ((self.x.XDisplayWidth)(self.display, self.screen), (self.x.XDisplayHeight)(self.display, self.screen)) };
+            out.push((0, 0, w, h));
+        }
+        out
     }
 
     /// Reads and handles all X events that are ready.
@@ -272,10 +381,17 @@ impl Conn {
             // ConfigureNotify has the window in another field.
             let xid = if kind == CONFIGURE_NOTIFY { ev.configure.window } else { ev.any.window };
             if matches!(kind, KEY_PRESS | KEY_RELEASE | BUTTON_PRESS | BUTTON_RELEASE | MOTION_NOTIFY) {
-                self.last_time = ev.key.time;
+                let k = ev.key;
+                self.last_time = k.time;
+                self.last_root = (k.x_root, k.y_root);
+                self.last_mods = x_mods(k.state);
             }
             // our drag owns the pointer and keys of its window
             if self.drag_out.is_some() && self.drag_event(ev) {
+                return;
+            }
+            // a requestor took a chunk of data we send with INCR
+            if kind == PROPERTY_NOTIFY && self.on_incr_property(&ev.property) {
                 return;
             }
             if xid == self.helper {
@@ -309,7 +425,7 @@ impl Conn {
                         self.buttons = if pressed { self.buttons + 1 } else { self.buttons.saturating_sub(1) };
                     }
                     if pressed {
-                        self.close_popups_outside(b.x_root, b.y_root);
+                        self.close_popups_outside(i, b.x_root, b.y_root);
                     }
                     let mods = x_mods(b.state);
                     if let Some(button) = x_button(b.detail) {
@@ -487,14 +603,14 @@ impl Conn {
         let parent = self.win_index(popup.parent).ok_or_else(|| Error(format!("popup: the parent window {} is closed", popup.parent.0)))?;
         let (mut ox, mut oy, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
         // SAFETY: open display, live windows, valid out pointers.
-        let (sw, sh) = unsafe {
-            (self.x.XTranslateCoordinates)(self.display, self.windows[parent].window, self.root, 0, 0, &mut ox, &mut oy, &mut child);
-            ((self.x.XDisplayWidth)(self.display, self.screen), (self.x.XDisplayHeight)(self.display, self.screen))
-        };
+        unsafe { (self.x.XTranslateCoordinates)(self.display, self.windows[parent].window, self.root, 0, 0, &mut ox, &mut oy, &mut child) };
         let s = self.scale;
         let (x, y, w, h) = popup.anchor;
-        let anchor = (ox + (x as f32 * s).round() as i32, oy + (y as f32 * s).round() as i32, (w as f32 * s).round() as i32, (h as f32 * s).round() as i32);
-        Ok(xdnd::place_popup(anchor, (px.0 as i32, px.1 as i32), (sw, sh)))
+        let px_of = |v: f32| (v * s).round() as i32;
+        let anchor = (ox + px_of(x as f32), oy + px_of(y as f32), px_of(w as f32), px_of(h as f32));
+        let monitors = self.monitors();
+        let area = popup::monitor_for(&monitors, anchor).unwrap_or(monitors[0]);
+        Ok(popup::place_popup(anchor, (px.0 as i32, px.1 as i32), area))
     }
 
     /// Grabs the pointer and keyboard for a popup. The window must be
@@ -518,24 +634,26 @@ impl Conn {
         trace!("x11: popup grab failed");
     }
 
-    /// A press at root (x, y): grabbing popups that do not hold the point
-    /// get `CloseRequested`.
-    fn close_popups_outside(&mut self, rx: i32, ry: i32) {
-        if !self.windows.iter().any(|w| w.grab) {
+    /// A press at root (x, y), reported to window `i`: the popups it is not
+    /// in get `CloseRequested` (see `popup::popups_to_close`).
+    fn close_popups_outside(&mut self, i: usize, rx: i32, ry: i32) {
+        let popups: Vec<(WindowId, WindowId)> = self.windows.iter().filter_map(|w| Some((w.id, w.popup_parent?))).collect();
+        if popups.is_empty() {
             return;
         }
-        for i in 0..self.windows.len() {
-            let w = &self.windows[i];
-            if !w.grab {
-                continue;
-            }
+        let holds = |w: &XWin| {
             let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
             // SAFETY: open display, live windows, valid out pointers.
             unsafe { (self.x.XTranslateCoordinates)(self.display, self.root, w.window, rx, ry, &mut x, &mut y, &mut child) };
-            let inside = x >= 0 && y >= 0 && (x as u32) < w.px.0 && (y as u32) < w.px.1;
-            if !inside {
-                self.events.push(Event::CloseRequested { window: w.id });
-            }
+            x >= 0 && y >= 0 && (x as u32) < w.px.0 && (y as u32) < w.px.1
+        };
+        // The newest popup that holds the point (popups lie over their
+        // parents), else the window that got the press if it holds it (a
+        // grab sends presses anywhere on the screen to the popup).
+        let pressed = self.windows.iter().rev().find(|w| w.popup_parent.is_some() && holds(w)).map(|w| w.id);
+        let pressed = pressed.or_else(|| holds(&self.windows[i]).then_some(self.windows[i].id));
+        for window in popup::popups_to_close(&popups, pressed) {
+            self.events.push(Event::CloseRequested { window });
         }
     }
 
@@ -638,6 +756,7 @@ impl Conn {
                 px,
                 redraw: true,
                 presented: None,
+                popup_parent: desc.popup.map(|p| p.parent),
                 grab: desc.popup.is_some_and(|p| p.grab),
                 accept: None,
             });
@@ -698,39 +817,9 @@ impl Conn {
 
     fn present(&mut self, id: WindowId, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         let i = self.win_index(id).ok_or_else(|| Error("present: the window is closed".into()))?;
-        let native_order = if cfg!(target_endian = "big") { 1 } else { 0 };
-        let mut image = XImage {
-            width: width as c_int,
-            height: height as c_int,
-            xoffset: 0,
-            format: Z_PIXMAP,
-            // Xlib only reads the pixels in XPutImage.
-            data: pixels.as_ptr() as *mut c_char,
-            byte_order: native_order,
-            bitmap_unit: 32,
-            bitmap_bit_order: native_order,
-            bitmap_pad: 32,
-            depth: self.depth,
-            bytes_per_line: (stride * 4) as c_int,
-            bits_per_pixel: 32,
-            red_mask: 0xff0000,
-            green_mask: 0x00ff00,
-            blue_mask: 0x0000ff,
-            obdata: ptr::null_mut(),
-            funcs: [ptr::null_mut(); 6],
-        };
-        let w = &mut self.windows[i];
-        // SAFETY: `image` describes `pixels` exactly: `height` rows of
-        // `stride` pixels, and `Window::present` checked the slice length.
-        // XPutImage copies the pixels into the request before it returns.
-        unsafe {
-            if (self.x.XInitImage)(&mut image) == 0 {
-                return Err(Error("present: XInitImage failed".into()));
-            }
-            (self.x.XPutImage)(self.display, w.window, w.gc, &mut image, 0, 0, 0, 0, width, height);
-            (self.x.XFlush)(self.display);
-        }
-        w.presented = Some(Instant::now());
+        let (window, gc) = (self.windows[i].window, self.windows[i].gc);
+        self.put_pixels(window, gc, pixels, width, height, stride).map_err(|e| Error(format!("present: {e}")))?;
+        self.windows[i].presented = Some(Instant::now());
         trace!("x11: present {}x{} on window {}", width, height, id.0);
         Ok(())
     }
@@ -773,6 +862,26 @@ impl Drop for Conn {
 
 fn cstring(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
+}
+
+/// libXrandr, when the server has RandR 1.5 (`XRRGetMonitors`). A call
+/// for an extension the server lacks would be an X error, which ends the
+/// process, so the version is checked first.
+fn load_xrandr(display: *mut Display) -> Option<Xrandr> {
+    let r = Xrandr::load(&["libXrandr.so.2", "libXrandr.so"]).ok()?;
+    let (mut a, mut b) = (0 as c_int, 0 as c_int);
+    // SAFETY: open display, valid out pointers.
+    let ok = unsafe { (r.XRRQueryExtension)(display, &mut a, &mut b) != 0 && (r.XRRQueryVersion)(display, &mut a, &mut b) != 0 };
+    (ok && (a, b) >= (1, 5)).then_some(r)
+}
+
+/// libXext, when the server has SHAPE 1.1 (input shapes).
+fn load_xext(display: *mut Display) -> Option<Xext> {
+    let e = Xext::load(&["libXext.so.6", "libXext.so"]).ok()?;
+    let (mut a, mut b) = (0 as c_int, 0 as c_int);
+    // SAFETY: open display, valid out pointers.
+    let ok = unsafe { (e.XShapeQueryExtension)(display, &mut a, &mut b) != 0 && (e.XShapeQueryVersion)(display, &mut a, &mut b) != 0 };
+    (ok && (a, b) >= (1, 1)).then_some(e)
 }
 
 // ---------------------------------------------------------------------------
@@ -847,6 +956,8 @@ impl X11Backend {
                 n => n,
             };
             let max_property_bytes = (max_request.max(0) as usize * 4).saturating_sub(64);
+            let (xrandr, xext) = (load_xrandr(display), load_xext(display));
+            trace!("x11: RandR monitors: {}, SHAPE input: {}", xrandr.is_some(), xext.is_some());
             let conn = Conn {
                 display,
                 root,
@@ -870,8 +981,12 @@ impl X11Backend {
                 drag_out: None,
                 buttons: 0,
                 screen,
-                max_property_bytes,
+                incr_chunk: max_property_bytes.min(INCR_CHUNK),
                 last_time: 0,
+                last_root: (0, 0),
+                last_mods: Modifiers::default(),
+                xrandr,
+                xext,
                 scale,
                 subpixel,
                 windows: Vec::new(),
@@ -1014,8 +1129,8 @@ impl WindowImpl for X11Window {
         }
     }
 
-    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], _icon: Option<&DragIcon>) {
-        self.conn.borrow_mut().start_drag(self.id, data, actions);
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], icon: Option<&DragIcon>) {
+        self.conn.borrow_mut().start_drag(self.id, data, actions, icon);
     }
 
     fn set_ime_allowed(&mut self, allowed: bool) {

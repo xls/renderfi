@@ -29,6 +29,8 @@ use clipboard::Want;
 // Shared by the backends (pure Rust, no OS calls).
 pub(crate) mod clipboard;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod popup;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod ime;
 pub mod headless;
 
