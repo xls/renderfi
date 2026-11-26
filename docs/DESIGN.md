@@ -346,6 +346,61 @@ UI.
   done yet (keys work). Tests run on a private `dbus-daemon`, never on the
   user's session bus.
 
+### 2.4.5 Desktop services (`rf-services`)
+
+File dialogs, notifications, single instance, URL schemes and file types,
+and opening URLs and files with the default app.
+
+- **One async API.** A call starts the work and returns a `RequestId`;
+  the answer is an `Event` in a queue (`Services::take_events`), and a
+  wake callback runs (rf-app connects it to the platform `Waker`). The
+  UI thread never waits: the Linux backend talks D-Bus on its own
+  threads, Windows runs each dialog on a worker thread in a COM
+  apartment, macOS uses completion blocks on the main thread.
+- **Nothing runs until used.** `Services::new` makes a channel. The
+  first call that needs the OS starts the backend.
+- **Shape.** The public types are the same on every OS (`ParentWindow`
+  has a variant per OS). Each OS is one module in
+  `rf-services/src/backend/`, behind one `#[cfg]`, implementing one
+  private trait (`Backend`: dialog, notify, close, open), plus the single
+  instance transport and the install helper.
+- **Linux.** xdg-desktop-portal over rf-dbus: `FileChooser` and
+  `OpenURI` with the Request/Response pattern (a `handle_token` fixes the
+  request object's path; one match rule, added before any call, covers
+  all answers). `xdg-open` (no shell) when the portal is missing or
+  refuses. Notifications through `org.freedesktop.Notifications`, or
+  the portal's `Notification` in a Flatpak. The dialog parent is
+  `x11:<id>`; Wayland needs an `xdg_foreign` handle that rf-platform does
+  not export yet.
+- **Windows.** `IFileOpenDialog`/`IFileSaveDialog` by hand-declared COM
+  tables, `ShellExecuteW`, tray balloons (`Shell_NotifyIconW`). Real
+  toasts are a TODO: they need an AppUserModelID with a Start menu
+  shortcut and WinRT (`ToastNotificationManager`) by hand.
+- **macOS.** `NSOpenPanel`/`NSSavePanel` as sheets,
+  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through a
+  small Objective-C helper with a hand-made block ABI. Public APIs only;
+  panels give sandboxed apps access to the chosen files. Security-scoped
+  bookmarks (to keep that access after a restart) are documented, not
+  wrapped yet.
+- **Single instance.** Unix: a `flock`ed lock file and a socket in
+  `$XDG_RUNTIME_DIR`; the lock makes it free of races and stale sockets
+  harmless. Windows: a named mutex and a named pipe. A second launch
+  sends its arguments and working folder and exits; the first gets
+  `Event::Launch` (with the URLs and files found in the arguments). On
+  macOS a bundle is single instance already: the platform layer's
+  application delegate passes `application:openURLs:` on with
+  `Handle::send(Event::Launch(..))`.
+- **URL schemes and file types.** `register` is an explicit install
+  helper: a `.desktop` file, `mimeapps.list` and a shared-mime-info
+  package on Linux, keys under `HKCU\Software\Classes` on Windows, the
+  bundle's `Info.plist` on macOS.
+- **Safety.** `open_url` only opens the schemes the app allows (`http`,
+  `https`, `mailto`, `file` by default).
+- **Tests** run on a private `dbus-daemon` with fake portal and
+  notification services written in the test, single instance in a
+  temporary runtime folder, registration into temporary XDG folders.
+  Windows and macOS are type-checked.
+
 ### 2.4.4 Native widgets
 
 Some widgets are too complex for boxes and CSS: a node-graph editor, a

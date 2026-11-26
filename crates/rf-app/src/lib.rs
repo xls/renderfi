@@ -19,11 +19,15 @@
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`services`], [`wake_services`], [`parent_window`]: desktop services
+//!   (rf-services: file dialogs, notifications, single instance, opening
+//!   URLs) whose answers wake the event loop.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 pub use rf_access;
+pub use rf_services;
 use rf_platform as pf;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Vulkan elsewhere.
@@ -439,6 +443,35 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// Desktop services (see `rf_services`) whose answers wake
+/// `platform.wait_events`. Nothing runs until a service is used. In the
+/// event loop, handle `services.take_events()` after the window events.
+pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_services::Services {
+    let mut s = rf_services::Services::new(options);
+    wake_services(&mut s, platform);
+    s
+}
+
+/// Makes `services` wake `platform.wait_events`, for services made before
+/// the platform (single instance is checked first thing in `main`).
+pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
+    let waker = platform.waker();
+    services.set_waker(move || waker.wake());
+}
+
+/// The window as a dialog parent. X11 windows give the portal
+/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
+/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
+/// not do yet, so the dialog opens without a parent.
+pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
+    match window.raw_handle() {
+        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
+        // macOS: the dialog opens as a sheet on the window
+        pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
+        _ => rf_services::ParentWindow::None,
+    }
 }
 
 #[cfg(test)]
