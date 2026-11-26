@@ -129,6 +129,7 @@ impl VulkanRenderer {
         let slot = self.begin_frame()?;
         let mut index = 0;
         // Two tries: a swapchain that turns out to be out of date is made again once.
+        rf_trace::zone!(acquire = "vk.acquire");
         for attempt in 0.. {
             if target.stale || target.requested != (width, height) {
                 target.recreate(width, height)?;
@@ -143,6 +144,7 @@ impl VulkanRenderer {
             target.stale = check("vkAcquireNextImageKHR", result)? == VK_SUBOPTIMAL_KHR;
             break;
         }
+        drop(acquire);
         let image = index as usize;
         let attachment = Attachment {
             image: target.images[image],
@@ -162,6 +164,7 @@ impl VulkanRenderer {
             pImageIndices: &index,
             ..Default::default()
         };
+        rf_trace::zone!("vk.present");
         let result = unsafe { (fns.vkQueuePresentKHR)(gpu.queue, &info) };
         if result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR {
             target.stale = true;

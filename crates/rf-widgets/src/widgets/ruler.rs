@@ -10,8 +10,11 @@
 //! - `min`, `max`: the first and last frame of the timeline. There are no
 //!   ticks outside, and scrubbing stops there. Default: no limits.
 //! - `value`: the current frame, shown in a badge (`ruler-badge`).
-//! - `format`: `frames` (frame numbers), `timecode` (`MM:SS:FF` at `fps`)
-//!   or `short` (`05f`, `01:00f`: seconds and frames, like After Effects).
+//! - `format`: `frames` (frame numbers), `timecode` (`MM:SS:FF` at `fps`),
+//!   `short` (`05f`, `01:00f`: seconds and frames, like After Effects) or
+//!   `time` (`250 µs`, `1.5 ms`, `2 s`: the unit follows the zoom). For
+//!   `time` a "frame" is just the unit of `start` and `end`: with
+//!   `fps="1000000000"` they are nanoseconds (a profiler's axis).
 //! - A press or drag sets `value` to the whole frame under the pointer and
 //!   sends `on-change` (event "change"). Keys: Left/Right one frame,
 //!   Home/End the first/last frame.
@@ -41,6 +44,7 @@ enum Format {
     Frames,
     Timecode,
     Short,
+    Time,
 }
 
 struct Range {
@@ -64,6 +68,7 @@ fn range(ui: &Ui, n: &Names, ruler: NodeId) -> Range {
         format: match string(ui, ruler, n.format).as_str() {
             "timecode" => Format::Timecode,
             "short" => Format::Short,
+            "time" => Format::Time,
             _ => Format::Frames,
         },
     }
@@ -91,6 +96,23 @@ pub fn short_label(frame: f64, fps: f64) -> String {
     }
 }
 
+/// A time in seconds as text, with the unit and the digits that fit steps
+/// of `step` seconds: `time_label(0.0125, 0.0005)` is `12.5 ms`.
+pub fn time_label(seconds: f64, step: f64) -> String {
+    let (unit, name) = match step.abs() {
+        s if s >= 0.1 => (1.0, "s"),
+        s if s >= 1e-4 => (1e-3, "ms"),
+        s if s >= 1e-7 => (1e-6, "µs"),
+        _ => (1e-9, "ns"),
+    };
+    if seconds == 0.0 {
+        return "0".into();
+    }
+    // digits after the point that tell two steps apart
+    let digits = (-(step.abs() / unit).log10() - 1e-9).ceil().clamp(0.0, 3.0) as usize;
+    format!("{:.digits$} {name}", seconds / unit)
+}
+
 impl Range {
     fn frac(&self, frame: f64) -> f64 {
         ((frame - self.start) / (self.end - self.start)).clamp(0.0, 1.0)
@@ -100,6 +122,7 @@ impl Range {
     fn label(&self, frame: f64) -> String {
         match self.format {
             Format::Frames => format!("{}", frame.round() as i64),
+            Format::Time => self.time(frame, (self.end - self.start) / 100.0),
             Format::Short => short_label(frame, self.fps),
             Format::Timecode => {
                 let fps = self.fps.round().max(1.0) as i64;
@@ -110,6 +133,11 @@ impl Range {
         }
     }
 
+    /// The label of a frame in the `time` format, for ticks `step` frames apart.
+    fn time(&self, frame: f64, step: f64) -> String {
+        time_label(frame / self.fps, step / self.fps)
+    }
+
     /// Frames between labels, and minor ticks per label, for `width` px.
     fn steps(&self, width: f64) -> (f64, u32) {
         let per_frame = width / (self.end - self.start);
@@ -117,7 +145,7 @@ impl Range {
         // frames: 1 2 5 10 20 50 ...; time codes: frames below a second, then
         // whole seconds and minutes
         let mut candidates: Vec<f64> = Vec::with_capacity(24);
-        if self.format != Format::Frames {
+        if !matches!(self.format, Format::Frames | Format::Time) {
             candidates.extend([1.0, 2.0, 5.0, 10.0].iter().filter(|&&f| f < fps));
             // half a second, when that is whole frames
             if fps % 2.0 == 0.0 && fps / 2.0 > 10.0 {
@@ -126,7 +154,7 @@ impl Range {
             candidates.extend([1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0].iter().map(|s| s * fps));
         } else {
             let mut m = 1.0;
-            while candidates.len() < 24 {
+            while candidates.len() < 42 {
                 candidates.extend([m, 2.0 * m, 5.0 * m]);
                 m *= 10.0;
             }
@@ -175,7 +203,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, ruler: NodeId) -> Result<(), Error> {
             if is_major {
                 let label = parts::add(ui, ticks, usize::MAX, "ruler-label", "")?;
                 ui.set(label, atoms::LEFT, left)?;
-                ui.set(label, atoms::TEXT, r.label(f))?;
+                ui.set(label, atoms::TEXT, if r.format == Format::Time { r.time(f, major) } else { r.label(f) })?;
             }
             i += 1;
             f = i as f64 * minor_step;
@@ -262,6 +290,18 @@ mod tests {
         assert_eq!(r(Format::Short).label(5.0), "05f");
         assert_eq!(r(Format::Short).label(24.0), "01:00f");
         assert_eq!(short_label(24.0 * 61.0 + 5.0, 24.0), "1:01:05f");
+        // time: the unit and the digits follow the step
+        assert_eq!(time_label(0.0125, 0.0005), "12.5 ms");
+        assert_eq!(time_label(0.012, 0.002), "12 ms");
+        assert_eq!(time_label(0.00035, 0.00005), "350 µs");
+        assert_eq!(time_label(2.5, 0.5), "2.5 s");
+        assert_eq!(time_label(0.000_000_04, 0.000_000_01), "40 ns");
+        assert_eq!(time_label(0.0, 0.001), "0");
+        // nanoseconds as frames: 16 ms in 1000 px -> a label every 2 ms, far past 24 steps
+        let ns = Range { start: 0.0, end: 16e6, min: -f64::MAX, max: f64::MAX, fps: 1e9, format: Format::Time };
+        assert_eq!(ns.steps(1000.0), (2e6, 10));
+        assert_eq!(ns.time(4e6, 2e6), "4 ms");
+        assert_eq!(Range { end: 5e9, ..ns }.steps(1000.0).0, 5e8);
         // 1000 px for 250 frames: 4 px per frame -> labels every 20 frames (80 px)
         assert_eq!(r(Format::Frames).steps(1000.0), (20.0, 10));
         // timecode: 4 px per frame -> 24 frames (one second) between labels

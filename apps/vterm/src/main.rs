@@ -3,6 +3,8 @@
 //!   cargo run --release -p vterm
 //!
 //! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes.
+//! - Ctrl+Shift+P opens the profiler over the terminal (`RF_PROFILE=1`
+//!   records from the start).
 //! - Drag with the left button to select (hold Shift when the program
 //!   uses the mouse). The wheel and Shift+PageUp/PageDown scroll the history.
 //! - `RF_RENDERER=cpu` uses the CPU renderer; `RF_AUTOCLOSE_MS=n` closes
@@ -113,6 +115,8 @@ fn main() {
             let _ = pty.write(bytes);
         }
     };
+    // the profiler: Ctrl+Shift+P opens it over the terminal
+    let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     let mut force = true;
@@ -127,6 +131,10 @@ fn main() {
         let blinking = vt.term.screen.modes.cursor_blink;
         let timeout = if pending { Some(Duration::ZERO) } else { [blinking.then(|| blink_at.saturating_duration_since(Instant::now())), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min() };
         for event in platform.wait_events(timeout) {
+            if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
+                force = true;
+                continue;
+            }
             // any input shows the cursor again
             let input = matches!(event, pf::Event::Key { pressed: true, .. } | pf::Event::Text { .. });
             match event {
@@ -211,7 +219,8 @@ fn main() {
         let t_sync = Instant::now();
         let synced = vt.sync(&mut ui);
         let sync_us = t_sync.elapsed().as_micros();
-        if !ui.needs_render(lw, lh) && !force {
+        let profiler_changed = profiler.frame(&mut ui);
+        if !ui.needs_render(lw, lh) && !profiler_changed && !force {
             continue;
         }
         let layout = ui.stats();
