@@ -112,6 +112,11 @@ impl Node {
 pub struct Tree {
     slots: Vec<Option<Node>>,
     count: usize,
+    /// Nodes that became dirty since `clear_dirty` (a frame then looks at
+    /// these only, not at the whole tree). May name destroyed nodes.
+    changed: Vec<NodeId>,
+    /// Nodes taken out of their parent or destroyed since `clear_dirty`.
+    detached: Vec<NodeId>,
 }
 
 impl Tree {
@@ -153,6 +158,7 @@ impl Tree {
             props: Vec::new(),
             dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE,
         });
+        self.changed.push(id);
         self.count += 1;
         Ok(())
     }
@@ -170,6 +176,7 @@ impl Tree {
                 && let Some(node) = self.slots[i].take() {
                     stack.extend(node.children.iter().copied());
                     removed.push(n);
+                    self.detached.push(n);
                     self.count -= 1;
                 }
         }
@@ -193,9 +200,10 @@ impl Tree {
         if let Some(p) = parent {
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
-                pn.dirty |= dirty::LAYOUT | dirty::SUBTREE;
             }
+            self.mark(p, dirty::LAYOUT | dirty::SUBTREE);
             self.get_mut(id).unwrap().parent = None;
+            self.detached.push(id);
         }
         Ok(())
     }
@@ -218,8 +226,40 @@ impl Tree {
         let p = self.get_mut(parent).unwrap();
         let at = index.min(p.children.len());
         p.children.insert(at, child);
-        p.dirty |= dirty::LAYOUT | dirty::SUBTREE;
+        self.mark(parent, dirty::LAYOUT | dirty::SUBTREE);
         Ok(())
+    }
+
+    /// Add dirty bits to a node and list it as changed.
+    pub fn mark(&mut self, id: NodeId, bits: u8) {
+        if let Some(n) = self.get_mut(id) {
+            let was = n.dirty;
+            n.dirty |= bits;
+            if was == 0 && bits != 0 {
+                self.changed.push(id);
+            }
+        }
+    }
+
+    /// The nodes with dirty bits (and maybe some destroyed ones).
+    pub fn changed(&self) -> &[NodeId] {
+        &self.changed
+    }
+
+    /// Nodes taken out of their parent (maybe put back elsewhere) or
+    /// destroyed since the last `clear_dirty`.
+    pub fn detached(&self) -> &[NodeId] {
+        &self.detached
+    }
+
+    /// Clear all dirty bits and both lists.
+    pub fn clear_dirty(&mut self) {
+        for id in std::mem::take(&mut self.changed) {
+            if let Some(n) = self.get_mut(id) {
+                n.dirty = 0;
+            }
+        }
+        self.detached.clear();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Node> {

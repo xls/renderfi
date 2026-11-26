@@ -182,10 +182,7 @@ impl Context {
 
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
-        let ids: Vec<NodeId> = self.tree.iter().filter(|n| n.dirty != 0).map(|n| n.id).collect();
-        for id in ids {
-            self.tree.get_mut(id).unwrap().dirty = 0;
-        }
+        self.tree.clear_dirty();
     }
 
     // ---- mutation (owner thread) ----------------------------------------
@@ -290,16 +287,16 @@ impl Context {
         let subtree = pflags & flags::INHERITED != 0
             || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS)
             || self.selector_props.contains(&prop);
-        let n = self.tree.get_mut(node).unwrap();
-        if n.store(prop, v) {
+        if self.tree.get_mut(node).unwrap().store(prop, v) {
+            let mut bits = dirty::PAINT;
             if pflags & flags::LAYOUT != 0 {
-                n.dirty |= dirty::LAYOUT;
+                bits |= dirty::LAYOUT;
                 self.layout_version += 1;
             }
             if subtree {
-                n.dirty |= dirty::SUBTREE;
+                bits |= dirty::SUBTREE;
             }
-            n.dirty |= dirty::PAINT;
+            self.tree.mark(node, bits);
             self.paint_version += 1;
         }
         Ok(())

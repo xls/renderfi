@@ -1230,7 +1230,7 @@ impl Ui {
             if let Some(s) = store.slot_mut(node) {
                 s.measured.clear();
             }
-            self.frame.invalidate_layout();
+            self.frame.invalidate_layout_of(node);
         }
         if out.frame && !store.frames.contains(&node) {
             store.frames.push(node);
