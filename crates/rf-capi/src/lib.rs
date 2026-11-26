@@ -1367,7 +1367,7 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
         });
         match saved {
             Some(Ok(())) => RF_SUCCESS,
-            Some(Err(e)) => fail(RF_ERROR_INVALID_ARGUMENT, &format!("rfTraceSave: {e}")),
+            Some(Err(e)) => fail(RF_ERROR_INVALID_ARGUMENT, format!("rfTraceSave: {e}")),
             None => fail(RF_ERROR_INVALID_ARGUMENT, "rfTraceSave: nothing was recorded (call rfTraceSetEnabled first)"),
         }
     })

@@ -459,6 +459,9 @@ impl NativeWidget for Flame {
                     return Handled::Yes;
                 }
                 let hit = self.hit(&m, size.width, x, y);
+                if hit.is_some() {
+                    m.pin(); // the user looks at this frame: it stays while new ones come
+                }
                 if hit != m.hover || hit.is_some() {
                     m.hover = hit;
                     cx.request_repaint();

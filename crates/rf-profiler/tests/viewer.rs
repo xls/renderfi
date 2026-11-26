@@ -50,7 +50,7 @@ fn capture() -> Capture {
         c.push_zone(main, render, t + end, t + end + MS, 0);
         c.push_zone(tool, paint, t + end + 100_000, t + end + 500_000, 0);
         c.push_zone(gpu, pass, t + end + MS, t + end + MS + 500_000, 0);
-        if f % 2 == 0 {
+        if f.is_multiple_of(2) {
             c.push_zone(worker, job, t + 4 * MS, t + 7 * MS, 0);
         }
         c.push_counter(nodes, t + 2 * MS, 100.0 + f as f64);

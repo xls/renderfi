@@ -151,7 +151,7 @@ impl Demo {
         ui.set_data("sim.step", format!("{}", self.frame));
         let load = ui.find("load").unwrap();
         ui.set(load, "width", renderfi::Length::percent(20.0 + (self.frame % 60) as f32)).unwrap();
-        if self.frame % 4 == 0 {
+        if self.frame.is_multiple_of(4) {
             // the event list grows and is cut: nodes come and go
             let grid = ui.find("grid").unwrap();
             let cell = ui.add(Some(grid), "box", "").unwrap();
@@ -272,6 +272,18 @@ fn main() {
     demo.settle();
     let capture = demo.profiler.capture();
     println!("captured {} zones on {} lanes, {} frames, {} counters", capture.zone_count(), capture.threads.len(), capture.frames.len(), capture.counters.len());
+
+    // what the viewer itself cost while it was open and live (its own lane)
+    for lane in capture.threads.iter().filter(|t| t.kind == rf_trace::LaneKind::Tool) {
+        let mut cost: std::collections::BTreeMap<&str, (u64, u64)> = std::collections::BTreeMap::new();
+        for z in lane.rows.iter().flatten() {
+            let c = cost.entry(capture.name(z.name)).or_default();
+            *c = (c.0 + 1, c.1 + z.duration());
+        }
+        for (name, (count, total)) in cost {
+            println!("  {name:<26} {count:>4} x {:>7.1} us", total as f64 / count as f64 / 1e3);
+        }
+    }
 
     // 1. the frame bars: the pointer on a slow frame
     let bars = demo.profiler.bars();

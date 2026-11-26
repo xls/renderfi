@@ -36,9 +36,9 @@
 .pf-ruler ruler-tick.major { height: 9; opacity: 0.8 }
 .pf-ruler ruler-label { margin: 0 0 0 4; font-size: 10; font-family: mono; color: var(--muted, #9aa0aa) }
 .pf-ruler ruler-badge { display: none }
-.pf-flame { flex-grow: 1; min-height: 60 }
+.pf-flame { flex-grow: 1; flex-shrink: 1; flex-basis: 200; min-height: 60 }
 
-.pf-bottom { flex-direction: row; flex-shrink: 0; height: 236 }
+.pf-bottom { flex-direction: row; flex-shrink: 1; height: 236; min-height: 110 }
 .pf-pane { flex-direction: column; min-width: 0 }
 .pf-zones { flex-grow: 3; flex-basis: 0 }
 .pf-graphs { flex-grow: 2; flex-basis: 0 }

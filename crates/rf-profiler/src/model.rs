@@ -210,6 +210,7 @@ impl Model {
             && let Some(last) = self.bars.last()
         {
             self.selection = Some((last.index, last.index));
+            self.touch();
         }
     }
 
