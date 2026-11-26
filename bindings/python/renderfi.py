@@ -272,6 +272,7 @@ _SIGNATURES = {
     "rfSetStylesheet": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
     "rfSetData": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfSetList": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRow), ctypes.c_uint32]),
     "rfBind": (RfResult, [RfContext, RfNode, RfAtom, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),

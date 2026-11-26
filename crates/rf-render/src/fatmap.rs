@@ -131,6 +131,8 @@ pub struct FatmapRenderer {
     paths: HashMap<u64, (Path2D, u64)>,
     /// Shadow images, with the frame they were last used in.
     shadows: HashMap<ShadowKey, (Surface, u64)>,
+    /// App images by id: (version, surface, frame last used).
+    images: HashMap<u64, (u64, Surface, u64)>,
     frame: u64,
     stats: RenderStats,
 }
@@ -155,6 +157,7 @@ impl FatmapRenderer {
             glyphs: HashMap::new(),
             paths: HashMap::new(),
             shadows: HashMap::new(),
+            images: HashMap::new(),
             frame: 0,
             stats: RenderStats::default(),
         }
@@ -256,6 +259,24 @@ impl FatmapRenderer {
                         fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
                     }
                     Cmd::PopClip => fm::fm2d_restore(ctx),
+                    Cmd::Image { rect, image } => {
+                        let frame = self.frame;
+                        let entry = self.images.entry(image.id()).or_insert_with(|| (0, Surface::new(image.width.max(1), image.height.max(1)), frame));
+                        if entry.0 != image.version() || entry.1.width() != image.width || entry.1.height() != image.height {
+                            // new pixels: copy them into the cached surface
+                            if entry.1.width() != image.width || entry.1.height() != image.height {
+                                entry.1 = Surface::new(image.width.max(1), image.height.max(1));
+                            }
+                            let (dst, stride) = entry.1.pixels_mut();
+                            for (y, row) in image.pixels.chunks(image.width as usize).enumerate() {
+                                let o = y * stride as usize;
+                                dst[o..o + row.len()].copy_from_slice(row);
+                            }
+                            entry.0 = image.version();
+                        }
+                        entry.2 = frame;
+                        fm::fm2d_draw_image_scaled(ctx, entry.1.raw, rect.x, rect.y, rect.width, rect.height);
+                    }
                     Cmd::Shadow { rect, radius, blur, color } => {
                         // device pixels; the box is snapped to whole pixels (a blur hides it)
                         let sigma = crate::shadow::sigma(blur * scale);
@@ -290,6 +311,9 @@ impl FatmapRenderer {
             let keep_after = self.frame.saturating_sub(120);
             self.paths.retain(|_, (_, used)| *used >= keep_after);
         }
+        // forget images not drawn for a while
+        let keep_after = self.frame.saturating_sub(120);
+        self.images.retain(|_, (_, _, used)| *used >= keep_after);
         if self.shadows.len() > 64 {
             let keep_after = self.frame.saturating_sub(120);
             self.shadows.retain(|_, (_, used)| *used >= keep_after);

@@ -163,6 +163,10 @@ pub const ATOMS: &[&str] = &[
     "code",
     "repeat",
     "row-height",
+    "fit",
+    "contain",
+    "cover",
+    "fill",
 ];
 
 /// Atom constants for every built-in name.
@@ -324,6 +328,10 @@ pub mod atoms {
     pub const CODE: Atom = Atom(154);
     pub const REPEAT: Atom = Atom(155);
     pub const ROW_HEIGHT: Atom = Atom(156);
+    pub const FIT: Atom = Atom(157);
+    pub const CONTAIN: Atom = Atom(158);
+    pub const COVER: Atom = Atom(159);
+    pub const FILL: Atom = Atom(160);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -479,6 +487,15 @@ pub static TYPES: &[BuiltinType] = &[
         doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.",
         props: &[
             BuiltinProp { name: "row-height", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, doc: "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall." },
+        ],
+    },
+    BuiltinType {
+        name: "image",
+        base: Some("node"),
+        doc: "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set.",
+        props: &[
+            BuiltinProp { name: "src", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Name given to Ui::set_image." },
+            BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
         ],
     },
 ];

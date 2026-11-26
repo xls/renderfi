@@ -401,6 +401,16 @@ fn rfAddSvg -> RfResult thread=owner "Register an SVG under a name for <svg src=
   in size_t sourceLength ""
 end
 
+fn rfSetImage -> RfResult thread=owner "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in uint32_t width ""
+  in uint32_t height ""
+  in const uint32_t* pPixels len=pixelCount ""
+  in size_t pixelCount "Must be width * height."
+end
+
 fn rfSetData -> RfResult thread=owner "Set a data value; every property bound to the path ({path} in markup) updates."
   in RfContext context ""
   in const char* path len=pathLength ""
@@ -585,4 +595,9 @@ end
 
 type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed."
   prop row-height float 0 flags=layout "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."
+end
+
+type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set."
+  prop src string "" flags=layout "Name given to Ui::set_image."
+  prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
 end

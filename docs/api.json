@@ -326,6 +326,15 @@
       {"name": "source", "type": "const char*", "dir": "in", "len": "sourceLength", "optional": false, "doc": ""},
       {"name": "sourceLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetImage", "returns": "RfResult", "thread": "owner", "doc": "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "height", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pPixels", "type": "const uint32_t*", "dir": "in", "len": "pixelCount", "optional": false, "doc": ""},
+      {"name": "pixelCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": "Must be width * height."}
+    ]},
     {"kind": "function", "name": "rfSetData", "returns": "RfResult", "thread": "owner", "doc": "Set a data value; every property bound to the path ({path} in markup) updates.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
@@ -482,6 +491,10 @@
     ]},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
+    ]},
+    {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set.", "properties": [
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image."},
+      {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
     ]}
   ]
 }

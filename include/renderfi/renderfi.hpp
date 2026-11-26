@@ -96,6 +96,8 @@ public:
     RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
+    /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
+    RfResult setImage(std::string_view name, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount) { return check(ctx_, rfSetImage(ctx_, name.data(), name.size(), width, height, pPixels, pixelCount), "rfSetImage"); }
     /// Set a data value; every property bound to the path ({path} in markup) updates.
     RfResult setData(std::string_view path, const RfValue* pValue) { return check(ctx_, rfSetData(ctx_, path.data(), path.size(), pValue), "rfSetData"); }
     /// Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).

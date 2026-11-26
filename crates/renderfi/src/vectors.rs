@@ -64,17 +64,6 @@ impl VectorImage {
         Ok(VectorImage { width: svg.width.max(0.0), height: svg.height.max(0.0), items })
     }
 
-    /// Size for a layout box: the image size, or one side given and the
-    /// other from the aspect ratio.
-    pub fn size_for(&self, width: Option<f32>, height: Option<f32>) -> (f32, f32) {
-        let aspect = if self.height > 0.0 { self.width / self.height } else { 1.0 };
-        match (width, height) {
-            (Some(w), Some(h)) => (w, h),
-            (Some(w), None) => (w, if aspect > 0.0 { w / aspect } else { 0.0 }),
-            (None, Some(h)) => (h * aspect, h),
-            (None, None) => (self.width, self.height),
-        }
-    }
 
     /// Draw into `dl`, fitted and centered in `rect`.
     pub fn draw(&self, dl: &mut DisplayList, rect: Rect, current_color: u32, opacity: f32) {
@@ -151,6 +140,51 @@ fn fade(p: &Paint, op: f32) -> Paint {
             Paint::Radial { cx: *cx, cy: *cy, r: *r, fx: *fx, fy: *fy, stops: f(stops), spread: *spread, transform: *transform }
         }
     }
+}
+
+/// Something with a natural size drawn into a box: an SVG or app pixels.
+#[derive(Clone, Debug)]
+pub enum Graphic {
+    Vector(Arc<VectorImage>),
+    Pixels(Arc<rf_render::Image>),
+}
+
+impl Graphic {
+    pub fn natural_size(&self) -> (f32, f32) {
+        match self {
+            Graphic::Vector(v) => (v.width, v.height),
+            Graphic::Pixels(p) => (p.width as f32, p.height as f32),
+        }
+    }
+
+    /// Size for a layout box: the natural size, or one side given and the
+    /// other from the aspect ratio.
+    pub fn size_for(&self, width: Option<f32>, height: Option<f32>) -> (f32, f32) {
+        let (nw, nh) = self.natural_size();
+        let aspect = if nh > 0.0 { nw / nh } else { 1.0 };
+        match (width, height) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, if aspect > 0.0 { w / aspect } else { 0.0 }),
+            (None, Some(h)) => (h * aspect, h),
+            (None, None) => (nw, nh),
+        }
+    }
+}
+
+/// Where an image of natural size `(nw, nh)` goes in `box_` for a CSS `fit`.
+/// `cover` returns a rect larger than the box (the caller clips).
+pub fn fit_rect(box_: Rect, nw: f32, nh: f32, fit: &str) -> Rect {
+    if nw <= 0.0 || nh <= 0.0 {
+        return box_;
+    }
+    let s = match fit {
+        "fill" => return box_,
+        "none" => 1.0,
+        "cover" => (box_.width / nw).max(box_.height / nh),
+        _ => (box_.width / nw).min(box_.height / nh), // contain
+    };
+    let (w, h) = (nw * s, nh * s);
+    Rect::new(box_.x + (box_.width - w) / 2.0, box_.y + (box_.height - h) / 2.0, w, h)
 }
 
 /// Named images plus a cache of inline sources (parsed once).

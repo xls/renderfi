@@ -277,3 +277,32 @@ fn shadows_match() {
     // and the GPU does not, which moves soft edges by less than a pixel.
     compare(&mut gpu, "shadows", &dl, &FontCollection::new(), 400, 220, 1.0, Limits { exact: 3, edge_fraction: 0.03, worst: 40 });
 }
+
+#[test]
+fn images_match() {
+    let Some(mut gpu) = renderer() else { return };
+    // a test card: four colored quadrants
+    let (w, h) = (64u32, 48u32);
+    let mut px = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            px.push(match (x < w / 2, y < h / 2) {
+                (true, true) => 0xFFFF_0000,
+                (false, true) => 0xFF00_FF00,
+                (true, false) => 0xFF00_00FF,
+                (false, false) => 0x80FF_FFFF,
+            });
+        }
+    }
+    let img = Arc::new(rf_render::Image::new(w, h, px.clone()));
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 120.0), 0.0, Fill::Solid(0xFF20_2428));
+    dl.image(Rect::new(10.0, 10.0, 64.0, 48.0), img.clone()); // 1:1
+    dl.image(Rect::new(90.0, 10.0, 128.0, 96.0), img.clone()); // scaled 2x
+    compare(&mut gpu, "images", &dl, &FontCollection::new(), 300, 120, 1.0, Limits { exact: 3, edge_fraction: 0.03, worst: 255 });
+    // a new version of the same image is uploaded again
+    let v2 = Arc::new(img.next(w, h, vec![0xFF12_3456; (w * h) as usize]));
+    let mut dl2 = DisplayList::new();
+    dl2.image(Rect::new(10.0, 10.0, 64.0, 48.0), v2);
+    compare(&mut gpu, "images-v2", &dl2, &FontCollection::new(), 100, 80, 1.0, EXACT);
+}

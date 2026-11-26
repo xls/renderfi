@@ -35,7 +35,7 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use rf_render::{DisplayList, FatmapRenderer, Rect, Surface};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
 pub use rf_text::{Font, FontCollection, FontId};
 pub use vectors::VectorImage;
 
@@ -66,6 +66,8 @@ pub struct Ui {
     language: Option<(String, HashMap<String, String>)>,
     input: input::InputState,
     vectors: vectors::VectorStore,
+    /// App images by name (set_image).
+    images: HashMap<String, std::sync::Arc<rf_render::Image>>,
     data: data::DataStore,
     built: builder::Built,
     viewport: (f32, f32),
@@ -97,6 +99,7 @@ impl Ui {
             language: None,
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
+            images: HashMap::new(),
             data: data::DataStore::default(),
             built: builder::Built::default(),
             viewport: (0.0, 0.0),
@@ -317,6 +320,31 @@ impl Ui {
         Ok(())
     }
 
+    // ---- images -----------------------------------------------------------
+
+    /// Set or update the pixels shown by `<image src="name"/>`: premultiplied
+    /// 0xAARRGGBB, `width * height` values. Updating keeps the image's id,
+    /// so backends upload only what changed (a 3D view can update every frame).
+    pub fn set_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
+        let img = match self.images.get(name) {
+            Some(old) => old.next(width, height, pixels),
+            None => rf_render::Image::new(width, height, pixels),
+        };
+        let size_changed = self.images.get(name).is_none_or(|o| (o.width, o.height) != (width, height));
+        self.images.insert(name.to_string(), std::sync::Arc::new(img));
+        if size_changed {
+            self.frame.invalidate(); // the natural size may change the layout
+        } else {
+            self.frame.invalidate_paint();
+        }
+    }
+
+    pub fn remove_image(&mut self, name: &str) {
+        if self.images.remove(name).is_some() {
+            self.frame.invalidate();
+        }
+    }
+
     // ---- languages --------------------------------------------------------
 
     /// Use `table` (key -> text) for text nodes with a `text-key`.
@@ -359,6 +387,7 @@ impl Ui {
             states: &self.input.states,
             language: self.language.as_ref().map(|(_, t)| t),
             vectors: &self.vectors,
+            images: &self.images,
             now: self.now(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
@@ -408,7 +437,7 @@ impl Ui {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
-        self.frame.display_list(&self.ctx, &self.input.scroll, edit)
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images)
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
@@ -433,7 +462,7 @@ impl Ui {
         self.edit_scroll_into_view();
         let edit = self.edit_view();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images);
         (dl, &self.fonts)
     }
 

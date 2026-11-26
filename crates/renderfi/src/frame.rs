@@ -4,7 +4,7 @@
 
 use crate::FontSet;
 use crate::animate::Animator;
-use crate::vectors::{VectorImage, VectorStore};
+use crate::vectors::{Graphic, VectorStore, fit_rect};
 use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle};
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
@@ -54,7 +54,7 @@ pub struct NodeLayout {
     /// `pointer-events: none` or `disabled` (inherited down the tree).
     pub ignores_pointer: bool,
     /// The image of an `svg` node.
-    pub image: Option<Arc<VectorImage>>,
+    pub image: Option<Graphic>,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
     /// Rich text: (end byte, span node) per piece, for per-span colors.
@@ -82,6 +82,7 @@ pub(crate) struct StyleInputs<'a> {
     /// Active language table.
     pub language: Option<&'a HashMap<String, String>>,
     pub vectors: &'a VectorStore,
+    pub images: &'a HashMap<String, Arc<rf_render::Image>>,
     /// Seconds, for transitions and animations.
     pub now: f64,
     /// `@keyframes` by name.
@@ -379,6 +380,7 @@ struct Adapter<'a> {
     language: Option<&'a HashMap<String, String>>,
     ime: Ime<'a>,
     vectors: &'a VectorStore,
+    images: &'a HashMap<String, Arc<rf_render::Image>>,
     out: Vec<Option<L::Layout>>,
     text_cache: &'a RefCell<TextCache>,
 }
@@ -392,12 +394,17 @@ fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
 }
 
 /// The image of an `svg` node (None for other nodes or a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore) -> Option<Result<Arc<VectorImage>, String>> {
-    if !is_kind(ctx, node, svg_type) {
-        return None;
+/// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
+fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, String>> {
+    let src = || ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str);
+    if is_kind(ctx, node, svg_type) {
+        return Some(vectors.get(src()?).map(Graphic::Vector));
     }
-    let src = ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str)?;
-    Some(vectors.get(src))
+    if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
+        let name = src()?;
+        return Some(images.get(name).cloned().map(Graphic::Pixels).ok_or_else(|| format!("image: no image named '{name}' (set it with Ui::set_image)")));
+    }
+    None
 }
 
 impl L::LayoutTree for Adapter<'_> {
@@ -417,7 +424,7 @@ impl L::LayoutTree for Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors) {
+        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -731,6 +738,7 @@ impl FrameState {
             language: inputs.language,
             ime: inputs.ime,
             vectors: inputs.vectors,
+            images: inputs.images,
             out: vec![None; cap],
             text_cache: &self.text_cache,
         };
@@ -813,7 +821,7 @@ impl FrameState {
                 }
             }
             let (cursor, ignores_pointer) = extra_by_index[i];
-            let image = match image_of(ctx, id, svg_type, inputs.vectors) {
+            let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
                 Some(Err(e)) => {
                     self.warn(e);
@@ -905,7 +913,13 @@ impl FrameState {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }
 
-    pub fn display_list(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, edit: Option<EditView>) -> &DisplayList {
+    pub fn display_list(
+        &mut self,
+        ctx: &Context,
+        scroll: &HashMap<NodeId, (f32, f32)>,
+        edit: Option<EditView>,
+        images: &HashMap<String, Arc<rf_render::Image>>,
+    ) -> &DisplayList {
         let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
             return &self.display_list;
@@ -1002,7 +1016,27 @@ impl FrameState {
                 }
                 if let Some(img) = &l.image {
                     let c = l.content;
-                    img.draw(&mut dl, Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), l.style.text.color, op);
+                    let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
+                    match img {
+                        Graphic::Vector(v) => v.draw(&mut dl, content, l.style.text.color, op),
+                        Graphic::Pixels(p) => {
+                            // the newest pixels (an image can change without a new layout)
+                            let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).unwrap_or(p);
+                            let fit = match ctx.get(id, atoms::FIT) {
+                                Ok(Value::Atom(a)) => ctx.atom_name(a).map(|s| s.to_string()).unwrap_or_default(),
+                                _ => String::new(),
+                            };
+                            let r = fit_rect(content, p.width as f32, p.height as f32, &fit);
+                            let cut = r.width > content.width + 0.01 || r.height > content.height + 0.01;
+                            if cut {
+                                dl.push_clip(content, 0.0);
+                            }
+                            dl.image(snap(r, self.pixel_scale), p.clone());
+                            if cut {
+                                dl.pop_clip();
+                            }
+                        }
+                    }
                 }
                 let Some(n) = ctx.node(id) else { continue };
                 let mut child_off = off;

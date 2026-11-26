@@ -1096,3 +1096,27 @@ fn focus_tab_keys_hover_nowrap_and_access_state() {
     assert!(d.contains(" checked"), "{d}");
     assert!(d.contains("slider \"Roughness\" value=\"0.35\""), "{d}");
 }
+
+#[test]
+fn image_nodes_show_app_pixels_and_follow_updates() {
+    let mut ui = Ui::with_threads(1);
+    let red = vec![0xFFFF_0000u32; 40 * 20];
+    ui.set_image("view", 40, 20, red);
+    let root = ui.load_markup(r#"<box style="flex-direction: row; gap: 10; align-items: flex-start"><image id="a" src="view"/><image id="b" src="view" fit="cover" style="width: 30; height: 30"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(120, 60, 1.0);
+    let a = ui.layout(ui.find("a").unwrap()).unwrap().rect;
+    assert_eq!((a.width, a.height), (40.0, 20.0), "natural size\n{}", ui.dump_tree());
+    assert_eq!(s.pixel(5, 5), 0xFFFF_0000);
+    // cover: fills the 30x30 box (cut at the sides)
+    assert_eq!(s.pixel(55, 25), 0xFFFF_0000);
+    // a new frame of the same size: no relayout, new pixels
+    ui.set_image("view", 40, 20, vec![0xFF00_00FFu32; 40 * 20]);
+    let s = ui.render(120, 60, 1.0);
+    assert!(!ui.stats().relayout);
+    assert_eq!(s.pixel(5, 5), 0xFF00_00FF);
+    // unknown name: a warning, not a crash
+    ui.remove_image("view");
+    ui.render(120, 60, 1.0);
+    assert!(ui.take_warnings().iter().any(|w| w.contains("no image named 'view'")));
+}

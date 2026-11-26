@@ -311,6 +311,7 @@ typedef RfResult (RF_CALL *PFN_rfLoadMarkup)(RfContext context, const char* sour
 typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
+typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
@@ -443,6 +444,13 @@ RF_API RfResult RF_CALL rfSetLanguageText(RfContext context, const char* code, s
  * source (in, len=sourceLength)
  */
 RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
+
+/* Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only. [thread: owner]
+ * name (in, len=nameLength)
+ * pPixels (in, len=pixelCount)
+ * pixelCount (in): Must be width * height.
+ */
+RF_API RfResult RF_CALL rfSetImage(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
 
 /* Set a data value; every property bound to the path ({path} in markup) updates. [thread: owner]
  * path (in, len=pathLength)

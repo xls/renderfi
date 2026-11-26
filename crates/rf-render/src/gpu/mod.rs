@@ -318,6 +318,18 @@ impl Builder {
                         self.clip_stack.pop();
                     }
                 }
+                Cmd::Image { rect, image } => {
+                    // whole device pixels: the shader copies texels 1:1
+                    let r = device_rect(rect, scale).map(f32::round);
+                    let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
+                    let mut tiles = std::mem::take(&mut self.path_sprites);
+                    self.sprites.image(image, w, h, &mut tiles);
+                    for (_, at) in tiles.iter_mut() {
+                        *at = [r[0] as i32 + at[0], r[1] as i32 + at[1]];
+                    }
+                    self.push_sprites(&mut tiles, KIND_COLOR, 0);
+                    self.path_sprites = tiles;
+                }
                 Cmd::Shadow { rect, radius, blur, color } => {
                     let sigma = crate::shadow::sigma(*blur * scale);
                     let reach = crate::shadow::reach(sigma);

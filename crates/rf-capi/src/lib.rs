@@ -736,6 +736,31 @@ pub unsafe extern "C" fn rfAddSvg(context: RfContext, name: *const c_char, nameL
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetImage(
+    context: RfContext,
+    name: *const c_char,
+    nameLength: usize,
+    width: u32,
+    height: u32,
+    pPixels: *const u32,
+    pixelCount: usize,
+) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if pixelCount != width as usize * height as usize || (pPixels.is_null() && pixelCount > 0) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetImage: pixelCount must be width * height");
+        }
+        let px = if pixelCount == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(pPixels, pixelCount) }.to_vec() };
+        ui.set_image(n, width, height, px);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetData(context: RfContext, path: *const c_char, pathLength: usize, pValue: *const RfValue) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {

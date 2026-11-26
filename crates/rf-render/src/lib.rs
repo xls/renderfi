@@ -85,6 +85,39 @@ impl Path {
     }
 }
 
+/// Pixels the app provides (a 3D view, a photo, a video frame).
+/// Premultiplied 0xAARRGGBB, `width * height` pixels, rows top to bottom.
+/// Backends cache an image by (`id`, `version`): updating it (`next`) keeps
+/// the id and bumps the version, so only changed images are uploaded again.
+#[derive(Debug, PartialEq)]
+pub struct Image {
+    id: u64,
+    version: u64,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u32>,
+}
+
+impl Image {
+    /// `pixels.len()` must be `width * height` (missing pixels are transparent).
+    pub fn new(width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        pixels.resize(width as usize * height as usize, 0);
+        Image { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), version: 1, width, height, pixels }
+    }
+    /// The next version of this image (same id).
+    pub fn next(&self, width: u32, height: u32, mut pixels: Vec<u32>) -> Image {
+        pixels.resize(width as usize * height as usize, 0);
+        Image { id: self.id, version: self.version + 1, width, height, pixels }
+    }
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FillRule {
     #[default]
@@ -166,6 +199,8 @@ pub enum Cmd {
     },
     PushClip { rect: Rect, radius: f32 },
     PopClip,
+    /// An image scaled into `rect`.
+    Image { rect: Rect, image: Arc<Image> },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
     /// box (offset and spread applied); the blur reaches outside it.
     Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
@@ -205,6 +240,11 @@ impl DisplayList {
     pub fn path(&mut self, path: Arc<Path>, transform: Transform, fill: Option<(Paint, FillRule)>, stroke: Option<(Paint, StrokeStyle)>) {
         if (fill.is_some() || stroke.is_some()) && !path.verbs.is_empty() {
             self.cmds.push(Cmd::Path { path, transform, fill, stroke });
+        }
+    }
+    pub fn image(&mut self, rect: Rect, image: Arc<Image>) {
+        if !rect.is_empty() && image.width > 0 && image.height > 0 {
+            self.cmds.push(Cmd::Image { rect, image });
         }
     }
     pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {

@@ -13,7 +13,7 @@
 
 use super::atlas::{Atlas, PageFormat, Region};
 use crate::fatmap::{Path2D, PathSink, build_path, rasterize_path};
-use crate::{FillRule, Paint, Path, PathVerb, StrokeStyle, Transform};
+use crate::{Image, FillRule, Paint, Path, PathVerb, StrokeStyle, Transform};
 use rf_text::{FontCollection, FontId, GlyphId, OutlineSink};
 use std::hash::{Hash, Hasher};
 
@@ -190,6 +190,9 @@ fn device_bounds(bounds: &[f32; 4], t: &Transform) -> Option<[i32; 4]> {
     ok.then(|| [d[0].floor() as i32, d[1].floor() as i32, d[2].ceil() as i32, d[3].ceil() as i32])
 }
 
+/// (image id, version, device width, device height)
+type ImageKey = (u64, u64, u32, u32);
+
 /// The sprite cache and the atlas it draws into.
 pub struct Sprites {
     atlas: Atlas,
@@ -201,6 +204,12 @@ pub struct Sprites {
     shapes: FastMap<u64, Shape>,
     /// Sprites drawn since the last `take_drawn`.
     drawn: usize,
+    /// Images kept in the atlas: (id, version, device width, height) -> tiles.
+    images: FastMap<ImageKey, Vec<(Region, [i32; 2])>>,
+    /// The version of each image seen in the last frame. An image that did
+    /// not change since then is stored for good; one that changes every
+    /// frame (a live 3D view) goes to pages that are reused each frame.
+    image_versions: FastMap<u64, u64>,
 }
 
 impl Sprites {
@@ -212,6 +221,8 @@ impl Sprites {
             outlines: FastMap::default(),
             shapes: FastMap::default(),
             drawn: 0,
+            images: FastMap::default(),
+            image_versions: FastMap::default(),
         }
     }
 
@@ -239,6 +250,7 @@ impl Sprites {
     pub fn reset(&mut self) {
         self.glyphs.clear();
         self.paths.clear();
+        self.images.clear();
         self.atlas.reset();
     }
 
@@ -246,6 +258,46 @@ impl Sprites {
     pub fn clear_fonts(&mut self) {
         self.outlines.clear();
         self.reset();
+    }
+
+    /// The tiles that show `image` at `width x height` device pixels, added
+    /// to `out` with their offset from the image's top left corner. Scaling
+    /// is done once on the CPU (bilinear) and cached; an image the size of
+    /// its box (a 3D view rendered at its display size) is copied as is.
+    pub fn image(&mut self, image: &Image, width: u32, height: u32, out: &mut Vec<(Region, [i32; 2])>) {
+        if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
+            return;
+        }
+        let key = (image.id(), image.version(), width, height);
+        if let Some(tiles) = self.images.get(&key) {
+            out.extend_from_slice(tiles);
+            return;
+        }
+        let steady = self.image_versions.insert(image.id(), image.version()) == Some(image.version());
+        let scaled;
+        let pixels: &[u32] = if (width, height) == (image.width, image.height) {
+            &image.pixels
+        } else {
+            scaled = resample(image, width, height);
+            &scaled
+        };
+        // tiles no larger than a page
+        let page = self.atlas.page_size();
+        let mut tiles = Vec::new();
+        for ty in (0..height).step_by(page as usize) {
+            for tx in (0..width).step_by(page as usize) {
+                let (tw, th) = ((width - tx).min(page), (height - ty).min(page));
+                let region = self.atlas.alloc(PageFormat::Bgra8, tw, th, !steady);
+                let start = (ty * width + tx) as usize;
+                self.atlas.write(region, &pixels[start..], width as usize);
+                tiles.push((region, [tx as i32, ty as i32]));
+            }
+        }
+        self.drawn += 1;
+        out.extend_from_slice(&tiles);
+        if steady {
+            self.images.insert(key, tiles);
+        }
     }
 
     /// The sprite of a glyph. The origin is the pen position, snapped.
@@ -334,6 +386,31 @@ impl Sprites {
 
 /// Draw a shape with fatmap and put the pixels into the atlas. `bounds` is the
 /// part to draw (x0, y0, x1, y1) in the space `t` maps to.
+/// Bilinear resampling of a premultiplied image to `width x height`.
+fn resample(image: &Image, width: u32, height: u32) -> Vec<u32> {
+    let (sw, sh) = (image.width as f32, image.height as f32);
+    let mut out = Vec::with_capacity(width as usize * height as usize);
+    let px = |x: i64, y: i64| image.pixels[(y.clamp(0, sh as i64 - 1) * image.width as i64 + x.clamp(0, sw as i64 - 1)) as usize];
+    for y in 0..height {
+        let fy = (y as f32 + 0.5) * sh / height as f32 - 0.5;
+        let (y0, ty) = (fy.floor() as i64, fy - fy.floor());
+        for x in 0..width {
+            let fx = (x as f32 + 0.5) * sw / width as f32 - 0.5;
+            let (x0, tx) = (fx.floor() as i64, fx - fx.floor());
+            let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+            let mut v = 0u32;
+            for shift in [0, 8, 16, 24] {
+                let ch = |p: u32| ((p >> shift) & 0xFF) as f32;
+                let top = ch(a) + (ch(b) - ch(a)) * tx;
+                let bottom = ch(c) + (ch(d) - ch(c)) * tx;
+                v |= ((top + (bottom - top) * ty).round().clamp(0.0, 255.0) as u32) << shift;
+            }
+            out.push(v);
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn store(
     atlas: &mut Atlas,
