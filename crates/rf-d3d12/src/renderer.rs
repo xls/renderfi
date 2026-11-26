@@ -25,13 +25,13 @@ pub(crate) const TARGET_FORMAT: i32 = DXGI_FORMAT_B8G8R8A8_UNORM;
 // The root signature of the UI pipelines: what the shaders read, by index.
 // It is the descriptor layout of rf-vulkan in Direct3D's words.
 /// b0: the root constants (the viewport size).
-const ROOT_CONSTANTS: u32 = 0;
+pub(crate) const ROOT_CONSTANTS: u32 = 0;
 /// t0: the clip table, a buffer bound by its address.
-const ROOT_CLIPS: u32 = 1;
+pub(crate) const ROOT_CLIPS: u32 = 1;
 /// t1: the mask page (R8).
-const ROOT_MASK: u32 = 2;
+pub(crate) const ROOT_MASK: u32 = 2;
 /// t2: the color page or a render target (BGRA8).
-const ROOT_COLOR: u32 = 3;
+pub(crate) const ROOT_COLOR: u32 = 3;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct D3d12Options {
@@ -91,7 +91,7 @@ pub struct D3d12Renderer {
     /// One command list records every frame, each time into the memory of
     /// the frame's slot.
     pub(crate) cmd: Com<ID3D12GraphicsCommandList>,
-    root_signature: Com<ID3D12RootSignature>,
+    pub(crate) root_signature: Com<ID3D12RootSignature>,
     /// One pipeline per target format and kind of batch.
     pipelines: Vec<(i32, PipelineKind, Com<ID3D12PipelineState>)>,
     /// Bytecode by `PipelineKind`, compiled when first needed; then the
@@ -156,10 +156,11 @@ impl D3d12Renderer {
         // a new list is open; every frame starts with a closed one
         check("ID3D12GraphicsCommandList::Close", unsafe { cmd.Close() })?;
 
-        // pages, the two empty views, render targets
-        let mut texture_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MAX_PAGE_TEXTURES + 2 + MAX_TARGETS, true)?;
-        // the offscreen image and render targets
-        let target_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1 + MAX_TARGETS, false)?;
+        // pages, the two empty views, render targets (with a view of each mip level)
+        let per_target = 1 + targets::MOST_MIP_VIEWS;
+        let mut texture_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MAX_PAGE_TEXTURES + 2 + MAX_TARGETS * per_target, true)?;
+        // the offscreen image and render targets (with a view of each mip level)
+        let target_views = gpu.create_descriptor_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1 + MAX_TARGETS * per_target, false)?;
         let mut empty_views = [0; 2];
         for (view, format) in empty_views.iter_mut().zip([DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM]) {
             *view = texture_views.allocate()?;
@@ -222,6 +223,13 @@ impl D3d12Renderer {
     /// `Some(false)` when each frame is placed at its submit time.
     pub fn gpu_timing(&self) -> Option<bool> {
         self.timing.calibrated()
+    }
+
+    /// Make all GPU work of this renderer a tool's: it draws a tool's own
+    /// window (the profiler's). Its GPU time then goes to the lane "GPU
+    /// tools" and never counts as the app's.
+    pub fn set_tool_timing(&mut self, on: bool) {
+        self.timing.set_tool(on);
     }
 
     /// Read the GPU timestamps of finished frames now (it never waits).
@@ -524,7 +532,7 @@ impl D3d12Renderer {
     }
 
     /// The pipeline that draws batches of `kind` into a target of `format`.
-    fn pipeline(&mut self, format: i32, kind: PipelineKind) -> Result<*const ID3D12PipelineState, Error> {
+    pub(crate) fn pipeline(&mut self, format: i32, kind: PipelineKind) -> Result<*const ID3D12PipelineState, Error> {
         if let Some((_, _, p)) = self.pipelines.iter().find(|(f, k, _)| (*f, *k) == (format, kind)) {
             return Ok(p.as_ptr());
         }
@@ -598,10 +606,12 @@ fn ui_root_signature(gpu: &Gpu) -> Result<Com<ID3D12RootSignature>, Error> {
         table(&ranges[0]),
         table(&ranges[1]),
     ];
-    // s0: linear filtering for render targets. Sprites are read texel by
-    // texel (`Load`), which needs no sampler.
+    // s0: linear filtering for render targets, between their mipmaps too
+    // (trilinear; the shader reads the first level alone unless the target
+    // is shown smaller than it is). Sprites are read texel by texel
+    // (`Load`), which needs no sampler.
     let sampler = D3D12_STATIC_SAMPLER_DESC {
-        Filter: D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT,
+        Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
         AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
         AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
         AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
@@ -643,7 +653,7 @@ fn readback_pitch(width: u32) -> usize {
     (width as usize * 4).next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)
 }
 
-const _: () = assert!(size_of::<Clip>() == 80, "the clip table layout in shaders/hlsl/ui.vs.hlsl");
+const _: () = assert!(size_of::<Clip>() == 112, "the clip table layout in shaders/hlsl/ui.vs.hlsl");
 
 impl Drop for D3d12Renderer {
     fn drop(&mut self) {

@@ -87,8 +87,12 @@ pub const SHAPE_SET: c_int = 0;
 pub const SHAPE_UNSORTED: c_int = 0;
 pub const ANY_PROPERTY_TYPE: Atom = 0;
 /// Size hint flags: program-set minimum and maximum size.
+pub const US_POSITION: c_long = 1;
 pub const P_MIN_SIZE: c_long = 1 << 4;
 pub const P_MAX_SIZE: c_long = 1 << 5;
+pub const P_WIN_GRAVITY: c_long = 1 << 9;
+/// The position is of the window itself, not of the frame around it.
+pub const STATIC_GRAVITY: c_int = 10;
 // Input styles (`XIMStyle` bits).
 pub const XIM_PREEDIT_CALLBACKS: c_ulong = 0x2;
 pub const XIM_PREEDIT_POSITION: c_ulong = 0x4;

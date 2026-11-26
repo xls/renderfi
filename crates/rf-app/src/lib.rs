@@ -20,19 +20,26 @@
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
-//! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
-//! - [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]:
-//!   the profiler (rf-profiler) over the app, with the desktop's file dialogs.
+//! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
+//!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
+//!   gives it each window of an app with several.
+//! - [`ProfilerHost`]: the profiler (rf-profiler) over the app, in a panel,
+//!   or in its own window, with a few lines in the app's loop.
+//!   [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]
+//!   are its parts (the viewer over the app, the desktop's file dialogs).
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
 
-use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
+use renderfi::{Action, Input, Key, Modifiers, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
+
+mod profiler;
+pub use profiler::ProfilerHost;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
 /// Windows, Vulkan elsewhere.
@@ -73,6 +80,10 @@ pub struct AppWindow {
     pub ui: Ui,
     /// Draw at the next `draw` even if the UI did not change.
     pub force: bool,
+    /// The title screen readers say (set it when you change the window's).
+    pub title: String,
+    /// The window has the keyboard focus (from `Event::Focused`).
+    pub focused: bool,
     last_cursor: pf::CursorIcon,
 }
 
@@ -81,11 +92,13 @@ impl AppWindow {
     /// window, to use the same GPU device (`None` for the first window).
     pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
         let window = platform.create_window(desc)?;
+        let mut ui = ui;
+        ui.set_reduced_motion(platform.appearance().reduced_motion);
         let renderer = match share {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
-        Ok(AppWindow { renderer, window, ui, force: true, last_cursor: pf::CursorIcon::Default })
+        Ok(AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default })
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -107,16 +120,13 @@ impl AppWindow {
                 self.force = true;
                 Vec::new()
             }
+            pf::Event::Focused { focused, .. } => {
+                self.focused = *focused;
+                Vec::new()
+            }
             pf::Event::Key { key, pressed, mods, .. } => {
                 // a lone modifier has no UI key: tell the UI anyway (drags read it)
-                let mut m = map_mods(*mods);
-                match key {
-                    pf::Key::Shift => m.shift = *pressed,
-                    pf::Key::Control => m.ctrl = *pressed,
-                    pf::Key::Alt => m.alt = *pressed,
-                    _ => {}
-                }
-                ui.set_modifiers(m);
+                ui.set_modifiers(key_mods(key, *pressed, *mods));
                 map_event(event).map(|i| ui.input(i)).unwrap_or_default()
             }
             // typed text only goes to a text field
@@ -141,6 +151,8 @@ impl AppWindow {
         }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
+        // before asking the UI: a window moved to another screen draws again
+        follow_screen(&mut self.ui, &self.window);
         if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
             return false;
         }
@@ -148,29 +160,78 @@ impl AppWindow {
         if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
-        self.window.set_ime_allowed(self.ui.editing().is_some());
-        if let Some(r) = self.ui.ime_area() {
-            self.window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
-        }
-        let cursor = cursor_icon(&self.ui);
-        if cursor != self.last_cursor {
-            self.window.set_cursor(cursor);
-            self.last_cursor = cursor;
-        }
-        for w in self.ui.take_warnings() {
-            eprintln!("warning: {w}");
-        }
+        follow_ui(&mut self.ui, &mut self.window, &mut self.last_cursor);
         true
     }
 
     /// How long the loop may sleep for this window: a short time while an
-    /// animation runs, until the next frame of an animated image, else
-    /// `None` (until an event).
+    /// animation or a scroll motion runs, until the next frame of an
+    /// animated image or a waiting scroll snap, else `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
         if self.ui.is_animating() {
             return Some(std::time::Duration::from_millis(8));
         }
         self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
+    }
+
+    /// This window's key in the app's screen reader bridge.
+    pub fn access_key(&self) -> rf_access::WindowKey {
+        self.id().0
+    }
+
+    /// What a screen reader asked of this window (press, set a value...),
+    /// as actions: handle them like those of [`AppWindow::event`].
+    pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
+        access.window(self.access_key()).actions(&mut self.ui)
+    }
+
+    /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
+    /// title, focus, place and tree for the app's one screen reader
+    /// bridge, where it is one frame. Costs nothing while no screen reader
+    /// runs.
+    pub fn update_access(&self, access: &mut rf_access::Bridge, drew: bool) {
+        let active = access.is_active();
+        let mut w = access.window(self.access_key());
+        w.set_window(&self.title, self.focused);
+        if active {
+            w.set_geometry(self.window.screen_position(), self.window.scale());
+            w.update(&self.ui, drew);
+        }
+    }
+
+    /// The window closes: its frame leaves the bridge.
+    pub fn close_access(&self, access: &mut rf_access::Bridge) {
+        access.window(self.access_key()).close();
+    }
+}
+
+/// The modifiers held after a key event. A lone modifier has no UI key,
+/// so its own press or release counts too (drags and Ctrl+wheel read it).
+pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Modifiers {
+    let mut m = map_mods(mods);
+    match key {
+        pf::Key::Shift => m.shift = pressed,
+        pf::Key::Control => m.ctrl = pressed,
+        pf::Key::Alt => m.alt = pressed,
+        _ => {}
+    }
+    m
+}
+
+/// After a window was drawn: its input method, cursor and warnings follow
+/// the UI.
+pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
+    window.set_ime_allowed(ui.editing().is_some());
+    if let Some(r) = ui.ime_area() {
+        window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
+    }
+    let cursor = cursor_icon(ui);
+    if cursor != *last_cursor {
+        window.set_cursor(cursor);
+        *last_cursor = cursor;
+    }
+    for w in ui.take_warnings() {
+        eprintln!("warning: {w}");
     }
 }
 
@@ -289,6 +350,20 @@ impl Renderer {
         }
     }
 
+    /// A renderer for a tool's own window (the profiler's): on the same GPU
+    /// as this one ([`Renderer::for_window`]), its GPU time on the lane "GPU
+    /// tools" (never the app's), and a present that does not wait for the
+    /// display, so the tool's window cannot hold up the app's loop (a
+    /// hidden window on Wayland would otherwise block it).
+    pub fn for_tool_window(&self, window: &pf::Window) -> Renderer {
+        let mut r = self.for_window(window);
+        if let Renderer::Gpu { gpu, target } = &mut r {
+            gpu.set_tool_timing(true);
+            target.set_vsync(false);
+        }
+        r
+    }
+
     /// `gpu` drawing into `window`, or the CPU renderer when the window
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
@@ -335,7 +410,10 @@ impl Renderer {
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     /// For the profiler (rf-trace) this is the end of a frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, None, window, pw, ph, scale);
+        let drawn = {
+            rf_trace::zone!("app.draw");
+            self.draw_frame(ui, None, window, pw, ph, scale)
+        };
         rf_trace::frame_mark();
         drawn
     }
@@ -344,18 +422,21 @@ impl Renderer {
     /// open over the app. The viewer is a UI of its own: its layout and
     /// drawing are recorded as the profiler's work, not the app's.
     pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale);
+        let drawn = {
+            rf_trace::zone!("app.draw");
+            self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale)
+        };
         rf_trace::frame_mark();
         drawn
     }
 
-    fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// Render `ui` and show it, with `overlay` on top. No zone of its own
+    /// and no frame mark: the caller says whose work it is.
+    pub(crate) fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
-        rf_trace::zone!("app.draw");
-        // the screen's color stripes, for LCD text (they can change with the screen)
-        ui.set_subpixel_order(subpixel_order(window.subpixel()));
+        follow_screen(ui, window);
         let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
@@ -394,6 +475,14 @@ impl Renderer {
             }
         }
     }
+}
+
+/// Tell `ui` about the screen `window` is on: the layout of its color
+/// stripes, for LCD text. Each window has its own UI, and each can be on
+/// another screen (or move to one), so this is done per window before every
+/// frame. A changed layout makes the UI want a new frame.
+pub fn follow_screen(ui: &mut Ui, window: &pf::Window) {
+    ui.set_subpixel_order(subpixel_order(window.subpixel()));
 }
 
 /// Present the frame's list with the profiler's viewer on top. Vulkan
@@ -450,6 +539,27 @@ pub fn map_button(b: pf::MouseButton) -> PointerButton {
     }
 }
 
+/// What made a wheel event, for the scroll physics.
+pub fn map_wheel_source(s: pf::WheelSource) -> ScrollSource {
+    match s {
+        pf::WheelSource::Unknown => ScrollSource::Unknown,
+        pf::WheelSource::Wheel => ScrollSource::Wheel,
+        pf::WheelSource::Touchpad => ScrollSource::Touchpad,
+    }
+}
+
+/// A touchpad scroll's phase (`Event::ScrollPhase`). None for `Changed`.
+pub fn map_scroll_phase(phase: pf::GesturePhase, momentum: bool) -> Option<ScrollPhase> {
+    Some(match (phase, momentum) {
+        (pf::GesturePhase::Began, false) => ScrollPhase::Began,
+        (pf::GesturePhase::Ended, false) => ScrollPhase::Ended,
+        (pf::GesturePhase::Cancelled, false) => ScrollPhase::Cancelled,
+        (pf::GesturePhase::Began, true) => ScrollPhase::MomentumBegan,
+        (pf::GesturePhase::Ended | pf::GesturePhase::Cancelled, true) => ScrollPhase::MomentumEnded,
+        (pf::GesturePhase::Changed, _) => return None,
+    })
+}
+
 pub fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
         pf::Key::Char(c) => Key::Char(*c),
@@ -481,7 +591,8 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::PointerLeft { .. } => Input::PointerLeave,
         pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
         pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
-        pf::Event::Wheel { dx, dy, .. } => Input::Wheel { dx: *dx, dy: *dy },
+        pf::Event::Wheel { dx, dy, source, .. } => Input::Scroll { dx: *dx, dy: *dy, source: map_wheel_source(*source) },
+        pf::Event::ScrollPhase { phase, momentum, .. } => Input::ScrollPhase(map_scroll_phase(*phase, *momentum)?),
         pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
         pf::Event::Text { text, .. } => Input::Text(text.clone()),
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
@@ -603,20 +714,55 @@ pub fn auto_close() -> Option<std::time::Duration> {
     std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
 }
 
-/// The screen reader bridge for an app's window (see `rf_access`). It
-/// wakes the event loop when a screen reader asks for something. It stays
-/// off, and costs nothing, while no screen reader runs, and always on the
-/// headless backend (so tests never touch the session bus).
+/// The screen reader bridge of an app (see `rf_access`): one for all its
+/// windows. It wakes the event loop when a screen reader asks for
+/// something. It stays off, and costs nothing, while no screen reader
+/// runs, and always on the headless backend (so tests never touch the
+/// session bus).
 ///
-/// In the event loop: give `Event::Focused` to `Bridge::set_window`, handle
-/// the actions of `Bridge::actions` like those of `Ui::input`, and call
-/// `Bridge::update(&ui, drew)` after each turn.
+/// In the event loop of an app with one window: give `Event::Focused` to
+/// `Bridge::set_window`, handle the actions of `Bridge::actions` like those
+/// of `Ui::input`, and call [`update_access`] after each turn. With several
+/// windows: [`AppWindow::access_actions`] and [`AppWindow::update_access`].
 pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Bridge {
     if platform.backend() == pf::Backend::Headless {
         return rf_access::Bridge::off();
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// `Bridge::update` for an app with one window, plus the window's place
+/// on the screen (X11), so screen readers get screen coordinates. Call it
+/// after each turn of the loop; it costs nothing while no screen reader
+/// runs.
+pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    if access.is_active() {
+        access.set_geometry(window.screen_position(), window.scale());
+        access.update(ui, drew);
+    }
+}
+
+/// Carries out a screen reader's copy, cut or paste (an action named
+/// `rf_access::CLIPBOARD`) as the keys do: copy and cut put the selected
+/// text on the clipboard, paste asks for the clipboard (the text comes as
+/// `Event::Clipboard`). Returns false for other actions.
+pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -> bool {
+    if &*action.name != rf_access::CLIPBOARD {
+        return false;
+    }
+    match action.event {
+        "paste" => window.request_clipboard(),
+        cut_or_copy => {
+            if let Some(text) = ui.selected_text() {
+                window.set_clipboard(&text);
+                if cut_or_copy == "cut" {
+                    ui.insert_text("");
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Desktop services (see `rf_services`) whose answers wake
@@ -826,5 +972,43 @@ mod tests {
         }
         assert_eq!(names, ["tools.click", "main.click"]);
         assert!(main.window.last_frame().is_some() && tools.window.last_frame().is_some());
+    }
+
+    /// How the text of a window's last frame is smoothed.
+    fn smoothing(w: &mut AppWindow) -> Vec<rf_render::Smoothing> {
+        let cmds = &w.ui.display_list().cmds;
+        cmds.iter().filter_map(|c| if let rf_render::Cmd::Glyphs { render, .. } = c { Some(render.smoothing) } else { None }).collect()
+    }
+
+    #[test]
+    fn each_window_draws_lcd_text_for_its_own_screen() {
+        use rf_render::Smoothing;
+        // (RF_SUBPIXEL would force one layout for every window)
+        if std::env::var("RF_SUBPIXEL").is_ok() {
+            return;
+        }
+        let mut platform = pf::Platform::headless();
+        let ui = || {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(r##"<box style="width: 200; height: 100; background-color: #ffffff"><text style="color: #000000">Text</text></box>"##).unwrap();
+            ui.set_root(root).unwrap();
+            ui
+        };
+        let desc = pf::WindowDesc { width: 200, height: 100, ..Default::default() };
+        let mut left = AppWindow::open(&mut platform, &desc, ui(), None).unwrap();
+        let mut right = AppWindow::open(&mut platform, &desc, ui(), Some(&left.renderer)).unwrap();
+        // two monitors with other stripe layouts
+        platform.inject_subpixel(left.id(), pf::Subpixel::Rgb);
+        platform.inject_subpixel(right.id(), pf::Subpixel::VerticalBgr);
+        assert!(left.draw() && right.draw());
+        assert_eq!(smoothing(&mut left), [Smoothing::Lcd(renderfi::SubpixelOrder::Rgb)]);
+        assert_eq!(smoothing(&mut right), [Smoothing::Lcd(renderfi::SubpixelOrder::VBgr)]);
+        assert!(!left.draw() && !right.draw());
+        // one window moves to a screen without stripes: only that one draws again, in gray
+        platform.inject_subpixel(right.id(), pf::Subpixel::None);
+        assert!(!left.draw(), "the other window's screen did not change");
+        assert!(right.draw(), "an idle window draws again when its screen changes");
+        assert_eq!(smoothing(&mut right), [Smoothing::Gray]);
+        assert_eq!(smoothing(&mut left), [Smoothing::Lcd(renderfi::SubpixelOrder::Rgb)]);
     }
 }

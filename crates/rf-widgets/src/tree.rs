@@ -93,16 +93,34 @@ pub fn flag(ui: &Ui, node: NodeId, prop: Atom) -> bool {
     ui.get(node, prop) == Ok(Value::Bool(true))
 }
 
-/// Where `node` is on screen: its layout rect moved by the scroll offsets
-/// of the scroll containers above it. Pointer positions use this space.
+/// Where `node` is on screen: its box, scrolled and transformed like the
+/// picture (`Ui::screen_rect`). Popups and tooltips are placed next to it.
+/// To see where the pointer is inside a node, use [`local_point`]: a node
+/// that is scaled or turned is not this box.
 pub fn screen_rect(ui: &Ui, node: NodeId) -> Option<Rect> {
-    let mut r = ui.layout(node)?.rect;
-    for a in ancestors(ui, node).skip(1) {
-        let (sx, sy) = ui.scroll_offset(a);
-        r.x -= sx;
-        r.y -= sy;
-    }
-    Some(r)
+    ui.screen_rect(node)
+}
+
+/// Where the layout box of `node` is on screen without the node's own
+/// transform: scrolled and transformed like its parent. This is the place
+/// [`place_at`] sets. (A dialog that grows while it opens is dragged by
+/// the place it rests at, not by its picture of the moment.)
+pub fn resting_rect(ui: &Ui, node: NodeId) -> Option<Rect> {
+    let r = ui.layout(node)?.rect;
+    let Some(p) = parent(ui, node) else { return Some(r) };
+    // the parent's own scroll offset moves its children, not the parent
+    let (sx, sy) = ui.scroll_offset(p);
+    Some(renderfi::map_rect(&ui.node_to_screen(p)?, &Rect::new(r.x - sx, r.y - sy, r.width, r.height)))
+}
+
+/// The window point (x, y) seen from `node`: counted from the top left
+/// corner of its box, in the node's own pixels (scrolling and transforms
+/// undone). Also gives the size of the box. Widgets that follow the pointer
+/// use it, so a slider inside a popup that grows still tracks the pointer.
+pub fn local_point(ui: &Ui, node: NodeId, x: f32, y: f32) -> Option<((f32, f32), (f32, f32))> {
+    let r = ui.layout(node)?.rect;
+    let (px, py) = renderfi::map_point(&ui.screen_to_node(node)?, x, y);
+    Some(((px - r.x, py - r.y), (r.width, r.height)))
 }
 
 // ---- registering types ------------------------------------------------------
@@ -149,9 +167,10 @@ pub fn root_rect(ui: &Ui) -> Option<(NodeId, Rect)> {
 /// dialog for popups opened inside one).
 pub fn place_at(ui: &mut Ui, node: NodeId, x: f32, y: f32) -> Result<(), Error> {
     let base = parent(ui, node).or_else(|| ui.context().root());
-    let (ox, oy) = base.and_then(|p| Some((screen_rect(ui, p)?, ui.layout(p)?.style.layout.border))).map_or((0.0, 0.0), |(r, b)| (r.x + b.left, r.y + b.top));
-    ui.set(node, atoms::LEFT, (x - ox).round())?;
-    ui.set(node, atoms::TOP, (y - oy).round())
+    // the point inside the parent, in the parent's own pixels (it may be scaled)
+    let (x, y) = base.and_then(|p| Some((local_point(ui, p, x, y)?.0, ui.layout(p)?.style.layout.border))).map_or((x, y), |((x, y), b)| (x - b.left, y - b.top));
+    ui.set(node, atoms::LEFT, x.round())?;
+    ui.set(node, atoms::TOP, y.round())
 }
 
 // ---- parts: the child nodes a widget makes --------------------------------

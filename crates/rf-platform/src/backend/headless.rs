@@ -25,7 +25,7 @@ use super::clipboard::{Want, answer_from};
 use super::popup;
 use super::{BackendImpl, WakeImpl, WindowImpl};
 use crate::{
-    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection,
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 
@@ -33,6 +33,8 @@ struct WindowState {
     width: u32,
     height: u32,
     scale: f32,
+    /// The stripe layout of the screen the window is "on" (`inject_subpixel`).
+    subpixel: Subpixel,
     /// A `RedrawRequested` for this window is already in the queue.
     redraw_queued: bool,
     last_frame: Option<(Vec<u32>, u32, u32)>,
@@ -44,6 +46,8 @@ struct WindowState {
     mapped: bool,
     /// A popup waits for its parent's first frame.
     waiting: bool,
+    /// `WindowDesc::position`, or (0, 0).
+    position: (i32, i32),
     /// `CloseRequested` was sent by a press outside.
     close_sent: bool,
 }
@@ -162,6 +166,7 @@ impl BackendImpl for HeadlessBackend {
             width,
             height,
             scale: 1.0,
+            subpixel: Subpixel::Unknown,
             redraw_queued: false,
             last_frame: None,
             ime: ImeState::default(),
@@ -170,6 +175,7 @@ impl BackendImpl for HeadlessBackend {
             mapped: false,
             waiting,
             close_sent: false,
+            position: desc.position.unwrap_or_default(),
         });
         if !waiting {
             st.announce(id);
@@ -232,6 +238,17 @@ impl BackendImpl for HeadlessBackend {
         self.state.borrow().appearance
     }
 
+    fn inject_subpixel(&mut self, window: WindowId, subpixel: Subpixel) {
+        let mut st = self.state.borrow_mut();
+        let State { windows, events, .. } = &mut *st;
+        let Some(w) = windows.get_mut(&window.0) else { return };
+        w.subpixel = subpixel;
+        if !w.redraw_queued {
+            w.redraw_queued = true;
+            events.push_back(Event::RedrawRequested { window });
+        }
+    }
+
     fn inject_appearance(&mut self, appearance: Appearance) {
         let mut st = self.state.borrow_mut();
         st.appearance = appearance;
@@ -262,6 +279,14 @@ impl WindowImpl for HeadlessWindow {
     fn size(&self) -> (u32, u32, f32) {
         let st = self.state.borrow();
         st.windows.get(&self.id.0).map_or((1, 1, 1.0), |w| (w.width, w.height, w.scale))
+    }
+
+    fn subpixel(&self) -> Subpixel {
+        self.state.borrow().windows.get(&self.id.0).map_or(Subpixel::Unknown, |w| w.subpixel)
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        self.state.borrow().windows.get(&self.id.0).map(|w| w.position)
     }
 
     fn set_title(&mut self, _title: &str) {}

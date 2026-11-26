@@ -20,6 +20,7 @@ dependencies = [
  "rf-services",
  "rf-testkit",
  "rf-timeline",
+ "rf-trace",
  "rf-widgets",
 ]
 
@@ -77,6 +78,7 @@ dependencies = [
  "renderfi",
  "rf-dbus",
  "rf-util",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -89,6 +91,7 @@ dependencies = [
  "rf-metal",
  "rf-platform",
  "rf-profiler",
+ "rf-render",
  "rf-services",
  "rf-trace",
  "rf-vulkan",

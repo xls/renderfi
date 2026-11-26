@@ -21,3 +21,6 @@ rf-app-kit = { path = "../../crates/rf-app-kit" }
 rf-profiler = { path = "../../crates/rf-profiler" }
 # RF_RECORD: write the input as a test script
 rf-testkit = { path = "../../crates/rf-testkit" }
+
+[dev-dependencies]
+rf-trace = { path = "../../crates/rf-trace" }

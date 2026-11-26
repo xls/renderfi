@@ -10,6 +10,7 @@ mod fatmap;
 mod fatmap_text;
 pub mod glyph;
 pub mod gpu;
+pub mod mip;
 pub mod scene3d;
 pub mod shadow;
 pub mod soft3d;
@@ -198,6 +199,17 @@ pub fn map_point(t: &Transform, x: f32, y: f32) -> (f32, f32) {
     (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5])
 }
 
+/// The upright box around `r` after `t`.
+pub fn map_rect(t: &Transform, r: &Rect) -> Rect {
+    if only_moves(t) {
+        return Rect::new(r.x + t[4], r.y + t[5], r.width, r.height);
+    }
+    let corners = [(r.x, r.y), (r.x + r.width, r.y), (r.x, r.y + r.height), (r.x + r.width, r.y + r.height)].map(|(x, y)| map_point(t, x, y));
+    let min = corners.iter().fold((f32::MAX, f32::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+    let max = corners.iter().fold((f32::MIN, f32::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
+    Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
+}
+
 /// The transform that undoes `t`. `None` when `t` squashes everything into a
 /// line or a point (like `scale(0)`): nothing of it can be seen or hit.
 pub fn invert(t: &Transform) -> Option<Transform> {
@@ -207,6 +219,11 @@ pub fn invert(t: &Transform) -> Option<Transform> {
     }
     let (a, b, c, d) = (t[3] / det, -t[1] / det, -t[2] / det, t[0] / det);
     Some([a, b, c, d, -(a * t[4] + c * t[5]), -(b * t[4] + d * t[5])])
+}
+
+/// True when `t` only moves: no turn, no scale.
+pub fn only_moves(t: &Transform) -> bool {
+    t[..4] == IDENTITY[..4]
 }
 
 /// True when `t` keeps the x and y axes apart (only scales and moves).
@@ -274,8 +291,10 @@ pub enum Cmd {
     /// (filtered) instead of drawing sharp ones for a transform it sees once.
     PushTransform { transform: Transform, animating: bool },
     PopTransform,
-    /// An image scaled into `rect`.
-    Image { rect: Rect, image: Arc<Image> },
+    /// An image scaled into `rect`. `opacity` (0 to 1) multiplies its pixels.
+    /// An image shown smaller than it is, is read from smaller copies of
+    /// itself (mipmaps), so it does not flicker.
+    Image { rect: Rect, image: Arc<Image>, opacity: f32 },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
     /// box (offset and spread applied); the blur reaches outside it.
     Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
@@ -356,8 +375,12 @@ impl DisplayList {
         }
     }
     pub fn image(&mut self, rect: Rect, image: Arc<Image>) {
-        if !rect.is_empty() && image.width > 0 && image.height > 0 {
-            self.cmds.push(Cmd::Image { rect, image });
+        self.image_with_opacity(rect, image, 1.0);
+    }
+    /// An image with `opacity` (0 to 1) applied to its pixels.
+    pub fn image_with_opacity(&mut self, rect: Rect, image: Arc<Image>, opacity: f32) {
+        if !rect.is_empty() && image.width > 0 && image.height > 0 && opacity > 0.0 {
+            self.cmds.push(Cmd::Image { rect, image, opacity: opacity.min(1.0) });
         }
     }
     pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {

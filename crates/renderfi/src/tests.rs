@@ -1310,6 +1310,41 @@ fn focus_tab_keys_hover_nowrap_and_access_state() {
 }
 
 #[test]
+fn opacity_applies_to_image_nodes() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_image("view", 40, 20, vec![0xFFFF_FFFFu32; 40 * 20]);
+    ui.create_target("copy", 40, 20);
+    let root = ui
+        .load_markup(
+            r##"<box style="flex-direction: row; gap: 10; align-items: flex-start; background-color: #000000">
+              <image id="plain" src="view"/>
+              <image id="faded" src="view" style="opacity: 0.5"/>
+              <box style="opacity: 0.5"><image id="deep" src="view" style="opacity: 0.5"/></box>
+              <image id="target" src="copy" style="opacity: 0.5"/>
+            </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    // the target's content: white, drawn into it by the CPU renderer
+    let mut white = DisplayList::new();
+    white.rect(Rect::new(0.0, 0.0, 40.0, 20.0), 0.0, rf_render::Fill::Solid(0xFFFF_FFFF));
+    ui.update(250.0, 60.0);
+    ui.render_to_target("copy", white, 1.0, 0xFF00_0000).unwrap();
+    let s = ui.render(250, 60, 1.0);
+    let gray = |id: &str| {
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        s.pixel(r.x as u32 + 5, r.y as u32 + 5) & 0xFF
+    };
+    assert_eq!(gray("plain"), 0xFF);
+    assert!((0x7E..=0x82).contains(&gray("faded")), "{:#x}", gray("faded"));
+    assert!((0x3E..=0x42).contains(&gray("deep")), "the parent's opacity counts too: {:#x}", gray("deep"));
+    assert!((0x7E..=0x82).contains(&gray("target")), "a render target fades like app pixels: {:#x}", gray("target"));
+    // the display list says so for every backend
+    let opacities: Vec<f32> = ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Image { opacity, .. } = c { Some(*opacity) } else { None }).collect();
+    assert_eq!(opacities, [1.0, 0.5, 0.25, 0.5]);
+}
+
+#[test]
 fn image_nodes_show_app_pixels_and_follow_updates() {
     let mut ui = Ui::with_threads(1);
     let red = vec![0xFFFF_0000u32; 40 * 20];
@@ -1697,6 +1732,209 @@ fn transform_paints_and_hits_but_keeps_the_layout() {
     assert_eq!(s.pixel(100, 100), 0xFF00_0000);
     assert_eq!(ui.hit_test(100.0, 100.0), Some(root));
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn transform_origin_animates() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes swing { from { transform-origin: 0px 0px; transform: rotate(90deg) } to { transform-origin: 100% 100%; transform: rotate(90deg) } }
+         @keyframes half { 50% { transform-origin: right bottom } }
+         .door { width: 100; height: 20; transform: rotate(90deg); transform-origin: top left; transition: transform-origin 100ms linear }
+         .door.other { transform-origin: 100% 20px }
+         .swing { width: 100; height: 20; animation: swing 100ms linear forwards }
+         .half { width: 100; height: 20; transform: rotate(90deg); transform-origin: left top; animation: half 100ms linear }
+         .still { width: 100; height: 20; transition: all 100ms linear }
+         .still.on { transform: rotate(90deg); transform-origin: left top }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let mut make = |class: &str| {
+        let n = ui.add(Some(root), "box", "").unwrap();
+        ui.set(n, "class", class).unwrap();
+        n
+    };
+    let (door, swing, half, still) = (make("door"), make("swing"), make("half"), make("still"));
+    ui.set_root(root).unwrap();
+    let origin = |ui: &Ui, n: NodeId| {
+        let o = ui.layout(n).unwrap().style.paint.transform.as_ref().expect("a transform").origin;
+        (o.x, o.y, o.x_percent, o.y_percent)
+    };
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 300.0);
+    };
+    at(&mut ui, 0.0);
+    assert_eq!(origin(&ui, door), (0.0, 0.0, 0.0, 0.0));
+    assert_eq!(origin(&ui, swing), (0.0, 0.0, 0.0, 0.0), "the from frame, not the center");
+    // keyframes: px and percent parts blend each on their own
+    at(&mut ui, 0.05);
+    assert_eq!(origin(&ui, swing), (0.0, 0.0, 50.0, 50.0));
+    assert_eq!(origin(&ui, half), (0.0, 0.0, 100.0, 100.0), "the middle frame; the ends are the node's own origin");
+    assert!(ui.layout(swing).unwrap().transform_animating, "a moving origin moves the transform");
+    assert!(ui.is_animating());
+    // the picture follows: the node turns a quarter around the moving point
+    let r = ui.layout(swing).unwrap().rect;
+    let m = transforms(&mut ui).into_iter().find(|t| t.1).expect("an animating transform").0;
+    let fixed = rf_render::map_point(&m, r.x + 50.0, r.y + 10.0);
+    assert!((fixed.0 - (r.x + 50.0)).abs() < 1e-3 && (fixed.1 - (r.y + 10.0)).abs() < 1e-3, "turns around its center now: {fixed:?}");
+    at(&mut ui, 0.2);
+    assert_eq!(origin(&ui, swing), (0.0, 0.0, 100.0, 100.0), "forwards: the last frame stays");
+    assert_eq!(origin(&ui, half), (0.0, 0.0, 0.0, 0.0), "over: the node's own origin again");
+    assert!(!ui.layout(swing).unwrap().transform_animating);
+
+    // a transition: from the top left corner to the right end, 20 px down
+    ui.set(door, "class", "door other").unwrap();
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.05);
+    assert_eq!(origin(&ui, door), (0.0, 10.0, 50.0, 0.0));
+    assert!(ui.layout(door).unwrap().transform_animating);
+    assert!(!ui.stats().relayout, "an origin is paint only");
+    at(&mut ui, 1.2);
+    assert_eq!(origin(&ui, door), (0.0, 20.0, 100.0, 0.0));
+    assert!(!ui.layout(door).unwrap().transform_animating);
+
+    // a transform that appears with its origin: the origin does not move in from the center
+    ui.set(still, "class", "still on").unwrap();
+    at(&mut ui, 2.0);
+    at(&mut ui, 2.05);
+    assert_eq!(origin(&ui, still), (0.0, 0.0, 0.0, 0.0));
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn a_transform_changed_from_code_in_every_frame_counts_as_animating() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 200; height: 200; background-color: #000000").unwrap();
+    let dial = ui.add(Some(root), "box", "position: absolute; left: 50; top: 50; width: 100; height: 100").unwrap();
+    let label = ui.add(Some(dial), "text", "color: #ffffff; font-size: 14").unwrap();
+    ui.set(label, "text", "Dial").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(200.0, 200.0);
+    // what a GPU backend does with the list: glyphs become sprites in its atlas
+    let mut builder = rf_render::gpu::Builder::new(rf_render::gpu::BuilderOptions::default());
+    let mut frame = |ui: &mut Ui, time: f64, degrees: Option<f32>| {
+        if let Some(d) = degrees {
+            ui.set(dial, "transform", format!("rotate({d}deg)")).unwrap();
+        }
+        ui.set_time(time);
+        ui.update(200.0, 200.0);
+        let list = ui.display_list().clone();
+        builder.build(&list, ui.fonts(), 200, 200, 1.0);
+        (transforms(ui).first().map(|t| t.1), builder.stats().sprites_drawn)
+    };
+    let (_, first) = frame(&mut ui, 0.0, None);
+    assert!(first > 0, "the upright glyphs are drawn once");
+    // one change is a jump: sharp glyphs are drawn for the new angle
+    let (animating, drawn) = frame(&mut ui, 1.0, Some(10.0));
+    assert_eq!(animating, Some(false));
+    assert!(drawn > 0);
+    assert!(!ui.is_animating(), "a jump needs no more frames");
+    // changed again in the next frames: it moves, and nothing is drawn again
+    for i in 1..=5 {
+        let (animating, drawn) = frame(&mut ui, 1.0 + i as f64 * 0.016, Some(10.0 + i as f32 * 3.0));
+        assert_eq!(animating, Some(true), "frame {i}");
+        // the first moving frame draws the plain upright glyphs; they serve every angle
+        assert!(i == 1 || drawn == 0, "frame {i}: {drawn} sprites drawn again");
+        assert!(ui.is_animating(), "the UI asks for frames until the node rests");
+        assert!(!ui.stats().relayout);
+    }
+    // nothing changes for a moment: still marked (the app may go on) ...
+    let (animating, drawn) = frame(&mut ui, 1.13, None);
+    assert_eq!((animating, drawn), (Some(true), 0));
+    // ... then it rests: one frame draws it sharp, and the UI is idle again
+    let (animating, drawn) = frame(&mut ui, 1.3, None);
+    assert_eq!(animating, Some(false));
+    assert!(drawn > 0, "sharp glyphs for the angle it rests at");
+    assert!(!ui.is_animating());
+    let (animating, drawn) = frame(&mut ui, 1.4, None);
+    assert_eq!((animating, drawn), (Some(false), 0));
+    // changes far apart are jumps
+    let (animating, _) = frame(&mut ui, 5.0, Some(50.0));
+    assert_eq!(animating, Some(false));
+    let (animating, _) = frame(&mut ui, 6.0, Some(60.0));
+    assert_eq!(animating, Some(false));
+}
+
+#[test]
+fn node_to_screen_follows_scrolling_and_transforms() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="width: 400; height: 300">
+              <box id="scroller" style="position: absolute; left: 20; top: 30; width: 250; height: 100; overflow: scroll; flex-direction: column; align-items: flex-start">
+                <box style="width: 150; height: 50; flex-shrink: 0"/>
+                <box id="card" role="button" on-click="card" style="width: 100; height: 40; flex-shrink: 0; transform: scale(2); transform-origin: top left">
+                  <box id="dot" style="position: absolute; left: 20; top: 5; width: 10; height: 10"/>
+                </box>
+                <box style="width: 150; height: 300; flex-shrink: 0"/>
+              </box>
+              <box id="turned" style="position: absolute; left: 300; top: 100; width: 40; height: 20; transform: rotate(90deg)"/>
+              <box id="moved" style="position: absolute; left: 300; top: 200; width: 40; height: 20; transform: translate(10px, -5px)"/>
+            </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let (scroller, card, dot, turned, moved) = (ui.find("scroller").unwrap(), ui.find("card").unwrap(), ui.find("dot").unwrap(), ui.find("turned").unwrap(), ui.find("moved").unwrap());
+    ui.set_scroll_offset(scroller, 0.0, 20.0);
+    ui.update(400.0, 300.0);
+    // the layout knows nothing of scrolling and transforms
+    assert_eq!(ui.layout(card).unwrap().rect, Rect::new(20.0, 80.0, 100.0, 40.0));
+    assert_eq!(ui.layout(dot).unwrap().rect, Rect::new(40.0, 85.0, 10.0, 10.0));
+    // on screen: scrolled up by 20, twice the size from the card's top left corner
+    assert_eq!(ui.screen_rect(card), Some(Rect::new(20.0, 60.0, 200.0, 80.0)));
+    assert_eq!(ui.screen_rect(dot), Some(Rect::new(60.0, 70.0, 20.0, 20.0)));
+    assert_eq!(ui.screen_rect(scroller), Some(Rect::new(20.0, 30.0, 250.0, 100.0)), "its own scroll offset moves its content, not itself");
+    assert_eq!(ui.screen_rect(turned), Some(Rect::new(310.0, 90.0, 20.0, 40.0)), "the upright box around the turned node");
+    assert_eq!(ui.screen_rect(moved), Some(Rect::new(310.0, 195.0, 40.0, 20.0)));
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+    let to_screen = ui.node_to_screen(dot).unwrap();
+    assert!(near(rf_render::map_point(&to_screen, 40.0, 85.0), (60.0, 70.0)));
+    assert!(near(rf_render::map_point(&to_screen, 50.0, 95.0), (80.0, 90.0)));
+    // and back: where the pointer is, in the node's own coordinates
+    let to_node = ui.screen_to_node(dot).unwrap();
+    assert!(near(rf_render::map_point(&to_node, 70.0, 80.0), (45.0, 90.0)));
+    assert_eq!(ui.hit_test(70.0, 80.0), Some(dot), "the picture and the hit test agree");
+    // a quarter turn around the center (320, 110): the left end is on top
+    assert!(near(rf_render::map_point(&ui.node_to_screen(turned).unwrap(), 300.0, 110.0), (320.0, 90.0)));
+    // a node squashed to nothing has no way back
+    ui.set(turned, "transform", "scale(0)").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(ui.node_to_screen(turned).is_some() && ui.screen_to_node(turned).is_none());
+    assert_eq!(ui.node_to_screen(NodeId::NULL), None);
+
+    // accessibility: the bounds are where the node is on screen
+    fn find(n: &crate::AccessNode, node: NodeId) -> Option<&crate::AccessNode> {
+        if n.node == node { Some(n) } else { n.children.iter().find_map(|c| find(c, node)) }
+    }
+    let tree = ui.accessibility_tree().unwrap();
+    assert_eq!(find(&tree, card).unwrap().bounds, Rect::new(20.0, 60.0, 200.0, 80.0));
+    // a click without a pointer says where the node is on screen
+    let acts = ui.activate(card);
+    assert_eq!((&*acts[0].name, acts[0].x, acts[0].y), ("card", 120.0, 100.0));
+
+    // the debug overlay outlines the node as it is drawn: through its transform
+    ui.set_debug_overlay(true);
+    ui.input(Input::PointerMove { x: 70.0, y: 80.0 });
+    ui.update(400.0, 300.0);
+    let cmds = &ui.display_list().cmds;
+    let outline = cmds.iter().position(|c| matches!(c, rf_render::Cmd::Rect { fill: rf_render::Fill::Solid(0x224A_8CFF), .. })).expect("the outline");
+    assert!(matches!(&cmds[outline], rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(40.0, 85.0, 10.0, 10.0)), "the node's own box");
+    let rf_render::Cmd::PushTransform { transform, .. } = &cmds[outline - 1] else { panic!("the outline is drawn through the node's transform") };
+    assert!(near(rf_render::map_point(transform, 40.0, 85.0), (60.0, 70.0)));
+    let s = ui.render(400, 300, 1.0);
+    assert_ne!(s.pixel(61, 80), s.pixel(55, 80), "the outline's left edge is at x = 60 on screen");
+    // a node that is only scrolled and moved needs no transform for its outline
+    ui.input(Input::PointerMove { x: 330.0, y: 205.0 });
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(330.0, 205.0), Some(moved));
+    let cmds = &ui.display_list().cmds;
+    let outline = cmds.iter().position(|c| matches!(c, rf_render::Cmd::Rect { fill: rf_render::Fill::Solid(0x224A_8CFF), .. })).expect("the outline");
+    assert!(matches!(&cmds[outline], rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(310.0, 195.0, 40.0, 20.0)));
+    assert!(!matches!(cmds[outline - 1], rf_render::Cmd::PushTransform { .. }));
 }
 
 #[test]

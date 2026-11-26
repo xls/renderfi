@@ -53,7 +53,24 @@
       {"name": "RF_INPUT_DROP_MOVE", "value": 10, "doc": "x, y: the drag moved over the window. Then ask rfAcceptDrop again"},
       {"name": "RF_INPUT_DROP_LEAVE", "value": 11, "doc": "the drag left the window or was cancelled"},
       {"name": "RF_INPUT_DROP", "value": 12, "doc": "x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped"},
-      {"name": "RF_INPUT_POINTER_CANCEL", "value": 13, "doc": "the system took the pointer (an OS drag started): ends a press or drag without a click"}
+      {"name": "RF_INPUT_POINTER_CANCEL", "value": 13, "doc": "the system took the pointer (an OS drag started): ends a press or drag without a click"},
+      {"name": "RF_INPUT_SCROLL_WHEEL", "value": 14, "doc": "dx, dy from a mouse wheel with notches: the view glides to the new place (RF_INPUT_WHEEL follows exactly, for touchpads and precise wheels)"},
+      {"name": "RF_INPUT_SCROLL_TOUCH", "value": 15, "doc": "dx, dy: a finger on a touch screen moved (between RF_INPUT_SCROLL_BEGIN and RF_INPUT_SCROLL_END)"},
+      {"name": "RF_INPUT_SCROLL_BEGIN", "value": 16, "doc": "fingers touched the touchpad or the screen: a running fling stops"},
+      {"name": "RF_INPUT_SCROLL_END", "value": 17, "doc": "the fingers left: the view flings on (or springs back from a rubber band, or snaps)"},
+      {"name": "RF_INPUT_MOMENTUM_BEGIN", "value": 18, "doc": "the system scrolls on by itself after the fingers left (macOS): no fling of our own"},
+      {"name": "RF_INPUT_MOMENTUM_END", "value": 19, "doc": "the system's momentum scroll ended"}
+    ]},
+    {"kind": "enum", "name": "RfScrollBehavior", "type": "int32_t", "doc": "How rfScrollTo and rfScrollIntoView move the view.", "values": [
+      {"name": "RF_SCROLL_BEHAVIOR_AUTO", "value": 0, "doc": "As the scroll container's scroll-behavior says."},
+      {"name": "RF_SCROLL_BEHAVIOR_SMOOTH", "value": 1, "doc": "Glide (a jump when the system asks for reduced motion)."},
+      {"name": "RF_SCROLL_BEHAVIOR_INSTANT", "value": 2, "doc": "Jump."}
+    ]},
+    {"kind": "enum", "name": "RfScrollAlign", "type": "int32_t", "doc": "Where rfScrollIntoView puts a node in the view of a scroll container.", "values": [
+      {"name": "RF_SCROLL_ALIGN_NEAREST", "value": 0, "doc": "Move as little as possible: not at all when the node shows already."},
+      {"name": "RF_SCROLL_ALIGN_START", "value": 1, "doc": "At the start (top or left) of the view."},
+      {"name": "RF_SCROLL_ALIGN_CENTER", "value": 2, "doc": "In the middle."},
+      {"name": "RF_SCROLL_ALIGN_END", "value": 3, "doc": "At the end (bottom or right)."}
     ]},
     {"kind": "enum", "name": "RfKey", "type": "int32_t", "doc": "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.", "values": [
       {"name": "RF_KEY_UNKNOWN", "value": 0, "doc": ""},
@@ -181,6 +198,13 @@
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "doc": ""},
       {"name": "data", "type": "const void*", "array": null, "len": null, "doc": "RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput."},
       {"name": "dataLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfScrollToInfo", "sType": null, "doc": "Where rfScrollTo scrolls a scroll container.", "fields": [
+      {"name": "x", "type": "float", "array": null, "len": null, "doc": "The new horizontal offset in logical pixels, used when setX is true."},
+      {"name": "y", "type": "float", "array": null, "len": null, "doc": "The new vertical offset, used when setY is true."},
+      {"name": "setX", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "setY", "type": "RfBool32", "array": null, "len": null, "doc": ""},
+      {"name": "behavior", "type": "RfScrollBehavior", "array": null, "len": null, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfAction", "sType": null, "doc": "Something the user did that the app may act on (see the on-* properties).", "fields": [
       {"name": "event", "type": "RfActionEvent", "array": null, "len": null, "doc": ""},
@@ -905,6 +929,18 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pEvent", "type": "const RfInputEvent*", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfScrollTo", "returns": "RfResult", "thread": "owner", "doc": "Scroll a scroll container (overflow: scroll) to an offset, gliding or jumping. The same as Ui::scroll_to in Rust. Needs a layout: call it after the first rfUpdate. RF_ERROR_INVALID_ARGUMENT when the node is not a scroll container.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "const RfScrollToInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfScrollIntoView", "returns": "RfResult", "thread": "owner", "doc": "Scroll every scroll container around a node so that the node shows, aligned as asked (scroll-padding is left free). The same as Ui::scroll_into_view in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "block", "type": "RfScrollAlign", "dir": "in", "len": null, "optional": false, "doc": "Vertical place."},
+      {"name": "inlineAlign", "type": "RfScrollAlign", "dir": "in", "len": null, "optional": false, "doc": "Horizontal place."},
+      {"name": "behavior", "type": "RfScrollBehavior", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfAcceptDrop", "returns": "RfResult", "thread": "owner", "doc": "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pMime", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
@@ -1032,7 +1068,7 @@
       {"name": "checked", "kind": "bool", "values": [], "default": "false", "flags": ["paint"], "category": "Behavior", "doc": "On/off state of checkboxes, toggles and menu items; matches :checked."},
       {"name": "animation", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."},
       {"name": "transition", "kind": "string", "values": [], "default": "", "flags": [], "category": "Animation", "doc": "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."},
-      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox", "math"], "default": "auto", "flags": [], "category": "Accessibility", "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
+      {"name": "role", "kind": "enum", "values": ["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox", "terminal", "table", "grid", "treegrid", "row", "cell", "gridcell", "columnheader", "rowheader", "math"], "default": "auto", "flags": [], "category": "Accessibility", "doc": "What the node is for screen readers and automation. auto: from its type and handlers."},
       {"name": "label", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."},
       {"name": "label-key", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Like label, from the active language table."},
       {"name": "value-text", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."},
@@ -1042,6 +1078,13 @@
       {"name": "inert", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Accessibility", "doc": "The node and everything inside it get no pointer or keyboard input, cannot take the focus and are left out of the accessibility tree (like the HTML inert attribute). It still shows."},
       {"name": "modal", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Accessibility", "doc": "The node is a focus scope (a modal dialog): while it shows and is the last such node in tree order, Tab and Shift+Tab stay inside it and everything outside it is inert. When it shows, the focus moves into it; when it goes away, the focus goes back to where it was."},
       {"name": "active-descendant", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "id of the item the user is on inside a list that keeps the focus elsewhere (a combo box with its suggestions). Screen readers read that item as focused."},
+      {"name": "labelled-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "id of a node whose text names this one (when it has no label). Screen readers also hear that this node labels it."},
+      {"name": "controls", "kind": "string", "values": [], "default": "", "flags": [], "category": "Accessibility", "doc": "ids (space separated) of the nodes this one changes, such as the panel of a tab or the list of a combo box."},
+      {"name": "caret-offset", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "The caret of a node that shows text but is not a text field (a terminal's cursor), in characters from the start of its value-text. -1: none."},
+      {"name": "row-count", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A table or grid: how many rows it has, also those not made (a long list shows only the rows in view). -1: count the rows inside."},
+      {"name": "col-count", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A table or grid: how many columns it has. -1: count the cells of a row."},
+      {"name": "row-index", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A row or cell of a table: its row, from 0. -1: its place among the rows."},
+      {"name": "col-index", "kind": "int", "values": [], "default": "-1", "flags": [], "category": "Accessibility", "doc": "A cell of a table: its column, from 0. -1: its place in the row."},
       {"name": "focusable", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "Behavior", "doc": "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."},
       {"name": "on-click", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when the node (or a child without its own handler) is clicked."},
       {"name": "on-press", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent when a pointer button goes down on the node."},
@@ -1054,7 +1097,12 @@
       {"name": "on-drop", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done."},
       {"name": "drop-accept", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."},
       {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "category": "Events", "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
-      {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."}
+      {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "category": "Events", "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."},
+      {"name": "scroll-behavior", "kind": "enum", "values": ["auto", "smooth"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion."},
+      {"name": "overscroll-behavior", "kind": "enum", "values": ["auto", "contain", "none"], "default": "auto", "flags": [], "category": "Scrolling", "doc": "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows."},
+      {"name": "scroll-snap-type", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Snapping of this scroll container: none, or x, y, both (also inline, block), then mandatory or proximity (the default), e.g. 'y mandatory'. After a fling, a burst of wheel notches or a key, the view comes to rest where an item (scroll-snap-align) lines up. mandatory: always; proximity: only when such a place is near."},
+      {"name": "scroll-snap-align", "kind": "string", "values": [], "default": "", "flags": [], "category": "Scrolling", "doc": "Where this item lines up in the view of its scroll container when it snaps: none (the default), start, center or end. Two values: the block (vertical) axis, then the inline (horizontal) one, e.g. 'start center'."},
+      {"name": "scroll-padding", "kind": "edges", "values": [], "default": "0", "flags": [], "category": "Scrolling", "doc": "Space at the edges of a scroll container's view (a header that covers the content) that snapping and Ui::scroll_into_view leave out: top right bottom left."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [

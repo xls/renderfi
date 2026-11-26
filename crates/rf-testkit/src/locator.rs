@@ -102,8 +102,8 @@ pub struct Found {
     pub node: NodeId,
     /// A part inside a native widget (see `AccessNode::virtual_id`), else 0.
     pub virtual_id: u64,
-    /// The layout rect (window coordinates, before scrolling); for a part,
-    /// its accessibility bounds.
+    /// The layout rect (before scrolling and transforms); for a part, its
+    /// accessibility bounds (where it was on screen when it was found).
     pub rect: Rect,
 }
 
@@ -385,18 +385,14 @@ pub(crate) fn ancestors(ui: &Ui, node: NodeId) -> Vec<NodeId> {
     out
 }
 
-/// The sum of the scroll offsets of the parents of `node`: how far it is
-/// moved on screen.
-pub(crate) fn scrolled_by(ui: &Ui, node: NodeId) -> (f32, f32) {
-    ancestors(ui, node).into_iter().skip(1).map(|a| ui.scroll_offset(a)).fold((0.0, 0.0), |s, o| (s.0 + o.0, s.1 + o.1))
-}
-
-/// Where an element is on screen (moved by scrolling, not clipped).
+/// Where an element is on screen now: scrolled and transformed like the
+/// picture, not clipped.
 pub(crate) fn screen_rect(ui: &Ui, f: &Found) -> Rect {
-    let (sx, sy) = scrolled_by(ui, f.node);
-    // a part's bounds are inside its widget: the widget's own offset moves them too
-    let (px, py) = if f.virtual_id != 0 { ui.scroll_offset(f.node) } else { (0.0, 0.0) };
-    Rect::new(f.rect.x - sx - px, f.rect.y - sy - py, f.rect.width, f.rect.height)
+    if f.virtual_id == 0 {
+        return ui.screen_rect(f.node).unwrap_or(f.rect);
+    }
+    // a part of a native widget: its accessibility bounds, as they are now
+    Scene::new(ui).access_of(f).map_or(f.rect, |a| a.bounds)
 }
 
 /// The part of an element a user can see, or why there is none. Like in

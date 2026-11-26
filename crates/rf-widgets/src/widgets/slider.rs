@@ -15,7 +15,7 @@
 //! set the same width as `right` of `slider-rail`.
 
 use super::{Names, Widgets, parts, snap};
-use crate::tree::{number, screen_rect};
+use crate::tree::{local_point, number};
 use renderfi::{Action, Error, Key, Length, NodeId, Ui, atoms};
 
 /// The value.
@@ -56,7 +56,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, slider: NodeId) -> Result<(), Error> 
 
 impl Widgets {
     /// Change the value from the user: snap, show, and send `on-change` if it changed.
-    fn set_slider(&mut self, ui: &mut Ui, slider: NodeId, v: f64) -> Result<(), Error> {
+    pub(crate) fn set_slider(&mut self, ui: &mut Ui, slider: NodeId, v: f64) -> Result<(), Error> {
         let (min, max, step) = range(ui, &self.n, slider);
         let v = snap(v, min, max, step);
         if v == value(ui, slider) {
@@ -72,12 +72,13 @@ impl Widgets {
     pub(crate) fn slide(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
         let slider = a.node;
         let thumb = parts::part(ui, parts::part(ui, slider, 1)?, 0)?;
-        let (Some(track), Some(tw)) = (screen_rect(ui, parts::part(ui, slider, 0)?), ui.layout(thumb).map(|l| l.rect.width)) else {
+        // the pointer in the track's own pixels: the slider may be scaled or turned
+        let (Some(((x, _), (width, _))), Some(tw)) = (local_point(ui, parts::part(ui, slider, 0)?, a.x, a.y), ui.layout(thumb).map(|l| l.rect.width)) else {
             return Ok(());
         };
         // the thumb's middle follows the pointer
-        let room = (track.width - tw).max(1.0);
-        let frac = ((a.x - track.x - tw / 2.0) / room).clamp(0.0, 1.0) as f64;
+        let room = (width - tw).max(1.0);
+        let frac = ((x - tw / 2.0) / room).clamp(0.0, 1.0) as f64;
         let (min, max, _) = range(ui, &self.n, slider);
         self.set_slider(ui, slider, min + frac * (max - min))
     }

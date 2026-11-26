@@ -7,9 +7,11 @@
 //! timeline key edits and outliner moves (Edit > Undo names the step,
 //! see history.rs); T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
-//! R = back to the first panel layout, Ctrl+Shift+P = the profiler
-//! (frame times, a flame chart of every frame, counters; `RF_PROFILE=1`
-//! records from the start).
+//! R = back to the first panel layout, Ctrl+Shift+P = show or hide the
+//! profiler (frame times, a flame chart of every frame, counters) where it
+//! is: over the window, a dock panel, or its own window (the View menu
+//! and its Detach button move it; `RF_PROFILE=1` records from the start,
+//! `RF_PROFILE=window` opens it in its own window).
 //! The outliner is a tree-view: click, Ctrl/Shift+click and the arrow keys
 //! select, F2 or a double-click renames, drag rows to move them, type to
 //! jump to an item, right-click for its menu; it holds a "Big collection"
@@ -83,6 +85,8 @@ fn main() {
     let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
+    // the system asks for less motion: scrolls jump instead of gliding
+    ui.set_reduced_motion(platform.appearance().reduced_motion);
     // region: use-assets
     // examples/modeler is in the binary (build.rs); RF_ASSETS_DIR=examples/modeler
     // reads the files from disk instead and reloads CSS, languages and icons live
@@ -105,11 +109,12 @@ fn main() {
         eprintln!("RF_LAYOUT: {e}");
     }
 
-    // the profiler: Ctrl+Shift+P opens it over the app, View > Profiler
-    // Panel docks it; Save and Load use the file dialogs
-    let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
+    // the profiler: Ctrl+Shift+P shows and hides it; the View menu puts it
+    // over the window, into a dock panel or into its own window
+    // (RF_PROFILE=window starts there); Save and Load use the file dialogs
+    let mut profiler = rf_app::ProfilerHost::new(&mut ui).expect("profiler");
     if let Some(f) = &mut app.files {
-        f.profiler = Some(rf_app::ProfilerFiles::new(&mut profiler, f.parent.clone()));
+        f.profiler = Some(rf_app::ProfilerFiles::new(&mut profiler.profiler, f.parent.clone()));
     }
     // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
     let mut recorder = rf_testkit::Recorder::from_env();
@@ -135,7 +140,7 @@ fn main() {
         let events = platform.wait_events(timeout);
         app.play(&mut ui, &widgets, &mut timeline, &mut scene);
         for event in events {
-            if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
+            if profiler.event(&mut ui, &event) {
                 continue;
             }
             // the timeline takes the wheel over it and its own actions; the
@@ -173,7 +178,8 @@ fn main() {
                     }
                     input(&mut ui, &mut widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
                 }
-                pf::Event::Wheel { dx, dy, .. } => input(&mut ui, &mut widgets, Input::Wheel { dx, dy }),
+                // wheel notches glide, touchpads follow and fling (rf_app::map_event)
+                e @ (pf::Event::Wheel { .. } | pf::Event::ScrollPhase { .. }) => rf_app::map_event(&e).map(|i| input(&mut ui, &mut widgets, i)).unwrap_or_default(),
                 pf::Event::Key { key, pressed, mods, .. } => {
                     // Shift held during a number-field drag makes it fine;
                     // Ctrl held over the timeline makes the wheel zoom
@@ -248,7 +254,7 @@ fn main() {
                 _ => Vec::new(),
             };
             for a in actions {
-                if profile_action(&mut ui, &mut dock, &mut profiler, &a) {
+                if profiler_panel::action(&mut ui, &mut dock, &mut profiler.profiler, &a) {
                     continue;
                 }
                 if !dock.handle(&mut ui, &a) {
@@ -271,10 +277,11 @@ fn main() {
         }
         // answers of file dialogs and notifications
         if let Some(f) = &mut app.files {
-            f.events(&mut ui, &mut dock, &mut profiler);
+            f.events(&mut ui, &mut dock, &mut profiler.profiler);
         }
         // what a screen reader asked for, as if the user did it
-        let asked = access.actions(&mut ui);
+        let mut asked = access.actions(&mut ui);
+        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut ui, a)); // copy, cut, paste: the app owns the clipboard
         for a in widgets.handle_all(&mut ui, asked) {
             if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
                 app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
@@ -288,13 +295,10 @@ fn main() {
         let scale = window.scale();
         // 3D views that changed (size, frame, camera) are drawn again
         let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
-        let profiler_changed = profiler.frame(&mut ui);
-        // the menu's check mark follows the panel (a new layout can remove it)
-        if let Some(item) = ui.find("profiler-panel")
-            && check::checked(&ui, item) != profiler.is_docked()
-        {
-            let _ = check::set_checked(&mut ui, item, profiler.is_docked());
-        }
+        // (and the profiler's own window, when it is in one)
+        let profiler_changed = profiler.frame(&mut platform, &renderer, &mut ui);
+        // Attach into the panel, a hidden panel goes, the menu's check marks
+        profiler_panel::frame(&mut ui, &mut dock, &mut profiler.profiler);
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
@@ -308,13 +312,13 @@ fn main() {
             app.timeline_event(&mut ui, &scene, e);
         }
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
-        access.update(&ui, dirty);
+        rf_app::update_access(&mut access, &window, &ui, dirty);
         if !dirty {
             continue;
         }
         force = false;
         let t = Instant::now();
-        if let Err(e) = renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale) {
+        if let Err(e) = profiler.draw(&mut renderer, &mut ui, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         if std::env::var("RF_VERBOSE").is_ok() {
@@ -677,29 +681,6 @@ impl Files {
                 _ => {}
             }
         }
-    }
-}
-
-/// The profiler's actions: View > Profiler Panel, View > Profiler over
-/// the Window, and the docked viewer's own buttons. True when it was one.
-fn profile_action(ui: &mut Ui, dock: &mut Dock, profiler: &mut rf_profiler::Profiler, a: &Action) -> bool {
-    match (&*a.name, a.event) {
-        ("profiler.panel", "click") => {
-            if let Err(e) = profiler_panel::toggle(ui, dock, profiler) {
-                eprintln!("profiler panel: {e}");
-            }
-            true
-        }
-        ("profiler.overlay", "click") => {
-            if profiler.is_docked() {
-                let _ = profiler_panel::toggle(ui, dock, profiler);
-            }
-            if let Err(e) = profiler.toggle(ui) {
-                eprintln!("profiler: {e}");
-            }
-            true
-        }
-        _ => profiler.handle(ui, a),
     }
 }
 

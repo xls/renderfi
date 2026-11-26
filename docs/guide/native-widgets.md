@@ -192,7 +192,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `event(cx, event) -> Handled` | input | see the events below |
 | `cursor(x, y) -> Option<&str>` | the pointer is over the widget | a `cursor` keyword; `None` uses the node's `cursor` property |
 | `props_changed(cx, changed)` | at `update`, when properties of the node changed | the widget is painted again after it |
-| `access(cx, builder)` | the accessibility tree is built | describe the parts inside |
+| `access(cx, builder)` | the accessibility tree is built | describe the parts inside (`begin`, `value`, `action`, `checked`, `selected`, `focused`, `end`; `table(rows, cols)` and `cell(row, col)` make them a table that counts the rows not in view, as the data grid does) |
 | `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
 | `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
 | `baseline() -> Option<f32>` | the widget is a box inside a `text`, after `measure` | how far below the top of the content box the text's baseline goes (a formula, a chip with a label). `None`: the bottom of the box sits on the baseline, or what `vertical-align` says |

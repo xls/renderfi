@@ -32,8 +32,11 @@ box #root [0 0 1600x1000]
       menu-item [412 2 0x0] on-click="render.animation" shortcut="Ctrl+F12" text="Render Animation" text-key="render.animation" shown="Animation rendern"
     menu [479 2 58x22] title="View" title-key="menu.view"
       menu-title [487 5.5 42x15] text="View" text-key="menu.view" shown="Ansicht"
+      menu-item [479 2 0x0] on-click="profiler.toggle" shortcut="Shift+Ctrl+P" text="Show or Hide the Profiler" text-key="view.profiler" shown="Profiler zeigen oder ausblenden"
+      menu-separator [479 2 0x0]
+      menu-item #profiler-overlay [479 2 0x0] on-click="profiler.overlay" text="Profiler over the Window" text-key="view.profiler_overlay" shown="Profiler über dem Fenster"
       menu-item #profiler-panel [479 2 0x0] on-click="profiler.panel" text="Profiler Panel" text-key="view.profiler_panel" shown="Profiler-Bereich"
-      menu-item [479 2 0x0] on-click="profiler.overlay" shortcut="Shift+Ctrl+P" text="Profiler over the Window" text-key="view.profiler_overlay" shown="Profiler über dem Fenster"
+      menu-item #profiler-window [479 2 0x0] on-click="profiler.window" text="Profiler in its Own Window" text-key="view.profiler_window" shown="Profiler im eigenen Fenster"
     menu [539 2 42x22] title="Help" title-key="menu.help"
       menu-title [547 5.5 26x15] text="Help" text-key="menu.help" shown="Hilfe"
       menu-item [539 2 0x0] on-click="help.manual" text="Manual" text-key="help.manual" shown="Handbuch"
@@ -343,7 +346,7 @@ box #root [0 0 1600x1000]
             text .frame-total [286 635.5 36x15] text="/ 250" text-args="total=250" text-key="anim.frame.total" shown="/ 250"
             box .spacer [328 643 1264x0]
           timeline #timeline .tl [0 658 1600x320]
-            box #tl-left-113 .tl-left [0 658 600x320]
+            box #tl-left-116 .tl-left [0 658 600x320]
               box .tl-info [0 658 600x30]
                 box .tl-clock [0 659.5 104x27]
                   text .tl-timecode [8 659.5 96x17] text="0:00:02:12"
@@ -704,7 +707,7 @@ box #root [0 0 1600x1000]
                 box .tl-grow [173 967 324x0]
                 button .tl-text-button [503 959 89x16] on-click="timeline:toggle-modes" tooltip="Show or hide the Mode and Track Matte columns" tooltip-key="timeline.tip.toggle"
                   text [512 960.5 71x13] text="Toggle Switches / Modes" text-key="timeline.toggle" shown="Schalter / Modi"
-            splitter .tl-split [600 658 3x320] resizes="tl-left-113"
+            splitter .tl-split [600 658 3x320] resizes="tl-left-116"
             box .tl-right [603 658 997x320]
               box .tl-nav [603 658 997x14] on-press="timeline:nav-jump"
                 box .tl-nav-thumb [603 661 997x8] left=0% on-drag="timeline:nav" width=100%
@@ -823,38 +826,38 @@ box #root [0 0 1600x1000]
                             svg [699.5742 903.5 10x10] src="tl-type-footage"
                             text [713.5742 902 62x13] text="Interview-HD"
                           box .tl-film [693.5742 916 815.85156x40]
-                            image .tl-thumb [693.5742 916 70x40] left=0px src="tl113-thumb4-0" width=70px
-                            image .tl-thumb [764.5742 916 70x40] left=71px src="tl113-thumb4-2" width=70px
-                            image .tl-thumb [835.5742 916 70x40] left=142px src="tl113-thumb4-3" width=70px
-                            image .tl-thumb [906.5742 916 70x40] left=213px src="tl113-thumb4-4" width=70px
-                            image .tl-thumb [977.5742 916 70x40] left=284px src="tl113-thumb4-6" width=70px
-                            image .tl-thumb [1048.5742 916 70x40] left=355px src="tl113-thumb4-7" width=70px
-                            image .tl-thumb [1119.5742 916 70x40] left=426px src="tl113-thumb4-9" width=70px
-                            image .tl-thumb [1190.5742 916 70x40] left=497px src="tl113-thumb4-10" width=70px
-                            image .tl-thumb [1261.5742 916 70x40] left=568px src="tl113-thumb4-11" width=70px
-                            image .tl-thumb [1332.5742 916 70x40] left=639px src="tl113-thumb4-13" width=70px
-                            image .tl-thumb [1403.5742 916 70x40] left=710px src="tl113-thumb4-14" width=70px
-                            image .tl-thumb [1474.5742 916 70x40] left=781px src="tl113-thumb4-15" width=70px
-                          canvas .tl-wave .tl-small [693.5742 956 815.85156x20] color=#94b0ddff src="tl113-wave4"
+                            image .tl-thumb [693.5742 916 70x40] left=0px src="tl116-thumb4-0" width=70px
+                            image .tl-thumb [764.5742 916 70x40] left=71px src="tl116-thumb4-2" width=70px
+                            image .tl-thumb [835.5742 916 70x40] left=142px src="tl116-thumb4-3" width=70px
+                            image .tl-thumb [906.5742 916 70x40] left=213px src="tl116-thumb4-4" width=70px
+                            image .tl-thumb [977.5742 916 70x40] left=284px src="tl116-thumb4-6" width=70px
+                            image .tl-thumb [1048.5742 916 70x40] left=355px src="tl116-thumb4-7" width=70px
+                            image .tl-thumb [1119.5742 916 70x40] left=426px src="tl116-thumb4-9" width=70px
+                            image .tl-thumb [1190.5742 916 70x40] left=497px src="tl116-thumb4-10" width=70px
+                            image .tl-thumb [1261.5742 916 70x40] left=568px src="tl116-thumb4-11" width=70px
+                            image .tl-thumb [1332.5742 916 70x40] left=639px src="tl116-thumb4-13" width=70px
+                            image .tl-thumb [1403.5742 916 70x40] left=710px src="tl116-thumb4-14" width=70px
+                            image .tl-thumb [1474.5742 916 70x40] left=781px src="tl116-thumb4-15" width=70px
+                          canvas .tl-wave .tl-small [693.5742 956 815.85156x20] color=#94b0ddff src="tl116-wave4"
                         svg .tl-clip-marker [983.0586 902 11x11] color=#4a9cffff left=38.671875% src="tl-marker"
                       box .tl-lane .tl-track [603 981 997x62] checked=false height=62px
                         box .tl-clip [708.15234 983 564.70703x57] background-color=#184f32ff border-color=#48aa76ff left=10.546875% on-click="timeline:row" on-drag="timeline:bar" width=56.640625%
                           box .tl-clip-title [709.15234 984 562.70703x15] background-color=#2f9e63ff padding=0 6 0 6
                             svg [715.15234 986.5 10x10] src="tl-type-audio"
                             text [729.15234 985 84x13] text="Special People-SD"
-                          canvas .tl-wave [709.15234 999 562.70703x40] color=#8dcaa9ff src="tl113-wave5"
+                          canvas .tl-wave [709.15234 999 562.70703x40] color=#8dcaa9ff src="tl116-wave5"
                         box .tl-stem [713.15234 977 1x7] height=7px left=calc(10.546875% + 5px) top=-4px
                       box .tl-lane .tl-track [603 1044 997x62] checked=false height=62px
                         box .tl-clip [1074.2383 1046 486.8164x57] background-color=#184f32ff border-color=#48aa76ff left=47.265625% on-click="timeline:row" on-drag="timeline:bar" width=48.828125%
                           box .tl-clip-title [1075.2383 1047 484.8164x15] background-color=#2f9e63ff padding=0 6 0 6
                             svg [1081.2383 1049.5 10x10] src="tl-type-audio"
                             text [1095.2383 1048 47x13] text="Untitled-7"
-                          canvas .tl-wave [1075.2383 1062 484.8164x40] color=#8dcaa9ff src="tl113-wave6"
+                          canvas .tl-wave [1075.2383 1062 484.8164x40] color=#8dcaa9ff src="tl116-wave6"
                         box .tl-stem [1079.2383 977 1x70] height=70px left=calc(47.265625% + 5px) top=-67px
                     box .tl-shade .tl-shade-before [603 706 11.683594x400] width=1.171875%
                     box .tl-shade .tl-shade-after [1588.3164 706 11.683594x400] left=98.828125%
                 box .tl-graph [603 706 0x0] on-click="timeline:graph" on-drag="timeline:graph"
-                  canvas .tl-graph-canvas [603 706 0x0] src="tl113-graph"
+                  canvas .tl-graph-canvas [603 706 0x0] src="tl116-graph"
                   box .tl-graph-labels [603 706 0x0]
                   box .tl-scaled .tl-graph-world [603 706 0x0] left=-0% width=100%
                   box .tl-graph-tools [603 706 0x0]

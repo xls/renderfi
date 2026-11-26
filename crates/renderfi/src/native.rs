@@ -730,11 +730,11 @@ impl Painter<'_> {
     pub fn image(&mut self, name: &str, rect: Rect) -> bool {
         match self.images.get(name) {
             Some(img) => {
-                let img = img.clone();
+                let (img, opacity) = (img.clone(), self.opacity);
                 if self.simple {
-                    self.dl.image(self.map(rect), img);
+                    self.dl.image_with_opacity(self.map(rect), img, opacity);
                 } else {
-                    self.turned(|dl| dl.image(rect, img));
+                    self.turned(|dl| dl.image_with_opacity(rect, img, opacity));
                 }
                 true
             }
@@ -836,24 +836,10 @@ impl AccessBuilder {
     /// Start a node. `id` names it in [`Event::AccessAction`] (not 0);
     /// `role` is a role keyword ("cell", "button", "group"...); `bounds` are local.
     pub fn begin(&mut self, id: u64, role: &str, name: &str, bounds: Rect) {
-        self.open.push(AccessNode {
-            node: self.node,
-            virtual_id: id,
-            role: role.to_string(),
-            name: name.to_string(),
-            description: String::new(),
-            value: None,
-            multiline: false,
-            bounds: Rect::new(bounds.x + self.origin.0, bounds.y + self.origin.1, bounds.width, bounds.height),
-            focused: false,
-            disabled: false,
-            checked: None,
-            expanded: None,
-            level: 0,
-            selected: false,
-            actions: Vec::new(),
-            children: Vec::new(),
-        });
+        let mut n = AccessNode::new(self.node, role.to_string(), Rect::new(bounds.x + self.origin.0, bounds.y + self.origin.1, bounds.width, bounds.height));
+        n.virtual_id = id;
+        n.name = name.to_string();
+        self.open.push(n);
     }
 
     fn top(&mut self) -> Option<&mut AccessNode> {
@@ -896,6 +882,26 @@ impl AccessBuilder {
     pub fn disabled(&mut self, disabled: bool) {
         if let Some(n) = self.top() {
             n.disabled = disabled;
+        }
+    }
+
+    /// The node begun last is a table or grid with this many rows and
+    /// columns, also those not in view (a long grid makes only the rows
+    /// it shows).
+    pub fn table(&mut self, rows: u32, cols: u32) {
+        if let Some(n) = self.top() {
+            n.table.rows = Some(rows);
+            n.table.cols = Some(cols);
+        }
+    }
+
+    /// The node begun last is a row (only `row`), a column header (only
+    /// `col`) or a cell of a table, at this row and column (from 0,
+    /// counting the rows and columns not in view).
+    pub fn cell(&mut self, row: Option<u32>, col: Option<u32>) {
+        if let Some(n) = self.top() {
+            n.table.row = row;
+            n.table.col = col;
         }
     }
 
@@ -1670,7 +1676,9 @@ impl Ui {
             Input::PointerDown { .. } | Input::PointerUp { .. } | Input::PointerLeave | Input::PointerCancel => return Ok(Some(event.clone())),
             // drops from outside go to `on-drop` handlers only
             Input::DropEnter { .. } | Input::DropMove { .. } | Input::DropLeave | Input::Drop { .. } => false,
-            Input::Wheel { dx, dy } => {
+            // a widget gets each scroll as it comes (no gliding or flinging)
+            Input::ScrollPhase(_) => false,
+            Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } => {
                 let (dx, dy) = (*dx, *dy);
                 let target = self.input.pointer.and_then(|(x, y)| Some((self.hit_test(x, y).filter(|&h| self.native.borrow().has(h))?, x, y)));
                 target.is_some_and(|(node, x, y)| self.native_pointer(node, x, y, |x, y, _, mods| Event::Wheel { x, y, dx, dy, mods }) == Some(Handled::Yes))
@@ -1826,10 +1834,22 @@ impl Ui {
             sizer: None,
             out: &mut out,
         };
-        // like the bounds of normal nodes: layout coordinates, not scrolled
-        let mut b = AccessBuilder { node, origin: (l.content.x, l.content.y), open: Vec::new(), done: Vec::new() };
+        // The widget gives rectangles in its content box. On screen they are
+        // where the widget's content is: moved by its own scroll offset, then
+        // scrolled and transformed like the widget (as the bounds of other nodes).
+        let own = self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0));
+        let mut b = AccessBuilder { node, origin: (l.content.x - own.0, l.content.y - own.1), open: Vec::new(), done: Vec::new() };
         slot.widget.access(&cx, &mut b);
-        b.finish()
+        let mut parts = b.finish();
+        let to_screen = self.frame.node_to_screen(&self.ctx, &self.input.scroll, node);
+        fn place(parts: &mut [AccessNode], to_screen: &Transform) {
+            for part in parts {
+                part.bounds = rf_render::map_rect(to_screen, &part.bounds);
+                place(&mut part.children, to_screen);
+            }
+        }
+        place(&mut parts, &to_screen);
+        parts
     }
 }
 

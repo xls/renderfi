@@ -34,8 +34,11 @@
       <menu-item on-click="render.animation" shortcut="Ctrl+F12" text-key="render.animation">Render Animation</menu-item>
     </menu>
     <menu title="View" title-key="menu.view">
+      <menu-item on-click="profiler.toggle" shortcut="Shift+Ctrl+P" text-key="view.profiler">Show or Hide the Profiler</menu-item>
+      <menu-separator/>
+      <menu-item id="profiler-overlay" on-click="profiler.overlay" text-key="view.profiler_overlay">Profiler over the Window</menu-item>
       <menu-item id="profiler-panel" on-click="profiler.panel" text-key="view.profiler_panel">Profiler Panel</menu-item>
-      <menu-item on-click="profiler.overlay" shortcut="Shift+Ctrl+P" text-key="view.profiler_overlay">Profiler over the Window</menu-item>
+      <menu-item id="profiler-window" on-click="profiler.window" text-key="view.profiler_window">Profiler in its Own Window</menu-item>
     </menu>
     <menu title="Help" title-key="menu.help">
       <menu-item on-click="help.manual" text-key="help.manual">Manual</menu-item>

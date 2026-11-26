@@ -40,6 +40,13 @@
 //!   be dropped while a frame still draws with it.
 //! - The profiler gets one GPU zone per frame, not one per pass (`timing.rs`).
 //!
+//! What is the same as in rf-vulkan and rf-d3d12 is the shared code of
+//! `rf_render::gpu`: which slot a frame takes (`FrameRing`), the draw calls
+//! of a frame (`draws`), which atlas regions changed (`plan_uploads`),
+//! which render targets a frame fills and which need mipmaps
+//! (`TargetTable::fill_shown`), and the numbers of a frame
+//! (`FrameStats::recorded`).
+//!
 //! iOS differs only in small `#[cfg]` spots (how the layer is put into the
 //! view, memoryless 3D images, no vsync switch). It is **not tested yet**.
 //!
@@ -60,20 +67,21 @@ pub use targets::{TargetPass, TargetRenderer};
 
 use mtl::{Buffer, FORMAT_BGRA8, FORMAT_R8, Gpu, Region, STATUS_COMPLETED, STORAGE_MANAGED, TRIANGLE_STRIP, USAGE_RENDER_TARGET, USAGE_SHADER_READ};
 use rf_objc::{Id, NIL, Obj, Pool, msg};
-use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, PipelineKind, TARGET_PAGE, as_bytes, premultiplied_rgba};
+use rf_render::gpu::{
+    BuildStats, Builder, BuilderOptions, Clip, FRAMES_IN_FLIGHT, FrameRing, Instance, PageFormat, PageRef, PageUpload, PipelineKind, as_bytes, draws, plan_uploads,
+    premultiplied_rgba,
+};
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
 use shaders::{Library, PipelineInfo};
 use std::ffi::c_void;
 use std::time::Instant;
 
-/// Frames the CPU can record while the GPU still draws older ones.
-pub(crate) const FRAMES_IN_FLIGHT: usize = 2;
 /// Format of the offscreen target and of render targets: the bytes are
 /// B G R A like `Surface` pixels.
 pub(crate) const TARGET_FORMAT: usize = FORMAT_BGRA8;
 
-const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 80, "the layouts in shaders/msl/ui.metal");
+const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 112, "the layouts in shaders/msl/ui.metal");
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MetalOptions {
@@ -143,8 +151,10 @@ pub struct MetalRenderer {
     /// One pipeline per target format and kind of batch.
     pipelines: Vec<(usize, PipelineKind, Obj)>,
     slots: Vec<FrameSlot>,
-    /// The slot the next frame uses: the one submitted longest ago.
-    next_slot: usize,
+    /// Picks the slot of each new frame.
+    ring: FrameRing,
+    /// Scratch list: the changed atlas regions.
+    uploads: Vec<PageUpload>,
     /// By atlas page index.
     pages: Vec<PageTexture>,
     /// Bound for batches that use no page of a format: R8 then BGRA8.
@@ -192,7 +202,8 @@ impl MetalRenderer {
             lcd: options.lcd_text.unwrap_or(true),
             pipelines: Vec::new(),
             slots,
-            next_slot: 0,
+            ring: FrameRing::default(),
+            uploads: Vec::new(),
             pages: Vec::new(),
             dummies,
             offscreen: None,
@@ -242,12 +253,19 @@ impl MetalRenderer {
         Some(true)
     }
 
+    /// Make all GPU work of this renderer a tool's: it draws a tool's own
+    /// window (the profiler's). Its GPU time then goes to the lane "GPU
+    /// tools" and never counts as the app's.
+    pub fn set_tool_timing(&mut self, on: bool) {
+        self.timing.set_tool(on);
+    }
+
     /// Read the GPU times of finished frames now (it never waits). Each new
     /// frame does this itself; call it when no frame follows.
     pub fn collect_gpu_timing(&mut self) {
         // oldest first: zones of a lane must come in time order
-        for i in 0..self.slots.len() {
-            let slot = &mut self.slots[(self.next_slot + i) % FRAMES_IN_FLIGHT];
+        for slot in self.ring.oldest_first() {
+            let slot = &mut self.slots[slot];
             let Some(command_buffer) = slot.last.as_ref().filter(|_| slot.timed) else { continue };
             let status = unsafe { msg![usize: command_buffer.id(), "status"] };
             if status < STATUS_COMPLETED {
@@ -354,11 +372,11 @@ impl MetalRenderer {
 
     /// Pick the slot for a new frame. Its buffers are free to reuse after this.
     fn begin_frame(&mut self) -> usize {
-        let slot = self.next_slot;
-        self.wait(slot);
+        // The oldest frame is done after the wait: read the GPU times of
+        // the finished frames (oldest first) before the ring moves on.
+        self.wait(self.ring.oldest());
         self.collect_gpu_timing();
-        self.next_slot = (slot + 1) % self.slots.len();
-        slot
+        self.ring.advance()
     }
 
     /// Build the frame and record all of it into a new command buffer: the
@@ -408,13 +426,12 @@ impl MetalRenderer {
                 (msg![Id: drawable, "texture"], drawable) // nil gives nil
             },
         };
-        let draws = frame.batches.iter().filter(|b| b.count > 0).count();
         if !texture.is_null() {
             let size = [target.width as f32, target.height as f32];
-            let page = |page: u32, dummy: usize| match page {
-                NO_PAGE => self.dummies[dummy].id(),
-                p if p & TARGET_PAGE != 0 => self.targets.frame_textures[(p & !TARGET_PAGE) as usize],
-                p => self.pages[p as usize].texture.id(),
+            let page = |page: PageRef, dummy: usize| match page {
+                PageRef::None => self.dummies[dummy].id(),
+                PageRef::Target(index) => self.targets.frame_textures[index],
+                PageRef::Page(index) => self.pages[index].texture.id(),
             };
             unsafe {
                 let pass = mtl::color_pass(texture, premultiplied_rgba(clear).into(), None);
@@ -427,41 +444,27 @@ impl MetalRenderer {
                 msg![(): encoder, "setVertexBuffer:offset:atIndex:", s.clips.id() => Id, 0 => usize, 1 => usize];
                 msg![(): encoder, "setFragmentBuffer:offset:atIndex:", s.clips.id() => Id, 0 => usize, 1 => usize];
                 msg![(): encoder, "setVertexBytes:length:atIndex:", size.as_ptr().cast() => *const c_void, 8 => usize, 2 => usize];
-                let (mut bound, mut bound_pages) = (NIL, [NIL; 2]);
-                for batch in frame.batches.iter().filter(|b| b.count > 0) {
-                    let pipeline = pipelines[PipelineKind::of(batch) as usize];
-                    if pipeline != bound {
-                        msg![(): encoder, "setRenderPipelineState:", pipeline => Id];
-                        bound = pipeline;
+                let mut bound_pages = [NIL; 2];
+                for draw in draws(frame.batches) {
+                    if draw.bind_pipeline {
+                        msg![(): encoder, "setRenderPipelineState:", pipelines[draw.pipeline as usize] => Id];
                     }
                     // texture 0: mask page, texture 1: color page
-                    for (index, texture) in [page(batch.mask_page, 0), page(batch.color_page, 1)].into_iter().enumerate() {
+                    for (index, texture) in [page(draw.mask, 0), page(draw.color, 1)].into_iter().enumerate() {
                         if bound_pages[index] != texture {
                             msg![(): encoder, "setFragmentTexture:atIndex:", texture => Id, index => usize];
                             bound_pages[index] = texture;
                         }
                     }
                     // the shader counts instances from the batch's first one
-                    msg![(): encoder, "setVertexBufferOffset:atIndex:", batch.first as usize * size_of::<Instance>() => usize, 0 => usize];
+                    msg![(): encoder, "setVertexBufferOffset:atIndex:", draw.first as usize * size_of::<Instance>() => usize, 0 => usize];
                     msg![(): encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:",
-                        TRIANGLE_STRIP => usize, 0 => usize, 4 => usize, batch.count as usize => usize];
+                        TRIANGLE_STRIP => usize, 0 => usize, 4 => usize, draw.count as usize => usize];
                 }
                 msg![(): encoder, "endEncoding"];
             }
         }
-        rf_trace::counter!("draw calls", draws);
-        rf_trace::counter!("upload bytes", instances.len() + clips.len());
-        rf_trace::counter!("atlas bytes", atlas_bytes);
-        rf_trace::counter!("target fills", target_fills);
-        self.stats = FrameStats {
-            build,
-            draws,
-            buffer_bytes: instances.len() + clips.len(),
-            atlas_bytes,
-            target_fills,
-            record_micros: t0.elapsed().as_micros(),
-            ..FrameStats::default()
-        };
+        self.stats = FrameStats::recorded(build, &frame, atlas_bytes, target_fills, t0);
         Ok(Recorded { command_buffer, drawable })
     }
 
@@ -483,7 +486,10 @@ impl MetalRenderer {
     /// Copy the changed atlas regions into the page textures, straight from
     /// the CPU pages. Returns the number of bytes uploaded.
     fn upload_atlas(&mut self) -> Result<usize, Error> {
-        if self.builder.atlas().pages().iter().all(|p| p.dirty().is_none()) {
+        // No staging buffer: rows and regions need no alignment, and the
+        // size of the plan is the number of texel bytes.
+        let total = plan_uploads(self.builder.atlas(), 1, 1, &mut self.uploads);
+        if total == 0 {
             return Ok(0);
         }
         // `replaceRegion` writes at once, not in the order of the command
@@ -494,9 +500,9 @@ impl MetalRenderer {
             self.wait_idle();
             self.atlas_resets = resets;
         }
-        let mut total = 0;
-        for (index, page) in self.builder.atlas().pages().iter().enumerate() {
-            let Some([x0, y0, x1, y1]) = page.dirty() else { continue };
+        for upload in &self.uploads {
+            let (index, [x0, y0, x1, y1]) = (upload.page, upload.rect);
+            let page = &self.builder.atlas().pages()[index];
             let (format, size) = (page.format(), page.size());
             if self.pages.get(index).is_none_or(|t| t.format != format) {
                 let metal_format = match format {
@@ -516,8 +522,7 @@ impl MetalRenderer {
             let last = (y1 - y0 - 1) as usize * row + (x1 - x0) as usize * bytes_per_pixel;
             assert!(start + last <= pixels.len(), "the dirty region is outside its atlas page");
             // SAFETY: the rows read are inside `pixels`, checked above.
-            unsafe { Gpu::replace_region(self.pages[index].texture.id(), Region::new(x0, y0, x1 - x0, y1 - y0), pixels.as_ptr().add(start), row) };
-            total += ((x1 - x0) * (y1 - y0)) as usize * bytes_per_pixel;
+            unsafe { Gpu::replace_region(self.pages[index].texture.id(), Region::new(x0, y0, upload.width(), upload.height()), pixels.as_ptr().add(start), row) };
         }
         self.builder.uploads_done();
         Ok(total)

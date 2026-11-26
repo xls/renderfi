@@ -32,23 +32,25 @@ pub mod locale;
 mod markup;
 pub mod native;
 mod query;
+pub mod scroll;
 pub mod schema;
 mod targets;
 mod vectors;
 
-pub use access::AccessNode;
+pub use access::{AccessNode, Relation, TableInfo};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
 pub use native::{NativeWidget, WidgetCx};
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface, Transform, map_point, map_rect};
 pub use richtext::{Clip, FieldStyle};
 pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
@@ -521,6 +523,7 @@ impl Ui {
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
+        self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -581,14 +584,48 @@ impl Ui {
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
-    /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
+    /// True while a transition runs, a scroll container moves by itself
+    /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating()
+        self.frame.is_animating() || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling()
     }
 
-    /// Layout of a node from the last update (absolute border box, not scrolled).
+    /// Layout of a node from the last update (absolute border box, not
+    /// scrolled, not transformed). Where the node is on screen:
+    /// [`Ui::screen_rect`], [`Ui::node_to_screen`].
     pub fn layout(&self, node: NodeId) -> Option<&NodeLayout> {
         self.frame.layout(node)
+    }
+
+    /// The transform from the layout coordinates of `node` (the ones of
+    /// `layout(node).rect`) to the window: where a point of the node is
+    /// drawn. It holds the scroll offsets of the scroll containers above
+    /// the node and the CSS transforms of the node and of the nodes above
+    /// it. `None`: the node has no layout.
+    ///
+    /// Use it for everything that must follow a node on screen: an overlay,
+    /// a popup next to it, a pointer position ([`Ui::screen_to_node`]).
+    pub fn node_to_screen(&self, node: NodeId) -> Option<Transform> {
+        self.frame.layout(node)?;
+        Some(self.frame.node_to_screen(&self.ctx, &self.input.scroll, node))
+    }
+
+    /// The other way of [`Ui::node_to_screen`]: a window point (a pointer
+    /// position) in the layout coordinates of `node`. `None`: the node has
+    /// no layout, or a transform like `scale(0)` squashes it to nothing.
+    ///
+    /// A widget that follows the pointer maps the pointer with it and then
+    /// works with `layout(node).rect` as if nothing were scrolled or
+    /// transformed.
+    pub fn screen_to_node(&self, node: NodeId) -> Option<Transform> {
+        rf_render::invert(&self.node_to_screen(node)?)
+    }
+
+    /// Where the node's border box is on screen: scrolled and transformed
+    /// (for a node that is turned, the upright box around it).
+    pub fn screen_rect(&self, node: NodeId) -> Option<Rect> {
+        let rect = self.frame.layout(node)?.rect;
+        Some(self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, rect))
     }
 
     /// The value of the CSS custom property `name` (like `"--accent"`) in
@@ -761,5 +798,7 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;

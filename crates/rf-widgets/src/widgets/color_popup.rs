@@ -2,7 +2,7 @@
 
 use super::color::{argb_to_hsv, hsv_to_argb, parse_hex, to_hex};
 use super::{Anchor, Popup, PopupBody, Widgets};
-use crate::tree::screen_rect;
+use crate::tree::{local_point, screen_rect};
 use renderfi::{Action, Error, Length, NodeId, Ui, Value, atoms};
 
 /// Thin columns that make up the square. More look smoother, fewer are cheaper.
@@ -58,9 +58,9 @@ impl Widgets {
     /// Press or drag in the square or the hue strip.
     pub(crate) fn color_pick(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
         let Some(Popup { owner, body: PopupBody::Color(p), .. }) = &mut self.popup else { return Ok(()) };
-        let Some(r) = screen_rect(ui, a.node) else { return Ok(()) };
-        let fx = ((a.x - r.x) / r.width.max(1.0)).clamp(0.0, 1.0);
-        let fy = ((a.y - r.y) / r.height.max(1.0)).clamp(0.0, 1.0);
+        let Some(((x, y), (width, height))) = local_point(ui, a.node, a.x, a.y) else { return Ok(()) };
+        let fx = (x / width.max(1.0)).clamp(0.0, 1.0);
+        let fy = (y / height.max(1.0)).clamp(0.0, 1.0);
         let hue_changed = a.node == p.hue;
         if hue_changed {
             p.h = fy * 360.0;

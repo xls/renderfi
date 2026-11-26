@@ -303,6 +303,61 @@ A scriptable editor is one use case, not the product. The core supports it with:
   `Ui::drop_accept` is the type to ask the window for. `Input::PointerCancel`
   ends a press and its drags when the system takes the pointer (an OS drag
   out of the window). No cost while no drag runs.
+- Scroll physics (`renderfi/src/scroll.rs`, guide: scrolling.md). Every
+  `overflow: scroll` node gets them; native widgets get each scroll as it
+  comes (`Event::Wheel`).
+  - Input: `Input::Scroll { dx, dy, source }` and `Input::ScrollPhase(..)`.
+    The platform says what made a wheel event (`rf_platform::WheelSource`):
+    macOS from `hasPreciseScrollingDeltas`, Wayland from `axis_source` and
+    `axis_value120`, Windows guesses (whole 120 steps are a wheel), X11
+    core buttons are a wheel (no XInput2 yet). Fingers down and up come as
+    `Event::ScrollPhase`: macOS (with the system's momentum phases) and
+    Wayland (`axis_source` finger, then `axis_stop`). An unknown source
+    counts as a notch from 24 px. `Input::Wheel` stays: it moves at once.
+  - Wheel notches glide to their target in 120 ms (ease out). A notch
+    adds to the target of the running glide, and notches less than 150 ms
+    apart go 25% further each (up to 3 times), so a fast spin speeds up.
+  - Touchpads move the view by exactly their deltas, on one container per
+    gesture (the first that could move, latched at the first move). When
+    the fingers leave, the speed of the last 100 ms starts a fling:
+    exponential decay, `to - v * tau * e^(-t / tau)` with tau 0.35 s, so
+    it travels `v * tau`. A touch stops it. With macOS momentum the system
+    flings, renderfi follows its deltas.
+  - Rubber band (`ScrollConfig::rubber_band`, on by default on macOS): past
+    an edge a touchpad pulls with growing resistance, at most 40% of the
+    view; letting go, a critically damped spring brings it back. A fling
+    that hits an edge bounces on the same spring (its speed is capped so
+    the band stretches no further than by hand). The offset itself is past
+    the edge meanwhile (`Ui::scroll_offset` can be below 0); virtual lists
+    and the scroll bar clamp it.
+  - Chaining: a container that cannot move further hands the scroll to
+    the one around it, unless its `overscroll-behavior` is `contain` or
+    `none` (`none` also has no rubber band). Notches chain by where running
+    glides will end.
+  - Snapping: `scroll-snap-type` (x, y, both; mandatory or proximity, 30%
+    of the view), `scroll-snap-align` on items (start, center, end) and
+    `scroll-padding`. A fling's end is moved to the nearest snap position
+    (its speed changes, the curve stays). After a wheel burst (150 ms after
+    the last event; the loop sleeps until then with `next_frame_in`), the
+    view springs to the nearest snap position in the burst's direction.
+    Snap positions are found by walking the container's built items, so a
+    virtual list costs only its built rows.
+  - From code: `Ui::scroll_to(node, ScrollOptions)`,
+    `Ui::scroll_into_view(node, ScrollIntoView { block, inline, behavior })`
+    (all containers around the node, nearest first), `scroll_target`.
+    `scroll-behavior: smooth` makes them glide (150 to 350 ms by distance).
+    C: `rfScrollTo`, `rfScrollIntoView`. Keys (arrows, Page Up/Down, Space,
+    Home, End) glide the container around the focused node when no `on-key`
+    handler is nearer; in a snapping container they go to the next snap
+    position.
+  - Reduced motion (`Ui::set_reduced_motion`, set by rf-app from
+    `Platform::appearance()`): no glide, fling or bounce; jumps instead.
+  - Cost: each motion is a closed-form curve of `Ui::now`, so the frame
+    rate does not change the result and tests set the time. A scroll frame
+    only writes offsets and makes a new display list: no style, no layout
+    (tested: `FrameStats::styled == 0`, `relayout == false`). Hover follows
+    when a motion ends, not on every frame. While nothing moves
+    `is_animating` is false and the loop sleeps.
 
 ### 2.4.3 Accessibility
 
@@ -333,6 +388,23 @@ OS:
   (a radio reads as one item and is `checked` or not), `progressbar`
   (with `value-text`), `separator`, `link`, `navigation`, `region` and
   `searchbox` (a text field like `textbox`).
+- **Relations** (`AccessNode::relations`): `labelled-by` (an id, or the
+  label text just before a node with a value in a row), `described-by`
+  and `controls` (ids). Bridges add the other direction (label for,
+  description for, controlled by) and the members of a radio group.
+- **Tables**: the roles `table`, `grid`, `treegrid`, `row`, `cell`,
+  `gridcell`, `columnheader` and `rowheader`. `row-count` and `col-count`
+  give all rows and columns of a long table that makes only the rows in
+  view; `row-index` and `col-index` place a row or cell
+  (`AccessNode::table`, `AccessBuilder::table` and `cell` for native
+  widgets). Without them a bridge counts what it sees. A `tree` with
+  `col-count` is a tree table. The data grid and the tree-view with
+  columns set them.
+- **Terminals**: the role `terminal` is one item whose `value-text` is the
+  screen and whose `caret-offset` is the cursor (vterm sets them only
+  while a screen reader listens).
+- **Bounds** are where the node shows: the scroll of the nodes above it
+  is taken off.
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -346,18 +418,45 @@ UI.
   backend module behind one `#[cfg]` with one function, `start`, that runs
   the backend's own threads (`rf-access/src/backend/`). Linux has AT-SPI2;
   on other OSes the bridge stays off. UIA and NSAccessibility will be new
-  backends of the same shape.
+  backends of the same shape (see "Other OSes" below).
+- **One bridge per app, a frame per window.** `Bridge::window(key)` names
+  a window by the app's own key (rf-app: the platform window id); each
+  window sends its own snapshots, title, focus and place, and gets its
+  own requests. `Bridge::update` and the other short calls are the main
+  window. rf-app's `AppWindow::update_access` does it for apps with
+  several windows (the multiwindow example).
 - **Snapshots and diffs.** While a screen reader listens, the UI thread
-  builds a flat `Snapshot` of the tree after each drawn frame (one walk;
-  the strings move, nothing is copied) and moves it to the bridge thread.
-  That thread compares it with the last one (`rf_access::diff`) and
-  announces only the changes: children added and removed, names, values,
-  states, focus, text edits and caret moves. Queries are answered from the
-  last snapshot, so the UI thread is never asked anything.
-- **Requests.** What the screen reader asks for (press, toggle, focus,
-  set a field's text) comes back as `Request`s; `rf_access::apply` turns
-  them into normal actions (`Ui::activate` is a click without a pointer),
-  so apps handle them like input.
+  builds a flat `Snapshot` of the tree after a drawn frame (one walk;
+  the strings move and the text layouts are shared, nothing is copied)
+  and moves it to the bridge thread. That thread compares it with the
+  last one (`rf_access::diff`) and announces only the changes: children
+  added and removed, names, descriptions, values, states, focus, text
+  edits and caret moves. Queries are answered from the last snapshot, so
+  the UI thread is never asked anything. The answers every OS needs are
+  in the snapshot, not in a backend: `Snapshot::relations` (both
+  directions, radio groups), `Snapshot::table` (rows, columns, headers,
+  positions) and `TextGeometry` (character boxes from the glyphs, the
+  lines as drawn, the character at a point).
+- **Throttling.** Frames that come without input (an animation, a
+  terminal's output) send at most `Options::snapshots_per_second`
+  snapshots (10 by default). After input (`Ui::input_serial` changed, or
+  a screen reader's request was applied) the next one goes at once. A
+  held back snapshot is sent later: a small timer thread wakes the loop.
+- **Requests.** What the screen reader asks for comes back as `Request`s
+  (press, toggle, focus, set a field's text, set a value, move the caret
+  or the selection, insert and delete text, copy, cut, paste);
+  `rf_access::apply` turns them into normal actions (`Ui::activate` is a
+  click without a pointer, `Ui::select_text` moves the caret), so apps
+  handle them like input. A new value is an action with the event
+  `set-value` for the node's `on-key` handler (rf-widgets sets sliders and
+  number fields and sends `on-change`). Copy, cut and paste select the
+  text and give the app an `rf_access::CLIPBOARD` action: the app owns
+  the clipboard (`rf_app::clipboard_action` does it like the keys).
+- **Coordinates.** On X11 the app tells the bridge where each window is
+  (`Window::set_geometry` with rf-platform's `Window::screen_position`;
+  `rf_app::update_access` does it), so screen coordinates are real, in
+  device pixels. Wayland does not tell a window its place: there screen
+  coordinates are the window's own logical pixels.
 - **Opt-in and free.** The Linux backend reads `org.a11y.Status`
   (`IsEnabled`, `ScreenReaderEnabled`) and watches it; it connects to the
   accessibility bus only when one of them is on (or when forced with
@@ -371,20 +470,63 @@ UI.
   EXTERNAL over unix sockets, calls, signals, match rules, and exported
   objects whose dispatch and introspection come from one interface
   description.
-- **AT-SPI objects.** The application root (`Application`), a frame for
-  the window, and one object per node with `Accessible`, `Component`, and
-  where they fit `Action`, `Value`, `Text`, `EditableText` and
-  `Selection`. The parts a native widget describes (`AccessBuilder`) are
-  objects too (`n<node>p<part>`); their actions go back to the widget
+- **AT-SPI objects.** The application root (`Application`), a frame per
+  window (`f<key>`), and one object per node (`w<key>n<node>`) with
+  `Accessible`, `Component`, and where they fit `Action`, `Value`
+  (writable), `Text`, `EditableText`, `Selection`, `Table` and
+  `TableCell`. The relation set has labelled-by, label-for, described-by,
+  description-for, controller-for, controlled-by and member-of. The parts
+  a native widget describes (`AccessBuilder`) are objects too
+  (`w<key>n<node>p<part>`); their actions go back to the widget
   (`Ui::access_action`). rf-app's `accessibility()` starts the bridge for
-  apps (off on the headless backend); the modeler, vterm, the node graph
-  and the guide app use it.
-- **Limits.** Extents are window coordinates (Wayland does not tell a
-  window its place on the screen). Character extents are the node's
-  extents, lines are split at `\n`, and the relation set is empty.
-  Setting a slider's value or the caret from the screen reader is not
-  done yet (keys work). Tests run on a private `dbus-daemon`, never on the
-  user's session bus.
+  apps (off on the headless backend); the modeler, vterm, the node graph,
+  the multiwindow example and the guide app use it.
+- **Limits.** On Wayland screen coordinates are window coordinates (see
+  above). A native widget's part cannot take a new value or text yet
+  (its own actions work). Text attributes (fonts, colors) are not given.
+  Tests run on a private `dbus-daemon` with the real registry and
+  libatspi, never on the user's session bus.
+- **Other OSes.** UIA (Windows) and NSAccessibility (macOS) are not
+  written yet; the bridge stays off there. They are new backends of the
+  same shape, `start(options, link)`, and use the same snapshots,
+  `diff`, requests and answers. What each one needs (the plans are also
+  in `rf-access/src/backend/uia.rs` and `macos.rs`):
+  - *Windows, UIA.* The window answers `WM_GETOBJECT` with
+    `UiaReturnRawElementProvider`: the Win32 backend of rf-platform
+    must hand that message from its window procedure to a hook the
+    bridge installs. With `ProviderOptions_UseComThreading` UIA calls the
+    providers on the window's thread, and they answer from the last
+    snapshot, never by asking the UI. One
+    `IRawElementProviderFragmentRoot` per window (a frame here), one
+    `IRawElementProviderFragment` per item, with the patterns that match
+    the AT-SPI interfaces: Invoke and Toggle (actions), RangeValue
+    (`Value`, `SetValue` makes `Request::SetValue`), Value and Text /
+    TextRange (text, `TextGeometry` for `GetBoundingRectangles`),
+    SelectionItem and Selection, ExpandCollapse, Grid and GridItem, Table
+    and TableItem (`Snapshot::table`). Relations become the properties
+    `LabeledBy`, `DescribedBy` and `ControllerFor`. Changes from `diff`
+    become `UiaRaiseAutomationEvent` and
+    `UiaRaisePropertyChangedEvent`; children changes become
+    `UiaRaiseStructureChangedEvent`. "A screen reader listens" is the
+    first `WM_GETOBJECT` for UIA (and `UiaClientsAreListening`).
+    Coordinates are screen pixels: Win32 always knows the window's place
+    (`ClientToScreen`), so `Window::screen_position` can give it there
+    too (today it is X11 only).
+  - *macOS, NSAccessibility.* VoiceOver asks in the process, on the main
+    thread, through the content view (`RfView`). The view gets
+    `accessibilityChildren`, `accessibilityHitTest:` and
+    `accessibilityFocusedUIElement`, and one small
+    `NSAccessibilityElement` subclass per item answers role, label,
+    value, frame, actions, `accessibilityLinkedUIElements` and the other
+    relations, rows and columns (`NSAccessibilityTable` roles) and text
+    ranges (`accessibilityFrameForRange:` from `TextGeometry`). As the
+    questions come on the UI thread, the backend keeps the last snapshot
+    there (no worker thread is needed; requests still go through the
+    link, so apps see the same actions). Changes become
+    `NSAccessibilityPostNotification`. "A screen reader listens" is the
+    first `accessibilityChildren` call. Frames are in screen points,
+    flipped (y up): `NSWindow convertRectToScreen:` gives the place.
+    Only public AppKit API.
 
 ### 2.4.5 Desktop services (`rf-services`)
 
@@ -762,16 +904,33 @@ without old quirks such as floats or table layout.
   - It animates with `transition` and `@keyframes`. Lists with the same
     functions blend function by function, and `none` blends with any list.
     Lists with different functions switch at the end (CSS would blend the
-    matrices).
+    matrices). `transform-origin` animates too: its px and percent parts
+    blend each on their own.
   - A transform that only moves is an offset, like scrolling: boxes still
     snap to the pixel grid. Inside a rotation or a scale nothing snaps.
   - Cost: a node without a transform pays one property lookup when it is
     styled, and nothing when it is painted (§4).
-  - Not handled: `transform-origin` does not animate; code that reads a
-    node's box (debug overlay, accessibility bounds, widgets that place
-    popups or follow the pointer) sees the box before the transform.
+  - **Where a node is on screen.** `layout(node).rect` is the layout box:
+    not scrolled, not transformed. `Ui::node_to_screen(node)` is the
+    transform from those coordinates to the window (scroll offsets and
+    transforms at and above the node, as the picture is drawn),
+    `Ui::screen_to_node` the way back for a pointer position, and
+    `Ui::screen_rect` the box on screen. Everything that follows a node
+    uses them: the debug overlay, accessibility bounds, `Ui::activate`,
+    popups and tooltips next to a node, rf-testkit, and widgets that follow
+    the pointer (a slider in a popup that grows tracks the pointer).
+  - **A transform changed from code** in frame after frame (a node that
+    follows the pointer) has no transition to say that it animates. The
+    frame counts such changes per node (`animate::CodeMoves`, a list that
+    is nearly always empty): from the second change within 0.1 s the
+    transform is marked as animating, so renderers reuse their sprites
+    (§4). When the node rests, one more frame draws it sharp.
 - **Also now:** code reads custom properties with `Ui::css_var(node,
   "--name")`, so palettes for canvas drawings or a terminal live in CSS.
+- **Also now:** CSS Scroll Snap (`scroll-snap-type`, `scroll-snap-align`
+  with one or two values, `scroll-padding`), `overscroll-behavior` (one
+  value for both axes) and `scroll-behavior` (§2.4.2, scroll physics). Not
+  handled: `scroll-margin`, `scroll-snap-stop`, the `-x`/`-y` longhands.
 - **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
 
@@ -962,12 +1121,27 @@ older or equal minor version.
     that exact transform (sharp, cached). The display list marks a transform
     that is animating; its glyphs and paths reuse the untransformed sprites
     with bilinear filtering, so an animation draws no new sprites.
+  - A transform that only moves and does not animate is no transform for
+    the GPU builder: its commands are moved, like a nested list. Text
+    inside stays on the pixel grid, hinted and LCD (fatmap has the same
+    rule).
+  - Rounded clips keep their corners through any transform: a clip entry
+    says in which pixels the rounded clip was pushed (the inverse of the
+    transform of that moment), and the fragment shader looks at the
+    rounded rectangle from there.
+  - Images: an image larger than an atlas page is cut into tiles. Each
+    tile holds one texel of its neighbors and says which edges it shares,
+    so a filter reads across the edge and each pixel belongs to one tile:
+    no seam inside a rotation. An image shown smaller than it is, is read
+    from a smaller copy (`rf_render::mip`, on the CPU, for fatmap and for
+    the atlas alike). `Cmd::Image` has an opacity; the sprite's tint
+    carries it.
   - The fragment shader is compiled twice from one source. Batches with a
     transform use the variant with the transform code; all others use the
     plain one. (The code alone made every pixel about 10% slower, used or
     not.) A frame with a transform needs no extra draw call.
-  - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
-    nested transforms).
+  - Limits are listed in `rf-render::gpu` (a plain clip that is itself
+    rotated acts as its bounding box inside a further nested transform).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
   the system C compiler (no `cc` crate). It renders deterministically on every
   thread count and SIMD level, which makes it the reference for golden tests,
@@ -1063,6 +1237,24 @@ so the UI does not care where the pixels come from.
   a new size). It runs inside the frame's command buffer, before the UI
   pass. A frame without dirty targets does no target work, and a UI
   without targets pays nothing.
+- **Opacity.** The opacity of the image node (and of the nodes above it)
+  fades a target like app pixels, on the CPU and on the GPU: the quad's
+  tint carries it.
+- **Mipmaps.** A target's texture has all mip levels; only the first is
+  drawn into. A frame that shows a target smaller than it is makes the
+  smaller levels once after each fill, on the GPU: Vulkan scales level
+  into level (`vkCmdBlitImage`), Metal has a command for it
+  (`generateMipmapsForTexture:`), Direct3D 12 has none and draws each
+  level from the one before with the UI pipeline. The quad then reads
+  with trilinear filtering. Which targets need it is shared code
+  (`TargetTable::fill_shown`). A target shown at its size or larger (the
+  modeler's views) never pays for this.
+- **3D lighting** uses the normal matrix (`soft3d::normal_matrix`), so a
+  model stretched along one axis is lit right, on the CPU and in the
+  three shader languages.
+- **The end of a target.** `Ui::destroy_target` queues a job like a
+  drawing does; `run_target_job` frees the backend's texture. The app
+  calls nothing else.
 - **Vulkan details.** The texture is a color attachment while it is filled
   and is moved to the shader-read layout before the UI pass, with barriers
   that pass the validation layer's synchronization checks. The 3D pipeline
@@ -1150,6 +1342,9 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   fatmap does the same with a multiply and an add. LCD text falls back to
   gray when the GPU lacks the feature, when the target or the text is not
   opaque, when the stripe order is unknown, and (for `auto`) at scale 2 and up.
+  Inside a transform that only moves (and does not animate) text keeps its
+  exact pixel positions and stays LCD; inside one that turns, scales or
+  animates it is gray.
 - **Contrast**: blending is done on encoded colors (§4), which makes light
   text on dark look thin. The coverage is raised to a power below 1 for light
   text colors, and stems of small text are widened a little, sideways only
@@ -1161,11 +1356,20 @@ Goal: small text (11 to 13 px at scale 1 to 1.75) as crisp as the system's.
   (`geometricPrecision` turns hinting off for animated or zoomed text).
 - **The screen**: `Ui::set_subpixel_order` (C: `rfSetSubpixelOrder`). The
   platform layer reports it (`Window::subpixel`: Wayland `wl_output` geometry,
-  X11 `Xft.rgba`, or `RF_SUBPIXEL`).
+  X11 `Xft.rgba`, or `RF_SUBPIXEL`). It is per window: each window has its
+  own `Ui` and can be on another screen. `rf_app::follow_screen` passes it
+  on before every frame (`AppWindow::draw` and `Renderer::draw` call it),
+  and a window moved to a screen with other stripes draws again.
+- **Other scripts.** Zones are heights, so every glyph of a font with Latin
+  letters uses them (Cyrillic and Greek sit on the Latin rows). A font
+  without Latin is measured from its Cyrillic or Greek letters. CJK
+  ideographs have no x-height: the bottom and the top of the box they fill
+  are two more zones (`Zones::ideographic`, `ideographic_top`), measured
+  from a few ideographs with a bar at the edge of the box.
 
-Gaps: no TrueType bytecode and no horizontal hinting; zones are measured from
-Latin letters only (other scripts get stem fitting but no shared heights);
-transformed text should use `geometricPrecision` and gray smoothing.
+Gaps: no TrueType bytecode and no horizontal hinting; scripts other than
+Latin, Cyrillic, Greek and CJK get stem fitting but no shared heights (the
+`BASE` table is not read).
 
 ### 5.2 Colour glyphs (emoji)
 
@@ -1789,7 +1993,7 @@ The engine measures itself, and the viewer is made with renderfi.
 | Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
 | Direct3D 12 (CPU side) | `d3d12.record`, `d3d12.submit`, `d3d12.present`, `d3d12.wait_gpu`, `d3d12.shader` | the same |
 | CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
-| rf-app | `app.draw`, and the frame mark after each present | |
+| rf-app | `app.draw`, and the frame mark after each present; `profiler.window`, `profiler.layout` (the profiler's own window, on its lane, no frame mark) | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
 **GPU time** (`GpuZones` in `rf-render/src/gpu/backend.rs`, shared by the
@@ -1822,12 +2026,49 @@ overlapped the frame before.)
 **rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
 `profiler.event(&mut ui, &input)` before the app uses an input event,
 `profiler.frame(&mut ui)` once per loop turn, and a draw that puts the
-viewer on top (`rf_app::profiler_event` takes a window event,
-`rf_app::Renderer::draw_profiled` draws). Ctrl+Shift+P opens it over the
-app; `Profiler::mount(ui, node)` makes it a panel instead (the modeler:
-View > Profiler Panel, a tab beside the timeline). The modeler and vterm
-have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open` also
-opens the viewer.
+viewer on top. **`rf_app::ProfilerHost`** does all of it for an app with
+a native window, in four calls (`event`, `frame`, `draw`, `timeout`); the
+modeler and vterm use it. `RF_PROFILE=1` records from the start,
+`RF_PROFILE=open` also opens the viewer, `RF_PROFILE=window` opens it in
+its own window (`Options::mode`).
+
+- **Three places** (`rf_profiler::Mode`): over the app's window
+  (`Overlay`), a panel of the app (`Panel`, `Profiler::mount(ui, node)`;
+  the modeler: a tab beside the timeline), or a top-level window of its
+  own (`Window`). The viewer moves at any time and keeps the capture, the
+  selection, the zoom and pause: `Profiler::set_mode` (over the app and
+  the own window: the same viewer UI, only a class changes; from or to a
+  panel its nodes are made again in the other UI, the model stays). The
+  toolbar's Detach puts it into its own window, Attach back where it came
+  from; back into a panel is the app's job (`Profiler::take_request`, the
+  viewer waits over the app meanwhile). The modeler's View menu has
+  "Profiler over the Window", "Profiler Panel" and "Profiler in its Own
+  Window" (check marks follow the viewer; choosing its place again hides
+  it).
+- **Ctrl+Shift+P shows and hides the viewer where it is** and never moves
+  it (also in its own window). Hidden in a panel, the panel is the app's
+  to remove (the modeler does). After the panel is gone the key opens it
+  over the app.
+- **Its own window** (`ProfilerHost`): made with the platform-neutral
+  `Platform::create_window` (Wayland, X11, Windows, macOS; headless in the
+  tests), drawn by `Renderer::for_tool_window`, which shares the app's GPU
+  device (`share_device`, a swapchain of its own) and uses the app's fonts.
+  It is resizable; its size and place are remembered for the session
+  (`Window::position` and `WindowDesc::position`; Wayland places windows
+  itself, so there only the size comes back). Closing it closes the
+  viewer. If no window can be made, the viewer goes back over the app.
+- **Its own window measures clean.** Its frames are not the app's: no
+  frame mark; its style, layout, drawing and present run inside the
+  profiler's lane (`Profiler::window_frame` lays it out on the lane before
+  it knows whether to draw). Its GPU time goes to "GPU tools" and is tied
+  to no app frame (`set_tool_timing`, `GpuZones::set_tool`). Its present
+  does not wait for the display (`set_vsync(false)`: Vulkan mailbox, else
+  immediate; Direct3D 12 sync interval 0; Metal without display sync), so
+  a hidden or covered profiler window cannot block the app's loop. It has
+  its own pacing: it draws when its picture changed, that is ten times a
+  second while live, never while paused, and input over it at most 60
+  times a second; its changes never make the app's window draw. A test
+  checks that no zone of the app's lane runs during the window's work.
 
 - **Over the app the viewer is a UI of its own** (`Profiler::ui`). It
   shares the app's fonts and takes the app's theme values (the CSS
@@ -1838,7 +2079,8 @@ opens the viewer.
   list and drawing run on the profiler's lanes, so the app's zones hold
   only the app's work. (Metal and Direct3D 12 draw the viewer's list
   copied after the app's: its GPU time is not split there yet.) Docked,
-  the panel is part of the app's UI: its layout counts as the app's.
+  the panel is part of the app's UI: its layout counts as the app's. In
+  its own window nothing of it is in the app's frame.
 - **Not modal by default.** The viewer covers the lower part of the
   window and the app keeps working above it. It takes the pointer over
   its own area (a drag that began in the app stays the app's), the wheel
@@ -2009,6 +2251,12 @@ takes about 0.24 ms, a jump 0.7 ms, a click to select 0.18 ms.
 | Up / Down key | about 0.05 ms |
 | Collapse or expand an item with 90,000 rows inside | about 0.5 ms |
 | Filter on or off | about 0.5 ms |
+| A frame of a touchpad fling (3000 px/s, 60 Hz, until it rests) | about 0.023 ms average, 0.09 ms worst (template rows: 0.066, 0.35) |
+
+The modeler's outliner with all 10,107 rows open, flung with a touchpad
+(`--example modeler_markup`): about 0.05 ms per frame on average, 0.19 ms
+at worst (a frame where rows come into view and are laid out); the
+others do no style or layout work.
 
 ## 10. Build notes
 
