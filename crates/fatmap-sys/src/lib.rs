@@ -22,6 +22,15 @@ pub const FM_EXTEND_PAD: c_int = 0;
 pub const FM_EXTEND_REPEAT: c_int = 1;
 pub const FM_EXTEND_REFLECT: c_int = 2;
 
+pub const FM_FORMAT_D32F: c_int = 2;
+
+pub const FM3D_CULL_NONE: c_int = 0;
+pub const FM3D_CULL_BACK: c_int = 1;
+pub const FM3D_FRONT_CCW: c_int = 0;
+pub const FM3D_LESS: c_int = 1;
+pub const FM3D_LEQUAL: c_int = 3;
+pub const FM3D_DEPTH_ZERO_ONE: c_int = 1;
+
 pub const FM_OP_SRC_OVER: c_int = 0;
 pub const FM_OP_COPY: c_int = 9;
 
@@ -45,6 +54,27 @@ pub struct fm_affine {
     pub d: f32,
     pub e: f32,
     pub f: f32,
+}
+
+/// fatmap's fixed-function vertex (fm3d.h).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct fm3d_vertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub nx: f32,
+    pub ny: f32,
+    pub nz: f32,
+    pub u: f32,
+    pub v: f32,
+    /// straight alpha 0xAARRGGBB
+    pub color: fm_color,
+}
+
+#[repr(C)]
+pub struct fm3d_ctx {
+    _private: [u8; 0],
 }
 
 #[repr(C)]
@@ -82,6 +112,20 @@ unsafe extern "C" {
 
     pub fn fm_executor_create(threads: c_int) -> *mut fm_executor;
     pub fn fm_executor_destroy(ex: *mut fm_executor);
+
+    pub fn fm3d_create() -> *mut fm3d_ctx;
+    pub fn fm3d_destroy(ctx: *mut fm3d_ctx);
+    pub fn fm3d_set_target(ctx: *mut fm3d_ctx, color: *mut fm_surface, depth: *mut fm_surface);
+    /// Column-major 4x4 matrices (glm layout).
+    pub fn fm3d_set_model(ctx: *mut fm3d_ctx, m: *const [f32; 16]);
+    pub fn fm3d_set_view(ctx: *mut fm3d_ctx, m: *const [f32; 16]);
+    pub fn fm3d_set_projection(ctx: *mut fm3d_ctx, m: *const [f32; 16]);
+    pub fn fm3d_set_clip_depth(ctx: *mut fm3d_ctx, mode: c_int);
+    pub fn fm3d_set_cull(ctx: *mut fm3d_ctx, cull: c_int, front: c_int);
+    pub fn fm3d_set_depth_test(ctx: *mut fm3d_ctx, func: c_int, write: c_int);
+    pub fn fm3d_clear_color(ctx: *mut fm3d_ctx, c: fm_color);
+    pub fn fm3d_clear_depth(ctx: *mut fm3d_ctx, depth: f32);
+    pub fn fm3d_draw_indexed(ctx: *mut fm3d_ctx, v: *const fm3d_vertex, vertex_count: c_int, indices: *const u32, index_count: c_int);
 
     pub fn fm2d_create(target: *mut fm_surface) -> *mut fm2d_ctx;
     pub fn fm2d_destroy(ctx: *mut fm2d_ctx);

@@ -37,9 +37,9 @@ fn main() {
         .replace("@FM_VERSION_MAJOR@", v.first().unwrap_or(&"0"))
         .replace("@FM_VERSION_MINOR@", v.get(1).unwrap_or(&"0"))
         .replace("@FM_VERSION_PATCH@", v.get(2).unwrap_or(&"0"))
-        .replace("@FM_FEATURE_VBO@", "0")
-        .replace("@FM_FEATURE_TNL@", "0")
-        .replace("@FM_FEATURE_SHADERS@", "0")
+        .replace("@FM_FEATURE_VBO@", "1")
+        .replace("@FM_FEATURE_TNL@", "1")
+        .replace("@FM_FEATURE_SHADERS@", "1")
         .replace("@FM_FEATURE_SPIRV@", "0");
     write_if_changed(&cfg_dir.join("fm_config.h"), &cfg);
 
@@ -75,8 +75,13 @@ fn main() {
         "x86_64" | "x86" => {
             units.push(("src/core/fm_kernels_sse2.c", vec!["-msse2"]));
             units.push(("src/core/fm_kernels_avx2.c", vec!["-mavx2"]));
+            units.push(("src/3d/fm3d_sample_avx2.c", vec!["-mavx2"]));
             units.push((
                 "src/core/fm_kernels_avx512.c",
+                vec!["-mavx512f", "-mavx512dq", "-mavx512bw", "-mavx512vl"],
+            ));
+            units.push((
+                "src/3d/fm3d_sample_avx512.c",
                 vec!["-mavx512f", "-mavx512dq", "-mavx512bw", "-mavx512vl"],
             ));
             simd_defs.extend(["-DFM_HAVE_SSE2", "-DFM_HAVE_AVX2", "-DFM_HAVE_AVX512_SPIRV"]);
@@ -102,6 +107,11 @@ fn main() {
         "src/2d/fm2d_path.c",
         "src/2d/fm2d_stroke.c",
         "src/2d/fm2d_ctx.c",
+        // 3D. fatmap's lean build (vbo/tnl/shaders off) does not compile today,
+        // so its default features are on; SPIR-V and the JIT stay off.
+        "src/3d/fm3d_texture.c",
+        "src/3d/fm3d_raster.c",
+        "src/3d/fm3d_ctx.c",
     ] {
         units.push((f, simd_defs.clone()));
     }

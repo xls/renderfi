@@ -8,6 +8,7 @@
 mod fatmap;
 pub mod gpu;
 pub mod shadow;
+pub mod soft3d;
 
 pub use fatmap::{FatmapRenderer, Surface};
 
