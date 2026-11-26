@@ -4,8 +4,8 @@
 //! input events). This crate is the standalone path for desktop apps.
 //!
 //! Backends: Linux Wayland (primary), Linux X11 (fallback; selected when
-//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), headless (tests). Windows,
-//! macOS, iOS and Android come later behind the same API.
+//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), Windows (Win32), headless
+//! (tests). macOS, iOS and Android come later behind the same API.
 //!
 //! Presentation for now is CPU pixels (fatmap renders into a buffer, the
 //! window shows it). GPU surfaces (Vulkan/Metal) will be exposed through
@@ -20,7 +20,8 @@
 //!
 //! # Environment variables
 //!
-//! - `RF_PLATFORM`: `wayland`, `x11` or `headless`. Forces a backend.
+//! - `RF_PLATFORM`: `wayland`, `x11`, `windows` or `headless`. Forces a
+//!   backend.
 //! - `RF_SCALE`: scale factor for X11 (overrides `Xft.dpi`).
 //! - `RF_SUBPIXEL`: `rgb`, `bgr`, `vrgb`, `vbgr` or `none`. The layout of the
 //!   screen's color stripes, when the window system does not know it or is
@@ -46,8 +47,13 @@
 use std::fmt;
 use std::sync::Arc;
 
+mod appearance;
 mod backend;
 mod keysym;
+mod utf16;
+mod vkey;
+
+pub use appearance::{Appearance, ColorScheme};
 
 use backend::{BackendImpl, WakeImpl, WindowImpl};
 
@@ -137,6 +143,18 @@ pub enum Subpixel {
 }
 
 impl Subpixel {
+    /// The layout when the panel is turned clockwise by this many quarter
+    /// turns (a monitor in portrait mode). One turn brings the left edge
+    /// to the top: RGB from left to right becomes RGB from top to bottom.
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    pub(crate) fn rotated(self, quarter_turns: u32) -> Subpixel {
+        const CYCLE: [Subpixel; 4] = [Subpixel::Rgb, Subpixel::VerticalRgb, Subpixel::Bgr, Subpixel::VerticalBgr];
+        match CYCLE.iter().position(|s| *s == self) {
+            Some(i) => CYCLE[(i + quarter_turns as usize) % 4],
+            None => self, // unknown or no stripes: turning changes nothing
+        }
+    }
+
     /// From a name: the values of `Xft.rgba` and of `RF_SUBPIXEL`.
     pub fn parse(name: &str) -> Option<Subpixel> {
         Some(match name.trim().to_ascii_lowercase().as_str() {
@@ -221,6 +239,8 @@ impl std::error::Error for Error {}
 pub enum RawHandle {
     Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
     Xlib { display: *mut std::ffi::c_void, window: u64 },
+    /// Windows: the window (`HWND`) and the module that made it (`HINSTANCE`).
+    Win32 { hwnd: *mut std::ffi::c_void, hinstance: *mut std::ffi::c_void },
     Headless,
 }
 
@@ -229,6 +249,7 @@ pub enum RawHandle {
 pub enum Backend {
     Wayland,
     X11,
+    Windows,
     Headless,
 }
 
@@ -269,6 +290,13 @@ impl fmt::Debug for Waker {
 /// at least 1x1. This is the size to pass to [`Window::present`].
 pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (scale_ceil(width, scale), scale_ceil(height, scale))
+}
+
+/// Device pixels to logical pixels for a window size, for window systems
+/// that count in device pixels: rounded, at least 1.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn logical_size(px: u32, scale: f32) -> u32 {
+    ((px as f32 / scale).round() as u32).max(1)
 }
 
 fn scale_ceil(v: u32, scale: f32) -> u32 {
@@ -315,6 +343,21 @@ impl Platform {
     pub fn inject(&mut self, event: Event) {
         self.backend.inject(event);
     }
+    /// How the user set up the desktop: dark or light, the accent color,
+    /// less motion, more contrast. Cheap (the backend keeps the answer).
+    /// When the user changes a setting, every window gets a
+    /// [`Event::RedrawRequested`]: ask again when drawing, like
+    /// [`Window::subpixel`].
+    ///
+    /// `RF_COLOR_SCHEME=dark` or `light` overrides the system's answer.
+    pub fn appearance(&self) -> Appearance {
+        self.backend.appearance().with_env()
+    }
+    /// Headless only: the user changed the desktop settings. Real
+    /// backends ignore the call.
+    pub fn inject_appearance(&mut self, appearance: Appearance) {
+        self.backend.inject_appearance(appearance);
+    }
     /// A handle that other threads can use to wake `wait_events`.
     pub fn waker(&self) -> Waker {
         Waker { imp: self.backend.waker() }
@@ -335,16 +378,19 @@ impl Window {
     }
     /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
     /// set, else what the window system reports (Wayland: `wl_output`
-    /// geometry; X11: `Xft.rgba`). It can change when the window moves to
+    /// geometry; X11: `Xft.rgba`; Windows: the ClearType settings). It can
+    /// change when the window moves to
     /// another screen, so ask again when drawing.
     pub fn subpixel(&self) -> Subpixel {
         static FORCED: std::sync::OnceLock<Option<Subpixel>> = std::sync::OnceLock::new();
         FORCED.get_or_init(|| std::env::var("RF_SUBPIXEL").ok().and_then(|v| Subpixel::parse(&v))).unwrap_or_else(|| self.imp.subpixel())
     }
-    /// The buffer size to present right now. See [`physical_size`].
+    /// The buffer size to present right now: [`physical_size`] of the
+    /// logical size, or the exact size in device pixels where the window
+    /// system counts in those (Windows: a window can be 1001 pixels wide
+    /// at scale 1.5, which is no whole logical size).
     pub fn physical_size(&self) -> (u32, u32) {
-        let (w, h, s) = self.imp.size();
-        physical_size(w, h, s)
+        self.imp.physical_size()
     }
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
@@ -441,6 +487,25 @@ mod tests {
         assert_eq!(physical_size(100, 1000, 1.1), (110, 1100));
         assert_eq!(physical_size(1280, 800, 1.2), (1536, 960));
         assert_eq!(physical_size(0, 0, 1.0), (1, 1));
+    }
+
+    #[test]
+    fn logical_sizes() {
+        assert_eq!(logical_size(1600, 2.0), 800);
+        assert_eq!(logical_size(1001, 1.25), 801);
+        assert_eq!(logical_size(0, 1.0), 1);
+    }
+
+    #[test]
+    fn subpixel_rotation() {
+        assert_eq!(Subpixel::Rgb.rotated(0), Subpixel::Rgb);
+        assert_eq!(Subpixel::Rgb.rotated(1), Subpixel::VerticalRgb);
+        assert_eq!(Subpixel::Rgb.rotated(2), Subpixel::Bgr);
+        assert_eq!(Subpixel::Rgb.rotated(3), Subpixel::VerticalBgr);
+        assert_eq!(Subpixel::Bgr.rotated(1), Subpixel::VerticalBgr);
+        assert_eq!(Subpixel::VerticalBgr.rotated(1), Subpixel::Rgb);
+        assert_eq!(Subpixel::None.rotated(1), Subpixel::None);
+        assert_eq!(Subpixel::Unknown.rotated(3), Subpixel::Unknown);
     }
 
     #[test]

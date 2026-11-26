@@ -1,0 +1,475 @@
+//! Windows backend: Win32 windows and messages. No crates; the bindings
+//! are in `ffi.rs`.
+//!
+//! # Files
+//!
+//! | file | what |
+//! |---|---|
+//! | `mod.rs` | the backend: start-up, the message loop, waking, redraw pacing |
+//! | `fiber.rs` | why and how the message loop runs on its own stack |
+//! | `window.rs` | one window: the window procedure, size, DPI, focus, cursor, CPU present |
+//! | `input.rs` | mouse and keyboard messages to events (AltGr, surrogate pairs) |
+//! | `ime.rs` | input methods through IMM32 |
+//! | `clipboard.rs` | the clipboard |
+//! | `settings.rs` | dark mode, accent color, ClearType, the monitor's refresh rate |
+//! | `ffi.rs` | Win32 declarations |
+//!
+//! Code without Win32 calls that can be tested on any OS is outside this
+//! folder: `vkey.rs` (virtual keys), `utf16.rs`, `backend/win_formats.rs`
+//! (clipboard data layouts), `backend/pacer.rs`, `backend/ime.rs`.
+//!
+//! # How events flow
+//!
+//! Windows calls the window procedure (`window::window_proc`) for every
+//! message. The procedure turns messages into [`Event`]s and pushes them
+//! to [`Shared::events`]. [`BackendImpl::wait_events`] runs the message
+//! loop until that queue has something (or the timeout or a wake comes)
+//! and returns the queue.
+//!
+//! # Threads
+//!
+//! Everything here runs on the thread that made the backend (the UI
+//! thread). The only thing other threads touch is [`Wake`].
+//!
+//! # Units
+//!
+//! Windows counts in device pixels (the process is per-monitor DPI aware,
+//! version 2). Events carry logical pixels: device pixels divided by the
+//! window's scale (`GetDpiForWindow / 96`).
+//!
+//! # Debugging
+//!
+//! - `RF_PLATFORM_LOG=1` prints what the backend does (sizes, DPI changes,
+//!   focus, IME, settings) to stderr.
+//! - `RF_WIN32_FIBERS=0` runs the message loop on the app's stack.
+//!
+//! # Later work
+//!
+//! - IME through the Text Services Framework (TSF). IMM32 works with all
+//!   current input methods (Windows maps TSF ones to it), but only TSF
+//!   gives the text around the caret to the input method (reconversion,
+//!   better predictions) and the touch keyboard its hints.
+//! - Pen and touch input (`WM_POINTER`).
+
+mod clipboard;
+mod ffi;
+mod fiber;
+mod ime;
+mod input;
+mod settings;
+mod window;
+
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::time::{Duration, Instant};
+
+use super::pacer::Pace;
+use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use crate::utf16::to_wide;
+use crate::{Appearance, Backend, Error, Event, WindowDesc, WindowId};
+use ffi::*;
+use fiber::Fibers;
+use settings::Settings;
+use window::WindowState;
+
+/// Posted to the helper window by [`Wake::wake`]. Its only job is to make
+/// the message loop (ours, or one of Windows' own) run once.
+const WM_WAKE: u32 = WM_APP + 1;
+/// The timer of the helper window that ends a wait inside one of Windows'
+/// own message loops (see [`Shared::arm_modal_timer`]).
+const MODAL_TIMER: usize = 1;
+
+/// The Windows error code of the last failed call, as an [`Error`].
+fn last_error(what: &str) -> Error {
+    // SAFETY: reads a thread-local number.
+    Error(format!("{what} failed (Windows error {})", unsafe { GetLastError() }))
+}
+
+/// What a [`crate::Waker`] holds. Used from any thread.
+struct Wake {
+    /// The helper window to post to. 0 after the backend is gone.
+    helper: AtomicIsize,
+    /// A wake that `wait_events` has not seen yet. Also keeps us from
+    /// posting a message per call when a thread wakes in a loop.
+    pending: AtomicBool,
+}
+
+impl WakeImpl for Wake {
+    fn wake(&self) {
+        if self.pending.swap(true, Ordering::AcqRel) {
+            return; // the loop will see the flag anyway
+        }
+        let helper = self.helper.load(Ordering::Acquire);
+        if helper != 0 {
+            // SAFETY: PostMessageW may be called from any thread. If the
+            // window is gone already, it fails and nothing happens.
+            unsafe { PostMessageW(helper, WM_WAKE, 0, 0) };
+        }
+    }
+}
+
+/// State shared by the backend and its windows (one thread).
+///
+/// Fields are `Cell`s and short-lived `RefCell` borrows: window procedures
+/// are re-entered (Windows calls them from inside calls like
+/// `SetWindowPos`), so no borrow may be held across a Win32 call.
+pub(self) struct Shared {
+    hinstance: HINSTANCE,
+    /// A hidden window that only receives messages: wakes and a timer.
+    helper: HWND,
+    /// Events for the next `wait_events`.
+    events: RefCell<Vec<Event>>,
+    /// All open windows.
+    windows: RefCell<Vec<Weak<WindowState>>>,
+    wake: Arc<Wake>,
+    fibers: Fibers,
+    /// How many of Windows' own message loops (resize, move, menu) run now.
+    modal_depth: Cell<u32>,
+    /// When the running `wait_events` must return. `None`: no timeout.
+    deadline: Cell<Option<Instant>>,
+    /// A timer with sub-millisecond precision for short waits, or 0 on
+    /// old Windows (then waits are rounded to the 15.6 ms system tick).
+    timer: HANDLE,
+    /// The desktop settings, read at start and when Windows says they
+    /// changed.
+    settings: Cell<Settings>,
+}
+
+impl Shared {
+    fn push(&self, event: Event) {
+        self.events.borrow_mut().push(event);
+    }
+
+    fn push_all(&self, events: Vec<Event>) {
+        self.events.borrow_mut().extend(events);
+    }
+
+    /// The open windows. A copy of the list, so the caller can call into
+    /// Windows while it walks over it.
+    fn open_windows(&self) -> Vec<Rc<WindowState>> {
+        let mut list = self.windows.borrow_mut();
+        list.retain(|w| w.strong_count() > 0);
+        list.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Reads the desktop settings again (dark mode, accent, ClearType).
+    /// When they changed, every window follows and gets a redraw.
+    fn refresh_settings(&self) {
+        let new = Settings::read();
+        if new == self.settings.replace(new) {
+            return;
+        }
+        trace!("settings changed: {new:?}");
+        for w in self.open_windows() {
+            settings::set_dark_title_bar(w.hwnd(), new.appearance.is_dark());
+            w.request_redraw();
+        }
+    }
+
+    /// Queues `RedrawRequested` for the windows whose frame is due. Returns
+    /// how long to wait for the next one that is not due yet.
+    fn collect_redraws(&self, now: Instant) -> Option<Duration> {
+        let mut next: Option<Duration> = None;
+        for w in self.open_windows() {
+            match w.poll_redraw(now) {
+                Pace::Idle => {}
+                Pace::Due => self.push(Event::RedrawRequested { window: w.id() }),
+                Pace::Wait(d) => next = Some(next.map_or(d, |n| n.min(d))),
+            }
+        }
+        next
+    }
+
+    /// True when `wait_events` should return now. Takes a pending wake.
+    fn ready(&self, now: Instant) -> bool {
+        // not short-circuit: the wake flag must be taken in every case
+        let woken = self.wake.pending.swap(false, Ordering::AcqRel);
+        woken || !self.events.borrow().is_empty() || self.deadline.get().is_some_and(|d| d <= now)
+    }
+
+    /// The smaller of the time to the deadline and `other`.
+    fn wait_time(&self, now: Instant, other: Option<Duration>) -> Option<Duration> {
+        let deadline = self.deadline.get().map(|d| d.saturating_duration_since(now));
+        match (deadline, other) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Hands every waiting message to its window procedure.
+    fn dispatch_pending(&self) {
+        let mut msg = MSG::default();
+        // SAFETY: the standard message loop. `msg` is a valid buffer.
+        // WM_QUIT is not special for us: closing is the app's decision
+        // (it gets `CloseRequested`).
+        unsafe {
+            while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                // makes WM_CHAR from WM_KEYDOWN
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    /// Sleeps until a message arrives or `wait` is over (`None`: no limit).
+    /// Uses no CPU while waiting.
+    fn wait_for_messages(&self, wait: Option<Duration>) {
+        // SAFETY: MsgWaitForMultipleObjectsEx with zero or one valid
+        // handle. MWMO_INPUTAVAILABLE: also return for messages that are
+        // in the queue already.
+        let result = unsafe {
+            match wait {
+                None => MsgWaitForMultipleObjectsEx(0, null(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE),
+                Some(d) if self.timer != 0 => {
+                    // negative: relative, in units of 100 ns; at least one unit
+                    let due = -((d.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+                    SetWaitableTimer(self.timer, &due, 0, null(), null(), 0);
+                    MsgWaitForMultipleObjectsEx(1, &self.timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                }
+                Some(d) => MsgWaitForMultipleObjectsEx(0, null(), millis_ceil(d), QS_ALLINPUT, MWMO_INPUTAVAILABLE),
+            }
+        };
+        if result == WAIT_FAILED {
+            // Should not happen. Do not spin at full speed if it does.
+            trace!("MsgWaitForMultipleObjectsEx failed: {:?}", last_error("wait"));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The message loop: runs until `wait_events` has something to return.
+    fn pump_until_ready(&self) {
+        loop {
+            self.dispatch_pending();
+            let now = Instant::now();
+            let next_redraw = self.collect_redraws(now);
+            if self.ready(now) {
+                return;
+            }
+            self.wait_for_messages(self.wait_time(now, next_redraw));
+        }
+    }
+
+    /// Called at the end of every window procedure call. Inside one of
+    /// Windows' own message loops (resize, move, menu) this is the only
+    /// place where we get control: let `wait_events` return from here
+    /// when it has a reason to. See `fiber.rs`.
+    fn modal_tick(&self) {
+        if self.modal_depth.get() == 0 || !self.fibers.in_pump() {
+            return;
+        }
+        let now = Instant::now();
+        self.collect_redraws(now);
+        if self.ready(now) {
+            self.fibers.yield_to_main();
+            // Back from the app: `wait_events` set a new deadline and
+            // armed the timer for it.
+        }
+    }
+
+    /// Inside one of Windows' own message loops nobody waits on our
+    /// deadline: a timer message does. Sets the timer to the earliest of
+    /// the deadline and the next redraw, or stops it when there is none.
+    fn arm_modal_timer(&self) {
+        let now = Instant::now();
+        let next_redraw = self.collect_redraws(now);
+        let pending = !self.events.borrow().is_empty() || self.wake.pending.load(Ordering::Acquire);
+        let wait = if pending { Some(Duration::ZERO) } else { self.wait_time(now, next_redraw) };
+        // SAFETY: the helper window is ours. Setting a timer that exists
+        // replaces it.
+        unsafe {
+            match wait {
+                Some(d) => SetTimer(self.helper, MODAL_TIMER, millis_ceil(d).max(1), null()),
+                None => KillTimer(self.helper, MODAL_TIMER) as usize,
+            };
+        }
+    }
+
+    /// One of Windows' own message loops starts (`WM_ENTERSIZEMOVE`,
+    /// `WM_ENTERMENULOOP`).
+    fn modal_enter(&self) {
+        self.modal_depth.set(self.modal_depth.get() + 1);
+        if self.fibers.in_pump() {
+            self.arm_modal_timer();
+        }
+    }
+
+    /// ... and ends.
+    fn modal_exit(&self) {
+        self.modal_depth.set(self.modal_depth.get().saturating_sub(1));
+        if self.modal_depth.get() == 0 {
+            // SAFETY: the helper window is ours; no timer is fine too.
+            unsafe { KillTimer(self.helper, MODAL_TIMER) };
+        }
+    }
+}
+
+/// A duration as whole milliseconds, rounded up (a wait must not end
+/// early), below `INFINITE`.
+fn millis_ceil(d: Duration) -> u32 {
+    d.as_nanos().div_ceil(1_000_000).min(INFINITE as u128 - 1) as u32
+}
+
+/// The entry of the pump fiber: the message loop, forever.
+unsafe extern "system" fn pump_fiber(param: *mut c_void) {
+    // SAFETY: `param` is the `Shared` of the backend, which deletes this
+    // fiber before it lets go of `Shared` (see `Drop for WindowsBackend`).
+    let shared = unsafe { &*(param as *const Shared) };
+    loop {
+        shared.pump_until_ready();
+        shared.fibers.yield_to_main();
+    }
+}
+
+/// The window procedure of the helper window. Wake and timer messages
+/// need no handling of their own: that they arrived is enough, also
+/// inside one of Windows' own message loops.
+unsafe extern "system" fn helper_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: the pointer was stored by `connect` and is cleared in
+    // `Drop for WindowsBackend` before `Shared` can go away.
+    unsafe {
+        let result = DefWindowProcW(hwnd, msg, wparam, lparam);
+        let shared = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Shared;
+        if let Some(shared) = shared.as_ref() {
+            shared.modal_tick();
+        }
+        result
+    }
+}
+
+/// Registers a window class. A class that exists already (a second
+/// backend in the same process) is fine.
+fn register_class(hinstance: HINSTANCE, name: &[u16], proc: WNDPROC) -> Result<(), Error> {
+    let class = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: 0,
+        lpfnWndProc: Some(proc),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: hinstance,
+        hIcon: 0,
+        // The cursor is set in WM_SETCURSOR, the background is never
+        // erased (the app draws every pixel).
+        hCursor: 0,
+        hbrBackground: 0,
+        lpszMenuName: null(),
+        lpszClassName: name.as_ptr(),
+        hIconSm: 0,
+    };
+    // SAFETY: `class` is fully set and `name` ends with a NUL.
+    unsafe {
+        if RegisterClassExW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(last_error("RegisterClassExW"));
+        }
+    }
+    Ok(())
+}
+
+pub struct WindowsBackend {
+    shared: Rc<Shared>,
+}
+
+impl WindowsBackend {
+    pub fn connect() -> Result<WindowsBackend, Error> {
+        // SAFETY: start-up calls with valid arguments; each result is
+        // checked where a failure matters.
+        unsafe {
+            // Per-monitor DPI awareness, version 2: Windows tells us each
+            // monitor's DPI and scales the title bar itself. This fails
+            // when the awareness was set before (by the app's manifest,
+            // which is the better place): then that setting stays.
+            if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+                trace!("DPI awareness was already set (manifest or host app)");
+            }
+            let hinstance = GetModuleHandleW(null());
+            register_class(hinstance, &to_wide(window::CLASS_NAME), window::window_proc)?;
+            let helper_class = to_wide("renderfi.helper");
+            register_class(hinstance, &helper_class, helper_proc)?;
+            let helper = CreateWindowExW(0, helper_class.as_ptr(), null(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, hinstance, null_mut());
+            if helper == 0 {
+                return Err(last_error("CreateWindowExW (helper window)"));
+            }
+            // 0 on Windows before 10 version 1803: see `Shared::timer`.
+            let timer = CreateWaitableTimerExW(null(), null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+
+            let shared = Rc::new(Shared {
+                hinstance,
+                helper,
+                events: RefCell::new(Vec::new()),
+                windows: RefCell::new(Vec::new()),
+                wake: Arc::new(Wake { helper: AtomicIsize::new(helper), pending: AtomicBool::new(false) }),
+                fibers: Fibers::off(),
+                modal_depth: Cell::new(0),
+                deadline: Cell::new(None),
+                timer,
+                settings: Cell::new(Settings::read()),
+            });
+            let ptr = Rc::as_ptr(&shared);
+            SetWindowLongPtrW(helper, GWLP_USERDATA, ptr as isize);
+            let fibers = shared.fibers.start(pump_fiber, ptr as *mut c_void);
+            trace!("connected: fibers {}, precise timer {}, settings {:?}", fibers, timer != 0, shared.settings.get());
+            Ok(WindowsBackend { shared })
+        }
+    }
+}
+
+impl Drop for WindowsBackend {
+    fn drop(&mut self) {
+        let sh = &self.shared;
+        // Wakers may live longer than the backend: they must not post to
+        // a window handle that Windows may give to somebody else.
+        sh.wake.helper.store(0, Ordering::Release);
+        sh.fibers.delete();
+        // SAFETY: the helper window and the timer are ours. The pointer
+        // in the helper window is cleared first: windows keep `Shared`
+        // alive, but the helper must not use it while it is destroyed.
+        unsafe {
+            SetWindowLongPtrW(sh.helper, GWLP_USERDATA, 0);
+            DestroyWindow(sh.helper);
+            if sh.timer != 0 {
+                CloseHandle(sh.timer);
+            }
+        }
+    }
+}
+
+impl BackendImpl for WindowsBackend {
+    fn kind(&self) -> Backend {
+        Backend::Windows
+    }
+
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
+        window::create(&self.shared, id, desc)
+    }
+
+    fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event> {
+        let sh = &self.shared;
+        // A timeout too large to add to a time means "no timeout".
+        sh.deadline.set(timeout.and_then(|t| Instant::now().checked_add(t)));
+        if sh.fibers.enabled() {
+            if sh.modal_depth.get() > 0 {
+                // The pump is inside a resize or menu loop of Windows.
+                sh.arm_modal_timer();
+            }
+            sh.fibers.resume_pump();
+        } else {
+            sh.pump_until_ready();
+        }
+        std::mem::take(&mut *sh.events.borrow_mut())
+    }
+
+    fn inject(&mut self, event: Event) {
+        self.shared.push(event);
+    }
+
+    fn waker(&self) -> Arc<dyn WakeImpl> {
+        self.shared.wake.clone()
+    }
+
+    fn appearance(&self) -> Appearance {
+        self.shared.settings.get().appearance
+    }
+}
