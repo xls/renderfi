@@ -1,0 +1,210 @@
+//! Text on the CPU backend.
+//!
+//! The glyph pixels come from `crate::glyph`, the same as on the GPU
+//! backends. One line of a run is blended into an image (or two, for LCD
+//! text) that fatmap then draws, so clips and the order of the display list
+//! work as for everything else.
+//!
+//! LCD text blends each color channel with its own coverage:
+//! `target * (1 - alpha * coverage) + color * alpha * coverage`. fatmap has
+//! no such blend, but it is a multiply by the first term followed by an add
+//! of the second, and fatmap has both.
+
+use crate::GlyphInstance;
+use crate::fatmap::Surface;
+use crate::glyph::{self, GlyphKey, GlyphMask, GlyphRun, TextRender, coverage_gamma, gamma_table};
+use fatmap_sys as fm;
+use rf_text::FontCollection;
+use rf_util::FastMap;
+
+/// A glyph larger than this (pixels) is not drawn.
+const MAX_GLYPH: u32 = 4096;
+/// Drop all masks when they use more bytes than this.
+const BUDGET: usize = 64 << 20;
+
+/// A glyph of a line: the device position of its mask and the mask's index.
+type Placed = (i32, i32, u32);
+
+/// The glyph masks of the CPU backend.
+#[derive(Default)]
+pub(crate) struct TextCache {
+    /// Index into `masks`. `None`: the glyph has no pixels.
+    index: FastMap<GlyphKey, Option<u32>>,
+    masks: Vec<GlyphMask>,
+    bytes: usize,
+    /// Scratch: the glyphs of one line.
+    line: Vec<Placed>,
+}
+
+fn div255(v: u32) -> u32 {
+    (v + 127) / 255
+}
+
+/// Straight 0xAARRGGBB times `coverage` (0..=255), premultiplied.
+fn premultiplied(color: u32, coverage: u32) -> u32 {
+    let a = div255((color >> 24) * coverage);
+    let channel = |shift: u32| div255(((color >> shift) & 0xFF) * a) << shift;
+    a << 24 | channel(16) | channel(8) | channel(0)
+}
+
+impl TextCache {
+    pub fn len(&self) -> usize {
+        self.masks.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.index.clear();
+        self.masks.clear();
+        self.bytes = 0;
+    }
+
+    /// Call once per frame: keeps the cache within its budget.
+    pub fn begin_frame(&mut self) {
+        if self.bytes > BUDGET {
+            self.clear();
+        }
+    }
+
+    fn mask(&mut self, key: GlyphKey, fonts: &FontCollection) -> Option<u32> {
+        if let Some(i) = self.index.get(&key) {
+            return *i;
+        }
+        let i = glyph::rasterize(fonts, &key, MAX_GLYPH).map(|m| {
+            self.bytes += m.pixels.len() * 4;
+            self.masks.push(m);
+            self.masks.len() as u32 - 1
+        });
+        self.index.insert(key, i);
+        i
+    }
+
+    /// Draw a run of glyphs. `lcd`: the target is opaque, so LCD text can be
+    /// drawn as such. `size`: the target in pixels. The images this makes are
+    /// added to `keep`: they must live until the canvas is flushed.
+    ///
+    /// # Safety
+    /// `ctx` must be a live fatmap canvas.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn draw(
+        &mut self,
+        ctx: *mut fm::fm2d_ctx,
+        fonts: &FontCollection,
+        color: u32,
+        glyphs: &[GlyphInstance],
+        render: &TextRender,
+        scale: f32,
+        lcd: bool,
+        size: (u32, u32),
+        keep: &mut Vec<Surface>,
+    ) {
+        let gamma = gamma_table(coverage_gamma(color, render.contrast));
+        let mut line = std::mem::take(&mut self.line);
+        let mut run = GlyphRun::new(render, scale, lcd);
+        let is_lcd = run.is_lcd();
+        let mut rest = glyphs;
+        while let Some(first) = rest.first() {
+            // one image per line: the glyphs on one pixel row
+            let row = run.place(first).1[1];
+            let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+            let mut count = 0;
+            line.clear();
+            for g in rest {
+                let (key, [x, y]) = run.place(g);
+                if y != row {
+                    break;
+                }
+                count += 1;
+                let Some(i) = self.mask(key, fonts) else { continue };
+                let m = &self.masks[i as usize];
+                let (x, y) = (x + m.offset[0], y + m.offset[1]);
+                let b = &mut bounds;
+                *b = [b[0].min(x), b[1].min(y), b[2].max(x + m.width as i32), b[3].max(y + m.height as i32)];
+                line.push((x, y, i));
+            }
+            rest = &rest[count..];
+            // only the part inside the target
+            let b = [bounds[0].max(0), bounds[1].max(0), bounds[2].min(size.0 as i32), bounds[3].min(size.1 as i32)];
+            if b[2] <= b[0] || b[3] <= b[1] {
+                continue;
+            }
+            let images = if is_lcd { self.blend_lcd(&line, b, color, &gamma) } else { [Some((self.blend_gray(&line, b, color, &gamma), fm::FM_OP_SRC_OVER)), None] };
+            unsafe {
+                fm::fm2d_save(ctx);
+                fm::fm2d_reset_transform(ctx);
+                for (image, op) in images.into_iter().flatten() {
+                    fm::fm2d_set_composite_op(ctx, op);
+                    fm::fm2d_draw_image(ctx, image.raw_const(), b[0] as f32, b[1] as f32);
+                    keep.push(image);
+                }
+                fm::fm2d_restore(ctx);
+            }
+        }
+        self.line = line;
+    }
+
+    /// Call `pixel(target index, mask pixel)` for every pixel of the line's
+    /// glyphs inside `b`. The target is `b` wide, rows `stride` apart.
+    fn each_pixel(&self, line: &[Placed], b: [i32; 4], stride: usize, mut pixel: impl FnMut(usize, u32)) {
+        for &(x, y, i) in line {
+            let m = &self.masks[i as usize];
+            let (x0, x1) = (x.max(b[0]), (x + m.width as i32).min(b[2]));
+            for ty in y.max(b[1])..(y + m.height as i32).min(b[3]) {
+                let from = (ty - y) as usize * m.width as usize;
+                let to = (ty - b[1]) as usize * stride;
+                for tx in x0..x1 {
+                    pixel(to + (tx - b[0]) as usize, m.pixels[from + (tx - x) as usize]);
+                }
+            }
+        }
+    }
+
+    /// The line in its color, premultiplied: drawn with source-over.
+    fn blend_gray(&self, line: &[Placed], b: [i32; 4], color: u32, gamma: &[u8; 256]) -> Surface {
+        let mut image = Surface::new((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
+        image.clear(0);
+        let mut table = [0u32; 256];
+        for (coverage, v) in table.iter_mut().enumerate() {
+            *v = premultiplied(color, gamma[coverage] as u32);
+        }
+        let (pixels, stride) = image.pixels_mut();
+        self.each_pixel(line, b, stride as usize, |at, mask| {
+            let src = table[(mask >> 24) as usize];
+            let dst = pixels[at];
+            // glyphs that overlap: the second one goes over the first
+            let keep = 255 - (src >> 24);
+            let over = |shift: u32| (((src >> shift) & 0xFF) + div255(((dst >> shift) & 0xFF) * keep)) << shift;
+            pixels[at] = if dst == 0 { src } else { over(24) | over(16) | over(8) | over(0) };
+        });
+        image
+    }
+
+    /// The line as two images: what is left of the target per channel
+    /// (multiply), then the color to add.
+    fn blend_lcd(&self, line: &[Placed], b: [i32; 4], color: u32, gamma: &[u8; 256]) -> [Option<(Surface, i32)>; 2] {
+        let (w, h) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
+        let (mut left, mut add) = (Surface::new(w, h), Surface::new(w, h));
+        left.clear(0xFFFF_FFFF);
+        add.clear(0);
+        let alpha = color >> 24;
+        let (left_px, stride) = left.pixels_mut();
+        let (add_px, _) = add.pixels_mut();
+        self.each_pixel(line, b, stride as usize, |at, mask| {
+            if mask & 0x00FF_FFFF == 0 {
+                return;
+            }
+            let (mut l, mut a, mut most) = (0xFF00_0000, 0, 0);
+            for shift in [16, 8, 0] {
+                let covered = div255(alpha * gamma[((mask >> shift) & 0xFF) as usize] as u32);
+                let keep = 255 - covered;
+                let added = div255(((add_px[at] >> shift) & 0xFF) * keep) + div255(((color >> shift) & 0xFF) * covered);
+                l |= div255(((left_px[at] >> shift) & 0xFF) * keep) << shift;
+                a |= added << shift;
+                most = most.max(added);
+            }
+            left_px[at] = l;
+            // a premultiplied pixel needs an alpha that is at least each channel
+            add_px[at] = a | most << 24;
+        });
+        [Some((left, fm::FM_OP_MULTIPLY)), Some((add, fm::FM_OP_LIGHTER))]
+    }
+}

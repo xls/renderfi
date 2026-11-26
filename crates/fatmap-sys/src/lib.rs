@@ -32,7 +32,9 @@ pub const FM3D_LEQUAL: c_int = 3;
 pub const FM3D_DEPTH_ZERO_ONE: c_int = 1;
 
 pub const FM_OP_SRC_OVER: c_int = 0;
+pub const FM_OP_LIGHTER: c_int = 8;
 pub const FM_OP_COPY: c_int = 9;
+pub const FM_OP_MULTIPLY: c_int = 12;
 
 #[repr(C)]
 #[derive(Debug)]

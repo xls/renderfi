@@ -68,6 +68,9 @@ pub struct VulkanOptions {
     pub validation: Option<bool>,
     /// Atlas page size and budget.
     pub builder: BuilderOptions,
+    /// LCD text (a blend per color channel). `None`: on when the GPU has
+    /// dual-source blending. `Some(false)`: LCD text is drawn gray.
+    pub lcd_text: Option<bool>,
 }
 
 /// Numbers of the last frame.
@@ -165,7 +168,7 @@ impl VulkanRenderer {
     /// Load Vulkan and make a device. Needs no window.
     pub fn new(options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
-        let gpu = Arc::new(Gpu::new(validation)?);
+        let gpu = Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?);
         // Start with null handles: if a step fails, `Drop` frees what exists.
         let mut r = VulkanRenderer {
             gpu,
@@ -287,6 +290,12 @@ impl VulkanRenderer {
     /// Name of the GPU in use.
     pub fn device_name(&self) -> &str {
         &self.gpu.device_name
+    }
+
+    /// True when LCD text is drawn as such (on opaque targets): the GPU has
+    /// dual-source blending. Otherwise it is drawn with gray smoothing.
+    pub fn lcd_text(&self) -> bool {
+        self.gpu.dual_source
     }
 
     /// True when the validation layer is on and prints messages.
@@ -416,6 +425,8 @@ impl VulkanRenderer {
         let f = &gpu.fns;
         let cmd = self.slots[slot].cmd;
 
+        // LCD text needs a blend per channel and an opaque target
+        self.builder.set_lcd(gpu.dual_source && clear >> 24 == 0xFF);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
         let t0 = Instant::now();
@@ -659,17 +670,7 @@ impl VulkanRenderer {
             ..Default::default()
         };
         let multisample = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: VK_SAMPLE_COUNT_1_BIT, ..Default::default() };
-        // premultiplied source-over, for color and alpha
-        let blend_attachment = VkPipelineColorBlendAttachmentState {
-            blendEnable: 1,
-            srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
-            dstColorBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            colorBlendOp: VK_BLEND_OP_ADD,
-            srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
-            dstAlphaBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            alphaBlendOp: VK_BLEND_OP_ADD,
-            colorWriteMask: VK_COLOR_COMPONENT_RGBA,
-        };
+        let blend_attachment = self.blend_state();
         let blend = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: &blend_attachment, ..Default::default() };
         let dynamic_states = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR];
         let dynamic = VkPipelineDynamicStateCreateInfo { dynamicStateCount: 2, pDynamicStates: dynamic_states.as_ptr(), ..Default::default() };
@@ -694,6 +695,30 @@ impl VulkanRenderer {
         })?;
         self.pipelines.push((format, pipeline));
         Ok(pipeline)
+    }
+}
+
+impl VulkanRenderer {
+    /// Premultiplied source-over, for color and alpha. With dual-source
+    /// blending the shader's second output says how much of the target each
+    /// channel loses (LCD text has one coverage per channel); for all else
+    /// it is the alpha, so both states blend the same.
+    fn blend_state(&self) -> VkPipelineColorBlendAttachmentState {
+        let (color, alpha) = if self.gpu.dual_source {
+            (VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA)
+        } else {
+            (VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+        };
+        VkPipelineColorBlendAttachmentState {
+            blendEnable: 1,
+            srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
+            dstColorBlendFactor: color,
+            colorBlendOp: VK_BLEND_OP_ADD,
+            srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
+            dstAlphaBlendFactor: alpha,
+            alphaBlendOp: VK_BLEND_OP_ADD,
+            colorWriteMask: VK_COLOR_COMPONENT_RGBA,
+        }
     }
 }
 

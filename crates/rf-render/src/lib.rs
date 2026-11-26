@@ -6,11 +6,14 @@
 //! glyphs into atlas draws.
 
 mod fatmap;
+mod fatmap_text;
+pub mod glyph;
 pub mod gpu;
 pub mod shadow;
 pub mod soft3d;
 
 pub use fatmap::{FatmapRenderer, Surface};
+pub use glyph::{Smoothing, SubpixelOrder, TextRender};
 
 use rf_text::{FontId, GlyphId};
 use std::sync::Arc;
@@ -199,7 +202,7 @@ pub struct StrokeStyle {
 pub enum Cmd {
     Rect { rect: Rect, radius: f32, fill: Fill },
     Border { rect: Rect, radius: f32, width: f32, color: u32 },
-    Glyphs { color: u32, glyphs: Vec<GlyphInstance> },
+    Glyphs { color: u32, glyphs: Vec<GlyphInstance>, render: TextRender },
     /// A vector path (SVG icons, canvas drawing). Fill first, then stroke.
     Path {
         path: Arc<Path>,
@@ -242,9 +245,13 @@ impl DisplayList {
             self.cmds.push(Cmd::Border { rect, radius, width, color });
         }
     }
+    /// Glyphs drawn the default way: hinted, gray smoothing.
     pub fn glyphs(&mut self, color: u32, glyphs: Vec<GlyphInstance>) {
+        self.glyphs_with(color, glyphs, TextRender::default());
+    }
+    pub fn glyphs_with(&mut self, color: u32, glyphs: Vec<GlyphInstance>, render: TextRender) {
         if color >> 24 != 0 && !glyphs.is_empty() {
-            self.cmds.push(Cmd::Glyphs { color, glyphs });
+            self.cmds.push(Cmd::Glyphs { color, glyphs, render });
         }
     }
     pub fn path(&mut self, path: Arc<Path>, transform: Transform, fill: Option<(Paint, FillRule)>, stroke: Option<(Paint, StrokeStyle)>) {

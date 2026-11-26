@@ -16,12 +16,17 @@ layout(location = 7) flat in float v_clip_radius;
 layout(location = 8) flat in uint v_kind;
 layout(location = 9) flat in ivec2 v_texel;
 
-layout(location = 0) out vec4 out_color;
+// Dual-source blending: target = out_color + target * (1 - out_blend), per
+// channel. For everything but LCD text out_blend is the alpha in every
+// channel, which is plain premultiplied source-over.
+layout(location = 0, index = 0) out vec4 out_color;
+layout(location = 0, index = 1) out vec4 out_blend;
 
 const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
 const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
+const uint KIND_LCD = 5u;
 
 
 
@@ -96,9 +101,28 @@ float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
     return clamp(value, 0.0, 1.0);
 }
 
+// LCD text (see rf-render/src/glyph.rs): the color page holds the coverage of
+// each color channel. `gamma` is the coverage exponent, 0 for none.
+void lcd_text(ivec2 texel, vec4 tint, float gamma, out vec4 color, out vec4 blend) {
+    vec3 coverage = texelFetch(u_color, texel, 0).rgb;
+    if (gamma > 0.0) {
+        coverage = pow(coverage, vec3(gamma));
+    }
+    // the alpha channel of the target follows the green (middle) stripe
+    color = tint * coverage.rgbg;
+    blend = tint.a * coverage.rgbg;
+}
+
+// Gray text and path masks: one coverage value from the mask page.
+float mask_coverage(ivec2 texel, float gamma) {
+    float coverage = texelFetch(u_mask, texel, 0).r;
+    return gamma > 0.0 ? pow(coverage, gamma) : coverage;
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy; // the pixel center
     vec4 color;
+    vec4 blend;
     if (v_kind == KIND_RECT) {
         float radius = v_shape.x;
         float width = v_shape.y;
@@ -113,7 +137,9 @@ void main() {
         vec4 border = v_border * (outer - inner);
         color = border + fill * (1.0 - border.a); // border over fill
     } else if (v_kind == KIND_MASK) {
-        color = v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r;
+        color = v_color0 * mask_coverage(ivec2(p) + v_texel, v_shape.x);
+    } else if (v_kind == KIND_LCD) {
+        lcd_text(ivec2(p) + v_texel, v_color0, v_shape.x, color, blend);
     } else if (v_kind == KIND_SHADOW) {
         float sigma = v_shape.y;
         float reach = 3.0 * sigma + 1.0;
@@ -122,5 +148,9 @@ void main() {
         color = texelFetch(u_color, ivec2(p) + v_texel, 0);
     }
     float clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    if (v_kind != KIND_LCD) {
+        blend = color.aaaa;
+    }
     out_color = color * clip;
+    out_blend = blend * clip;
 }

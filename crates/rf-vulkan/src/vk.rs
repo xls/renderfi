@@ -183,6 +183,8 @@ pub const VK_VERTEX_INPUT_RATE_INSTANCE: i32 = 1;
 
 pub const VK_BLEND_FACTOR_ONE: i32 = 1;
 pub const VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: i32 = 7;
+pub const VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR: i32 = 16;
+pub const VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA: i32 = 18;
 pub const VK_BLEND_OP_ADD: i32 = 0;
 pub const VK_COLOR_COMPONENT_RGBA: VkFlags = 0xF; // R | G | B | A bits
 
@@ -467,8 +469,20 @@ vk_struct!(VkDeviceCreateInfo = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO {
     ppEnabledLayerNames: *const *const c_char,
     enabledExtensionCount: u32,
     ppEnabledExtensionNames: *const *const c_char,
-    pEnabledFeatures: *const c_void,
+    pEnabledFeatures: *const VkPhysicalDeviceFeatures,
 });
+/// `VkPhysicalDeviceFeatures`: 55 `VkBool32` in the order of the Vulkan
+/// header. Only the ones named here are used.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkPhysicalDeviceFeatures(pub [VkBool32; 55]);
+impl Default for VkPhysicalDeviceFeatures {
+    fn default() -> Self {
+        VkPhysicalDeviceFeatures([0; 55])
+    }
+}
+/// Index of `dualSrcBlend` in `VkPhysicalDeviceFeatures`.
+pub const VK_FEATURE_DUAL_SRC_BLEND: usize = 7;
 vk_struct!(VkPhysicalDeviceDynamicRenderingFeatures = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES {
     sType: VkStructureType,
     pNext: *mut c_void,
@@ -932,6 +946,7 @@ vk_functions!(
         vkDestroyInstance(instance: VkInstance, pAllocator: *const VkAllocationCallbacks);
         vkEnumeratePhysicalDevices(instance: VkInstance, pPhysicalDeviceCount: *mut u32, pPhysicalDevices: *mut VkPhysicalDevice) -> VkResult;
         vkGetPhysicalDeviceProperties(physicalDevice: VkPhysicalDevice, pProperties: *mut VkPhysicalDeviceProperties);
+        vkGetPhysicalDeviceFeatures(physicalDevice: VkPhysicalDevice, pFeatures: *mut VkPhysicalDeviceFeatures);
         vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice: VkPhysicalDevice, pQueueFamilyPropertyCount: *mut u32, pQueueFamilyProperties: *mut VkQueueFamilyProperties);
         vkGetPhysicalDeviceMemoryProperties(physicalDevice: VkPhysicalDevice, pMemoryProperties: *mut VkPhysicalDeviceMemoryProperties);
         vkEnumerateDeviceExtensionProperties(physicalDevice: VkPhysicalDevice, pLayerName: *const c_char, pPropertyCount: *mut u32, pProperties: *mut VkExtensionProperties) -> VkResult;

@@ -145,10 +145,11 @@ fn glyphs_are_cached_and_snapped() {
 
 #[test]
 fn glyph_pixels_match_fatmap() {
-    // one glyph at a whole-pixel position: the atlas sprite is what fatmap draws
+    // both backends take a glyph's pixels from `crate::glyph`: with no
+    // contrast (plain coverage) the atlas sprite is what fatmap draws
     let (fonts, font) = fonts();
     let mut dl = DisplayList::new();
-    dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "g", 5.0, 20.0, 18.0));
+    dl.glyphs_with(0xFFFF_FFFF, text(&fonts, font, "g", 5.3, 20.0, 18.0), crate::TextRender { contrast: 0.0, ..Default::default() });
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &fonts, 32, 32, 1.0);
     let i = f.instances[0];

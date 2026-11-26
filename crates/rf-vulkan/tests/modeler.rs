@@ -63,7 +63,7 @@ fn report(list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, s
     let build = median(build);
     eprintln!(
         "modeler {width}x{height} (scale {scale}): {} cmds -> {} instances, {} clips, {} draw call(s), {} KiB uploaded per frame\n\
-         \x20 first frame: {} us total ({} sprites drawn, {} KiB of atlas uploaded)\n\
+         \x20 first frame: {} us total ({} sprites drawn in {} us, of which {} glyphs in {} us; {} KiB of atlas uploaded)\n\
          \x20 steady frame (median of {frames}): CPU batching {} us | upload + record {} us | submit + GPU until done {} us | whole frame {} us\n\
          \x20 fatmap (CPU, all cores) for the same list: {} us",
         list.cmds.len(),
@@ -73,6 +73,9 @@ fn report(list: &DisplayList, fonts: &FontCollection, width: u32, height: u32, s
         s.buffer_bytes / 1024,
         first_micros,
         first_stats.build.sprites_drawn,
+        first_stats.build.micros,
+        first_stats.build.glyphs_drawn,
+        first_stats.build.glyph_micros,
         first_stats.atlas_bytes / 1024,
         build,
         median(record),

@@ -38,9 +38,7 @@
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
 //!   rounded clip keeps its round corners; outer rounded clips act as plain
 //!   rectangles.
-//! - Glyphs sit at 4 positions per pixel along x, so text edges can differ
-//!   from fatmap by a fraction of a pixel. Overlapping glyphs of one run blend
-//!   twice where fatmap fills them once.
+//! - Text: see `crate::glyph`. LCD text needs `Builder::set_lcd`.
 
 mod atlas;
 mod sprites;
@@ -50,7 +48,8 @@ pub use atlas::{Atlas, Page, PageFormat, Region};
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, Paint, Rect, Surface};
 use rf_text::FontCollection;
-use sprites::{GlyphKey, PathPart, Sprites, split_subpixel};
+use crate::glyph::{GlyphRun, coverage_gamma};
+use sprites::{PathPart, Sprites};
 
 /// A solid or gradient rectangle with optional round corners and border.
 pub const KIND_RECT: u32 = 0;
@@ -61,6 +60,11 @@ pub const KIND_COLOR: u32 = 2;
 /// A blurred rounded box: `rect` is the box grown by `shadow::reach`,
 /// `radius` its corner radius and `border_width` the Gaussian sigma.
 pub const KIND_SHADOW: u32 = 3;
+
+/// A glyph from a color page that holds the coverage of each color channel
+/// (LCD text), tinted with `color0`. Needs a blend per channel: see
+/// [`Builder::set_lcd`].
+pub const KIND_LCD: u32 = 5;
 
 /// "This batch uses no page of this format."
 pub const NO_PAGE: u32 = u32::MAX;
@@ -74,7 +78,8 @@ pub const NO_PAGE: u32 = u32::MAX;
 pub struct Instance {
     /// x0, y0, x1, y1 in device pixels.
     pub rect: [f32; 4],
-    /// Corner radius in device pixels (rectangles only).
+    /// Corner radius in device pixels (rectangles). For glyphs: the exponent
+    /// applied to the coverage (`glyph::coverage_gamma`), 0 = none.
     pub radius: f32,
     /// Border width in device pixels, 0 = no border (rectangles only).
     pub border_width: f32,
@@ -85,7 +90,7 @@ pub struct Instance {
     pub border_color: u32,
     /// Index into [`Frame::clips`].
     pub clip: u32,
-    /// `KIND_RECT`, `KIND_MASK` or `KIND_COLOR`.
+    /// One of the `KIND_*` constants.
     pub kind: u32,
     /// Top left texel of the sprite in its atlas page. One texel is one pixel.
     pub uv: [u16; 2],
@@ -153,6 +158,9 @@ pub struct BuildStats {
     pub clips: usize,
     /// Sprites drawn by fatmap in this frame (0 in a steady frame).
     pub sprites_drawn: usize,
+    /// Glyphs among `sprites_drawn`, and the time to draw them.
+    pub glyphs_drawn: usize,
+    pub glyph_micros: u128,
     /// Times the atlas was dropped because it was over budget.
     pub atlas_resets: usize,
     pub micros: u128,
@@ -169,6 +177,8 @@ pub struct Builder {
     clip_stack: Vec<u32>,
     /// Scratch list for the sprites of one path.
     path_sprites: Vec<(Region, [i32; 2])>,
+    /// The backend can draw `KIND_LCD` into the next target.
+    lcd: bool,
     stats: BuildStats,
 }
 
@@ -184,6 +194,7 @@ impl Builder {
             batches: Vec::new(),
             clip_stack: Vec::new(),
             path_sprites: Vec::new(),
+            lcd: false,
             stats: BuildStats::default(),
         }
     }
@@ -209,6 +220,14 @@ impl Builder {
     /// Drop sprites made from fonts (call after fonts were unloaded).
     pub fn clear_fonts(&mut self) {
         self.sprites.clear_fonts();
+    }
+
+    /// Allow LCD text (`KIND_LCD`) in the next frames. A backend turns it on
+    /// when it blends each color channel with its own coverage (dual-source
+    /// blending, see shaders/ui.frag) and the target is opaque. Off (the
+    /// default): LCD text is drawn with gray smoothing.
+    pub fn set_lcd(&mut self, on: bool) {
+        self.lcd = on;
     }
 
     /// Build the frame for a `width x height` target in device pixels.
@@ -266,14 +285,16 @@ impl Builder {
                         }
                     }
                 }
-                Cmd::Glyphs { color, glyphs } => {
+                Cmd::Glyphs { color, glyphs, render } => {
+                    let gamma = coverage_gamma(*color, render.contrast);
+                    // the shader skips the exponent when it is 0
+                    let gamma = if gamma == 1.0 { 0.0 } else { gamma };
+                    let mut run = GlyphRun::new(render, scale, self.lcd);
+                    let kind = if run.is_lcd() { KIND_LCD } else { KIND_MASK };
                     for g in glyphs {
-                        let (x, sub_x) = split_subpixel(g.x * scale);
-                        // the baseline is snapped to the pixel grid, like fatmap does
-                        let y = (g.y * scale).round() as i32;
-                        let key = GlyphKey { font: g.font, glyph: g.glyph, size: (g.size * scale).to_bits(), sub_x };
+                        let (key, [x, y]) = run.place(g);
                         let s = self.sprites.glyph(key, fonts);
-                        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, *color);
+                        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], kind, *color, gamma);
                     }
                 }
                 Cmd::Path { path, transform, fill, stroke } => {
@@ -349,7 +370,10 @@ impl Builder {
                 }
             }
         }
+        let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         self.stats = BuildStats {
+            glyphs_drawn,
+            glyph_micros,
             instances: self.instances.len(),
             batches: self.batches.len(),
             clips: self.clips.len(),
@@ -401,14 +425,16 @@ impl Builder {
         true
     }
 
-    fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32) {
+    /// `gamma`: the coverage exponent of a glyph, 0 for none.
+    fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32, gamma: f32) {
         if region.width == 0 {
             return;
         }
         let (x, y) = (at[0] as f32, at[1] as f32);
-        let format = if kind == KIND_COLOR { PageFormat::Bgra8 } else { PageFormat::A8 };
+        let format = if kind == KIND_MASK { PageFormat::A8 } else { PageFormat::Bgra8 };
         let instance = Instance {
             rect: [x, y, x + region.width as f32, y + region.height as f32],
+            radius: gamma,
             color0: color,
             kind,
             uv: [region.x as u16, region.y as u16],
@@ -419,7 +445,7 @@ impl Builder {
 
     fn push_sprites(&mut self, sprites: &mut Vec<(Region, [i32; 2])>, kind: u32, color: u32) {
         for (region, at) in sprites.drain(..) {
-            self.push_sprite(region, at, kind, color);
+            self.push_sprite(region, at, kind, color, 0.0);
         }
     }
 }

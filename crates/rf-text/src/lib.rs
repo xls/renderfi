@@ -19,9 +19,12 @@ mod cff;
 mod font;
 mod glyf;
 mod gsub;
+mod hint;
 mod kern;
 mod layout;
 mod reader;
+
+pub use hint::{Fit, Zone, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct GlyphId(pub u16);
@@ -154,6 +157,17 @@ impl Font {
             };
         }
         glyf::outline(&self.data, &self.info, glyph.0, sink)
+    }
+    /// Like [`Font::outline`], fitted to the pixel grid of one size: light
+    /// hinting (only `y` moves) and wider stems. See [`Fit`]. The result
+    /// is still in font units.
+    pub fn outline_fitted(&self, glyph: GlyphId, fit: &Fit, sink: &mut dyn OutlineSink) -> bool {
+        hint::outline_fitted(self, glyph, fit, sink)
+    }
+    /// The heights that hinting aligns to. Measured from the outlines on
+    /// first use, then kept.
+    pub fn zones(&self) -> &Zones {
+        self.info.zones.get_or_init(|| hint::find_zones(self))
     }
     /// Feature bits (`gsub::FEAT_*`) this font has substitution lookups for.
     pub(crate) fn gsub_features(&self) -> u8 {
