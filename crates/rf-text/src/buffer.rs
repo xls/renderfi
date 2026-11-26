@@ -88,6 +88,13 @@ impl RichText {
         }
     }
 
+    /// Append a line break, in the style before it (a line break shows no
+    /// style; this keeps a run that goes on in the next line whole).
+    pub fn push_break(&mut self) {
+        let attrs = self.runs.last().map(|r| r.1.clone()).unwrap_or_default();
+        self.push("\n", &attrs);
+    }
+
     /// Append rich text.
     pub fn push_rich(&mut self, other: &RichText) {
         if other.runs.is_empty() {
@@ -277,7 +284,7 @@ impl TextBuffer {
             let end = start + p.text.len();
             out.push_rich(&p.slice(a.max(start) - start, b.min(end).max(a.max(start)) - start));
             if b > end && a <= end {
-                out.push("\n", &Attrs::default());
+                out.push_break();
             }
         }
         out.tidy();
@@ -375,7 +382,7 @@ impl TextBuffer {
         let mut text = RichText::default();
         for (n, (start, p)) in self.paragraphs_from(first).take(last + 1 - first).enumerate() {
             if n > 0 {
-                text.push("\n", &Attrs::default());
+                text.push_break();
             }
             let mut p = p.clone();
             let end = start + p.text.len();
@@ -419,7 +426,8 @@ mod tests {
         b.restyle(6, 14, &|a| a.bold = true);
         assert!(b.is_rich());
         let r = b.slice_rich(0, b.len());
-        assert_eq!(r.runs, vec![(6, Attrs::default()), (11, bold()), (12, Attrs::default()), (14, bold()), (16, Attrs::default())]);
+        // (the line break takes the style before it)
+        assert_eq!(r.runs, vec![(6, Attrs::default()), (14, bold()), (16, Attrs::default())]);
         // typing inside a bold run with its style keeps one run
         b.replace(8, 8, &{
             let mut t = RichText::default();

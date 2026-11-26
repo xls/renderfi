@@ -2837,3 +2837,262 @@ fn text_fields_step_over_grapheme_clusters() {
         }
     }
 }
+
+// ---- text fields: gaps closed ------------------------------------------------
+
+/// A click in a textarea inside two scrolled containers, then inside moved
+/// and scaled boxes, lands on the character drawn under the pointer.
+#[test]
+fn field_hit_tests_through_scrolled_and_transformed_containers() {
+    let field = r#"<textarea id="t" style="width: 200; height: 90; font-size: 10; line-height: 1.5; font-family: mono; flex-shrink: 0"/>"#;
+    let scrolled = format!(
+        r#"<box style="width: 400; height: 300; flex-direction: column">
+             <box id="outer" style="height: 100; overflow: scroll; flex-direction: column; flex-shrink: 0">
+               <box style="height: 200; flex-shrink: 0"/>
+               <box id="inner" style="height: 120; overflow: scroll; flex-direction: column; flex-shrink: 0">
+                 <box style="height: 150; flex-shrink: 0"/>
+                 {field}
+               </box>
+             </box>
+           </box>"#
+    );
+    let moved = format!(r#"<box style="width: 400; height: 300; flex-direction: column"><box style="transform: translate(30px, 20px); flex-shrink: 0">{field}</box></box>"#);
+    let scaled = format!(r#"<box style="width: 400; height: 300; flex-direction: column"><box style="transform: scale(2); transform-origin: 0 0; flex-shrink: 0">{field}</box></box>"#);
+    // (markup, scrolls to set, where content point (x, y) of the field is drawn)
+    type Map = fn(f32, f32) -> (f32, f32);
+    type Case<'a> = (&'a str, &'a [(&'a str, f32)], Map);
+    let cases: [Case; 3] = [
+        (&scrolled, &[("outer", 180.0), ("inner", 100.0)], |x, y| (x, y - 280.0)),
+        (&moved, &[], |x, y| (x + 30.0, y + 20.0)),
+        (&scaled, &[], |x, y| (x * 2.0, y * 2.0)),
+    ];
+    for (markup, scrolls, map) in cases {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(markup).unwrap();
+        ui.set_root(root).unwrap();
+        let t = ui.find("t").unwrap();
+        ui.set(t, "text", "abcdefgh\nijklmnop\nqrstuvwx").unwrap();
+        ui.update(400.0, 300.0);
+        for &(id, y) in scrolls {
+            let n = ui.find(id).unwrap();
+            ui.set_scroll_offset(n, 0.0, y);
+            assert_eq!(ui.scroll_offset(n).1, y);
+        }
+        ui.update(400.0, 300.0);
+        let l = ui.layout(t).unwrap();
+        let (c, b) = (l.content, l.field.clone().unwrap());
+        // nearer the right side of "l" (offsets 12 to 13), second line
+        let (x0, top, h) = b.caret(12);
+        let (x1, _, _) = b.caret(13);
+        let (px, py) = map(c.x + (x0 * 0.3 + x1 * 0.7), c.y + top + h * 0.5);
+        ui.input(Input::PointerDown { x: px, y: py, button: PointerButton::Primary, mods: NONE });
+        ui.input(Input::PointerUp { x: px, y: py, button: PointerButton::Primary });
+        assert_eq!(ui.editing(), Some(t), "{markup}");
+        assert_eq!(caret(&ui), 13, "{markup}");
+        // the IME window goes where the caret is drawn
+        let ime = ui.ime_area().unwrap();
+        let (ex, ey) = map(c.x + x1, c.y + top);
+        assert!((ime.x - ex).abs() < 0.5 && (ime.y - ey).abs() < 0.5, "{markup}: {ime:?} vs {ex} {ey}");
+        // a drag down to the last line extends the selection there
+        let (_, last) = map(c.x, c.y + top + h * 1.5);
+        ui.set_time(5.0); // (not a double click)
+        ui.input(Input::PointerDown { x: px, y: py, button: PointerButton::Primary, mods: NONE });
+        ui.input(Input::PointerMove { x: px, y: last });
+        assert_eq!(ui.selection().unwrap().2, 22, "{markup}: the drag reaches the third line");
+        ui.input(Input::PointerUp { x: px, y: last, button: PointerButton::Primary });
+    }
+}
+
+#[test]
+fn drag_selection_scroll_speed_is_a_setting() {
+    // how far the field scrolls in 0.2 s with the pointer 30 px below it
+    let scrolled = |speed: Option<(f32, f32)>| {
+        let mut ui = Ui::with_threads(1);
+        let text: Vec<String> = (0..200).map(|i| format!("line {i}")).collect();
+        let a = textarea(&mut ui, &text.join("\n"), "");
+        if let Some((base, per_px)) = speed {
+            ui.set_drag_scroll_speed(base, per_px);
+        }
+        let c = ui.layout(a).unwrap().content;
+        ui.input(Input::PointerDown { x: c.x + 2.0, y: c.y + 2.0, button: PointerButton::Primary, mods: NONE });
+        ui.input(Input::PointerMove { x: c.x + 2.0, y: c.y + c.height + 30.0 });
+        ui.update(400.0, 300.0);
+        for i in 1..=4 {
+            ui.set_time(i as f64 * 0.05);
+            ui.update(400.0, 300.0);
+        }
+        ui.scroll_offset(a).1
+    };
+    let normal = scrolled(None);
+    assert!((normal - 0.2 * (60.0 + 30.0 * 10.0)).abs() < 1.0, "default: 60 px/s + 10 per px out ({normal})");
+    let fast = scrolled(Some((200.0, 20.0)));
+    assert!((fast - 0.2 * (200.0 + 30.0 * 20.0)).abs() < 1.0, "{fast}");
+    assert_eq!(scrolled(Some((0.0, 0.0))), 0.0, "zero: no scrolling");
+}
+
+#[test]
+fn textarea_markup_content_keeps_its_line_breaks() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup("<box><textarea id=\"t\">\nfirst line\n  indented &lt;b&gt;\n\nlast</textarea><input id=\"i\" text=\"x\"/></box>").unwrap();
+    ui.set_root(root).unwrap();
+    let t = ui.find("t").unwrap();
+    assert_eq!(text_of(&ui, t), "first line\n  indented <b>\n\nlast");
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(t).unwrap().field.clone().unwrap().len(), 4, "one paragraph per line");
+}
+
+/// A long text is not copied into the `text` property at each key; `get`
+/// and the end of the edit still see the new text, and the app still wins
+/// when it sets the text.
+#[test]
+fn long_text_is_written_to_the_property_lazily() {
+    let mut ui = Ui::with_threads(1);
+    let text: String = (0..5000).map(|i| format!("line {i} with some words\n")).collect();
+    assert!(text.len() > 64 * 1024);
+    let a = textarea(&mut ui, &text, "");
+    key(&mut ui, Key::End, CTRL);
+    ui.input(Input::Text("!".into()));
+    let raw = |ui: &Ui| ui.context().get_set(a, atoms::TEXT).and_then(Value::as_str).map(str::len);
+    assert_eq!(raw(&ui), Some(text.len()), "the property still holds the old text");
+    assert_eq!(text_of(&ui, a).len(), text.len() + 1, "get sees the new text");
+    assert!(ui.accessibility_tree().is_some());
+    ui.sync_field_text();
+    assert_eq!(raw(&ui), Some(text.len() + 1));
+    ui.input(Input::Text("?".into()));
+    ui.stop_edit();
+    assert_eq!(raw(&ui), Some(text.len() + 2), "stop_edit writes it");
+    // the app sets the text while edits are pending: the app's text wins
+    ui.focus(Some(a));
+    key(&mut ui, Key::End, CTRL);
+    ui.input(Input::Text("x".into()));
+    ui.set(a, "text", "short").unwrap();
+    assert_eq!(text_of(&ui, a), "short");
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(a).unwrap().field.clone().unwrap().text_len, 5);
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), "short", "the old undo steps are gone");
+}
+
+/// Select `a..z` in the edited field (or start editing `n`).
+fn select(ui: &mut Ui, n: NodeId, a: usize, z: usize) {
+    if ui.editing() != Some(n) {
+        ui.focus(Some(n));
+    }
+    let mut e = ui.input.edit.unwrap();
+    (e.anchor, e.caret) = (a, z);
+    ui.input.edit = Some(e);
+}
+
+#[test]
+fn rich_text_styles_split_follow_typing_and_undo() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "hello world", "");
+    ui.set_rich_text(a, true);
+    // select "world" and make it bold with Ctrl+B
+    key(&mut ui, Key::End, CTRL);
+    for _ in 0..5 {
+        key(&mut ui, Key::Left, SHIFT);
+    }
+    let acts = key(&mut ui, Key::Char('b'), CTRL);
+    assert_eq!(acts.len(), 1, "on-change");
+    assert_eq!(ui.field_html(a), "hello <b>world</b>");
+    // typing inside the bold run keeps the style; after plain text it is plain
+    key(&mut ui, Key::Right, NONE);
+    ui.input(Input::Text("s".into()));
+    assert_eq!(ui.field_html(a), "hello <b>worlds</b>");
+    key(&mut ui, Key::Home, NONE);
+    ui.input(Input::Text(">".into()));
+    assert_eq!(ui.field_html(a), "&gt;hello <b>worlds</b>");
+    // a style chosen at the caret is for the next typed text
+    key(&mut ui, Key::Char('i'), CTRL);
+    assert!(ui.field_style(a).italic);
+    ui.input(Input::Text("it".into()));
+    assert_eq!(ui.field_html(a), "&gt;<i>it</i>hello <b>worlds</b>");
+    // toggling a part of a run splits it
+    select(&mut ui, a, 10, 13);
+    assert!(!ui.field_toggle_style(a, FieldStyle::Bold), "all bold: off");
+    assert_eq!(ui.field_html(a), "&gt;<i>it</i>hello <b>w</b>orl<b>ds</b>");
+    // a colour and a link
+    ui.field_set_color(a, Some(0xFFFF_0000));
+    ui.field_set_link(a, Some("https://example.org"));
+    assert_eq!(ui.field_html(a), "&gt;<i>it</i>hello <b>w</b><a href=\"https://example.org\"><span style=\"color: #ff0000\">orl</span></a><b>ds</b>");
+    // undo takes back the link, the colour and the un-bold
+    for _ in 0..3 {
+        key(&mut ui, Key::Char('z'), CTRL);
+    }
+    assert_eq!(ui.field_html(a), "&gt;<i>it</i>hello <b>worlds</b>");
+    assert_eq!(text_of(&ui, a), ">ithello worlds", "the text property is plain text");
+    // a line break inside a run splits it over two paragraphs
+    select(&mut ui, a, 10, 10);
+    key(&mut ui, Key::Enter, NONE);
+    assert_eq!(ui.field_html(a), "&gt;<i>it</i>hello <b>w<br>orlds</b>");
+}
+
+#[test]
+fn rich_text_draws_with_its_styles_and_plain_fields_stay_plain() {
+    use rf_render::Cmd;
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "red and bold", "");
+    let glyph_colors = |ui: &mut Ui| -> Vec<u32> {
+        ui.update(400.0, 300.0);
+        ui.display_list().cmds.iter().filter_map(|c| if let Cmd::Glyphs { color, .. } = c { Some(*color) } else { None }).collect()
+    };
+    ui.stop_edit();
+    assert_eq!(glyph_colors(&mut ui), vec![0xFFFF_FFFF], "a plain field: one run in the node's colour");
+    assert!(!ui.layout(a).unwrap().field.clone().unwrap().colored);
+    select(&mut ui, a, 0, 3);
+    ui.field_set_color(a, Some(0xFFFF_0000));
+    select(&mut ui, a, 8, 12);
+    ui.field_toggle_style(a, FieldStyle::Bold);
+    select(&mut ui, a, 4, 7);
+    ui.field_toggle_style(a, FieldStyle::Underline);
+    ui.stop_edit();
+    let colors = glyph_colors(&mut ui);
+    assert_eq!(colors[0], 0xFFFF_0000, "the red run");
+    assert!(colors.contains(&0xFFFF_FFFF), "the rest in the node's colour");
+    let b = ui.layout(a).unwrap().field.clone().unwrap();
+    assert!(b.colored);
+    let p = b.paragraph(0).unwrap();
+    let font_at = |c: usize| p.layout.glyphs.iter().find(|g| g.cluster == c).unwrap().font;
+    assert_ne!(font_at(9), font_at(5), "bold uses the bold face");
+    // the underline under "and" is a thin rectangle
+    let thin = ui.display_list().cmds.iter().filter(|c| matches!(c, Cmd::Rect { rect, .. } if rect.height == 1.0)).count();
+    assert_eq!(thin, 1);
+    // the node's colour still changes the plain runs
+    ui.set_style(a, "color: #00ff00").unwrap();
+    assert!(glyph_colors(&mut ui).contains(&0xFF00_FF00));
+}
+
+#[test]
+fn rich_text_copy_and_paste_as_html() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "one two", "");
+    ui.set_rich_text(a, true);
+    select(&mut ui, a, 4, 7);
+    ui.field_toggle_style(a, FieldStyle::Bold);
+    key(&mut ui, Key::Char('a'), CTRL);
+    let clip = ui.copy_selection().unwrap();
+    assert_eq!(clip.text, "one two");
+    assert_eq!(clip.html.as_deref(), Some("one <b>two</b>"));
+    // paste HTML from another app at the end (the app read the clipboard)
+    key(&mut ui, Key::End, CTRL);
+    ui.paste(Some(", three\nfour"), Some("<meta charset=utf-8><i>, three</i>\n <p>four</p>"));
+    assert_eq!(text_of(&ui, a), "one two, three\nfour");
+    assert_eq!(ui.field_html(a), "one <b>two</b><i>, three<br></i>four");
+    // a plain field takes only the text, and copies only text
+    let b = textarea(&mut ui, "", "");
+    ui.paste(Some("plain"), Some("<b>rich</b>"));
+    assert_eq!(text_of(&ui, b), "plain");
+    key(&mut ui, Key::Char('a'), CTRL);
+    assert_eq!(ui.copy_selection().unwrap().html, None);
+    // Ctrl+B does nothing in a plain field
+    key(&mut ui, Key::Char('b'), CTRL);
+    assert!(ui.field_rich_text(b).is_plain());
+    // HTML only: the text without its tags
+    key(&mut ui, Key::End, CTRL);
+    ui.paste(None, Some("<b>x</b>&amp;y"));
+    assert_eq!(text_of(&ui, b), "plainx&y");
+    // set and read a whole field as HTML
+    ui.set_field_html(a, "<u>new</u> text");
+    assert_eq!((text_of(&ui, a).as_str(), ui.field_html(a).as_str()), ("new text", "<u>new</u> text"));
+}
