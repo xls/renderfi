@@ -136,6 +136,7 @@ fn value_from_c(v: &RfValue) -> Option<Value> {
             RF_LENGTH_UNIT_PX => Length::px(v.number[0] as f32),
             RF_LENGTH_UNIT_PERCENT => Length::percent(v.number[0] as f32),
             RF_LENGTH_UNIT_AUTO => Length::AUTO,
+            RF_LENGTH_UNIT_CALC => Length::calc(v.number[0] as f32, v.number[1] as f32),
             _ => return None,
         }),
         RF_VALUE_TYPE_EDGES => Value::Edges([v.number[0] as f32, v.number[1] as f32, v.number[2] as f32, v.number[3] as f32]),
@@ -185,10 +186,12 @@ fn value_to_c(v: &Value) -> RfValue {
         Value::Length(l) => {
             o.r#type = RF_VALUE_TYPE_LENGTH;
             o.number[0] = l.value as f64;
+            o.number[1] = l.offset as f64;
             o.unit = match l.unit {
                 LengthUnit::Px => RF_LENGTH_UNIT_PX,
                 LengthUnit::Percent => RF_LENGTH_UNIT_PERCENT,
                 LengthUnit::Auto => RF_LENGTH_UNIT_AUTO,
+                LengthUnit::Calc => RF_LENGTH_UNIT_CALC,
             };
         }
         Value::Edges(e) => {

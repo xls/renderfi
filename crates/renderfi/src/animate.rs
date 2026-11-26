@@ -185,8 +185,11 @@ fn lerp(a: Val, b: Val, t: f32) -> Val {
     match (a, b) {
         (Val::F(x), Val::F(y)) => Val::F(l(x, y)),
         (Val::C(x), Val::C(y)) => Val::C(lerp_color(x, y, t)),
-        (Val::D(Dimension::Px(x)), Val::D(Dimension::Px(y))) => Val::D(Dimension::Px(l(x, y))),
-        (Val::D(Dimension::Percent(x)), Val::D(Dimension::Percent(y))) => Val::D(Dimension::Percent(l(x, y))),
+        // px, % and calc() mix (CSS interpolates them as calc)
+        (Val::D(x), Val::D(y)) if x.linear().is_some() && y.linear().is_some() => {
+            let ((p0, v0), (p1, v1)) = (x.linear().unwrap(), y.linear().unwrap());
+            Val::D(Dimension::from_linear(l(p0, p1), l(v0, v1)))
+        }
         (Val::E(x), Val::E(y)) => Val::E([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])]),
         // different units or auto: switch at the end (CSS: discrete)
         _ => if t < 1.0 { a } else { b },
@@ -365,11 +368,7 @@ fn parse_val(like: Val, text: &str) -> Option<Val> {
     Some(match like {
         Val::F(_) => Val::F(t.strip_suffix("px").unwrap_or(t).parse().ok()?),
         Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
-        Val::D(_) => Val::D(match rf_core::Length::parse(t)? {
-            rf_core::Length { unit: rf_core::LengthUnit::Px, value } => Dimension::Px(value),
-            rf_core::Length { unit: rf_core::LengthUnit::Percent, value } => Dimension::Percent(value),
-            _ => Dimension::Auto,
-        }),
+        Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
     })
 }

@@ -160,6 +160,7 @@ typedef enum RfLengthUnit {
     RF_LENGTH_UNIT_PX = 0, /* Logical pixels. */
     RF_LENGTH_UNIT_PERCENT = 1, /* Percent of the containing block (50 = 50%). */
     RF_LENGTH_UNIT_AUTO = 2, /* Automatic (number ignored). */
+    RF_LENGTH_UNIT_CALC = 3, /* calc(): number[0] percent plus number[1] px. */
     RF_LENGTH_UNIT_MAX_ENUM = 0x7FFFFFFF
 } RfLengthUnit;
 

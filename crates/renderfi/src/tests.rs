@@ -1120,3 +1120,26 @@ fn image_nodes_show_app_pixels_and_follow_updates() {
     ui.render(120, 60, 1.0);
     assert!(ui.take_warnings().iter().any(|w| w.contains("no image named 'view'")));
 }
+
+#[test]
+fn calc_and_negative_offsets() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("app", ":root { --gap: 12px } #a { width: calc(100% - var(--gap) * 2); height: calc(50% + 5px) } #b { margin: -10px 0 0 0; height: 20 }").unwrap();
+    let root = ui
+        .load_markup(r#"<box style="flex-direction: column; height: 100; align-items: flex-start"><box id="a"/><box id="b" style="width: calc(100% / 4)"/><box id="c" style="position: absolute; left: -8; top: calc(100% - 30px); width: 16; height: 16"/></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    assert!(ui.take_warnings().is_empty());
+    let r = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect;
+    let tree = ui.dump_tree();
+    assert_eq!((r("a").width, r("a").height), (176.0, 55.0), "{tree}");
+    assert_eq!((r("b").width, r("b").y), (50.0, 45.0), "negative margin pulls b up\n{tree}");
+    assert_eq!((r("c").x, r("c").y), (-8.0, 70.0), "{tree}");
+    assert!(tree.contains("top=calc(100% - 30px)"), "{tree}");
+    // animating between px and % goes through calc()
+    ui.set(ui.find("b").unwrap(), "transition", "width 1s linear").unwrap();
+    ui.set(ui.find("b").unwrap(), "width", "100%").unwrap();
+    ui.update(200.0, 100.0);
+    assert!(ui.take_warnings().is_empty());
+}

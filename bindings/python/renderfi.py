@@ -107,6 +107,7 @@ RfLengthUnit = ctypes.c_int32
 RF_LENGTH_UNIT_PX = 0
 RF_LENGTH_UNIT_PERCENT = 1
 RF_LENGTH_UNIT_AUTO = 2
+RF_LENGTH_UNIT_CALC = 3
 
 RfPropertyFlags = ctypes.c_uint32
 RF_PROPERTY_LAYOUT_BIT = 1

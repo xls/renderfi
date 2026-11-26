@@ -51,6 +51,28 @@ pub enum Dimension {
     Px(f32),
     /// CSS percentage, `Percent(50.0)` == 50 %.
     Percent(f32),
+    /// `calc()` reduced to percent + px: `Calc(100.0, -24.0)` == `calc(100% - 24px)`.
+    Calc(f32, f32),
+}
+
+impl Dimension {
+    /// Percent and px parts (`None` for auto). Used to mix units, e.g. in animations.
+    pub fn linear(self) -> Option<(f32, f32)> {
+        match self {
+            Dimension::Auto => None,
+            Dimension::Px(v) => Some((0.0, v)),
+            Dimension::Percent(p) => Some((p, 0.0)),
+            Dimension::Calc(p, v) => Some((p, v)),
+        }
+    }
+    /// The simplest dimension for percent + px.
+    pub fn from_linear(percent: f32, px: f32) -> Dimension {
+        match (percent == 0.0, px == 0.0) {
+            (true, _) => Dimension::Px(px),
+            (false, true) => Dimension::Percent(percent),
+            _ => Dimension::Calc(percent, px),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

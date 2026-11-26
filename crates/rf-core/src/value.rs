@@ -10,27 +10,45 @@ pub enum LengthUnit {
     Px,
     Percent,
     Auto,
+    /// `calc()`: `value` percent plus `offset` px.
+    Calc,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Length {
     pub value: f32,
     pub unit: LengthUnit,
+    /// The px part of a `Calc` length (0 for the other units).
+    pub offset: f32,
 }
 
 impl Length {
-    pub const AUTO: Length = Length { value: 0.0, unit: LengthUnit::Auto };
+    pub const AUTO: Length = Length { value: 0.0, unit: LengthUnit::Auto, offset: 0.0 };
     pub const fn px(v: f32) -> Length {
-        Length { value: v, unit: LengthUnit::Px }
+        Length { value: v, unit: LengthUnit::Px, offset: 0.0 }
     }
     pub const fn percent(v: f32) -> Length {
-        Length { value: v, unit: LengthUnit::Percent }
+        Length { value: v, unit: LengthUnit::Percent, offset: 0.0 }
     }
-    /// "auto", "12", "12px", "50%"
+    /// `percent`% + `px`px, in the simplest unit.
+    pub fn calc(percent: f32, px: f32) -> Length {
+        match (percent == 0.0, px == 0.0) {
+            (true, _) => Length::px(px),
+            (false, true) => Length::percent(percent),
+            _ => Length { value: percent, unit: LengthUnit::Calc, offset: px },
+        }
+    }
+    /// "auto", "12", "12px", "-4px", "50%", "calc(100% - 24px)"
     pub fn parse(s: &str) -> Option<Length> {
         let s = s.trim();
         if s.eq_ignore_ascii_case("auto") {
             return Some(Length::AUTO);
+        }
+        if let Some(inner) = s.strip_prefix("calc(").and_then(|r| r.strip_suffix(')')) {
+            let mut p = Calc { s: inner.as_bytes(), i: 0 };
+            let (pct, px) = p.sum()?;
+            p.ws();
+            return (p.i == p.s.len() && pct.is_finite() && px.is_finite()).then(|| Length::calc(pct, px));
         }
         if let Some(p) = s.strip_suffix('%') {
             return p.trim().parse().ok().map(Length::percent);
@@ -46,6 +64,87 @@ impl fmt::Display for Length {
             LengthUnit::Auto => write!(f, "auto"),
             LengthUnit::Px => write!(f, "{}px", self.value),
             LengthUnit::Percent => write!(f, "{}%", self.value),
+            LengthUnit::Calc if self.offset < 0.0 => write!(f, "calc({}% - {}px)", self.value, -self.offset),
+            LengthUnit::Calc => write!(f, "calc({}% + {}px)", self.value, self.offset),
+        }
+    }
+}
+
+/// A `calc()` expression reduced to (percent, px). Terms are px, % or plain
+/// numbers; `*` and `/` need a plain number on one side (as in CSS).
+struct Calc<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+/// (percent, px, is a plain number)
+type Term = (f32, f32, bool);
+
+impl Calc<'_> {
+    fn ws(&mut self) {
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
+            self.i += 1;
+        }
+    }
+    fn sum(&mut self) -> Option<(f32, f32)> {
+        let (mut p, mut v, _) = self.product()?;
+        loop {
+            self.ws();
+            let sign = match self.s.get(self.i) {
+                Some(b'+') => 1.0,
+                Some(b'-') => -1.0,
+                _ => return Some((p, v)),
+            };
+            self.i += 1;
+            let (q, w, _) = self.product()?;
+            p += sign * q;
+            v += sign * w;
+        }
+    }
+    fn product(&mut self) -> Option<Term> {
+        let mut a = self.term()?;
+        loop {
+            self.ws();
+            let op = match self.s.get(self.i) {
+                Some(&c @ (b'*' | b'/')) => c,
+                _ => return Some(a),
+            };
+            self.i += 1;
+            let b = self.term()?;
+            a = match (op, a.2, b.2) {
+                (b'*', true, _) => (b.0 * a.1, b.1 * a.1, b.2),
+                (b'*', _, true) => (a.0 * b.1, a.1 * b.1, a.2),
+                (b'/', _, true) if b.1 != 0.0 => (a.0 / b.1, a.1 / b.1, a.2),
+                _ => return None,
+            };
+        }
+    }
+    fn term(&mut self) -> Option<Term> {
+        self.ws();
+        if self.s.get(self.i) == Some(&b'(') {
+            self.i += 1;
+            let (p, v) = self.sum()?;
+            self.ws();
+            (self.s.get(self.i) == Some(&b')')).then_some(())?;
+            self.i += 1;
+            return Some((p, v, false));
+        }
+        let start = self.i;
+        if matches!(self.s.get(self.i), Some(b'-' | b'+')) {
+            self.i += 1;
+        }
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
+            self.i += 1;
+        }
+        let n: f32 = std::str::from_utf8(&self.s[start..self.i]).ok()?.parse().ok()?;
+        if self.s.get(self.i) == Some(&b'%') {
+            self.i += 1;
+            Some((n, 0.0, false))
+        } else if self.s[self.i..].starts_with(b"px") {
+            self.i += 2;
+            Some((0.0, n, false))
+        } else {
+            Some((0.0, n, true))
         }
     }
 }
@@ -278,6 +377,16 @@ mod tests {
         assert_eq!(Length::parse("12"), Some(Length::px(12.0)));
         assert_eq!(Length::parse("50%"), Some(Length::percent(50.0)));
         assert_eq!(Length::parse("abc"), None);
+        assert_eq!(Length::parse("-4px"), Some(Length::px(-4.0)));
+        assert_eq!(Length::parse("calc(100% - 24px)"), Some(Length::calc(100.0, -24.0)));
+        assert_eq!(Length::parse("calc(100% / 3)"), Some(Length::percent(100.0 / 3.0)));
+        assert_eq!(Length::parse("calc((50% + 10px) * 2 - 4px)"), Some(Length::calc(100.0, 16.0)));
+        assert_eq!(Length::parse("calc(2 * 8px)"), Some(Length::px(16.0)));
+        assert_eq!(Length::parse("calc(10px * 10px)"), None, "px * px is not a length");
+        assert_eq!(Length::parse("calc(10px / 0)"), None);
+        assert_eq!(Length::parse("calc(50% - 4px").map(|l| l.unit), None);
+        assert_eq!(Length::calc(100.0, -24.0).to_string(), "calc(100% - 24px)");
+        assert_eq!(Length::parse(&Length::calc(50.0, 3.0).to_string()), Some(Length::calc(50.0, 3.0)));
         assert_eq!(parse_edges("4 8"), Some([4.0, 8.0, 4.0, 8.0]));
         assert_eq!(parse_edges("1 2 3"), Some([1.0, 2.0, 3.0, 2.0]));
         assert_eq!(parse_edges(""), None);

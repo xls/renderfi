@@ -96,7 +96,8 @@
     {"kind": "enum", "name": "RfLengthUnit", "type": "int32_t", "doc": "Unit of a RF_VALUE_TYPE_LENGTH value.", "values": [
       {"name": "RF_LENGTH_UNIT_PX", "value": 0, "doc": "Logical pixels."},
       {"name": "RF_LENGTH_UNIT_PERCENT", "value": 1, "doc": "Percent of the containing block (50 = 50%)."},
-      {"name": "RF_LENGTH_UNIT_AUTO", "value": 2, "doc": "Automatic (number ignored)."}
+      {"name": "RF_LENGTH_UNIT_AUTO", "value": 2, "doc": "Automatic (number ignored)."},
+      {"name": "RF_LENGTH_UNIT_CALC", "value": 3, "doc": "calc(): number[0] percent plus number[1] px."}
     ]},
     {"kind": "flags", "name": "RfPropertyFlags", "type": "uint32_t", "doc": "What a property affects and how it behaves.", "values": [
       {"name": "RF_PROPERTY_LAYOUT_BIT", "value": 1, "doc": "Changing it invalidates layout."},

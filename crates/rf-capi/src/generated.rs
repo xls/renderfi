@@ -174,6 +174,8 @@ pub const RF_LENGTH_UNIT_PX: RfLengthUnit = 0;
 pub const RF_LENGTH_UNIT_PERCENT: RfLengthUnit = 1;
 /// Automatic (number ignored).
 pub const RF_LENGTH_UNIT_AUTO: RfLengthUnit = 2;
+/// calc(): number[0] percent plus number[1] px.
+pub const RF_LENGTH_UNIT_CALC: RfLengthUnit = 3;
 
 /// What a property affects and how it behaves.
 pub type RfPropertyFlags = u32;

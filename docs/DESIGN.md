@@ -218,7 +218,9 @@ without old quirks such as floats or table layout.
   selectors (type, `*`, `#id`, `.class`, `[attr]`, `[attr=v]`, `:hover`,
   `:active`, `:focus`, `:disabled`, `:checked`, `:first-child`,
   `:last-child`, `:root`, descendant and `>` combinators); `!important`;
-  the normal cascade order.
+  the normal cascade order; `calc()` with px, %, `+ - * /` and parentheses
+  (kept as percent + px, so it costs nothing extra in layout; px, % and
+  calc values animate into each other); negative margins and insets.
 - **Also now:** `transition` (§2.4.2); `@keyframes` + `animation` (count,
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;

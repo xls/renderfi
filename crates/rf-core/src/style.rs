@@ -115,9 +115,18 @@ pub struct ComputedStyle {
 
 fn len(v: Value) -> L::Dimension {
     match v {
-        Value::Length(Length { value, unit: LengthUnit::Px }) => L::Dimension::Px(value),
-        Value::Length(Length { value, unit: LengthUnit::Percent }) => L::Dimension::Percent(value),
+        Value::Length(l) => dimension(l),
         _ => L::Dimension::Auto,
+    }
+}
+
+/// A reflected length as a layout dimension.
+pub fn dimension(l: Length) -> L::Dimension {
+    match l.unit {
+        LengthUnit::Px => L::Dimension::Px(l.value),
+        LengthUnit::Percent => L::Dimension::Percent(l.value),
+        LengthUnit::Calc => L::Dimension::Calc(l.value, l.offset),
+        LengthUnit::Auto => L::Dimension::Auto,
     }
 }
 
