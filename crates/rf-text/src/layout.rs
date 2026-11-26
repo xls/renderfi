@@ -8,8 +8,16 @@
 //!   offset of the line break (or `text_len` for the last paragraph) and its x
 //!   is the end-of-line caret position, which makes carets after hanging
 //!   whitespace and on empty lines exact.
-//! - Combining marks (U+0300–U+036F and the other combining blocks) share the
-//!   cluster of their base character, so a base + marks is one caret unit.
+//! - A grapheme cluster (UAX #29, see [`crate::grapheme`]) is one unit: all
+//!   its characters share the cluster of the first one, so there is one
+//!   caret place per cluster, and a line never breaks inside one. That
+//!   covers a base with combining marks, and emoji sequences (a joined
+//!   family, a flag, a skin tone, a keycap).
+//! - Emoji: a cluster that shows as emoji (its first character has emoji
+//!   presentation, or U+FE0F follows) takes its glyphs from a colour font
+//!   when one has them; U+FE0E asks for the text glyph. The font's GSUB
+//!   (`ccmp`, and the ligature features) then joins the sequence into one
+//!   glyph. Joiners and variation selectors are never drawn.
 //! - Ligatures (GSUB `liga`/`clig`/`rlig`) are found per run of characters
 //!   with the same span and font and no break opportunity, space, mark or
 //!   control character inside. The ligature glyph keeps the first character's
@@ -41,7 +49,19 @@ const F_NOSUB: u16 = 256;
 /// item is the n-th box.
 const F_INLINE: u16 = 512;
 /// Items that end a substitution run.
+/// Most system fonts one layout call can use.
+const MAX_SYSTEM_FONTS: usize = 32;
 const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB;
+/// A later character of a grapheme cluster that is not a combining mark
+/// (part of an emoji sequence, a Hangul jamo, a spacing mark).
+const F_CONT: u16 = 1024;
+/// A joiner or variation selector: never drawn.
+const F_IGNORABLE: u16 = 2048;
+/// With `F_IGNORABLE`: a ligature may form across it (all but U+200C, the
+/// non-joiner, which is there to stop that).
+const F_SKIP: u16 = 4096;
+/// Items that can not start a line or a caret unit.
+const INNER_MASK: u16 = F_MARK | F_LIG | F_CONT;
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -80,7 +100,7 @@ impl FontData<'_> {
                     asc: m.ascender * inv,
                     desc: -m.descender * inv,
                     kerning: f.has_kerning(),
-                    gsub: f.gsub_features() & gsub_mask != 0,
+                    gsub: f.gsub_features() & (gsub_mask | gsub::FEAT_CCMP) != 0,
                 }
             }
             None => FontData { font: None, inv_upem: 0.0, asc: 0.8, desc: 0.2, kerning: false, gsub: false },
@@ -125,7 +145,7 @@ fn is_invisible(c: char) -> bool {
 
 #[inline]
 fn can_break_before(prev: &Item, cur: &Item) -> bool {
-    if cur.flags & (F_SPACE | F_NO_BREAK_BEFORE | F_MARK | F_TERM | F_LIG) != 0 {
+    if cur.flags & (F_SPACE | F_NO_BREAK_BEFORE | F_TERM | INNER_MASK) != 0 {
         return false;
     }
     if prev.flags & F_SPACE != 0 {
@@ -142,6 +162,9 @@ struct Ctx<'a> {
     spans: &'a [Span<'a>],
     inlines: &'a [InlineBox],
     fdata: Vec<FontData<'a>>,
+    /// System fonts seen in this layout: (face, data), filled in order.
+    system: [std::cell::OnceCell<(u32, FontData<'a>)>; MAX_SYSTEM_FONTS],
+    gsub_mask: u8,
     missing: FontData<'a>,
     default_style: TextStyle,
 }
@@ -151,9 +174,24 @@ impl<'a> Ctx<'a> {
     fn style(&self, idx: u32) -> &TextStyle {
         self.spans.get(idx as usize).map(|s| &s.style).unwrap_or(&self.default_style)
     }
+    /// The data of a font id (its drawing flags do not matter).
     #[inline]
     fn fd(&self, id: u32) -> &FontData<'a> {
-        self.fdata.get(id as usize).unwrap_or(&self.missing)
+        let face = id & !FontId::STYLE;
+        if face & FontId::SYSTEM != 0 {
+            return self.system_fd(face);
+        }
+        self.fdata.get(face as usize).unwrap_or(&self.missing)
+    }
+    #[cold]
+    fn system_fd(&self, face: u32) -> &FontData<'a> {
+        for slot in &self.system {
+            let (f, fd) = slot.get_or_init(|| (face, FontData::new(self.fonts.get(FontId(face)), self.gsub_mask)));
+            if *f == face {
+                return fd;
+            }
+        }
+        &self.missing // more system fonts than slots: draws nothing
     }
     #[inline]
     fn advance_px(&self, font: u32, glyph: u16, size: f32) -> f32 {
@@ -211,6 +249,8 @@ pub(crate) fn layout(
         spans,
         inlines,
         fdata: (0..fonts.len()).map(|i| FontData::new(fonts.get(FontId(i as u32)), gsub_mask)).collect(),
+        system: Default::default(),
+        gsub_mask,
         missing: FontData::new(None, 0),
         default_style: TextStyle::default(),
     };
@@ -252,6 +292,13 @@ pub(crate) fn layout(
         }
     };
 
+    let mut breaker = grapheme::Breaker::new();
+    // Some cluster has more than one character (other than combining marks).
+    let mut clusters = false;
+    // The first character of the cluster being read.
+    let mut base_ch = ' ';
+    // The character before was ASCII (then it is `base_ch`).
+    let mut prev_ascii = true;
     for (si, span) in spans.iter().enumerate() {
         let si = si as u32;
         let st = span.style;
@@ -273,11 +320,34 @@ pub(crate) fn layout(
                 para_ends.push(items.len());
                 para_start = items.len();
                 skip_lf = ch == '\r';
+                (base_ch, prev_ascii) = (' ', true);
                 continue;
             }
 
-            let mark = is_mark(ch) && items.len() > para_start;
+            // Cluster edges. Between two ASCII characters there is always
+            // one (CR LF never gets here), so the breaker only sees text
+            // around other characters.
+            let ascii = (ch as u32) < 128;
+            let inner = if ascii && prev_ascii {
+                false
+            } else {
+                if prev_ascii {
+                    breaker.reset();
+                    breaker.push(base_ch);
+                }
+                !breaker.push(ch) && items.len() > para_start
+            };
+            prev_ascii = ascii;
+            // (the keycap mark joins its digit through the emoji font's GSUB)
+            let mark = !ascii && is_mark(ch) && ch != '\u{20E3}' && items.len() > para_start;
+            if inner && !mark {
+                let item = cluster_item(&ctx, &mut items, base_ch, ch, si);
+                items.push(item);
+                clusters = true;
+                continue;
+            }
             let (font, glyph, mut advance, flags);
+            base_ch = ch;
             if mark {
                 let prev = items[items.len() - 1];
                 let pf = FontId(prev.font);
@@ -320,7 +390,9 @@ pub(crate) fn layout(
                     glyph = g;
                     advance = units * st.size;
                 } else {
-                    let (f, g) = fonts.glyph_for(ch, st.font);
+                    // from U+231A on a character can show as emoji by default
+                    let emoji = ch >= '\u{231A}' && grapheme::is_emoji_presentation(ch);
+                    let (f, g) = if emoji { fonts.glyph_for_emoji(ch, st.font) } else { fonts.glyph_for(ch, st.font) };
                     font = f.0;
                     glyph = g.0;
                     advance = ctx.advance_px(font, glyph, st.size);
@@ -343,7 +415,7 @@ pub(crate) fn layout(
     push_term(&mut items, text_len, end_style, &ctx);
     para_ends.push(items.len());
 
-    if ctx.fdata.iter().any(|fd| fd.gsub) {
+    if clusters || ctx.fdata.iter().any(|fd| fd.gsub) || ctx.system[0].get().is_some() {
         substitute(&ctx, &mut items, gsub_mask);
     }
     apply_kerning(&ctx, &mut items, &mut kern_cache);
@@ -391,6 +463,70 @@ pub(crate) fn layout(
     out
 }
 
+/// The item of a later character of a cluster: it shares the cluster of the
+/// item before it, and its font when that font has the character. Kept out
+/// of the character loop: plain text never gets here.
+#[inline(never)]
+fn cluster_item(ctx: &Ctx, items: &mut [Item], base_ch: char, ch: char, style: u32) -> Item {
+    let n = items.len() - 1;
+    restyle_base(ctx, &mut items[n], base_ch, ch);
+    let prev = items[n];
+    let st = ctx.style(style);
+    let ignorable = is_ignorable(ch);
+    let (font, glyph) = match ctx.fonts.get(FontId(prev.font)).and_then(|f| f.glyph_id(ch)) {
+        Some(g) => (prev.font, g.0),
+        // not in the font: a ligature can still skip it
+        None if ignorable => (prev.font, NO_GLYPH),
+        None => {
+            let (f, g) = ctx.fonts.glyph_for(ch, st.font);
+            (f.0, g.0)
+        }
+    };
+    let advance = if ignorable { 0.0 } else { ctx.advance_px(font, glyph, st.size) };
+    let hidden = match ch {
+        _ if !ignorable => 0,
+        '\u{200C}' => F_IGNORABLE,
+        _ => F_IGNORABLE | F_SKIP,
+    };
+    let flags = F_CONT | hidden | (prev.flags & (F_BREAK_AFTER | F_CJK));
+    Item { cluster: prev.cluster, advance, kern: 0.0, font, style, glyph, flags }
+}
+
+/// The glyph of a character its font has no glyph for, when that does not
+/// matter (a joiner, a variation selector).
+const NO_GLYPH: u16 = 0xFFFF;
+
+/// Joiners and variation selectors: part of a cluster, never drawn.
+#[inline]
+fn is_ignorable(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// A character after the first one of a cluster can change how the first
+/// one shows: U+FE0F (and the keycap mark U+20E3) ask for the emoji glyph,
+/// U+FE0E for the text glyph. `base` is the cluster's first item.
+fn restyle_base(ctx: &Ctx, base: &mut Item, base_ch: char, next: char) {
+    let emoji = match next {
+        '\u{FE0F}' => grapheme::is_emoji(base_ch),
+        '\u{20E3}' => matches!(base_ch, '0'..='9' | '#' | '*'),
+        '\u{FE0E}' => false,
+        _ => return,
+    };
+    // in a colour font now?
+    let color_font = |id: u32| ctx.fonts.get(FontId(id)).is_some_and(Font::has_color);
+    if emoji == color_font(base.font) || base.flags & (F_CONT | F_MARK) != 0 {
+        return;
+    }
+    let st = ctx.style(base.style);
+    let (f, g) = if emoji { ctx.fonts.glyph_for_emoji(base_ch, st.font) } else { ctx.fonts.glyph_for(base_ch, st.font) };
+    if color_font(f.0) != emoji {
+        return; // no font shows it the other way
+    }
+    base.font = f.0;
+    base.glyph = g.0;
+    base.advance = ctx.advance_px(f.0, g.0, st.size) + st.letter_spacing;
+}
+
 /// Apply GSUB substitutions to runs of items (see the module docs).
 fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
     let mut buf: Vec<(u16, u16)> = Vec::new();
@@ -402,11 +538,14 @@ fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
         let font = match fd.font {
             Some(f) if fd.gsub && first.flags & NOSUB_MASK == 0 => f,
             _ => {
+                hide_ignorable(ctx, &mut items[s]);
                 s += 1;
                 continue;
             }
         };
         let mut hit = font.gsub_may_cover(first.glyph);
+        // the run holds a cluster of several characters: glyph composition applies
+        let mut cluster = first.flags & F_CONT != 0;
         let mut e = s + 1;
         while e < n {
             let c = &items[e];
@@ -418,27 +557,48 @@ fn substitute(ctx: &Ctx, items: &mut [Item], mask: u8) {
                 break;
             }
             hit |= font.gsub_may_cover(c.glyph);
+            cluster |= c.flags & F_CONT != 0;
             e += 1;
         }
-        if hit {
-            substitute_run(ctx, font, &mut items[s..e], mask, &mut buf);
+        if cluster {
+            substitute_run(ctx, font, &mut items[s..e], mask | gsub::FEAT_CCMP, true, &mut buf);
+            items[s..e].iter_mut().for_each(|it| hide_ignorable(ctx, it));
+        } else if hit && mask != 0 {
+            substitute_run(ctx, font, &mut items[s..e], mask, false, &mut buf);
         }
         s = e;
     }
 }
 
-fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, buf: &mut Vec<(u16, u16)>) {
+/// A joiner or variation selector that no ligature took in draws nothing.
+#[inline]
+fn hide_ignorable(ctx: &Ctx, it: &mut Item) {
+    if it.flags & (F_IGNORABLE | F_LIG) == F_IGNORABLE {
+        let (f, g) = ctx.space_glyph(ctx.style(it.style).font);
+        it.font = f.0;
+        it.glyph = g.0;
+        it.advance = 0.0;
+    }
+}
+
+/// `clusters`: some cluster of the run has several characters.
+fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, clusters: bool, buf: &mut Vec<(u16, u16)>) {
     let st = *ctx.style(run[0].style);
-    // Like browsers: no ligatures with letter spacing (single substitutions still apply).
+    // Like browsers: no ligatures with letter spacing (single substitutions
+    // still apply). The characters of one cluster always join.
     let lig_ok = st.letter_spacing == 0.0;
     buf.clear();
-    buf.extend(run.iter().map(|it| (it.glyph, 1u16)));
+    if clusters {
+        buf.extend(run.iter().map(|it| (it.glyph, if it.flags & F_SKIP != 0 { 1 | gsub::IGNORABLE } else { 1 })));
+    } else {
+        buf.extend(run.iter().map(|it| (it.glyph, 1u16)));
+    }
     font.gsub_apply(mask, buf);
     let fid = run[0].font;
     let mut p = 0usize;
     for &(g, count) in buf.iter() {
-        let count = (count as usize).max(1);
-        if p + count > run.len() || (count > 1 && !lig_ok) {
+        let count = ((count & !gsub::IGNORABLE) as usize).max(1);
+        if p + count > run.len() {
             break; // never happens with consistent counts; keep the rest as it is
         }
         if count == 1 {
@@ -449,14 +609,26 @@ fn substitute_run(ctx: &Ctx, font: &Font, run: &mut [Item], mask: u8, buf: &mut 
             p += 1;
             continue;
         }
-        let part = ctx.advance_px(fid, g, st.size) / count as f32;
+        // caret places inside the ligature: one per cluster it joins
+        let places = if clusters { 1 + run[p..p + count].windows(2).filter(|w| w[0].cluster != w[1].cluster).count() } else { count };
+        if places > 1 && !lig_ok {
+            break;
+        }
+        let part = ctx.advance_px(fid, g, st.size) / places as f32;
+        let (sf, sg) = ctx.space_glyph(st.font);
+        // a colour glyph is marked as such by its font id
+        if font.has_color() {
+            let face = FontId(fid).face().0;
+            run[p].font = if font.glyph_kind(GlyphId(g)) != GlyphKind::Outline { face | FontId::COLOR } else { face };
+        }
         run[p].glyph = g;
         run[p].advance = part;
-        let (sf, sg) = ctx.space_glyph(st.font);
+        let mut cluster = run[p].cluster;
         for it in &mut run[p + 1..p + count] {
             it.font = sf.0;
             it.glyph = sg.0;
-            it.advance = part;
+            it.advance = if it.cluster != cluster { part } else { 0.0 };
+            cluster = it.cluster;
             it.flags |= F_LIG;
         }
         p += count;
@@ -515,7 +687,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
                 } else {
                     // Emergency break at a character (unit) boundary.
                     let mut b = i;
-                    while b > ls && items[b].flags & (F_MARK | F_LIG) != 0 {
+                    while b > ls && items[b].flags & INNER_MASK != 0 {
                         b -= 1;
                     }
                     b
@@ -547,7 +719,7 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
     let mut max_top = f32::NEG_INFINITY;
     let mut max_bottom = f32::NEG_INFINITY;
     let only_term = le - ls == 1;
-    let mut last_metrics: (u32, u32) = (u32::MAX, u32::MAX);
+    let mut last_metrics = u32::MAX;
     let inline_start = out.inlines.len();
     // Tallest boxes that hang from the line top / stand on the line bottom.
     let (mut top_h, mut bottom_h) = (0.0f32, 0.0f32);
@@ -586,10 +758,12 @@ fn emit_line(ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &m
         if it.flags & F_SPACE == 0 {
             width = x;
         }
+        // The line box comes from the fonts the text asked for. A fallback
+        // font (emoji, another script) never changes a line's height.
         if (it.flags & (F_TERM | F_LIG) == 0 || only_term)
-            && last_metrics != (it.style, it.font) {
-                last_metrics = (it.style, it.font);
-                let fd = ctx.fd(it.font);
+            && last_metrics != it.style {
+                last_metrics = it.style;
+                let fd = ctx.fd(st.font.0);
                 let a = fd.asc * st.size;
                 let d = fd.desc * st.size;
                 let hl = (st.size * st.line_height - (a + d)) * 0.5;

@@ -33,6 +33,13 @@ pub(crate) fn tag_at(d: &[u8], o: usize) -> Option<[u8; 4]> {
     Some([b[0], b[1], b[2], b[3]])
 }
 
+/// A 24 bit offset.
+#[inline]
+pub(crate) fn u24_at(d: &[u8], o: usize) -> Option<u32> {
+    let b = d.get(o..o.checked_add(3)?)?;
+    Some(u32::from_be_bytes([0, b[0], b[1], b[2]]))
+}
+
 /// F2Dot14 fixed point.
 #[inline]
 pub(crate) fn f2dot14_at(d: &[u8], o: usize) -> Option<f32> {

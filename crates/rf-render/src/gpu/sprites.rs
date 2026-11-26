@@ -13,6 +13,7 @@
 //! tiles and put in pages that are reused every frame.
 
 use super::atlas::{Atlas, PageFormat, Region};
+use crate::color_glyph::{self, ColorGlyphKey};
 use crate::fatmap::{Path2D, build_path, rasterize_path};
 use crate::glyph::{self, GlyphKey, NO_BOUNDS, Smoothing, device_bounds, grow, split_subpixel, subpixel_offset};
 use crate::{FillRule, Image, Paint, Path, PathVerb, StrokeStyle, Transform};
@@ -141,6 +142,7 @@ pub struct Sprites {
     atlas: Atlas,
     glyphs: FastMap<GlyphKey, Sprite>,
     transformed_glyphs: FastMap<TransformedGlyphKey, Sprite>,
+    color_glyphs: FastMap<ColorGlyphKey, Sprite>,
     paths: FastMap<PathKey, Sprite>,
     /// Converted vector paths by `Path::id`. Only needed to draw a new sprite.
     shapes: FastMap<u64, Shape>,
@@ -162,6 +164,7 @@ impl Sprites {
             atlas: Atlas::new(page_size),
             glyphs: FastMap::default(),
             transformed_glyphs: FastMap::default(),
+            color_glyphs: FastMap::default(),
             paths: FastMap::default(),
             shapes: FastMap::default(),
             drawn: 0,
@@ -201,6 +204,7 @@ impl Sprites {
     pub fn reset(&mut self) {
         self.glyphs.clear();
         self.transformed_glyphs.clear();
+        self.color_glyphs.clear();
         self.paths.clear();
         self.images.clear();
         self.atlas.reset();
@@ -267,6 +271,21 @@ impl Sprites {
         self.glyphs_drawn.0 += 1;
         self.glyphs_drawn.1 += t0.elapsed();
         self.glyphs.insert(key, sprite);
+        sprite
+    }
+
+    /// The sprite of a colour glyph (an emoji), in the colour pages.
+    #[inline(never)]
+    pub fn color_glyph(&mut self, key: ColorGlyphKey, fonts: &FontCollection) -> Sprite {
+        if let Some(s) = self.color_glyphs.get(&key) {
+            return *s;
+        }
+        let t0 = std::time::Instant::now();
+        let mask = color_glyph::rasterize(fonts, &key, self.atlas.page_size());
+        let sprite = self.store_glyph(mask, PageFormat::Bgra8);
+        self.glyphs_drawn.0 += 1;
+        self.glyphs_drawn.1 += t0.elapsed();
+        self.color_glyphs.insert(key, sprite);
         sprite
     }
 
