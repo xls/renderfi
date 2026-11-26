@@ -60,6 +60,7 @@
 //! `slider-thumb`, ...
 
 mod color_popup;
+mod composite;
 mod list;
 mod parts;
 mod tooltip;
@@ -73,6 +74,9 @@ pub mod ruler;
 pub mod shortcut;
 pub mod slider;
 pub mod tree_view;
+
+pub use composite::{Composite, CompositeCx};
+pub use list::ListSpec;
 
 use crate::tree::{add_type, ancestors, inside, is, prop, root_rect, type_id};
 use renderfi::{Action, Atom, Error, Input, Key, Kind, NodeId, Rect, TypeId, Ui, Value, atoms};
@@ -96,6 +100,9 @@ pub(crate) mod action {
     /// Press, click, double-click and drag on tree-view rows.
     pub const TREE: &str = "widget:tree";
     pub const TREE_RENAME: &str = "widget:tree-rename";
+    /// A click on a tree-column (sorting) and a drag of its right edge.
+    pub const TREE_COLUMN: &str = "widget:tree-column";
+    pub const TREE_GRIP: &str = "widget:tree-column-grip";
     /// `on-key` of the widgets and popups: keys from the focused node.
     pub const KEY: &str = "widget:key";
     /// `on-hover` of the widgets with a tooltip.
@@ -115,6 +122,7 @@ pub const TOOLTIP_DELAY: f64 = 0.5;
 /// Icons the widgets use, registered as `<svg src="rf-...">`.
 const ICONS: &[(&str, &str)] = &[
     ("rf-check", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 L6.5 11.5 L12.5 4.5"/></svg>"#),
+    ("rf-up", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10 L8 6 L12 10"/></svg>"#),
     ("rf-down", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6 L8 10 L12 6"/></svg>"#),
     ("rf-left", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4 L6 8 L10 12"/></svg>"#),
     ("rf-right", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4 L10 8 L6 12"/></svg>"#),
@@ -200,7 +208,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             f("min", -f64::MAX, "The first frame of the timeline: no ticks and no scrubbing before it."),
             f("max", f64::MAX, "The last frame of the timeline."),
             f("fps", 24.0, "Frames per second, for time codes."),
-            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF) or 'short' (05f, 01:00f)."),
+            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF), 'short' (05f, 01:00f) or 'time' (250 µs, 1.5 ms, 2 s; a frame is 1/fps seconds)."),
             s("ticks-key", "What the ticks were made for. Made by the widget."),
             f("ticks-from", 0.0, "The first frame the ticks box covers. Made by the widget."),
             f("ticks-to", 0.0, "The last frame the ticks box covers. Made by the widget."),
@@ -253,7 +261,11 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
-    tree_view::register(ctx)
+    tree_view::register(ctx)?;
+    // markup keeps the children of a tree-template for the rows
+    let template = type_id(ui, "tree-template")?;
+    ui.add_template_type(template);
+    Ok(())
 }
 
 /// The widget types that take part in input and syncing.
@@ -267,6 +279,8 @@ pub(crate) enum WidgetKind {
     Color,
     Ruler,
     Tree,
+    /// A widget from another crate: its index in `Widgets::custom`.
+    Custom(u32),
 }
 
 /// Type ids and property atoms, looked up once.
@@ -379,15 +393,11 @@ impl Names {
         })
     }
 
-    /// The nearest widget at or above `node`.
-    pub(crate) fn widget_of(&self, ui: &Ui, node: NodeId) -> Option<(NodeId, WidgetKind)> {
-        ancestors(ui, node).find_map(|n| Some((n, self.kind(crate::tree::type_of(ui, n)?)?)))
-    }
 }
 
 /// Where a popup goes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Anchor {
+pub enum Anchor {
     /// Under this rect (above it if there is no room below).
     Below(Rect),
     /// At a point (moved left / up if there is no room).
@@ -398,6 +408,8 @@ pub(crate) enum Anchor {
 pub(crate) enum PopupBody {
     List(list::List),
     Color(color_popup::Picker),
+    /// Filled by a composite widget: its keys and actions go to the owner.
+    Custom,
 }
 
 /// The open popup. Only one is open at a time.
@@ -433,6 +445,8 @@ pub struct Widgets {
     pub(crate) trees: Vec<tree_view::TreeView>,
     /// The tree-view whose row is being renamed.
     pub(crate) rename: Option<NodeId>,
+    /// Composite widgets from other crates (composite.rs). Empty for most UIs.
+    pub(crate) custom: composite::Registry,
 }
 
 impl Widgets {
@@ -451,6 +465,7 @@ impl Widgets {
             rulers: Vec::new(),
             trees: Vec::new(),
             rename: None,
+            custom: composite::Registry::default(),
         };
         w.sync_all(ui);
         Ok(w)
@@ -463,6 +478,7 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        rf_trace::zone!("widgets.input");
         match &event {
             Input::PointerDown { .. } => {
                 self.suppress = None;
@@ -474,6 +490,14 @@ impl Widgets {
                 self.cancel_rename(ui);
                 return std::mem::take(&mut self.out);
             }
+            // a tree-view with a row template: Escape and Tab between the
+            // tree and the widgets in its rows
+            Input::Key { key: Key::Escape, pressed: true, .. } if self.popup.is_none() && ui.editing().is_none() && self.tree_escape(ui) => {
+                return std::mem::take(&mut self.out);
+            }
+            Input::Key { key: Key::Tab, pressed: true, mods } if !mods.ctrl && self.tree_tab(ui, !mods.shift) => {
+                return std::mem::take(&mut self.out);
+            }
             // menu-item shortcuts, while no text is typed, no popup is open
             // and no tree-view takes the letter for its type-ahead
             Input::Key { key, pressed: true, mods }
@@ -483,10 +507,17 @@ impl Widgets {
             }
             _ => {}
         }
+        let tab_from = matches!(event, Input::Key { key: Key::Tab, pressed: true, .. }).then(|| ui.focused());
         let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
+        if let Some(before) = tab_from {
+            self.tree_tab_landed(ui, before);
+        }
         // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
         self.rename_ended(ui);
+        // what the user changed in a template row is in the model before
+        // the app sees the actions; column headers follow the scrolling
+        self.trees_after_input(ui);
         rest.append(&mut self.out);
         rest
     }
@@ -496,13 +527,23 @@ impl Widgets {
     /// letters while a tree-view has the focus (type-ahead).
     pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
-        ui.editing().is_some() || (letter && self.tree_focused(ui))
+        ui.editing().is_some() || (letter && self.tree_focused(ui)) || self.composite_wants_key(ui, key, mods)
     }
 
     /// The actions the widgets made since the last call (only needed when
     /// you call [`Widgets::handle`] yourself instead of [`Widgets::input`]).
     pub fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.out)
+    }
+
+    /// Actions that did not come from [`Widgets::input`] (a screen reader's
+    /// click, `Ui::activate`): the widgets handle theirs, and the rest
+    /// comes back with the actions the widgets made (a checkbox's
+    /// `on-change`).
+    pub fn handle_all(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
+        rest.append(&mut self.out);
+        rest
     }
 
     /// Handle an action from `Ui::input`. Returns true if it was a widget
@@ -546,7 +587,10 @@ impl Widgets {
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
-            _ => Ok(()),
+            (action::TREE_COLUMN, "click") => self.tree_column_sort(ui, a),
+            (action::TREE_GRIP, "drag-start" | "drag") => self.tree_column_resize(ui, a),
+            // any other name: a composite widget's own action
+            _ => self.composite_action(ui, a),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
         true
@@ -574,9 +618,9 @@ impl Widgets {
     /// at or above `node`. Returns true if a widget used it.
     fn key_at(&mut self, ui: &mut Ui, node: NodeId, key: &Key, mods: renderfi::Modifiers) -> bool {
         if self.popup.as_ref().is_some_and(|p| inside(ui, node, p.node)) {
-            return self.popup_key(ui, key);
+            return self.popup_key(ui, key, mods);
         }
-        let Some((node, kind)) = self.n.widget_of(ui, node) else { return false };
+        let Some((node, kind)) = self.widget_of(ui, node) else { return false };
         let enter = matches!(key, Key::Enter | Key::Char(' '));
         let r = match kind {
             WidgetKind::Select => self.select_key(ui, node, key),
@@ -587,18 +631,31 @@ impl Widgets {
             WidgetKind::Number => self.number_key(ui, node, key),
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Tree => self.tree_key(ui, node, key, mods),
+            WidgetKind::Custom(i) => self.composite_call(ui, i, node, |w, cx| w.key(cx, key, mods)).unwrap_or(Ok(false)),
             WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
         };
         r.unwrap_or(false)
     }
 
-    /// Queue a "change" action with the node's `on-change` name.
-    pub(crate) fn emit_change(&mut self, ui: &Ui, node: NodeId) {
+    /// Which widget a node of type `ty` is.
+    pub(crate) fn kind(&self, ty: TypeId) -> Option<WidgetKind> {
+        self.n.kind(ty).or_else(|| self.custom.kind(ty))
+    }
+
+    /// The nearest widget at or above `node`.
+    pub(crate) fn widget_of(&self, ui: &Ui, node: NodeId) -> Option<(NodeId, WidgetKind)> {
+        ancestors(ui, node).find_map(|n| Some((n, self.kind(crate::tree::type_of(ui, n)?)?)))
+    }
+
+    /// Queue a "change" action with the node's `on-change` name (the user
+    /// changed the widget's value).
+    pub fn emit_change(&mut self, ui: &Ui, node: NodeId) {
         self.emit(ui, node, atoms::ON_CHANGE, "change");
     }
 
-    /// Queue an action named by the handler property `prop` of `node`.
-    pub(crate) fn emit(&mut self, ui: &Ui, node: NodeId, prop: Atom, event: &'static str) {
+    /// Queue an action for the app, named by the handler property `prop`
+    /// of `node` (nothing when the property is not set).
+    pub fn emit(&mut self, ui: &Ui, node: NodeId, prop: Atom, event: &'static str) {
         self.out.extend(action_for(ui, node, prop, event));
     }
 
@@ -609,12 +666,16 @@ impl Widgets {
     /// bindings, `ui.set`), and places popups and tooltips. Returns true if
     /// something changed: draw another frame.
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
+        rf_trace::zone!("widgets.frame");
         let before = ui.context().paint_version();
         let mut changed = false;
         if before != self.seen {
             self.sync_all(ui);
         }
         self.place_popup(ui);
+        if !self.custom.is_empty() {
+            changed |= self.composites_frame(ui);
+        }
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
         changed |= self.edit_ended(ui);
@@ -630,16 +691,23 @@ impl Widgets {
     /// code (a `value`, a ruler's `start`) when the next layout should
     /// already show them: it saves a second layout.
     pub fn sync(&self, ui: &mut Ui, node: NodeId) -> Result<(), Error> {
-        match crate::tree::type_of(ui, node).and_then(|ty| self.n.kind(ty)) {
-            Some(kind) => parts::sync(ui, &self.n, node, kind),
+        match crate::tree::type_of(ui, node).and_then(|ty| self.kind(ty)) {
+            Some(kind) => self.sync_kind(ui, node, kind),
             None => Ok(()),
+        }
+    }
+
+    fn sync_kind(&self, ui: &mut Ui, node: NodeId, kind: WidgetKind) -> Result<(), Error> {
+        match kind {
+            WidgetKind::Custom(i) => self.custom.sync(ui, i, node),
+            kind => parts::sync(ui, &self.n, node, kind),
         }
     }
 
     /// When the next frame must run even without input (a tooltip waiting
     /// to show, a tree-view drag near an edge), as a time of `Ui::now`.
     pub fn wake_at(&self) -> Option<f64> {
-        [self.tip.wake_at(), self.trees_wake_at()].into_iter().flatten().reduce(f64::min)
+        [self.tip.wake_at(), self.trees_wake_at(), self.custom.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// True while a popup (list, menu, color picker) is open.
@@ -654,12 +722,13 @@ impl Widgets {
 
     /// Bring every widget's parts in line with its properties.
     pub(crate) fn sync_all(&mut self, ui: &mut Ui) {
-        let widgets: Vec<(NodeId, WidgetKind)> = ui.context().tree().iter().filter_map(|n| Some((n.id, self.n.kind(n.ty)?))).collect();
+        let widgets: Vec<(NodeId, WidgetKind)> = ui.context().tree().iter().filter_map(|n| Some((n.id, self.kind(n.ty)?))).collect();
+        self.custom.set_nodes(&widgets);
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
         for (node, kind) in widgets {
-            let r = parts::sync(ui, &self.n, node, kind);
+            let r = self.sync_kind(ui, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");
         }
     }
@@ -691,6 +760,23 @@ impl Widgets {
         let back = if is(ui, owner, self.n.context_menu) { ui.focused() } else { Some(owner) };
         ui.focus(Some(node));
         self.popup = Some(Popup { node, owner, back, anchor, placed: false, body });
+    }
+
+    /// Open an empty popup for the composite widget `owner` and give it the
+    /// keyboard focus. Fill the returned node with any nodes. Keys pressed
+    /// in it and `widget:` actions of its nodes go to the owner's
+    /// [`Composite::key`] and [`Composite::action`]. A press outside or
+    /// Escape closes it; the focus then goes back to the owner. `class`
+    /// and `role` are set on the popup node.
+    pub fn open_popup(&mut self, ui: &mut Ui, owner: NodeId, class: &str, role: &str, anchor: Anchor) -> Result<NodeId, Error> {
+        let node = self.new_popup(ui, owner, class, role, anchor)?;
+        self.show_popup(ui, node, owner, anchor, PopupBody::Custom);
+        Ok(node)
+    }
+
+    /// The open popup of `owner`, if it has one.
+    pub fn popup_of(&self, owner: NodeId) -> Option<NodeId> {
+        self.popup.as_ref().filter(|p| p.owner == owner).map(|p| p.node)
     }
 
     /// Close the open popup, if any.

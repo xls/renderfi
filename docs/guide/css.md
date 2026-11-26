@@ -36,6 +36,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
+| `:drop-target` | `.zone:drop-target` | a drag from another app or window is over the node and its `on-drop` takes it |
 | `:first-child`, `:last-child` | `.row:last-child` | |
 | `:root` | `:root { --accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |

@@ -218,4 +218,4 @@ Other work is in progress. These are **not** in this guide because they do not e
 - Native widgets (platform controls behind the same node API).
 - Colour emoji.
 - A timeline crate (tracks, keyframes, curves).
-- Later: D3D12 and Metal renderers, accessibility bridges for each OS, Windows/macOS/iOS/Android platform layers, a script host, and `em`/`rem`/`vw`/`vh` units.
+- Later: D3D12 and Metal renderers, accessibility bridges for Windows and macOS (Linux has one: see [screen readers](app-loop.md#screen-readers)), Windows/macOS/iOS/Android platform layers, a script host, and `em`/`rem`/`vw`/`vh` units.

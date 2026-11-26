@@ -94,6 +94,9 @@ impl Loader {
 }
 
 fn decode_input(registry: &Registry, input: Input, cancel: &CancelToken) -> Result<ImageBuf, Error> {
+    static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    rf_trace::zone!("image.decode");
+    rf_trace::counter!("images decoded", DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
     let opts = DecodeOptions::with_cancel(cancel.clone());
     match input {
         Input::Bytes(b) => registry.decode(&Source::from_vec(b, None), &opts),

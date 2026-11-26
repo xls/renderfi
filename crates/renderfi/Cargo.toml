@@ -16,6 +16,7 @@ no-curl = ["rf-http/no-curl"]
 
 [dependencies]
 rf-util = { path = "../rf-util" }
+rf-trace = { path = "../rf-trace" }
 rf-core = { path = "../rf-core" }
 rf-layout = { path = "../rf-layout" }
 rf-text = { path = "../rf-text" }

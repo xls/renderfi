@@ -78,6 +78,18 @@ impl Harness {
         h
     }
 
+    /// Like `new`, with widgets made before the markup (composite widget
+    /// types are registered in `Widgets` before markup uses them).
+    pub fn with_widgets(mut ui: Ui, widgets: Widgets, markup: &str, size: (f32, f32)) -> Harness {
+        ui.set_time(0.0);
+        let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("markup: {e:#?}"));
+        ui.set_root(root).unwrap();
+        let mut h = Harness { ui, widgets, size };
+        h.widgets.frame(&mut h.ui); // builds the parts before the first layout
+        h.frame();
+        h
+    }
+
     /// Update and let the widgets react, a few times (like the first frames of an app).
     pub fn frame(&mut self) {
         for _ in 0..3 {

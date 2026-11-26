@@ -1,144 +1,296 @@
-//! Clipboard (the `CLIPBOARD` selection) for X11.
+//! Selections for X11: the clipboard (`CLIPBOARD`), the primary selection
+//! (`PRIMARY`, middle-click paste) and `XdndSelection` (the data of a drag
+//! we started). Formats are atoms named by MIME types, plus the old text
+//! names; `clipboard.rs` does the format negotiation for all backends.
 //!
-//! A hidden helper window owns the selection and receives pasted data, so
-//! the clipboard does not depend on which app window is open.
+//! A hidden helper window owns the selections and receives pasted data, so
+//! they do not depend on which app window is open.
 //!
-//! - Copy: we become the owner and answer `SelectionRequest` for `TARGETS`
-//!   and the formats of [`TextFormat::ALL`]. Data is written in one
-//!   property; INCR is not used for sending, so a text larger than the
-//!   server's maximum request (usually 16 MiB or more with BIG-REQUESTS) is
-//!   refused.
-//! - Paste: ask for `TARGETS`, pick the best text format, ask for it.
-//!   Large data in INCR steps is read. If the owner refuses `TARGETS`, we
-//!   ask for `UTF8_STRING` directly. All of it is driven by events; nothing
-//!   waits. A paste that takes longer than [`PASTE_TIMEOUT`] (since the
-//!   last data) answers `None`.
+//! - Owner: we answer `SelectionRequest` for `TARGETS` and every name of
+//!   `clipboard::offer_targets`. Data is written in one property; INCR is
+//!   not used for sending, so data larger than the server's maximum request
+//!   (usually 16 MiB or more with BIG-REQUESTS) is refused.
+//! - Paste: ask for `TARGETS`, pick the format (`clipboard::pick`), ask for
+//!   it. Large data in INCR steps is read. If the owner refuses `TARGETS`,
+//!   text requests ask for `UTF8_STRING` directly. A drop asks for the
+//!   accepted format of `XdndSelection` at once. One transfer runs at a
+//!   time; others wait in a queue. All of it is driven by events; nothing
+//!   waits. A transfer that takes longer than [`PASTE_TIMEOUT`] (since the
+//!   last data) ends without data. Each request gets exactly one answer.
 
-use std::ffi::{c_int, c_long, c_uchar, c_ulong};
+use std::collections::VecDeque;
+use std::ffi::{CStr, CString, c_int, c_long, c_uchar, c_ulong};
 use std::ptr;
 use std::time::Instant;
 
 use super::Conn;
 use super::ffi::*;
-use crate::backend::clipboard::{PASTE_TIMEOUT, TextFormat, best_offer};
+use crate::backend::clipboard::{Answer, PASTE_TIMEOUT, Pick, TextFormat, Want, answer_from, offer_targets, pick, serve};
 use crate::backend::trace;
-use crate::{Event, WindowId};
+use crate::{MimeData, Selection, WindowId};
 
-/// Atoms the clipboard uses.
+/// Atoms the selections use.
 pub struct Atoms {
     pub clipboard: Atom,
+    pub primary: Atom,
     pub targets: Atom,
     pub incr: Atom,
     /// Our property on the helper window that pasted data goes into.
     pub property: Atom,
-    /// One per entry of `TextFormat::ALL`, in that order.
-    pub formats: [Atom; 4],
+    pub utf8_string: Atom,
 }
 
-impl Atoms {
-    fn format(&self, atom: Atom) -> Option<TextFormat> {
-        self.formats.iter().position(|&a| a == atom && a != 0).map(|i| TextFormat::ALL[i])
+/// Which of our owned selections: clipboard, primary, the drag's data.
+pub const OWNED: usize = 3;
+pub const DND: usize = 2;
+
+fn slot(selection: Selection) -> usize {
+    match selection {
+        Selection::Clipboard => 0,
+        Selection::Primary => 1,
     }
 }
 
-/// What a running paste waits for.
+/// What a running transfer waits for.
 enum Stage {
-    Targets,
-    Data(TextFormat),
+    /// The list of formats; then pick one for `Want`.
+    Targets(Want),
+    Data(Answer),
     /// INCR transfer: chunks come as property changes.
-    Incr(TextFormat, Vec<u8>),
+    Incr(Answer, Vec<u8>),
 }
 
-pub struct Paste {
-    /// Windows that asked; each gets the answer.
-    windows: Vec<WindowId>,
+/// After a drop's data arrived: tell the source.
+pub struct DropDone {
+    /// Our window that took the drop.
+    pub target: XID,
+    /// The source window.
+    pub source: XID,
+    pub action: Atom,
+}
+
+pub struct Transfer {
+    /// Who asked, and for which selection (for the answer).
+    window: WindowId,
+    asked: Selection,
+    selection: Atom,
+    /// The first target to convert to.
+    first: Atom,
+    time: c_ulong,
     stage: Stage,
     deadline: Instant,
+    drop: Option<DropDone>,
+}
+
+/// Transfers: the running one and those waiting.
+#[derive(Default)]
+pub struct Transfers {
+    running: Option<Transfer>,
+    waiting: VecDeque<Transfer>,
 }
 
 /// A property read from a window.
-struct Property {
-    kind: Atom,
-    format: c_int,
-    bytes: Vec<u8>,
+pub struct Property {
+    pub kind: Atom,
+    pub format: c_int,
+    pub bytes: Vec<u8>,
+}
+
+impl Property {
+    /// The items of a format 32 property (atoms, windows, numbers).
+    pub fn longs(&self) -> Vec<c_ulong> {
+        if self.format != 32 {
+            return Vec::new();
+        }
+        self.bytes.as_chunks::<{ size_of::<c_ulong>() }>().0.iter().map(|c| c_ulong::from_ne_bytes(*c)).collect()
+    }
 }
 
 impl Conn {
-    pub(super) fn set_clipboard(&mut self, text: &str) {
-        let a = &self.atoms;
-        // SAFETY: open display and our own helper window.
-        let owner = unsafe {
-            (self.x.XSetSelectionOwner)(self.display, a.clipboard, self.helper, self.last_time);
-            (self.x.XGetSelectionOwner)(self.display, a.clipboard)
+    /// The atom of a name, interned once.
+    pub(super) fn atom(&self, name: &str) -> Atom {
+        if let Some(&a) = self.atom_ids.borrow().get(name) {
+            return a;
+        }
+        let c = CString::new(name.replace('\0', "")).unwrap_or_default();
+        // SAFETY: open display, valid C string.
+        let a = unsafe { (self.x.XInternAtom)(self.display, c.as_ptr(), 0) };
+        self.atom_ids.borrow_mut().insert(name.to_string(), a);
+        self.atom_names.borrow_mut().insert(a, name.to_string());
+        a
+    }
+
+    /// The name of an atom, looked up once. Empty for a bad atom.
+    pub(super) fn atom_name(&self, atom: Atom) -> String {
+        if let Some(n) = self.atom_names.borrow().get(&atom) {
+            return n.clone();
+        }
+        // SAFETY: open display. A bad atom gives null (and an X error
+        // that Xlib prints); the string is freed with XFree.
+        let name = unsafe {
+            let p = (self.x.XGetAtomName)(self.display, atom);
+            if p.is_null() {
+                String::new()
+            } else {
+                let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+                (self.x.XFree)(p.cast());
+                s
+            }
         };
-        self.clip_text = (owner == self.helper).then(|| text.to_string());
-        self.flush();
+        self.atom_names.borrow_mut().insert(atom, name.clone());
+        self.atom_ids.borrow_mut().insert(name.clone(), atom);
+        name
     }
 
-    pub(super) fn request_clipboard(&mut self, window: WindowId) {
-        if let Some(text) = &self.clip_text {
-            let text = Some(text.clone());
-            self.events.push(Event::Clipboard { window, text });
+    fn selection_atom(&self, selection: Selection) -> Atom {
+        match selection {
+            Selection::Clipboard => self.atoms.clipboard,
+            Selection::Primary => self.atoms.primary,
+        }
+    }
+
+    /// The owned data slot of a selection atom.
+    fn owned_slot(&self, selection: Atom) -> Option<usize> {
+        match selection {
+            s if s == self.atoms.clipboard => Some(0),
+            s if s == self.atoms.primary => Some(1),
+            s if s == self.dnd.selection => Some(DND),
+            _ => None,
+        }
+    }
+
+    /// Makes the helper own `selection` with `data` (or gives it up when
+    /// `data` is `None`). Returns true when we own it now.
+    pub(super) fn own(&mut self, slot: usize, selection: Atom, data: Option<MimeData>) -> bool {
+        let owner = if data.is_some() { self.helper } else { 0 };
+        // SAFETY: open display and our own helper window.
+        let now = unsafe {
+            (self.x.XSetSelectionOwner)(self.display, selection, owner, self.last_time);
+            (self.x.XGetSelectionOwner)(self.display, selection)
+        };
+        let ours = data.is_some() && now == self.helper;
+        self.owned[slot] = if ours { data } else { None };
+        self.flush();
+        ours
+    }
+
+    pub(super) fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        let data = (!data.is_empty()).then_some(data);
+        let atom = self.selection_atom(selection);
+        if data.is_none() && self.owned[slot(selection)].is_none() {
             return;
         }
-        if let Some(p) = &mut self.paste {
-            // One transfer answers every window that asked meanwhile.
-            p.windows.push(window);
+        self.own(slot(selection), atom, data);
+    }
+
+    pub(super) fn request_selection(&mut self, window: WindowId, selection: Selection, want: Want) {
+        if let Some(data) = &self.owned[slot(selection)] {
+            let ev = answer_from(data, window, selection, &want);
+            self.events.push(ev);
             return;
         }
+        let atom = self.selection_atom(selection);
         // SAFETY: open display.
-        let owner = unsafe { (self.x.XGetSelectionOwner)(self.display, self.atoms.clipboard) };
+        let owner = unsafe { (self.x.XGetSelectionOwner)(self.display, atom) };
         if owner == 0 {
-            self.events.push(Event::Clipboard { window, text: None });
+            self.events.push(Answer::for_want(window, selection, &want).event(None));
             return;
         }
-        let deadline = Instant::now() + PASTE_TIMEOUT;
-        self.paste = Some(Paste { windows: vec![window], stage: Stage::Targets, deadline });
-        self.convert(self.atoms.targets);
+        let t = Transfer {
+            window,
+            asked: selection,
+            selection: atom,
+            first: self.atoms.targets,
+            time: self.last_time,
+            stage: Stage::Targets(want),
+            deadline: Instant::now(),
+            drop: None,
+        };
+        self.start(t);
     }
 
-    /// Asks the owner to put the selection as `target` into our property.
-    fn convert(&self, target: Atom) {
-        let a = &self.atoms;
+    /// Asks the owner of `XdndSelection` for the dropped data.
+    pub(super) fn request_drop(&mut self, target: Atom, time: c_ulong, answer: Answer, done: DropDone) {
+        let t = Transfer {
+            window: answer.window(),
+            asked: Selection::Clipboard,
+            selection: self.dnd.selection,
+            first: target,
+            time,
+            stage: Stage::Data(answer),
+            deadline: Instant::now(),
+            drop: Some(done),
+        };
+        self.start(t);
+    }
+
+    /// Runs a transfer now, or queues it behind the running one.
+    fn start(&mut self, mut t: Transfer) {
+        if self.transfers.running.is_some() {
+            self.transfers.waiting.push_back(t);
+            return;
+        }
+        t.deadline = Instant::now() + PASTE_TIMEOUT;
+        self.convert(t.selection, t.first, t.time);
+        self.transfers.running = Some(t);
+    }
+
+    /// Asks the owner to put `selection` as `target` into our property.
+    fn convert(&self, selection: Atom, target: Atom, time: c_ulong) {
         // SAFETY: open display, our own helper window.
-        unsafe { (self.x.XConvertSelection)(self.display, a.clipboard, target, a.property, self.helper, self.last_time) };
+        unsafe { (self.x.XConvertSelection)(self.display, selection, target, self.atoms.property, self.helper, time) };
         self.flush();
     }
 
-    /// Ends the paste with `text` for every window that asked.
-    fn finish_paste(&mut self, text: Option<String>) {
-        let Some(p) = self.paste.take() else { return };
-        trace!("x11: paste done, {} bytes", text.as_ref().map_or(0, |t| t.len()));
-        for window in p.windows {
-            self.events.push(Event::Clipboard { window, text: text.clone() });
+    /// Ends the running transfer with `bytes` and starts the next one.
+    fn finish(&mut self, bytes: Option<Vec<u8>>) {
+        let Some(t) = self.transfers.running.take() else { return };
+        trace!("x11: transfer done, {} bytes", bytes.as_ref().map_or(0, |b| b.len()));
+        let ok = bytes.is_some();
+        let answer = match t.stage {
+            // no format was picked: answer as the request asked
+            Stage::Targets(want) => Answer::for_want(t.window, t.asked, &want),
+            Stage::Data(answer) | Stage::Incr(answer, _) => answer,
+        };
+        self.events.push(answer.event(bytes));
+        if let Some(done) = t.drop {
+            self.send_finished(&done, ok);
+        }
+        if let Some(next) = self.transfers.waiting.pop_front() {
+            self.start(next);
         }
     }
 
-    /// When the running paste gives up, if any.
-    pub(super) fn paste_deadline(&self) -> Option<Instant> {
-        self.paste.as_ref().map(|p| p.deadline)
+    /// Ends the running transfer without data.
+    fn fail(&mut self) {
+        self.finish(None);
     }
 
-    pub(super) fn expire_paste(&mut self, now: Instant) {
-        if self.paste.as_ref().is_some_and(|p| now >= p.deadline) {
-            self.finish_paste(None);
+    /// When the running transfer gives up, if any.
+    pub(super) fn transfer_deadline(&self) -> Option<Instant> {
+        self.transfers.running.as_ref().map(|t| t.deadline)
+    }
+
+    pub(super) fn expire_transfer(&mut self, now: Instant) {
+        if self.transfers.running.as_ref().is_some_and(|t| now >= t.deadline) {
+            self.fail();
         }
     }
 
-    /// Reads and deletes our property on the helper window.
-    fn take_property(&self) -> Option<Property> {
+    /// Reads (and deletes, if `delete`) a property of a window.
+    pub(super) fn get_property(&self, window: XID, property: Atom, delete: bool) -> Option<Property> {
         let (mut kind, mut format, mut items, mut after) = (0 as Atom, 0 as c_int, 0 as c_ulong, 0 as c_ulong);
         let mut data: *mut c_uchar = ptr::null_mut();
-        // SAFETY: open display, our window; all out pointers are valid.
-        // The length is in 32-bit units and asks for everything at once.
+        // SAFETY: open display; all out pointers are valid. The length is
+        // in 32-bit units and asks for everything at once.
         unsafe {
             let status = (self.x.XGetWindowProperty)(
                 self.display,
-                self.helper,
-                self.atoms.property,
+                window,
+                property,
                 0,
                 c_long::MAX / 8,
-                1,
+                delete as c_int,
                 ANY_PROPERTY_TYPE,
                 &mut kind,
                 &mut format,
@@ -168,51 +320,76 @@ impl Conn {
         }
     }
 
+    fn take_property(&self) -> Option<Property> {
+        self.get_property(self.helper, self.atoms.property, true)
+    }
+
     /// `SelectionNotify`: the owner answered a `convert`.
     pub(super) fn on_selection_notify(&mut self, ev: &XSelectionEvent) {
-        let Some(stage) = self.paste.as_ref().map(|p| &p.stage) else { return };
-        if ev.selection != self.atoms.clipboard {
+        let Some(t) = &self.transfers.running else { return };
+        if ev.selection != t.selection {
             return;
         }
-        let asked_targets = matches!(stage, Stage::Targets);
+        let selection = t.selection;
+        let asked_targets = matches!(t.stage, Stage::Targets(_));
         if ev.property == 0 {
-            // Refused. Without TARGETS, try the common UTF-8 format.
-            if asked_targets {
-                self.set_stage(Stage::Data(TextFormat::Utf8String));
-                self.convert(self.atoms.formats[1]);
+            // Refused. Without TARGETS, text requests try UTF8_STRING.
+            let text = match &t.stage {
+                Stage::Targets(Want::Text) => true,
+                Stage::Targets(Want::Mimes(m)) => m.iter().any(|m| crate::same_mime(m, crate::mime::TEXT)),
+                _ => false,
+            };
+            if asked_targets && text {
+                let p = Pick { offer: (), mime: crate::mime::TEXT.into(), text: Some(TextFormat::Utf8String) };
+                self.picked(&p);
+                self.convert(selection, self.atoms.utf8_string, self.last_time);
             } else {
-                self.finish_paste(None);
+                self.fail();
             }
             return;
         }
-        let Some(prop) = self.take_property() else { return self.finish_paste(None) };
-        match self.paste.as_ref().map(|p| &p.stage) {
-            Some(Stage::Targets) => {
-                let atoms = if prop.kind == XA_ATOM && prop.format == 32 {
-                    prop.bytes.as_chunks::<{ size_of::<c_ulong>() }>().0.iter().map(|c| c_ulong::from_ne_bytes(*c)).collect()
+        let Some(prop) = self.take_property() else { return self.fail() };
+        let stage = self.transfers.running.as_ref().map(|t| &t.stage);
+        match stage {
+            Some(Stage::Targets(want)) => {
+                let want = want.clone();
+                let offers: Vec<(Atom, String)> = if prop.kind == XA_ATOM {
+                    prop.longs().into_iter().map(|a| (a as Atom, self.atom_name(a as Atom))).collect()
                 } else {
                     Vec::new()
                 };
-                match best_offer(atoms, |&a| self.atoms.format(a)) {
-                    Some((atom, format)) => {
-                        self.set_stage(Stage::Data(format));
-                        self.convert(atom);
+                match pick(&offers, |o| o.1.as_str(), &want) {
+                    Some(p) => {
+                        let atom = p.offer.0;
+                        self.picked(&p);
+                        self.convert(selection, atom, self.last_time);
                     }
-                    None => self.finish_paste(None),
+                    None => self.fail(),
                 }
             }
-            Some(&Stage::Data(format)) => {
+            Some(Stage::Data(_)) => {
                 if prop.kind == self.atoms.incr {
                     // Deleting the property (done by take_property) starts
                     // the INCR transfer.
-                    self.set_stage(Stage::Incr(format, Vec::new()));
+                    if let Some(t) = &mut self.transfers.running
+                        && let Stage::Data(a) = std::mem::replace(&mut t.stage, Stage::Targets(Want::Text))
+                    {
+                        t.stage = Stage::Incr(a, Vec::new());
+                    }
                     self.flush();
                 } else {
-                    self.finish_paste(Some(format.decode(&prop.bytes)));
+                    self.finish(Some(prop.bytes));
                 }
             }
             _ => {}
         }
+    }
+
+    /// A format was picked for the running request: its answer is known.
+    fn picked<T>(&mut self, p: &Pick<T>) {
+        let Some(t) = &mut self.transfers.running else { return };
+        let Stage::Targets(want) = &t.stage else { return };
+        t.stage = Stage::Data(Answer::for_pick(t.window, t.asked, want, p));
     }
 
     /// `PropertyNotify` on the helper window: the next INCR chunk.
@@ -220,55 +397,48 @@ impl Conn {
         if ev.atom != self.atoms.property || ev.state != PROPERTY_NEW_VALUE {
             return;
         }
-        if !matches!(self.paste.as_ref().map(|p| &p.stage), Some(Stage::Incr(..))) {
+        if !matches!(self.transfers.running.as_ref().map(|t| &t.stage), Some(Stage::Incr(..))) {
             return;
         }
         let chunk = self.take_property().map(|p| p.bytes).unwrap_or_default();
         self.flush();
-        let Some(Paste { stage: Stage::Incr(format, buf), deadline, .. }) = &mut self.paste else { return };
+        let Some(Transfer { stage: Stage::Incr(_, buf), deadline, .. }) = &mut self.transfers.running else { return };
         if chunk.is_empty() {
             // An empty chunk ends the transfer.
-            let text = format.decode(buf);
-            self.finish_paste(Some(text));
+            let bytes = std::mem::take(buf);
+            self.finish(Some(bytes));
         } else {
             buf.extend_from_slice(&chunk);
             *deadline = Instant::now() + PASTE_TIMEOUT;
         }
     }
 
-    fn set_stage(&mut self, stage: Stage) {
-        if let Some(p) = &mut self.paste {
-            p.stage = stage;
-        }
-    }
-
-    /// `SelectionRequest`: another app pastes from us.
+    /// `SelectionRequest`: another app (or we) pastes or drops from us.
     pub(super) fn on_selection_request(&mut self, r: &XSelectionRequestEvent) {
         let a = &self.atoms;
         // Old clients give no property: use the target name.
         let property = if r.property == 0 { r.target } else { r.property };
-        let text = self.clip_text.as_deref().filter(|_| r.selection == a.clipboard);
+        let data = self.owned_slot(r.selection).and_then(|s| self.owned[s].as_ref());
         // SAFETY: open display. The property data is `n` items of the
         // given format and lives across the call; Xlib copies it.
         let ok = unsafe {
-            match text {
-                Some(_) if r.target == a.targets => {
-                    let list: Vec<c_long> = [a.targets].iter().chain(&a.formats).map(|&t| t as c_long).collect();
-                    let (data, n) = (list.as_ptr().cast(), list.len() as c_int);
-                    (self.x.XChangeProperty)(self.display, r.requestor, property, XA_ATOM, 32, PROP_MODE_REPLACE, data, n);
+            match data {
+                Some(data) if r.target == a.targets => {
+                    let mut list: Vec<c_long> = vec![a.targets as c_long];
+                    list.extend(offer_targets(data).iter().map(|n| self.atom(n) as c_long));
+                    let (ptr, n) = (list.as_ptr().cast(), list.len() as c_int);
+                    (self.x.XChangeProperty)(self.display, r.requestor, property, XA_ATOM, 32, PROP_MODE_REPLACE, ptr, n);
                     true
                 }
-                Some(text) => match a.format(r.target) {
-                    Some(format) => {
-                        let bytes = format.encode(text);
-                        if bytes.len() <= self.max_property_bytes {
-                            let (data, n) = (bytes.as_ptr(), bytes.len() as c_int);
-                            (self.x.XChangeProperty)(self.display, r.requestor, property, r.target, 8, PROP_MODE_REPLACE, data, n);
-                            true
-                        } else {
-                            trace!("x11: clipboard text too large to send ({} bytes)", bytes.len());
-                            false
-                        }
+                Some(data) => match serve(data, &self.atom_name(r.target)) {
+                    Some(bytes) if bytes.len() <= self.max_property_bytes => {
+                        let (ptr, n) = (bytes.as_ptr(), bytes.len() as c_int);
+                        (self.x.XChangeProperty)(self.display, r.requestor, property, r.target, 8, PROP_MODE_REPLACE, ptr, n);
+                        true
+                    }
+                    Some(bytes) => {
+                        trace!("x11: selection data too large to send ({} bytes)", bytes.len());
+                        false
                     }
                     None => false,
                 },
@@ -288,10 +458,14 @@ impl Conn {
         self.flush();
     }
 
-    /// `SelectionClear`: another app owns the clipboard now.
+    /// `SelectionClear`: another app owns the selection now.
     pub(super) fn on_selection_clear(&mut self, ev: &XSelectionClearEvent) {
-        if ev.selection == self.atoms.clipboard {
-            self.clip_text = None;
+        if let Some(s) = self.owned_slot(ev.selection) {
+            self.owned[s] = None;
         }
     }
+}
+
+pub const fn owned_none() -> [Option<MimeData>; OWNED] {
+    [None, None, None]
 }

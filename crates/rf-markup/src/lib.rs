@@ -176,6 +176,8 @@ pub enum PseudoClass {
     Focus,
     Disabled,
     Checked,
+    /// `:drop-target`: a drag from another app or window is over the node, and it takes the drop.
+    DropTarget,
     FirstChild,
     LastChild,
     /// `:root`: an element with no parent.
@@ -295,7 +297,10 @@ pub mod state {
     pub const FOCUS: u32 = 4;
     pub const DISABLED: u32 = 8;
     pub const CHECKED: u32 = 16;
-    pub const LOADING: u32 = 32;
+    /// `:drop-target`.
+    pub const DROP_TARGET: u32 = 32;
+    /// `:loading`.
+    pub const LOADING: u32 = 64;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).
