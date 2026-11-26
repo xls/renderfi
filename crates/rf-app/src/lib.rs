@@ -1,7 +1,8 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: Vulkan when available, else the CPU reference renderer
-//!   (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU renderer of the window system (Vulkan on Linux;
+//!   Metal on macOS once `rf-metal` exists), else the CPU reference
+//!   renderer (fatmap). `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -128,6 +129,25 @@ impl AppWindow {
     }
 }
 
+/// Which GPU API draws into a window. This is the one place that maps a
+/// window system to a renderer; a new GPU backend is a new variant here
+/// and a new arm in [`Renderer`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GpuApi {
+    Vulkan,
+    /// No GPU renderer for this window system (yet): the CPU renderer.
+    /// macOS is here until the Metal renderer (`rf-metal`) lands; it then
+    /// gets its own variant, made from `RawHandle::AppKit`'s `CAMetalLayer`.
+    None,
+}
+
+fn gpu_api(window: &pf::Window) -> GpuApi {
+    match window.raw_handle() {
+        pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. } => GpuApi::Vulkan,
+        pf::RawHandle::AppKit { .. } | pf::RawHandle::Headless => GpuApi::None,
+    }
+}
+
 /// The GPU renderer, or the CPU one as a fallback.
 pub enum Renderer {
     Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
@@ -137,7 +157,7 @@ pub enum Renderer {
 impl Renderer {
     /// Vulkan on the window's surface, else the CPU renderer (with a note on stderr).
     pub fn new(window: &pf::Window) -> Renderer {
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
+        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") || gpu_api(window) != GpuApi::Vulkan {
             return Renderer::Cpu { surface: None };
         }
         let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
@@ -172,7 +192,7 @@ impl Renderer {
         let target = match window.raw_handle() {
             pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
             pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
-            pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+            pf::RawHandle::AppKit { .. } | pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
         };
         match target {
             Ok(target) => Renderer::Gpu { gpu, target },
@@ -242,8 +262,11 @@ pub fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
     }
 }
 
+/// The UI's shortcuts are written with Ctrl (Ctrl+C, Ctrl+A, Ctrl+Z). On
+/// macOS the Command key does that job, so there Command also counts as
+/// Ctrl for the UI (see `pf::Modifiers::command`).
 pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+    Modifiers { shift: m.shift, ctrl: m.ctrl || (cfg!(target_os = "macos") && m.logo), alt: m.alt, logo: m.logo }
 }
 
 pub fn map_button(b: pf::MouseButton) -> PointerButton {

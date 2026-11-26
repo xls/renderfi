@@ -90,7 +90,7 @@ impl App {
                 }
                 ui.set_modifiers(m);
                 // The app owns the clipboard: copy and cut here, paste arrives later as Event::Clipboard.
-                if pressed && mods.ctrl && ui.editing().is_some() {
+                if pressed && mods.command() && ui.editing().is_some() {
                     match key {
                         pf::Key::Char('c') | pf::Key::Char('x') => {
                             if let Some(text) = ui.selected_text() {
@@ -105,7 +105,7 @@ impl App {
                     }
                 }
                 // App shortcuts only while no text is typed and no popup is open.
-                if pressed && mods.ctrl && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
+                if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
                 }
                 match map_key(&key) {

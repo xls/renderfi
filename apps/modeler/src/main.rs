@@ -157,8 +157,8 @@ fn main() {
                             _ => {}
                         }
                     }
-                    // clipboard in text fields
-                    if pressed && mods.ctrl && ui.editing().is_some() {
+                    // clipboard in text fields (Cmd on macOS, Ctrl elsewhere)
+                    if pressed && mods.command() && ui.editing().is_some() {
                         match key {
                             pf::Key::Char('c') | pf::Key::Char('x') => {
                                 if let Some(t) = ui.selected_text() {

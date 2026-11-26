@@ -1,0 +1,139 @@
+//! AppKit, QuartzCore and CoreGraphics names used by the macOS backend:
+//! framework links, constants from the SDK headers, and the few C functions
+//! (CoreGraphics images for the CPU present path). Messages are sent with
+//! `rf_objc::msg!`; this file holds no logic.
+//!
+//! Everything here is public API from Apple's SDK headers.
+
+#![allow(non_upper_case_globals)]
+
+use std::ffi::c_void;
+
+use rf_objc::{CGFloat, Id, NSUInteger};
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    pub static NSPasteboardTypeString: Id;
+    pub static NSPasteboardTypeHTML: Id;
+    pub static NSPasteboardTypePNG: Id;
+    pub static NSPasteboardTypeFileURL: Id;
+    pub static NSPasteboardTypeURL: Id;
+    pub static NSAppearanceNameAqua: Id;
+    pub static NSAppearanceNameDarkAqua: Id;
+    pub static NSSystemColorsDidChangeNotification: Id;
+    pub static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: Id;
+}
+
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {
+    pub static NSDefaultRunLoopMode: Id;
+}
+
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {
+    pub static kCAGravityTopLeft: Id;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    pub fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
+    pub fn CFRelease(obj: *const c_void);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    pub static kCGColorSpaceSRGB: *const c_void;
+    pub fn CGColorSpaceCreateWithName(name: *const c_void) -> *const c_void;
+    pub fn CGColorSpaceRelease(space: *const c_void);
+    pub fn CGDataProviderCreateWithCFData(data: *const c_void) -> *const c_void;
+    pub fn CGDataProviderRelease(provider: *const c_void);
+    pub fn CGImageCreate(
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bits_per_pixel: usize,
+        bytes_per_row: usize,
+        space: *const c_void,
+        bitmap_info: u32,
+        provider: *const c_void,
+        decode: *const CGFloat,
+        should_interpolate: bool,
+        intent: i32,
+    ) -> *const c_void;
+    pub fn CGImageRelease(image: *const c_void);
+}
+
+// The Metal layer class lives in QuartzCore; Metal itself is linked so the
+// layer can make a device-backed drawable for the renderer.
+#[link(name = "Metal", kind = "framework")]
+unsafe extern "C" {}
+
+/// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`: the
+/// bytes B, G, R, A, which is 0xAARRGGBB on a little-endian CPU.
+pub const BITMAP_BGRA_PREMULTIPLIED: u32 = 2 | (2 << 12);
+/// `kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little`: the same
+/// bytes with alpha ignored (window frames are opaque).
+pub const BITMAP_BGRX: u32 = 6 | (2 << 12);
+
+// NSEventType
+pub const EVENT_LEFT_MOUSE_DOWN: NSUInteger = 1;
+pub const EVENT_RIGHT_MOUSE_DOWN: NSUInteger = 3;
+pub const EVENT_KEY_DOWN: NSUInteger = 10;
+pub const EVENT_KEY_UP: NSUInteger = 11;
+pub const EVENT_FLAGS_CHANGED: NSUInteger = 12;
+pub const EVENT_APPLICATION_DEFINED: NSUInteger = 15;
+pub const EVENT_OTHER_MOUSE_DOWN: NSUInteger = 25;
+/// `NSEventMaskAny`.
+pub const EVENT_MASK_ANY: NSUInteger = NSUInteger::MAX;
+
+// NSEventModifierFlags
+pub const MOD_SHIFT: NSUInteger = 1 << 17;
+pub const MOD_CONTROL: NSUInteger = 1 << 18;
+pub const MOD_OPTION: NSUInteger = 1 << 19;
+pub const MOD_COMMAND: NSUInteger = 1 << 20;
+
+// NSEventPhase
+pub const PHASE_BEGAN: NSUInteger = 1;
+pub const PHASE_CHANGED: NSUInteger = 4;
+pub const PHASE_ENDED: NSUInteger = 8;
+pub const PHASE_CANCELLED: NSUInteger = 16;
+
+// NSWindowStyleMask
+pub const STYLE_BORDERLESS: NSUInteger = 0;
+pub const STYLE_TITLED: NSUInteger = 1;
+pub const STYLE_CLOSABLE: NSUInteger = 2;
+pub const STYLE_MINIATURIZABLE: NSUInteger = 4;
+pub const STYLE_RESIZABLE: NSUInteger = 8;
+
+/// `NSBackingStoreBuffered`.
+pub const BACKING_BUFFERED: NSUInteger = 2;
+/// `NSWindowCollectionBehaviorFullScreenPrimary`: the green button makes
+/// the window full screen.
+pub const BEHAVIOR_FULL_SCREEN_PRIMARY: NSUInteger = 1 << 7;
+/// `NSPopUpMenuWindowLevel`.
+pub const LEVEL_POP_UP_MENU: isize = 101;
+/// `NSWindowAbove`.
+pub const WINDOW_ABOVE: isize = 1;
+
+// NSTrackingAreaOptions
+pub const TRACK_ENTER_EXIT: NSUInteger = 0x01;
+pub const TRACK_MOVED: NSUInteger = 0x02;
+pub const TRACK_CURSOR_UPDATE: NSUInteger = 0x04;
+pub const TRACK_ACTIVE_IN_ACTIVE_APP: NSUInteger = 0x40;
+pub const TRACK_IN_VISIBLE_RECT: NSUInteger = 0x200;
+
+// NSDragOperation
+pub const DRAG_NONE: NSUInteger = 0;
+pub const DRAG_COPY: NSUInteger = 1;
+pub const DRAG_LINK: NSUInteger = 2;
+pub const DRAG_MOVE: NSUInteger = 16;
+
+/// `kCALayerWidthSizable | kCALayerHeightSizable`.
+pub const LAYER_SIZABLE: u32 = 2 | 16;
+
+/// `NSApplicationActivationPolicyRegular`: a normal app with a Dock icon
+/// and a menu bar (the default for bundles; a bare binary needs it set).
+pub const ACTIVATION_REGULAR: isize = 0;
+/// `NSTerminateCancel` and `NSTerminateNow`.
+pub const TERMINATE_CANCEL: NSUInteger = 0;
+pub const TERMINATE_NOW: NSUInteger = 1;

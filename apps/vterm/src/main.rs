@@ -181,6 +181,21 @@ fn main() {
                     if !pressed {
                         continue;
                     }
+                    // Command (macOS; Super elsewhere) is never for the
+                    // shell: Cmd+C and Cmd+V are copy and paste, and
+                    // Ctrl+C stays the interrupt key
+                    if m.logo {
+                        match key {
+                            pf::Key::Char('c') => {
+                                if let Some(text) = vt.selected_text() {
+                                    window.set_clipboard(&text);
+                                }
+                            }
+                            pf::Key::Char('v') => window.request_clipboard(),
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let Some(k) = map_key(&key) else { continue };
                     match vt.key(k, mods) {
                         KeyResult::Send(bytes) => send(&bytes),
