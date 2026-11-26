@@ -352,11 +352,10 @@ fn rasterize_with(
     smoothing: Smoothing,
     max_size: u32,
 ) -> Option<GlyphMask> {
-    let font = fonts.get(font)?;
-    let em = font.metrics().units_per_em.max(1) as f32;
+    let em = fonts.get(font)?.metrics().units_per_em.max(1) as f32;
     let path = Path2D::new();
     let mut sink = ShapeSink { path: PathSink(&path), bounds: NO_BOUNDS };
-    if !font.outline_fitted(glyph, fit, &mut sink) {
+    if !fonts.outline(font, glyph, fit, &mut sink) {
         return None;
     }
     // LCD: three samples per pixel across the stripes, plus the filter's reach

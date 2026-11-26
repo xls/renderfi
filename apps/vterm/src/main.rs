@@ -3,7 +3,8 @@
 //!   cargo run --release -p vterm
 //!   cargo run --release -p vterm -- --install-terminfo
 //!
-//! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes.
+//! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes (on macOS
+//!   also Cmd+C and Cmd+V).
 //! - Ctrl+Shift+P opens the profiler over the terminal (`RF_PROFILE=1`
 //!   records from the start).
 //! - Drag with the left button to select; double click selects a word,
@@ -77,11 +78,9 @@ fn main() {
     let mut ui = Ui::new();
     // theme.css is in the binary; RF_ASSETS_DIR=apps/vterm edits it live
     rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(vterm::view::ASSETS));
-    for f in vterm::add_fallback_fonts(&mut ui) {
-        if verbose {
-            println!("fallback font: {f}");
-        }
-    }
+    // emoji in colour and other scripts come from the fonts of the system
+    // (read when first needed)
+    ui.enable_system_fonts();
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
     vt.set_settings(vterm::Settings::from_env());
@@ -206,6 +205,24 @@ fn main() {
                         vt.update_hover(&ui, new_mods);
                     }
                     mods = new_mods;
+                    // Command (macOS; Super elsewhere) is never for the
+                    // shell: Cmd+C and Cmd+V are copy and paste, and
+                    // Ctrl+C stays the interrupt key
+                    if m.logo {
+                        if !pressed {
+                            continue;
+                        }
+                        match key {
+                            pf::Key::Char('c') => {
+                                if let Some(text) = vt.selected_text() {
+                                    window.set_clipboard(&text);
+                                }
+                            }
+                            pf::Key::Char('v') => window.request_clipboard(),
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let Some(k) = map_key(&key) else { continue };
                     let action = match (pressed, repeat) {
                         (false, _) => KeyAction::Release,

@@ -4,15 +4,15 @@
 
 use rf_render::{DisplayList, FatmapRenderer, Surface};
 use rf_text::FontCollection;
-use rf_vulkan::{VulkanOptions, VulkanRenderer};
+use crate::backend::{FILE, Gpu, NAME, Options};
 use std::path::PathBuf;
 
-/// A renderer, or `None` (with a note) on a machine without a usable Vulkan GPU.
-pub fn renderer() -> Option<VulkanRenderer> {
-    match VulkanRenderer::new(&VulkanOptions::default()) {
+/// A renderer, or `None` (with a note) on a machine without a GPU for the backend.
+pub fn renderer() -> Option<Gpu> {
+    match Gpu::new(&Options::default()) {
         Ok(r) => Some(r),
         Err(e) => {
-            eprintln!("SKIPPED: no Vulkan device ({e})");
+            eprintln!("SKIPPED: no {NAME} device ({e})");
             None
         }
     }
@@ -49,12 +49,12 @@ fn differences(a: &Surface, b: &Surface) -> Vec<u32> {
     a.rows().zip(b.rows()).flat_map(|(ra, rb)| ra.iter().zip(rb).map(move |(&p, &q)| (0..4).map(|c| channel(p, q, c * 8)).max().unwrap())).collect()
 }
 
-/// Render `list` with fatmap and with Vulkan and check the images agree
+/// Render `list` with fatmap and with the GPU and check the images agree
 /// within `limits`. On failure (or always, with `RF_GPU_KEEP=1`) both images
 /// and a difference image (white = differs a lot) go to `out/gpu/`.
 #[allow(clippy::too_many_arguments)]
 pub fn compare(
-    gpu: &mut VulkanRenderer,
+    gpu: &mut Gpu,
     name: &str,
     list: &DisplayList,
     fonts: &FontCollection,
@@ -67,10 +67,10 @@ pub fn compare(
 }
 
 /// [`compare`] on a target cleared to `clear` (straight 0xAARRGGBB). Also
-/// returns the Vulkan image.
+/// returns the GPU's image.
 #[allow(clippy::too_many_arguments)]
 pub fn compare_on(
-    gpu: &mut VulkanRenderer,
+    gpu: &mut Gpu,
     name: &str,
     list: &DisplayList,
     fonts: &FontCollection,
@@ -82,7 +82,7 @@ pub fn compare_on(
 ) -> (Difference, Surface) {
     let mut want = Surface::new(width, height);
     FatmapRenderer::new(0).render(list, fonts, &mut want, scale, clear);
-    let got = gpu.render_to_surface(list, fonts, width, height, scale, clear).expect("vulkan render");
+    let got = gpu.render_to_surface(list, fonts, width, height, scale, clear).expect("the GPU renders");
     (compare_surfaces(name, &want, &got, limits), got)
 }
 
@@ -114,9 +114,9 @@ pub fn compare_surfaces(name: &str, want: &Surface, got: &Surface, limits: Limit
             }
         }
         want.write_png(&dir.join(format!("{name}-fatmap.png"))).unwrap();
-        got.write_png(&dir.join(format!("{name}-vulkan.png"))).unwrap();
+        got.write_png(&dir.join(format!("{name}-{FILE}.png"))).unwrap();
         image.write_png(&dir.join(format!("{name}-diff.png"))).unwrap();
     }
-    assert!(!failed, "{name}: Vulkan differs from fatmap: {d:?}, limits {limits:?}. Images are in out/gpu/.");
+    assert!(!failed, "{name}: {NAME} differs from fatmap: {d:?}, limits {limits:?}. Images are in out/gpu/.");
     d
 }

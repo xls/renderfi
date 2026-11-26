@@ -327,7 +327,8 @@ fn diag(pos: Pos, message: String) -> Diagnostic {
 fn suggest(word: &str, options: &[String]) -> String {
     let best = options.iter().map(|o| (edit_distance(word, o), o)).min_by_key(|(d, _)| *d);
     match best {
-        Some((d, o)) if d <= 2.max(word.len() / 3) => format!("; did you mean '{o}'?"),
+        // (a name shorter than the distance is no help: every word is close to 'i')
+        Some((d, o)) if d <= 2.max(word.len() / 3) && d < o.len() => format!("; did you mean '{o}'?"),
         _ => String::new(),
     }
 }

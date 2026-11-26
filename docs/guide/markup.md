@@ -69,10 +69,17 @@ Every type has the properties of `box` (below). Types are matched by their exact
 ### text and rich text
 
 `text` shows its `text` property. Content in the tag is the same thing.
-Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). `font-style: italic` uses the italic face of the font set (`FontSet::mono_italic` and `mono_bold_italic` for mono text; sans text has no italic face yet).
+Inside, `<span>`, `<b>`, `<i>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). Pieces do not nest: for bold italic use one `<span>` with both properties. A bold or italic face comes from the family when it has one (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)), else it is made from the regular face.
 
 ```html
-<text style="font-size: 14">Plain, <b>bold</b>, <code>mono</code> and <span style="color: #ffa040">orange</span>.</text>
+<text style="font-size: 14">Plain, <b>bold</b>, <i>italic</i>, <code>mono</code>, <span style="color: #ffa040">orange</span>
+  and <span style="font-weight: bold; font-style: italic">bold italic</span>.</text>
+```
+
+Emoji and text in any script can go straight into the markup. With only the built-in fonts they show as empty boxes: call `ui.enable_system_fonts()` (see [Fonts, emoji and other scripts](css.md#fonts-emoji-and-other-scripts)).
+
+```html
+<text>Done 🎉 Three files saved, one skipped ⚠️. 日本語, 한국어, Ελληνικά.</text>
 ```
 
 Any other child of a `text` flows in the text like a word (HTML `inline-block`). It can be a box, an `svg`, an `image` or a widget.
@@ -331,7 +338,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
-| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text. See [the app loop](app-loop.md) for the window side |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text; for an image it is the name of the image it is decoded into (`drop:1`, ...), ready for `<image src>`. See [the app loop](app-loop.md) for the window side |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 

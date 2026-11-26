@@ -8,6 +8,7 @@
 //!   `// from: path#name` (`# from:` in Python) and must equal that region of
 //!   the file (the lines between `region: name` and `endregion`);
 //! - the examples behind those blocks run here (they render PNGs to out/guide);
+//!   the code of testing.md runs in rf-testkit's tests (tests/guide_testing.rs);
 //! - relative links in the guide point to files that exist.
 //!
 //! After you change an example, `RF_GUIDE_SYNC=1 cargo test -p renderfi --test guide`
@@ -214,6 +215,8 @@ fn app_ui() -> Ui {
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_widgets::nodegraph::register(&mut ui).unwrap();
+    rf_charts::register(&mut ui).unwrap();
+    rf_markdown::Markdown::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
@@ -490,7 +493,7 @@ fn headings(page: &str) -> Vec<String> {
 fn links_in_the_guide_point_to_files() {
     let files = guide_files();
     let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
-    for want in ["README.md", "markup.md", "css.md", "widgets.md", "app-loop.md", "themes-and-languages.md", "drawing.md", "c-and-bindings.md", "native-widgets.md", "cookbook.md", "troubleshooting.md", "app-kit.md"] {
+    for want in ["README.md", "markup.md", "css.md", "widgets.md", "app-loop.md", "themes-and-languages.md", "drawing.md", "c-and-bindings.md", "native-widgets.md", "cookbook.md", "troubleshooting.md", "app-kit.md", "testing.md"] {
         assert!(names.contains(&want), "docs/guide/{want} is missing");
     }
     for (file, text) in &files {
@@ -541,6 +544,8 @@ fn every_type_and_property_is_documented() {
     rf_widgets::register(&mut ui).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
+    rf_charts::register(&mut ui).unwrap();
+    rf_markdown::Markdown::register(&mut ui).unwrap();
     let ctx = ui.context();
     let reg = ctx.registry();
     let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include"];

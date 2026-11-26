@@ -135,6 +135,8 @@ public:
     RfResult bind(RfNode node, RfAtom property, std::string_view path) { return check(ctx_, rfBind(ctx_, node, property, path.data(), path.size()), "rfBind"); }
     /// Feed an input event. Actions it triggers are read with rfNextAction.
     RfResult input(const RfInputEvent* pEvent) { return check(ctx_, rfInput(ctx_, pEvent), "rfInput"); }
+    /// After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.
+    std::string_view acceptDrop() { const char* pMime = nullptr; size_t pMimeLength = 0; check(ctx_, rfAcceptDrop(ctx_, &pMime, &pMimeLength), "rfAcceptDrop"); return std::string_view(pMime, pMimeLength); }
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
     RfRect getImeArea() { RfRect pRect{}; check(ctx_, rfGetImeArea(ctx_, &pRect), "rfGetImeArea"); return pRect; }
     /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.

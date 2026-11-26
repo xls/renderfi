@@ -433,9 +433,9 @@ fn fit(edges: &[Edge], zones: &Zones, upem: f32, k: f32) -> Vec<Anchor> {
     anchors
 }
 
-/// Widen the shapes of `o` by `amount` font units, sideways only: every
-/// point moves along x by how much its outline faces left or right.
-fn embolden(o: &mut Outline, amount: f32) {
+/// Widen the shapes of `o` by `ax` font units sideways and `ay` up and
+/// down: every point moves by how much its outline faces that way.
+fn embolden(o: &mut Outline, ax: f32, ay: f32) {
     let sign = if o.clockwise() { 1.0 } else { -1.0 };
     let mut moved = o.points.clone();
     let ranges: Vec<_> = o.contours().collect();
@@ -455,13 +455,14 @@ fn embolden(o: &mut Outline, amount: f32) {
             let inward = [-back[0], -back[1]]; // direction of travel into the point
             // the outward normal of a clockwise contour is (-dy, dx)
             let dot = inward[0] * out[0] + inward[1] * out[1];
-            let shift = -(inward[1] + out[1]) / (1.0 + dot).max(0.5) * sign * amount * 0.5;
-            moved[c.start + i][0] += shift;
+            let k = sign * 0.5 / (1.0 + dot).max(0.5);
+            moved[c.start + i][0] -= (inward[1] + out[1]) * k * ax;
+            moved[c.start + i][1] += (inward[0] + out[0]) * k * ay;
         }
         // a last point that repeats the first moves with it
         let end = c.end;
         if end < o.points.len() && o.contours.binary_search(&end).is_err() {
-            moved[end][0] = moved[c.start][0];
+            moved[end] = moved[c.start];
         }
     }
     o.points = moved;
@@ -502,13 +503,20 @@ pub(crate) fn find_zones(font: &Font) -> Zones {
 }
 
 pub(crate) fn outline_fitted(font: &Font, glyph: GlyphId, fit_to: &Fit, sink: &mut dyn OutlineSink) -> bool {
+    outline_styled(font, glyph, fit_to, 0.0, sink)
+}
+
+/// Like `outline_fitted`, and made bolder all around by `bold` em (a bold
+/// face made from a regular one).
+pub(crate) fn outline_styled(font: &Font, glyph: GlyphId, fit_to: &Fit, bold: f32, sink: &mut dyn OutlineSink) -> bool {
     let upem = font.metrics().units_per_em.max(1) as f32;
     let k = fit_to.ppem / upem;
-    if !(k > 0.0 && k.is_finite()) || (!fit_to.hint && fit_to.embolden == 0.0) {
+    let fitted = k > 0.0 && k.is_finite() && (fit_to.hint || fit_to.embolden != 0.0);
+    if !fitted && bold == 0.0 {
         return font.outline(glyph, sink);
     }
     let Some(mut o) = Outline::of(font, glyph) else { return false };
-    if fit_to.hint {
+    if fitted && fit_to.hint {
         let anchors = fit(&edges(&o, upem), font.zones(), upem, k);
         if !anchors.is_empty() {
             for p in &mut o.points {
@@ -516,8 +524,9 @@ pub(crate) fn outline_fitted(font: &Font, glyph: GlyphId, fit_to: &Fit, sink: &m
             }
         }
     }
-    if fit_to.embolden != 0.0 {
-        embolden(&mut o, fit_to.embolden / k);
+    let wider = if fitted { fit_to.embolden / k } else { 0.0 };
+    if wider != 0.0 || bold != 0.0 {
+        embolden(&mut o, wider + bold * upem, bold * upem);
     }
     o.emit(sink);
     true

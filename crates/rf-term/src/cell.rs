@@ -30,6 +30,10 @@ pub mod flags {
     /// An empty cell left at the end of a wrapped line because a wide
     /// character did not fit there. It is not part of the text.
     pub const WRAP_PAD: u16 = 1 << 13;
+    /// The cell holds a grapheme cluster of several characters (a letter
+    /// with marks, an emoji sequence). Its text is in the row:
+    /// [`super::Row::cluster`]. `Cell::ch` is then not a character.
+    pub const CLUSTER: u16 = 1 << 14;
 }
 
 /// How an underline looks (`CSI 4:n m`).
@@ -104,6 +108,9 @@ pub struct Extra {
 /// One cell of the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cell {
+    /// The character. In a cell with [`flags::CLUSTER`] it is not a
+    /// character but the number of a grapheme cluster of the cell's row:
+    /// read such a cell with [`Row::cluster`] or [`Row::push_text`].
     pub ch: char,
     pub attr: Attr,
 }
@@ -122,17 +129,26 @@ impl Cell {
     }
 }
 
+/// `Cell::ch` of the first cluster of a row (plane 16, private use). The
+/// cell stays 16 bytes this way.
+const CLUSTER_BASE: u32 = 0x10_0000;
+/// Most clusters a row can hold.
+const MAX_CLUSTERS: usize = 0xFFFD;
+
 /// One line of cells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub cells: Vec<Cell>,
     /// The line continues on the next one (auto-wrap happened here).
     pub wrapped: bool,
+    /// The texts of the grapheme clusters of this line (see
+    /// [`Row::cluster`]). Empty for most lines.
+    pub(crate) clusters: Vec<Box<str>>,
 }
 
 impl Row {
     pub fn new(cols: usize, blank: Cell) -> Row {
-        Row { cells: vec![blank; cols], wrapped: false }
+        Row { cells: vec![blank; cols], wrapped: false, clusters: Vec::new() }
     }
 
     /// Clear to `blank`, keeping the allocation.
@@ -140,6 +156,76 @@ impl Row {
         self.cells.clear();
         self.cells.resize(cols, blank);
         self.wrapped = false;
+        self.clusters.clear();
+    }
+
+    /// The text of a cell of this row that holds a grapheme cluster of
+    /// several characters ([`flags::CLUSTER`]). `None`: the cell holds just
+    /// `cell.ch`.
+    pub fn cluster(&self, cell: &Cell) -> Option<&str> {
+        if !cell.attr.has(flags::CLUSTER) {
+            return None;
+        }
+        self.clusters.get((cell.ch as u32).checked_sub(CLUSTER_BASE)? as usize).map(|s| &**s)
+    }
+
+    /// The first character of a cell (of its cluster, when it holds one).
+    pub fn first_char(&self, cell: &Cell) -> char {
+        self.cluster(cell).and_then(|t| t.chars().next()).unwrap_or(cell.ch)
+    }
+
+    /// The cluster texts of this row (to tell whether they changed).
+    pub fn clusters(&self) -> &[Box<str>] {
+        &self.clusters
+    }
+
+    /// Make cell `x` hold the cluster `text`. False: the row holds too many
+    /// clusters (the cell is not changed).
+    pub(crate) fn set_cluster(&mut self, x: usize, text: &str) -> bool {
+        // texts of cells that were overwritten pile up: drop them when there are many
+        if self.clusters.len() > 2 * self.cells.len() + 16 {
+            let old = std::mem::take(&mut self.clusters);
+            for cell in self.cells.iter_mut().filter(|c| c.attr.has(flags::CLUSTER)) {
+                if let Some(text) = old.get((cell.ch as u32).wrapping_sub(CLUSTER_BASE) as usize) {
+                    self.clusters.push(text.clone());
+                    cell.ch = char::from_u32(CLUSTER_BASE + self.clusters.len() as u32 - 1).unwrap_or(' ');
+                }
+            }
+        }
+        let cell = self.cells[x];
+        match (cell.ch as u32).checked_sub(CLUSTER_BASE).filter(|_| cell.attr.has(flags::CLUSTER)) {
+            // only this cell uses the text: replace it
+            Some(i) if (i as usize) < self.clusters.len() => self.clusters[i as usize] = text.into(),
+            _ if self.clusters.len() < MAX_CLUSTERS => {
+                self.clusters.push(text.into());
+                let cell = &mut self.cells[x];
+                cell.ch = char::from_u32(CLUSTER_BASE + self.clusters.len() as u32 - 1).unwrap_or(' ');
+                cell.attr.flags |= flags::CLUSTER;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Add `c` to the cluster of cell `x`. Returns the new text. `None`:
+    /// the row holds too many clusters (the character is dropped).
+    pub(crate) fn extend_cluster(&mut self, x: usize, c: char) -> Option<&str> {
+        let cell = self.cells[x];
+        let mut text = String::new();
+        self.push_text(&cell, &mut text);
+        text.push(c);
+        if !self.set_cluster(x, &text) {
+            return None;
+        }
+        self.cluster(&self.cells[x])
+    }
+
+    /// Add the text of `cell` to `out`.
+    pub fn push_text(&self, cell: &Cell, out: &mut String) {
+        match self.cluster(cell) {
+            Some(t) => out.push_str(t),
+            None => out.push(cell.ch),
+        }
     }
 
     /// True when every cell is an empty default cell.
@@ -150,7 +236,8 @@ impl Row {
     /// The text of cells `from..to` (spacers skipped). `trim` cuts trailing spaces.
     pub fn text(&self, from: usize, to: usize, trim: bool) -> String {
         let to = to.min(self.cells.len());
-        let mut s: String = self.cells[from.min(to)..to].iter().filter(|c| !c.attr.has(flags::SPACER | flags::WRAP_PAD)).map(|c| c.ch).collect();
+        let mut s = String::new();
+        self.cells[from.min(to)..to].iter().filter(|c| !c.attr.has(flags::SPACER | flags::WRAP_PAD)).for_each(|c| self.push_text(c, &mut s));
         if trim {
             s.truncate(s.trim_end_matches(' ').len());
         }

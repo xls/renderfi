@@ -10,10 +10,20 @@
 //! the app and `XdndFinished` to the source.
 //!
 //! Source: `start_drag` owns `XdndSelection` and grabs the pointer. Moves
-//! look for the `XdndAware` window under the pointer and send it enter,
-//! position and leave. The button release drops (if the target accepted)
-//! and `XdndFinished` ends the drag with `DragEnded`. Escape cancels. The
-//! source window gets no pointer events meanwhile. There is no drag icon.
+//! look for the `XdndAware` window under the pointer (or its `XdndProxy`)
+//! and send it enter, position and leave. The action follows the modifier
+//! keys (`clipboard::drag_action`: Shift moves, Ctrl copies), and a new
+//! position is sent when they change. The button release drops (if the
+//! target accepted) and `XdndFinished` ends the drag with `DragEnded`.
+//! Escape cancels. The source window gets no pointer events meanwhile.
+//! Calls on other apps' windows are trapped (`Conn::trap`): such a window
+//! can go away at any time.
+//!
+//! The drag icon is a small override-redirect window that follows the
+//! pointer. Its picture is the window's background pixmap, so the server
+//! redraws it without us. It has an empty input shape (SHAPE extension,
+//! libXext), so it never hides the window under the pointer; without
+//! SHAPE it keeps out from under the pointer.
 
 use std::ffi::{c_int, c_long, c_uint, c_ulong};
 use std::time::Instant;
@@ -21,10 +31,10 @@ use std::time::Instant;
 use super::ffi::*;
 use super::selection::{DND, DropDone};
 use super::xdnd::{self, Data, MAX_TYPES, VERSION};
-use super::Conn;
-use crate::backend::clipboard::{Answer, PASTE_TIMEOUT, Want, offer_targets, pick};
+use super::{Conn, x_mods};
+use crate::backend::clipboard::{Answer, PASTE_TIMEOUT, Want, drag_action, offer_targets, pick};
 use crate::backend::trace;
-use crate::{CursorIcon, DragAction, Event, MimeData, WindowId};
+use crate::{CursorIcon, DragAction, DragIcon, Event, MimeData, Modifiers, WindowId};
 
 /// A drag from another app (or from us) over one of our windows.
 pub struct DropIn {
@@ -44,14 +54,35 @@ pub struct DropIn {
     sent: Option<(bool, Atom)>,
 }
 
+/// The window a drag is over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+    /// The `XdndAware` window under the pointer.
+    window: XID,
+    version: u32,
+    /// Where the messages go: `window`, or its `XdndProxy`.
+    to: XID,
+}
+
+/// The drag icon window.
+struct IconWin {
+    window: XID,
+    pixmap: XID,
+    hotspot: (i32, i32),
+}
+
 /// A drag we started.
 pub struct DragOut {
     window: WindowId,
     xwin: XID,
     actions: Vec<DragAction>,
     types: Vec<Atom>,
-    /// The `XdndAware` window under the pointer and its version.
-    target: Option<(XID, u32)>,
+    target: Option<Target>,
+    /// The modifier keys held: they choose the action.
+    mods: Modifiers,
+    /// The last pointer position (root, time).
+    pointer: (i32, i32, c_ulong),
+    icon: Option<IconWin>,
     /// The target's last status: `Some(action)` when it accepts.
     accepted: Option<DragAction>,
     /// A position was sent and its status has not come yet.
@@ -63,17 +94,22 @@ pub struct DragOut {
 }
 
 impl Conn {
-    fn send_dnd(&self, to: XID, message: Atom, data: Data) {
+    /// Sends an XDND message to window `to`. `window` is the message's
+    /// window field: the same, except for a proxy target.
+    fn send_dnd(&self, to: XID, window: XID, message: Atom, data: Data) {
         let mut ev = XEvent { pad: [0; 24] };
         ev.client = XClientMessageEvent {
-            any: XAnyEvent { type_: CLIENT_MESSAGE, serial: 0, send_event: 1, display: self.display, window: to },
+            any: XAnyEvent { type_: CLIENT_MESSAGE, serial: 0, send_event: 1, display: self.display, window },
             message_type: message,
             format: 32,
             data,
         };
+        // The other app may be gone: then the send fails, and the drag
+        // goes on (a status or finished never comes; timeouts end it).
         // SAFETY: open display, a complete event.
-        unsafe { (self.x.XSendEvent)(self.display, to, 0, 0, &mut ev) };
-        self.flush();
+        if self.trap(|| unsafe { (self.x.XSendEvent)(self.display, to, 0, 0, &mut ev) }).is_none() {
+            trace!("x11: window {to:#x} is gone");
+        }
     }
 
     /// Marks a window as a drop target.
@@ -206,14 +242,14 @@ impl Conn {
             return;
         }
         let (source, xwin) = (drop.source, drop.xwin);
-        self.send_dnd(source, self.dnd.status, xdnd::status(xwin, now.0, now.1));
+        self.send_dnd(source, source, self.dnd.status, xdnd::status(xwin, now.0, now.1));
         if let Some(d) = &mut self.drop_in {
             d.sent = Some(now);
         }
     }
 
     pub(super) fn send_finished(&self, done: &DropDone, accepted: bool) {
-        self.send_dnd(done.source, self.dnd.finished, xdnd::finished(done.target, accepted, done.action));
+        self.send_dnd(done.source, done.source, self.dnd.finished, xdnd::finished(done.target, accepted, done.action));
     }
 
     /// A window closed: forget a drop over it.
@@ -228,7 +264,7 @@ impl Conn {
 
     // -- source -------------------------------------------------------------
 
-    pub(super) fn start_drag(&mut self, window: WindowId, data: MimeData, actions: &[DragAction]) {
+    pub(super) fn start_drag(&mut self, window: WindowId, data: MimeData, actions: &[DragAction], icon: Option<&DragIcon>) {
         if self.buttons == 0 || self.drag_out.is_some() || data.is_empty() {
             trace!("x11: start_drag ignored (no button held, or a drag runs)");
             return;
@@ -252,18 +288,79 @@ impl Conn {
         if grabbed != GRAB_SUCCESS {
             trace!("x11: start_drag: pointer grab failed ({grabbed})");
         }
-        trace!("x11: drag out of window {} with {} types", window.0, types.len());
+        let pointer = (self.last_root.0, self.last_root.1, self.last_time);
+        let icon = icon.and_then(|icon| self.create_drag_icon(icon, (pointer.0, pointer.1)));
+        trace!("x11: drag out of window {} with {} types (icon: {})", window.0, types.len(), icon.is_some());
         self.drag_out = Some(DragOut {
             window,
             xwin,
             actions: actions.to_vec(),
             types,
             target: None,
+            mods: self.last_mods,
+            pointer,
+            icon,
             accepted: None,
             waiting: false,
             pending: None,
             dropped: None,
         });
+        self.flush();
+    }
+
+    /// The icon window of a drag, placed for the pointer at root `at`.
+    /// The pixels are device pixels (X11 does not scale windows).
+    fn create_drag_icon(&mut self, icon: &DragIcon, at: (i32, i32)) -> Option<IconWin> {
+        let (w, h) = (icon.width, icon.height);
+        if w == 0 || h == 0 || w > 1024 || h > 1024 || icon.pixels.len() < (w * h) as usize {
+            return None;
+        }
+        let (x, y) = xdnd::icon_position(at, icon.hotspot, self.xext.is_some());
+        let (kind, dnd) = (self.atom("_NET_WM_WINDOW_TYPE"), self.atom("_NET_WM_WINDOW_TYPE_DND"));
+        // SAFETY: open display. The pixmap and the window have our visual's
+        // depth; the pixels were checked to fill w x h above. Every pointer
+        // passed points at a local that lives across its call.
+        unsafe {
+            let pixmap = (self.x.XCreatePixmap)(self.display, self.root, w, h, self.depth as c_uint);
+            let gc = (self.x.XCreateGC)(self.display, pixmap, 0, std::ptr::null_mut());
+            let put = self.put_pixels(pixmap, gc, &icon.pixels, w, h, w);
+            (self.x.XFreeGC)(self.display, gc);
+            if put.is_err() {
+                (self.x.XFreePixmap)(self.display, pixmap);
+                return None;
+            }
+            let mut attrs: XSetWindowAttributes = std::mem::zeroed();
+            attrs.background_pixmap = pixmap;
+            attrs.border_pixel = 0;
+            attrs.override_redirect = 1;
+            attrs.colormap = self.colormap;
+            let mut mask = CW_BACK_PIXMAP | CW_BORDER_PIXEL | CW_OVERRIDE_REDIRECT;
+            if self.colormap != 0 {
+                mask |= CW_COLORMAP;
+            }
+            let window = (self.x.XCreateWindow)(self.display, self.root, x, y, w, h, 0, self.depth, INPUT_OUTPUT, self.visual, mask, &mut attrs);
+            if window == 0 {
+                (self.x.XFreePixmap)(self.display, pixmap);
+                return None;
+            }
+            if let Some(xext) = &self.xext {
+                // no rectangles: the window takes no pointer input at all
+                (xext.XShapeCombineRectangles)(self.display, window, SHAPE_INPUT, 0, 0, std::ptr::null_mut(), 0, SHAPE_SET, SHAPE_UNSORTED);
+            }
+            let dnd = dnd as c_long;
+            (self.x.XChangeProperty)(self.display, window, kind, XA_ATOM, 32, PROP_MODE_REPLACE, (&dnd as *const c_long).cast(), 1);
+            (self.x.XMapWindow)(self.display, window);
+            Some(IconWin { window, pixmap, hotspot: icon.hotspot })
+        }
+    }
+
+    fn destroy_drag_icon(&mut self) {
+        let Some(icon) = self.drag_out.as_mut().and_then(|d| d.icon.take()) else { return };
+        // SAFETY: our own window and pixmap, freed once.
+        unsafe {
+            (self.x.XDestroyWindow)(self.display, icon.window);
+            (self.x.XFreePixmap)(self.display, icon.pixmap);
+        }
         self.flush();
     }
 
@@ -281,6 +378,7 @@ impl Conn {
             match ev.type_ {
                 MOTION_NOTIFY => {
                     let k = ev.key;
+                    self.set_drag_mods(x_mods(k.state), false);
                     self.drag_motion(k.x_root, k.y_root, k.time);
                 }
                 BUTTON_RELEASE => {
@@ -288,61 +386,106 @@ impl Conn {
                     self.last_time = k.time;
                     self.drag_release(k.time);
                 }
-                KEY_PRESS => {
-                    if (self.x.XLookupKeysym)(&mut ev.key, 0) == XK_ESCAPE {
-                        self.drag_cancel();
+                KEY_PRESS | KEY_RELEASE => {
+                    let pressed = ev.type_ == KEY_PRESS;
+                    // `state` is from before this key: add or take off the key itself
+                    let mut mods = x_mods(ev.key.state);
+                    match (self.x.XLookupKeysym)(&mut ev.key, 0) {
+                        XK_ESCAPE if pressed => self.drag_cancel(),
+                        XK_SHIFT_L | XK_SHIFT_R => mods.shift = pressed,
+                        XK_CONTROL_L | XK_CONTROL_R => mods.ctrl = pressed,
+                        _ => {}
                     }
+                    self.set_drag_mods(mods, true);
                 }
-                BUTTON_PRESS | KEY_RELEASE | ENTER_NOTIFY | LEAVE_NOTIFY => {}
+                BUTTON_PRESS | ENTER_NOTIFY | LEAVE_NOTIFY => {}
                 _ => return false,
             }
         }
         true
     }
 
-    /// The `XdndAware` window under root (x, y) and its version.
-    fn find_target(&self, rx: i32, ry: i32) -> Option<(XID, u32)> {
-        let mut win = self.root;
-        // a few levels: root, WM frame, client (and nested frames)
-        for _ in 0..8 {
-            let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
-            // SAFETY: open display, valid out pointers.
-            let ok = unsafe { (self.x.XTranslateCoordinates)(self.display, self.root, win, rx, ry, &mut x, &mut y, &mut child) };
-            if ok == 0 || child == 0 {
-                return None;
-            }
-            win = child;
-            if let Some(p) = self.get_property(win, self.dnd.aware, false)
-                && let Some(&v) = p.longs().first()
-                && p.kind == XA_ATOM
-            {
-                return Some((win, (v as u32).min(VERSION)));
-            }
+    /// New modifier keys during our drag. With `resend` a changed action
+    /// goes to the target at once (for a key alone; a move sends anyway).
+    fn set_drag_mods(&mut self, mods: Modifiers, resend: bool) {
+        let Some(d) = &mut self.drag_out else { return };
+        let before = drag_action(d.mods, &d.actions);
+        d.mods = mods;
+        if resend && d.dropped.is_none() && drag_action(mods, &d.actions) != before {
+            let (x, y, time) = d.pointer;
+            self.drag_motion(x, y, time);
         }
-        None
+    }
+
+    /// The first window of a `WINDOW` property, or 0.
+    fn window_property(&self, window: XID, property: Atom) -> XID {
+        self.get_property(window, property, false)
+            .filter(|p| p.kind == XA_WINDOW)
+            .and_then(|p| p.longs().first().copied())
+            .unwrap_or(0)
+    }
+
+    /// The drop target for `window` when it (or its proxy) is `XdndAware`.
+    /// Call it inside `trap`: the windows belong to other apps.
+    fn aware_target(&self, window: XID) -> Option<Target> {
+        let proxy = self.window_property(window, self.dnd.proxy);
+        let to = if proxy == 0 { window } else { xdnd::proxy_target(window, proxy, self.window_property(proxy, self.dnd.proxy)) };
+        let p = self.get_property(to, self.dnd.aware, false).filter(|p| p.kind == XA_ATOM)?;
+        let version = (*p.longs().first()? as u32).min(VERSION);
+        Some(Target { window, version, to })
+    }
+
+    /// The drop target under root (x, y): the first `XdndAware` window
+    /// from the top-level down, else the root window's proxy (a desktop).
+    fn find_target(&self, rx: i32, ry: i32) -> Option<Target> {
+        self.trap(|| {
+            let mut win = self.root;
+            // a few levels: root, WM frame, client (and nested frames)
+            for _ in 0..8 {
+                let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
+                // SAFETY: open display, valid out pointers.
+                let ok = unsafe { (self.x.XTranslateCoordinates)(self.display, self.root, win, rx, ry, &mut x, &mut y, &mut child) };
+                if ok == 0 || child == 0 {
+                    break;
+                }
+                win = child;
+                if let Some(t) = self.aware_target(win) {
+                    return Some(t);
+                }
+            }
+            self.aware_target(self.root)
+        })
+        .flatten()
     }
 
     fn drag_motion(&mut self, rx: i32, ry: i32, time: c_ulong) {
         let target = self.find_target(rx, ry);
-        let Some(d) = &self.drag_out else { return };
+        let shaped = self.xext.is_some();
+        let Some(d) = &mut self.drag_out else { return };
+        d.pointer = (rx, ry, time);
+        if let Some(icon) = &d.icon {
+            let (x, y) = xdnd::icon_position((rx, ry), icon.hotspot, shaped);
+            // SAFETY: open display, our own icon window.
+            unsafe { (self.x.XMoveWindow)(self.display, icon.window, x, y) };
+        }
         let (xwin, old) = (d.xwin, d.target);
-        if target.map(|t| t.0) != old.map(|t| t.0) {
-            if let Some((w, _)) = old {
-                self.send_dnd(w, self.dnd.leave, xdnd::leave(xwin));
+        if target != old {
+            if let Some(t) = old {
+                self.send_dnd(t.to, t.window, self.dnd.leave, xdnd::leave(xwin));
             }
-            if let Some((w, version)) = target {
+            if let Some(t) = target {
                 let types = self.drag_out.as_ref().map(|d| d.types.clone()).unwrap_or_default();
-                self.send_dnd(w, self.dnd.enter, xdnd::enter(xwin, version, &types));
+                self.send_dnd(t.to, t.window, self.dnd.enter, xdnd::enter(xwin, t.version, &types));
             }
             let d = self.drag_out.as_mut().unwrap();
             (d.target, d.accepted, d.waiting) = (target, None, false);
         }
         let d = self.drag_out.as_mut().unwrap();
         if d.target.is_none() {
-            return;
-        }
-        if d.waiting {
+            self.flush();
+        } else if d.waiting {
             d.pending = Some((rx, ry, time));
+            self.flush();
         } else {
             self.send_position(rx, ry, time);
         }
@@ -350,22 +493,23 @@ impl Conn {
 
     fn send_position(&mut self, rx: i32, ry: i32, time: c_ulong) {
         let Some(d) = &mut self.drag_out else { return };
-        let Some((w, _)) = d.target else { return };
+        let Some(t) = d.target else { return };
         d.waiting = true;
         d.pending = None;
-        let action = self.dnd.action_atom(d.actions.first().copied().unwrap_or(DragAction::Copy));
+        let action = self.dnd.action_atom(drag_action(d.mods, &d.actions));
         let xwin = d.xwin;
-        self.send_dnd(w, self.dnd.position, xdnd::position(xwin, rx, ry, time, action));
+        self.send_dnd(t.to, t.window, self.dnd.position, xdnd::position(xwin, rx, ry, time, action));
     }
 
     fn drag_release(&mut self, time: c_ulong) {
         self.ungrab_drag();
+        self.destroy_drag_icon();
         let Some(d) = &mut self.drag_out else { return };
         match (d.target, d.accepted) {
-            (Some((w, _)), Some(_)) => {
+            (Some(t), Some(_)) => {
                 d.dropped = Some(Instant::now() + PASTE_TIMEOUT);
                 let xwin = d.xwin;
-                self.send_dnd(w, self.dnd.drop, xdnd::drop(xwin, time));
+                self.send_dnd(t.to, t.window, self.dnd.drop, xdnd::drop(xwin, time));
             }
             _ => self.drag_cancel(),
         }
@@ -373,10 +517,10 @@ impl Conn {
 
     fn drag_cancel(&mut self) {
         if let Some(d) = &self.drag_out
-            && let Some((w, _)) = d.target
+            && let Some(t) = d.target
         {
             let xwin = d.xwin;
-            self.send_dnd(w, self.dnd.leave, xdnd::leave(xwin));
+            self.send_dnd(t.to, t.window, self.dnd.leave, xdnd::leave(xwin));
         }
         self.end_drag(None);
     }
@@ -392,6 +536,7 @@ impl Conn {
 
     /// Ends our drag: `DragEnded` for the app.
     fn end_drag(&mut self, action: Option<DragAction>) {
+        self.destroy_drag_icon();
         let Some(d) = self.drag_out.take() else { return };
         if d.dropped.is_none() {
             self.ungrab_drag();
@@ -404,10 +549,10 @@ impl Conn {
 
     fn on_source_message(&mut self, t: Atom, data: &Data) {
         let Some(d) = &mut self.drag_out else { return };
-        let Some((target, version)) = d.target else { return };
+        let Some(target) = d.target else { return };
         if t == self.dnd.status {
             let s = xdnd::parse_status(data);
-            if s.target != target {
+            if s.target != target.window {
                 return;
             }
             d.waiting = false;
@@ -419,10 +564,10 @@ impl Conn {
             }
         } else if t == self.dnd.finished {
             let f = xdnd::parse_finished(data);
-            if f.target != target || d.dropped.is_none() {
+            if f.target != target.window || d.dropped.is_none() {
                 return;
             }
-            let action = if version >= 5 { f.accepted.then(|| self.dnd.action(f.action)) } else { d.accepted };
+            let action = if target.version >= 5 { f.accepted.then(|| self.dnd.action(f.action)) } else { d.accepted };
             self.end_drag(action);
         }
     }

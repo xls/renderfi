@@ -46,6 +46,11 @@ pub fn shell_session() -> Vec<u8> {
     s += "╔═══╦═══╗ ┏━━━┳━━━┓ ╭───┬───╮ ▁▂▃▄▅▆▇█ ░▒▓█ ▘▝▀▖▌▞▛ ⣿⡇⠿ ┄┄┅┅ ╱╲╳\r\n";
     s += "║ a ║ b ║ ┃ c ┃ d ┃ │ e │ f │ █▉▊▋▌▍▎▏ ▙▟▜▛▚\r\n";
     s += "╚═══╩═══╝ ┗━━━┻━━━┛ ╰───┴───╯\r\n";
+    s += prompt;
+    s += "echo emoji\r\n";
+    // sequences are one cluster in two cells: a family, flags, a skin tone, a keycap, a heart
+    s += "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}|\u{1F1E9}\u{1F1EA}\u{1F1EF}\u{1F1F5}|\u{1F44D}\u{1F3FD}|1\u{FE0F}\u{20E3}|\u{2764}\u{FE0F}|\u{1F600}| caf\u{0065}\u{301} | \x1b[1mbold \x1b[3mbold italic\x1b[0m \x1b[3mitalic\x1b[0m |\r\n";
+    s += "12345678901234567890 (two cells each)\r\n";
     s.into_bytes()
 }
 

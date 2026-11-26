@@ -6,7 +6,8 @@
 //! updated in place.
 
 use super::clips::{Film, Wave};
-use super::{Event, TimelineView};
+use super::{Drag, Event, TimelineView};
+use crate::edit::Target;
 use crate::icons::key_icon;
 use crate::model::{BlendMode, LayerKind, Property, Timeline, Track, TrackKind, Vector};
 use renderfi::{Action, Color, Error, Length, NodeId, Ui, atoms};
@@ -61,14 +62,16 @@ const TRACK_HEAD: &str = r#"<box class="tl-row tl-track" on-click="timeline:row"
   <box class="tl-name"><text/></box>"#;
 
 const LAYER_TAIL: &str = r#"
+  <svg class="tl-switch tl-shy" src="tl-shy" on-click="timeline:shy" label="Shy"/>
   <select class="tl-mode" on-change="timeline:mode" label="Mode"/>
   <checkbox class="tl-t" on-change="timeline:transparency" label="Preserve transparency"/>
   <select class="tl-matte" on-change="timeline:matte" label="Track matte"/>
-  <svg class="tl-whip" src="tl-whip"/>
+  <svg class="tl-whip" src="tl-whip" on-drag="timeline:whip" label="Pick whip: drag onto a layer to make it the parent"/>
   <select class="tl-parent" on-change="timeline:parent" label="Parent"/>
 </box>"#;
 
 const CLIP_TAIL: &str = r#"
+  <box class="tl-shy"/>
   <box class="tl-mode tl-meter"><box class="tl-meter-fill"/></box>
   <box class="tl-t"/><box class="tl-matte"/><box class="tl-whip"/><box class="tl-parent"/>
 </box>"#;
@@ -144,7 +147,8 @@ impl TimelineView {
         let mut main_bottom = None;
         let mut y = 0.0;
         for (ti, track) in model.tracks.iter().enumerate() {
-            if !self.filter.is_empty() && !track.name.to_lowercase().contains(&self.filter) {
+            let shy = model.hide_shy && track.shy;
+            if shy || (!self.filter.is_empty() && !track.name.to_lowercase().contains(&self.filter)) {
                 continue;
             }
             let stem = main_bottom.filter(|_| track.connected).map(|bottom: f32| y - bottom);
@@ -204,6 +208,7 @@ impl TimelineView {
         ui.set(part(ui, left, "tl-type")?, atoms::SRC, type_icon(&track.kind))?;
         ui.set(tree::part(ui, part(ui, left, "tl-name")?, 0)?, atoms::TEXT, track.name.as_str())?;
         if layer {
+            ui.set(part(ui, left, "tl-shy")?, atoms::CHECKED, track.shy)?;
             let mode = part(ui, left, "tl-mode")?;
             for m in BlendMode::ALL {
                 add_option(ui, mode, m.name(), m.name())?;
@@ -452,20 +457,35 @@ impl TimelineView {
         self.graph_sync(ui, model)
     }
 
-    /// The eye, audio, solo and lock switches.
-    pub(super) fn switch(&mut self, ui: &mut Ui, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
+    /// The eye, audio, solo, lock and shy switches.
+    pub(super) fn switch(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
         let ti = self.rows[r].track;
+        let label = match name {
+            "visible" => "timeline.undo.video-switch",
+            "audible" => "timeline.undo.audio-switch",
+            "solo" => "timeline.undo.solo-switch",
+            "shy" => "timeline.undo.shy-switch",
+            _ => "timeline.undo.lock-switch",
+        };
+        self.begin_edit(model, label, &[Target::Track(ti)]);
         let track = &mut model.tracks[ti];
         let flag = match name {
             "visible" => &mut track.visible,
             "audible" => &mut track.audible,
             "solo" => &mut track.solo,
+            "shy" => &mut track.shy,
             _ => &mut track.locked,
         };
         *flag = !*flag;
         ui.set(a.node, atoms::CHECKED, *flag)?;
+        self.end_edit(model);
         self.event(Event::TrackChanged(ti));
+        if name == "shy" && model.hide_shy {
+            // the layer leaves the list
+            self.rebuild_rows(ui, widgets, model)?;
+            self.graph_sync(ui, model)?;
+        }
         Ok(())
     }
 
@@ -473,6 +493,13 @@ impl TimelineView {
     pub(super) fn track_choice(&mut self, ui: &mut Ui, model: &mut Timeline, name: &str, a: &Action) -> Result<(), Error> {
         let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
         let ti = self.rows[r].track;
+        let label = match name {
+            "mode" => "timeline.undo.blending-mode",
+            "matte" => "timeline.undo.track-matte",
+            "parent" => "timeline.undo.parent",
+            _ => "timeline.undo.preserve-transparency",
+        };
+        self.begin_edit(model, label, &[Target::Track(ti)]);
         let track = &mut model.tracks[ti];
         let index = |ui: &Ui| select::value(ui, a.node).parse::<usize>().ok();
         match name {
@@ -481,7 +508,58 @@ impl TimelineView {
             "parent" => track.parent = index(ui),
             _ => track.preserve_transparency = check::checked(ui, a.node),
         }
+        self.end_edit(model);
         self.event(Event::TrackChanged(ti));
+        Ok(())
+    }
+
+    /// The pick whip: drag from a layer's whip onto another layer to make
+    /// that layer its parent. The row under the pointer lights up.
+    pub(super) fn whip_drag(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, a: &Action) -> Result<(), Error> {
+        if a.event == "drag-start" {
+            let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
+            self.drag = Some(Drag::Whip(self.rows[r].track, None));
+        }
+        let Some(Drag::Whip(ti, shown)) = self.drag else { return Ok(()) };
+        // the layer row under the pointer that can be the parent
+        let target = self.rows.iter().position(|row| {
+            let ok = row.prop.is_none() && row.track != ti && matches!(model.tracks[row.track].kind, TrackKind::Layer(_)) && !is_ancestor(model, ti, row.track);
+            ok && [row.left, row.lane].iter().filter_map(|&n| tree::screen_rect(ui, n)).any(|rect| a.y >= rect.y && a.y < rect.y + rect.height && a.x >= rect.x && a.x < rect.x + rect.width)
+        });
+        let target = target.filter(|_| a.event != "drag-cancel");
+        if shown != target {
+            for (r, on) in [(shown, false), (target, true)] {
+                if let Some(r) = r {
+                    ui.set_class(self.rows[r].left, "tl-whip-target", on)?;
+                }
+            }
+        }
+        if !matches!(a.event, "drag-end" | "drag-cancel") {
+            self.drag = Some(Drag::Whip(ti, target));
+            return Ok(());
+        }
+        self.drag = None;
+        if let Some(r) = target.filter(|_| a.event == "drag-end") {
+            ui.set_class(self.rows[r].left, "tl-whip-target", false)?;
+            self.set_parent(ui, widgets, model, ti, Some(self.rows[r].track))?;
+        }
+        Ok(())
+    }
+
+    /// Give track `ti` a parent (also shown in its Parent list).
+    pub(super) fn set_parent(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, ti: usize, parent: Option<usize>) -> Result<(), Error> {
+        if model.tracks[ti].parent == parent {
+            return Ok(());
+        }
+        self.begin_edit(model, "timeline.undo.parent", &[Target::Track(ti)]);
+        model.tracks[ti].parent = parent;
+        self.end_edit(model);
+        self.event(Event::TrackChanged(ti));
+        for row in self.rows.iter().filter(|r| r.track == ti && r.prop.is_none()) {
+            let Some(list) = find_class(ui, row.left, "tl-parent") else { continue };
+            ui.set(list, self.a.value, parent.map(|p| p.to_string()).unwrap_or_default())?;
+            widgets.sync(ui, list)?;
+        }
         Ok(())
     }
 
@@ -492,10 +570,13 @@ impl TimelineView {
         let (ti, Some(pi)) = (self.rows[r].track, self.rows[r].prop) else { return Ok(()) };
         let Some(d) = self.rows[r].fields.iter().position(|&f| f == a.node) else { return Ok(()) };
         let playhead = model.playhead;
+        // a field being dragged sends many of these: they share a merge key
+        self.begin_edit(model, "timeline.undo.change-value", &[Target::Property(ti, pi)]);
         let prop = &mut model.tracks[ti].properties[pi];
         let mut v = prop.evaluate(playhead);
         v[d] = number::value(ui, a.node);
         set_value(prop, playhead, v);
+        self.end_edit(model);
         self.event(Event::ValueChanged { track: ti, property: pi });
         self.keys_changed(ui, widgets, model, &[(ti, pi)])
     }
@@ -505,7 +586,7 @@ impl TimelineView {
         let Some(r) = self.row_at(ui, a.node) else { return Ok(()) };
         let (ti, Some(pi)) = (self.rows[r].track, self.rows[r].prop) else { return Ok(()) };
         let playhead = model.playhead;
-        let prop = &mut model.tracks[ti].properties[pi];
+        let prop = &model.tracks[ti].properties[pi];
         let now = prop.evaluate(playhead);
         match name {
             "prev-key" | "next-key" => {
@@ -516,9 +597,19 @@ impl TimelineView {
                 };
             }
             "graph-prop" => {
-                prop.selected = !prop.selected;
+                model.tracks[ti].properties[pi].selected = !prop.selected;
                 return self.selection_changed(ui, model);
             }
+            _ => {}
+        }
+        let label = match name {
+            "stopwatch" if prop.animated() => "timeline.undo.stop-animating",
+            "add-key" if prop.key_at(playhead).is_some() => "timeline.undo.remove-keyframe",
+            _ => "timeline.undo.add-keyframe",
+        };
+        self.begin_edit(model, label, &[Target::Property(ti, pi)]);
+        let prop = &mut model.tracks[ti].properties[pi];
+        match name {
             // the stopwatch: start animating with a key here, or stop and keep the value
             "stopwatch" if prop.animated() => prop.clear_keys(now),
             // the diamond: a key here, or none
@@ -533,6 +624,7 @@ impl TimelineView {
                 prop.set_key(playhead, now);
             }
         }
+        self.end_edit(model);
         self.event(Event::KeysChanged);
         self.keys_changed(ui, widgets, model, &[(ti, pi)])
     }
@@ -544,6 +636,20 @@ impl TimelineView {
         self.sync_values(ui, widgets, model)?;
         self.graph_sync(ui, model)
     }
+}
+
+/// True if `track` is `of` or one of its parents, grandparents...: then
+/// `track` cannot be the parent of `of` (that would make a loop).
+fn is_ancestor(model: &Timeline, of: usize, track: usize) -> bool {
+    let mut at = Some(track);
+    for _ in 0..=model.tracks.len() {
+        match at {
+            Some(t) if t == of => return true,
+            Some(t) => at = model.tracks.get(t).and_then(|t| t.parent),
+            None => return false,
+        }
+    }
+    true
 }
 
 /// Give an animated property a key with `v` at `time`; a plain one the value.

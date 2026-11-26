@@ -36,7 +36,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
 | your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
 | frames | `rfUpdate`, `rfGetLayout`, `rfRenderToPng` |
-| input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea` |
+| input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea`, `rfAcceptDrop` |
 | debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfSetDebugOverlay`, `rfGetLastError` |
 | threads | `rfBeginTransaction`, `rfCommitTransaction` |
 
@@ -90,14 +90,16 @@ Result codes: `RF_SUCCESS` 0, `RF_INCOMPLETE` 1, `RF_QUEUED` 2, `RF_EMPTY` 3 (no
 
 A string value is converted like CSS text. So the easy way to set any property is a string: `"12"`, `"#ffa040"`, `"column"`, `"calc(100% - 8px)"`. Typed values are for speed.
 
-**Input and actions.** `rfInput` takes an `RfInputEvent` (`type`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `text`). Call `rfUpdate` first, so there is a layout to hit.
-Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfAction`: `event`, `name` + `nameLength`, `node`, `target`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`. See [the actions model](markup.md#events-and-actions).
+**Input and actions.** `rfInput` takes an `RfInputEvent` (`type`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `text`, `data`). Call `rfUpdate` first, so there is a layout to hit.
+Drags from other apps are input too: `RF_INPUT_DROP_ENTER` (`text`: the offered MIME types, one per line), `RF_INPUT_DROP_MOVE`, `RF_INPUT_DROP_LEAVE` and `RF_INPUT_DROP` (`text`: the MIME type, `data` + `dataLength`: the bytes). After each enter and move, `rfAcceptDrop` gives the MIME type the node under the pointer takes: accept the window's drag in it, or refuse on `RF_EMPTY`. `RF_INPUT_POINTER_CANCEL` tells the UI that the system took the pointer (a drag out of the window started).
+Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfAction`: `event`, `name` + `nameLength`, `node`, `target`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `payload` (what a native widget sent, or for `RF_ACTION_DROP` the file paths, the text or a dropped image's name). See [the actions model](markup.md#events-and-actions).
 
 **Lifetimes of returned pointers.**
 
 | pointer | valid until |
 |---|---|
 | `RfAction.name` | the next `rfInput` or `rfUpdate` |
+| the MIME type from `rfAcceptDrop` | the next `rfAcceptDrop` call |
 | text from `rfDumpTree` and `rfDumpAccessibility` | the next dump call |
 | text from `rfGetLastError` | the next failing call |
 | `rfGetAtomName`, `RfTypeInfo.doc`, `RfPropertyInfo.doc`, `rfGetSchemaJson` | the context (or process) lifetime |
@@ -185,6 +187,46 @@ static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
     while (rfNextAction(ctx, &a) == RF_SUCCESS) { /* RF_EMPTY when the queue is empty */
         printf("action %.*s (event %d)\n", (int)a.nameLength, a.name, a.event); /* name: valid until the next rfInput or rfUpdate */
         if (a.nameLength == strlen(expect) && memcmp(a.name, expect, a.nameLength) == 0) (*found)++;
+    }
+    return 0;
+}
+```
+
+```c
+// from: examples/c/guide.c#c-drop
+/* A drag from another app (a file manager) onto a node with on-drop. Feed the window's drag events as
+   input; after each enter and move, rfAcceptDrop says which MIME type to accept in the window (RF_EMPTY:
+   refuse). The drop action's payload is the file paths (one per line), the text, or an image's name. */
+static int drop_files(RfContext ctx, RfNode root, int* dropped) {
+    RfNode zone;
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &zone));
+    CHECK(set(ctx, zone, "on-drop", "open.files"));
+    CHECK(set(ctx, zone, "drop-accept", "files"));
+    CHECK(set(ctx, zone, "height", "40"));
+    CHECK(rfAppendChild(ctx, root, zone));
+    RfRect r;
+    CHECK(rfUpdate(ctx, 480, 300));
+    CHECK(rfGetLayout(ctx, zone, &r));
+
+    RfInputEvent e; memset(&e, 0, sizeof e);
+    e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
+    const char* offered = "text/uri-list\ntext/plain"; /* the offered MIME types, one per line */
+    e.type = RF_INPUT_DROP_ENTER; e.text = offered; e.textLength = strlen(offered);
+    CHECK(rfInput(ctx, &e));
+    const char* mime; size_t mimeLength;
+    if (rfAcceptDrop(ctx, &mime, &mimeLength) != RF_SUCCESS) return 1; /* tell the window to accept this type */
+    printf("accept %.*s\n", (int)mimeLength, mime);
+
+    const char* files = "file:///home/me/notes.txt\r\n"; /* what the window delivers on drop */
+    e.type = RF_INPUT_DROP; e.text = "text/uri-list"; e.textLength = 13;
+    e.data = files; e.dataLength = strlen(files);
+    CHECK(rfInput(ctx, &e));
+    RfAction a;
+    while (rfNextAction(ctx, &a) == RF_SUCCESS) {
+        if (a.event == RF_ACTION_DROP && a.payload.type == RF_VALUE_TYPE_STRING) {
+            printf("dropped: %.*s\n", (int)a.payload.stringLength, a.payload.string);
+            (*dropped)++;
+        }
     }
     return 0;
 }
