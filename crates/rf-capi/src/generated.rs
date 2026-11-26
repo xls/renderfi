@@ -363,6 +363,9 @@ pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
+pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfDumpAccessibility = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfSetDebugOverlay = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
 
@@ -402,6 +405,9 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
+        const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
+        const _: $crate::generated::PFN_rfDumpAccessibility = rfDumpAccessibility;
+        const _: $crate::generated::PFN_rfSetDebugOverlay = rfSetDebugOverlay;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
     };
@@ -440,6 +446,9 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfBind", "owner"),
     ("rfInput", "owner"),
     ("rfGetImeArea", "owner"),
+    ("rfDumpTree", "owner"),
+    ("rfDumpAccessibility", "owner"),
+    ("rfSetDebugOverlay", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),
 ];

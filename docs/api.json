@@ -339,6 +339,20 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfDumpTree", "returns": "RfResult", "thread": "owner", "doc": "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDumpAccessibility", "returns": "RfResult", "thread": "owner", "doc": "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetDebugOverlay", "returns": "RfResult", "thread": "owner", "doc": "Outline and label the hovered node (type, id, classes, size).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "enabled", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfNextAction", "returns": "RfResult", "thread": "owner", "doc": "Take the next queued action, or RF_EMPTY.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "doc": ""}

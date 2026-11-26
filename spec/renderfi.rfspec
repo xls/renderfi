@@ -418,6 +418,23 @@ fn rfGetImeArea -> RfResult thread=owner "The caret of the edited text field (wi
   out RfRect* pRect ""
 end
 
+fn rfDumpTree -> RfResult thread=owner "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."
+  in RfContext context ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+fn rfDumpAccessibility -> RfResult thread=owner "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
+  in RfContext context ""
+  out const char** pText ""
+  out size_t* pLength ""
+end
+
+fn rfSetDebugOverlay -> RfResult thread=owner "Outline and label the hovered node (type, id, classes, size)."
+  in RfContext context ""
+  in RfBool32 enabled ""
+end
+
 fn rfNextAction -> RfResult thread=owner "Take the next queued action, or RF_EMPTY."
   in RfContext context ""
   out RfAction* pAction ""

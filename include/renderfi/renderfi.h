@@ -306,6 +306,9 @@ typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, s
 typedef RfResult (RF_CALL *PFN_rfBind)(RfContext context, RfNode node, RfAtom property, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfInput)(RfContext context, const RfInputEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
+typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
+typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToPng)(RfContext context, const RfRenderToPngInfo* pInfo);
 
@@ -450,6 +453,21 @@ RF_API RfResult RF_CALL rfInput(RfContext context, const RfInputEvent* pEvent);
  * pRect (out)
  */
 RF_API RfResult RF_CALL rfGetImeArea(RfContext context, RfRect* pRect);
+
+/* The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call. [thread: owner]
+ * pText (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfDumpTree(RfContext context, const char** pText, size_t* pLength);
+
+/* The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [thread: owner]
+ * pText (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pText, size_t* pLength);
+
+/* Outline and label the hovered node (type, id, classes, size). [thread: owner] */
+RF_API RfResult RF_CALL rfSetDebugOverlay(RfContext context, RfBool32 enabled);
 
 /* Take the next queued action, or RF_EMPTY. [thread: owner]
  * pAction (out)

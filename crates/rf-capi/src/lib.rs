@@ -45,6 +45,8 @@ struct CContext {
     /// Owner thread only: actions waiting for rfNextAction, and the one last
     /// returned (it keeps the name string alive).
     actions: UnsafeCell<(VecDeque<Action>, Option<Action>)>,
+    /// Owner thread only: the text returned by the last dump call.
+    dump: UnsafeCell<String>,
 }
 
 // Only the owner thread touches `ui`; everything else is thread safe.
@@ -305,6 +307,7 @@ pub unsafe extern "C" fn rfCreateContext(pCreateInfo: *const RfContextCreateInfo
             registry,
             types,
             actions: UnsafeCell::new((VecDeque::new(), None)),
+            dump: UnsafeCell::new(String::new()),
         });
         unsafe { *pContext = Box::into_raw(c) as RfContext };
         RF_SUCCESS
@@ -869,6 +872,47 @@ pub unsafe extern "C" fn rfGetImeArea(context: RfContext, pRect: *mut RfRect) ->
             }
             None => RF_EMPTY,
         }
+    })
+}
+
+/// Shared body of the dump functions: keep the text in the context and hand out a pointer.
+unsafe fn dump(context: RfContext, pText: *mut *const c_char, pLength: *mut usize, f: fn(&Ui) -> String) -> RfResult {
+    guard(|| {
+        let (c, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if pText.is_null() || pLength.is_null() {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let text = unsafe { &mut *c.dump.get() };
+        *text = f(ui);
+        unsafe {
+            *pText = text.as_ptr() as *const c_char;
+            *pLength = text.len();
+        }
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDumpTree(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    unsafe { dump(context, pText, pLength, Ui::dump_tree) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfDumpAccessibility(context: RfContext, pText: *mut *const c_char, pLength: *mut usize) -> RfResult {
+    unsafe { dump(context, pText, pLength, Ui::dump_accessibility) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetDebugOverlay(context: RfContext, enabled: RfBool32) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.set_debug_overlay(enabled != 0);
+            RF_SUCCESS
+        }
+        Err(r) => r,
     })
 }
 
