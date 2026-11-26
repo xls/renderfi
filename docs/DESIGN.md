@@ -593,6 +593,20 @@ later, for example by porting more of pandite.
    200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
    (plain lines) to 4 ms (a new color every 4 cells); see
    `cargo run --release -p vterm --example bench`.
+   Images: the kitty graphics protocol (PNG and any rf-image format, raw
+   RGB/RGBA, zlib, chunks, files and shared memory, placements, z-index,
+   delete), iTerm2 inline images and sixel. rf-term keeps images and
+   placements (anchored to cells: they scroll into the history and are
+   erased as in kitty and xterm; each screen has its own; a byte budget
+   drops the oldest) and gives new image data to the app, which decodes it
+   on renderfi's workers through an rf-image registry (a small container
+   decoder handles raw and zlib data). vterm shows each visible placement
+   as a clipped `image` node in one of three layers (under the cell
+   backgrounds, under the text, over it). Cell sizes are reported in device
+   pixels, so an image at its natural size is 1:1 on HiDPI screens. A
+   3840x2160 PNG over the kitty protocol: about 20 ms of parsing on the UI
+   thread, spread over frames, and 90 ms of decoding on a worker
+   (`cargo run --release -p vterm --example images_bench`).
 
 ## 8. Performance targets (checked by benches)
 
