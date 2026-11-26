@@ -13,7 +13,7 @@ A native widget is still a normal node:
 ## The rules
 
 1. **Local coordinates.** Painting, events and accessibility bounds use logical pixels from the top left of the node's content box. Scrolling and CSS transforms above the node are already undone.
-2. **Paint is cached.** `paint` runs once; its commands are kept and reused until the widget asks for a repaint, or its size, pixel scale, opacity, inherited text style, CSS variables or properties change. A widget that only moved (a scrolling container) is shifted, not painted again. An idle widget costs nothing. Do not count on one `paint` per frame.
+2. **Paint is cached.** `paint` runs once; its commands are kept and reused until the widget asks for a repaint, or its size, pixel scale, opacity, inherited text style, CSS variables or properties change. A frame shows the kept commands in place, as one command, without copying them. A widget that only moved (a scrolling container) is shown at another offset, not painted again. An idle widget costs nothing. Do not count on one `paint` per frame.
 3. **Measure is cached** the same way, until a property with the layout flag changes or the widget asks for a new layout. CSS `width` and `height` win over the measured size.
 4. **Ask, do not change.** A widget never changes the UI while it runs. It asks through its context (repaint, layout, focus, a property change, an action for the app) and the engine does it when the callback returns.
 5. **One thread.** Widget instances live on the UI's owner thread and every callback runs there. Other threads reach a widget through properties (`Remote`, `Transaction`, `DataSender`, `rfSetProperty`): the change lands at the next `update` and arrives as "properties changed".
@@ -373,8 +373,10 @@ Measured at 1600 x 1000 on a Ryzen with a Radeon 8060S (`cargo run --release -p 
 
 | case | commands | widget paint | whole GPU frame |
 |---|---|---|---|
-| sheet of 1000 x 1000 cells with text, scrolling (about 950 cells in view) | 2 000 | 0.2 ms | 0.5 ms |
-| 100 000 rectangles, all repainted each frame | 100 000 | 1.6 ms | 4.4 ms |
-| node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
-| node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
-| any of them, nothing changing | | 0 | no frame (60 ns to find out) |
+| sheet of 1000 x 1000 cells with text, scrolling (about 950 cells in view) | 2 000 | 0.1 ms | 0.35 ms |
+| 100 000 rectangles, all repainted each frame | 100 000 | 1.1 ms | 2.2 ms |
+| node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.05 ms | 0.3 ms |
+| node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 0.85 ms |
+| any of them, nothing changing | | 0 | no frame (70 ns to find out) |
+
+The frame's display list holds a widget's drawing as one nested command (`Cmd::List`), so a frame that reuses a cached drawing costs the same for 100 commands and for 100 000: nothing is copied. (Before, the copy alone took 0.9 ms for 100 000 commands, and the same frames took 0.4, 4.1, 0.3 and 1.0 ms.)

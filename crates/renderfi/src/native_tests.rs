@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{Kind, Ui};
+use rf_render::Cmd;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -167,7 +168,7 @@ fn instance_is_created_measured_painted_and_dropped() {
     assert_eq!((r.x, r.y, r.width, r.height), (10.0, 40.0, 130.0, 52.0));
 
     // the display list holds the widget's commands inside a clip to its box
-    let dl = s.ui.display_list().clone();
+    let dl = s.ui.display_list().flatten();
     let at = dl.cmds.iter().position(|c| matches!(c, Cmd::PushClip { rect, .. } if *rect == Rect::new(10.0, 40.0, 130.0, 52.0))).expect("clip to the border box");
     assert_eq!(dl.cmds[at + 1], Cmd::Rect { rect: Rect::new(15.0, 45.0, 120.0, 42.0), radius: 0.0, fill: Fill::Solid(0xFF20_3040) }, "local (0,0) is the content box");
     assert_eq!(dl.cmds[at + 2], Cmd::Rect { rect: Rect::new(19.0, 49.0, 20.0, 10.0), radius: 3.0, fill: Fill::Solid(0xFF00_FF00) }, "the CSS variable is read");
@@ -360,11 +361,21 @@ fn a_scrolled_widget_is_moved_not_painted_again() {
     let a = s.ui.find("a").unwrap();
     let root = s.ui.context().root().unwrap();
     s.ui.render(300, 100, 1.0);
+    // the frame's list holds the widget's drawing as one command, not a copy
+    let nested = |ui: &mut Ui| -> Vec<(Arc<DisplayList>, (f32, f32))> {
+        ui.display_list().cmds.iter().filter_map(|c| if let Cmd::List { list, offset } = c { Some((list.clone(), *offset)) } else { None }).collect()
+    };
+    let before = nested(&mut s.ui);
+    assert_eq!((before.len(), before[0].1), (2, (0.0, 0.0)), "two widgets, painted where they are");
+    assert!(!s.ui.display_list().cmds.iter().any(|c| matches!(c, Cmd::Rect { fill: Fill::Solid(0xFF20_3040), .. })));
     s.ui.input(Input::PointerMove { x: 20.0, y: 20.0 });
     // the widget does not use the wheel: the container scrolls
     s.ui.input(Input::Wheel { dx: 0.0, dy: 30.0 });
     assert_eq!(s.ui.scroll_offset(root), (0.0, 30.0));
-    let dl = s.ui.display_list().clone();
+    let after = nested(&mut s.ui);
+    assert!(Arc::ptr_eq(&before[0].0, &after[0].0), "the same commands");
+    assert_eq!(after[0].1, (0.0, -30.0), "at another offset");
+    let dl = s.ui.display_list().flatten();
     assert!(dl.cmds.contains(&Cmd::Rect { rect: Rect::new(0.0, -30.0, 300.0, 80.0), radius: 0.0, fill: Fill::Solid(0xFF20_3040) }), "{:?}", dl.cmds);
     assert_eq!(s.ui.native_stats(a).unwrap().paints, 1);
     // events are local to the scrolled place
@@ -452,7 +463,7 @@ fn children_of_a_native_widget_are_normal_nodes() {
     assert_eq!((rt.x, rt.y), (18.0, 18.0));
     assert_eq!(rp.width, rt.width + 16.0);
     // the child is painted after (over) the widget's drawing
-    let dl = s.ui.display_list().clone();
+    let dl = s.ui.display_list().flatten();
     let glyph_runs: Vec<usize> = dl.cmds.iter().enumerate().filter(|(_, c)| matches!(c, Cmd::Glyphs { .. })).map(|(i, _)| i).collect();
     let pop = dl.cmds.iter().position(|c| *c == Cmd::PopClip).unwrap();
     assert!(glyph_runs[0] < pop && glyph_runs[1] > pop);
@@ -492,7 +503,7 @@ fn painter_transforms_map_rects_and_use_list_transforms_when_turned() {
     let root = ui.load_markup(r#"<box style="padding: 100"><zoomed style="width: 100; height: 100"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.update(400.0, 400.0);
-    let dl = ui.display_list().clone();
+    let dl = ui.display_list().flatten();
     let at = dl.cmds.iter().position(|c| matches!(c, Cmd::PushClip { .. })).unwrap();
     assert_eq!(dl.cmds[at + 1], Cmd::Rect { rect: Rect::new(112.0, 124.0, 6.0, 8.0), radius: 0.0, fill: Fill::Solid(0xFFFF_FFFF) });
     assert_eq!(dl.cmds[at + 2], Cmd::Border { rect: Rect::new(110.0, 120.0, 10.0, 10.0), radius: 2.0, width: 1.0, color: 0xFFFF_FFFF });
@@ -523,7 +534,7 @@ fn events_are_local_under_css_transforms() {
     s.ui.input(Input::PointerMove { x: 90.0, y: 40.0 });
     assert_eq!(s.take(), ["enter", "move 10 10 b0"]);
     // a render target of the node: its box at the origin, its own transform kept
-    let list = s.ui.node_display_list(p).unwrap();
+    let list = s.ui.node_display_list(p).unwrap().flatten();
     assert!(list.cmds.contains(&Cmd::Rect { rect: Rect::new(30.0, 5.0, 100.0, 40.0), radius: 0.0, fill: Fill::Solid(0xFF20_3040) }), "{:?}", list.cmds);
 }
 

@@ -59,7 +59,7 @@ use rf_core::style::{ComputedStyle, TextStyle};
 use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
-use rf_render::{Cmd, DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
 use rf_text::FontCollection;
 use std::any::Any;
 use std::cell::RefCell;
@@ -766,42 +766,6 @@ impl Painter<'_> {
     }
 }
 
-/// Move recorded commands (a widget that only changed place).
-fn shift(cmds: &mut [Cmd], dx: f32, dy: f32) {
-    let mv = |r: &mut Rect| {
-        r.x += dx;
-        r.y += dy;
-    };
-    // commands inside a transform are in its coordinates: only the
-    // outermost transform moves
-    let mut depth = 0;
-    for c in cmds {
-        match c {
-            Cmd::PushTransform { transform, .. } => {
-                if depth == 0 {
-                    transform[4] += dx;
-                    transform[5] += dy;
-                }
-                depth += 1;
-            }
-            Cmd::PopTransform => depth -= 1,
-            _ if depth > 0 => {}
-            Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::PushClip { rect, .. } | Cmd::Image { rect, .. } | Cmd::Shadow { rect, .. } => mv(rect),
-            Cmd::Glyphs { glyphs, .. } => {
-                for g in glyphs {
-                    g.x += dx;
-                    g.y += dy;
-                }
-            }
-            Cmd::Path { transform, .. } => {
-                transform[4] += dx;
-                transform[5] += dy;
-            }
-            Cmd::PopClip => {}
-        }
-    }
-}
-
 // ---- accessibility ---------------------------------------------------------
 
 /// Builds the accessibility subtree inside a widget: `begin` a node, add
@@ -962,8 +926,9 @@ struct Slot {
     widget: Box<dyn NativeWidget>,
     /// The node's set properties when the widget last saw them.
     props: Vec<(Atom, Value)>,
-    /// The last paint, in window coordinates for `origin`.
-    fragment: DisplayList,
+    /// The last paint, in window coordinates for `origin`. The frame's
+    /// display list shares it (`Cmd::List`): it is never copied.
+    fragment: Arc<DisplayList>,
     /// What `fragment` was painted for. None: paint again.
     painted: Option<PaintKey>,
     origin: (f32, f32),
@@ -1261,12 +1226,7 @@ impl<'a> PaintHook<'a> {
             vars: a.vars.cloned(),
             clip: (r.x - origin.0, r.y - origin.1, r.width, r.height, radius),
         };
-        if slot.painted.as_ref() == Some(&key) {
-            if slot.origin != origin {
-                shift(&mut slot.fragment.cmds, origin.0 - slot.origin.0, origin.1 - slot.origin.1);
-                slot.origin = origin;
-            }
-        } else {
+        if slot.painted.as_ref() != Some(&key) {
             let text = TextEnv { fonts: self.fonts, set: self.font_set, cache: a.cache };
             let mut out = Outbox::default();
             let mut cx = WidgetCx {
@@ -1282,18 +1242,25 @@ impl<'a> PaintHook<'a> {
                 sizer: None,
                 out: &mut out,
             };
-            slot.fragment.clear();
+            // Record into the old list when nobody else holds it (the frame's
+            // list was cleared before painting). Else someone kept a frame:
+            // leave that one alone and start a list of the same size.
+            if Arc::get_mut(&mut slot.fragment).is_none() {
+                slot.fragment = Arc::new(DisplayList { cmds: Vec::with_capacity(slot.fragment.len()) });
+            }
+            let fragment = Arc::get_mut(&mut slot.fragment).expect("not shared");
+            fragment.clear();
             // nothing shows outside the node's box
-            slot.fragment.push_clip(r, radius);
+            fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
-            let mut painter = Painter { dl: &mut slot.fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
+            let mut painter = Painter { dl: fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
             slot.widget.paint(&mut cx, &mut painter);
             while painter.clips > 0 {
                 painter.pop_clip();
             }
-            slot.fragment.pop_clip();
+            fragment.pop_clip();
             slot.stats.paints += 1;
-            slot.stats.commands = slot.fragment.len() - 2;
+            slot.stats.commands = fragment.len() - 2;
             slot.painted = Some(key);
             slot.origin = origin;
             // a repaint asked for while painting would never end
@@ -1302,7 +1269,9 @@ impl<'a> PaintHook<'a> {
                 pending.push((id, out));
             }
         }
-        dl.cmds.extend_from_slice(&slot.fragment.cmds);
+        // one command, however much the widget draws; a widget that only
+        // moved (scrolling) keeps its list and gets another offset
+        dl.list(slot.fragment.clone(), (origin.0 - slot.origin.0, origin.1 - slot.origin.1));
     }
 }
 
@@ -1528,7 +1497,7 @@ impl Ui {
             id: node,
             widget,
             props,
-            fragment: DisplayList::new(),
+            fragment: Arc::default(),
             painted: None,
             origin: (0.0, 0.0),
             measured: Vec::new(),

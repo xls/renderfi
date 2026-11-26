@@ -284,9 +284,11 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   (event "emit", `Action::payload`): input still never calls app code.
 - **Caching.** The paint output is a piece of display list kept per node. It
   is reused until the widget asks for a repaint or its size, scale, opacity,
-  text style, CSS variables or properties change; a widget that only moved
-  is shifted. Measure results are kept per (known size, room). Trees without
-  native widgets pay one branch per hook.
+  text style, CSS variables or properties change. The frame's list refers
+  to it with one nested command (`Cmd::List`, see section 4): it is never
+  copied, and a widget that only moved gets another offset. Measure results
+  are kept per (known size, room). Trees without native widgets pay one
+  branch per hook.
 - **Painting is display-list commands** (`Painter`): the same on fatmap and
   on every GPU backend, with no per-primitive node overhead. Moves and
   scales are applied while recording; turned drawing uses the list's
@@ -306,20 +308,23 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
 - **Not yet:** a layout callback for children; the caret area of an input
   method for native text editors; text layout handles in C (C can measure
-  text, not hit test it); a nested display-list command, which would save
-  the copy of a cached drawing into the frame's list (about 12 ns per
-  command; 1.2 ms for 100 000).
+  text, not hit test it).
 
 Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
 `cargo run --release -p rf-vulkan --example native_stress`):
 
 | Case | Commands | Widget paint | Whole GPU frame |
 |---|---|---|---|
-| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.2 ms | 0.5 ms |
-| 100 000 rectangles, repainted every frame | 100 000 | 1.6 ms | 4.4 ms |
-| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
-| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
+| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.1 ms | 0.35 ms |
+| 100 000 rectangles, repainted every frame | 100 000 | 1.1 ms | 2.2 ms |
+| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.05 ms | 0.3 ms |
+| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 0.85 ms |
 | Idle | | none | none |
+
+Before the nested command the cached drawing was copied into each frame's
+list (about 9 ns per command): the same frames took 0.4, 4.1, 0.3 and
+1.0 ms, and a frame that only reused 100 000 cached commands spent 0.9 ms
+on the copy. Now that part takes no time.
 
 ### 2.5 Layout conventions
 
@@ -502,6 +507,20 @@ older or equal minor version.
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
   rounded), borders, glyph runs, paths, images, shadows, clips and
   transforms. Layers come next. Every backend consumes the same list.
+- **Nested lists.** `Cmd::List { list: Arc<DisplayList>, offset }` draws
+  another list in place, moved by `offset`. Cached drawings (a native
+  widget's paint, a canvas drawing) go into the frame's list as this one
+  command: nothing is copied, and scrolling only changes the offset.
+  - The meaning is fixed by `DisplayList::flatten`: the picture is the same
+    as with the nested commands copied and moved. Tests check both backends
+    against it, pixel for pixel.
+  - Both backends walk the nested list where it is (a recursive call with
+    the offsets added up); the GPU builder makes the same instances as for
+    the copied commands.
+  - Inside a `PushTransform` coordinates belong to the transform, so there
+    an offset is one more (moving) transform. Clips and transforms open
+    around the command apply to the nested list. A nested list closes what
+    it opens.
 - **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
   in an affine transform; groups nest. A list without them is drawn exactly
   as before, at the same speed.
