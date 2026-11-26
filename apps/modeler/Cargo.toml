@@ -19,3 +19,5 @@ rf-app = { path = "../../crates/rf-app" }
 rf-services = { path = "../../crates/rf-services" }
 rf-app-kit = { path = "../../crates/rf-app-kit" }
 rf-profiler = { path = "../../crates/rf-profiler" }
+# RF_RECORD: write the input as a test script
+rf-testkit = { path = "../../crates/rf-testkit" }

@@ -30,6 +30,7 @@ mod images;
 pub mod locale;
 mod markup;
 pub mod native;
+mod query;
 pub mod schema;
 mod targets;
 mod vectors;

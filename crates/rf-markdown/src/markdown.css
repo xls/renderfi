@@ -1,0 +1,52 @@
+/* The default look of rf-markdown. Colors are theme variables with fallbacks. */
+markdown { flex-shrink: 0; gap: 12; color: var(--md-fg, var(--fg, #d8dbe0)); font-size: 14; line-height: 1.5 }
+/* blocks keep their height in a scrolling page */
+md-chunk { flex-shrink: 0; gap: 12 }
+md-chunk > *, md-item-body > *, md-quote-body > * { flex-shrink: 0 }
+
+md-heading { font-weight: bold; color: var(--md-heading, var(--fg, #e8eaed)); line-height: 1.25 }
+md-heading.h1 { font-size: 28; margin: 8 0 2 0 }
+md-heading.h2 { font-size: 22; margin: 10 0 0 0 }
+md-heading.h3 { font-size: 18; margin: 6 0 0 0 }
+md-heading.h4 { font-size: 16 }
+md-heading.h5 { font-size: 14 }
+md-heading.h6 { font-size: 13; color: var(--md-muted, var(--muted, #9aa0aa)) }
+
+md-span.b { font-weight: bold }
+md-span.i { font-style: italic; color: var(--md-em, var(--md-heading, var(--fg, #e8eaed))) }
+md-span.code { font-family: mono; font-size: 13; color: var(--md-code-fg, #e0a370) }
+md-span.del { color: var(--md-muted, var(--muted, #9aa0aa)) }
+md-span.link { color: var(--md-link, var(--accent, #4a8cff)) }
+md-p[on-click], md-cell[on-click], md-heading[on-click] { cursor: pointer }
+
+md-code { background-color: var(--md-code-bg, var(--field, #1b1d21)); border-width: 1; border-color: var(--md-line, var(--line, #3a3d44));
+          border-radius: 6; padding: 10 12; overflow: hidden }
+md-code-text { font-family: mono; font-size: 13; line-height: 1.45; white-space: pre }
+md-span.tok-kw { color: var(--md-tok-kw, #c678dd) }
+md-span.tok-str { color: var(--md-tok-str, #98c379) }
+md-span.tok-com { color: var(--md-tok-com, var(--md-muted, var(--muted, #7f8691))) }
+md-span.tok-num { color: var(--md-tok-num, #d19a66) }
+md-span.tok-ty { color: var(--md-tok-ty, #e5c07b) }
+
+md-quote { gap: 12 }
+md-quote-bar { width: 3; flex-shrink: 0; border-radius: 2; background-color: var(--md-quote, var(--md-line, var(--line, #3a3d44))) }
+md-quote-body { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 8; color: var(--md-muted, var(--muted, #9aa0aa)) }
+
+md-list { gap: 3 }
+md-list.loose { gap: 10 }
+md-item { gap: 6 }
+md-marker { min-width: 16; flex-shrink: 0; text-align: end; color: var(--md-muted, var(--muted, #9aa0aa)) }
+md-marker.number { min-width: 20 }
+md-task { width: 14; height: 14; margin: 4 2 0 2; flex-shrink: 0; border-radius: 3; border-width: 1;
+          border-color: var(--md-muted, var(--muted, #9aa0aa)); justify-content: center; align-items: center; color: var(--md-accent-fg, var(--accent-fg, #ffffff)) }
+md-task.done { background-color: var(--md-accent, var(--accent, #4a8cff)); border-color: var(--md-accent, var(--accent, #4a8cff)) }
+md-task > svg { width: 12; height: 12 }
+md-item-body { flex-grow: 1; flex-shrink: 1; min-width: 0; gap: 6 }
+
+md-table { align-self: flex-start; max-width: 100%; border-width: 1; border-color: var(--md-line, var(--line, #3a3d44)); border-radius: 6; overflow: hidden }
+md-cell { padding: 5 12 }
+md-cell.th { font-weight: bold; background-color: var(--md-table-head, var(--header, #2f3238)) }
+md-cell.odd { background-color: var(--md-table-odd, var(--field, #1b1d21)) }
+
+md-hr { height: 1; margin: 4 0; background-color: var(--md-line, var(--line, #3a3d44)) }
+md-image { max-width: 100% }

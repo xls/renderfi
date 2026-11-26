@@ -8,7 +8,7 @@ use rf_widgets::toast::{TOAST_CLOSE_TIME, ToastKind};
 use rf_widgets::{combo, date_picker, dialog, time_picker, tree};
 
 mod common;
-use common::Test;
+use common::{Test, WidgetTest};
 
 const PAGE: &str = r#"
 <box id="root" style="flex-direction: column; padding: 10; gap: 8; align-items: flex-start">
@@ -33,16 +33,16 @@ fn closes(actions: &[Action]) -> Vec<(String, Value)> {
 
 #[test]
 fn a_markup_dialog_opens_traps_the_focus_and_closes_with_results() {
-    let mut t = Test::new(PAGE);
-    let (before, settings) = (t.node("before"), t.node("settings"));
+    let mut t = Test::open(PAGE);
+    let (before, settings) = (t.by_id("before"), t.by_id("settings"));
     t.ui.focus(Some(before));
     t.update();
     assert!(t.ui.layout(settings).unwrap().rect.width == 0.0, "hidden until open");
     t.ui.set(settings, "open", true).unwrap();
     t.update();
-    assert_eq!(t.w.open_dialogs(), [settings]);
+    assert_eq!(t.app.open_dialogs(), [settings]);
     assert_eq!(t.ui.modal_scope(), Some(settings));
-    assert_eq!(t.ui.focused(), Some(t.node("ok")), "the default button has the focus");
+    assert_eq!(t.ui.focused(), Some(t.by_id("ok")), "the default button has the focus");
     // the page behind is inert
     assert!(t.click(t.at("area")).is_empty());
     // Tab goes round inside: name, checkbox, three buttons
@@ -51,10 +51,10 @@ fn a_markup_dialog_opens_traps_the_focus_and_closes_with_results() {
         t.key(Key::Tab);
         seen.push(t.ui.focused().or(t.ui.editing()).unwrap());
     }
-    assert_eq!(seen[..2], [t.node("name"), t.node("smooth")]);
-    assert_eq!(seen[4], t.node("ok"), "back round to the start");
+    assert_eq!(seen[..2], [t.by_id("name"), t.by_id("smooth")]);
+    assert_eq!(seen[4], t.by_id("ok"), "back round to the start");
     // Enter on a focused button picks it
-    t.ui.focus(Some(t.node("apply")));
+    t.ui.focus(Some(t.by_id("apply")));
     let a = t.key(Key::Enter);
     assert_eq!(closes(&a), [("settings".to_string(), Value::from("apply"))]);
     assert_eq!(t.ui.get(settings, "open"), Ok(Value::Bool(false)));
@@ -63,20 +63,20 @@ fn a_markup_dialog_opens_traps_the_focus_and_closes_with_results() {
     assert!(t.ui.has_class(settings, "closing"));
     t.ui.set_time(1.0);
     t.update();
-    assert_eq!(tree::parent(&t.ui, settings), Some(t.node("root")));
-    assert!(t.w.open_dialogs().is_empty() && t.ui.modal_scope().is_none());
+    assert_eq!(tree::parent(&t.ui, settings), Some(t.by_id("root")));
+    assert!(t.app.open_dialogs().is_empty() && t.ui.modal_scope().is_none());
     assert!(t.click(t.at("area")).iter().any(|a| &*a.name == "area.press"));
 }
 
 #[test]
 fn enter_and_escape_pick_default_and_cancel() {
-    let mut t = Test::new(PAGE);
-    let settings = t.node("settings");
+    let mut t = Test::open(PAGE);
+    let settings = t.by_id("settings");
     for (key, want) in [(Key::Escape, "cancel"), (Key::Enter, "ok")] {
         t.ui.set(settings, "open", true).unwrap();
         t.update();
         // Enter and Escape while typing in the dialog's field
-        t.ui.focus(Some(t.node("name")));
+        t.ui.focus(Some(t.by_id("name")));
         let a = t.key(key);
         assert_eq!(closes(&a), [("settings".to_string(), Value::from(want))]);
         t.ui.set_time(t.ui.now() + 1.0);
@@ -86,14 +86,14 @@ fn enter_and_escape_pick_default_and_cancel() {
     t.ui.set(settings, "open", true).unwrap();
     t.update();
     let close = tree::children(&t.ui, tree::children(&t.ui, settings)[0])[1];
-    let a = t.click(t.center(close));
+    let a = t.click(t.center_of(close));
     assert_eq!(closes(&a), [("settings".to_string(), Value::from("cancel"))]);
 }
 
 #[test]
 fn confirm_and_prompt_send_their_results() {
-    let mut t = Test::new(PAGE);
-    let d = t.w.confirm(&mut t.ui, "Delete?", "It goes for good.", "del").unwrap();
+    let mut t = Test::open(PAGE);
+    let d = t.app.confirm(&mut t.ui, "Delete?", "It goes for good.", "del").unwrap();
     t.update();
     assert_eq!(t.ui.get(d, "role"), Ok(Value::Atom(t.ui.context().intern("alertdialog"))));
     assert!(t.ui.dump_accessibility().contains("alertdialog \"Delete?\""), "{}", t.ui.dump_accessibility());
@@ -103,7 +103,7 @@ fn confirm_and_prompt_send_their_results() {
     t.update();
     assert!(t.ui.context().node(d).is_none(), "made by code: destroyed when closed");
 
-    t.w.prompt(&mut t.ui, "Rename", "Name:", "Cube", "rename").unwrap();
+    t.app.prompt(&mut t.ui, "Rename", "Name:", "Cube", "rename").unwrap();
     t.update();
     assert!(t.ui.editing().is_some(), "the field has the focus");
     t.input(Input::Text("Sphere".into()));
@@ -111,7 +111,7 @@ fn confirm_and_prompt_send_their_results() {
     assert_eq!(closes(&a), [("rename".to_string(), Value::from("Sphere"))]);
     t.ui.set_time(2.0);
     t.update();
-    t.w.prompt(&mut t.ui, "Rename", "Name:", "Cube", "rename").unwrap();
+    t.app.prompt(&mut t.ui, "Rename", "Name:", "Cube", "rename").unwrap();
     t.update();
     let a = t.key(Key::Escape);
     assert_eq!(closes(&a), [("rename".to_string(), Value::Null)]);
@@ -119,15 +119,15 @@ fn confirm_and_prompt_send_their_results() {
 
 #[test]
 fn dialogs_stack_and_give_the_focus_back_in_order() {
-    let mut t = Test::new(PAGE);
-    let settings = t.node("settings");
+    let mut t = Test::open(PAGE);
+    let settings = t.by_id("settings");
     t.ui.set(settings, "open", true).unwrap();
     t.update();
-    t.ui.focus(Some(t.node("apply")));
+    t.ui.focus(Some(t.by_id("apply")));
     t.update();
-    let inner = t.w.confirm(&mut t.ui, "Sure?", "", "sure").unwrap();
+    let inner = t.app.confirm(&mut t.ui, "Sure?", "", "sure").unwrap();
     t.update();
-    assert_eq!(t.w.open_dialogs(), [settings, inner]);
+    assert_eq!(t.app.open_dialogs(), [settings, inner]);
     assert_eq!(t.ui.modal_scope(), Some(inner), "the newest is on top");
     // Escape closes only the top one
     let a = t.key(Key::Escape);
@@ -135,9 +135,9 @@ fn dialogs_stack_and_give_the_focus_back_in_order() {
     t.ui.set_time(1.0);
     t.update();
     assert_eq!(t.ui.modal_scope(), Some(settings));
-    assert_eq!(t.ui.focused(), Some(t.node("apply")), "the focus is back in the first dialog");
+    assert_eq!(t.ui.focused(), Some(t.by_id("apply")), "the focus is back in the first dialog");
     // a popup opened inside the dialog goes into it and works
-    let d = t.w.open_dialog(&mut t.ui, &DialogSpec { content: None, ..DialogSpec::new("Third", "third") }).unwrap();
+    let d = t.app.open_dialog(&mut t.ui, &DialogSpec { content: None, ..DialogSpec::new("Third", "third") }).unwrap();
     t.update();
     assert_eq!(dialog::result(&t.key(Key::Enter)[0]), &Value::from("ok"));
     let _ = d;
@@ -145,36 +145,36 @@ fn dialogs_stack_and_give_the_focus_back_in_order() {
 
 #[test]
 fn popups_work_inside_a_modal_dialog() {
-    let mut t = Test::new(PAGE);
+    let mut t = Test::open(PAGE);
     let content = t.ui.load_markup(r#"<select id="mode" value="a" on-change="mode" style="width: 120"><option value="a">A</option><option value="b">B</option></select>"#).unwrap();
-    let d = t.w.open_dialog(&mut t.ui, &DialogSpec { content: Some(content), ..DialogSpec::new("Mode", "mode.dialog") }).unwrap();
+    let d = t.app.open_dialog(&mut t.ui, &DialogSpec { content: Some(content), ..DialogSpec::new("Mode", "mode.dialog") }).unwrap();
     t.update();
-    let select = t.node("mode");
-    t.click(t.center(select));
+    let select = t.by_id("mode");
+    t.click(t.center_of(select));
     let popup = t.popup().expect("the list opens");
     assert!(tree::inside(&t.ui, popup, d), "inside the dialog, so it is not inert");
-    let a = t.click(t.center(t.rows()[1]));
+    let a = t.click(t.center_of(t.rows()[1]));
     assert_eq!(Test::names(&a), ["mode/change"]);
     // Escape closes a list first, then the dialog
-    t.click(t.center(select));
+    t.click(t.center_of(select));
     t.key(Key::Escape);
-    assert!(t.popup().is_none() && t.w.open_dialogs() == [d]);
+    assert!(t.popup().is_none() && t.app.open_dialogs() == [d]);
     let a = t.key(Key::Escape);
     assert_eq!(closes(&a), [("mode.dialog".to_string(), Value::from("cancel"))]);
 }
 
 #[test]
 fn a_floating_dialog_drags_by_its_title() {
-    let mut t = Test::new(PAGE);
+    let mut t = Test::open(PAGE);
     let spec = DialogSpec { modal: false, ..DialogSpec::new("Tools", "tools") };
-    let d = t.w.open_dialog(&mut t.ui, &spec).unwrap();
+    let d = t.app.open_dialog(&mut t.ui, &spec).unwrap();
     t.update();
     assert_eq!(t.ui.modal_scope(), None, "not modal: the page still takes input");
     assert!(t.click(t.at("area")).iter().any(|a| &*a.name == "area.press"));
-    let r = t.rect(d);
+    let r = t.rect_of(d);
     let from = (r.x + 30.0, r.y + 10.0);
-    t.drag(from, (from.0 - 50.0, from.1 + 40.0), Modifiers::default());
-    let r2 = t.rect(d);
+    t.drag_mods(from, (from.0 - 50.0, from.1 + 40.0), Modifiers::default());
+    let r2 = t.rect_of(d);
     assert_eq!((r2.x - r.x, r2.y - r.y), (-50.0, 40.0));
     // Escape with the focus inside closes it
     let row = *tree::children(&t.ui, d).last().unwrap();
@@ -187,48 +187,48 @@ fn a_floating_dialog_drags_by_its_title() {
 
 #[test]
 fn toasts_time_out_pause_on_hover_and_dismiss() {
-    let mut t = Test::new(PAGE);
-    let a = t.w.toast(&mut t.ui, "Saved", ToastKind::Success, 3.0).unwrap();
-    let b = t.w.toast(&mut t.ui, "Disk full", ToastKind::Error, 0.0).unwrap();
+    let mut t = Test::open(PAGE);
+    let a = t.app.toast(&mut t.ui, "Saved", ToastKind::Success, 3.0).unwrap();
+    let b = t.app.toast(&mut t.ui, "Disk full", ToastKind::Error, 0.0).unwrap();
     t.update();
-    assert_eq!(t.w.toasts(), [a, b]);
+    assert_eq!(t.app.toasts(), [a, b]);
     assert!(t.ui.dump_accessibility().contains("status"), "{}", t.ui.dump_accessibility());
     assert!(t.ui.dump_accessibility().contains("alert"));
-    assert_eq!(t.w.wake_at(), Some(3.0));
+    assert_eq!(t.app.wake_at(), Some(3.0));
     // the pointer over it pauses the timer
     t.ui.set_time(1.0);
-    t.input(Input::PointerMove { x: t.center(a).0, y: t.center(a).1 });
+    t.input(Input::PointerMove { x: t.center_of(a).0, y: t.center_of(a).1 });
     t.ui.set_time(10.0);
     t.update();
-    assert_eq!(t.w.toasts(), [a, b], "paused");
+    assert_eq!(t.app.toasts(), [a, b], "paused");
     t.input(Input::PointerLeave);
     t.ui.set_time(11.9);
     t.update();
-    assert_eq!(t.w.toasts(), [a, b], "2 seconds were left");
+    assert_eq!(t.app.toasts(), [a, b], "2 seconds were left");
     t.ui.set_time(12.0);
     t.update();
-    assert_eq!(t.w.toasts(), [b], "closing");
+    assert_eq!(t.app.toasts(), [b], "closing");
     assert!(t.ui.context().node(a).is_some() && t.ui.has_class(a, "closing"));
     t.ui.set_time(12.0 + TOAST_CLOSE_TIME);
     t.update();
     assert!(t.ui.context().node(a).is_none(), "gone after the slide out");
     // an action button sends its action and dismisses
-    t.w.toast_action(&mut t.ui, b, "Retry", "disk.retry").unwrap();
+    t.app.toast_action(&mut t.ui, b, "Retry", "disk.retry").unwrap();
     t.update();
     let retry = tree::children(&t.ui, b)[2];
-    let acts = t.click(t.center(retry));
+    let acts = t.click(t.center_of(retry));
     assert_eq!(Test::names(&acts), ["disk.retry/click"]);
-    assert!(t.w.toasts().is_empty());
+    assert!(t.app.toasts().is_empty());
 }
 
 #[test]
 fn toasts_stack_up_to_a_limit() {
-    let mut t = Test::new(PAGE);
-    let ids: Vec<_> = (0..7).map(|i| t.w.toast(&mut t.ui, &format!("n{i}"), ToastKind::Info, 0.0).unwrap()).collect();
+    let mut t = Test::open(PAGE);
+    let ids: Vec<_> = (0..7).map(|i| t.app.toast(&mut t.ui, &format!("n{i}"), ToastKind::Info, 0.0).unwrap()).collect();
     t.update();
-    assert_eq!(t.w.toasts(), ids[2..]);
+    assert_eq!(t.app.toasts(), ids[2..]);
     // the newest is at the bottom
-    assert!(t.rect(ids[6]).y > t.rect(ids[5]).y);
+    assert!(t.rect_of(ids[6]).y > t.rect_of(ids[5]).y);
 }
 
 // ---- combo-box ------------------------------------------------------------------
@@ -246,15 +246,15 @@ const COMBO: &str = r#"
 </box>"#;
 
 fn type_in(t: &mut Test, id: &str, text: &str) -> Vec<Action> {
-    let input = tree::children(&t.ui, t.node(id))[0];
+    let input = tree::children(&t.ui, t.by_id(id))[0];
     t.ui.focus(Some(input));
     t.input(Input::Text(text.into()))
 }
 
 #[test]
 fn combo_filters_as_you_type() {
-    let mut t = Test::new(COMBO);
-    let font = t.node("font");
+    let mut t = Test::open(COMBO);
+    let font = t.by_id("font");
     assert_eq!(combo::text(&t.ui, font), "Inter", "shows the option's text");
     let a = type_in(&mut t, "font", "SANS");
     assert_eq!(Test::names(&a), ["font.typed/input"]);
@@ -271,8 +271,8 @@ fn combo_filters_as_you_type() {
 
 #[test]
 fn combo_keys_choose_complete_and_cancel() {
-    let mut t = Test::new(COMBO);
-    let font = t.node("font");
+    let mut t = Test::open(COMBO);
+    let font = t.by_id("font");
     type_in(&mut t, "font", "noto");
     assert_eq!(t.row_texts(), ["Noto Sans", "Noto Serif"]);
     t.key(Key::Down);
@@ -310,8 +310,8 @@ fn combo_keys_choose_complete_and_cancel() {
 
 #[test]
 fn a_restricted_combo_keeps_only_options() {
-    let mut t = Test::new(COMBO);
-    let strict = t.node("strict");
+    let mut t = Test::open(COMBO);
+    let strict = t.by_id("strict");
     type_in(&mut t, "strict", "zzz");
     // leaving the field keeps only options: the text goes back
     let a = t.click(t.at("other"));
@@ -325,19 +325,19 @@ fn a_restricted_combo_keeps_only_options() {
     // a click on a row chooses it
     type_in(&mut t, "strict", "b");
     let row = t.rows()[1];
-    let a = t.click(t.center(row));
+    let a = t.click(t.center_of(row));
     assert_eq!(Test::names(&a), ["strict/change"]);
     assert_eq!(combo::value(&t.ui, strict), "Bravo");
 }
 
 #[test]
 fn combo_options_from_the_app() {
-    let mut t = Test::new(COMBO);
-    let font = t.node("font");
+    let mut t = Test::open(COMBO);
+    let font = t.by_id("font");
     let a = type_in(&mut t, "font", "ub");
     assert_eq!(Test::names(&a), ["font.typed/input"]);
     assert!(t.popup().is_none());
-    t.w.set_combo_options(&mut t.ui, font, &[("ubuntu", "Ubuntu"), ("ubuntu-mono", "Ubuntu Mono")]).unwrap();
+    t.app.set_combo_options(&mut t.ui, font, &[("ubuntu", "Ubuntu"), ("ubuntu-mono", "Ubuntu Mono")]).unwrap();
     t.update();
     assert_eq!(t.row_texts(), ["Ubuntu", "Ubuntu Mono"]);
     t.key(Key::Down);
@@ -355,8 +355,8 @@ const DATES: &str = r#"
 </box>"#;
 
 fn open_calendar(t: &mut Test, id: &str) {
-    let button = tree::children(&t.ui, t.node(id))[1];
-    t.click(t.center(button));
+    let button = tree::children(&t.ui, t.by_id(id))[1];
+    t.click(t.center_of(button));
     assert!(t.popup().is_some());
 }
 
@@ -366,25 +366,25 @@ fn d(s: &str) -> Date {
 
 #[test]
 fn calendar_keys_move_and_choose() {
-    let mut t = Test::new(DATES);
-    let due = t.node("due");
+    let mut t = Test::open(DATES);
+    let due = t.by_id("due");
     open_calendar(&mut t, "due");
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-02-28")));
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-02-28")));
     t.key(Key::Right);
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-02-29")), "a leap year");
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-02-29")), "a leap year");
     t.key(Key::Down);
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-03-07")), "a week on, into March");
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-03-07")), "a week on, into March");
     t.key(Key::End);
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-03-10")), "the Sunday of a Monday week");
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-03-10")), "the Sunday of a Monday week");
     t.key(Key::Home);
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-03-04")));
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-03-04")));
     t.key(Key::PageDown);
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-03-20")), "kept inside max");
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-03-20")), "kept inside max");
     t.key(Key::PageUp);
     t.key(Key::PageUp);
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-01-20")));
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-01-20")));
     t.key_with(Key::PageUp, Modifiers { shift: true, ..Default::default() });
-    assert_eq!(t.w.calendar_cursor(), Some(d("2024-01-15")), "a year back, kept inside min");
+    assert_eq!(t.app.calendar_cursor(), Some(d("2024-01-15")), "a year back, kept inside min");
     t.key(Key::Right);
     let a = t.key(Key::Enter);
     assert_eq!(Test::names(&a), ["due/change"]);
@@ -394,7 +394,7 @@ fn calendar_keys_move_and_choose() {
 
 #[test]
 fn calendar_grid_and_clicks() {
-    let mut t = Test::new(DATES);
+    let mut t = Test::open(DATES);
     open_calendar(&mut t, "sun");
     let p = t.popup().unwrap();
     let day_ty = t.ui.context().registry().find(t.ui.context().intern("calendar-day")).unwrap();
@@ -411,15 +411,15 @@ fn calendar_grid_and_clicks() {
     let text = |n| t.ui.get(n, "text").unwrap().as_str().unwrap().to_string();
     assert_eq!((text(days[0]), text(days[29]), text(days[30])), ("1".into(), "30".into(), "1".into()));
     assert!(t.ui.has_class(days[25], "today") && t.ui.has_class(days[30], "outside"));
-    let a = t.click(t.center(days[2]));
+    let a = t.click(t.center_of(days[2]));
     assert_eq!(Test::names(&a), ["sun/change"]);
-    assert_eq!(date_picker::value(&t.ui, t.node("sun")), Some(d("2026-11-03")));
+    assert_eq!(date_picker::value(&t.ui, t.by_id("sun")), Some(d("2026-11-03")));
 }
 
 #[test]
 fn typed_dates_are_checked() {
-    let mut t = Test::new(DATES);
-    let due = t.node("due");
+    let mut t = Test::open(DATES);
+    let due = t.by_id("due");
     let input = tree::children(&t.ui, due)[0];
     t.ui.focus(Some(input));
     t.input(Input::Text("2024-03-01".into()));
@@ -445,13 +445,13 @@ const TIMES: &str = r#"
 </box>"#;
 
 fn segment(t: &Test, id: &str, class: &str) -> renderfi::NodeId {
-    tree::find_class(&t.ui, t.node(id), class).unwrap()
+    tree::find_class(&t.ui, t.by_id(id), class).unwrap()
 }
 
 #[test]
 fn time_fields_step_and_type() {
-    let mut t = Test::new(TIMES);
-    let t24 = t.node("t24");
+    let mut t = Test::open(TIMES);
+    let t24 = t.by_id("t24");
     t.ui.focus(Some(segment(&t, "t24", "minute")));
     let a = t.key(Key::Up);
     assert_eq!(Test::names(&a), ["t24/change"]);
@@ -473,8 +473,8 @@ fn time_fields_step_and_type() {
 
 #[test]
 fn twelve_hour_clock_and_seconds() {
-    let mut t = Test::new(TIMES);
-    let t12 = t.node("t12");
+    let mut t = Test::open(TIMES);
+    let t12 = t.by_id("t12");
     let text = |t: &Test, c| t.ui.get(segment(t, "t12", c), "text").unwrap().as_str().unwrap().to_string();
     assert_eq!((text(&t, "hour"), text(&t, "second"), text(&t, "ampm")), ("09".into(), "00".into(), "AM".into()));
     t.ui.focus(Some(segment(&t, "t12", "ampm")));

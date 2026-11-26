@@ -1,0 +1,110 @@
+//! Questions about the tree that tests, tools and AI agents ask: which
+//! nodes a CSS selector matches, and what value a property has after the
+//! stylesheets. The frame's own matching and cascade code answers them, so
+//! the answers are what the styling saw.
+
+use crate::frame::{El, type_names};
+use crate::{Diagnostic, NodeId, Ui, Value, flags};
+use rf_markup::Selector;
+
+impl Ui {
+    /// All nodes in the tree that match a CSS selector list (`".row > text,
+    /// #save"`), in tree order. State pseudo-classes (`:hover`, `:focus`,
+    /// `:checked`) see the current input state.
+    pub fn select(&self, selectors: &str) -> Result<Vec<NodeId>, Diagnostic> {
+        let list = rf_markup::parse_selectors(selectors)?;
+        Ok(self.select_parsed(&list))
+    }
+
+    /// True if `node` matches the CSS selector list.
+    pub fn matches(&self, node: NodeId, selectors: &str) -> Result<bool, Diagnostic> {
+        let list = rf_markup::parse_selectors(selectors)?;
+        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
+        Ok(self.ctx.node(node).is_some() && self.match_any(&list, node, &types, &names))
+    }
+
+    fn select_parsed(&self, list: &[Selector]) -> Vec<NodeId> {
+        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
+        let mut out = Vec::new();
+        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
+        while let Some(n) = stack.pop() {
+            let Some(node) = self.ctx.node(n) else { continue };
+            if self.match_any(list, n, &types, &names) {
+                out.push(n);
+            }
+            stack.extend(node.children.iter().rev());
+        }
+        out
+    }
+
+    fn match_any(&self, list: &[Selector], id: NodeId, types: &[std::sync::Arc<str>], names: &[std::sync::Arc<str>]) -> bool {
+        let el = El { ctx: &self.ctx, id, type_names: types, atom_names: names, states: &self.input.states };
+        list.iter().any(|s| rf_markup::matches(s, el))
+    }
+
+    /// The value of the property `prop` (a CSS name like
+    /// `"background-color"`) at `node` after the last update: set on the
+    /// node, else from the stylesheets, else inherited, else the type's
+    /// default. Colors, the text color and opacity are the values painted in
+    /// the last frame, so a running transition shows its current step.
+    /// `None` if the node is not laid out or has no such property.
+    pub fn computed(&self, node: NodeId, prop: &str) -> Option<Value> {
+        let l = self.layout(node)?;
+        let paint = &l.style.paint;
+        match prop {
+            "background-color" => return Some(Value::Color(paint.background)),
+            "border-color" => return Some(Value::Color(paint.border_color)),
+            "color" => return Some(Value::Color(l.style.text.color)),
+            "opacity" => return Some(Value::Float(paint.opacity as f64)),
+            _ => {}
+        }
+        let a = self.ctx.lookup_atom(prop)?;
+        let info = self.ctx.type_info(node)?.property(a)?;
+        if let Some(v) = self.ctx.get_set(node, a) {
+            return Some(v.clone());
+        }
+        if let Some(v) = self.sheet_value(node, prop) {
+            return Some(v);
+        }
+        let parent = self.ctx.node(node)?.parent;
+        if info.flags & flags::INHERITED != 0
+            && let Some(p) = parent
+        {
+            return self.computed(p, prop);
+        }
+        self.ctx.get(node, a).ok()
+    }
+
+    /// The value the stylesheets give `prop` at `node`, converted to the
+    /// property's kind.
+    fn sheet_value(&self, node: NodeId, prop: &str) -> Option<Value> {
+        let index = self.style_index.as_ref()?;
+        let (types, names) = (type_names(&self.ctx), self.ctx.atom_names());
+        let el = El { ctx: &self.ctx, id: node, type_names: &types, atom_names: &names, states: &self.input.states };
+        let parent = self.ctx.node(node)?.parent;
+        let parent_vars = parent.and_then(|p| self.frame.vars_of(p)).map(|v| (**v).clone()).unwrap_or_default();
+        let mut decls = Vec::new();
+        index.cascade_into(el, self.viewport, &[], &parent_vars, &mut decls);
+        let (_, v) = decls.into_iter().find(|(n, _)| *n == prop)?;
+        let a = self.ctx.lookup_atom(prop)?;
+        self.ctx.convert(node, a, &Value::from(v.as_ref())).ok()
+    }
+
+    /// The window size of the last update (logical pixels).
+    pub fn viewport(&self) -> (f32, f32) {
+        self.viewport
+    }
+
+    /// A value as `dump_tree` writes it: colors as `#rrggbbaa`, keywords
+    /// by name, strings quoted.
+    pub fn format_value(&self, value: &Value) -> String {
+        crate::frame::fmt_value(&self.ctx, value)
+    }
+
+    /// A value that changes whenever the picture would: tree and property
+    /// changes, layout, scrolling, hover and focus styles. Tests compare it
+    /// before and after a frame to tell whether anything changed.
+    pub fn paint_state(&self) -> (u64, u64, u64, u32, u32) {
+        self.frame.paint_state(&self.ctx)
+    }
+}
