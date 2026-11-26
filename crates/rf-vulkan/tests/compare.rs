@@ -642,3 +642,96 @@ fn transformed_images_match() {
     // both filter the turned image the same way: only its outer edge differs a little
     compare(&mut gpu, "transform-images", &dl, &FontCollection::new(), 300, 120, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 32 });
 }
+
+/// Noto Sans with one of the small emoji test fonts of rf-text behind it.
+fn emoji_fonts(name: &str) -> FontCollection {
+    let (mut fonts, sans) = fonts();
+    let path = format!("{}/../rf-text/tests/fonts/{name}-subset.ttf", env!("CARGO_MANIFEST_DIR"));
+    let emoji = fonts.add(Font::from_bytes(std::fs::read(path).unwrap()).unwrap());
+    fonts.set_fallbacks(vec![sans, emoji]);
+    fonts
+}
+
+/// Lay out `s` (text and emoji) with the pen at (x, y).
+fn shaped(fonts: &FontCollection, s: &str, x: f32, y: f32, size: f32) -> Vec<GlyphInstance> {
+    let style = rf_text::TextStyle { size, ..Default::default() };
+    let l = rf_text::layout(fonts, &[rf_text::Span { text: s, style }], &rf_text::LayoutOptions::default());
+    l.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y, size }).collect()
+}
+
+/// A face, a heart, a thumb with a skin tone, a flag and a keycap in text.
+const EMOJI_LINE: &str = "Hi \u{1F600} \u{2764}\u{FE0F} ok \u{1F44D}\u{1F3FD} \u{1F1E9}\u{1F1EA} 1\u{FE0F}\u{20E3} done";
+
+fn emoji_list(fonts: &FontCollection) -> DisplayList {
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 360.0, 75.0), 0.0, Fill::Solid(0xFFF4_F4F4));
+    let lcd = TextRender { smoothing: Smoothing::Lcd(SubpixelOrder::Rgb), ..TextRender::default() };
+    dl.glyphs(0xFF10_1010, shaped(fonts, EMOJI_LINE, 8.3, 22.6, 14.0));
+    dl.glyphs_with(0xFF10_1010, shaped(fonts, EMOJI_LINE, 8.0, 48.0, 16.0), lcd);
+    dl.glyphs(0xFF20_40A0, shaped(fonts, EMOJI_LINE, 8.6, 68.2, 11.0));
+    // on dark, large, and half transparent (the emoji fade with the text)
+    dl.glyphs(0xFFE8_E8E8, shaped(fonts, EMOJI_LINE, 8.0, 118.0, 30.0));
+    dl.glyphs(0x80FF_FFFF, shaped(fonts, EMOJI_LINE, 8.5, 150.0, 20.0));
+    dl.push_clip(Rect::new(20.0, 160.0, 200.0, 26.0), 10.0);
+    dl.glyphs(0xFFFF_FFFF, shaped(fonts, "\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}", 12.0, 190.0, 36.0));
+    dl.pop_clip();
+    dl
+}
+
+#[test]
+fn colour_glyphs_match() {
+    for name in ["NotoColrV1", "TwemojiColrV0", "NotoCbdt", "NotoSbix"] {
+        // (a renderer keeps glyphs by font id: one per set of fonts)
+        let Some(mut gpu) = renderer() else { return };
+        let fonts = emoji_fonts(name);
+        let dl = emoji_list(&fonts);
+        assert!(dl.cmds.iter().any(|c| matches!(c, rf_render::Cmd::Glyphs { glyphs, .. } if glyphs.iter().any(|g| g.font.is_color()))));
+        // Both backends blend the same pixels of every emoji. What differs
+        // is only the text around them (rounding of the glyph masks).
+        let limits = Limits { exact: 2, edge_fraction: 0.002, worst: 24 };
+        let (_, got) = compare_on(&mut gpu, &format!("emoji-{name}"), &dl, &fonts, 360, 200, 1.0, 0xFF20_2428, limits);
+        // the emoji are in colour: yellow faces on the light panel
+        let yellow = got.rows().take(75).flatten().filter(|p| (*p >> 16) & 0xFF > 200 && (*p >> 8) & 0xFF > 150 && *p & 0xFF < 110).count();
+        assert!(yellow > 150, "{name}: {yellow} yellow pixels");
+        assert!(gpu.stats().build.glyphs_drawn > 0);
+        compare(&mut gpu, &format!("emoji-{name}-2x"), &dl, &fonts, 720, 400, 2.0, limits);
+        // a second frame draws nothing new: the emoji are cached like other glyphs
+        gpu.render_to_surface(&dl, &fonts, 720, 400, 2.0, 0xFF00_0000).unwrap();
+        assert_eq!((gpu.stats().atlas_bytes, gpu.stats().build.sprites_drawn), (0, 0), "{name}");
+    }
+    // SVG glyphs (the test font has two)
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = emoji_fonts("TwemojiSvg");
+    let mut dl = DisplayList::new();
+    dl.glyphs(0xFFFF_FFFF, shaped(&fonts, "a \u{1F600} b \u{2764} c", 8.0, 40.0, 32.0));
+    compare(&mut gpu, "emoji-svg", &dl, &fonts, 220, 60, 1.0, Limits { exact: 2, edge_fraction: 0.002, worst: 24 });
+}
+
+#[test]
+fn colour_glyphs_inside_transforms_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = emoji_fonts("NotoColrV1");
+    for animating in [false, true] {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 400.0, 160.0), 0.0, Fill::Solid(0xFF30_3438));
+        // only moved: still on the pixel grid
+        dl.push_transform([1.0, 0.0, 0.0, 1.0, 20.0, 6.0], animating);
+        dl.glyphs(0xFFFF_FFFF, shaped(&fonts, EMOJI_LINE, 0.0, 24.0, 16.0));
+        dl.pop_transform();
+        // turned, and made larger
+        dl.push_transform(around(100.0, 95.0, -12.0, 1.0, 1.0), animating);
+        dl.glyphs(0xFFFF_FFFF, shaped(&fonts, "turn \u{1F600}\u{2764}\u{FE0F}\u{1F44D}", 40.0, 100.0, 24.0));
+        dl.pop_transform();
+        dl.push_transform(around(300.0, 95.0, 0.0, 1.6, 1.6), animating);
+        dl.glyphs(0xFFFF_FFFF, shaped(&fonts, "x \u{1F600}\u{1F308}", 270.0, 100.0, 20.0));
+        dl.pop_transform();
+        // The emoji are the upright pixels read through the transform on both
+        // backends, filtered in different ways: their edges differ a little.
+        // (Text in a changing transform is drawn from its upright sprites
+        // too, so it differs more there: the limits of `transform-animating`.)
+        let limits = if animating { Limits { exact: 3, edge_fraction: 0.1, worst: 160 } } else { Limits { exact: 3, edge_fraction: 0.02, worst: 64 } };
+        let name = if animating { "emoji-transform-animating" } else { "emoji-transform" };
+        compare(&mut gpu, name, &dl, &fonts, 400, 160, 1.0, limits);
+        compare(&mut gpu, &format!("{name}-2x"), &dl, &fonts, 800, 320, 2.0, limits);
+    }
+}
