@@ -50,10 +50,12 @@ dependencies = [
  "rf-app",
  "rf-app-kit",
  "rf-bundle",
+ "rf-charts",
  "rf-core",
  "rf-http",
  "rf-image",
  "rf-layout",
+ "rf-markdown",
  "rf-markup",
  "rf-platform",
  "rf-render",
@@ -114,6 +116,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-charts"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-timeline",
+]
+
+[[package]]
 name = "rf-core"
 version = "0.1.0"
 dependencies = [
@@ -142,6 +152,13 @@ version = "0.1.0"
 [[package]]
 name = "rf-layout"
 version = "0.1.0"
+
+[[package]]
+name = "rf-markdown"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+]
 
 [[package]]
 name = "rf-markup"

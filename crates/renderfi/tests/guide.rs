@@ -215,6 +215,8 @@ fn app_ui() -> Ui {
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
     rf_widgets::nodegraph::register(&mut ui).unwrap();
+    rf_charts::register(&mut ui).unwrap();
+    rf_markdown::Markdown::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
@@ -542,6 +544,8 @@ fn every_type_and_property_is_documented() {
     rf_widgets::register(&mut ui).unwrap();
     rf_timeline::register(&mut ui).unwrap();
     rf_app_kit::register(&mut ui).unwrap();
+    rf_charts::register(&mut ui).unwrap();
+    rf_markdown::Markdown::register(&mut ui).unwrap();
     let ctx = ui.context();
     let reg = ctx.registry();
     let builtin = ["node", "box", "text", "svg", "input", "textarea", "splitter", "span", "b", "code", "repeat", "image", "canvas", "include"];
