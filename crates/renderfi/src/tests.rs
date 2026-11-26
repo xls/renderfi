@@ -2551,3 +2551,23 @@ fn pointer_cancel_ends_a_drag_without_a_click() {
     assert!(ui.input(Input::PointerCancel).is_empty());
     assert!(ui.input(Input::PointerUp { x: 10.0, y: 10.0, button: PointerButton::Primary }).iter().all(|a| a.event != "click"));
 }
+
+#[test]
+fn mono_bold_and_italic_faces() {
+    let mut ui = Ui::with_threads(1);
+    let set = ui.font_set().unwrap();
+    // stand-in faces: any other font ids show which face was picked
+    let fs = FontSet { mono_bold: set.sans, mono_italic: set.sans_bold, mono_bold_italic: set.sans, ..set };
+    ui.set_font_set(fs);
+    let root = ui.load_markup(r#"<box style="font-family: mono"><text id="r">a</text><text id="b" style="font-weight: bold">a</text><text id="i" style="font-style: italic">a</text><text id="s" style="font-family: sans; font-style: italic">a</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    let font = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().text.as_ref().unwrap().glyphs[0].font;
+    assert_eq!(font("r"), set.mono);
+    assert_eq!(font("b"), set.sans);
+    assert_eq!(font("i"), set.sans_bold);
+    // sans text has no italic face
+    assert_eq!(font("s"), set.sans);
+    // the default set uses the regular mono face for all of them
+    assert_eq!((set.mono_bold, set.mono_italic, set.mono_bold_italic), (set.mono, set.mono, set.mono));
+}

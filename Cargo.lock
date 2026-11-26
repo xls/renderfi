@@ -13,6 +13,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-profiler",
  "rf-render",
  "rf-timeline",
  "rf-widgets",
@@ -51,9 +52,19 @@ dependencies = [
  "rf-svg",
  "rf-text",
  "rf-timeline",
+ "rf-trace",
  "rf-util",
  "rf-vulkan",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-access"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-dbus",
+ "rf-util",
 ]
 
 [[package]]
@@ -61,7 +72,10 @@ name = "rf-app"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-access",
  "rf-platform",
+ "rf-profiler",
+ "rf-trace",
  "rf-vulkan",
 ]
 
@@ -70,6 +84,7 @@ name = "rf-capi"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-trace",
 ]
 
 [[package]]
@@ -78,6 +93,10 @@ version = "0.1.0"
 dependencies = [
  "rf-layout",
 ]
+
+[[package]]
+name = "rf-dbus"
+version = "0.1.0"
 
 [[package]]
 name = "rf-gen"
@@ -106,11 +125,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-profiler"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-timeline",
+ "rf-trace",
+ "rf-vulkan",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-render"
 version = "0.1.0"
 dependencies = [
  "fatmap-sys",
  "rf-text",
+ "rf-trace",
  "rf-util",
 ]
 
@@ -121,6 +152,10 @@ version = "0.1.0"
 [[package]]
 name = "rf-term"
 version = "0.1.0"
+dependencies = [
+ "rf-image",
+ "rf-trace",
+]
 
 [[package]]
 name = "rf-text"
@@ -135,6 +170,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-trace"
+version = "0.1.0"
+
+[[package]]
 name = "rf-util"
 version = "0.1.0"
 
@@ -147,6 +186,7 @@ dependencies = [
  "rf-render",
  "rf-text",
  "rf-timeline",
+ "rf-trace",
  "rf-widgets",
 ]
 
@@ -156,6 +196,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-timeline",
+ "rf-trace",
 ]
 
 [[package]]
@@ -165,5 +206,7 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-platform",
+ "rf-profiler",
  "rf-term",
+ "rf-trace",
 ]

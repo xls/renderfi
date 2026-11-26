@@ -122,6 +122,12 @@ impl App {
         actions.iter().all(|a| self.action(a))
     }
 
+    /// Actions that come from elsewhere (a screen reader): the widgets take theirs first.
+    pub fn asked(&mut self, actions: Vec<Action>) -> bool {
+        let rest = self.widgets.handle_all(&mut self.ui, actions);
+        rest.iter().all(|a| self.action(a))
+    }
+
     /// How long the loop may sleep: until the next event, or until something needs a frame.
     pub fn timeout(&self) -> Option<Duration> {
         if self.ui.is_animating() {
@@ -132,14 +138,15 @@ impl App {
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
-    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) {
+    /// Returns true when it drew.
+    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
         if !(changed || widgets_changed || self.force) {
-            return;
+            return false;
         }
         self.force = false;
         if let Err(e) = renderer.draw(&mut self.ui, window, pw, ph, scale) {
@@ -158,6 +165,7 @@ impl App {
         for warning in self.ui.take_warnings() {
             eprintln!("warning: {warning}");
         }
+        true
     }
 }
 
@@ -176,14 +184,25 @@ pub fn run() -> Result<(), pf::Error> {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
     // Threads call `waker.wake()` after they send data, so the loop wakes up.
     let _waker = platform.waker();
+    // Screen readers (Orca on Linux): off, and free, until one runs.
+    let mut access = rf_app::accessibility(&platform, "Notes");
     let mut app = App::new();
     loop {
         for event in platform.wait_events(app.timeout()) {
+            if let pf::Event::Focused { focused, .. } = event {
+                access.set_window("Notes", focused);
+            }
             if !app.event(&mut window, event) {
                 return Ok(());
             }
         }
-        app.draw(&mut window, &mut renderer);
+        // What a screen reader asked for (press a button, set a field's text), handled like input.
+        let asked = access.actions(&mut app.ui);
+        if !app.asked(asked) {
+            return Ok(());
+        }
+        let drew = app.draw(&mut window, &mut renderer);
+        access.update(&app.ui, drew);
     }
 }
 ```
@@ -512,6 +531,18 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 - The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
 - When the user commits, `ImePreedit` with empty text comes first, then `Text`.
 
+## Screen readers
+
+`rf_app::accessibility(&platform, name)` connects the accessibility tree to the screen reader of the OS. On Linux that is AT-SPI2 over D-Bus, which Orca uses. Other OSes come later; there the bridge stays off.
+
+- It is **off until a screen reader runs**: the AT-SPI bus says so (`org.a11y.Status`), even when Orca starts after the app. While off, `access.update` is one atomic load. `RF_ACCESSIBILITY=1` turns it on anyway (for tools like Accerciser), `RF_ACCESSIBILITY=0` turns it off.
+- All D-Bus work runs on its own threads. The UI thread never waits for it.
+- Three calls in the loop (the `app` listing above has them): `access.set_window(title, focused)` on `Event::Focused`; `access.actions(&mut ui)` gives what the screen reader asked for (press a button, toggle a checkbox, set a field's text) as normal actions, so handle them like input (with widgets: `widgets.handle_all` first); `access.update(&ui, drew)` after each turn. While a screen reader runs, it sends the tree after each drawn frame, and only the changes are announced (focus, names, values, states, text, caret, added and removed nodes).
+- What the screen reader gets comes from the same tree as `ui.dump_accessibility()`: roles, `label`, `value-text`, `checked`, `expanded`, `selected`, `level`, and the `on-click` handlers as actions. So the markup rules in [accessibility attributes](markup.md#accessibility-attributes) are all you need.
+- `Ui::activate(node)` is the click a screen reader asks for: the node gets the focus and its `on-click` action comes back.
+- The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`.
+- Limits: positions are relative to the window (Wayland does not say where a window is), the extents of a character are those of its whole node, and lines are split at line breaks only.
+
 ## Threads
 
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.
@@ -561,3 +592,34 @@ Inside a frame the work is parallel: after the changes are applied the tree is r
 
 - `apps/modeler`: a 3D editor with docking, menus, number fields, a timeline and four 3D views (GPU render targets). Its UI is in `examples/modeler`.
 - `apps/vterm` and `crates/rf-term`: a terminal emulator. `rf-term` has no dependencies and knows nothing about drawing (parser, screen, keys, selection, a pty). `vterm` shows its screen with renderfi nodes and a canvas. It is a good example of a custom view with a lot of changing content, of the clipboard and of input methods.
+
+## Fonts and lines in the terminal
+
+`vterm` uses the system's monospace font, as other terminals do: the family is `RF_TERM_FONT`, else the CSS variable `--term-font-family` (default `monospace`), found with `fc-match` (or by file name in the usual font folders); the bundled Noto Sans Mono is the last fallback. The size is in points, like ghostty: `RF_TERM_FONT_SIZE`, else `--term-font-size` (default 9; px = pt * 96 / 72, times the screen scale). The cell is the advance of `M` and the font's ascent + descent + line gap, each rounded to whole device pixels (JetBrains Mono at 9 pt: 7 x 16 pixels at scale 1). Bold and italic text use the family's bold and italic files (`FontSet::mono_bold`, `mono_italic`, `mono_bold_italic`, picked by `font-weight` and `font-style`).
+
+Box drawing (U+2500..257F), block elements, Powerline separators (U+E0B0..E0BF) and braille are drawn as shapes on a `canvas` per row, snapped to device pixels, so lines join with no gaps between cells and rows at any scale. Icons from Nerd Fonts (private use characters) are one cell wide, or two when a space follows.
+
+## Images in the terminal
+
+`vterm` shows images that programs print, in all three common protocols, at full device resolution:
+
+- **kitty graphics protocol** (`ESC _G ... ESC \`): PNG and any other format rf-image reads (`f=100`: JPEG, QOI, BMP, ...), raw RGB and RGBA (`f=24`, `f=32`), chunks (`m=1`), ids and numbers, placements with cell sizes, source rectangles, pixel offsets and z-index (under the text or even under cell backgrounds), `C=1`, delete commands and replies. Data comes inline, from a file (`t=f`), a temporary file (`t=t`, deleted after reading) or shared memory (`t=s`, the fastest path).
+- **iTerm2 inline images** (`OSC 1337 ; File=...`, also the multipart form): any rf-image format, with `width` and `height` in cells, pixels, percent or `auto`.
+- **sixel** (`DCS q`): decoded while it is parsed.
+
+Compression: kitty's `o=z` (zlib) works with every format and transfer path; it is inflated by rf-image's inflate on a worker thread. iTerm2 and sixel have no compression of their own; compressed formats (PNG, JPEG, QOI) are the way to send less there.
+
+The terminal reports its real cell size in device pixels (the pty's pixel size, and `CSI 14 t` / `CSI 16 t` / `CSI 18 t`), so a program that sizes images in pixels gets them 1:1 on the screen, crisp on HiDPI. Images are decoded off the UI thread (`Ui::load_image_async`), scroll with the text into the history, have no nodes while they are off the screen, and all of them together stay under a memory budget (320 MB, the oldest go first). A 3840x2160 PNG sent through the kitty protocol takes about 20 ms of parsing on the UI thread (spread over frames) and 90 ms of decoding on a worker; raw RGBA in shared memory shows in about 11 ms (`cargo run --release -p vterm --example images_bench`).
+
+To try it, run `cargo run --release -p vterm` and then, in its shell, any of:
+
+```sh
+kitten icat photo.png          # kitty (kitty's own tool)
+timg -pk photo.jpg             # kitty protocol; -pi for iTerm2, -ps for sixel
+chafa -f kitty photo.png       # or -f iterm, -f sixels
+img2sixel photo.png            # sixel (libsixel)
+imgcat photo.png               # iTerm2's script
+viu photo.png                  # picks the kitty protocol
+```
+
+Without a window, `cargo run --release -p vterm --example headless` writes `out/vterm-images.png` with one image per protocol.

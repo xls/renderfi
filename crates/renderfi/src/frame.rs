@@ -184,9 +184,12 @@ pub(crate) struct DebugOverlay {
 }
 
 pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.bold) {
-        (FontFamily::Mono, _) => set.mono,
-        (_, true) => set.sans_bold,
+    match (t.family, t.bold, t.italic) {
+        (FontFamily::Mono, false, false) => set.mono,
+        (FontFamily::Mono, true, false) => set.mono_bold,
+        (FontFamily::Mono, false, true) => set.mono_italic,
+        (FontFamily::Mono, true, true) => set.mono_bold_italic,
+        (_, true, _) => set.sans_bold,
         _ => set.sans,
     }
 }
@@ -279,7 +282,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 font: font_for(set, &p.style),
                 size: p.style.font_size,
                 line_height: p.style.line_height,
-                letter_spacing: 0.0,
+                letter_spacing: p.style.letter_spacing,
                 color: p.style.color,
             },
         })
@@ -327,6 +330,7 @@ impl TextCache {
             sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
+            sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
             sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
             sig.extend_from_slice(p.text.as_bytes());
         }
@@ -863,6 +867,7 @@ impl FrameState {
             return self.stats;
         }
         let t0 = Instant::now();
+        rf_trace::zone!(_phase = "ui.style");
         // same tree and size: try to keep the layout and only update styles
         let restyle_only = same_tree;
         // A targeted restyle reuses the styles of nodes outside dirty subtrees.
@@ -1068,10 +1073,12 @@ impl FrameState {
         self.layouts.clear();
 
         // 2. flexbox
+        rf_trace::zone!(_phase => "ui.layout");
         let t_style = t0.elapsed().as_micros();
         let types = TextTypes::of(ctx);
         let svg_type = ctx.registry().find(atoms::SVG);
         let (local, inline) = self.flex_layout(ctx, &styles, fonts, font_set, inputs, root, width, height);
+        rf_trace::zone!(_phase => "ui.text");
         let t_flex = t0.elapsed().as_micros();
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
@@ -1377,6 +1384,7 @@ impl FrameState {
             return &self.display_list;
         }
         let t0 = Instant::now();
+        rf_trace::zone!("ui.display_list");
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
