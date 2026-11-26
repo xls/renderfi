@@ -241,6 +241,7 @@ mod tests {
         assert!(matches!(p.items[3], Item::Rect(r, 0.0, 0xFF12_3456) if r == Rect::new(1.0, 2.0, 3.0, 4.0)));
         let mut dl = DisplayList::new();
         p.draw(&mut dl, Rect::new(10.0, 20.0, 100.0, 100.0), 1.0);
-        assert!(dl.cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(11.0, 22.0, 3.0, 4.0))));
+        // the drawing is one nested list in the frame: look inside it
+        assert!(dl.flatten().cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(11.0, 22.0, 3.0, 4.0))));
     }
 }
