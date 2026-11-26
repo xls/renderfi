@@ -15,6 +15,7 @@ mod batch;
 mod code;
 pub mod generated;
 mod lifecycle;
+mod lsp;
 mod native;
 mod reads;
 mod schema;
@@ -445,6 +446,7 @@ pub unsafe extern "C" fn rfDestroyContext(context: RfContext) {
             return RF_ERROR_BUSY; // inside a native widget callback
         }
         lifecycle::deliver_all(c, unsafe { c.ui() }); // hosts drop what they keep for the nodes
+        lsp::forget(context);
         let p = context as *mut CContext;
         unsafe {
             (*p).magic = 0;
@@ -856,6 +858,7 @@ pub unsafe extern "C" fn rfUpdate(context: RfContext, width: f32, height: f32) -
             return RF_ERROR_INVALID_ARGUMENT;
         }
         let ui = unsafe { c.ui() };
+        lsp::update(context, ui);
         ui.update(width, height);
         // actions made by the update (on-load / on-error of asset files)
         let made = ui.take_actions();
@@ -1731,6 +1734,7 @@ pub unsafe extern "C" fn rfEnumerateExtensions(pCount: *mut u32, _pProperties: *
 pub use batch::*;
 pub use lifecycle::*;
 pub use code::*;
+pub use lsp::{rfCodeEditorGetLanguageServerStatus, rfCodeEditorStartLanguageServer, rfCodeEditorStopLanguageServer, rfLanguageServerConfigure, rfLanguageServerSetWakeCallback};
 pub use native::*;
 pub use reads::*;
 pub use schema::*;

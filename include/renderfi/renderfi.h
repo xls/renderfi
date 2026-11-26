@@ -32,7 +32,7 @@ extern "C" {
 #define RF_VERSION_MINOR(version) (((uint32_t)(version) >> 12U) & 0x3FFU)
 #define RF_VERSION_PATCH(version) ((uint32_t)(version) & 0xFFFU)
 #define RF_API_VERSION_0_2 RF_MAKE_VERSION(0, 2, 0)
-#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 0)
+#define RF_HEADER_VERSION RF_MAKE_VERSION(0, 2, 1)
 
 /* Enum values from RF_EXTENSION_ENUM_BASE up are reserved for extensions: extension n uses
  * RF_EXTENSION_ENUM_BASE + (n - 1) * 1000 + i. Code that reads an enum or an sType from the
@@ -839,6 +839,9 @@ typedef struct RfCodeEvent {
     size_t textLength;
 } RfCodeEvent;
 
+/* Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. */
+typedef void (RF_CALL *RfWakeFn)(void* userData);
+
 /* ---- functions ---------------------------------------------------------- */
 
 typedef uint32_t (RF_CALL *PFN_rfGetApiVersion)(void);
@@ -979,6 +982,11 @@ typedef RfResult (RF_CALL *PFN_rfCodeEditorFold)(RfContext context, RfNode node,
 typedef RfResult (RF_CALL *PFN_rfCodeEditorPaste)(RfContext context, RfNode node, const char* text, size_t textLength);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorApplyEdits)(RfContext context, RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount);
 typedef RfResult (RF_CALL *PFN_rfCodeEditorNextEvent)(RfContext context, RfNode node, RfCodeEvent* pEvent);
+typedef RfResult (RF_CALL *PFN_rfLanguageServerConfigure)(RfContext context, const char* configPath, size_t configPathLength, const char* workspace, size_t workspaceLength);
+typedef RfResult (RF_CALL *PFN_rfLanguageServerSetWakeCallback)(RfContext context, RfWakeFn callback, void* userData);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorStartLanguageServer)(RfContext context, RfNode node, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorStopLanguageServer)(RfContext context, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfCodeEditorGetLanguageServerStatus)(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
 /* Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works. [thread: free, read] */
 RF_API uint32_t RF_CALL rfGetApiVersion(void);
@@ -1653,6 +1661,32 @@ RF_API RfResult RF_CALL rfCodeEditorApplyEdits(RfContext context, RfNode node, c
  * pEvent (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorNextEvent(RfContext context, RfNode node, RfCodeEvent* pEvent);
+
+/* Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where). [thread: owner]
+ * configPath (in, len=configPathLength, optional): A config file, or NULL for the built-in servers only.
+ * workspace (in, len=workspaceLength, optional): The workspace folder, or NULL.
+ */
+RF_API RfResult RF_CALL rfLanguageServerConfigure(RfContext context, const char* configPath, size_t configPathLength, const char* workspace, size_t workspaceLength);
+
+/* Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run. [thread: owner]
+ * callback (in, optional)
+ * userData (in, optional): Given back to the callback.
+ */
+RF_API RfResult RF_CALL rfLanguageServerSetWakeCallback(RfContext context, RfWakeFn callback, void* userData);
+
+/* Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found). [thread: owner]
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfCodeEditorStartLanguageServer(RfContext context, RfNode node, const char* path, size_t pathLength);
+
+/* The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it. [thread: owner] */
+RF_API RfResult RF_CALL rfCodeEditorStopLanguageServer(RfContext context, RfNode node);
+
+/* The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [thread: owner]
+ * pText (out)
+ * pLength (out)
+ */
+RF_API RfResult RF_CALL rfCodeEditorGetLanguageServerStatus(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
 #ifdef __cplusplus
 }
