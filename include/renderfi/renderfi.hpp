@@ -96,6 +96,18 @@ public:
     RfResult setStylesheet(std::string_view name, std::string_view css) { return check(ctx_, rfSetStylesheet(ctx_, name.data(), name.size(), css.data(), css.size()), "rfSetStylesheet"); }
     /// Use a language table given as 'key = value' lines for text-key properties.
     RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
+    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
+    RfResult setAssetBundle(const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
+    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
+    RfResult setAssetDirectory(std::string_view path) { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
+    /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.
+    RfNode loadMarkupFile(std::string_view path) { RfNode pRoot{}; check(ctx_, rfLoadMarkupFile(ctx_, path.data(), path.size(), &pRoot), "rfLoadMarkupFile"); return pRoot; }
+    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
+    RfResult setStylesheetFile(std::string_view name, std::string_view path) { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
+    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
+    RfResult loadLanguageFile(std::string_view code, std::string_view path) { return check(ctx_, rfLoadLanguageFile(ctx_, code.data(), code.size(), path.data(), path.size()), "rfLoadLanguageFile"); }
+    /// How many asset files are still loading (from the network or decoding).
+    uint32_t assetsPending() { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.

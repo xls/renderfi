@@ -123,6 +123,8 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_ENTER 12 "on-hover: the pointer entered the node"
   RF_ACTION_LEAVE 13 "on-hover: the pointer left the node"
   RF_ACTION_EMIT 14 "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"
+  RF_ACTION_LOAD 15 "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"
+  RF_ACTION_ERROR 16 "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -732,6 +734,46 @@ fn rfSetLanguageText -> RfResult thread=owner "Use a language table given as 'ke
   in size_t tableLength ""
 end
 
+fn rfSetAssetBundle -> RfResult thread=owner "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken."
+  in RfContext context ""
+  in const uint8_t* pBytes len=byteCount "The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c')."
+  in size_t byteCount ""
+end
+
+fn rfSetAssetDirectory -> RfResult thread=owner "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."
+  in RfContext context ""
+  in const char* path len=pathLength "Folder (UTF-8)."
+  in size_t pathLength ""
+end
+
+fn rfLoadMarkupFile -> RfResult thread=owner "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing."
+  in RfContext context ""
+  in const char* path len=pathLength "Path in the assets, like 'ui/main.rfml'."
+  in size_t pathLength ""
+  out RfNode* pRoot ""
+end
+
+fn rfSetStylesheetFile -> RfResult thread=owner "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+end
+
+fn rfLoadLanguageFile -> RfResult thread=owner "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing."
+  in RfContext context ""
+  in const char* code len=codeLength ""
+  in size_t codeLength ""
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+end
+
+fn rfAssetsPending -> RfResult thread=owner "How many asset files are still loading (from the network or decoding)."
+  in RfContext context ""
+  out uint32_t* pCount ""
+end
+
 fn rfAddSvg -> RfResult thread=owner "Register an SVG under a name for <svg src='name'/>."
   in RfContext context ""
   in const char* name len=nameLength ""
@@ -971,7 +1013,10 @@ type text : node "A run of text (wraps to its width). Children: span, b and code
 end
 
 type svg : node "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered."
-  prop src string "" flags=layout "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color."
+  prop src string "" flags=layout "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."
+  prop placeholder string "" flags=layout "A registered SVG name shown while src is loading."
+  prop on-load string "" flags= "Action name sent when the src file has loaded."
+  prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
 end
 
 type input : text "A single-line text field. The typed text is its text property."
@@ -1009,8 +1054,17 @@ type repeat : box "Builds its children once per row of a data list (each={list.p
 end
 
 type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set."
-  prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target."
+  prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."
+  prop placeholder string "" flags=layout "A registered image name shown while src is loading."
+  prop on-load string "" flags= "Action name sent when the src file has loaded."
+  prop on-error string "" flags= "Action name sent when the src file cannot be loaded."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
+end
+
+type include : box "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then."
+  prop src string "" flags= "Asset path or URL of the markup file."
+  prop on-load string "" flags= "Action name sent when the file has loaded."
+  prop on-error string "" flags= "Action name sent when the file cannot be loaded."
 end
 
 type canvas : node "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS."

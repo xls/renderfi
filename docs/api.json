@@ -87,7 +87,9 @@
       {"name": "RF_ACTION_KEY", "value": 11, "doc": "on-key: key and character say which key"},
       {"name": "RF_ACTION_ENTER", "value": 12, "doc": "on-hover: the pointer entered the node"},
       {"name": "RF_ACTION_LEAVE", "value": 13, "doc": "on-hover: the pointer left the node"},
-      {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"}
+      {"name": "RF_ACTION_EMIT", "value": 14, "doc": "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"},
+      {"name": "RF_ACTION_LOAD", "value": 15, "doc": "on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it)"},
+      {"name": "RF_ACTION_ERROR", "value": 16, "doc": "on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it)"}
     ]},
     {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
       {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
@@ -611,6 +613,40 @@
       {"name": "table", "type": "const char*", "dir": "in", "len": "tableLength", "optional": false, "doc": ""},
       {"name": "tableLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfSetAssetBundle", "returns": "RfResult", "thread": "owner", "doc": "Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pBytes", "type": "const uint8_t*", "dir": "in", "len": "byteCount", "optional": false, "doc": "The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c')."},
+      {"name": "byteCount", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetAssetDirectory", "returns": "RfResult", "thread": "owner", "doc": "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "Folder (UTF-8)."},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadMarkupFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": "Path in the assets, like 'ui/main.rfml'."},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRoot", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetStylesheetFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfLoadLanguageFile", "returns": "RfResult", "thread": "owner", "doc": "Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "code", "type": "const char*", "dir": "in", "len": "codeLength", "optional": false, "doc": ""},
+      {"name": "codeLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "path", "type": "const char*", "dir": "in", "len": "pathLength", "optional": false, "doc": ""},
+      {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAssetsPending", "returns": "RfResult", "thread": "owner", "doc": "How many asset files are still loading (from the network or decoding).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfAddSvg", "returns": "RfResult", "thread": "owner", "doc": "Register an SVG under a name for <svg src='name'/>.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
@@ -816,7 +852,10 @@
       {"name": "text-args", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Placeholder values for text-key, as 'name=value; other=value'."}
     ]},
     {"kind": "nodeType", "name": "svg", "base": "node", "doc": "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Inline SVG source ('<svg ...>') or a name registered with Ui::add_svg. currentColor uses the node's color."}
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."},
+      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "A registered SVG name shown while src is loading."},
+      {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the src file has loaded."},
+      {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the src file cannot be loaded."}
     ]},
     {"kind": "nodeType", "name": "input", "base": "text", "doc": "A single-line text field. The typed text is its text property.", "properties": [
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Shown, faded, while the text is empty."},
@@ -846,8 +885,16 @@
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}
     ]},
     {"kind": "nodeType", "name": "image", "base": "node", "doc": "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set.", "properties": [
-      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image or Ui::create_target."},
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Name given to Ui::set_image or Ui::create_target, or an asset file ('images/logo.png', a URL) decoded on a worker thread."},
+      {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "A registered image name shown while src is loading."},
+      {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the src file has loaded."},
+      {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the src file cannot be loaded."},
       {"name": "fit", "kind": "enum", "values": ["contain", "cover", "fill", "none"], "default": "contain", "flags": ["paint"], "doc": "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."}
+    ]},
+    {"kind": "nodeType", "name": "include", "base": "box", "doc": "Markup from another file (src). A local file is put in place of the include while loading, with no include node left. A file that has to wait (a URL) keeps this node, a box that gets the content when it arrives and matches :loading until then.", "properties": [
+      {"name": "src", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Asset path or URL of the markup file."},
+      {"name": "on-load", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the file has loaded."},
+      {"name": "on-error", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the file cannot be loaded."}
     ]},
     {"kind": "nodeType", "name": "canvas", "base": "node", "doc": "A vector drawing the app makes in code with Ui::set_drawing (curves, graphs, waveforms, grids): drawn from the top left of the content box and clipped to it. It has no size of its own; size it with CSS.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Name given to Ui::set_drawing."}

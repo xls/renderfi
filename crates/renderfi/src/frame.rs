@@ -138,6 +138,9 @@ pub(crate) struct FrameState {
     visual_version: u64,
     warnings: Vec<String>,
     warned: HashSet<String>,
+    /// `svg` and `image` nodes laid out without their image: (node, src,
+    /// is svg). The Ui takes them after each update (assets/mod.rs).
+    pub(crate) missing: Vec<(NodeId, String, bool)>,
     animator: Animator,
     /// A transition is running: the next update must restyle.
     animating: bool,
@@ -674,18 +677,40 @@ fn is_kind(ctx: &Context, node: NodeId, ty: Option<TypeId>) -> bool {
     }
 }
 
-/// The image of an `svg` node (None for other nodes or a bad `src`).
+/// Why an `svg` or `image` node has no graphic.
+pub(crate) enum NoImage {
+    /// A broken inline SVG.
+    Bad(String),
+    /// No image of that name (yet): the asset loader may fetch it
+    /// (assets/mod.rs). `placeholder` is the graphic to show meanwhile.
+    Missing { src: String, svg: bool, placeholder: Option<Graphic> },
+}
+
 /// The graphic of an `svg` or `image` node (None for other nodes; Err for a bad `src`).
-fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, String>> {
-    let src = || ctx.node(node)?.get_set(atoms::SRC).and_then(Value::as_str);
-    if is_kind(ctx, node, svg_type) {
-        return Some(vectors.get(src()?).map(Graphic::Vector));
-    }
-    if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
-        let name = src()?;
-        return Some(images.get(name).cloned().map(Graphic::Pixels).ok_or_else(|| format!("image: no image named '{name}' (set it with Ui::set_image)")));
-    }
-    None
+fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+    let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
+    let svg = is_kind(ctx, node, svg_type);
+    let found = if svg {
+        let src = get(atoms::SRC)?;
+        match vectors.get(src) {
+            Ok(v) => return Some(Ok(Graphic::Vector(v))),
+            Err(e) if src.trim_start().starts_with('<') => return Some(Err(NoImage::Bad(e))),
+            Err(_) => src,
+        }
+    } else if is_kind(ctx, node, ctx.registry().find(atoms::IMAGE)) {
+        let src = get(atoms::SRC)?;
+        match images.get(src) {
+            Some(p) => return Some(Ok(Graphic::Pixels(p.clone()))),
+            None => src,
+        }
+    } else {
+        return None;
+    };
+    let placeholder = get(atoms::PLACEHOLDER).and_then(|name| match svg {
+        true => vectors.get(name).ok().map(Graphic::Vector),
+        false => images.get(name).cloned().map(Graphic::Pixels),
+    });
+    Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
 }
 
 impl L::LayoutTree for &Adapter<'_> {
@@ -705,7 +730,7 @@ impl L::LayoutTree for &Adapter<'_> {
         &self.styles[node.index().unwrap()].as_ref().unwrap().layout
     }
     fn measure(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>) -> Option<L::Size<f32>> {
-        if let Some(Ok(img)) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.svg_type, self.vectors, self.images) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -1157,9 +1182,14 @@ impl FrameState {
             let (cursor, ignores_pointer, transform_animating) = extra_by_index[i];
             let image = match image_of(ctx, id, svg_type, inputs.vectors, inputs.images) {
                 Some(Ok(img)) => Some(img),
-                Some(Err(e)) => {
+                Some(Err(NoImage::Bad(e))) => {
                     self.warn(e);
                     None
+                }
+                Some(Err(NoImage::Missing { src, svg, placeholder })) => {
+                    // the Ui loads it from its assets or warns (assets/mod.rs)
+                    self.missing.push((id, src, svg));
+                    placeholder
                 }
                 None => None,
             };

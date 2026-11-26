@@ -16,6 +16,8 @@
 //! ```
 
 mod access;
+mod assets;
+mod pool;
 pub mod canvas;
 mod animate;
 mod builder;
@@ -31,6 +33,7 @@ mod targets;
 mod vectors;
 
 pub use access::AccessNode;
+pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
@@ -93,6 +96,8 @@ pub struct Ui {
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
     native: std::cell::RefCell<native::NativeStore>,
+    /// Asset files: sources, requests, hot reload (assets/).
+    assets: assets::Assets,
 }
 
 impl Ui {
@@ -127,6 +132,7 @@ impl Ui {
             started: std::time::Instant::now(),
             rendered: None,
             native: Default::default(),
+            assets: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -303,11 +309,12 @@ impl Ui {
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
         let sheet = rf_markup::parse_stylesheet(css)?;
-        self.put_stylesheet(name, sheet);
+        self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
 
     pub fn remove_stylesheet(&mut self, name: &str) {
+        self.assets.sheets.remove(name);
         let before = self.sheets.len();
         self.sheets.retain(|(n, _)| n != name);
         if self.sheets.len() != before {
@@ -429,6 +436,7 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         self.ctx.apply_pending();
         self.apply_sent_data();
+        self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         self.viewport = (width, height);
@@ -445,6 +453,10 @@ impl Ui {
             focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        // images that nodes want and that are not registered: from the assets
+        if !self.frame.missing.is_empty() && self.assets_after_update() {
+            return self.update(width, height);
+        }
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
@@ -472,6 +484,9 @@ impl Ui {
     /// last render. Event loops call this to skip frames that would look the same.
     pub fn needs_render(&mut self, width: f32, height: f32) -> bool {
         self.update(width, height);
+        if self.is_holding() {
+            return false; // hold_render_for_styles: stylesheets still loading
+        }
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 

@@ -151,6 +151,8 @@ typedef enum RfActionEvent {
     RF_ACTION_ENTER = 12, /* on-hover: the pointer entered the node */
     RF_ACTION_LEAVE = 13, /* on-hover: the pointer left the node */
     RF_ACTION_EMIT = 14, /* Sent by a native widget (rfWidgetEmit): name and payload are the widget's */
+    RF_ACTION_LOAD = 15, /* on-load: the file of an image, svg, include or link arrived; payload is its path (rfUpdate queues it) */
+    RF_ACTION_ERROR = 16, /* on-error: that file could not be loaded; payload is 'path: reason' (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -509,6 +511,12 @@ typedef RfResult (RF_CALL *PFN_rfGetLastError)(RfContext context, const char** p
 typedef RfResult (RF_CALL *PFN_rfLoadMarkup)(RfContext context, const char* source, size_t sourceLength, RfNode* pRoot);
 typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* name, size_t nameLength, const char* css, size_t cssLength);
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+typedef RfResult (RF_CALL *PFN_rfSetAssetBundle)(RfContext context, const uint8_t* pBytes, size_t byteCount);
+typedef RfResult (RF_CALL *PFN_rfSetAssetDirectory)(RfContext context, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfLoadMarkupFile)(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
+typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
+typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
 typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
@@ -759,6 +767,39 @@ RF_API RfResult RF_CALL rfSetStylesheet(RfContext context, const char* name, siz
  * table (in, len=tableLength)
  */
 RF_API RfResult RF_CALL rfSetLanguageText(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
+
+/* Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken. [thread: owner]
+ * pBytes (in, len=byteCount): The whole .rfb file (for example the array written by 'rf-bundle pack ui -o assets.c').
+ */
+RF_API RfResult RF_CALL rfSetAssetBundle(RfContext context, const uint8_t* pBytes, size_t byteCount);
+
+/* Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle. [thread: owner]
+ * path (in, len=pathLength): Folder (UTF-8).
+ */
+RF_API RfResult RF_CALL rfSetAssetDirectory(RfContext context, const char* path, size_t pathLength);
+
+/* Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing. [thread: owner]
+ * path (in, len=pathLength): Path in the assets, like 'ui/main.rfml'.
+ * pRoot (out)
+ */
+RF_API RfResult RF_CALL rfLoadMarkupFile(RfContext context, const char* path, size_t pathLength, RfNode* pRoot);
+
+/* Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings. [thread: owner]
+ * name (in, len=nameLength)
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfSetStylesheetFile(RfContext context, const char* name, size_t nameLength, const char* path, size_t pathLength);
+
+/* Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing. [thread: owner]
+ * code (in, len=codeLength)
+ * path (in, len=pathLength)
+ */
+RF_API RfResult RF_CALL rfLoadLanguageFile(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
+
+/* How many asset files are still loading (from the network or decoding). [thread: owner]
+ * pCount (out)
+ */
+RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
 
 /* Register an SVG under a name for <svg src='name'/>. [thread: owner]
  * name (in, len=nameLength)
