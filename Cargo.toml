@@ -3,8 +3,10 @@ resolver = "3"
 members = [
     "crates/rf-util",
     "crates/rf-trace",
+    "crates/rf-tool",
     "crates/rf-profiler",
     "crates/rf-inspect",
+    "crates/rf-inspector",
     "crates/rf-layout",
     "crates/rf-text",
     "crates/rf-core",

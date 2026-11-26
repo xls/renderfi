@@ -23,10 +23,12 @@
 //! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
-//! - [`ProfilerHost`]: the profiler (rf-profiler) over the app, in a panel,
-//!   or in its own window, with a few lines in the app's loop.
+//! - [`ToolHost`]: the developer tools of an app with a few lines in its
+//!   loop: the profiler (rf-profiler) and the inspector (rf-inspector),
+//!   each over the app, in a panel or in its own window, and the socket
+//!   of the inspection protocol (rf-inspect) for outside tools.
 //!   [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]
-//!   are its parts (the viewer over the app, the desktop's file dialogs).
+//!   are parts for apps that only want the profiler.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -38,8 +40,14 @@ pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
 
-mod profiler;
-pub use profiler::ProfilerHost;
+mod tools;
+pub use rf_inspect;
+pub use rf_inspector;
+pub use rf_tool;
+pub use tools::ToolHost;
+
+/// The old name of [`ToolHost`], from when the profiler was the only tool.
+pub type ProfilerHost = ToolHost;
 
 /// The GPU backend of this system: Metal on macOS and iOS, Direct3D 12 on
 /// Windows, Vulkan elsewhere.
@@ -410,7 +418,7 @@ impl Renderer {
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let drawn = {
             rf_trace::zone!("app.draw");
-            self.draw_frame(ui, None, window, pw, ph, scale)
+            self.draw_frame(ui, Vec::new(), window, pw, ph, scale)
         };
         rf_trace::frame_mark();
         drawn
@@ -422,15 +430,17 @@ impl Renderer {
     pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         let drawn = {
             rf_trace::zone!("app.draw");
-            self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale)
+            self.draw_frame(ui, profiler.overlay().into_iter().collect(), window, pw, ph, scale)
         };
         rf_trace::frame_mark();
         drawn
     }
 
-    /// Render `ui` and show it, with `overlay` on top. No zone of its own
-    /// and no frame mark: the caller says whose work it is.
-    pub(crate) fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// Render `ui` and show it, with the tools' own UIs in `overlays` on
+    /// top, in order. Each tool's layout and drawing are recorded on its
+    /// own lane, not as the app's work. No zone of its own and no frame
+    /// mark: the caller says whose work the frame is.
+    pub fn draw_frame(&mut self, ui: &mut Ui, mut overlays: Vec<rf_tool::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
@@ -441,18 +451,36 @@ impl Renderer {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
                 let (list, fonts) = ui.prepare_frame(w, h);
-                match overlay {
-                    None => gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string()),
-                    Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) => {
-                        // the viewer's layout and its share of the drawing are the profiler's work
-                        let over = {
-                            let _lane = lane.enter();
-                            rf_trace::zone!("profiler.prepare");
-                            viewer.set_pixel_scale(scale);
-                            viewer.prepare_frame(w, h).0
-                        };
-                        present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale)
-                    }
+                if overlays.is_empty() {
+                    gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+                } else {
+                    // a tool's layout and its share of the drawing are the tool's work
+                    let prepare = |o: &mut rf_tool::OverlayFrame| {
+                        let _lane = o.lane.enter();
+                        rf_trace::zone!("tool.prepare");
+                        o.ui.set_pixel_scale(scale);
+                        o.ui.prepare_frame(w, h).0.clone()
+                    };
+                    let mut rest = overlays.split_off(1);
+                    let rf_tool::OverlayFrame { ui: viewer, mut lane } = overlays.pop().expect("one overlay");
+                    // more tools over the app: their lists go after the first one's
+                    let more: Vec<renderfi::DisplayList> = rest.iter_mut().map(prepare).collect();
+                    let first = {
+                        let _lane = lane.enter();
+                        rf_trace::zone!("tool.prepare");
+                        viewer.set_pixel_scale(scale);
+                        viewer.prepare_frame(w, h).0
+                    };
+                    let all;
+                    let over = if more.is_empty() {
+                        first
+                    } else {
+                        let mut list = first.clone();
+                        more.into_iter().for_each(|l| list.list(std::sync::Arc::new(l), (0.0, 0.0)));
+                        all = list;
+                        &all
+                    };
+                    present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale)
                 }?;
                 // the swapchain committed a frame: popups waiting for it open
                 window.frame_presented();
@@ -464,9 +492,9 @@ impl Renderer {
                 }
                 let s = surface.as_mut().unwrap();
                 ui.render_into(s, scale);
-                if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = overlay {
+                for rf_tool::OverlayFrame { ui: viewer, mut lane } in overlays {
                     let _lane = lane.enter();
-                    rf_trace::zone!("profiler.draw");
+                    rf_trace::zone!("tool.draw");
                     viewer.render_over(s, scale);
                 }
                 let (pixels, stride) = s.pixels();
@@ -644,20 +672,7 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
 /// add [`rf_profiler::Profiler::timeout`] to the loop's timeout so that the
 /// live view refreshes while the app is idle.
 pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
-    // the wheel has no modifiers of its own in the UI: Ctrl+wheel zooms the flame chart
-    if let pf::Event::Wheel { mods, .. } = event {
-        ui.set_modifiers(map_mods(*mods));
-    }
-    match (map_event(event), event) {
-        (Some(input), _) => profiler.event(ui, &input),
-        (None, pf::Event::Clipboard { text: Some(text), .. }) if profiler.takes_keys() => {
-            profiler.insert_text(text);
-            true
-        }
-        // keys the UI has no name for (Shift alone) are the viewer's too while it has the keys
-        (None, pf::Event::Key { .. } | pf::Event::Clipboard { .. }) => profiler.takes_keys(),
-        (None, _) => false,
-    }
+    tools::tool_event(profiler, ui, event)
 }
 
 /// The `cursor` CSS value under the pointer as a platform cursor.

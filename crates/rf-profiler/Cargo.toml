@@ -10,6 +10,7 @@ renderfi = { path = "../renderfi" }
 rf-widgets = { path = "../rf-widgets" }
 rf-timeline = { path = "../rf-timeline" }
 rf-trace = { path = "../rf-trace" }
+rf-tool = { path = "../rf-tool" }
 
 [dev-dependencies]
 # the demo also draws frames on the GPU when there is one, for the GPU lane

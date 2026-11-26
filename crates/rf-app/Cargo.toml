@@ -9,6 +9,9 @@ description = "Glue for renderfi apps in a native window: the GPU (Metal, Direct
 renderfi = { path = "../renderfi" }
 rf-trace = { path = "../rf-trace" }
 rf-profiler = { path = "../rf-profiler" }
+rf-tool = { path = "../rf-tool" }
+rf-inspect = { path = "../rf-inspect" }
+rf-inspector = { path = "../rf-inspector" }
 rf-access = { path = "../rf-access" }
 rf-services = { path = "../rf-services" }
 rf-platform = { path = "../rf-platform" }

@@ -87,10 +87,13 @@ dependencies = [
  "renderfi",
  "rf-access",
  "rf-d3d12",
+ "rf-inspect",
+ "rf-inspector",
  "rf-metal",
  "rf-platform",
  "rf-profiler",
  "rf-services",
+ "rf-tool",
  "rf-trace",
  "rf-vulkan",
 ]
@@ -186,6 +189,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-inspector"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-inspect",
+ "rf-testkit",
+ "rf-tool",
+ "rf-trace",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-layout"
 version = "0.1.0"
 dependencies = [
@@ -238,6 +253,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-timeline",
+ "rf-tool",
  "rf-trace",
  "rf-vulkan",
  "rf-widgets",
@@ -299,6 +315,14 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-tool"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-trace",
 ]
 
 [[package]]

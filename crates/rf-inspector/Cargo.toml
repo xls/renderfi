@@ -1,0 +1,16 @@
+[package]
+name = "rf-inspector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The renderfi inspector: element tree, styles with live edits, computed style, box model, accessibility and properties of a running app. Made with renderfi; the first client of the inspection protocol."
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-trace = { path = "../rf-trace" }
+rf-tool = { path = "../rf-tool" }
+rf-inspect = { path = "../rf-inspect" }
+
+[dev-dependencies]
+rf-testkit = { path = "../rf-testkit" }
+rf-widgets = { path = "../rf-widgets" }

@@ -169,7 +169,7 @@ fn in_its_own_window_none_of_the_viewers_work_is_on_the_apps_lane() {
     let main = c.threads.iter().find(|t| t.name == "app-main").expect("the app's lane");
     let tool = c.threads.iter().find(|t| t.kind == LaneKind::Tool).expect("the profiler's lane");
     let zones = |t: &rf_trace::Thread, name: &str| t.rows.iter().flatten().filter(|z| c.name(z.name) == name).copied().collect::<Vec<_>>();
-    let windows = zones(tool, "profiler.window");
+    let windows = zones(tool, "tool.window");
     assert!(windows.len() >= 3, "the own window was drawn: {} times", windows.len());
     // the window's work: its layout (made before it knows that it draws) and its drawing
     let work: Vec<_> = windows.iter().chain(&zones(tool, "profiler.layout")).copied().collect();
