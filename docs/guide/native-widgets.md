@@ -309,6 +309,8 @@ impl NativeWidget for Masonry {
 - `measure` is used for such a widget, and it may ask the children for their sizes. A size that depends on children is measured again in every layout pass; a size that does not is kept as before.
 - `layout` runs when the layout around the widget is computed again (a child or a layout property changed, `request_layout`, a new size). `ui.native_stats(node).layouts` counts the calls.
 - With `overflow: scroll` on the node, the engine scrolls over the placed children.
+- For the layout around it the widget is one box: give it a CSS size, let its parent stretch it, or implement `measure`. Without any of these it is 0 high.
+- Every child goes through the widget, also one with `position: absolute`.
 
 ### Text
 
