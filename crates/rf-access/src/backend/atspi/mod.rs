@@ -6,10 +6,10 @@
 //! thread's updates, so nothing polls and the UI thread never waits.
 //!
 //! Start-up: on the session bus, read `org.a11y.Status` (`IsEnabled`,
-//! `ScreenReaderEnabled`) and the accessibility bus address
-//! (`org.a11y.Bus.GetAddress`), and watch the status. When it is on (or
-//! forced), connect to the accessibility bus, embed the application in the
-//! registry (`org.a11y.atspi.Socket.Embed`) and ask the UI for snapshots.
+//! `ScreenReaderEnabled`) and watch it. When it is on (or forced), ask for
+//! the accessibility bus address (`org.a11y.Bus.GetAddress`), connect to
+//! that bus, embed the application in the registry
+//! (`org.a11y.atspi.Socket.Embed`) and ask the UI for snapshots.
 //!
 //! Limits: extents are in window coordinates (Wayland does not tell a
 //! window where it is on the screen; X11 could, later), so screen-based
@@ -178,15 +178,26 @@ impl Live {
     }
 }
 
-/// Connects to the session bus: reads the status, finds the accessibility
-/// bus and keeps watching the status. Returns the address and the sender
-/// (kept to close the connection at the end).
-fn session(options: &Options, status: &mut Status, tx: &mpsc::Sender<Event>) -> Option<(String, Option<Sender>)> {
+/// The session bus side: the status and where the accessibility bus is.
+struct Session {
+    out: Option<Sender>,
+    /// The accessibility bus address, once known.
+    address: Option<String>,
+    /// The serial of a `GetAddress` call that has no answer yet.
+    asking: Option<u32>,
+}
+
+fn get_address() -> Message {
+    Message::call(Some(A11Y_BUS), A11Y_BUS_PATH, A11Y_BUS, "GetAddress")
+}
+
+/// Connects to the session bus: reads the status and keeps watching it.
+/// Asks for the accessibility bus address only when it is needed (asking
+/// can start the AT-SPI bus launcher).
+fn session(options: &Options, status: &mut Status, tx: &mpsc::Sender<Event>) -> Option<Session> {
     let preset = options.a11y_address.clone().or_else(|| std::env::var("AT_SPI_BUS_ADDRESS").ok().filter(|a| !a.is_empty()));
-    if options.force
-        && let Some(a) = &preset
-    {
-        return Some((a.clone(), None));
+    if options.force && preset.is_some() {
+        return Some(Session { out: None, address: preset, asking: None });
     }
     let address = options.session_address.clone().or_else(rf_dbus::session_address)?;
     let mut c = Connection::open(&address).ok()?;
@@ -200,29 +211,29 @@ fn session(options: &Options, status: &mut Status, tx: &mpsc::Sender<Event>) -> 
         }
         let _ = c.add_match(&format!("type='signal',interface='{}',member='PropertiesChanged',path='{A11Y_BUS_PATH}'", rf_dbus::PROPERTIES));
     }
-    let a11y = match preset {
-        Some(a) => a,
-        None => {
-            let r = c.call(Message::call(Some(A11Y_BUS), A11Y_BUS_PATH, A11Y_BUS, "GetAddress"), TIMEOUT).ok()?;
-            r.args().ok()?.first()?.as_str()?.to_string()
-        }
-    };
+    let mut a11y = preset;
+    if a11y.is_none() && (options.force || status.on()) {
+        let r = c.call(get_address(), TIMEOUT).ok()?;
+        a11y = Some(r.args().ok()?.first()?.as_str()?.to_string());
+    }
     if options.force {
-        return Some((a11y, None));
+        return Some(Session { out: None, address: a11y, asking: None });
     }
     let (sender, receiver, _) = c.split();
     read_on_thread(receiver, tx.clone(), Source::Session);
-    Some((a11y, Some(sender)))
+    Some(Session { out: Some(sender), address: a11y, asking: None })
 }
 
 fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver<Event>) {
     let mut status = Status::default();
-    let Some((address, session_out)) = session(&options, &mut status, &tx) else { return };
+    let Some(mut session) = session(&options, &mut status, &tx) else { return };
     let mut window = (options.app_name.clone(), true);
     let mut live = None;
     let wanted = |s: &Status| options.force || s.on();
-    if wanted(&status) {
-        live = Live::connect(&address, &options, &link, &window, &tx);
+    if wanted(&status)
+        && let Some(a) = &session.address
+    {
+        live = Live::connect(a, &options, &link, &window, &tx);
     }
     for ev in rx.iter() {
         match ev {
@@ -243,6 +254,17 @@ fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver
                     l.message(m);
                 }
             }
+            Event::Bus(Source::Session, m) if m.kind == Kind::Return && m.reply_serial.is_some() && m.reply_serial == session.asking => {
+                // the answer to GetAddress
+                session.asking = None;
+                session.address = m.args().ok().and_then(|a| a.first().and_then(Value::as_str).map(str::to_string));
+                if let Some(a) = &session.address
+                    && live.is_none()
+                    && wanted(&status)
+                {
+                    live = Live::connect(a, &options, &link, &window, &tx);
+                }
+            }
             Event::Bus(Source::Session, m) => {
                 // PropertiesChanged(interface, changed, invalidated) of org.a11y.Status
                 let Ok(args) = m.args() else { continue };
@@ -250,10 +272,13 @@ fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver
                     continue;
                 }
                 status.read(&args[1]);
-                match (&live, wanted(&status)) {
-                    (None, true) => live = Live::connect(&address, &options, &link, &window, &tx),
-                    (Some(_), on) => link.set_active(on),
-                    (None, false) => {}
+                match (&live, wanted(&status), &session.address) {
+                    (None, true, Some(a)) => live = Live::connect(a, &options, &link, &window, &tx),
+                    (None, true, None) if session.asking.is_none() => {
+                        session.asking = session.out.as_mut().and_then(|o| o.send(&get_address()).ok());
+                    }
+                    (Some(_), on, _) => link.set_active(on),
+                    _ => {}
                 }
             }
             Event::Closed(Source::A11y) => {
@@ -267,7 +292,7 @@ fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver
     if let Some(l) = live {
         l.out.shutdown();
     }
-    if let Some(s) = session_out {
+    if let Some(s) = session.out {
         s.shutdown();
     }
 }
