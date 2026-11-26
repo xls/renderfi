@@ -945,3 +945,19 @@ fn extreme_numbers_do_not_panic() {
     let _ = parse(r#"<svg width="1e30" height="1e-30" viewBox="0 0 1e-30 1e30"><rect width="1e30" height="1e30" transform="scale(1e30)"/></svg>"#);
     let _ = parse(r#"<svg viewBox="0 0 0 0"><circle r="NaN"/></svg>"#);
 }
+
+#[test]
+fn hostile_attributes_do_not_crash() {
+    // a short preserveAspectRatio was sliced without a length check
+    for v in ["x", "xM", "xMidY", "xMidYMi", "xMidYMid", "xMidYMidd", "é"] {
+        let src = format!(r#"<svg viewBox="0 0 1 1" width="4" height="4" preserveAspectRatio="{v}"><svg viewBox="0 0 1 1" preserveAspectRatio="{v}"/></svg>"#);
+        let _ = crate::parse(&src);
+    }
+    // a chain of url() fallbacks nested as deep as the attribute was long
+    let fill = "url(#a) ".repeat(200_000);
+    let src = format!(r#"<svg width="4" height="4"><rect width="4" height="4" fill="{fill}red"/></svg>"#);
+    let _ = crate::parse(&src);
+    // one fallback still works
+    let src = r##"<svg width="4" height="4"><rect width="4" height="4" fill="url(#none) #ff0000"/></svg>"##;
+    assert!(crate::parse(src).is_ok());
+}

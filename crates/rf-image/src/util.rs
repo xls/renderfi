@@ -39,6 +39,13 @@ pub(crate) fn check_size(width: u32, height: u32) -> Result<usize> {
 
 /// A zeroed buffer that reports a failed allocation instead of aborting.
 pub(crate) fn alloc<T: Clone + Default>(len: usize, width: u32, height: u32) -> Result<Vec<T>> {
+    // no buffer of a decode needs more than 16 bytes per allowed pixel
+    // (four 32-bit samples); this also bounds buffers sized from other
+    // header fields (planes, tiles)
+    let bytes = (len as u64).saturating_mul(std::mem::size_of::<T>() as u64);
+    if bytes > crate::image::pixel_limit().saturating_mul(16) {
+        return Err(Error::TooLarge { width, height });
+    }
     let mut v: Vec<T> = Vec::new();
     v.try_reserve_exact(len).map_err(|_| Error::TooLarge { width, height })?;
     v.resize(len, T::default());

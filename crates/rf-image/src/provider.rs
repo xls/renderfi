@@ -122,6 +122,11 @@ pub struct DecodeOptions {
     pub color: ColorMode,
     /// How HDR data becomes 8 bits (only data above 1.0 is mapped).
     pub tone_map: ToneMap,
+    /// The most pixels an image (or the canvas of an animation) may have;
+    /// None: [`crate::MAX_PIXELS`]. Checked before memory is taken, so a
+    /// small file that claims a huge size fails at once. Set it for files
+    /// that are not trusted.
+    pub max_pixels: Option<u64>,
 }
 
 impl DecodeOptions {
@@ -333,7 +338,7 @@ impl Registry {
 
     /// Probe a source with the matching decoder.
     pub fn probe(&self, source: &Source<'_>) -> Result<ImageMeta> {
-        self.run(source, |p| p.probe(source))
+        self.run(source, None, |p| p.probe(source))
     }
 
     /// Decode a source. If the first candidate says `Unsupported` (a
@@ -341,14 +346,14 @@ impl Registry {
     /// a decoder becomes `Error::Corrupt`.
     pub fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
-        self.run(source, |p| p.decode(source, options))
+        self.run(source, options.max_pixels, |p| p.decode(source, options))
     }
 
     /// Decode a source keeping 16-bit or float samples when the file has
     /// them; other files come back as `Rgba16` widened from 8 bits.
     pub fn decode_deep(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<DeepImage> {
         options.cancel.check()?;
-        self.run(source, |p| match p.decode_deep(source, options)? {
+        self.run(source, options.max_pixels, |p| match p.decode_deep(source, options)? {
             Some(img) => Ok(img),
             None => Ok(DeepImage::from_image(&p.decode(source, options)?)),
         })
@@ -357,7 +362,7 @@ impl Registry {
     /// The frames of a source, one by one. A still image gives one frame.
     pub fn animation<'a>(&self, source: &Source<'a>, options: &DecodeOptions) -> Result<Box<dyn AnimationDecoder + 'a>> {
         options.cancel.check()?;
-        self.run(source, |p| match p.decode_animation(source, options)? {
+        self.run(source, options.max_pixels, |p| match p.decode_animation(source, options)? {
             Some(dec) => Ok(dec),
             None => Ok(Box::new(Still::new(p.decode(source, options)?)) as Box<dyn AnimationDecoder + 'a>),
         })
@@ -368,7 +373,7 @@ impl Registry {
     /// images are not copied into a one-frame animation.
     pub fn load<'a>(&self, source: &Source<'a>, options: &DecodeOptions) -> Result<Loaded<'a>> {
         options.cancel.check()?;
-        self.run(source, |p| match p.decode_animation(source, options)? {
+        self.run(source, options.max_pixels, |p| match p.decode_animation(source, options)? {
             Some(dec) if dec.frame_count() > 1 => Ok(Loaded::Animated(dec)),
             _ => Ok(Loaded::Still(p.decode(source, options)?)),
         })
@@ -377,13 +382,13 @@ impl Registry {
     /// Decode every frame of a source (one frame for a still image).
     pub fn decode_animated(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<AnimatedImage> {
         let mut dec = self.animation(source, options)?;
-        crate::util::guard("animation", || AnimatedImage::from_decoder(dec.as_mut(), &options.cancel))
+        crate::image::with_pixel_limit(options.max_pixels, || crate::util::guard("animation", || AnimatedImage::from_decoder(dec.as_mut(), &options.cancel)))
     }
 
-    fn run<T>(&self, source: &Source<'_>, f: impl Fn(&dyn DecoderProvider) -> Result<T>) -> Result<T> {
+    fn run<T>(&self, source: &Source<'_>, max_pixels: Option<u64>, f: impl Fn(&dyn DecoderProvider) -> Result<T>) -> Result<T> {
         let mut first_err = None;
         for p in self.candidates(source) {
-            match crate::util::guard(p.id(), || f(p.as_ref())) {
+            match crate::image::with_pixel_limit(max_pixels, || crate::util::guard(p.id(), || f(p.as_ref()))) {
                 Err(e @ Error::Unsupported(_)) => {
                     first_err.get_or_insert(e);
                 }

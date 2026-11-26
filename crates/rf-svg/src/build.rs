@@ -63,7 +63,7 @@ fn viewbox_matrix(vb: &ViewBox, par: Option<&str>, w: f64, h: f64) -> M {
 
 fn is_align(a: &str) -> bool {
     let ok = |s: &str| matches!(s, "Min" | "Mid" | "Max");
-    a.is_ascii() && a.starts_with('x') && ok(&a[1..4]) && &a[4..5] == "Y" && ok(&a[5..8])
+    a.len() == 8 && a.is_ascii() && a.starts_with('x') && ok(&a[1..4]) && &a[4..5] == "Y" && ok(&a[5..8])
 }
 
 fn abs_len(s: Option<&str>) -> Option<f64> {

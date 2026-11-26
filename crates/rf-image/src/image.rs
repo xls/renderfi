@@ -10,6 +10,34 @@ pub const MAX_DIMENSION: u32 = 65_535;
 /// Largest pixel count of one image: 2^30 (4 GiB of 32-bit pixels).
 pub const MAX_PIXELS: u64 = 1 << 30;
 
+thread_local! {
+    /// The pixel limit of the decode that runs on this thread.
+    static PIXEL_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(MAX_PIXELS) };
+}
+
+/// The most pixels the decode on this thread may make ([`with_pixel_limit`]).
+pub(crate) fn pixel_limit() -> u64 {
+    PIXEL_LIMIT.with(|l| l.get())
+}
+
+/// Run decoder code with a limit on the pixels of every image and canvas
+/// it makes (None: [`MAX_PIXELS`]). The decoders check it before they
+/// allocate, so a small file that claims a huge size fails at once with
+/// `Error::TooLarge`. [`crate::Registry`] does this for
+/// `DecodeOptions::max_pixels`; call it yourself around
+/// `AnimationDecoder::next_frame` for frames decoded later.
+pub fn with_pixel_limit<T>(max_pixels: Option<u64>, work: impl FnOnce() -> T) -> T {
+    struct Restore(u64);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PIXEL_LIMIT.with(|l| l.set(self.0));
+        }
+    }
+    let new = max_pixels.unwrap_or(MAX_PIXELS).min(MAX_PIXELS);
+    let _restore = Restore(PIXEL_LIMIT.with(|l| l.replace(new)));
+    work()
+}
+
 /// A decoded image: premultiplied 0xAARRGGBB pixels, `width * height` of
 /// them, rows top to bottom, upright (the `rf_render::Image` layout).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +65,7 @@ impl ImageBuf {
             return Err(Error::Corrupt(format!("empty image: {width} x {height}")));
         }
         let n = width as u64 * height as u64;
-        if width > MAX_DIMENSION || height > MAX_DIMENSION || n > MAX_PIXELS {
+        if width > MAX_DIMENSION || height > MAX_DIMENSION || n > pixel_limit() {
             return Err(Error::TooLarge { width, height });
         }
         usize::try_from(n).map_err(|_| Error::TooLarge { width, height })
