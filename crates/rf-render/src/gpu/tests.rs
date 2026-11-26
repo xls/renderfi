@@ -282,3 +282,54 @@ fn a_huge_path_is_cut_to_the_clip_and_tiled() {
     }
     assert_eq!(b.atlas().pages().len(), pages);
 }
+
+#[test]
+fn transforms_make_local_instances_and_a_clip_entry() {
+    let (fonts, font) = fonts();
+    let turn = [0.0, 1.0, -1.0, 0.0, 100.0, 0.0]; // 90 degrees, then 100 to the right
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, Fill::Solid(0xFF00_0001));
+    dl.push_transform(turn, false);
+    dl.rect(Rect::new(10.0, 20.0, 30.0, 5.0), 2.0, Fill::Solid(0xFF00_0002));
+    dl.glyphs(0xFF00_0003, text(&fonts, font, "a", 10.0, 20.0, 12.0));
+    dl.push_clip(Rect::new(10.0, 20.0, 30.0, 40.0), 0.0);
+    dl.rect(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_0004));
+    dl.pop_clip();
+    dl.pop_transform();
+    dl.push_transform(turn, true);
+    dl.glyphs(0xFF00_0005, text(&fonts, font, "a", 10.0, 20.0, 12.0));
+    dl.pop_transform();
+    dl.push_transform([0.0; 6], false); // squashed to a point: nothing shows
+    dl.rect(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, Fill::Solid(0xFF00_0006));
+    dl.pop_transform();
+    dl.rect(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, Fill::Solid(0xFF00_0007));
+
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &fonts, 200, 200, 2.0);
+    let got: Vec<_> = f.instances.iter().map(|i| (i.color0 & 0xFF, i.kind, i.clip)).collect();
+    assert_eq!(got, [(1, KIND_RECT, 0), (2, KIND_RECT | KIND_LOCAL, 1), (3, KIND_MASK, 1), (4, KIND_RECT | KIND_LOCAL, 2), (5, KIND_MASK | KIND_LOCAL, 3), (7, KIND_RECT, 0)]);
+    // the shape keeps its own numbers (times the scale); the clip entry has the transform
+    assert_eq!((f.instances[1].rect, f.instances[1].radius), ([20.0, 40.0, 80.0, 50.0], 4.0));
+    let c = f.clips[1];
+    assert_eq!((c.transform, c.offset, c.transformed), ([0.0, 1.0, -1.0, 0.0], [200.0, 0.0], 1.0));
+    assert_eq!((f.clips[0].transform, f.clips[0].transformed), ([1.0, 0.0, 0.0, 1.0], 0.0));
+    // the clip inside is exact in local pixels, and its bounding box cuts in device pixels
+    assert_eq!(f.clips[2].local, [20.0, 40.0, 80.0, 120.0]);
+    assert_eq!(f.clips[2].bounds, [80.0, 20.0, 160.0, 80.0]);
+    // a fixed transform has its own sharp glyph; an animating one uses the plain glyph
+    let (fixed, plain) = (f.instances[2], f.instances[4]);
+    let (fw, fh) = (fixed.rect[2] - fixed.rect[0], fixed.rect[3] - fixed.rect[1]);
+    let (pw, ph) = (plain.rect[2] - plain.rect[0], plain.rect[3] - plain.rect[1]);
+    assert_eq!((fw, fh), (ph, pw), "the fixed glyph is drawn turned");
+    assert_eq!(b.stats().sprites_drawn, 2);
+
+    // no transform: the same instances as ever
+    let mut plain_list = DisplayList::new();
+    plain_list.rect(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, Fill::Solid(0xFF00_0001));
+    plain_list.push_transform(crate::IDENTITY, false);
+    plain_list.rect(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, Fill::Solid(0xFF00_0001));
+    plain_list.pop_transform();
+    let f = b.build(&plain_list, &fonts, 200, 200, 1.0);
+    assert_eq!(f.clips.len(), 1);
+    assert_eq!(f.instances[0], f.instances[1]);
+}

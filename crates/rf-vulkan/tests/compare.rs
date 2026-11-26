@@ -135,7 +135,7 @@ fn text_matches() {
     gpu.render_to_surface(&dl, &fonts, 800, 380, 2.0, 0xFF00_0000).unwrap();
     let s = gpu.stats();
     assert_eq!((s.atlas_bytes, s.build.sprites_drawn), (0, 0));
-    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 48);
+    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 80);
 }
 
 #[test]
@@ -322,4 +322,225 @@ fn volatile_paths_match() {
         dl.path(Arc::new(p), rf_render::IDENTITY, None, Some((rf_render::Paint::Solid(0xFF4A_8CFF), style)));
         compare(&mut gpu, &format!("volatile-{frame}"), &dl, &FontCollection::new(), 200, 80, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 255 });
     }
+}
+
+// ---- transforms ---------------------------------------------------------------
+
+/// Rotate by `degrees` and scale by (`sx`, `sy`) around the point (cx, cy).
+fn around(cx: f32, cy: f32, degrees: f32, sx: f32, sy: f32) -> rf_render::Transform {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let m = [c * sx, s * sx, -s * sy, c * sy, 0.0, 0.0];
+    rf_render::mul(&rf_render::mul(&[1.0, 0.0, 0.0, 1.0, cx, cy], &m), &[1.0, 0.0, 0.0, 1.0, -cx, -cy])
+}
+
+/// A card: shadow, gradient, border, round corners.
+fn card(dl: &mut DisplayList, r: Rect, radius: f32) {
+    dl.shadow(Rect::new(r.x + 2.0, r.y + 3.0, r.width, r.height), radius, 6.0, 0x8000_0000);
+    dl.rect(r, radius, Fill::VerticalGradient(0xFF4A_8CFF, 0xFF20_3C80));
+    dl.border(r, radius, 2.0, 0xFFFF_FFFF);
+}
+
+#[test]
+fn rotated_and_scaled_rects_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 240.0), 0.0, Fill::Solid(0xFF30_3438));
+    for (i, (degrees, sx, sy)) in [(0.0, 1.0, 1.0), (15.0, 1.0, 1.0), (45.0, 1.0, 1.0), (90.0, 1.0, 1.0), (-30.0, 1.3, 0.7)].into_iter().enumerate() {
+        let x = 15.0 + i as f32 * 78.0;
+        let r = Rect::new(x, 20.0, 50.0, 40.0);
+        dl.push_transform(around(x + 25.0, 40.0, degrees, sx, sy), false);
+        card(&mut dl, r, 8.0);
+        dl.pop_transform();
+        // sharp corners, a thin border, a line thinner than a pixel
+        dl.push_transform(around(x + 25.0, 110.0, degrees, sx, sy), false);
+        dl.rect(Rect::new(x, 95.0, 50.0, 30.0), 0.0, Fill::Solid(0xC0E0_6030));
+        dl.border(Rect::new(x, 95.0, 50.0, 30.0), 0.0, 1.0, 0xFFFF_FFFF);
+        dl.rect(Rect::new(x, 132.0, 50.0, 0.5), 0.0, Fill::Solid(0xFFFF_FFFF));
+        dl.pop_transform();
+        // a diamond: a square turned 45 degrees, scaled, inside a turned group
+        dl.push_transform(around(x + 25.0, 190.0, degrees, 1.0, 1.0), false);
+        dl.push_transform(around(x + 25.0, 190.0, 45.0, 0.5 + i as f32 * 0.2, 0.5 + i as f32 * 0.2), true);
+        dl.rect(Rect::new(x + 10.0, 175.0, 30.0, 30.0), 3.0, Fill::Solid(0xFFF0_C020));
+        dl.pop_transform();
+        dl.pop_transform();
+    }
+    // Edges are antialiased by different methods (exact area on the CPU, one
+    // edge at a time in the shader): only edge pixels differ, and not by much.
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 64 };
+    compare(&mut gpu, "transform-rects", &dl, &FontCollection::new(), 400, 240, 1.0, limits);
+    assert_eq!(gpu.stats().draws, 1);
+    compare(&mut gpu, "transform-rects-2x", &dl, &FontCollection::new(), 800, 480, 2.0, limits);
+}
+
+#[test]
+fn transformed_text_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 200.0), 0.0, Fill::Solid(0xFFF4_F4F4));
+    // scaled: sharp glyphs at the final size
+    dl.push_transform(around(10.0, 30.0, 0.0, 1.5, 1.5), false);
+    dl.glyphs(0xFF10_1010, text(&fonts, font, "Scaled one and a half times", 10.0, 30.0, 14.0));
+    dl.pop_transform();
+    dl.push_transform(around(10.0, 60.0, 0.0, 0.75, 0.75), false);
+    dl.glyphs(0xFF10_60C0, text(&fonts, font, "Scaled down to three quarters of the size", 10.0, 60.0, 14.0));
+    dl.pop_transform();
+    // rotated
+    dl.push_transform(around(200.0, 120.0, -12.0, 1.0, 1.0), false);
+    dl.glyphs(0xFFC0_2020, text(&fonts, font, "Rotated text stays sharp", 120.0, 120.0, 16.0));
+    dl.pop_transform();
+    dl.push_transform(around(40.0, 130.0, 90.0, 1.0, 1.0), false);
+    dl.glyphs(0xFF20_8020, text(&fonts, font, "Upright", 40.0, 130.0, 13.0));
+    dl.pop_transform();
+    let limits = Limits { exact: 2, edge_fraction: 0.08, worst: 48 };
+    compare(&mut gpu, "transform-text", &dl, &fonts, 400, 200, 1.0, limits);
+    assert_eq!(gpu.stats().draws, 1);
+    compare(&mut gpu, "transform-text-2x", &dl, &fonts, 800, 400, 2.0, limits);
+    // a transform that stays draws its sprites once
+    gpu.render_to_surface(&dl, &fonts, 800, 400, 2.0, 0xFF00_0000).unwrap();
+    assert_eq!((gpu.stats().atlas_bytes, gpu.stats().build.sprites_drawn), (0, 0));
+}
+
+fn icon_path() -> Arc<Path> {
+    Arc::new(Path::new(vec![
+        PathVerb::MoveTo(4.0, 20.0),
+        PathVerb::CubicTo(4.0, 4.0, 28.0, 4.0, 28.0, 20.0),
+        PathVerb::QuadTo(28.0, 34.0, 16.0, 30.0),
+        PathVerb::LineTo(8.0, 36.0),
+        PathVerb::Close,
+    ]))
+}
+
+fn icon_stroke() -> StrokeStyle {
+    StrokeStyle { width: 1.5, cap: LineCap::Round, join: LineJoin::Round, miter_limit: 4.0, dash: Arc::new([]), dash_offset: 0.0 }
+}
+
+/// Icons (paths with a fill and a stroke) and text, turned and scaled.
+fn turned_icons(fonts: &FontCollection, font: FontId, animating: bool) -> DisplayList {
+    let icon = icon_path();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 110.0), 0.0, Fill::Solid(0xFF18_1C22));
+    for (i, (degrees, k)) in [(0.0, 1.0), (30.0, 1.0), (90.0, 1.0), (180.0, 1.5), (-45.0, 2.0), (200.0, 0.75)].into_iter().enumerate() {
+        let x = 10.0 + i as f32 * 65.0;
+        dl.push_transform(around(x + 16.0, 30.0, degrees, k, k), animating);
+        dl.path(
+            icon.clone(),
+            [1.0, 0.0, 0.0, 1.0, x, 10.0],
+            Some((Paint::Solid(0xFF2E_86DE), FillRule::NonZero)),
+            Some((Paint::Solid(0xFFFF_FFFF), icon_stroke())),
+        );
+        dl.pop_transform();
+        dl.push_transform(around(x + 16.0, 85.0, degrees, k, k), animating);
+        dl.glyphs(0xFFFF_E080, text(fonts, font, "Ag", x + 6.0, 90.0, 16.0));
+        dl.pop_transform();
+    }
+    dl
+}
+
+#[test]
+fn rotated_paths_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let dl = turned_icons(&fonts, font, false);
+    let limits = Limits { exact: 2, edge_fraction: 0.04, worst: 64 };
+    compare(&mut gpu, "transform-paths", &dl, &fonts, 400, 110, 1.0, limits);
+    compare(&mut gpu, "transform-paths-2x", &dl, &fonts, 800, 220, 2.0, limits);
+}
+
+#[test]
+fn animating_transforms_reuse_sprites() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let dl = turned_icons(&fonts, font, true);
+    // Sprites are filtered here, so curved edges are softer than fatmap's:
+    // more edge pixels differ, flat areas still match.
+    let limits = Limits { exact: 3, edge_fraction: 0.1, worst: 160 };
+    compare(&mut gpu, "transform-animating", &dl, &fonts, 400, 110, 1.0, limits);
+    assert_eq!(gpu.stats().draws, 1);
+    // other angles and sizes need no new sprites: the shader turns the ones in the atlas
+    let mut other = DisplayList::new();
+    other.push_transform(around(200.0, 55.0, 77.0, 1.3, 1.3), true);
+    other.cmds.extend(dl.cmds.iter().cloned());
+    other.pop_transform();
+    gpu.render_to_surface(&other, &fonts, 400, 110, 1.0, 0xFF00_0000).unwrap();
+    assert_eq!((gpu.stats().atlas_bytes, gpu.stats().build.sprites_drawn), (0, 0));
+}
+
+#[test]
+fn transforms_and_clips_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let stripes = |dl: &mut DisplayList, x: f32, y: f32| {
+        for i in 0..8 {
+            dl.rect(Rect::new(x - 20.0, y - 20.0 + i as f32 * 15.0, 140.0, 10.0), 3.0, Fill::Solid(0xFF30_90D0 + i * 0x1000));
+        }
+    };
+    let mut dl = DisplayList::new();
+    // a turned group inside an upright clip
+    dl.push_clip(Rect::new(10.0, 10.0, 80.0, 80.0), 0.0);
+    dl.push_transform(around(50.0, 50.0, 30.0, 1.0, 1.0), false);
+    stripes(&mut dl, 10.0, 10.0);
+    dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "clipped text", 0.0, 60.0, 18.0));
+    dl.pop_transform();
+    dl.pop_clip();
+    // a clip inside a turned group: the clip turns too
+    dl.push_transform(around(150.0, 50.0, 30.0, 1.0, 1.0), false);
+    dl.push_clip(Rect::new(115.0, 15.0, 70.0, 70.0), 0.0);
+    stripes(&mut dl, 110.0, 10.0);
+    dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "clipped text", 100.0, 60.0, 18.0));
+    dl.pop_clip();
+    dl.pop_transform();
+    // a rounded clip inside a turned, scaled group, cut again by a plain clip
+    dl.push_transform(around(250.0, 50.0, -20.0, 1.2, 0.9), false);
+    dl.push_clip(Rect::new(215.0, 15.0, 70.0, 70.0), 20.0);
+    dl.push_clip(Rect::new(230.0, 0.0, 100.0, 60.0), 0.0);
+    stripes(&mut dl, 210.0, 10.0);
+    dl.pop_clip();
+    dl.rect(Rect::new(200.0, 70.0, 100.0, 8.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+    dl.pop_clip();
+    dl.pop_transform();
+    // a scaled group (a popup growing) inside a rounded clip: corners stay round
+    dl.push_clip(Rect::new(10.0, 110.0, 80.0, 80.0), 24.0);
+    dl.push_transform(around(50.0, 150.0, 0.0, 1.25, 1.25), false);
+    stripes(&mut dl, 10.0, 110.0);
+    dl.pop_transform();
+    dl.pop_clip();
+    // A transform in a clip in a transform, and a scale of zero (nothing shows).
+    // (The outer transform only scales: a rotated clip would act as its
+    // bounding box inside the inner transform, see rf-render::gpu.)
+    dl.push_transform(around(150.0, 150.0, 0.0, 0.9, 1.1), false);
+    dl.push_clip(Rect::new(115.0, 115.0, 70.0, 70.0), 0.0);
+    dl.push_transform(around(150.0, 150.0, 25.0, 0.8, 0.8), false);
+    stripes(&mut dl, 110.0, 110.0);
+    dl.pop_transform();
+    dl.pop_clip();
+    dl.pop_transform();
+    dl.push_transform(around(250.0, 150.0, 0.0, 0.0, 0.0), false);
+    stripes(&mut dl, 210.0, 110.0);
+    dl.pop_transform();
+    dl.rect(Rect::new(210.0, 110.0, 80.0, 80.0), 0.0, Fill::Solid(0xFF80_4020)); // no clip or transform again
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 64 };
+    compare(&mut gpu, "transform-clips", &dl, &fonts, 300, 200, 1.0, limits);
+    compare(&mut gpu, "transform-clips-2x", &dl, &fonts, 600, 400, 2.0, limits);
+}
+
+#[test]
+fn transformed_images_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let (w, h) = (64u32, 48u32);
+    let px: Vec<u32> = (0..w * h).map(|i| if (i % w / 8 + i / w / 8) % 2 == 0 { 0xFFE0_4040 } else { 0xFF40_60E0 }).collect();
+    let img = Arc::new(rf_render::Image::new(w, h, px));
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 120.0), 0.0, Fill::Solid(0xFF20_2428));
+    dl.push_transform(around(42.0, 34.0, 0.0, 1.25, 1.25), false); // scaled: drawn at the final size
+    dl.image(Rect::new(10.0, 10.0, 64.0, 48.0), img.clone());
+    dl.pop_transform();
+    dl.push_transform(around(150.0, 60.0, 20.0, 1.0, 1.0), false); // turned: filtered
+    dl.image(Rect::new(118.0, 36.0, 64.0, 48.0), img.clone());
+    dl.pop_transform();
+    dl.push_transform(around(245.0, 60.0, 90.0, 1.0, 1.0), true);
+    dl.image(Rect::new(213.0, 36.0, 64.0, 48.0), img);
+    dl.pop_transform();
+    // both filter the turned image the same way: only its outer edge differs a little
+    compare(&mut gpu, "transform-images", &dl, &FontCollection::new(), 300, 120, 1.0, Limits { exact: 3, edge_fraction: 0.02, worst: 32 });
 }

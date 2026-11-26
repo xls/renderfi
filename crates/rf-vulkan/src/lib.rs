@@ -697,7 +697,7 @@ impl VulkanRenderer {
     }
 }
 
-const _: () = assert!(size_of::<Clip>() == 48, "the clip table layout in shaders/ui.vert");
+const _: () = assert!(size_of::<Clip>() == 80, "the clip table layout in shaders/ui.vert");
 
 impl Drop for VulkanRenderer {
     fn drop(&mut self) {

@@ -15,6 +15,10 @@ layout(location = 6) flat in vec4 v_clip_round;
 layout(location = 7) flat in float v_clip_radius;
 layout(location = 8) flat in uint v_kind;
 layout(location = 9) flat in ivec2 v_texel;
+// only used with a transform:
+layout(location = 10) flat in vec4 v_clip_local;
+layout(location = 11) flat in vec4 v_inverse;        // device to local pixels: a b c d
+layout(location = 12) flat in vec2 v_inverse_offset; // e f
 
 layout(location = 0) out vec4 out_color;
 
@@ -22,6 +26,8 @@ const uint KIND_RECT = 0u;
 const uint KIND_MASK = 1u;
 const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
+const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
+const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
 
 
 
@@ -96,8 +102,99 @@ float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
     return clamp(value, 0.0, 1.0);
 }
 
+// ---- with a transform -------------------------------------------------------
+// Shapes are given in local pixels (before the transform). The pixel is
+// mapped back to local pixels, and each edge of the shape is seen from the
+// pixel as a half plane, so edges are as sharp as without a transform.
+
+// Part of the pixel inside a half plane given in local pixels: `n` is its
+// unit normal there and `inside` the distance to the edge, positive inside.
+float local_half_plane(vec2 n, float inside) {
+    // the same half plane in device pixels
+    vec2 g = vec2(dot(v_inverse.xy, n), dot(v_inverse.zw, n));
+    float len = length(g);
+    return half_plane_coverage(abs(g) / len, inside / len);
+}
+
+// Part of the pixel between two parallel edges `half_size` away from the
+// center line. `d` is the signed distance from the center line along `n`.
+float local_slab(vec2 n, float half_size, float d) {
+    return max(local_half_plane(n, half_size - d) + local_half_plane(n, half_size + d) - 1.0, 0.0);
+}
+
+// Part of the pixel inside a rounded rectangle. `q` is the pixel center in
+// local pixels. Exact on edges, very close in corners.
+float local_round_coverage(vec2 q, vec4 r, float radius) {
+    vec2 half_size = (r.zw - r.xy) * 0.5;
+    vec2 d = q - (r.xy + r.zw) * 0.5;
+    float box = local_slab(vec2(1.0, 0.0), half_size.x, d.x) * local_slab(vec2(0.0, 1.0), half_size.y, d.y);
+    vec2 c = abs(d) - half_size + radius; // relative to the center of the nearest corner circle
+    if (radius <= 0.0 || c.x <= 0.0 || c.y <= 0.0) {
+        return box;
+    }
+    float dist = length(c);
+    return min(box, local_half_plane(c / dist * sign(d), radius - dist));
+}
+
+// A sprite read at a local position with bilinear filtering. Texels outside
+// the sprite count as empty, so neighbors in the atlas never show.
+vec4 filtered(sampler2D page, vec2 q) {
+    vec2 f = q - v_rect.xy - 0.5; // in texels from the sprite's first texel center
+    ivec2 base = ivec2(floor(f));
+    vec2 w = f - floor(f);
+    ivec2 size = ivec2(v_rect.zw - v_rect.xy);
+    ivec2 origin = v_texel + ivec2(v_rect.xy);
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        ivec2 t = base + o;
+        if (all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, size))) {
+            vec2 k = mix(1.0 - w, w, vec2(o));
+            sum += texelFetch(page, origin + t, 0) * (k.x * k.y);
+        }
+    }
+    return sum;
+}
+
+vec4 transformed(vec2 p) {
+    uint kind = v_kind & 0xFFu;
+    vec2 q = v_inverse.xy * p.x + v_inverse.zw * p.y + v_inverse_offset; // the pixel center in local pixels
+    vec4 color;
+    if ((v_kind & KIND_LOCAL) == 0u) {
+        // a sprite drawn for this transform: device pixels, as without one
+        color = kind == KIND_MASK ? v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r : texelFetch(u_color, ivec2(p) + v_texel, 0);
+    } else if (kind == KIND_RECT) {
+        float radius = v_shape.x;
+        float width = v_shape.y;
+        float outer = local_round_coverage(q, v_rect, radius);
+        float inner = outer;
+        if (width > 0.0) {
+            inner = local_round_coverage(q, vec4(v_rect.xy + width, v_rect.zw - width), max(radius - width, 0.0));
+        }
+        float t = clamp((q.y - v_rect.y) / (v_rect.w - v_rect.y), 0.0, 1.0);
+        vec4 fill = mix(v_color0, v_color1, t) * outer;
+        vec4 border = v_border * (outer - inner);
+        color = border + fill * (1.0 - border.a);
+    } else if (kind == KIND_MASK) {
+        color = v_color0 * filtered(u_mask, q).r;
+    } else if (kind == KIND_SHADOW) {
+        float sigma = v_shape.y;
+        float reach = 3.0 * sigma + 1.0;
+        vec4 box = v_rect + vec4(reach, reach, -reach, -reach);
+        color = v_color0 * (sigma < 0.01 ? local_round_coverage(q, box, v_shape.x) : shadow_alpha(q, box, v_shape.x, sigma));
+    } else {
+        color = filtered(u_color, q);
+    }
+    float clip = min(local_round_coverage(q, v_clip_local, 0.0), local_round_coverage(q, v_clip_round, v_clip_radius));
+    return color * min(clip, box_coverage(p, v_clip_bounds));
+}
+
 void main() {
     vec2 p = gl_FragCoord.xy; // the pixel center
+    if (v_kind >= KIND_LOCAL) {
+        out_color = transformed(p);
+        return;
+    }
     vec4 color;
     if (v_kind == KIND_RECT) {
         float radius = v_shape.x;
