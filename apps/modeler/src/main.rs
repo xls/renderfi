@@ -287,7 +287,11 @@ fn main() {
         // Edit > Undo and Redo follow the history
         app.history.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
-        let timeline_changed = timeline.frame(&mut ui, &scene);
+        // (and the view scrolls while keys or the playhead are dragged past its edge)
+        let timeline_changed = timeline.frame(&mut ui, &widgets, &mut scene);
+        for e in timeline.take_events() {
+            app.timeline_event(&mut ui, &scene, e);
+        }
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
         access.update(&ui, dirty);
         if !dirty {
@@ -348,7 +352,7 @@ impl App {
     fn new(ui: &Ui, scene: &Timeline) -> App {
         let mut views = views::Views::new();
         views.set_frame(scene.playhead);
-        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui, scene), files: None }
+        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui), files: None }
     }
 
     fn switch_theme(&mut self, ui: &mut Ui) {
@@ -392,11 +396,12 @@ impl App {
 
     /// The user did something in the timeline (it changed `scene` itself).
     fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: rf_timeline::Event) {
-        // key edits are undoable
-        self.history.timeline_event(scene, &e);
+        // every timeline edit is undoable
+        self.history.timeline_event(&e);
         match e {
             rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, frame),
             rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
+            rf_timeline::Event::Edit(edit) => println!("timeline: {}", edit.label()),
             e => println!("timeline: {e:?} ({} keys selected)", scene.selected_keys()),
         }
     }

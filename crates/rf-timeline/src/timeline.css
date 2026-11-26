@@ -56,7 +56,10 @@
 .tl-mode { width: 84; flex-shrink: 0 }
 .tl-t { width: 18; flex-shrink: 0; justify-content: center; text-align: center }
 .tl-matte { width: 88; flex-shrink: 0 }
+.tl-shy { width: 14; height: 14; flex-shrink: 0; margin: 0 2 }
 .tl-whip { width: 14; height: 14; flex-shrink: 0; color: var(--muted, #9aa0aa) }
+svg.tl-whip { cursor: crosshair }
+svg.tl-whip:hover { color: var(--fg, #d8dbe0) }
 .tl-parent { width: 96; flex-shrink: 0 }
 .tl-col-parent { width: 114; flex-shrink: 0 }
 .tl-hide-modes .tl-mode, .tl-hide-modes .tl-t, .tl-hide-modes .tl-matte { display: none }
@@ -66,6 +69,8 @@
             background-color: var(--tl-line, var(--bg, #1d1f23)) }
 .tl-row { background-color: var(--tl-row, var(--panel, #26282d)) }
 .tl-row:checked { background-color: var(--tl-row-selected, var(--button, #383b42)) }
+/* the layer the pick whip points at */
+.tl-row.tl-whip-target { background-color: var(--tl-whip-target, #4a8cff55) }
 .tl-switch { cursor: pointer; opacity: 0.14 }
 .tl-switch:hover { opacity: 0.5 }
 .tl-switch:checked { opacity: 0.85 }

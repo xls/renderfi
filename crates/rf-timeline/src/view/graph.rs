@@ -1,5 +1,15 @@
-//! The graph editor: the value curves of properties on a canvas, with
-//! keys and bezier handles as nodes you can drag.
+//! The graph editor: curves of properties on a canvas, with keys and
+//! handles as nodes you can drag. It has two graphs:
+//!
+//! - **Value**: each value of a property (x, y, ...) over time. The
+//!   handles are the bezier handles. On a continuous key (and on easy ease
+//!   and auto bezier keys) the other handle turns with the dragged one;
+//!   Alt breaks the tangent, so the handle moves alone.
+//! - **Speed**: how fast each property changes, as in After Effects. A
+//!   handle sits at the speed of a key's side and reaches as far as its
+//!   influence: drag it up or down for the speed, sideways for the
+//!   influence. Keys of continuous keys keep the same speed on both sides
+//!   (Alt breaks that too).
 //!
 //! Which curves show: the selected properties; without any, the animated
 //! properties of the selected tracks; without those, every animated
@@ -10,9 +20,10 @@
 //! and pan move and size only the world box. The curves are drawn again
 //! on the canvas, which is a repaint and no layout.
 
-use super::{Drag, Event, Mode, TimelineView};
+use super::{Drag, Event, GraphKind, Mode, TimelineView};
 use crate::axis::nice_step;
-use crate::model::{Handle, Interp, Property, Timeline};
+use crate::edit::Target;
+use crate::model::{Ease, Handle, Interp, Property, Timeline};
 use renderfi::canvas::Drawing;
 use renderfi::{Action, Color, Error, Length, NodeId, Ui, atoms};
 use rf_widgets::Widgets;
@@ -20,12 +31,14 @@ use rf_widgets::tree::{self, find_class};
 
 /// Room between two value lines of the grid, at least (pixels).
 const GRID_ROOM: f64 = 44.0;
+/// Pixels between two points of a speed curve.
+const SPEED_STEP: f32 = 3.0;
 
-/// One curve: a value of a property.
+/// One curve: a value of a property, or (speed graph) a whole property.
 pub(super) struct Curve {
     pub track: usize,
     pub prop: usize,
-    /// Which value of the property (x, y, ...).
+    /// Which value of the property (x, y, ...); 0 in the speed graph.
     pub dim: usize,
     /// Index into the curve colors.
     color: usize,
@@ -38,7 +51,7 @@ pub(super) struct GraphKey {
     pub id: u32,
 }
 
-/// The node at the end of a bezier handle.
+/// The node at the end of a handle.
 struct GraphHandle {
     node: NodeId,
     curve: usize,
@@ -53,8 +66,14 @@ pub(super) struct HandleDrag {
     dim: usize,
     id: u32,
     out: bool,
-    /// The handle when the drag began.
+    /// The other handle follows (a continuous key, without Alt).
+    link: bool,
+    /// The bezier handle when the drag began (value graph).
     from: Handle,
+    /// The speed and influence when the drag began (speed graph).
+    ease: Option<Ease>,
+    /// Frames to the other key.
+    span: f64,
 }
 
 /// Colors of the drawing, read from the computed style of the color nodes.
@@ -67,6 +86,7 @@ struct Colors {
 }
 
 pub(super) struct Graph {
+    pub kind: GraphKind,
     canvas: NodeId,
     world: NodeId,
     labels: NodeId,
@@ -101,6 +121,7 @@ impl Graph {
             *node = find(ui, class)?;
         }
         Ok(Graph {
+            kind: GraphKind::Value,
             canvas,
             world: find(ui, "tl-graph-world")?,
             labels: find(ui, "tl-graph-labels")?,
@@ -127,9 +148,40 @@ impl Graph {
     fn percent(&self, value: f64) -> f32 {
         ((self.world_values.1 - value) / (self.world_values.1 - self.world_values.0) * 100.0) as f32
     }
+
+    /// The height of key `i` of `prop` on the curve of value `dim`: its
+    /// value, or in the speed graph the speed leaving it (arriving at the last key).
+    pub(super) fn key_y(&self, prop: &Property, i: usize, dim: usize) -> f64 {
+        match self.kind {
+            GraphKind::Value => prop.keys()[i].value[dim],
+            GraphKind::Speed => prop.ease(i, true).or_else(|| prop.ease(i, false)).map_or(0.0, |e| e.speed),
+        }
+    }
+
+    /// Where the end of a handle of key `i` is: (frame, height). None when
+    /// that side shows no handle.
+    fn handle_point(&self, prop: &Property, i: usize, out: bool, dim: usize) -> Option<(f64, f64)> {
+        let key = &prop.keys()[i];
+        let side = if out { key.interp_out } else { key.interp_in };
+        match self.kind {
+            GraphKind::Value => {
+                let h = prop.handle(i, out).filter(|_| has_handle(side))?;
+                Some((key.time + h.dt[dim], key.value[dim] + h.dv[dim]))
+            }
+            GraphKind::Speed => {
+                let e = prop.ease(i, out)?;
+                let other = &prop.keys()[if out { i + 1 } else { i - 1 }];
+                // a held part has no speed to shape
+                if (if out { key.interp_out } else { other.interp_out }) == Interp::Hold {
+                    return None;
+                }
+                Some((key.time + e.influence * (other.time - key.time), e.speed))
+            }
+        }
+    }
 }
 
-/// Does this side of a key have a handle to show?
+/// Does this side of a key have a bezier handle to show?
 fn has_handle(interp: Interp) -> bool {
     matches!(interp, Interp::Bezier | Interp::EasyEase | Interp::AutoBezier)
 }
@@ -150,9 +202,10 @@ impl TimelineView {
         let mut curves = Vec::new();
         let mut singles = 0;
         for (track, prop) in props {
-            let dims = model.tracks[track].properties[prop].dims;
+            // the speed graph has one curve per property
+            let dims = if self.graph.kind == GraphKind::Speed { 1 } else { model.tracks[track].properties[prop].dims };
             for dim in 0..dims {
-                // x, y, z are red, green, blue; single values take the other colors in turn
+                // x, y, z are red, green, blue; single curves take the other colors in turn
                 let color = if dims > 1 { dim.min(2) } else { 3 + singles % 3 };
                 curves.push(Curve { track, prop, dim, color });
             }
@@ -193,21 +246,20 @@ impl TimelineView {
                 keys[k] = GraphKey { node, curve: ci, id: key.id() };
                 k += 1;
                 ui.set(node, atoms::LEFT, Length::percent(self.percent(key.time)))?;
-                ui.set(node, atoms::TOP, Length::percent(self.graph.percent(key.value[c.dim])))?;
+                ui.set(node, atoms::TOP, Length::percent(self.graph.percent(self.graph.key_y(prop, i, c.dim))))?;
                 ui.set(node, atoms::BORDER_COLOR, Color(colors.curves[c.color]))?;
                 ui.set(node, atoms::CHECKED, key.selected)?;
                 // a selected key shows its handles
                 for out in [false, true] {
-                    let side = if out { key.interp_out } else { key.interp_in };
-                    let Some(handle) = prop.handle(i, out).filter(|_| key.selected && has_handle(side)) else { continue };
+                    let Some((time, y)) = self.graph.handle_point(prop, i, out, c.dim).filter(|_| key.selected) else { continue };
                     if h == handles.len() {
                         handles.push(GraphHandle { node: ui.add(Some(world), "tl-graph-handle", "")?, curve: ci, id: key.id(), out });
                     }
                     let node = handles[h].node;
                     handles[h] = GraphHandle { node, curve: ci, id: key.id(), out };
                     h += 1;
-                    ui.set(node, atoms::LEFT, Length::percent(self.percent(key.time + handle.dt)))?;
-                    ui.set(node, atoms::TOP, Length::percent(self.graph.percent(key.value[c.dim] + handle.dv[c.dim])))?;
+                    ui.set(node, atoms::LEFT, Length::percent(self.percent(time)))?;
+                    ui.set(node, atoms::TOP, Length::percent(self.graph.percent(y)))?;
                 }
             }
         }
@@ -229,8 +281,14 @@ impl TimelineView {
 
     /// Choose the value range so that all curves are in view, with some room.
     fn graph_fit(&mut self, model: &Timeline) {
-        let ranges = self.graph.curves.iter().filter_map(|c| model.tracks[c.track].properties[c.prop].value_range(c.dim));
-        let (low, high) = ranges.fold((f64::MAX, f64::MIN), |r, v| (r.0.min(v.0), r.1.max(v.1)));
+        let speed = self.graph.kind == GraphKind::Speed;
+        let ranges = self.graph.curves.iter().filter_map(|c| {
+            let prop = &model.tracks[c.track].properties[c.prop];
+            if speed { prop.speed_range() } else { prop.value_range(c.dim) }
+        });
+        // the speed graph always shows the zero line
+        let start = if speed { (0.0, 0.0) } else { (f64::MAX, f64::MIN) };
+        let (low, high) = ranges.fold(start, |r, v| (r.0.min(v.0), r.1.max(v.1)));
         let (low, high) = if low > high { (0.0, 100.0) } else { (low, high) };
         let room = if high > low { (high - low) * 0.14 } else { low.abs().max(1.0) * 0.5 };
         self.graph.values = (low - room, high + room);
@@ -264,40 +322,45 @@ impl TimelineView {
         self.place_world(ui)
     }
 
-    /// Dragging the end of a handle shapes the curve. The side becomes a
-    /// bezier with its own handle.
+    /// Dragging the end of a handle shapes the curve; that side becomes a
+    /// bezier. Value graph: the handle follows the pointer. Speed graph: up
+    /// and down is the speed, sideways the influence.
     pub(super) fn handle_drag(&mut self, ui: &mut Ui, widgets: &Widgets, model: &mut Timeline, a: &Action) -> Result<(), Error> {
         if a.event == "drag-start" {
             let Some(h) = self.graph.handles.iter().find(|h| h.node == a.node) else { return Ok(()) };
             let Some(c) = self.graph.curves.get(h.curve) else { return Ok(()) };
-            let prop = &mut model.tracks[c.track].properties[c.prop];
-            let Some(i) = prop.key_by_id(h.id) else { return Ok(()) };
-            // keeps the shape: the handle it had becomes its own
-            if h.out { prop.set_interp(i, None, Some(Interp::Bezier)) } else { prop.set_interp(i, Some(Interp::Bezier), None) }
-            let key = &prop.keys()[i];
-            let from = if h.out { key.handle_out } else { key.handle_in };
-            self.drag = Some(Drag::Handle(HandleDrag { track: c.track, prop: c.prop, dim: c.dim, id: h.id, out: h.out, from }));
+            let prop = &model.tracks[c.track].properties[c.prop];
+            let (Some(i), out) = (prop.key_by_id(h.id), h.out) else { return Ok(()) };
+            let (Some(from), ease) = (prop.handle(i, out), prop.ease(i, out)) else { return Ok(()) };
+            let span = prop.keys()[if out { i + 1 } else { i - 1 }].time - prop.keys()[i].time;
+            // Alt breaks the tangent, as in After Effects
+            let link = !a.mods.alt && prop.linked(i);
+            let drag = HandleDrag { track: c.track, prop: c.prop, dim: c.dim, id: h.id, out, link, from, ease, span };
+            self.begin_edit(model, "timeline.undo.change-handle", &[Target::Property(c.track, c.prop)]);
+            self.drag = Some(Drag::Handle(drag));
         }
         let Some(Drag::Handle(d)) = &self.drag else { return Ok(()) };
-        let (track, prop_index, dim, id, out, from) = (d.track, d.prop, d.dim, d.id, d.out, d.from);
-        if matches!(a.event, "drag-end" | "drag-cancel") {
+        let (track, prop_index) = (d.track, d.prop);
+        if a.event == "drag-cancel" {
             self.drag = None;
-        }
-        let mut handle = from;
-        if a.event != "drag-cancel" {
-            let view = self.view_rect(ui);
-            handle.dt += a.dx as f64 / self.pixels_per_frame(ui);
-            handle.dv[dim] -= a.dy as f64 / view.height.max(1.0) as f64 * (self.graph.values.1 - self.graph.values.0);
-        }
-        // an out handle points forward in time, an in handle back
-        handle.dt = if out { handle.dt.max(0.0) } else { handle.dt.min(0.0) };
-        let prop = &mut model.tracks[track].properties[prop_index];
-        let Some(i) = prop.key_by_id(id) else { return Ok(()) };
-        let key = &mut prop.keys_mut()[i];
-        if out {
-            key.handle_out = handle;
+            self.cancel_edit(model);
         } else {
-            key.handle_in = handle;
+            let frames = self.drag_frames(ui, a);
+            let value = -(a.dy as f64) / self.view_rect(ui).height.max(1.0) as f64 * (self.graph.values.1 - self.graph.values.0);
+            let prop = &mut model.tracks[track].properties[prop_index];
+            let Some(i) = prop.key_by_id(d.id) else { return Ok(()) };
+            match (self.graph.kind, d.ease) {
+                (GraphKind::Speed, Some(e)) => {
+                    // the influence grows when the handle moves away from its key
+                    let influence = e.influence + frames / d.span;
+                    prop.set_ease(i, d.out, Ease { speed: e.speed + value, influence }, d.link);
+                }
+                _ => prop.set_handle(i, d.out, d.dim, (d.from.dt[d.dim] + frames, d.from.dv[d.dim] + value), d.link),
+            }
+            if a.event == "drag-end" {
+                self.drag = None;
+                self.end_edit(model);
+            }
         }
         self.event(Event::KeysChanged);
         self.keys_changed(ui, widgets, model, &[(track, prop_index)])
@@ -344,23 +407,10 @@ impl TimelineView {
         // the curves
         for c in &self.graph.curves {
             let prop = &model.tracks[c.track].properties[c.prop];
-            let keys = prop.keys();
-            let (Some(first), Some(last)) = (keys.first(), keys.last()) else { continue };
-            // flat before the first key and after the last one
-            d.move_to(x(first.time).min(0.0), y(first.value[c.dim])).line_to(x(first.time), y(first.value[c.dim]));
-            for i in 0..keys.len() - 1 {
-                let Some(s) = prop.segment(i) else { continue };
-                let (v0, v1) = (s.v0[c.dim], s.v1[c.dim]);
-                if s.t1 < start || s.t0 > end {
-                    // out of view: only go to its end
-                    d.move_to(x(s.t1), y(v1));
-                } else if s.hold {
-                    d.line_to(x(s.t1), y(v0)).line_to(x(s.t1), y(v1));
-                } else {
-                    d.cubic_to(x(s.t0 + s.out.dt), y(v0 + s.out.dv[c.dim]), x(s.t1 + s.inn.dt), y(v1 + s.inn.dv[c.dim]), x(s.t1), y(v1));
-                }
+            match self.graph.kind {
+                GraphKind::Value => value_path(&mut d, prop, c.dim, (start, end), w, &x, &y),
+                GraphKind::Speed => speed_path(&mut d, prop, (start, end), w, &x, &y),
             }
-            d.line_to(x(last.time).max(w), y(last.value[c.dim]));
             d.stroke(colors.curves[c.color], 1.6);
         }
         // the lines from selected keys to their handles
@@ -369,8 +419,10 @@ impl TimelineView {
             let Some(c) = self.graph.curves.get(handle.curve) else { continue };
             let prop = &model.tracks[c.track].properties[c.prop];
             let Some(i) = prop.key_by_id(handle.id) else { continue };
-            let (Some(off), key) = (prop.handle(i, handle.out), &prop.keys()[i]) else { continue };
-            d.move_to(x(key.time), y(key.value[c.dim])).line_to(x(key.time + off.dt), y(key.value[c.dim] + off.dv[c.dim]));
+            let Some((time, to)) = self.graph.handle_point(prop, i, handle.out, c.dim) else { continue };
+            // the speed graph: a level line at the speed of that side
+            let from = if self.graph.kind == GraphKind::Speed { to } else { prop.keys()[i].value[c.dim] };
+            d.move_to(x(prop.keys()[i].time), y(from)).line_to(x(time), y(to));
             any = true;
         }
         if any {
@@ -401,4 +453,45 @@ impl TimelineView {
         }
         Ok(())
     }
+}
+
+/// The value curve of value `dim`: flat before the first key and after the
+/// last one, the bezier segments between.
+fn value_path(d: &mut Drawing, prop: &Property, dim: usize, (start, end): (f64, f64), w: f32, x: &dyn Fn(f64) -> f32, y: &dyn Fn(f64) -> f32) {
+    let keys = prop.keys();
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return };
+    d.move_to(x(first.time).min(0.0), y(first.value[dim])).line_to(x(first.time), y(first.value[dim]));
+    for i in 0..keys.len() - 1 {
+        let Some(s) = prop.segment(i) else { continue };
+        let (t, v) = s.points(dim);
+        if s.t1 < start || s.t0 > end {
+            // out of view: only go to its end
+            d.move_to(x(t[3]), y(v[3]));
+        } else if s.hold {
+            d.line_to(x(t[3]), y(v[0])).line_to(x(t[3]), y(v[3]));
+        } else {
+            d.cubic_to(x(t[1]), y(v[1]), x(t[2]), y(v[2]), x(t[3]), y(v[3]));
+        }
+    }
+    d.line_to(x(last.time).max(w), y(last.value[dim]));
+}
+
+/// The speed curve of a property: zero outside the keys, sampled every few
+/// pixels inside each segment in view. The speed can jump at a key (a
+/// broken tangent, a hold): the line goes straight up or down there.
+fn speed_path(d: &mut Drawing, prop: &Property, (start, end): (f64, f64), w: f32, x: &dyn Fn(f64) -> f32, y: &dyn Fn(f64) -> f32) {
+    let keys = prop.keys();
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else { return };
+    d.move_to(x(first.time).min(0.0), y(0.0)).line_to(x(first.time), y(0.0));
+    for i in 0..keys.len() - 1 {
+        let Some(s) = prop.segment(i).filter(|s| s.t1 >= start && s.t0 <= end) else { continue };
+        let (from, to) = (s.t0.max(start), s.t1.min(end));
+        let steps = ((x(to) - x(from)) / SPEED_STEP).ceil().clamp(1.0, 2000.0) as usize;
+        for k in 0..=steps {
+            let t = from + (to - from) * k as f64 / steps as f64;
+            let p = (x(t), y(prop.speed_of(&s.velocity(t, prop.dims))));
+            if k == 0 && s.t0 < start { d.move_to(p.0, p.1) } else { d.line_to(p.0, p.1) };
+        }
+    }
+    d.line_to(x(last.time), y(0.0)).line_to(x(last.time).max(w), y(0.0));
 }

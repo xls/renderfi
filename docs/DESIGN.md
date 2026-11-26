@@ -744,7 +744,27 @@ size.
   ease, hold, auto bezier) and bezier handles. `Property::evaluate(time)`
   gives the values; every interpolation is a cubic bezier segment with
   handles that follow from its kind, so the curve drawn in the graph is
-  exactly the curve evaluated.
+  exactly the curve evaluated. A handle has a time offset per value, so
+  the x and y of a Position ease on their own. A key can be continuous
+  (its two handles on one line) or broken. The model also gives the
+  velocity (`Property::velocity`, `speed`) and the speed and influence of
+  each key side (`ease`, `set_ease`), the numbers of After Effects'
+  Keyframe Velocity dialog.
+- **Two graphs.** The value graph shows a curve per value with bezier
+  handles; the speed graph a curve per property (sampled every 3 pixels
+  of the part in view) whose handles set speed (up and down) and
+  influence (sideways). On a continuous, easy ease or auto bezier key the
+  other handle follows; Alt breaks the tangent, as in After Effects.
+- **Undo is values.** Every change is also sent once as an
+  `Event::Edit`: the state before and after of the parts it touched (the
+  keys of a property, a track's times and switches, the work area and
+  markers). A drag is one edit, sent when it ends; Escape reverts it. The
+  app keeps edits on its own stack (the modeler wraps them in an
+  rf-app-kit `Command`), so rf-timeline needs no undo crate.
+- **Dragging past the edge scrolls.** Drags in time keep the frame under
+  the pointer when they began and follow the frame under the pointer
+  now, so `frame` can pan the axis (faster the further out the pointer
+  is) and send the same drag again.
 - **View.** `TimelineView` builds the nodes for a model and edits the
   model on input. Like `Widgets` it has `input`, `handle` and `frame`,
   and it reports what happened as events (playhead, keys, selection...).
