@@ -41,6 +41,7 @@ dependencies = [
  "rf-platform",
  "rf-render",
  "rf-svg",
+ "rf-testkit",
  "rf-text",
  "rf-timeline",
  "rf-trace",

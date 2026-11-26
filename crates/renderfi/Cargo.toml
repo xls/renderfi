@@ -30,3 +30,5 @@ rf-timeline = { path = "../rf-timeline" }
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }
 rf-vulkan = { path = "../rf-vulkan" }
+# The UI test driver (golden and modeler tests).
+rf-testkit = { path = "../rf-testkit" }

@@ -18,8 +18,8 @@
 //! app.expect_action("file.save");
 //!
 //! app.click(css("#snap"));
-//! app.expect(&css("#snap")).checked();
-//! app.expect(&text("Snap")).visible();
+//! app.expect(css("#snap")).checked();
+//! app.expect(text("Snap")).visible();
 //! ```
 //!
 //! - **Locators** ([`css`], [`role`], [`text`], [`id`], [`node`]) describe

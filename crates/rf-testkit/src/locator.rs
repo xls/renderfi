@@ -207,6 +207,12 @@ impl Locator {
     }
 }
 
+impl From<&Locator> for Locator {
+    fn from(l: &Locator) -> Locator {
+        l.clone()
+    }
+}
+
 /// `css(".row").nth(2) >> role("button").name("Save")`
 impl fmt::Display for Locator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

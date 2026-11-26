@@ -134,11 +134,11 @@ fn a_user_cannot_click_disabled_hidden_or_covered_elements() {
 #[test]
 fn hover_changes_the_computed_style() {
     let mut app = app();
-    app.expect(&id("ok")).computed("background-color", "#383b42");
+    app.expect(id("ok")).computed("background-color", "#383b42");
     app.hover(id("ok"));
-    app.expect(&id("ok")).computed("background-color", "#556677").computed("padding", "2 10");
+    app.expect(id("ok")).computed("background-color", "#556677").computed("padding", "2 10");
     assert_eq!(app.computed(&id("ok"), "color"), Value::Color(0xFFE0_E0E0), "inherited");
-    let msg = failure(|| _ = app.expect(&id("ok")).computed("background-color", "red"));
+    let msg = failure(|| _ = app.expect(id("ok")).computed("background-color", "red"));
     assert!(msg.contains("background-color is #556677ff, want #ff0000ff"), "{msg}");
 }
 
@@ -160,9 +160,9 @@ fn offsets_drags_and_the_wheel() {
 fn elements_out_of_view_are_scrolled_into_view() {
     let mut app = app();
     assert!(!app.is_visible(&text("Item 15")));
-    app.expect(&text("Item 15")).hidden();
+    app.expect(text("Item 15")).hidden();
     assert!(app.click(text("Item 15")).has("item.15"));
-    app.expect(&text("Item 15")).visible();
+    app.expect(text("Item 15")).visible();
     let list = app.node(&id("list"));
     assert!(app.ui.scroll_offset(list).1 > 0.0);
 }
@@ -173,41 +173,41 @@ fn elements_out_of_view_are_scrolled_into_view() {
 fn fill_type_and_keys() {
     let mut app = app();
     app.fill(id("name"), "Cube");
-    app.expect(&id("name")).value("Cube").focused();
+    app.expect(id("name")).value("Cube").focused();
     app.type_text(" 2");
-    app.expect(&id("name")).value("Cube 2");
+    app.expect(id("name")).value("Cube 2");
     app.press("Ctrl+a");
     app.press("Backspace");
-    app.expect(&id("name")).value("");
+    app.expect(id("name")).value("");
     // a number-field: click to type, Enter to take it
     app.fill(id("count"), "5");
     let a = app.press("Enter");
     a.expect_event("count", "change");
-    app.expect(&id("count")).value("5");
+    app.expect(id("count")).value("5");
     // Tab moves the focus on
     app.focus(&id("name"));
     app.tab();
-    app.expect(&id("snap")).focused();
+    app.expect(id("snap")).focused();
     app.key(Key::Char(' '));
-    app.expect(&id("snap")).checked();
+    app.expect(id("snap")).checked();
     app.shift_tab();
-    app.expect(&id("name")).focused();
+    app.expect(id("name")).focused();
 }
 
 #[test]
 fn menus_open_and_choose() {
     let mut app = app();
-    app.expect(&role("menuitem").name_contains("Save")).hidden();
+    app.expect(role("menuitem").name_contains("Save")).hidden();
     app.click(role("menuitem").name("File"));
-    app.expect(&role("menuitem").name("Save Ctrl+S")).visible().enabled();
-    app.expect(&role("menuitem").name("Off")).disabled();
+    app.expect(role("menuitem").name("Save Ctrl+S")).visible().enabled();
+    app.expect(role("menuitem").name("Off")).disabled();
     app.click(role("menuitem").name_contains("Save"));
     app.expect_action("file.save");
-    app.expect(&role("menuitem").name_contains("Save")).hidden();
+    app.expect(role("menuitem").name_contains("Save")).hidden();
     // the shortcut does the same
     app.press("Ctrl+S").expect("file.save");
     app.click(css("#snap"));
-    app.expect(&css("#snap")).checked().accessible("checkbox", "Snap");
+    app.expect(css("#snap")).checked().accessible("checkbox", "Snap");
     app.expect_action("snap");
 }
 
@@ -235,10 +235,10 @@ fn wait_for_and_settle_move_the_fake_clock() {
 fn a_tooltip_shows_after_settle() {
     let mut app = TestApp::markup(r#"<box style="padding: 20"><button id="b" tooltip="Help text" style="width: 50; height: 20"/></box>"#, SIZE);
     app.hover(id("b"));
-    app.expect(&role("tooltip")).hidden();
+    app.expect(role("tooltip")).hidden();
     let took = app.settle();
     assert!(took >= rf_widgets::TOOLTIP_DELAY, "{took}");
-    app.expect(&role("tooltip")).visible().text("Help text");
+    app.expect(role("tooltip")).visible().text("Help text");
 }
 
 #[test]

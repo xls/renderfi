@@ -743,9 +743,9 @@ impl<D: Driver> TestApp<D> {
 
     // ---- checks -------------------------------------------------------------------
 
-    /// Assertions about what `loc` finds: `app.expect(&css("#ok")).visible().text("OK")`.
-    pub fn expect(&self, loc: &Locator) -> crate::Expect<'_, D> {
-        crate::Expect::new(self, loc.clone())
+    /// Assertions about what `loc` finds: `app.expect(css("#ok")).visible().text("OK")`.
+    pub fn expect(&self, loc: impl Into<Locator>) -> crate::Expect<'_, D> {
+        crate::Expect::new(self, loc.into())
     }
 
     /// Fails if styling made warnings (unknown properties, bad values) or
