@@ -298,6 +298,54 @@ fn key(ui: &mut Ui, k: Key, mods: Modifiers) -> Vec<Action> {
 }
 
 #[test]
+fn password_fields_show_dots() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "padding: 10; gap: 4").unwrap();
+    let plain = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    let field = ui.add(Some(root), "input", "width: 200; height: 24").unwrap();
+    ui.set(field, "password", true).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let none = Modifiers::default();
+    let caret_x = |ui: &mut Ui, node, text: &str| {
+        ui.focus(Some(node));
+        ui.set(node, "text", text).unwrap();
+        ui.update(300.0, 100.0);
+        key(ui, Key::End, none);
+        ui.update(300.0, 100.0);
+        ui.ime_area().unwrap().x
+    };
+    // every character is one dot: a text of wide letters ends where one of thin letters does
+    let (wide, thin) = (caret_x(&mut ui, field, "WWWW"), caret_x(&mut ui, field, "iiii"));
+    assert_eq!(wide, thin);
+    assert!(caret_x(&mut ui, plain, "WWWW") > caret_x(&mut ui, plain, "iiii"));
+
+    // editing works on the real text (é is two bytes, one dot)
+    caret_x(&mut ui, field, "pässwort");
+    key(&mut ui, Key::Left, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("pässwot"));
+    key(&mut ui, Key::Home, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Right, none);
+    key(&mut ui, Key::Backspace, none);
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("psswot"));
+    // a click lands between two characters
+    let r = ui.layout(field).unwrap().content;
+    ui.input(Input::PointerDown { x: r.x + r.width - 2.0, y: r.y + 5.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerUp { x: r.x + r.width - 2.0, y: r.y + 5.0, button: PointerButton::Primary });
+    ui.input(Input::Text("!".into()));
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("psswot!"));
+
+    // the text is never copied, and screen readers hear dots
+    key(&mut ui, Key::Char('a'), Modifiers { ctrl: true, ..none });
+    assert_eq!(ui.selection().map(|s| (s.1, s.2)), Some((0, 7)));
+    assert_eq!(ui.selected_text(), None);
+    ui.update(300.0, 100.0);
+    assert!(ui.dump_accessibility().contains("textbox value=\"\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\""), "{}", ui.dump_accessibility());
+}
+
+#[test]
 fn text_field_editing() {
     let mut ui = Ui::with_threads(1);
     let root = ui.add(None, "box", "padding: 10").unwrap();
