@@ -128,7 +128,7 @@ typedef enum RfActionEvent {
     RF_ACTION_PRESS = 1, /* on-press */
     RF_ACTION_RELEASE = 2, /* on-release */
     RF_ACTION_CHANGE = 3, /* on-change (input edited) */
-    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input) */
+    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input, Ctrl+Enter in a textarea) */
     RF_ACTION_DRAG_START = 5, /* on-drag: the pointer moved 4 px while pressed */
     RF_ACTION_DRAG = 6, /* on-drag: the pointer moved during a drag */
     RF_ACTION_DRAG_END = 7, /* on-drag: the button was released; target is the drop target */

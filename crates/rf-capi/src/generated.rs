@@ -124,7 +124,7 @@ pub const RF_ACTION_PRESS: RfActionEvent = 1;
 pub const RF_ACTION_RELEASE: RfActionEvent = 2;
 /// on-change (input edited)
 pub const RF_ACTION_CHANGE: RfActionEvent = 3;
-/// on-submit (Enter in an input)
+/// on-submit (Enter in an input, Ctrl+Enter in a textarea)
 pub const RF_ACTION_SUBMIT: RfActionEvent = 4;
 /// on-drag: the pointer moved 4 px while pressed
 pub const RF_ACTION_DRAG_START: RfActionEvent = 5;

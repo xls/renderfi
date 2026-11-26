@@ -6,6 +6,8 @@
 //!   line breaking, alignment, hit testing and caret positions.
 //! - [`layout_inline`]: the same, with boxes ([`InlineBox`]) that flow in the
 //!   text like words (HTML `inline-block`: buttons, key caps, icons).
+//! - [`TextBlock`]: one layout per paragraph, stacked (text fields: an edit
+//!   lays out one paragraph again, and painting skips what is out of view).
 //!
 //! Rasterization is NOT done here: the renderer turns outlines from
 //! [`Font::outline`] into paths (fatmap on the CPU, atlases for GPUs).
@@ -15,6 +17,9 @@
 
 use std::sync::Arc;
 
+pub use block::{BlockLine, Paragraph, TextBlock};
+
+mod block;
 mod cff;
 mod font;
 mod glyf;

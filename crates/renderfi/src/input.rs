@@ -111,8 +111,15 @@ pub(crate) struct InputState {
     pub states: HashMap<NodeId, u32>,
     /// Scroll offset per scroll container.
     pub scroll: HashMap<NodeId, (f32, f32)>,
-    /// The input being edited.
+    /// The field (input, textarea) being edited.
     pub edit: Option<crate::edit::EditState>,
+    /// Undo history per field.
+    pub history: HashMap<NodeId, crate::edit::History>,
+    /// The last press on a field: (field, click count, time, position),
+    /// for double and triple clicks.
+    pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
+    /// A drag selection is scrolling its field: the time of the last step.
+    pub autoscroll: Option<f64>,
     /// IME composition shown in the edited field.
     pub preedit: String,
     /// A splitter being dragged.
@@ -130,9 +137,9 @@ pub(crate) struct InputState {
 }
 
 /// Distance the pointer must move while pressed before a drag starts.
-const DRAG_THRESHOLD: f32 = 4.0;
+pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
 /// Most time between the two clicks of a double-click (seconds).
-const DOUBLE_CLICK_TIME: f64 = 0.4;
+pub(crate) const DOUBLE_CLICK_TIME: f64 = 0.4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SplitDrag {
@@ -238,6 +245,8 @@ impl Ui {
                 actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
+            // a textarea with tab-inserts types the tab
+            Input::Key { key: Key::Tab, pressed: true, mods } if !mods.shift && !mods.ctrl && self.tab_inserts() => actions.extend(self.edit_key(&Key::Tab, mods)),
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
             Input::Key { key, pressed: true, mods } if self.input.edit.is_some() => actions.extend(self.edit_key(&key, mods)),
             Input::Key { key, pressed: true, mods } => {
@@ -353,7 +362,8 @@ impl Ui {
     }
 
     /// Give `node` the keyboard focus (None clears it). An input starts
-    /// editing with its whole text selected.
+    /// editing with its whole text selected, a textarea with the caret at
+    /// its start.
     pub fn focus(&mut self, node: Option<NodeId>) {
         self.set_focus(node);
         match node.filter(|&n| self.is_input(n)) {
