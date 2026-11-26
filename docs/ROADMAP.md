@@ -19,9 +19,10 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Static and dynamic linking of every system library (`rf-syslib`) | in progress |
 | OS drag and drop, multiple windows, popup windows, clipboard formats | in progress |
 | System appearance (dark/light, accent, reduced motion, high contrast) | in progress |
-| File open/save dialogs (xdg-desktop-portal, IFileDialog, NSOpenPanel) | planned (needs rf-dbus on Linux: done) |
-| Notifications, tray / status icon, badges | planned |
-| Single instance, deep links / URL schemes, file associations | planned |
+| File open/save dialogs (xdg-desktop-portal, IFileDialog, NSOpenPanel): `rf-services` | done on Linux; Windows and macOS type-checked |
+| Notifications (`rf-services`) | done on Linux; Windows balloons and macOS type-checked; Windows toasts later |
+| Tray / status icon, badges | planned |
+| Single instance, deep links / URL schemes, file associations, open URLs (`rf-services`) | done on Linux; Windows and macOS type-checked; macOS `openURLs:` needs the AppKit platform layer |
 | Printing (portal, Win32 print, NSPrintOperation) | later |
 | Power, battery, network state, idle/lock events | later |
 | Screen-reader bridges: AT-SPI (Linux) | done |

@@ -177,6 +177,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
+| [charts-and-markdown.md](charts-and-markdown.md) | `rf-charts` (line, area, bar, scatter, pie and sparkline charts, a million points) and `rf-markdown` (a Markdown viewer) |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [app-kit.md](app-kit.md) | `rf-app-kit`: undo and redo, form validation; numbers and dates in the user's language |
@@ -186,6 +187,7 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 | [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
+| [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
 More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm` and `crates/rf-term` (a terminal emulator).

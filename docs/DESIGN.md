@@ -40,6 +40,8 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-markup     HTML/CSS subset (milestone 2)
   rf-widgets    dock, tree, list, forms… built on the public API only
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
+  rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
+  rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -48,6 +50,7 @@ rf-render       display list → backend
 ───────────────────────────────────────────────────────────────────────────
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
+rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -345,6 +348,61 @@ UI.
   Setting a slider's value or the caret from the screen reader is not
   done yet (keys work). Tests run on a private `dbus-daemon`, never on the
   user's session bus.
+
+### 2.4.5 Desktop services (`rf-services`)
+
+File dialogs, notifications, single instance, URL schemes and file types,
+and opening URLs and files with the default app.
+
+- **One async API.** A call starts the work and returns a `RequestId`;
+  the answer is an `Event` in a queue (`Services::take_events`), and a
+  wake callback runs (rf-app connects it to the platform `Waker`). The
+  UI thread never waits: the Linux backend talks D-Bus on its own
+  threads, Windows runs each dialog on a worker thread in a COM
+  apartment, macOS uses completion blocks on the main thread.
+- **Nothing runs until used.** `Services::new` makes a channel. The
+  first call that needs the OS starts the backend.
+- **Shape.** The public types are the same on every OS (`ParentWindow`
+  has a variant per OS). Each OS is one module in
+  `rf-services/src/backend/`, behind one `#[cfg]`, implementing one
+  private trait (`Backend`: dialog, notify, close, open), plus the single
+  instance transport and the install helper.
+- **Linux.** xdg-desktop-portal over rf-dbus: `FileChooser` and
+  `OpenURI` with the Request/Response pattern (a `handle_token` fixes the
+  request object's path; one match rule, added before any call, covers
+  all answers). `xdg-open` (no shell) when the portal is missing or
+  refuses. Notifications through `org.freedesktop.Notifications`, or
+  the portal's `Notification` in a Flatpak. The dialog parent is
+  `x11:<id>`; Wayland needs an `xdg_foreign` handle that rf-platform does
+  not export yet.
+- **Windows.** `IFileOpenDialog`/`IFileSaveDialog` by hand-declared COM
+  tables, `ShellExecuteW`, tray balloons (`Shell_NotifyIconW`). Real
+  toasts are a TODO: they need an AppUserModelID with a Start menu
+  shortcut and WinRT (`ToastNotificationManager`) by hand.
+- **macOS.** `NSOpenPanel`/`NSSavePanel` as sheets,
+  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through a
+  small Objective-C helper with a hand-made block ABI. Public APIs only;
+  panels give sandboxed apps access to the chosen files. Security-scoped
+  bookmarks (to keep that access after a restart) are documented, not
+  wrapped yet.
+- **Single instance.** Unix: a `flock`ed lock file and a socket in
+  `$XDG_RUNTIME_DIR`; the lock makes it free of races and stale sockets
+  harmless. Windows: a named mutex and a named pipe. A second launch
+  sends its arguments and working folder and exits; the first gets
+  `Event::Launch` (with the URLs and files found in the arguments). On
+  macOS a bundle is single instance already: the platform layer's
+  application delegate passes `application:openURLs:` on with
+  `Handle::send(Event::Launch(..))`.
+- **URL schemes and file types.** `register` is an explicit install
+  helper: a `.desktop` file, `mimeapps.list` and a shared-mime-info
+  package on Linux, keys under `HKCU\Software\Classes` on Windows, the
+  bundle's `Info.plist` on macOS.
+- **Safety.** `open_url` only opens the schemes the app allows (`http`,
+  `https`, `mailto`, `file` by default).
+- **Tests** run on a private `dbus-daemon` with fake portal and
+  notification services written in the test, single instance in a
+  temporary runtime folder, registration into temporary XDG folders.
+  Windows and macOS are type-checked.
 
 ### 2.4.4 Native widgets
 
@@ -646,6 +704,32 @@ next step for the core.
   handles input itself, for content too large or too free for nodes.
 
 Guide: `docs/guide/widgets.md`, "Composite widgets".
+### 2.9 UI tests (rf-testkit)
+
+`rf-testkit` drives an app in tests like a user, in the spirit of
+Playwright (guide: docs/guide/testing.md):
+
+- A `TestApp` holds a `Ui` and the app's parts behind a small `Driver`
+  trait (input, frame, handle, wake time), with a fixed size and a fake
+  clock. `Widgets` and `Dock` are drivers; tuples combine them. A frame
+  is update plus driver rounds until nothing changes, so tests are
+  deterministic. Nothing touches the desktop, the mouse or the clipboard.
+- Locators (`css`, `role` + name, `text`, `id`) are descriptions,
+  resolved at each use. CSS matching is the frame's own (`Ui::select`),
+  roles and names come from the accessibility tree.
+- Actions aim at the visible centre of the element and fail when a user
+  could not do the same (hidden, disabled, covered); scrolled-away
+  elements are scrolled into view. `opacity: 0` counts as visible, as in
+  browser tools, so fading popups can be used.
+- `wait_for` and `settle` move the fake clock; image decoding gets real
+  time while the clock waits.
+- Checks read state through public queries (`Ui::computed`,
+  `Ui::text_content`, the accessibility tree), and failure messages show
+  the tree around the element.
+- Goldens: text dumps, pixel hashes and PNGs with a tolerance and a diff
+  image; `RF_BLESS=1` stores new ones. The modeler golden tests use them.
+- A `Recorder` writes a live app's input as a script for `replay`
+  (`RF_RECORD=file` in the modeler).
 
 ## 3. The C ABI and the spec
 

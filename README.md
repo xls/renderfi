@@ -22,6 +22,8 @@ RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference re
 cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
 cargo run --release -p renderfi --example viewport3d    # a CPU 3D view inside a UI -> out/viewport3d.png
 cargo run --release -p rf-timeline --example timeline   # the timeline editor: PNGs of both modes, timings
+cargo run --release -p rf-charts --example charts       # every chart kind, dark and light, and 1M points zoomed
+cargo run --release -p rf-markdown --example markdown   # the guide's README as Markdown, and a 5,000-line edit timing
 cargo run --release -p rf-platform --example window     # raw window + input test
 cargo run --release -p vterm                            # a terminal emulator running your shell
 cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
@@ -114,6 +116,8 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
 | `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, time ruler, tooltip |
 | `crates/rf-timeline` | a timeline editor on rf-widgets: a data model with keyframe evaluation, layers and keys, a graph editor, audio waveforms, video film strips |
+| `crates/rf-charts` | `<chart>`: line, area, bar, stacked bar, scatter, pie, donut and sparkline charts; zoom, tooltips, a million points per series |
+| `crates/rf-markdown` | `<markdown>`: a CommonMark subset parser and a viewer that rebuilds only the changed blocks |
 | `apps/modeler` | the modeler demo app |
 | `crates/rf-term` | terminal emulation: VT parser, screen model, key encoding, Linux pty |
 | `crates/rf-app` | glue for apps in a native window: Vulkan with CPU fallback, input mapping |
