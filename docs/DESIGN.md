@@ -101,8 +101,12 @@ Creating and modifying widgets at runtime does not mean every widget is locked.
   be readable from other threads.
 - **Resources** (fonts, images, paths) are immutable and reference counted, so
   any thread can share them.
-- **The type registry** is copy-on-write. Hot reload replaces a type at a frame
-  boundary and keeps its id.
+- **The type registry** is copy-on-write. Only the owner thread registers
+  types; after each registration it publishes a new snapshot that every
+  thread reads (`Remote::registry`, `Remote::find_type`). So a worker can
+  create nodes of any type registered so far (`rfCreateNode`, `rfFindType`
+  and the other reflection functions see the same snapshot). Hot reload
+  replaces a type at a frame boundary and keeps its id.
 - **Inside a frame** the work is parallel: after changes are applied the tree is
   read-only, so styles, text, layout and paint recording can run on workers
   without locks. fatmap already renders deterministically on all cores.
@@ -297,18 +301,37 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   Other threads reach a widget through properties (`Remote`, `Transaction`,
   `DataSender`), which land at the frame boundary as "properties changed".
   Instances are `Send` because a `Ui` can move to another thread.
-- **Children: simple form now.** A native widget may have child nodes. The
+- **Children.** A native widget may have child nodes. By default the
   engine lays them out by the node's `display`, paints them over the
-  widget's drawing and gives them their own input. Letting the widget place
-  its children (a layout callback) comes later, when a widget needs it.
+  widget's drawing and gives them their own input. A widget that says so
+  (`places_children`, a `layout` callback in C) places them itself: for the
+  normal layout it is then a leaf whose `measure` may ask the children for
+  their sizes (`rf_layout::measure_node`), and after the layout pass it
+  gives each child a rectangle in local coordinates. The engine lays out
+  each child's subtree for that size (`rf_layout::compute_layout_sized`),
+  parents first, so such widgets nest. Children that are not placed are
+  hidden. Everything after layout (paint, hit testing, focus,
+  accessibility, scrolling) sees ordinary node boxes. A size that depends
+  on children is measured again in every layout pass.
+- **Input method.** A widget that edits text gives its caret area
+  (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
+  scrolling and transforms, the opposite way of pointer events.
+- **Text.** `TextLayout` wraps shaped text from the engine's cache: size,
+  lines, caret for an offset, offset for a point, selection rectangles
+  (the same code as text fields use).
 - **C and C++.** The spec has `callback` blocks (function pointer types).
   The table of callbacks is a struct chained through `pNext`; the context,
-  painter and access builder are handles valid during one callback. The
-  C++ wrapper makes a base class with virtual methods from the table.
-  Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
-- **Not yet:** a layout callback for children; the caret area of an input
-  method for native text editors; text layout handles in C (C can measure
-  text, not hit test it).
+  painter, children and access builder are handles valid during one
+  callback. A text layout (`RfTextLayout`) belongs to the `RfWidget` that
+  made it and ends with the callback too: no release call, nothing to
+  leak, and a layout never outlives fonts or the cache; making it again is
+  a cache lookup. The C++ wrapper makes a base class with virtual methods
+  from the table and a class per handle.
+- **Python.** The generated module has a helper (`rf.NativeWidget`,
+  `rf.register_native_widget`, wrappers for the handles; the source is
+  `crates/rf-gen/src/native_widget.py`). It keeps the ctypes callbacks and
+  the instances alive and stops exceptions at the boundary.
+  `examples/python/widget.py` is the tested example.
 
 Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
 `cargo run --release -p rf-vulkan --example native_stress`):

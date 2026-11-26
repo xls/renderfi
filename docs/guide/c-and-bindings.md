@@ -222,6 +222,8 @@ static void* worker(void* p) {
 }
 ```
 
+A type registered with `rfRegisterType` is known on every thread from then on: a worker can `rfCreateNode` it and read it with `rfFindType`, `rfEnumerateTypes`, `rfGetTypeInfo` and `rfGetPropertyInfo`. Registering itself is an owner-thread call (`RF_ERROR_WRONG_THREAD` elsewhere). `examples/c/hello.c` does this.
+
 Render targets, image files and your own widget type:
 
 ```c
@@ -405,6 +407,7 @@ Build and run: `scripts/build_cpp_example.sh` for `examples/cpp/hello.cpp`, or `
 
 - Strings are UTF-8 pointer + length. Keep the Python `bytes` alive while the pointer is used (the code below keeps them in a list).
 - Check every result: a negative number is an error.
+- A widget drawn and driven by Python: `rf.NativeWidget` and `rf.register_native_widget`, see [native-widgets.md](native-widgets.md#python).
 
 ```python
 # from: examples/python/guide.py#py-helpers

@@ -347,7 +347,7 @@ The `guide_app` `app` listing above has all three.
 Input methods write Chinese, Japanese, Korean and more. They are off until a text field is edited:
 
 - Each frame: `window.set_ime_allowed(ui.editing().is_some())`.
-- `ui.ime_area()` is the caret rectangle. Pass it to `window.set_ime_cursor_area(x, y, w, h)` so the candidate list appears next to it.
+- `ui.ime_area()` is the caret rectangle (of the edited text field, or the one a focused native widget gave with `set_ime_area`). Pass it to `window.set_ime_cursor_area(x, y, w, h)` so the candidate list appears next to it.
 - The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
 - When the user commits, `ImePreedit` with empty text comes first, then `Text`.
 
@@ -355,7 +355,7 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.
 - **Other threads** change the UI through queues. Changes are applied in order, at the next `ui.update` (a frame boundary).
-  - `ui.remote()` gives a `Remote` (`Clone + Send + Sync`). `remote.transaction()` makes a `Transaction`: `create`, `set`, `append_child`, `insert_child`, `detach`, `destroy`, `set_root`. `commit()` queues all of it as one unit, so no frame shows half a panel. A node's handle is valid as soon as `create` returns, even before it exists.
+  - `ui.remote()` gives a `Remote` (`Clone + Send + Sync`). `remote.transaction()` makes a `Transaction`: `create`, `set`, `append_child`, `insert_child`, `detach`, `destroy`, `set_root`. `commit()` queues all of it as one unit, so no frame shows half a panel. A node's handle is valid as soon as `create` returns, even before it exists. A `Remote` sees every type registered so far, also those registered at runtime (`remote.find_type(name)`, `remote.registry()`); registering is for the owner thread.
   - `ui.data_sender()` gives a `DataSender` (`Clone + Send`) with `set(path, value)` and `set_list(path, rows)`.
   - A queued change that fails is reported later: `ui.take_errors()`.
 - **Wake the loop.** A sleeping `wait_events(None)` does not know a thread queued something. Call `platform.waker().wake()` after you send.
