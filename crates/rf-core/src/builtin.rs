@@ -226,6 +226,7 @@ pub const ATOMS: &[&str] = &[
     "contain",
     "cover",
     "fill",
+    "playing",
     "include",
     "canvas",
 ];
@@ -452,8 +453,9 @@ pub mod atoms {
     pub const CONTAIN: Atom = Atom(217);
     pub const COVER: Atom = Atom(218);
     pub const FILL: Atom = Atom(219);
-    pub const INCLUDE: Atom = Atom(220);
-    pub const CANVAS: Atom = Atom(221);
+    pub const PLAYING: Atom = Atom(220);
+    pub const INCLUDE: Atom = Atom(221);
+    pub const CANVAS: Atom = Atom(222);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -666,6 +668,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
             BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
             BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, category: "", doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+            BuiltinProp { name: "playing", kind: PropKind::Bool, default: "true", flags: flags::PAINT, category: "", doc: "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame." },
         ],
     },
     BuiltinType {

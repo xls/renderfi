@@ -1,0 +1,283 @@
+//! Mouse and keyboard messages to events.
+//!
+//! # Keyboard
+//!
+//! Every key press gives two things, like on the other backends:
+//!
+//! - `Event::Key` from `WM_KEYDOWN` / `WM_KEYUP` (and the `SYS` forms,
+//!   which Windows uses while Alt is held): the key, for shortcuts;
+//! - `Event::Text` from `WM_CHAR`: the typed character, for text fields.
+//!   `TranslateMessage` in the message loop makes `WM_CHAR` from key
+//!   presses with the current keyboard layout (dead keys included).
+//!
+//! ## AltGr
+//!
+//! Layouts with an AltGr key (German, French, Polish, ...) use it to type
+//! characters like `@` and `€`. Windows reports AltGr as left Ctrl plus
+//! right Alt: pressing it sends a `VK_CONTROL` message that nobody typed,
+//! then `VK_MENU`. An app that sees Ctrl+Alt+Q would run a shortcut
+//! instead of typing `@`. So:
+//!
+//! - the made-up Ctrl message is dropped (see `is_altgr_ctrl`);
+//! - while AltGr is down, `Modifiers` say neither `ctrl` nor `alt`
+//!   (a real right Ctrl still counts);
+//! - AltGr itself arrives as `Key::Unknown(VK_RMENU)`, not `Key::Alt`.
+//!
+//! # Mouse
+//!
+//! The window captures the mouse while a button is down, so a drag keeps
+//! getting moves (and the button release) outside the window.
+
+use std::cell::Cell;
+
+use super::ffi::*;
+use super::window::WindowState;
+use crate::backend::WHEEL_NOTCH_PX;
+use crate::keysym::is_text;
+use crate::utf16::Utf16Decoder;
+use crate::vkey::{VK_CONTROL, VK_LWIN, VK_MENU, VK_PACKET, VK_PROCESSKEY, VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT, key_from_vk};
+use crate::{Event, Key, Modifiers, MouseButton};
+
+/// `VK_LMENU`: the left Alt key.
+const VK_LMENU: u32 = 0xA4;
+/// Bits of the high word of a key message's `lParam`.
+const KF_EXTENDED: u32 = 0x0100;
+const KF_REPEAT: u32 = 0x4000;
+/// The two extra mouse buttons (back, forward). The numbers are the ones
+/// X11 uses, so apps see the same `MouseButton::Other` on every OS.
+const BUTTON_BACK: u16 = 8;
+const BUTTON_FORWARD: u16 = 9;
+
+/// Input state of one window.
+#[derive(Default)]
+pub struct InputState {
+    /// The app knows the pointer is over the window (it got moves and no
+    /// `PointerLeft` yet).
+    hovered: Cell<bool>,
+    /// We asked Windows for `WM_MOUSELEAVE` (it must be asked again after
+    /// every leave).
+    tracking: Cell<bool>,
+    /// The mouse buttons that are down, as `MK_*` bits.
+    buttons: Cell<WPARAM>,
+    /// Joins the two `WM_CHAR` messages of a character outside the basic
+    /// plane.
+    decoder: Cell<Utf16Decoder>,
+    /// AltGr is down.
+    altgr: Cell<bool>,
+}
+
+impl InputState {
+    pub fn hovered(&self) -> bool {
+        self.hovered.get()
+    }
+}
+
+/// True while the key is down (as of the message being handled).
+fn key_down(vk: u32) -> bool {
+    // SAFETY: reads the thread's keyboard state.
+    unsafe { GetKeyState(vk as i32) < 0 }
+}
+
+impl WindowState {
+    /// The modifier keys held now.
+    pub(super) fn modifiers(&self) -> Modifiers {
+        let altgr = self.input.altgr.get();
+        Modifiers {
+            shift: key_down(VK_SHIFT),
+            // AltGr is Ctrl+Alt for Windows, but neither for the app.
+            ctrl: key_down(if altgr { VK_RCONTROL } else { VK_CONTROL }),
+            alt: key_down(if altgr { VK_LMENU } else { VK_MENU }),
+            logo: key_down(VK_LWIN) || key_down(VK_RWIN),
+        }
+    }
+
+    pub(super) fn input_focus_lost(&self) {
+        // Key releases go to the window that has the focus then.
+        self.input.altgr.set(false);
+        self.input.decoder.set(Utf16Decoder::default());
+    }
+
+    /// True when the `VK_CONTROL` message being handled is the one that
+    /// Windows makes up for AltGr: the next message in the queue is then
+    /// the right Alt key with the same time stamp.
+    fn is_altgr_ctrl(&self) -> bool {
+        let mut next = MSG::default();
+        // SAFETY: looks at the next keyboard message without removing it.
+        unsafe {
+            let time = GetMessageTime() as u32;
+            PeekMessageW(&mut next, self.hwnd(), WM_KEYDOWN, WM_SYSKEYUP, PM_NOREMOVE) != 0
+                && matches!(next.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP)
+                && next.wParam as u32 == VK_MENU
+                && hiword(next.lParam as usize) & KF_EXTENDED != 0
+                && next.time == time
+        }
+    }
+
+    pub(super) fn on_key(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let vk = wparam as u32;
+        let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let flags = hiword(lparam as usize);
+        // The right one of a pair of keys (Ctrl, Alt), or a key of the
+        // block between the letters and the keypad.
+        let extended = flags & KF_EXTENDED != 0;
+        // The `SYS` messages go on to DefWindowProcW (None): it makes
+        // Alt+F4 and Alt+Space work. Plain keys end here.
+        let result = if matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP) { None } else { Some(0) };
+
+        // The input method took the key (its text comes through the IME
+        // messages), or another program injected a character (it comes as
+        // WM_CHAR): there is no key to report.
+        if vk == VK_PROCESSKEY || vk == VK_PACKET {
+            return result;
+        }
+        let mut key = None;
+        if vk == VK_CONTROL && !extended && self.is_altgr_ctrl() {
+            // The made-up half of AltGr. Remember AltGr at the press; the
+            // flag goes away with the release of the Alt half.
+            if pressed {
+                self.input.altgr.set(true);
+            }
+            return result;
+        }
+        if vk == VK_MENU && extended && self.input.altgr.get() {
+            key = Some(Key::Unknown(VK_RMENU));
+            if !pressed {
+                self.input.altgr.set(false);
+            }
+        }
+        let key = key.unwrap_or_else(|| {
+            // The character of the key without modifiers, for shortcuts.
+            // Bit 31 marks a dead key (an accent); the character is in
+            // the low 16 bits.
+            // SAFETY: a plain lookup in the keyboard layout.
+            let base = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) } & 0xFFFF;
+            key_from_vk(vk, char::from_u32(base).filter(|_| base != 0))
+        });
+        let repeat = pressed && flags & KF_REPEAT != 0;
+        // An open menu gets the keys of the focused window.
+        let window = self.shared.key_target(self.id());
+        self.push(Event::Key { window, key, pressed, repeat, mods: self.modifiers() });
+        result
+    }
+
+    pub(super) fn on_char(&self, msg: u32, wparam: WPARAM) -> Option<LRESULT> {
+        match msg {
+            // Alt+letter: no text. Without a menu bar DefWindowProcW
+            // would beep, so the message ends here. Alt+Space goes on: it
+            // opens the window menu.
+            WM_SYSCHAR => return if wparam == ' ' as WPARAM { None } else { Some(0) },
+            // A whole code point, sent by some input tools. The first
+            // message asks whether we take these: yes (1).
+            WM_UNICHAR => {
+                if wparam == UNICODE_NOCHAR {
+                    return Some(1);
+                }
+                self.push_char(char::from_u32(wparam as u32));
+                return Some(0);
+            }
+            _ => {}
+        }
+        // WM_CHAR: one UTF-16 unit.
+        let mut decoder = self.input.decoder.get();
+        let c = decoder.push(wparam as u16);
+        self.input.decoder.set(decoder);
+        self.push_char(c);
+        Some(0)
+    }
+
+    /// Sends a typed character as `Event::Text`. Control codes (Enter is
+    /// `\r`, Ctrl+C is 0x03, ...) are keys, not text.
+    fn push_char(&self, c: Option<char>) {
+        let Some(c) = c else { return };
+        let text = c.to_string();
+        if is_text(&text) {
+            let window = self.shared.key_target(self.id());
+            self.push(Event::Text { window, text });
+        }
+    }
+
+    pub(super) fn on_mouse(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let id = self.id();
+        let input = &self.input;
+        // Client coordinates in device pixels (not for the wheel messages).
+        let (px, py) = (x_lparam(lparam), y_lparam(lparam));
+        let (x, y) = self.to_logical(px, py);
+        match msg {
+            WM_MOUSEMOVE => {
+                // Ask for WM_MOUSELEAVE. Not while a captured drag is
+                // outside the window: the leave would come at once, again
+                // and again.
+                if !input.tracking.get() && self.in_client(px, py) {
+                    let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd(), dwHoverTime: 0 };
+                    // SAFETY: `track` is fully set.
+                    input.tracking.set(unsafe { TrackMouseEvent(&mut track) } != 0);
+                }
+                input.hovered.set(true);
+                self.push(Event::PointerMoved { window: id, x, y });
+            }
+            WM_MOUSELEAVE => {
+                input.tracking.set(false);
+                // During a drag the app keeps the pointer; it leaves when
+                // the last button goes up (below).
+                if input.buttons.get() == 0 && input.hovered.replace(false) {
+                    self.push(Event::PointerLeft { window: id });
+                }
+            }
+            WM_CAPTURECHANGED => {
+                // Somebody else took the mouse (Alt+Tab during a drag, a
+                // system dialog). No button release will come.
+                if lparam != self.hwnd() {
+                    input.buttons.set(0);
+                }
+            }
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                // The high word is the signed rotation: 120 per notch,
+                // smaller steps from precise wheels and touchpads.
+                let notches = hiword(wparam) as u16 as i16 as f32 / WHEEL_DELTA;
+                // Vertical: positive is away from the user, which scrolls
+                // content up (negative dy). Horizontal: positive is right.
+                let (dx, dy) = if msg == WM_MOUSEWHEEL { (0.0, -notches * WHEEL_NOTCH_PX) } else { (notches * WHEEL_NOTCH_PX, 0.0) };
+                self.push(Event::Wheel { window: id, dx, dy, mods: self.modifiers() });
+            }
+            _ => {
+                let x_button = hiword(wparam);
+                let (button, bit, pressed) = match msg {
+                    WM_LBUTTONDOWN => (MouseButton::Left, MK_LBUTTON, true),
+                    WM_LBUTTONUP => (MouseButton::Left, MK_LBUTTON, false),
+                    WM_RBUTTONDOWN => (MouseButton::Right, MK_RBUTTON, true),
+                    WM_RBUTTONUP => (MouseButton::Right, MK_RBUTTON, false),
+                    WM_MBUTTONDOWN => (MouseButton::Middle, MK_MBUTTON, true),
+                    WM_MBUTTONUP => (MouseButton::Middle, MK_MBUTTON, false),
+                    WM_XBUTTONDOWN | WM_XBUTTONUP if x_button == XBUTTON1 => (MouseButton::Other(BUTTON_BACK), MK_XBUTTON1, msg == WM_XBUTTONDOWN),
+                    WM_XBUTTONDOWN | WM_XBUTTONUP => (MouseButton::Other(BUTTON_FORWARD), MK_XBUTTON2, msg == WM_XBUTTONDOWN),
+                    _ => return None,
+                };
+                let before = input.buttons.get();
+                let after = if pressed { before | bit } else { before & !bit };
+                input.buttons.set(after);
+                // SAFETY: capture calls for our own window.
+                unsafe {
+                    if before == 0 && after != 0 {
+                        SetCapture(self.hwnd());
+                    } else if before != 0 && after == 0 && GetCapture() == self.hwnd() {
+                        ReleaseCapture();
+                    }
+                }
+                if pressed {
+                    // Menus close on a press outside of them. The press
+                    // itself still goes to the window under the pointer.
+                    self.shared.close_popups(Some(id));
+                }
+                input.hovered.set(true);
+                self.push(Event::PointerButton { window: id, x, y, button, pressed, mods: self.modifiers() });
+                // The end of a drag that went outside the window.
+                if after == 0 && !self.in_client(px, py) && input.hovered.replace(false) {
+                    self.push(Event::PointerLeft { window: id });
+                }
+                // The X button messages want TRUE, the others 0.
+                return Some(matches!(msg, WM_XBUTTONDOWN | WM_XBUTTONUP) as LRESULT);
+            }
+        }
+        Some(0)
+    }
+}

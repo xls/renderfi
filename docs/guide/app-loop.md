@@ -212,24 +212,25 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 
 ## The platform window
 
-`rf-platform` opens windows and delivers events. It has no dependencies. Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time, so a binary still starts without them.
+`rf-platform` opens windows and delivers events. It has no dependencies outside this repository. Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time, so a binary still starts without them.
 
 | item | what it does |
 |---|---|
-| `Platform::new()` | connect to the best backend: Wayland, else X11. `RF_PLATFORM=wayland`, `x11` or `headless` forces one |
+| `Platform::new()` | connect to the best backend: on Linux Wayland, else X11; on Windows Win32. `RF_PLATFORM=wayland`, `x11`, `windows` or `headless` forces one |
 | `Platform::headless()` | a backend with invisible windows and only injected events (tests): `platform.inject(event)` |
 | `platform.create_window(&WindowDesc { title, width, height, resizable, app_id })` | width and height are logical pixels |
 | `platform.wait_events(timeout) -> Vec<Event>` | wait for events. `None`: until one comes. `Some(d)`: at most `d` |
 | `platform.waker()` | a `Waker` (`Clone + Send`) that makes a blocked `wait_events` return. Call `waker.wake()` from other threads |
-| `window.physical_size()`, `window.scale()` | the size to draw in device pixels, and device pixels per logical pixel |
+| `window.physical_size()`, `window.scale()` | the size to draw in device pixels, and device pixels per logical pixel. (0, 0) while a window is minimized on Windows: skip the frame (`Renderer::draw` does) |
+| `platform.appearance()` | the desktop settings: `dark`, `accent`, `reduced_motion`, `high_contrast`. Cheap. When the user changes one, every window gets `RedrawRequested`: ask again when drawing |
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
-| `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, or `Headless`) |
+| `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit` or `Headless`) |
 | `window.is_ready()`, `frame_presented()` | false while a Wayland popup waits for its parent's first frame (do not draw yet); tell the window that a GPU swapchain showed a frame (`rf_app::Renderer` does both for you) |
 | `window.set_clipboard_data`, `request_clipboard_data`, `accept_drop`, `start_drag` | other clipboard formats, the primary selection, and drag and drop: see [Clipboard](#clipboard) and [Drag and drop](#drag-and-drop) |
 
 Environment variables: `RF_PLATFORM` (backend), `RF_SCALE` (scale for X11, overrides `Xft.dpi`), `RF_PLATFORM_LOG=1` (log backend activity).
-Windows, macOS, iOS and Android come later behind the same API. On a platform you embed in, skip `rf-platform`: give the core input events, and take pixels or a display list out.
+Windows is written but not yet tested on a real machine (see `docs/platforms/windows.md`). macOS, iOS and Android come later behind the same API. On a platform you embed in, skip `rf-platform`: give the core input events, and take pixels or a display list out.
 
 **Sizes.** Everything in the UI is in *logical pixels*. A window of `1600 x 1000` logical pixels at scale 2.0 has `3200 x 2000` device pixels. Layout uses the logical size: `needs_render(pw as f32 / scale, ph as f32 / scale)`.
 
@@ -255,7 +256,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 
 | `rf_app` item | what it does |
 |---|---|
-| `Renderer::new(&window)` | Vulkan on the window's surface, else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one |
+| `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux; on Windows D3D12 when it exists, else Vulkan; Metal on macOS), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12` or `metal` asks for one GPU renderer. `RendererKind::order` is the rule |
 | `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
 | `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when Vulkan runs |
 | `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know |

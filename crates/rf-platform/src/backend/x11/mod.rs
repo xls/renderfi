@@ -46,9 +46,10 @@ use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
 use super::ime::Preedit;
+use super::linux_appearance::Watcher;
 use super::popup::{self, Rect};
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
-use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
@@ -56,8 +57,6 @@ use crate::{
 };
 use std::collections::HashMap;
 
-/// Logical pixels scrolled by one wheel notch (same as on Wayland).
-const WHEEL_NOTCH_PX: f32 = 48.0;
 /// Shortest time between two frames asked for with `request_redraw`.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_600);
 /// Data larger than this is sent with INCR, in chunks of this size (or
@@ -891,6 +890,8 @@ fn load_xext(display: *mut Display) -> Option<Xext> {
 pub struct X11Backend {
     conn: Rc<RefCell<Conn>>,
     wake: Arc<WakeFd>,
+    /// The desktop's dark mode and accent color (asked for on demand).
+    appearance: Watcher,
 }
 
 impl X11Backend {
@@ -996,7 +997,8 @@ impl X11Backend {
                 wake: wake.clone(),
                 x,
             };
-            Ok(X11Backend { conn: Rc::new(RefCell::new(conn)), wake })
+            let appearance = Watcher::new(wake.clone());
+            Ok(X11Backend { conn: Rc::new(RefCell::new(conn)), wake, appearance })
         }
     }
 }
@@ -1016,6 +1018,13 @@ impl BackendImpl for X11Backend {
         let mut conn = self.conn.borrow_mut();
         let mut woken = false;
         loop {
+            if self.appearance.take_changed() {
+                // dark mode or the accent color changed: draw again
+                for w in &mut conn.windows {
+                    w.redraw = true;
+                    w.presented = None;
+                }
+            }
             conn.pump();
             let now = Instant::now();
             conn.expire_transfer(now);
@@ -1054,6 +1063,10 @@ impl BackendImpl for X11Backend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         self.wake.clone()
+    }
+
+    fn appearance(&self) -> crate::Appearance {
+        self.appearance.get()
     }
 }
 

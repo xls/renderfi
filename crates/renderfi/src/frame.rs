@@ -2317,6 +2317,24 @@ impl FrameState {
         (x, y)
     }
 
+    /// The names of the images that `image` nodes show on screen (inside
+    /// the `viewport`, after scrolling) without `playing="false"`. Animated
+    /// images not in this set wait.
+    pub(crate) fn playing_images(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, viewport: (f32, f32)) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for l in self.layouts.iter().flatten() {
+            if !matches!(l.image, Some(Graphic::Pixels(_))) || ctx.get(l.id, atoms::PLAYING) == Ok(Value::Bool(false)) {
+                continue;
+            }
+            let Some(name) = ctx.node(l.id).and_then(|n| n.get_set(atoms::SRC)).and_then(Value::as_str) else { continue };
+            let r = self.rect_out(ctx, scroll, l.id, Rect::new(0.0, 0.0, l.content.width, l.content.height));
+            if r.x < viewport.0 && r.y < viewport.1 && r.x + r.width > 0.0 && r.y + r.height > 0.0 {
+                out.insert(name.to_string());
+            }
+        }
+        out
+    }
+
     /// Hook for native widgets (native.rs): the other way of `point_in`.
     /// The box in the window around `r`, a rectangle in the content box of
     /// `node`, with the scrolling and the transforms at and above the node.

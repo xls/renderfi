@@ -15,30 +15,35 @@
 //! 4. If the backend needs new public variants, add them to `Backend` and
 //!    `RawHandle` in `lib.rs`. Do not gate them: every OS sees every variant.
 //!
-//! Nothing else in the crate changes.
+//! Nothing else in the crate changes. The full checklist (events, units,
+//! idle cost, docs) is in `docs/DESIGN.md`, "Adding a platform".
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, Subpixel,
-    WindowDesc, WindowId,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection,
+    Subpixel, WindowDesc, WindowId,
 };
 use clipboard::Want;
 
 // Shared by the backends (pure Rust, no OS calls).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod clipboard;
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 mod ime;
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+mod pacer;
 mod popup;
+mod win_formats;
 pub mod headless;
 
+#[cfg(target_os = "linux")]
+mod linux_appearance;
 #[cfg(target_os = "linux")]
 mod linux_sys;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
 #[cfg(target_os = "macos")]
@@ -46,12 +51,15 @@ mod macos; // AppKit through the Objective-C runtime (rf-objc)
 
 // Future backends plug in here, one gated module each:
 //
-// #[cfg(target_os = "windows")]
-// mod windows;   // Win32: CreateWindowExW, WM_* messages, TSF for IME
 // #[cfg(target_os = "ios")]
 // mod ios;       // UIKit; the app owns the run loop
 // #[cfg(target_os = "android")]
 // mod android;   // NativeActivity / GameActivity, ANativeWindow
+
+/// One notch of a mouse wheel, in logical pixels (`Event::Wheel`). The
+/// same on every backend.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+pub(crate) const WHEEL_NOTCH_PX: f32 = 48.0;
 
 /// Prints a debug line to stderr when `RF_PLATFORM_LOG` is set. The example
 /// uses this to show configure, present and frame callback activity.
@@ -88,11 +96,15 @@ pub trait BackendImpl {
     }
     /// A handle that makes `wait_events` return. Must work from any thread.
     fn waker(&self) -> Arc<dyn WakeImpl>;
-    /// See `Platform::appearance`. A backend that follows it also queues a
-    /// `RedrawRequested` for every window when it changes.
+    /// See `Platform::appearance`. Must be cheap: keep the answer, and
+    /// read the settings again only when the system says they changed
+    /// (then also queue a `RedrawRequested` for every window).
     fn appearance(&self) -> Appearance {
         Appearance::default()
     }
+    /// See `Platform::inject_appearance`. Only the headless backend
+    /// takes it.
+    fn inject_appearance(&mut self, _appearance: Appearance) {}
     /// See `Platform::set_app_handler`.
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
         drop(handler);
@@ -105,6 +117,12 @@ pub trait WindowImpl {
     fn id(&self) -> WindowId;
     /// Logical width, logical height, scale.
     fn size(&self) -> (u32, u32, f32);
+    /// The size of the buffer to present, in device pixels. Backends
+    /// whose window system counts in device pixels give the exact size.
+    fn physical_size(&self) -> (u32, u32) {
+        let (w, h, s) = self.size();
+        crate::physical_size(w, h, s)
+    }
     /// The stripe layout of the screen the window is on, when known.
     fn subpixel(&self) -> Subpixel {
         Subpixel::Unknown
@@ -200,6 +218,14 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        match forced {
+            None | Some("windows") => Ok(Box::new(windows::WindowsBackend::connect()?)),
+            Some(other) => Err(unknown(other, "windows, headless")),
+        }
+    }
+
     #[cfg(target_os = "macos")]
     {
         match forced {
@@ -209,20 +235,13 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
     }
 
     // Future backends: one block per OS, each is the function's value like
-    // the one above.
+    // the ones above.
     //
-    // #[cfg(target_os = "windows")]
-    // {
-    //     match forced {
-    //         None | Some("windows") => Ok(Box::new(windows::WindowsBackend::connect()?)),
-    //         Some(other) => Err(unknown(other, "windows, headless")),
-    //     }
-    // }
     // #[cfg(target_os = "ios")]     { ... ios::IosBackend::connect() ... }
     // #[cfg(target_os = "android")] { ... android::AndroidBackend::connect() ... }
 
     // Add each new OS to this list when its block above exists.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         match forced {
             Some(other) => Err(unknown(other, "headless")),

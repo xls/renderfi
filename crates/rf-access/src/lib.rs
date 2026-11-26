@@ -92,6 +92,8 @@ pub enum Request {
 }
 
 /// What the UI thread sends to a backend.
+// Only an OS with a backend reads the fields.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) enum Update {
     Snapshot(Snapshot),
@@ -100,6 +102,7 @@ pub(crate) enum Update {
 }
 
 /// The link between the UI thread and a backend's threads.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone)]
 pub(crate) struct Link {
     /// A screen reader listens: the UI sends snapshots.
@@ -110,6 +113,7 @@ pub(crate) struct Link {
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Link {
     /// Sends a request to the UI thread and wakes it.
     pub(crate) fn request(&self, r: Request) {
