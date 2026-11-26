@@ -68,6 +68,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
 #[derive(Clone, Copy)]
 pub(crate) struct PackNames {
     pub input: TypeId,
+    pub button: TypeId,
     pub text: TypeId,
     pub svg: TypeId,
     pub toolbar: TypeId,
@@ -117,6 +118,7 @@ impl PackNames {
         let a = |name| ui.context().intern(name);
         Ok(PackNames {
             input: ty("input")?,
+            button: ty("button")?,
             text: ty("text")?,
             svg: ty("svg")?,
             toolbar: ty("toolbar")?,

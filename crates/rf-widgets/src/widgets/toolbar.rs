@@ -77,8 +77,15 @@ fn vertical(ui: &Ui, n: &Names, bar: NodeId) -> bool {
 /// Can the focus go to this child of a toolbar (a button, a widget, a field)?
 fn interactive(ui: &Ui, n: &Names, node: NodeId) -> bool {
     let has = |p| matches!(ui.get(node, p), Ok(Value::String(s)) if !s.is_empty());
-    let input = ui.context().node(node).is_some_and(|x| ui.context().registry().is_a(x.ty, n.pack.input));
-    input || has(atoms::ON_CLICK) || has(atoms::ON_KEY)
+    let is_a = |ty| ui.context().node(node).is_some_and(|x| ui.context().registry().is_a(x.ty, ty));
+    is_a(n.pack.button) || is_a(n.pack.input) || has(atoms::ON_CLICK) || has(atoms::ON_KEY)
+}
+
+/// Can this item work from a row of the overflow menu (a button, a
+/// checkbox or a toggle; not a select or a slider)?
+fn in_menu(ui: &Ui, n: &Names, item: NodeId) -> bool {
+    let widget = crate::tree::type_of(ui, item).and_then(|t| n.kind(t));
+    interactive(ui, n, item) && (widget.is_none() || is(ui, item, n.checkbox) || is(ui, item, n.toggle))
 }
 
 /// The items the arrow keys go through: interactive children that show.
@@ -164,7 +171,8 @@ impl Widgets {
             return Ok(());
         }
         rove(ui, &items(ui, &self.n, bar), Some(item))?;
-        if !ui.focused().is_some_and(|f| inside(ui, f, item)) {
+        // the item itself (a press may have focused a text in it), unless a field in it is typed in
+        if ui.focused() != Some(item) && !ui.editing().is_some_and(|e| inside(ui, e, item)) {
             ui.focus(Some(item));
         }
         if !a.name.starts_with(ACTION_PREFIX) && a.node == item {
@@ -208,7 +216,7 @@ impl Widgets {
         let Some(bar) = parent(ui, more) else { return Ok(()) };
         let hidden = self.pack.fits.get(&bar).map(|f| f.hidden.clone()).unwrap_or_default();
         // in the order of the toolbar
-        let sources: Vec<NodeId> = children(ui, bar).iter().copied().filter(|&c| hidden.contains(&c) && interactive(ui, &self.n, c)).collect();
+        let sources: Vec<NodeId> = children(ui, bar).iter().copied().filter(|&c| hidden.contains(&c) && in_menu(ui, &self.n, c)).collect();
         let r = screen_rect(ui, more).ok_or(Error::InvalidHandle)?;
         let anchor = if vertical(ui, &self.n, bar) { Anchor::Side(r) } else { Anchor::Below(r) };
         self.open_list(ui, more, anchor, ListSpec { sources: &sources, class: "toolbar-popup", role: "menu", item_role: "menuitem", current: None })?;
@@ -224,9 +232,6 @@ impl Widgets {
         let Some(bar) = parent(ui, more) else { return Ok(()) };
         if is(ui, item, self.n.checkbox) || is(ui, item, self.n.toggle) {
             return self.toggle_check(ui, item);
-        }
-        if crate::tree::type_of(ui, item).and_then(|t| self.n.kind(t)).is_some() {
-            return Ok(()); // other widgets cannot work from a menu row
         }
         self.toolbar_press(ui, bar, item, true)
     }
