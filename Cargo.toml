@@ -22,6 +22,7 @@ members = [
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
+    "apps/multiwindow",
 ]
 
 [workspace.package]

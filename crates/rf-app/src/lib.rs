@@ -10,6 +10,8 @@
 //!   the UI saw the event), [`start_drag_out`]: turn a UI drag into a drag
 //!   to other apps.
 //! - [`Renderer::for_window`]: another window's renderer on the same GPU.
+//! - [`AppWindow`]: a window with its own `Ui` and renderer, for apps with
+//!   several windows (one `Ui` per window).
 //! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
@@ -19,6 +21,110 @@
 use renderfi::{Action, Input, Key, Modifiers, PointerButton, Surface, Ui};
 use rf_platform as pf;
 use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
+/// several windows (a tool palette, popups) keep one per window: feed each
+/// event to the window it names ([`AppWindow::event`]), then
+/// [`AppWindow::draw`] every window. Windows share one GPU device.
+pub struct AppWindow {
+    /// Declared before the window, so it is dropped (and its GPU surface
+    /// freed) first.
+    pub renderer: Renderer,
+    pub window: pf::Window,
+    pub ui: Ui,
+    /// Draw at the next `draw` even if the UI did not change.
+    pub force: bool,
+    last_cursor: pf::CursorIcon,
+}
+
+impl AppWindow {
+    /// Opens a window that shows `ui`. `share`: a renderer of another
+    /// window, to use the same GPU device (`None` for the first window).
+    pub fn open(platform: &mut pf::Platform, desc: &pf::WindowDesc, ui: Ui, share: Option<&Renderer>) -> Result<AppWindow, pf::Error> {
+        let window = platform.create_window(desc)?;
+        let renderer = match share {
+            Some(r) => r.for_window(&window),
+            None => Renderer::new(&window),
+        };
+        Ok(AppWindow { renderer, window, ui, force: true, last_cursor: pf::CursorIcon::Default })
+    }
+
+    pub fn id(&self) -> pf::WindowId {
+        self.window.id()
+    }
+
+    /// Gives one event to the UI and returns its actions: input, drags
+    /// from other apps (accepted or refused for the node under the
+    /// pointer), pasted text for a text field, and a frame after a resize.
+    /// Events of other windows are ignored. Quit, close and app shortcuts
+    /// are the app's: look at the event first.
+    pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
+        if event.window() != self.id() {
+            return Vec::new();
+        }
+        let ui = &mut self.ui;
+        match event {
+            pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
+                self.force = true;
+                Vec::new()
+            }
+            pf::Event::Key { key, pressed, mods, .. } => {
+                // a lone modifier has no UI key: tell the UI anyway (drags read it)
+                let mut m = map_mods(*mods);
+                match key {
+                    pf::Key::Shift => m.shift = *pressed,
+                    pf::Key::Control => m.ctrl = *pressed,
+                    pf::Key::Alt => m.alt = *pressed,
+                    _ => {}
+                }
+                ui.set_modifiers(m);
+                map_event(event).map(|i| ui.input(i)).unwrap_or_default()
+            }
+            // typed text only goes to a text field
+            pf::Event::Text { .. } if ui.editing().is_none() => Vec::new(),
+            pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(text),
+            _ => {
+                let actions = map_event(event).map(|i| ui.input(i)).unwrap_or_default();
+                answer_drag(ui, &mut self.window, event);
+                actions
+            }
+        }
+    }
+
+    /// Updates the UI and draws when the picture changed (or `force` is
+    /// set). Then the cursor and the input method follow the UI. Returns
+    /// true when it drew. An idle window costs nothing.
+    pub fn draw(&mut self) -> bool {
+        let (pw, ph) = self.window.physical_size();
+        let scale = self.window.scale();
+        if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
+            return false;
+        }
+        self.force = false;
+        if let Err(e) = self.renderer.draw(&mut self.ui, &mut self.window, pw, ph, scale) {
+            eprintln!("render failed: {e}");
+        }
+        self.window.set_ime_allowed(self.ui.editing().is_some());
+        if let Some(r) = self.ui.ime_area() {
+            self.window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
+        }
+        let cursor = cursor_icon(&self.ui);
+        if cursor != self.last_cursor {
+            self.window.set_cursor(cursor);
+            self.last_cursor = cursor;
+        }
+        for w in self.ui.take_warnings() {
+            eprintln!("warning: {w}");
+        }
+        true
+    }
+
+    /// How long the loop may sleep for this window: a short time while an
+    /// animation runs, else `None` (until an event).
+    pub fn timeout(&self) -> Option<std::time::Duration> {
+        self.ui.is_animating().then(|| std::time::Duration::from_millis(8))
+    }
+}
 
 /// The GPU renderer, or the CPU one as a fallback.
 pub enum Renderer {
@@ -309,5 +415,32 @@ mod tests {
         let a = feed(&mut ui, &mut window, drop);
         assert_eq!((a[0].event, a[0].payload.as_str()), ("drop", Some("/tmp/a b.txt")));
         assert!(outside(&window, -1.0, 5.0) && outside(&window, 5.0, 100.0) && !outside(&window, 199.0, 99.0));
+    }
+
+    #[test]
+    fn app_windows_take_only_their_events() {
+        let mut platform = pf::Platform::headless();
+        let ui = |markup: &str| {
+            let mut ui = Ui::with_threads(1);
+            let root = ui.load_markup(markup).unwrap();
+            ui.set_root(root).unwrap();
+            ui
+        };
+        let desc = |w, h| pf::WindowDesc { width: w, height: h, ..Default::default() };
+        let mut main = AppWindow::open(&mut platform, &desc(300, 200), ui(r#"<box style="width: 300; height: 200" on-click="main.click"/>"#), None).unwrap();
+        let mut tools = AppWindow::open(&mut platform, &desc(100, 100), ui(r#"<box style="width: 100; height: 100" on-click="tools.click"/>"#), Some(&main.renderer)).unwrap();
+        for e in platform.wait_events(Some(std::time::Duration::ZERO)) {
+            assert!(main.event(&e).is_empty() && tools.event(&e).is_empty());
+        }
+        assert!(main.draw() && tools.draw());
+        assert!(!main.draw() && !tools.draw(), "idle windows do not draw");
+        let click = |w: pf::WindowId, pressed| pf::Event::PointerButton { window: w, x: 10.0, y: 10.0, button: pf::MouseButton::Left, pressed, mods: pf::Modifiers::default() };
+        let (m, t) = (main.id(), tools.id());
+        let mut names = Vec::new();
+        for e in [click(t, true), click(t, false), click(m, true), click(m, false)] {
+            names.extend(main.event(&e).into_iter().chain(tools.event(&e)).filter(|a| a.event == "click").map(|a| a.name.to_string()));
+        }
+        assert_eq!(names, ["tools.click", "main.click"]);
+        assert!(main.window.last_frame().is_some() && tools.window.last_frame().is_some());
     }
 }
