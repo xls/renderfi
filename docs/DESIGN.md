@@ -202,9 +202,32 @@ tests and AI agents a semantic view of a UI.
   sizing with `fr`, `minmax`, `repeat` and `auto`, line and span placement,
   and auto-placement (dense too). Not yet: named lines and areas,
   `auto-fill`/`auto-fit`, subgrid.
-- Planned: `display: inline` and `inline-block`, which flow and wrap text
-  and small boxes together, using rf-text's rich-text spans with boxes as
-  inline objects. Also per-side borders and border styles.
+- **Boxes in text** (HTML `inline-block`). Inline flow exists inside `text`
+  nodes only. `span`, `b` and `code` children are rich text. Every other
+  child (a box, an `svg`, an `image`, a widget) flows in the text like a
+  word: `<text>Press <box class="kbd">Ctrl</box> to save <svg src="ok"/></text>`.
+  - The child is laid out first, as a small layout of its own: as wide as
+    its content, at most the text's width. rf-text then makes room for a
+    box of that size (margins included) and says where it goes. So the
+    child is a normal node with a normal rect: hit testing, hover, clicks,
+    focus, painting and accessibility need no special code.
+  - Line breaks: a box is like a letter. Lines break next to it only where
+    the text there can break (a space, a hyphen), or when nothing else fits.
+    A line grows to fit a tall box.
+  - `vertical-align`: `baseline` (default) puts the first text line inside
+    the box on the line's baseline; a box without text stands on the
+    baseline. `middle`, `top` and `bottom` work as in CSS.
+  - `display: inline-block` and `inline` lay out their children like
+    `block`, `inline-flex` like `flex`. The `display` of a child does not
+    decide whether it flows in text: its parent being a `text` node does.
+    Outside a text node these values are plain `block` / `flex`.
+  - A text node's own `text` comes before its boxes when it has no spans.
+  - Not handled: boxes in text fields (`input`), and carets or selection
+    around a box (boxes are for static text).
+  - Cost: text without boxes pays nothing. A box is laid out once per
+    frame (again only if it is wider than the text). The text cache key
+    holds the box sizes, so a changed box gives a new text layout.
+- Planned: per-side borders and border styles.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
 
@@ -225,7 +248,8 @@ without old quirks such as floats or table layout.
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
-- **Planned:** inline flow; CSS Nesting; `calc()`; units `em`, `rem`, `%`,
+- **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
+- **Planned:** CSS Nesting; `calc()`; units `em`, `rem`, `%`,
   `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
 - **Deviation:** border-box sizing everywhere (§2.5).
 
@@ -331,7 +355,8 @@ Before committing to the batched UI path, benchmark a mock modeler frame at 4K
 - OpenType/TrueType parsing: cmap, metrics, glyf outlines including composites,
   GPOS and `kern` kerning, and collections;
 - rich text spans, font fallback, simplified UAX #14 line breaking, alignment,
-  hit testing and caret positions.
+  hit testing and caret positions;
+- inline boxes (`layout_inline`): room for boxes that flow in the text.
 
 Gaps:
 

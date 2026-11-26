@@ -22,6 +22,16 @@ pub enum FontFamily {
     Mono,
 }
 
+/// `vertical-align`: where a box inside a text node sits on its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VerticalAlign {
+    #[default]
+    Baseline,
+    Middle,
+    Top,
+    Bottom,
+}
+
 /// Inherited text properties.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -111,6 +121,7 @@ pub struct ComputedStyle {
     pub layout: L::Style,
     pub paint: PaintStyle,
     pub text: TextStyle,
+    pub vertical_align: VerticalAlign,
 }
 
 fn len(v: Value) -> L::Dimension {
@@ -191,7 +202,8 @@ pub fn compute_layered(
     let mut s = L::Style {
         display: match atom(g(a::DISPLAY)) {
             x if x == a::NONE => L::Display::None,
-            x if x == a::BLOCK => L::Display::Block,
+            // inline flow is the text node's job; inside, these are blocks
+            x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,
             x if x == a::GRID => L::Display::Grid,
             _ => L::Display::Flex,
         },
@@ -321,5 +333,12 @@ pub fn compute_layered(
         nowrap: set(a::WHITE_SPACE).map(|v| atom(v) == a::NOWRAP).unwrap_or(parent_text.nowrap),
     };
 
-    ComputedStyle { layout: s, paint, text }
+    let vertical_align = match atom(g(a::VERTICAL_ALIGN)) {
+        x if x == a::MIDDLE => VerticalAlign::Middle,
+        x if x == a::TOP => VerticalAlign::Top,
+        x if x == a::BOTTOM => VerticalAlign::Bottom,
+        _ => VerticalAlign::Baseline,
+    };
+
+    ComputedStyle { layout: s, paint, text, vertical_align }
 }

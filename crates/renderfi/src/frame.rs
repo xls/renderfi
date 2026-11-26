@@ -5,12 +5,12 @@
 use crate::FontSet;
 use crate::animate::Animator;
 use crate::vectors::{Graphic, VectorStore, fit_rect};
-use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle};
+use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, VerticalAlign};
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
 use rf_markup::{Element, StyleIndex, Vars};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
-use rf_text::{FontCollection, FontId, LayoutOptions, Span, TextLayout};
+use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -159,8 +159,57 @@ struct Piece<'a> {
     node: NodeId,
 }
 
-/// Lay out pieces. `para` (the text node's style) gives the alignment.
-fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle, max_width: Option<f32>) -> TextLayout {
+/// What a text node shows.
+struct Pieces<'a> {
+    list: Vec<Piece<'a>>,
+    /// An empty `input` showing its placeholder text.
+    placeholder: bool,
+    /// Children that flow in the text as boxes: (byte offset in the text, node).
+    inlines: Vec<(usize, NodeId)>,
+}
+
+/// A child of a text node, laid out as a box that flows in the text.
+#[derive(Clone, Copy)]
+struct InlineChild {
+    /// Its margin box and its place on the line (`offset` is set per use).
+    bx: InlineBox,
+    /// Left and top margin: where the border box starts in the margin box.
+    margin: (f32, f32),
+    /// Width of the border box when it has all the room it wants.
+    natural: f32,
+    /// Width limit of the layout that is in `Adapter::out` now.
+    limit: Option<f32>,
+}
+
+/// The boxes of a text node for rf-text: each child's box at its offset.
+fn boxes_at(inlines: &[(usize, NodeId)], get: impl Fn(NodeId) -> Option<InlineBox>) -> Vec<InlineBox> {
+    inlines.iter().filter_map(|&(offset, c)| Some(InlineBox { offset, ..get(c)? })).collect()
+}
+
+/// A length in pixels (auto and percentages count as 0).
+fn px(d: L::Dimension) -> f32 {
+    if let L::Dimension::Px(v) = d { v } else { 0.0 }
+}
+
+/// The content box of a border box: inside border and padding.
+fn content_box(rect: Rect, s: &L::Style) -> Rect {
+    let (b, p) = (s.border, s.padding);
+    Rect::new(
+        rect.x + b.left + px(p.left),
+        rect.y + b.top + px(p.top),
+        (rect.width - b.left - b.right - px(p.left) - px(p.right)).max(0.0),
+        (rect.height - b.top - b.bottom - px(p.top) - px(p.bottom)).max(0.0),
+    )
+}
+
+/// Wrap width of a text node whose content box is `width` wide: inputs and
+/// `nowrap` text are one line; other text wraps to its box.
+fn wrap_width(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Option<f32> {
+    (!is_kind(ctx, node, types.input) && !text.nowrap).then_some(width + 0.5)
+}
+
+/// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
+fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, max_width: Option<f32>) -> TextLayout {
     let spans: Vec<Span> = pieces
         .iter()
         .map(|p| Span {
@@ -179,11 +228,11 @@ fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &T
         TextAlign::Center => rf_text::TextAlign::Center,
         TextAlign::End => rf_text::TextAlign::End,
     };
-    rf_text::layout(fonts, &spans, &LayoutOptions { max_width, align })
+    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width, align })
 }
 
-/// Text layouts by content: the pieces' text and styles, the alignment and the
-/// wrap width. Text that did not change is never laid out again, and nothing
+/// Text layouts by content: the pieces' text and styles, the sizes of the
+/// boxes in the text, the alignment and the wrap width. Text that did not change is never laid out again, and nothing
 /// needs invalidating (a change makes a different key).
 #[derive(Default)]
 pub(crate) struct TextCache {
@@ -192,7 +241,7 @@ pub(crate) struct TextCache {
 }
 
 impl TextCache {
-    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], para: &TextStyle, max_width: Option<f32>) -> Arc<TextLayout> {
+    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, max_width: Option<f32>) -> Arc<TextLayout> {
         use std::fmt::Write as _;
         use std::hash::Hasher as _;
         // the full key as text; its hash finds the bucket
@@ -203,13 +252,22 @@ impl TextCache {
             let _ = write!(sig, "{}|{}|{}|{}|", font_for(set, st).0, st.font_size.to_bits(), st.line_height.to_bits(), p.text.len());
             sig.push_str(&p.text);
         }
+        for b in boxes {
+            // a piece starts with a digit, so '#' cannot be mistaken for one
+            let (kind, up) = match b.align {
+                InlineAlign::Baseline(up) => ('-', up),
+                InlineAlign::Top => ('t', 0.0),
+                InlineAlign::Bottom => ('b', 0.0),
+            };
+            let _ = write!(sig, "#{}|{}|{}|{kind}{}|", b.offset, b.width.to_bits(), b.height.to_bits(), up.to_bits());
+        }
         let mut h = rf_util::FastHasher::default();
         h.write(sig.as_bytes());
         let bucket = self.map.entry(h.finish()).or_default();
         if let Some((_, tl)) = bucket.iter().find(|(k, _)| *k == sig) {
             return tl.clone();
         }
-        let tl = Arc::new(text_layout(fonts, set, pieces, para, max_width));
+        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, max_width));
         bucket.push((sig, tl.clone()));
         self.entries += 1;
         if self.entries > 8192 {
@@ -236,11 +294,13 @@ impl TextTypes {
     }
 }
 
-/// The pieces of a text node: its span children if it has any (rich text),
-/// else its own text (or an input's placeholder). Also: is it a placeholder?
 /// An IME composition shown inside a text field: (field, caret byte, text).
 pub(crate) type Ime<'a> = Option<(NodeId, usize, &'a str)>;
 
+/// What a text node shows: its span children if it has any (rich text), else
+/// its own text (or an input's placeholder). Its other children are boxes
+/// that flow in the text, each where it stands among the spans (after the
+/// node's own text when there are no spans). Text fields have no boxes.
 fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
@@ -248,27 +308,40 @@ fn pieces<'a>(
     language: Option<&'a HashMap<String, String>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<TextStyle>,
-) -> (Vec<Piece<'a>>, bool) {
-    let own = styles(node).unwrap_or(TextStyle::ROOT);
+) -> Pieces<'a> {
     let children = ctx.node(node).map(|n| n.children.as_slice()).unwrap_or(&[]);
-    if children.iter().any(|&c| is_kind(ctx, c, types.span)) {
-        let list = children
-            .iter()
-            .filter(|&&c| is_kind(ctx, c, types.span))
-            .filter_map(|&c| Some(Piece { text: resolve_text(ctx, c, language), style: styles(c)?, node: c }))
-            .collect();
-        return (list, false);
+    let is_span = |c: NodeId| is_kind(ctx, c, types.span);
+    let rich = children.iter().any(|&c| is_span(c));
+    let boxes = !children.is_empty() && !is_kind(ctx, node, types.input);
+    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new() };
+    if !rich {
+        let own = styles(node).unwrap_or(TextStyle::ROOT);
+        let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
+            // the composition sits at the caret until the IME commits it
+            let base = if placeholder { "" } else { &text };
+            let at = caret.min(base.len());
+            text = Cow::Owned(format!("{}{pre}{}", &base[..at], &base[at..]));
+            placeholder = false;
+        }
+        out.placeholder = placeholder;
+        out.list = vec![Piece { text, style: own, node }];
     }
-    let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
-    if let Some((n, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
-        // the composition sits at the caret until the IME commits it
-        let base = if placeholder { "" } else { &text };
-        let at = caret.min(base.len());
-        let _ = n;
-        text = Cow::Owned(format!("{}{pre}{}", &base[..at], &base[at..]));
-        placeholder = false;
+    if rich || boxes {
+        let mut at = out.list.first().map_or(0, |p| p.text.len());
+        for &c in children {
+            if !is_span(c) {
+                if boxes {
+                    out.inlines.push((at, c));
+                }
+            } else if let Some(style) = styles(c) {
+                let text = resolve_text(ctx, c, language);
+                at += text.len();
+                out.list.push(Piece { text, style, node: c });
+            }
+        }
     }
-    (vec![Piece { text, style: own, node }], placeholder)
+    out
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
@@ -381,8 +454,95 @@ struct Adapter<'a> {
     ime: Ime<'a>,
     vectors: &'a VectorStore,
     images: &'a HashMap<String, Arc<rf_render::Image>>,
-    out: Vec<Option<L::Layout>>,
+    /// Results. In a `RefCell` because measuring a text node lays out the
+    /// boxes inside it, each as a small layout of its own.
+    out: RefCell<Vec<Option<L::Layout>>>,
+    /// The boxes inside text nodes laid out so far.
+    inline: RefCell<FastMap<NodeId, InlineChild>>,
     text_cache: &'a RefCell<TextCache>,
+}
+
+impl<'a> Adapter<'a> {
+    fn computed(&self, node: NodeId) -> Option<&'a ComputedStyle> {
+        self.styles.get(node.index()?)?.as_ref()
+    }
+
+    fn rect(&self, node: NodeId) -> Option<L::Rect> {
+        Some(self.out.borrow().get(node.index()?)?.as_ref()?.rect)
+    }
+
+    fn pieces(&self, node: NodeId) -> Pieces<'a> {
+        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).map(|c| c.text))
+    }
+
+    /// The text of `node` laid out for a wrap width, with its boxes.
+    fn paragraph(&self, set: &FontSet, p: &Pieces, text: &TextStyle, wrap: Option<f32>) -> Arc<TextLayout> {
+        let boxes = boxes_at(&p.inlines, |c| Some(self.inline_child(c, wrap, text.font_size).bx));
+        self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, wrap)
+    }
+
+    /// The text of a text node as it is in its laid-out box: the top of its
+    /// content box (from the top of its border box) and the layout. This
+    /// also gives the boxes in the text their final layout.
+    fn final_text(&self, node: NodeId) -> Option<(f32, Arc<TextLayout>)> {
+        let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
+        let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
+        let wrap = wrap_width(self.ctx, node, self.types, &cs.text, content.width);
+        Some((content.y - r.y, self.paragraph(&set, &self.pieces(node), &cs.text, wrap)))
+    }
+
+    /// A child of a text node as a box in the text: laid out on its own, as
+    /// wide as it wants but at most `room` (the wrap width). `em` is the
+    /// text node's font size. Laid out once per frame unless the room changes.
+    fn inline_child(&self, child: NodeId, room: Option<f32>, em: f32) -> InlineChild {
+        let cached = self.inline.borrow().get(&child).copied();
+        let c = cached.unwrap_or_else(|| self.lay_inline(child, None, None, em));
+        let margins = c.bx.width - self.rect(child).map_or(0.0, |r| r.width);
+        // whole pixels (this also drops the half pixel of slack in the final wrap width)
+        let limit = room.map(|r| (r.floor() - margins).max(0.0)).filter(|&r| c.natural > r + 0.01);
+        if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em) }
+    }
+
+    fn lay_inline(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32) -> InlineChild {
+        let width = limit.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
+        let mut tree = self;
+        L::compute_layout(&mut tree, child, L::Size { width, height: L::AvailableSpace::MaxContent });
+        let r = self.rect(child).unwrap_or_default();
+        let (m, align) = match self.computed(child) {
+            Some(cs) if cs.layout.display != L::Display::None => (cs.layout.margin, cs.vertical_align),
+            _ => (L::Edges::all(L::Dimension::Auto), VerticalAlign::Baseline),
+        };
+        let (w, h) = (r.width + px(m.left) + px(m.right), r.height + px(m.top) + px(m.bottom));
+        let align = match align {
+            VerticalAlign::Top => InlineAlign::Top,
+            VerticalAlign::Bottom => InlineAlign::Bottom,
+            // CSS: the middle of the box is half an x-height above the baseline
+            VerticalAlign::Middle => InlineAlign::Baseline(h * 0.5 + em * 0.27),
+            // the first text line in the box, else the bottom of the box
+            VerticalAlign::Baseline => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b)),
+        };
+        let bx = InlineBox { offset: 0, width: w, height: h, align };
+        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), natural: natural.unwrap_or(r.width), limit };
+        self.inline.borrow_mut().insert(child, c);
+        c
+    }
+
+    /// Baseline of the first text line inside a laid-out node, measured
+    /// from the top of its border box.
+    fn first_baseline(&self, node: NodeId) -> Option<f32> {
+        let s = &self.computed(node)?.layout;
+        if s.display == L::Display::None || s.position == L::Position::Absolute {
+            return None;
+        }
+        if is_kind(self.ctx, node, self.types.text) {
+            let (top, text) = self.final_text(node)?;
+            return Some(top + text.lines.first()?.baseline);
+        }
+        self.ctx.node(node)?.children.iter().find_map(|&c| {
+            let b = self.first_baseline(c)?;
+            Some(self.rect(c)?.y + b)
+        })
+    }
 }
 
 /// True if `node` is of type `ty` or derives from it.
@@ -407,7 +567,7 @@ fn image_of(ctx: &Context, node: NodeId, svg_type: Option<TypeId>, vectors: &Vec
     None
 }
 
-impl L::LayoutTree for Adapter<'_> {
+impl L::LayoutTree for &Adapter<'_> {
     type NodeId = NodeId;
 
     fn child_count(&self, node: NodeId) -> usize {
@@ -432,9 +592,8 @@ impl L::LayoutTree for Adapter<'_> {
             return None;
         }
         let set = self.font_set?;
-        let style_of = |n: NodeId| self.styles.get(n.index()?)?.as_ref().map(|c| c.text);
-        let (pieces, _) = pieces(self.ctx, node, self.ime, self.language, self.types, &style_of);
-        let ts = &self.styles[node.index().unwrap()].as_ref().unwrap().text;
+        let p = self.pieces(node);
+        let ts = &self.computed(node)?.text;
         let one_line = is_kind(self.ctx, node, self.types.input) || ts.nowrap;
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
@@ -442,30 +601,33 @@ impl L::LayoutTree for Adapter<'_> {
             (None, L::AvailableSpace::Definite(w)) => Some(w),
             (None, L::AvailableSpace::MaxContent) => None,
             (None, L::AvailableSpace::MinContent) => {
-                // min-content: the widest word
-                let w = pieces
+                // min-content: the widest word or box
+                let w = p
+                    .list
                     .iter()
                     .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
                     .map(|(word, p)| {
                         let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, ts, None).width
+                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, &[], ts, None).width
                     })
+                    .chain(p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width))
                     .fold(0.0f32, f32::max);
-                let h = self.text_cache.borrow_mut().layout(self.fonts, &set, &pieces, ts, Some(w.max(1.0))).height;
+                let h = self.paragraph(&set, &p, ts, Some(w.max(1.0))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
         };
-        let tl = self.text_cache.borrow_mut().layout(self.fonts, &set, &pieces, ts, max_width);
+        let tl = self.paragraph(&set, &p, ts, max_width);
         // round up so rounding never forces an extra line break
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
     }
     fn set_layout(&mut self, node: NodeId, layout: L::Layout) {
         let i = node.index().unwrap();
-        if self.out.len() <= i {
-            self.out.resize(i + 1, None);
+        let mut out = self.out.borrow_mut();
+        if out.len() <= i {
+            out.resize(i + 1, None);
         }
-        self.out[i] = Some(layout);
+        out[i] = Some(layout);
     }
 }
 
@@ -505,6 +667,7 @@ impl FrameState {
                     && a.family == b.family
                     && a.line_height == b.line_height
                     && a.align == b.align
+                    && cs.vertical_align == old.style.vertical_align
             }
             _ => false,
         })
@@ -728,7 +891,23 @@ impl FrameState {
         let t_style = t0.elapsed().as_micros();
         let types = TextTypes::of(ctx);
         let svg_type = ctx.registry().find(atoms::SVG);
-        let mut adapter = Adapter {
+        // text nodes with boxes inside, parents first
+        let boxed: Vec<NodeId> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&id| {
+                // cheapest test first: most nodes have no children or are not text
+                let is = |ty, kind: Option<TypeId>| kind.is_some_and(|k| ctx.registry().is_a(ty, k));
+                ctx.node(id).is_some_and(|n| {
+                    !n.children.is_empty()
+                        && is(n.ty, types.text)
+                        && !is(n.ty, types.input)
+                        && n.children.iter().any(|&c| !is_kind(ctx, c, types.span))
+                })
+            })
+            .collect();
+        let adapter = Adapter {
             ctx,
             styles: &styles,
             fonts,
@@ -739,15 +918,22 @@ impl FrameState {
             ime: inputs.ime,
             vectors: inputs.vectors,
             images: inputs.images,
-            out: vec![None; cap],
+            out: RefCell::new(vec![None; cap]),
+            inline: RefCell::default(),
             text_cache: &self.text_cache,
         };
         L::compute_layout(
-            &mut adapter,
+            &mut &adapter,
             root,
             L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) },
         );
-        let local = adapter.out;
+        // Measuring laid the boxes out for some width. Now every text node
+        // has its size: lay its boxes out for that. Parents first, because
+        // this can change the layout inside a box.
+        for &t in &boxed {
+            adapter.final_text(t);
+        }
+        let (local, inline) = (adapter.out.into_inner(), adapter.inline.into_inner());
         let t_flex = t0.elapsed().as_micros();
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
@@ -762,15 +948,7 @@ impl FrameState {
             let i = id.index().unwrap();
             let (Some(l), Some(cs)) = (local[i], styles[i].take()) else { continue };
             let rect = Rect::new(px + l.rect.x, py + l.rect.y, l.rect.width, l.rect.height);
-            let pad = |d: L::Dimension| if let L::Dimension::Px(v) = d { v } else { 0.0 };
-            let b = cs.layout.border;
-            let p = cs.layout.padding;
-            let content = Rect::new(
-                rect.x + b.left + pad(p.left),
-                rect.y + b.top + pad(p.top),
-                (rect.width - b.left - b.right - pad(p.left) - pad(p.right)).max(0.0),
-                (rect.height - b.top - b.bottom - pad(p.top) - pad(p.bottom)).max(0.0),
-            );
+            let content = content_box(rect, &cs.layout);
             let mut placeholder = false;
             let mut spans = Vec::new();
             let text = match font_set {
@@ -781,16 +959,23 @@ impl FrameState {
                         }
                         styles.get(n.index()?)?.as_ref().map(|c| c.text)
                     };
-                    let (ps, ph) = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
-                    placeholder = ph;
+                    let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
+                    placeholder = p.placeholder;
                     let mut end = 0;
-                    for p in ps.iter().filter(|p| p.node != id) {
+                    for p in p.list.iter().filter(|p| p.node != id) {
                         end += p.text.len();
                         spans.push((end, p.node));
                     }
-                    // inputs are one line; other text wraps to its box
-                    let wrap = (!is_kind(ctx, id, types.input) && !cs.text.nowrap).then_some(content.width + 0.5);
-                    Some(self.text_cache.borrow_mut().layout(fonts, &set, &ps, &cs.text, wrap))
+                    let wrap = wrap_width(ctx, id, types, &cs.text, content.width);
+                    let boxes = boxes_at(&p.inlines, |c| inline.get(&c).map(|b| b.bx));
+                    let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, wrap);
+                    // the boxes in the text go where the text layout put them
+                    // (on whole pixels, so text inside a box stays sharp)
+                    for (&(_, c), at) in p.inlines.iter().zip(&tl.inlines) {
+                        let m = inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
+                        stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                    }
+                    Some(tl)
                 }
                 _ => None,
             };
@@ -890,7 +1075,7 @@ impl FrameState {
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
         let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start, nowrap: true };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
-        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &style, None);
+        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, None);
         // above the node, or below it when there is no room
         let (w, h) = (t.width + 8.0, t.height + 4.0);
         let y = if r.y >= h { r.y - h } else { r.y + r.height };

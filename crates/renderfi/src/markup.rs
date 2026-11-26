@@ -133,14 +133,16 @@ impl Ui {
         let is_span = self.is_type(node, atoms::SPAN);
         let has_elements = mnode.children.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. }));
         if has_text && !is_span && has_elements {
-            // rich text: every piece becomes a span child, in document order
+            // rich text: every piece of text becomes a span child, in document
+            // order; other elements are boxes that flow in the text
+            let boxes = !self.is_type(node, atoms::INPUT);
             for &c in &mnode.children {
                 let child = match &doc.nodes[c].kind {
                     NodeKind::Text(t) => self.text_child(atoms::SPAN, t, doc.nodes[c].pos, errors, created),
                     NodeKind::Element { .. } => self.build_element(doc, c, errors, created),
                 };
                 let Some(child) = child else { continue };
-                if !self.is_type(child, atoms::SPAN) {
+                if !boxes && !self.is_type(child, atoms::SPAN) {
                     errors.push(diag(doc.nodes[c].pos, format!("only <span>, <b> and <code> can be inside <{tag}>")));
                 }
                 let _ = self.ctx.append_child(node, child);
