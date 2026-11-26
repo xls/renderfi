@@ -98,7 +98,8 @@
 
         <dock-split id="side" axis="column" size="320">
           <dock-area size="210">
-            <dock-panel id="outliner" class="outliner" title="Outliner" title-key="panel.outliner">
+            <dock-panel id="outliner" class="outliner" title="Outliner" title-key="panel.outliner"
+                        on-drop="outliner.files" drop-accept="files">
               <input class="search" placeholder="Search…" placeholder-key="outliner.search" on-change="outliner.filter"/>
               <!-- the items come from a TreeModel the app sets (rf-widgets tree-view) -->
               <tree-view id="outliner-tree" class="outliner-tree" row-height="20" indent="14" label-key="panel.outliner"

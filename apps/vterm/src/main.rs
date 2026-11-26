@@ -4,7 +4,11 @@
 //!
 //! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes.
 //! - Drag with the left button to select (hold Shift when the program
-//!   uses the mouse). The wheel and Shift+PageUp/PageDown scroll the history.
+//!   uses the mouse). The selection is also the primary selection: the
+//!   middle button pastes it (here and in other apps). The wheel and
+//!   Shift+PageUp/PageDown scroll the history.
+//! - Drop files from a file manager to type their paths (quoted), or drop
+//!   text to type it.
 //! - `RF_RENDERER=cpu` uses the CPU renderer; `RF_AUTOCLOSE_MS=n` closes
 //!   the window after n ms; `RF_VERBOSE=1` prints frame times.
 //!
@@ -126,8 +130,20 @@ fn main() {
                 pf::Event::PointerButton { x, y, button, pressed, mods: m, .. } => {
                     mods = map_mods(m);
                     let Some(b) = map_button(button) else { continue };
+                    if pressed && b == MouseButton::Middle && !vt.reporting(mods) {
+                        // middle click: paste the primary selection
+                        window.request_clipboard_data(pf::Selection::Primary, &[pf::mime::TEXT]);
+                        continue;
+                    }
                     let bytes = if pressed { vt.pointer_down(&ui, b, x, y, mods) } else { vt.pointer_up(&ui, b, x, y, mods) };
                     send(&bytes);
+                    if !pressed
+                        && b == MouseButton::Left
+                        && let Some(text) = vt.selected_text()
+                    {
+                        // a new selection is the primary selection
+                        window.set_clipboard_data(pf::Selection::Primary, pf::MimeData::from_text(&text));
+                    }
                 }
                 pf::Event::Wheel { dy, mods: m, .. } => send(&vt.wheel(&ui, dy, pointer.0, pointer.1, map_mods(m))),
                 pf::Event::Key { key, pressed, mods: m, .. } => {
@@ -145,6 +161,16 @@ fn main() {
                 }
                 pf::Event::Text { text, .. } => send(&vt.text(&text)),
                 pf::Event::Clipboard { text: Some(text), .. } => send(&vt.paste(&text)),
+                pf::Event::ClipboardData { data: Some(item), .. } => send(&vt.paste(&item.text().unwrap_or_default())),
+                e @ (pf::Event::DragEnter { .. } | pf::Event::DragMove { .. } | pf::Event::DragLeave { .. } | pf::Event::Drop { .. }) => {
+                    let actions = rf_app::map_event(&e).map(|i| ui.input(i)).unwrap_or_default();
+                    rf_app::answer_drag(&ui, &mut window, &e);
+                    for a in actions.iter().filter(|a| a.event == "drop") {
+                        let files = ui.drop_data().is_some_and(|(mime, _)| pf::same_mime(mime, pf::mime::URI_LIST));
+                        let text = vterm::dropped::dropped_text(a.payload.as_str().unwrap_or_default(), files);
+                        send(&vt.paste(&text));
+                    }
+                }
                 _ => {}
             }
             if input {
