@@ -1122,7 +1122,7 @@ trait Sample: Copy + Default + Send + Sync + 'static {
     /// clamp comes before the conversion so the SIMD path can match it.
     #[inline(always)]
     fn from_f32(v: f32) -> Self {
-        Self::new((v + ((Self::MAX + 1) / 2) as f32 + 0.5).max(0.0).min(Self::MAX as f32) as u32)
+        Self::new((v + Self::MAX.div_ceil(2) as f32 + 0.5).max(0.0).min(Self::MAX as f32) as u32)
     }
     /// The fastest inverse DCT for this type on this CPU.
     fn idct() -> IdctFn<Self>;
@@ -1524,7 +1524,7 @@ fn convert_row<S: Sample, P: Pixel>(kind: ColorKind, src: [&[S]; 4], out: &mut [
 /// YCbCr (JFIF, full range) to RGB, 16-bit fixed point.
 #[inline(always)]
 fn ycc<S: Sample>(y: S, cb: S, cr: S) -> (u32, u32, u32) {
-    let half = ((S::MAX + 1) / 2) as i32;
+    let half = S::MAX.div_ceil(2) as i32;
     let max = S::MAX as i32;
     let y = (y.get() as i32) << 16;
     let cb = cb.get() as i32 - half;

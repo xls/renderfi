@@ -41,7 +41,7 @@ impl Lanes for [f32; 8] {
 /// One 8-point inverse DCT on 8 lanes at once.
 #[inline(always)]
 fn idct_1d<L: Lanes>(x: [L; 8]) -> [L; 8] {
-    const SQRT2: f32 = 1.414_213_6;
+    const SQRT2: f32 = std::f32::consts::SQRT_2;
     // even part
     let t10 = x[0].add(x[4]);
     let t11 = x[0].sub(x[4]);

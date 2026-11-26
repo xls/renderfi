@@ -501,9 +501,7 @@ fn large_value(br: &mut BoolReader, p: &[u8; 11]) -> i32 {
 fn read_residuals(br: &mut BoolReader, probs: &Probs, q: &Quant, mb: &mut Macroblock, top: &mut Top, left: &mut Top) {
     mb.coeffs = [0; 384];
     let mut any = false;
-    let first;
-    let ytype;
-    if !mb.is_i4 {
+    let (first, ytype) = if !mb.is_i4 {
         let mut dc = [0i32; 16];
         let ctx = usize::from(top.nz_dc) + usize::from(left.nz_dc);
         let nz = read_coeffs(br, &probs[1], ctx, q.y2, 0, &mut dc);
@@ -517,12 +515,10 @@ fn read_residuals(br: &mut BoolReader, probs: &Probs, q: &Quant, mb: &mut Macrob
                 mb.coeffs[b * 16] = dc0;
             }
         }
-        first = 1;
-        ytype = 0;
+        (1, 0)
     } else {
-        first = 0;
-        ytype = 3;
-    }
+        (0, 3)
+    };
     let mut tnz = top.nz_y;
     let mut lnz = left.nz_y;
     for y in 0..4 {
@@ -985,7 +981,7 @@ impl Frame {
                 let (near, far) = if y == 0 {
                     (0, 0)
                 } else if y & 1 == 1 {
-                    ((y - 1) / 2, ((y + 1) / 2).min(ch - 1))
+                    ((y - 1) / 2, y.div_ceil(2).min(ch - 1))
                 } else {
                     (y / 2, y / 2 - 1)
                 };

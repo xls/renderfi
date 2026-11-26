@@ -1424,35 +1424,63 @@ are ported from pandite.
   error.
 - **Output.** Premultiplied 0xAARRGGBB, upright (EXIF orientation applied),
   the `rf_render::Image` layout, so pixels go to `set_image` without a copy.
-  16-bit and float formats are reduced to 8 bits (sRGB).
-- **Safety.** No `unsafe`. Every length and offset is checked, sizes are
+  16-bit and float formats are reduced to 8 bits (sRGB); HDR values above
+  1.0 are tone mapped (ACES fitted by default, or Reinhard, or clip).
+  `decode_deep` keeps them: a `DeepImage` of `Rgba16` or half-float
+  linear `RgbaF16` samples.
+- **Colour.** `color.rs` parses matrix/TRC ICC profiles (JPEG APP2, PNG
+  iCCP, TIFF, WebP ICCP) and the PNG `sRGB`, `cHRM` and `gAMA` chunks, and
+  converts to sRGB with small tables (3 table reads, a 3x3 multiply, 3
+  table reads per pixel, on all cores). An sRGB profile costs nothing; a
+  gamma-only profile is one table read per channel. `ColorMode::Raw`
+  keeps the stored values. LUT-based and CMYK profiles are ignored.
+- **Animation.** `decode_animation` gives an `AnimationDecoder`: frames one
+  at a time, composited on the full canvas by one shared `Canvas` (blend
+  over or source; dispose keep, clear or previous) for GIF, APNG and WebP.
+  `Registry::load` gives a still image or an animation without decoding
+  its frames; `decode_animated` collects all frames into an
+  `AnimatedImage`.
+- **Safety.** No `unsafe`, except the SSE2/AVX2 inverse DCT of JPEG
+  (`jpeg/simd.rs`, chosen at run time, tested bit for bit against the
+  scalar code). Every length and offset is checked, sizes are
   limited (65535 per side, 2^30 pixels) and checked against the file size
   before large allocations. A fuzz test mutates valid files of every format
   with a fixed seed.
 - **Speed.** JPEG: entropy decoding on one thread, then the inverse DCT
   (f32, skips zero coefficients) and the colour conversion on all cores.
   PNG: a table-driven inflate, then the filters, then the colour conversion
-  on all cores. 4000 x 3000 JPEG (q90, noisy): about 55 ms baseline,
-  170 ms progressive (libjpeg-turbo with SIMD: 53 ms and 166 ms). A
-  2000 x 1500 RGB PNG: 22 to 28 ms (inflate is about 20 ms of it).
+  on all cores. The JPEG inverse DCT is an AAN f32 transform with an
+  SSE2/AVX2 path; the IDCT, upsampling and colour conversion run per band
+  of MCU rows as soon as the entropy decoder has it. 4000 x 3000 JPEG
+  (q90, noisy): 52 ms baseline, 190 ms progressive; a plasma "photo"
+  36 ms (libjpeg-turbo djpeg on the same machine: 58, 180 and 39 ms;
+  output within 3 levels, mean 0.04). A 2000 x 1500 RGB PNG: 22 to 28 ms
+  (inflate is about 20 ms of it).
 - **renderfi.** `Ui::load_image`, `load_image_file` (C: `rfLoadImage`)
   decode on the calling thread. `load_image_async` and
   `load_image_file_async` decode on up to 4 worker threads; the result is
   shown at the next `update`, and the latest load or `set_image` of a name
   wins. `set_image_loaded_callback` lets an event loop wake up. Errors are
-  returned and reported by `take_warnings`.
+  returned and reported by `take_warnings`. Animated files play: `update`
+  shows each frame when it is due on the UI clock, the next frames decode
+  ahead on the same workers, an animation waits while its nodes are off
+  screen or `playing="false"`, and `next_frame_in` lets an event loop
+  sleep until the next frame. Each frame is a new version of the same
+  image, so GPU backends upload only that frame.
 
 | id | formats |
 |---|---|
-| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation |
-| `jpeg` | baseline, extended and progressive Huffman, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation |
+| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation, colour chunks, 16-bit deep output, APNG |
+| `jpeg` | baseline, extended and progressive, Huffman and arithmetic coding, 8 and 12-bit, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation; ICC profile |
+| `gif` | GIF87a/89a, LZW, transparency, interlace, every disposal method, loop count |
+| `webp` | lossless (VP8L), lossy (VP8) with alpha, animation (ANIM/ANMF), ICC, EXIF orientation |
+| `tiff` | baseline: uncompressed, LZW, PackBits, Deflate; strips and tiles; 1 to 16-bit and float; gray, RGB, palette, alpha; planar; orientation; ICC |
 | `bmp`, `ico` | 1 to 32 bits, RLE4/8, bit fields, OS/2 headers, PNG or JPEG inside; ICO and CUR |
-| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed and BC1 to BC5 |
+| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed, float and BC1 to BC7 (BC6H as HDR) |
 
-Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
-ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
-TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
-later, for example by porting more of pandite.
+Gaps: hierarchical and lossless arithmetic JPEG, LUT-based ICC profiles.
+Formats that need large codecs (EXR, AVIF, HEIC, JPEG XL, KTX2, camera
+RAW) can be added as providers later.
 
 ### 6.3 Asset files
 
