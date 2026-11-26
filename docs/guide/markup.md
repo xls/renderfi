@@ -42,7 +42,7 @@ The built-in types:
 |---|---|---|
 | `box` | A rectangle that lays out its children. Like a `div`. | none |
 | `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args` |
-| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit` |
+| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
@@ -98,6 +98,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 - `on-change` sends an action after each edit. `on-submit` sends one on Enter.
 - Clicking or tabbing to an input starts editing with all text selected.
 - To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
+- `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The `password-field` widget adds a show/hide button.
 
 ### textarea
 
@@ -480,7 +481,7 @@ Rules to know:
 
 | attribute | meaning |
 |---|---|
-| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `none`. Default `auto`: from the type and handlers. |
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `none`. Default `auto`: from the type and handlers. |
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |

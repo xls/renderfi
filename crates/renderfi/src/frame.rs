@@ -442,7 +442,12 @@ fn pieces<'a>(
     if !rich {
         let own = styles(node).unwrap_or(TextStyle::ROOT);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty()) {
+        let hidden = !placeholder && is_password(ctx, node);
+        if hidden {
+            text = Cow::Owned(mask_text(&text));
+        }
+        // a password field shows no composition (input methods are off there, as in browsers)
+        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden) {
             // the composition sits at the caret until the IME commits it
             let base = if placeholder { "" } else { &text };
             let at = caret.min(base.len());
@@ -490,6 +495,32 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
         }
     }
     Cow::Owned(out)
+}
+
+/// The dot a `password` field shows for every character.
+pub(crate) const MASK: char = '\u{2022}';
+
+/// A text field with `password` set: it shows dots.
+pub(crate) fn is_password(ctx: &Context, node: NodeId) -> bool {
+    ctx.node(node).and_then(|n| n.get_set(atoms::PASSWORD)) == Some(&Value::Bool(true))
+}
+
+/// One dot per character of `text`.
+pub(crate) fn mask_text(text: &str) -> String {
+    let n = text.chars().count();
+    let mut out = String::with_capacity(n * MASK.len_utf8());
+    out.extend(std::iter::repeat_n(MASK, n));
+    out
+}
+
+/// A byte offset in `text` as a byte offset in its dots.
+pub(crate) fn mask_offset(text: &str, i: usize) -> usize {
+    text[..i.min(text.len())].chars().count() * MASK.len_utf8()
+}
+
+/// A byte offset in the dots of `text` as a byte offset in `text`.
+pub(crate) fn unmask_offset(text: &str, i: usize) -> usize {
+    text.char_indices().nth(i / MASK.len_utf8()).map_or(text.len(), |(b, _)| b)
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.

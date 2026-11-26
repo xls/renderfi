@@ -13,7 +13,9 @@
 //!   [`tree_view`] outliner (100,000 items stay fast), the [`property_grid`]
 //!   inspector, [`dialog`]s (modal or not, with `confirm` and `prompt`),
 //!   [`toast`] notifications, the [`combo`]-box, the [`date_picker`] and
-//!   [`time_picker`] ([`date`] has the calendar math).
+//!   [`time_picker`] ([`date`] has the calendar math); [`toolbar`]s, [`tabs`],
+//!   [`accordion`], [`radio`] groups and segmented controls, [`progress`]
+//!   bars and spinners, [`breadcrumbs`], [`search`] and [`password`] fields.
 //!   See the [`widgets`] module for how to use them.
 //! - [`datagrid`]: a table for a lot of data, in the class of a spreadsheet
 //!   (a native widget; a million rows stay fast).
@@ -29,6 +31,7 @@ pub mod tree;
 pub mod widgets;
 
 pub use widgets::{
-    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, check, color, combo, date, date_picker, dialog,
-    menu, number, property_grid, register, ruler, select, shortcut, slider, snap, time_picker, toast, tree_view,
+    ACTION_PREFIX, Anchor, Composite, CompositeCx, LANG_DE, LANG_EN, ListSpec, STYLE, TOOLTIP_DELAY, Widgets, accordion, breadcrumbs, check, color, combo, date,
+    date_picker, dialog, menu, number, password, property_grid, progress, radio, register, ruler, search, select, shortcut, slider, snap, tabs, time_picker, toast, toolbar,
+    tree_view,
 };

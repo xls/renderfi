@@ -1,6 +1,8 @@
 //! Form and editor widgets: select, menus, checkbox, toggle, slider,
 //! number field, color picker, tooltips and plain buttons; dialogs,
-//! toasts, combo-box, date-picker and time-picker.
+//! toasts, combo-box, date-picker and time-picker; and a second pack (see
+//! `pack.rs`): toolbar, tabs, accordion, radio groups and segmented
+//! controls, progress and spinner, breadcrumbs, search and password fields.
 //!
 //! # Use
 //!
@@ -62,11 +64,16 @@
 
 mod color_popup;
 mod composite;
+mod field;
 mod lang;
 mod list;
+mod pack;
 mod parts;
+mod shared;
 mod tooltip;
 
+pub mod accordion;
+pub mod breadcrumbs;
 pub mod check;
 pub mod color;
 pub mod combo;
@@ -79,10 +86,16 @@ pub mod toast;
 pub use lang::{LANG_DE, LANG_EN};
 pub mod number;
 pub mod property_grid;
+pub mod password;
+pub mod progress;
+pub mod radio;
+pub mod search;
 pub mod select;
 pub mod ruler;
 pub mod shortcut;
 pub mod slider;
+pub mod tabs;
+pub mod toolbar;
 pub mod tree_view;
 
 pub use composite::{Composite, CompositeCx};
@@ -161,6 +174,11 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-eye", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8 C3.5 4.5 5.5 3.5 8 3.5 C10.5 3.5 12.5 4.5 14.5 8 C12.5 11.5 10.5 12.5 8 12.5 C5.5 12.5 3.5 11.5 1.5 8 Z"/><circle cx="8" cy="8" r="2.2"/></svg>"#),
     ("rf-eye-off", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5 C4 11.5 6 12 8 12 C10 12 12 11.5 14 9.5"/><path d="M4 11 L3 12.5 M8 12 L8 13.8 M12 11 L13 12.5"/></svg>"#),
     ("rf-lock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.4 2.3 10.5 3.3 10.5 5 L10.5 7"/></svg>"#),
+    ("rf-eye-slash", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8 C3.5 4.5 5.5 3.5 8 3.5 C10.5 3.5 12.5 4.5 14.5 8 C12.5 11.5 10.5 12.5 8 12.5 C5.5 12.5 3.5 11.5 1.5 8 Z"/><circle cx="8" cy="8" r="2.2"/><path d="M2.5 13.5 L13.5 2.5"/></svg>"#),
+    ("rf-more", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4 L7.5 8 L3.5 12 M8.5 4 L12.5 8 L8.5 12"/></svg>"#),
+    ("rf-close", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5"/></svg>"#),
+    ("rf-search", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 L14 14"/></svg>"#),
+    ("rf-spinner", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="6" opacity="0.25"/><path d="M8 2 A6 6 0 0 1 14 8"/></svg>"#),
     ("rf-unlock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.2 2.3 10.1 3 10.4 4.2"/></svg>"#),
     ("rf-close", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5"/></svg>"#),
     ("rf-calendar", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5 L13.5 6.5 M5.5 2 L5.5 4.5 M10.5 2 L10.5 4.5"/></svg>"#),
@@ -198,7 +216,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     let both = |a: &[(&'static str, &'static str)], b: &[(&'static str, &'static str)]| [a, b].concat();
 
     add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.",
-        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]], tip())?;
+        &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]],
+        with(tip(), vec![s("group", "In a toolbar: buttons with the same group are exclusive, one of them is checked.")]))?;
 
     // select
     add_type(ctx, "select", "box", "A drop-down list: shows the chosen option; a click opens the list.",
@@ -306,6 +325,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     combo::register(ctx)?;
     date_picker::register(ctx)?;
     time_picker::register(ctx)?;
+    pack::register(ctx)?;
     // markup keeps the children of a tree-template for the rows
     let template = type_id(ui, "tree-template")?;
     ui.add_template_type(template);
@@ -331,6 +351,8 @@ pub(crate) enum WidgetKind {
     Time,
     /// A property-grid: its rows follow its schema (see property_grid).
     Grid,
+    /// The second pack: toolbar, tabs, accordion, ... (see `pack`).
+    Pack(pack::Kind),
 }
 
 /// Type ids and property atoms, looked up once.
@@ -382,6 +404,7 @@ pub(crate) struct Names {
     pub date: date_picker::DateNames,
     pub time: time_picker::TimeNames,
     pub grid: property_grid::GridNames,
+    pub pack: pack::PackNames,
 }
 
 impl Names {
@@ -435,6 +458,7 @@ impl Names {
             date: date_picker::DateNames::new(ui)?,
             time: time_picker::TimeNames::new(ui)?,
             grid: property_grid::GridNames::new(ui)?,
+            pack: pack::PackNames::new(ui)?,
         })
     }
 
@@ -454,7 +478,7 @@ impl Names {
             t if t == self.date.picker => WidgetKind::Date,
             t if t == self.time.picker => WidgetKind::Time,
             t if t == self.grid.grid => WidgetKind::Grid,
-            _ => return None,
+            t => WidgetKind::Pack(self.pack.kind(t)?),
         })
     }
 
@@ -465,6 +489,8 @@ impl Names {
 pub enum Anchor {
     /// Under this rect (above it if there is no room below).
     Below(Rect),
+    /// Right of this rect, centered on it (left of it if there is no room).
+    Side(Rect),
     /// At a point (moved left / up if there is no room).
     Point(f32, f32),
 }
@@ -527,6 +553,8 @@ pub struct Widgets {
     pub(crate) gesture: property_grid::Gesture,
     /// The open cell editor of a data-grid.
     pub(crate) grid_edit: Option<crate::datagrid::GridEditor>, // data-grid
+    /// State of the second pack (overflow, debounce, roving focus).
+    pub(crate) pack: pack::State,
 }
 
 impl Widgets {
@@ -553,6 +581,7 @@ impl Widgets {
             prop_grids: Vec::new(),
             gesture: Default::default(),
             grid_edit: None, // data-grid
+            pack: pack::State::default(),
         };
         w.sync_all(ui);
         Ok(w)
@@ -619,7 +648,9 @@ impl Widgets {
             }
             _ => (false, None),
         };
-        let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
+        let actions = ui.input(event);
+        self.pack_seen(ui, &actions);
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
         if let Some(before) = tab_from {
             self.tree_tab_landed(ui, before);
         }
@@ -766,6 +797,7 @@ impl Widgets {
             (action::CALENDAR, "click") => self.calendar_click(ui, a.node),
             (name, _) if name.starts_with(action::PROP) => self.prop_action(ui, a),
             (crate::datagrid::INTERNAL_ACTION | crate::datagrid::EDITOR_SUBMIT, _) => self.grid_action(ui, a), // data-grid
+            (name, _) if pack::action::ALL.contains(&name) => self.pack_action(ui, a),
             // any other name: a composite widget's own action
             _ => self.composite_action(ui, a),
         };
@@ -825,9 +857,11 @@ impl Widgets {
             WidgetKind::Custom(i) => self.composite_call(ui, i, node, |w, cx| w.key(cx, key, mods)).unwrap_or(Ok(false)),
             WidgetKind::Dialog => self.dialog_key(ui, node, key),
             WidgetKind::Time => self.time_key(ui, node, key),
+            WidgetKind::Pack(k) => self.pack_key(ui, node, k, key),
             WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color | WidgetKind::Combo | WidgetKind::Date | WidgetKind::Grid => Ok(false),
         };
-        r.unwrap_or(false)
+        // a key the widget does not use may move the focus in a toolbar around it
+        r.unwrap_or(false) || self.pack_key_around(ui, node, key)
     }
 
     /// Which widget a node of type `ty` is.
@@ -876,6 +910,7 @@ impl Widgets {
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
         changed |= self.prop_grids_frame(ui);
+        changed |= self.pack_frame(ui);
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
         changed |= self.field_ended(ui);
@@ -909,7 +944,7 @@ impl Widgets {
     /// When the next frame must run even without input (a tooltip waiting
     /// to show, a tree-view drag near an edge), as a time of `Ui::now`.
     pub fn wake_at(&self) -> Option<f64> {
-        [self.tip.wake_at(), self.trees_wake_at(), self.dialogs_wake_at(), self.toasts_wake_at(), self.custom.wake_at()].into_iter().flatten().reduce(f64::min)
+        [self.tip.wake_at(), self.trees_wake_at(), self.dialogs_wake_at(), self.toasts_wake_at(), self.custom.wake_at(), self.pack.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     /// True while a popup (list, menu, color picker) is open.
@@ -929,6 +964,7 @@ impl Widgets {
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
+        self.pack.found(&widgets);
         let dialogs: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Dialog).map(|w| w.0).collect();
         let grids: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
         self.find_prop_grids(ui, &grids);
@@ -953,6 +989,7 @@ impl Widgets {
         // a first guess; `place_popup` fixes it once the size is known
         let (x, y) = match anchor {
             Anchor::Below(r) => (r.x, r.y + r.height),
+            Anchor::Side(r) => (r.x + r.width, r.y),
             Anchor::Point(x, y) => (x, y),
         };
         crate::tree::place_at(ui, node, x, y)?;
@@ -1055,6 +1092,11 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
             let y = if below + h > view.y + view.height && r.y - h >= view.y { r.y - h } else { below };
             (r.x, y)
         }
+        Anchor::Side(r) => {
+            let right = r.x + r.width + SIDE_GAP;
+            let x = if right + w > view.x + view.width && r.x - SIDE_GAP - w >= view.x { r.x - SIDE_GAP - w } else { right };
+            (x, r.y + (r.height - h) / 2.0)
+        }
         Anchor::Point(x, y) => {
             let x = if x + w > view.x + view.width { x - w } else { x };
             let y = if y + h > view.y + view.height { y - h } else { y };
@@ -1066,6 +1108,9 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
     crate::tree::place_at(ui, node, x, y).ok()?;
     Some(true)
 }
+
+/// Space between a rect and a popup placed at its side.
+const SIDE_GAP: f32 = 6.0;
 
 /// `v` snapped to `min + n * step` (no snapping when step is 0) and kept
 /// inside `[min, max]`. Tiny float errors are rounded away.

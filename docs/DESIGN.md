@@ -164,7 +164,12 @@ A scriptable editor is one use case, not the product. The core supports it with:
   Backspace/Delete, word moves (Ctrl), Home/End, Shift to extend, mouse
   click and drag, scrolling to keep the caret visible, and `on-change` /
   `on-submit` actions. The app owns the clipboard (`selected_text`,
-  `insert_text`).
+  `insert_text`). `password` shows a dot per character: the layout holds
+  the dots and the editing core maps offsets between the text and the
+  dots (in `layout_offset` / `text_offset`, where the IME composition is
+  mapped too). A password is never given to `selected_text`, its
+  accessible value is dots, word moves go to the ends, and input methods
+  are off.
 - `textarea` (a kind of `input`): a multi-line text field. Both share one
   editing core (`edit.rs`); an input is a field with one line.
   - Text: lines wrap to the width (`white-space: nowrap` or `pre` keeps
@@ -278,6 +283,10 @@ OS:
 - **Trees**: the roles `tree` and `treeitem`, and the properties `level`
   (1 for top-level items), `expanded` (`none`, `true`, `false`) and
   `selected` on any node. The `tree-view` widget sets them on its rows.
+- **More roles** for the second widget pack: `radio` and `radiogroup`
+  (a radio reads as one item and is `checked` or not), `progressbar`
+  (with `value-text`), `separator`, `link`, `navigation`, `region` and
+  `searchbox` (a text field like `textbox`).
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -1174,6 +1183,14 @@ also opens the viewer.
      (modal on core focus scopes, `confirm`, `prompt`, stacking), toasts,
      combo-box, date-picker and time-picker (calendar math in plain Rust,
      English and German language tables)
+   - the second widget pack: toolbar (roving focus, exclusive groups, an
+     overflow menu, tooltips at the side of vertical ones), tabs (scroll
+     arrows, a sliding indicator, closable), accordion (bodies slide with
+     `height: auto` transitions), radio groups and segmented controls,
+     progress and spinner, breadcrumbs (collapse into a menu), search
+     field (debounced) and password field. They share one roving focus
+     helper, one fitting helper for bars with an overflow button, the
+     popup list of menus, and the tooltip code.
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**

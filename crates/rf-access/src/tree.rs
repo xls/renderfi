@@ -55,14 +55,14 @@ pub struct Item {
 
 impl Item {
     pub fn is_text_field(&self) -> bool {
-        self.role == "textbox"
+        matches!(self.role.as_str(), "textbox" | "searchbox")
     }
 
     /// The text a screen reader reads as the content: a field's text, else
     /// the name of text-like nodes.
     pub fn text(&self) -> Option<&str> {
         match self.role.as_str() {
-            "textbox" => Some(self.value.as_deref().unwrap_or("")),
+            "textbox" | "searchbox" => Some(self.value.as_deref().unwrap_or("")),
             "text" | "heading" | "link" | "tooltip" | "cell" => Some(&self.name),
             _ => None,
         }
@@ -72,12 +72,12 @@ impl Item {
     /// follows the roles and actions that do in renderfi.)
     pub fn focusable(&self) -> bool {
         self.actions.iter().any(|a| matches!(*a, "click" | "edit"))
-            || matches!(self.role.as_str(), "slider" | "spinbutton" | "textbox" | "tree" | "treeitem" | "listbox" | "option" | "tab" | "checkbox" | "switch" | "combobox" | "button" | "menuitem")
+            || matches!(self.role.as_str(), "slider" | "spinbutton" | "textbox" | "searchbox" | "tree" | "treeitem" | "listbox" | "option" | "tab" | "checkbox" | "switch" | "radio" | "combobox" | "button" | "menuitem" | "link")
     }
 
     /// Roles whose children can be selected.
     pub fn selects_children(&self) -> bool {
-        matches!(self.role.as_str(), "list" | "listbox" | "tree" | "tablist" | "menu" | "menubar")
+        matches!(self.role.as_str(), "list" | "listbox" | "tree" | "tablist" | "menu" | "menubar" | "radiogroup")
     }
 }
 

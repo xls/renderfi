@@ -217,7 +217,11 @@ impl Ui {
         if is_input {
             actions.push("edit");
         }
-        let value = if is_input { Some(self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string()) } else { self.own_string(node, atoms::VALUE_TEXT) };
+        let field_text = || {
+            let t = self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+            if self.is_password(node) { crate::frame::mask_text(t) } else { t.to_string() }
+        };
+        let value = if is_input { Some(field_text()) } else { self.own_string(node, atoms::VALUE_TEXT) };
         // label-key (translated) or label first. A node with a value is not
         // named by the text inside (that is the value): a label next to it
         // names it, else an input's placeholder. Containers are not named
@@ -232,7 +236,7 @@ impl Ui {
             .unwrap_or_default();
         let checked = match self.ctx.get_set(node, atoms::CHECKED).cloned().or_else(|| self.ctx.type_default(node, atoms::CHECKED)) {
             Some(Value::Bool(b)) => Some(b),
-            _ if matches!(role.as_str(), "checkbox" | "switch") => Some(false),
+            _ if matches!(role.as_str(), "checkbox" | "switch" | "radio") => Some(false),
             _ => None,
         };
         let expanded = match self.ctx.get_set(node, atoms::EXPANDED) {
@@ -309,11 +313,11 @@ impl Ui {
 /// Roles named by the text inside them when they have no label.
 /// Containers (lists, menus, toolbars, groups) are not.
 fn named_by_content(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
+    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "radio" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
 }
 
 /// Roles read as one item: the text inside is their name or value, so it
 /// is not listed again as children.
 fn is_leaf(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "combobox" | "spinbutton")
+    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "radio" | "link" | "combobox" | "spinbutton")
 }

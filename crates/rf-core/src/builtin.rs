@@ -155,6 +155,14 @@ pub const ATOMS: &[&str] = &[
     "splitter",
     "tree",
     "treeitem",
+    "radio",
+    "radiogroup",
+    "progressbar",
+    "separator",
+    "link",
+    "navigation",
+    "region",
+    "searchbox",
     "label",
     "label-key",
     "value-text",
@@ -189,6 +197,7 @@ pub const ATOMS: &[&str] = &[
     "placeholder-key",
     "on-change",
     "on-submit",
+    "password",
     "textarea",
     "tab-inserts",
     "resizes",
@@ -360,58 +369,67 @@ pub mod atoms {
     pub const SPLITTER: Atom = Atom(146);
     pub const TREE: Atom = Atom(147);
     pub const TREEITEM: Atom = Atom(148);
-    pub const LABEL: Atom = Atom(149);
-    pub const LABEL_KEY: Atom = Atom(150);
-    pub const VALUE_TEXT: Atom = Atom(151);
-    pub const LEVEL: Atom = Atom(152);
-    pub const EXPANDED: Atom = Atom(153);
-    pub const TRUE: Atom = Atom(154);
-    pub const FALSE: Atom = Atom(155);
-    pub const SELECTED: Atom = Atom(156);
-    pub const INERT: Atom = Atom(157);
-    pub const MODAL: Atom = Atom(158);
-    pub const ACTIVE_DESCENDANT: Atom = Atom(159);
-    pub const FOCUSABLE: Atom = Atom(160);
-    pub const ON_CLICK: Atom = Atom(161);
-    pub const ON_PRESS: Atom = Atom(162);
-    pub const ON_RELEASE: Atom = Atom(163);
-    pub const ON_DOUBLE_CLICK: Atom = Atom(164);
-    pub const ON_KEY: Atom = Atom(165);
-    pub const ON_HOVER: Atom = Atom(166);
-    pub const ON_DISMISS: Atom = Atom(167);
-    pub const ON_DRAG: Atom = Atom(168);
-    pub const ON_DROP: Atom = Atom(169);
-    pub const DROP_ACCEPT: Atom = Atom(170);
-    pub const BOX: Atom = Atom(171);
-    pub const TEXT_KEY: Atom = Atom(172);
-    pub const TEXT_ARGS: Atom = Atom(173);
-    pub const SVG: Atom = Atom(174);
-    pub const SRC: Atom = Atom(175);
-    pub const PLACEHOLDER: Atom = Atom(176);
-    pub const ON_LOAD: Atom = Atom(177);
-    pub const ON_ERROR: Atom = Atom(178);
-    pub const INPUT: Atom = Atom(179);
-    pub const PLACEHOLDER_KEY: Atom = Atom(180);
-    pub const ON_CHANGE: Atom = Atom(181);
-    pub const ON_SUBMIT: Atom = Atom(182);
-    pub const TEXTAREA: Atom = Atom(183);
-    pub const TAB_INSERTS: Atom = Atom(184);
-    pub const RESIZES: Atom = Atom(185);
-    pub const AXIS: Atom = Atom(186);
-    pub const HORIZONTAL: Atom = Atom(187);
-    pub const VERTICAL: Atom = Atom(188);
-    pub const INVERT: Atom = Atom(189);
-    pub const SPAN: Atom = Atom(190);
-    pub const B: Atom = Atom(191);
-    pub const CODE: Atom = Atom(192);
-    pub const REPEAT: Atom = Atom(193);
-    pub const ROW_HEIGHT: Atom = Atom(194);
-    pub const FIT: Atom = Atom(195);
-    pub const CONTAIN: Atom = Atom(196);
-    pub const COVER: Atom = Atom(197);
-    pub const FILL: Atom = Atom(198);
-    pub const INCLUDE: Atom = Atom(199);
-    pub const CANVAS: Atom = Atom(200);
+    pub const RADIO: Atom = Atom(149);
+    pub const RADIOGROUP: Atom = Atom(150);
+    pub const PROGRESSBAR: Atom = Atom(151);
+    pub const SEPARATOR: Atom = Atom(152);
+    pub const LINK: Atom = Atom(153);
+    pub const NAVIGATION: Atom = Atom(154);
+    pub const REGION: Atom = Atom(155);
+    pub const SEARCHBOX: Atom = Atom(156);
+    pub const LABEL: Atom = Atom(157);
+    pub const LABEL_KEY: Atom = Atom(158);
+    pub const VALUE_TEXT: Atom = Atom(159);
+    pub const LEVEL: Atom = Atom(160);
+    pub const EXPANDED: Atom = Atom(161);
+    pub const TRUE: Atom = Atom(162);
+    pub const FALSE: Atom = Atom(163);
+    pub const SELECTED: Atom = Atom(164);
+    pub const INERT: Atom = Atom(165);
+    pub const MODAL: Atom = Atom(166);
+    pub const ACTIVE_DESCENDANT: Atom = Atom(167);
+    pub const FOCUSABLE: Atom = Atom(168);
+    pub const ON_CLICK: Atom = Atom(169);
+    pub const ON_PRESS: Atom = Atom(170);
+    pub const ON_RELEASE: Atom = Atom(171);
+    pub const ON_DOUBLE_CLICK: Atom = Atom(172);
+    pub const ON_KEY: Atom = Atom(173);
+    pub const ON_HOVER: Atom = Atom(174);
+    pub const ON_DISMISS: Atom = Atom(175);
+    pub const ON_DRAG: Atom = Atom(176);
+    pub const ON_DROP: Atom = Atom(177);
+    pub const DROP_ACCEPT: Atom = Atom(178);
+    pub const BOX: Atom = Atom(179);
+    pub const TEXT_KEY: Atom = Atom(180);
+    pub const TEXT_ARGS: Atom = Atom(181);
+    pub const SVG: Atom = Atom(182);
+    pub const SRC: Atom = Atom(183);
+    pub const PLACEHOLDER: Atom = Atom(184);
+    pub const ON_LOAD: Atom = Atom(185);
+    pub const ON_ERROR: Atom = Atom(186);
+    pub const INPUT: Atom = Atom(187);
+    pub const PLACEHOLDER_KEY: Atom = Atom(188);
+    pub const ON_CHANGE: Atom = Atom(189);
+    pub const ON_SUBMIT: Atom = Atom(190);
+    pub const PASSWORD: Atom = Atom(191);
+    pub const TEXTAREA: Atom = Atom(192);
+    pub const TAB_INSERTS: Atom = Atom(193);
+    pub const RESIZES: Atom = Atom(194);
+    pub const AXIS: Atom = Atom(195);
+    pub const HORIZONTAL: Atom = Atom(196);
+    pub const VERTICAL: Atom = Atom(197);
+    pub const INVERT: Atom = Atom(198);
+    pub const SPAN: Atom = Atom(199);
+    pub const B: Atom = Atom(200);
+    pub const CODE: Atom = Atom(201);
+    pub const REPEAT: Atom = Atom(202);
+    pub const ROW_HEIGHT: Atom = Atom(203);
+    pub const FIT: Atom = Atom(204);
+    pub const CONTAIN: Atom = Atom(205);
+    pub const COVER: Atom = Atom(206);
+    pub const FILL: Atom = Atom(207);
+    pub const INCLUDE: Atom = Atom(208);
+    pub const CANVAS: Atom = Atom(209);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -483,7 +501,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "checked", kind: PropKind::Bool, default: "false", flags: flags::PAINT, category: "Behavior", doc: "On/off state of checkboxes, toggles and menu items; matches :checked." },
             BuiltinProp { name: "animation", kind: PropKind::String, default: "", flags: 0, category: "Animation", doc: "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block." },
             BuiltinProp { name: "transition", kind: PropKind::String, default: "", flags: 0, category: "Animation", doc: "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property." },
-            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem"]), default: "auto", flags: 0, category: "Accessibility", doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
+            BuiltinProp { name: "role", kind: PropKind::Enum(&["auto", "none", "button", "text", "heading", "textbox", "checkbox", "switch", "slider", "spinbutton", "combobox", "listbox", "option", "list", "listitem", "tab", "tablist", "tabpanel", "menubar", "menu", "menuitem", "dialog", "alertdialog", "status", "alert", "tooltip", "image", "group", "toolbar", "statusbar", "splitter", "tree", "treeitem", "radio", "radiogroup", "progressbar", "separator", "link", "navigation", "region", "searchbox"]), default: "auto", flags: 0, category: "Accessibility", doc: "What the node is for screen readers and automation. auto: from its type and handlers." },
             BuiltinProp { name: "label", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)." },
             BuiltinProp { name: "label-key", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "Like label, from the active language table." },
             BuiltinProp { name: "value-text", kind: PropKind::String, default: "", flags: 0, category: "Accessibility", doc: "Accessible value of sliders, spin buttons and similar (e.g. '0.35')." },
@@ -543,6 +561,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "placeholder-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, category: "", doc: "Like placeholder, from the active language table." },
             BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent after each edit." },
             BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)." },
+            BuiltinProp { name: "password", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too." },
         ],
     },
     BuiltinType {
