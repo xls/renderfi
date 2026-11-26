@@ -30,6 +30,10 @@ pub enum DrawCommand {
     Fill(u32),
     /// Stroke the path: color, width (round joins and caps).
     Stroke(u32, f32),
+    /// Fill a rectangle: x, y, width, height, corner radius, color. Not
+    /// part of the path. The renderers draw it as a plain box (one GPU
+    /// instance, no path to rasterize), so thousands are cheap.
+    FillRect(f32, f32, f32, f32, f32, u32),
 }
 
 /// A drawing: commands, and the paths made from them (built once).
@@ -82,6 +86,16 @@ impl Drawing {
         }
         self
     }
+    /// Fill a rectangle now (it does not touch the current path). Cheap:
+    /// use it for many boxes (bars, flame charts, cells).
+    pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) -> &mut Self {
+        self.fill_round_rect(x, y, w, h, 0.0, color)
+    }
+    /// Like [`Drawing::fill_rect`], with rounded corners.
+    pub fn fill_round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) -> &mut Self {
+        self.commands.push(DrawCommand::FillRect(x, y, w, h, radius, color));
+        self
+    }
     pub fn fill(&mut self, color: u32) -> &mut Self {
         self.commands.push(DrawCommand::Fill(color));
         self
@@ -96,10 +110,18 @@ impl Drawing {
 #[derive(Debug)]
 pub(crate) struct Prepared {
     items: Vec<Item>,
+    /// The items as display-list commands at 0,0 with full opacity: frames
+    /// share this list (`Cmd::List`) instead of making the commands again.
+    list: Arc<DisplayList>,
 }
 
-/// A path with its fill color or its stroke (color, width).
-type Item = (Arc<Path>, Option<u32>, Option<(u32, f32)>);
+#[derive(Debug)]
+enum Item {
+    /// A path with its fill color or its stroke (color, width).
+    Path(Arc<Path>, Option<u32>, Option<(u32, f32)>),
+    /// A plain box: rect, corner radius, color.
+    Rect(Rect, f32, u32),
+}
 
 impl Prepared {
     /// `volatile`: the app updates this drawing often, so backends should
@@ -115,6 +137,10 @@ impl Prepared {
                 DrawCommand::QuadTo(a, b, x, y) => PathVerb::QuadTo(a, b, x, y),
                 DrawCommand::CubicTo(a, b, c, e, x, y) => PathVerb::CubicTo(a, b, c, e, x, y),
                 DrawCommand::Close => PathVerb::Close,
+                DrawCommand::FillRect(x, y, w, h, radius, color) => {
+                    items.push(Item::Rect(Rect::new(x, y, w, h), radius, color));
+                    continue;
+                }
                 DrawCommand::Fill(_) | DrawCommand::Stroke(..) => {
                     // the path made since the last fill/stroke; a fill then a
                     // stroke of the same path share it
@@ -125,8 +151,8 @@ impl Prepared {
                     }
                     if let Some(p) = &path {
                         items.push(match *c {
-                            DrawCommand::Fill(color) => (p.clone(), Some(color), None),
-                            DrawCommand::Stroke(color, w) => (p.clone(), None, Some((color, w))),
+                            DrawCommand::Fill(color) => Item::Path(p.clone(), Some(color), None),
+                            DrawCommand::Stroke(color, w) => Item::Path(p.clone(), None, Some((color, w))),
                             _ => unreachable!(),
                         });
                     }
@@ -138,7 +164,11 @@ impl Prepared {
             }
             verbs.push(v);
         }
-        Prepared { items }
+        let mut p = Prepared { items, list: Arc::default() };
+        let mut list = DisplayList::new();
+        p.draw_with(&mut list, rf_render::IDENTITY, 1.0);
+        p.list = Arc::new(list);
+        p
     }
 
     /// Draw into `dl`, at the top left of `content`, clipped to it.
@@ -147,7 +177,11 @@ impl Prepared {
             return;
         }
         dl.push_clip(content, 0.0);
-        self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        if opacity >= 1.0 {
+            dl.list(self.list.clone(), (content.x, content.y));
+        } else {
+            self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        }
         dl.pop_clip();
     }
 
@@ -157,7 +191,24 @@ impl Prepared {
             let a = ((c >> 24) as f32 * opacity).round() as u32;
             (a.min(255) << 24) | (c & 0x00FF_FFFF)
         };
-        for (path, fill, stroke) in &self.items {
+        for item in &self.items {
+            let (path, fill, stroke) = match item {
+                Item::Path(path, fill, stroke) => (path, fill, stroke),
+                // a box stays a box under a move and a scale
+                Item::Rect(r, radius, color) if t[1] == 0.0 && t[2] == 0.0 && t[0] > 0.0 && t[3] > 0.0 => {
+                    let rect = Rect::new(t[4] + r.x * t[0], t[5] + r.y * t[3], r.width * t[0], r.height * t[3]);
+                    dl.rect(rect, *radius * t[0].min(t[3]), rf_render::Fill::Solid(fade(*color)));
+                    continue;
+                }
+                // turned or sheared: draw it as a path
+                Item::Rect(r, _, color) => {
+                    use PathVerb::{Close, LineTo, MoveTo};
+                    let (x1, y1) = (r.x + r.width, r.y + r.height);
+                    let path = Arc::new(Path::new(vec![MoveTo(r.x, r.y), LineTo(x1, r.y), LineTo(x1, y1), LineTo(r.x, y1), Close]));
+                    dl.path(path, t, Some((Paint::Solid(fade(*color)), FillRule::NonZero)), None);
+                    continue;
+                }
+            };
             let fill = fill.map(|c| (Paint::Solid(fade(c)), FillRule::NonZero));
             let stroke = stroke.map(|(c, w)| {
                 let style = StrokeStyle { width: w, cap: LineCap::Round, join: LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 };
@@ -177,10 +228,20 @@ mod tests {
         let mut d = Drawing::new();
         d.rect(0.0, 0.0, 10.0, 10.0).fill(0xFF00_0000).stroke(0xFFFF_FFFF, 1.0);
         d.polyline(&[(0.0, 0.0), (5.0, 5.0)]).stroke(0xFFFF_0000, 2.0);
+        d.fill_rect(1.0, 2.0, 3.0, 4.0, 0xFF12_3456); // a plain box, no path
         let p = Prepared::new(&d, false);
-        assert_eq!(p.items.len(), 3);
-        assert!(Arc::ptr_eq(&p.items[0].0, &p.items[1].0));
-        assert!(!Arc::ptr_eq(&p.items[1].0, &p.items[2].0));
-        assert_eq!(p.items[2].0.verbs.len(), 2);
+        assert_eq!(p.items.len(), 4);
+        let path = |i: usize| match &p.items[i] {
+            Item::Path(path, ..) => path,
+            Item::Rect(..) => panic!("item {i} is a box"),
+        };
+        assert!(Arc::ptr_eq(path(0), path(1)));
+        assert!(!Arc::ptr_eq(path(1), path(2)));
+        assert_eq!(path(2).verbs.len(), 2);
+        assert!(matches!(p.items[3], Item::Rect(r, 0.0, 0xFF12_3456) if r == Rect::new(1.0, 2.0, 3.0, 4.0)));
+        let mut dl = DisplayList::new();
+        p.draw(&mut dl, Rect::new(10.0, 20.0, 100.0, 100.0), 1.0);
+        // the drawing is one nested list in the frame: look inside it
+        assert!(dl.flatten().cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(11.0, 22.0, 3.0, 4.0))));
     }
 }

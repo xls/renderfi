@@ -11,3 +11,7 @@ c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/hello.cpp \
 c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/scope.cpp \
    target/release/librenderfi_c.a -lpthread -ldl -lm -o out/scope_cpp
 ./out/scope_cpp
+# native widgets that place their children and lay out text
+c++ -std=c++17 -Wall -Wextra -pedantic -O2 -Iinclude examples/cpp/board.cpp \
+   target/release/librenderfi_c.a -lpthread -ldl -lm -o out/board_cpp
+./out/board_cpp

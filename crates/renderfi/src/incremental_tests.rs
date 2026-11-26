@@ -3,7 +3,7 @@
 //! starts over before every update. Their styles, boxes, text and display
 //! lists must be the same.
 
-use crate::native::{NativeWidget, Painter, Size, WidgetCx};
+use crate::native::{Children, NativeWidget, Painter, Size, WidgetCx};
 use crate::*;
 use rf_util::Rng;
 
@@ -74,11 +74,43 @@ impl NativeWidget for Meter {
     }
 }
 
+/// A native widget that places its children: one under the other, each as
+/// high as it wants. It shows the first six only (the others are hidden).
+struct Pile;
+
+impl Pile {
+    /// The height of the pile at `width`; `place` gets each child's box.
+    fn flow(cx: &WidgetCx, width: f32, mut place: impl FnMut(usize, native::Rect)) -> f32 {
+        let mut y = 0.0;
+        for (i, &child) in cx.children().iter().take(6).enumerate() {
+            let h = cx.measure_child(child, Size::new(width, f32::INFINITY)).height;
+            place(i, native::Rect::new(1.0, y, width - 2.0, h));
+            y += h + 2.0;
+        }
+        y
+    }
+}
+
+impl NativeWidget for Pile {
+    fn places_children(&self) -> bool {
+        true
+    }
+    fn measure(&mut self, cx: &mut WidgetCx, available: Size) -> Option<Size> {
+        let width = if available.width.is_finite() { available.width.max(20.0) } else { 150.0 };
+        Some(Size::new(width, Pile::flow(cx, width, |_, _| {})))
+    }
+    fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
+        Pile::flow(cx, size.width, |i, r| children.place(i, r));
+    }
+    fn paint(&mut self, _cx: &mut WidgetCx, _p: &mut Painter) {}
+}
+
 fn new_ui() -> Ui {
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
     let len = PropDesc { flags: rf_core::flags::LAYOUT | rf_core::flags::PAINT, ..native::prop("len", Kind::Float, 3.0) };
     ui.register_native("meter", "box", vec![len], &[], |_| Box::new(Meter)).unwrap();
+    ui.register_native("pile", "box", Vec::new(), &[], |_| Box::new(Pile)).unwrap();
     ui.context_mut().add_type("tagged", "box", "", &[], vec![native::prop("kind", Kind::String, "")]).unwrap();
     ui.set_stylesheet("main", CSS).unwrap();
     let root = ui.add(None, "box", "flex-direction: column").unwrap();
@@ -116,7 +148,7 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
             let kinds: &[&str] = match ty.as_str() {
                 "text" => &["span", "span", "box", "meter", "text"],
                 "span" | "input" | "textarea" => &["box"],
-                _ => &["box", "box", "tagged", "text", "text", "input", "textarea", "meter"],
+                _ => &["box", "box", "tagged", "text", "text", "input", "textarea", "meter", "pile"],
             };
             let (kind, class, word) = (*r.pick(kinds), *r.pick(CLASSES), *r.pick(WORDS));
             let at = r.below(8);

@@ -628,24 +628,69 @@ struct Ctx<'t, T: LayoutTree> {
     out: Vec<(T::NodeId, Layout)>,
 }
 
+/// Run `f` on a computation over `tree` with `cache`, then write the layouts back.
+fn run<T: LayoutTree>(tree: &mut T, cache: &mut LayoutCache<T::NodeId>, f: impl FnOnce(&mut Ctx<T>)) {
+    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new() };
+    f(&mut ctx);
+    let out = std::mem::take(&mut ctx.out);
+    for (node, layout) in out {
+        tree.set_layout(node, layout);
+    }
+}
+
+fn san_size(a: Size<AvailableSpace>) -> Size<AvailableSpace> {
+    Size { width: san_avail(a.width), height: san_avail(a.height) }
+}
+
 pub(crate) fn compute_root<T: LayoutTree>(
     tree: &mut T,
     root: T::NodeId,
     available: Size<AvailableSpace>,
     cache: &mut LayoutCache<T::NodeId>,
 ) {
-    let available = Size { width: san_avail(available.width), height: san_avail(available.height) };
     cache.trim();
     let roots = std::mem::take(&mut cache.roots);
-    let mut ctx = Ctx { tree: &*tree, cache, out: Vec::new() };
-    ctx.root(root, available);
-    for r in roots {
-        ctx.boundary(r);
+    run(tree, cache, |ctx| {
+        ctx.root(root, san_size(available));
+        for r in roots {
+            ctx.boundary(r);
+        }
+    });
+}
+
+pub(crate) fn compute_sized<T: LayoutTree>(
+    tree: &mut T,
+    root: T::NodeId,
+    size: Size<f32>,
+    parent: Size<Option<f32>>,
+    cache: &mut LayoutCache<T::NodeId>,
+) {
+    run(tree, cache, |ctx| {
+        if ctx.tree.style(root).display == Display::None {
+            ctx.hide(root);
+            return;
+        }
+        let known = Size { width: Some(san(size.width).max(0.0)), height: Some(san(size.height).max(0.0)) };
+        let avail = Size { width: Definite(known.width.unwrap()), height: Definite(known.height.unwrap()) };
+        let out = ctx.compute(root, Inputs { mode: Mode::Layout, ..Inputs::measure(known, parent, avail) });
+        ctx.set(root, 0.0, 0.0, out.size, out.content);
+    });
+}
+
+pub(crate) fn measure_node<T: LayoutTree>(
+    tree: &T,
+    node: T::NodeId,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) -> Size<f32> {
+    if tree.style(node).display == Display::None {
+        return Size::default();
     }
-    let out = std::mem::take(&mut ctx.out);
-    for (node, layout) in out {
-        tree.set_layout(node, layout);
-    }
+    let available = san_size(available);
+    let parent = Size { width: definite(available.width), height: definite(available.height) };
+    let mut ctx = Ctx { tree, cache, out: Vec::new() };
+    let size = ctx.compute(node, Inputs::measure(NONE, parent, available)).size;
+    Size { width: san(size.width).max(0.0), height: san(size.height).max(0.0) }
 }
 
 impl<'t, T: LayoutTree> Ctx<'t, T> {

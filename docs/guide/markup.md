@@ -68,7 +68,7 @@ Every type has the properties of `box` (below). Types are matched by their exact
 ### text and rich text
 
 `text` shows its `text` property. Content in the tag is the same thing.
-Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight` and `font-family`.
+Inside, `<span>`, `<b>` and `<code>` are pieces of rich text. A piece can have its own `color`, `font-size`, `font-weight`, `font-style`, `font-family` and `letter-spacing` (pixels added after each character). `font-style: italic` uses the italic face of the font set (`FontSet::mono_italic` and `mono_bold_italic` for mono text; sans text has no italic face yet).
 
 ```html
 <text style="font-size: 14">Plain, <b>bold</b>, <code>mono</code> and <span style="color: #ffa040">orange</span>.</text>
@@ -314,6 +314,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text. See [the app loop](app-loop.md) for the window side |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -454,7 +455,7 @@ Rules to know:
 | `expanded` | `true` or `false` for an item that can open (tree items, menus). `none`: it cannot open. |
 | `selected` | The item is selected (tree items, list options). |
 
-`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels.
+`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
 
 ## Hot reload
 

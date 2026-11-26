@@ -65,8 +65,11 @@ pub struct TextStyle {
     pub color: u32,
     pub font_size: f32,
     pub bold: bool,
+    pub italic: bool,
     pub family: FontFamily,
     pub line_height: f32,
+    /// Pixels added after each character.
+    pub letter_spacing: f32,
     pub align: TextAlign,
     /// white-space: nowrap or pre (one line per hard line break)
     pub nowrap: bool,
@@ -471,8 +474,10 @@ impl TextStyle {
         color: 0xFFE6_E6E6,
         font_size: 13.0,
         bold: false,
+        italic: false,
         family: FontFamily::Sans,
         line_height: 1.25,
+        letter_spacing: 0.0,
         align: TextAlign::Start,
         nowrap: false,
         smooth: FontSmooth::Auto,
@@ -538,7 +543,7 @@ impl StyleBase {
         for p in &ty.props {
             let declared = Some(p.declared_by) != node_type;
             match p.name {
-                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_FAMILY | a::LINE_HEIGHT | a::TEXT_ALIGN | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
+                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
                     if declared {
                         text.push((p.name, p.default.clone()));
                     }
@@ -696,6 +701,12 @@ fn apply<'v>(cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v
             }
         }
         a::FONT_WEIGHT => cs.text.bold = atom(v()) == a::BOLD,
+        a::FONT_STYLE => cs.text.italic = atom(v()) == a::ITALIC,
+        a::LETTER_SPACING => {
+            if let Some(space) = value.as_f32().filter(|v| v.is_finite()) {
+                cs.text.letter_spacing = space;
+            }
+        }
         a::FONT_FAMILY => cs.text.family = if atom(v()) == a::MONO { FontFamily::Mono } else { FontFamily::Sans },
         a::LINE_HEIGHT => {
             if let Some(h) = value.as_f32() {

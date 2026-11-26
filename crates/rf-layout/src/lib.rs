@@ -430,6 +430,34 @@ pub fn compute_layout_cached<T: LayoutTree>(
 
 pub use algo::LayoutCache;
 
+/// The border-box size `node` wants in `available` space, without laying it
+/// out: its CSS size where it has one, else the size of its content.
+/// Percentages resolve against definite available sizes. Margins are not
+/// included. For a parent that places its children itself (a custom layout).
+/// `cache` may hold results of earlier calls for the same, unchanged tree.
+pub fn measure_node<T: LayoutTree>(
+    tree: &T,
+    node: T::NodeId,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) -> Size<f32> {
+    algo::measure_node(tree, node, available, cache)
+}
+
+/// Lay out the subtree under `root` with the root's border box exactly
+/// `size` (CSS sizes of the root do not change it), placed at (0, 0).
+/// `parent` is the percentage base for the root's own padding and margins.
+/// `cache` as for [`compute_layout_cached`].
+pub fn compute_layout_sized<T: LayoutTree>(
+    tree: &mut T,
+    root: T::NodeId,
+    size: Size<f32>,
+    parent: Size<Option<f32>>,
+    cache: &mut LayoutCache<T::NodeId>,
+) {
+    algo::compute_sized(tree, root, size, parent, cache)
+}
+
 pub use parse::{parse_placement, parse_track, parse_tracks};
 
 /// Most grid tracks per axis that line numbers, spans and `repeat()` can

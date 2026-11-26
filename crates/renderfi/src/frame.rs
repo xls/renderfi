@@ -141,6 +141,11 @@ pub(crate) struct FrameState {
     inline: FastMap<NodeId, InlineChild>,
     /// Text nodes with boxes inside.
     boxed: FastSet<NodeId>,
+    /// Native widgets that place their children themselves.
+    placing: FastSet<NodeId>,
+    /// Caches for layouts on the side (see `Adapter::side`), emptied in
+    /// every update but kept for their memory.
+    scratch: RefCell<Vec<L::LayoutCache<NodeId>>>,
     /// The root the kept state belongs to.
     root: Option<NodeId>,
     /// Nodes to lay out again though nothing in the tree says so (a native
@@ -199,8 +204,30 @@ struct Local {
     rects: Vec<Option<L::Layout>>,
     /// Nodes that got another layout: (node, its size changed too).
     changed: Vec<(NodeId, bool)>,
-    /// Nodes laid out on the side, as part of a box in text (`lay_inline`).
+    /// Nodes laid out on the side: in a box in text (`lay_inline`), or as
+    /// the child of a widget that places its children (`place_children`).
     side: Vec<NodeId>,
+    /// Widgets that place their children, but could not when last asked
+    /// (they are in a hidden subtree): the children have no boxes. They
+    /// are asked again in every layout.
+    unplaced: FastSet<NodeId>,
+}
+
+impl Local {
+    /// Change the layout of `node` and note what changed.
+    fn edit(&mut self, node: NodeId, f: impl FnOnce(&mut L::Layout)) {
+        let Some(Some(l)) = self.rects.get_mut(node.index().unwrap()) else { return };
+        let old = *l;
+        f(l);
+        if *l != old {
+            self.changed.push((node, resized(Some(old), *l)));
+        }
+    }
+}
+
+/// Did the size of a box (or of its content) change, not just its place?
+fn resized(old: Option<L::Layout>, new: L::Layout) -> bool {
+    old.is_none_or(|o| (o.rect.width, o.rect.height, o.content_size) != (new.rect.width, new.rect.height, new.content_size))
 }
 
 /// What the stylesheets give one node: the cascade's values, converted.
@@ -278,8 +305,10 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
     new.layout == old.layout
         && a.font_size == b.font_size
         && a.bold == b.bold
+        && a.italic == b.italic
         && a.family == b.family
         && a.line_height == b.line_height
+        && a.letter_spacing == b.letter_spacing
         && a.align == b.align
         && a.nowrap == b.nowrap
         && new.vertical_align == old.vertical_align
@@ -303,9 +332,12 @@ pub(crate) struct DebugOverlay {
 }
 
 pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.bold) {
-        (FontFamily::Mono, _) => set.mono,
-        (_, true) => set.sans_bold,
+    match (t.family, t.bold, t.italic) {
+        (FontFamily::Mono, false, false) => set.mono,
+        (FontFamily::Mono, true, false) => set.mono_bold,
+        (FontFamily::Mono, false, true) => set.mono_italic,
+        (FontFamily::Mono, true, true) => set.mono_bold_italic,
+        (_, true, _) => set.sans_bold,
         _ => set.sans,
     }
 }
@@ -398,7 +430,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
                 font: font_for(set, &p.style),
                 size: p.style.font_size,
                 line_height: p.style.line_height,
-                letter_spacing: 0.0,
+                letter_spacing: p.style.letter_spacing,
                 color: p.style.color,
             },
         })
@@ -446,6 +478,7 @@ impl TextCache {
             sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
+            sig.extend_from_slice(&st.letter_spacing.to_bits().to_le_bytes());
             sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
             sig.extend_from_slice(p.text.as_bytes());
         }
@@ -698,8 +731,10 @@ struct Adapter<'a> {
     out: &'a RefCell<Local>,
     /// The boxes inside text nodes laid out in this update.
     inline: RefCell<FastMap<NodeId, InlineChild>>,
-    /// How many `lay_inline` calls are running (they nest).
+    /// How many layouts on the side are running (they nest).
     nested: std::cell::Cell<u32>,
+    /// Caches for layouts on the side, see `Adapter::side`.
+    scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
     text_cache: &'a RefCell<TextCache>,
     /// Native widgets (native.rs) measure themselves.
     native: Option<crate::native::LayoutHook<'a>>,
@@ -720,6 +755,7 @@ impl<'a> Adapter<'a> {
         inputs: &'a StyleInputs<'a>,
         types: TextTypes,
         out: &'a RefCell<Local>,
+        scratch: &'a RefCell<Vec<L::LayoutCache<NodeId>>>,
     ) -> Adapter<'a> {
         Adapter {
             ctx,
@@ -735,9 +771,27 @@ impl<'a> Adapter<'a> {
             out,
             inline: RefCell::default(),
             nested: Default::default(),
+            scratch,
             text_cache,
-            native: inputs.native.map(|store| crate::native::LayoutHook { store, vars, scale, now: inputs.now, focused: inputs.focused }),
+            native: inputs.native.map(|store| crate::native::LayoutHook::new(store, vars, scale, inputs.now, inputs.focused)),
         }
+    }
+
+    /// Run a layout on the side: of a part of the tree that the main layout
+    /// sees as one leaf (a box in text, the child of a widget that places
+    /// its children). `f` gets a cache that only such layouts use: measured
+    /// sizes are shared between them during one update (the tree does not
+    /// change meanwhile), layouts are not. What is written is noted, so the
+    /// frame's own cache can forget those nodes.
+    fn side<R>(&self, f: impl FnOnce(&mut L::LayoutCache<NodeId>) -> R) -> R {
+        // taken out while it is used: layouts on the side nest
+        let mut cache = self.scratch.borrow_mut().pop().unwrap_or_default();
+        self.nested.set(self.nested.get() + 1);
+        let r = f(&mut cache);
+        self.nested.set(self.nested.get() - 1);
+        cache.keep_measured();
+        self.scratch.borrow_mut().push(cache);
+        r
     }
 
     fn computed(&self, node: NodeId) -> Option<&'a ComputedStyle> {
@@ -783,9 +837,7 @@ impl<'a> Adapter<'a> {
     fn lay_inline(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32) -> InlineChild {
         let width = limit.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
         let mut tree = self;
-        self.nested.set(self.nested.get() + 1);
-        L::compute_layout(&mut tree, child, L::Size { width, height: L::AvailableSpace::MaxContent });
-        self.nested.set(self.nested.get() - 1);
+        self.side(|cache| L::compute_layout_cached(&mut tree, child, L::Size { width, height: L::AvailableSpace::MaxContent }, cache));
         let r = self.rect(child).unwrap_or_default();
         let (m, align) = match self.computed(child) {
             Some(cs) if cs.layout.display != L::Display::None => (cs.layout.margin, cs.vertical_align),
@@ -817,11 +869,140 @@ impl<'a> Adapter<'a> {
             let (top, text) = self.final_text(node)?;
             return Some(top + text.lines.first()?.baseline);
         }
+        // a widget that places its children does so later: no boxes to look at yet
+        if self.native.is_some_and(|n| n.places(node)) {
+            return None;
+        }
         self.ctx.node(node)?.children.iter().find_map(|&c| {
             let b = self.first_baseline(c)?;
             Some(self.rect(c)?.y + b)
         })
     }
+}
+
+// Native widgets that place their children (native.rs).
+impl Adapter<'_> {
+    fn text_env(&self) -> crate::native::TextEnv<'_> {
+        crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }
+    }
+
+    fn set(&self, node: NodeId, layout: L::Layout) {
+        let mut tree = self;
+        L::LayoutTree::set_layout(&mut tree, node, layout);
+    }
+
+    /// Give `node` and everything under it an empty box.
+    fn hide(&self, node: NodeId) {
+        self.set(node, L::Layout::default());
+        // (if it is a box in text: its layout is not the one last made for the text)
+        self.inline.borrow_mut().remove(&node);
+        for &c in self.ctx.node(node).map_or(&[][..], |n| &n.children) {
+            self.hide(c);
+        }
+    }
+
+    /// Everything under `node` loses its box (the node keeps its own).
+    fn drop_boxes(&self, node: NodeId) {
+        let mut out = self.out.borrow_mut();
+        let mut stack: Vec<NodeId> = self.ctx.node(node).map_or(Vec::new(), |n| n.children.clone());
+        while let Some(n) = stack.pop() {
+            if let Some(l) = out.rects.get_mut(n.index().unwrap()).filter(|l| l.is_some()) {
+                *l = None;
+                out.side.push(n);
+                self.inline.borrow_mut().remove(&n);
+                stack.extend(self.ctx.node(n).map_or(&[][..], |n| &n.children));
+            }
+        }
+        // the node is looked at again, and with it what is under it
+        out.changed.push((node, true));
+        out.unplaced.insert(node);
+    }
+
+    /// The node has its box: if its widget places the children, ask it
+    /// where they go and lay out what is inside each of them.
+    fn place_children(&self, node: NodeId) {
+        let Some(hook) = self.native.filter(|n| n.places(node)) else { return };
+        let (Some(cs), Some(r)) = (self.computed(node), self.rect(node)) else { return };
+        // inside a hidden subtree: nothing to place (the children have no boxes)
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if self.computed(n).is_some_and(|c| c.layout.display == L::Display::None) {
+                return self.drop_boxes(node);
+            }
+            cur = self.ctx.node(n).and_then(|n| n.parent);
+        }
+        // the content box, from the corner of the border box
+        let content = content_box(Rect::new(0.0, 0.0, r.width, r.height), &cs.layout);
+        let size = crate::native::Size::new(content.width, content.height);
+        let Some(rects) = hook.layout(self.ctx, node, Some(cs), self.text_env(), self, size) else { return self.drop_boxes(node) };
+        self.out.borrow_mut().unplaced.remove(&node);
+        let (mut right, mut bottom) = (0.0f32, 0.0f32);
+        let children = self.ctx.node(node).map_or(&[][..], |n| &n.children);
+        for (&child, rect) in children.iter().zip(rects) {
+            let shown = self.computed(child).is_some_and(|c| c.layout.display != L::Display::None);
+            let Some(rc) = rect.filter(|rc| shown && rc.x.is_finite() && rc.y.is_finite()) else {
+                self.side(|_| self.hide(child));
+                continue;
+            };
+            let mut tree = self;
+            let parent = L::Size { width: Some(content.width), height: Some(content.height) };
+            self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: rc.width, height: rc.height }, parent, cache));
+            self.out.borrow_mut().edit(child, |l| {
+                l.rect.x = content.x + rc.x;
+                l.rect.y = content.y + rc.y;
+                right = right.max(rc.x + l.rect.width);
+                bottom = bottom.max(rc.y + l.rect.height);
+            });
+        }
+        // what a scroll container scrolls over: from the padding box to
+        // the furthest child, plus the padding after it
+        let (b, p) = (cs.layout.border, cs.layout.padding);
+        self.out.borrow_mut().edit(node, |l| l.content_size = L::Size { width: content.x - b.left + right + px(p.right), height: content.y - b.top + bottom + px(p.bottom) });
+    }
+}
+
+impl Adapter<'_> {
+    /// Ask each of `placers` (widgets that place their children, parents
+    /// first) where its children go. A text node with boxes under such a
+    /// widget gets its size only now: its boxes are laid out again.
+    /// Returns those text nodes (`boxed`: all text nodes with boxes).
+    fn place_all(&self, placers: &[NodeId], boxed: &FastSet<NodeId>) -> Vec<NodeId> {
+        let mut texts = Vec::new();
+        for &w in placers {
+            self.place_children(w);
+            let under = by_depth(self.ctx, boxed.iter().copied().filter(|&t| is_under(self.ctx, t, w)));
+            under.iter().for_each(|&t| drop(self.final_text(t)));
+            texts.extend(under);
+        }
+        texts
+    }
+}
+
+impl crate::native::ChildSizer for Adapter<'_> {
+    fn child_size(&self, child: NodeId, available: crate::native::Size) -> crate::native::Size {
+        if self.computed(child).is_none() {
+            return crate::native::Size::default();
+        }
+        let room = |v: f32| match v {
+            v if v.is_infinite() => L::AvailableSpace::MaxContent,
+            v if v > 0.0 => L::AvailableSpace::Definite(v),
+            _ => L::AvailableSpace::MinContent,
+        };
+        let s = self.side(|cache| L::measure_node(&self, child, L::Size { width: room(available.width), height: room(available.height) }, cache));
+        crate::native::Size::new(s.width, s.height)
+    }
+}
+
+/// Is `node` somewhere below `ancestor`?
+fn is_under(ctx: &Context, node: NodeId, ancestor: NodeId) -> bool {
+    let mut cur = ctx.node(node).and_then(|n| n.parent);
+    while let Some(p) = cur {
+        if p == ancestor {
+            return true;
+        }
+        cur = ctx.node(p).and_then(|n| n.parent);
+    }
+    false
 }
 
 /// True if `node` is of type `ty` or derives from it.
@@ -854,6 +1035,12 @@ impl L::LayoutTree for &Adapter<'_> {
         if is_kind(self.ctx, node, self.types.text) {
             return 0;
         }
+        // so is a native widget that places its children itself
+        if let Some(n) = &self.native
+            && n.places(node)
+        {
+            return 0;
+        }
         self.ctx.node(node).map_or(0, |n| n.children.len())
     }
     fn child(&self, node: NodeId, index: usize) -> NodeId {
@@ -875,7 +1062,7 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         // native widgets (native.rs) measure themselves; results are cached
         if let Some(n) = &self.native
-            && let Some(size) = n.measure(self.ctx, node, self.computed(node), crate::native::TextEnv { fonts: self.fonts, set: self.font_set, cache: self.text_cache }, known, available)
+            && let Some(size) = n.measure(self.ctx, node, self.computed(node), self.text_env(), *self, known, available)
         {
             return Some(size);
         }
@@ -928,8 +1115,7 @@ impl L::LayoutTree for &Adapter<'_> {
             out.side.push(node);
         }
         if old != Some(layout) {
-            let resized = old.is_none_or(|o| (o.rect.width, o.rect.height, o.content_size) != (layout.rect.width, layout.rect.height, layout.content_size));
-            out.changed.push((node, resized));
+            out.changed.push((node, resized(old, layout)));
         }
     }
     fn layout(&self, node: NodeId) -> Option<L::Layout> {
@@ -1010,6 +1196,7 @@ impl FrameState {
         self.cache.clear();
         self.inline.clear();
         self.boxed.clear();
+        self.placing.clear();
         self.sheets.clear();
         self.vars.clear();
         self.styled_at.clear();
@@ -1039,6 +1226,7 @@ impl FrameState {
                 }
                 self.inline.remove(&n);
                 self.boxed.remove(&n);
+                self.placing.remove(&n);
             }
             if let Some(node) = ctx.node(n) {
                 stack.extend(node.children.iter().copied());
@@ -1232,6 +1420,12 @@ impl FrameState {
         } else if !self.boxed.is_empty() {
             self.boxed.remove(&id);
         }
+        // a native widget that places its children
+        if pass.inputs.native.is_some_and(|n| n.borrow().places(id)) {
+            self.placing.insert(id);
+        } else if !self.placing.is_empty() {
+            self.placing.remove(&id);
+        }
         Inherited { text, vars, cursor, ignores }
     }
 
@@ -1252,6 +1446,7 @@ impl FrameState {
             return self.stats;
         }
         let t0 = Instant::now();
+        rf_trace::zone!(_phase = "ui.style");
         let same_size = (key.1, key.2) == (self.layout_key.1, self.layout_key.2);
         let root = ctx.root();
         // `invalidate` or another root: start over
@@ -1356,12 +1551,15 @@ impl FrameState {
         let pending = self.animator.take_pending();
         if !pending.is_empty() {
             let side = RefCell::new(Local::default());
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side);
-            L::compute_layout(&mut &adapter, root, viewport);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &side, &self.scratch);
+            adapter.side(|cache| L::compute_layout_cached(&mut &adapter, root, viewport, cache));
             for t in by_depth(ctx, self.boxed.iter().copied()) {
                 adapter.final_text(t);
             }
+            adapter.place_all(&by_depth(ctx, self.placing.iter().copied()), &self.boxed);
             let side = side.into_inner();
+            // the styles change now: nothing measured with them holds
+            self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
             for id in pending {
                 let i = id.index().unwrap();
                 if let (Some(Some(l)), Some(Some(nl))) = (side.rects.get(i), self.layouts.get_mut(i)) {
@@ -1394,29 +1592,38 @@ impl FrameState {
         }
 
         // 2. flexbox, block and grid: only what changed (see rf-layout)
+        rf_trace::zone!(_phase => "ui.layout");
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
         self.local.get_mut().changed.clear();
+        self.scratch.get_mut().iter_mut().for_each(|c| c.clear());
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
         {
-            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local);
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch);
             for &n in &relaid {
                 self.cache.mark(n.index().unwrap());
             }
-            // Text nodes with boxes inside that hold a changed node. What is
-            // in such a box is laid out on the side (see `lay_inline`), not
-            // through the kept cache: what the cache may still know about the
-            // nodes between (from a time they were elsewhere) is dropped, so
-            // that the change reaches the text node.
+            // Some nodes lay out what is inside them on the side, not through
+            // the kept cache: text nodes with boxes (`lay_inline`) and widgets
+            // that place their children (`place_children`). Find the ones
+            // that hold a changed node. What the cache may still know about
+            // the nodes between (from a time they were elsewhere) is dropped,
+            // so that the change reaches them.
             let parent = |n: NodeId| ctx.node(n).and_then(|n| n.parent);
+            let alive = |n: &NodeId| ctx.node(*n).is_some();
+            self.boxed.retain(alive);
+            self.placing.retain(alive);
+            self.local.borrow_mut().unplaced.retain(alive);
+            let (boxed, placing) = (&self.boxed, &self.placing);
+            let any = !boxed.is_empty() || !placing.is_empty();
+            let owner = |n: &NodeId| boxed.contains(n) || placing.contains(n);
             let mut seeds: FastSet<NodeId> = FastSet::default();
-            self.boxed.retain(|&b| ctx.node(b).is_some());
-            if !self.boxed.is_empty() {
+            if any {
                 let mut path = Vec::new();
                 for &n in &relaid {
                     path.clear();
                     for a in std::iter::successors(Some(n), |&n| parent(n)) {
-                        if self.boxed.contains(&a) {
+                        if owner(&a) {
                             seeds.insert(a);
                             path.drain(..).for_each(|p: NodeId| self.cache.mark(p.index().unwrap()));
                         }
@@ -1428,19 +1635,27 @@ impl FrameState {
                 self.cache.propagate(&&adapter, n);
             }
             L::compute_layout_cached(&mut &adapter, root, viewport, &mut self.cache);
-            // Measuring laid the boxes in text out for some width. Now every
-            // text node has its size: lay its boxes out for that. Only text
-            // nodes that were measured, resized or changed inside need it,
-            // and the text nodes inside their boxes.
-            if !self.boxed.is_empty() {
+            if any {
+                // Measuring laid the boxes in text out for some width. Now
+                // every text node has its size: lay its boxes out for that.
+                // Only text nodes that were measured, resized or changed
+                // inside need it, and the ones inside those. Parents first,
+                // because this can change the layout inside a box.
+                let resized = |seeds: &mut FastSet<NodeId>| seeds.extend(self.local.borrow().changed.iter().filter(|c| c.1 && owner(&c.0)).map(|c| c.0));
+                let inside = |seeds: &FastSet<NodeId>, n: &NodeId| std::iter::successors(Some(*n), |&n| parent(n)).any(|n| seeds.contains(&n));
                 seeds.extend(adapter.inline.borrow().keys().filter_map(|&c| parent(c)));
-                seeds.extend(self.local.borrow().changed.iter().filter(|c| c.1 && self.boxed.contains(&c.0)).map(|c| c.0));
-                let hit = |b: &NodeId| std::iter::successors(Some(*b), |&n| parent(n)).any(|n| seeds.contains(&n));
-                // parents first, because this can change the layout inside a box
-                redo = by_depth(ctx, self.boxed.iter().copied().filter(hit));
+                resized(&mut seeds);
+                redo = by_depth(ctx, boxed.iter().copied().filter(|n| inside(&seeds, n)));
                 for &t in &redo {
                     adapter.final_text(t);
                 }
+                // The same for widgets that place their children: the ones
+                // that changed, got another size or hold a changed node, and
+                // the ones inside those.
+                resized(&mut seeds);
+                seeds.extend(self.local.borrow().unplaced.iter().copied());
+                let placers = by_depth(ctx, placing.iter().copied().filter(|n| inside(&seeds, n)));
+                redo.extend(adapter.place_all(&placers, boxed));
             }
             self.inline.extend(adapter.inline.into_inner());
         }
@@ -1453,6 +1668,7 @@ impl FrameState {
         let t_flex = t0.elapsed().as_micros();
 
         // 3. places in the window + final text layout, for nodes with a new box
+        rf_trace::zone!(_phase => "ui.text");
         let changed = std::mem::take(&mut self.local.get_mut().changed);
         self.last_changed = changed.len();
         // nodes to build again (the others only move)
@@ -1508,7 +1724,8 @@ impl FrameState {
     fn place(&mut self, env: &PlaceEnv, id: NodeId, px: f32, py: f32, rebuild: &mut FastSet<NodeId>, stack: &mut Vec<(NodeId, f32, f32)>) {
         let PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type } = *env;
         let i = id.index().unwrap();
-        let Some(l) = self.local.get_mut().rects.get(i).copied().flatten() else { return };
+        // no box (never laid out, or dropped): no place
+        let Some(l) = self.local.get_mut().rects.get(i).copied().flatten() else { return self.unplace(ctx, id) };
         let Some(slot) = self.layouts.get_mut(i) else { return };
         // taken out while it is built: the text of a node reads the styles of others
         let Some(mut nl) = slot.take_if(|n| n.id == id) else { return };
@@ -1747,6 +1964,7 @@ impl FrameState {
             return &self.display_list;
         }
         let t0 = Instant::now();
+        rf_trace::zone!("ui.display_list");
         self.paint_key = key;
         let mut dl = std::mem::take(&mut self.display_list);
         dl.clear();
@@ -1921,6 +2139,43 @@ impl FrameState {
             }
         }
         (x, y)
+    }
+
+    /// Hook for native widgets (native.rs): the other way of `point_in`.
+    /// The box in the window around `r`, a rectangle in the content box of
+    /// `node`, with the scrolling and the transforms at and above the node.
+    pub(crate) fn rect_out(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, node: NodeId, r: Rect) -> Rect {
+        let mut chain = vec![node];
+        while let Some(p) = ctx.node(*chain.last().unwrap()).and_then(|n| n.parent) {
+            chain.push(p);
+        }
+        let mut off = (0.0, 0.0);
+        let mut turns: Vec<Transform> = Vec::new();
+        let mut origin = (0.0, 0.0);
+        for &id in chain.iter().rev() {
+            let Some(l) = self.layout(id) else { continue };
+            match l.placement(off) {
+                None => {}
+                Some(Placement::Offset(moved)) => off = moved,
+                Some(Placement::Matrix(m)) => turns.push(m),
+            }
+            if id == node {
+                origin = (l.content.x - off.0, l.content.y - off.1);
+            } else if l.style.paint.clip
+                && let Some(s) = scroll.get(&id)
+            {
+                off = (off.0 + s.0, off.1 + s.1);
+            }
+        }
+        let (x0, y0, x1, y1) = (origin.0 + r.x, origin.1 + r.y, origin.0 + r.x + r.width, origin.1 + r.y + r.height);
+        if turns.is_empty() {
+            return Rect::new(x0, y0, r.width, r.height);
+        }
+        // the innermost transform first, as the picture is drawn
+        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| turns.iter().rev().fold((x, y), |(x, y), m| rf_render::map_point(m, x, y)));
+        let min = corners.iter().fold((f32::MAX, f32::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+        let max = corners.iter().fold((f32::MIN, f32::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
+        Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
     }
 
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32)) -> Option<NodeId> {

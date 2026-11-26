@@ -225,6 +225,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
             cursor: Some(cursor),
             propsChanged: Some(props_changed),
             access: Some(access),
+            layout: None,
         };
         let (name, nn) = s("meter");
         let (base, bn) = s("box");

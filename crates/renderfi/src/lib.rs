@@ -37,7 +37,7 @@ pub use frame::{FrameStats, NodeLayout};
 pub use input::{Action, Input, Key, Modifiers, PointerButton};
 pub use rf_core::{
     Atom, Color, Context, Error, IntoAtom, Kind, Length, LengthUnit, NodeId, Op, OpError, PropDesc, Registry, Remote,
-    Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
+    Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
 pub use native::{NativeWidget, WidgetCx};
@@ -50,12 +50,24 @@ pub use vectors::VectorImage;
 
 use std::collections::HashMap;
 
-/// Fonts used for the `font-family` / `font-weight` properties.
+/// Fonts used for the `font-family`, `font-weight` and `font-style`
+/// properties. Make the mono faces the same as `mono` when there are none
+/// ([`FontSet::new`] does); sans text has no italic face.
 #[derive(Clone, Copy, Debug)]
 pub struct FontSet {
     pub sans: FontId,
     pub sans_bold: FontId,
     pub mono: FontId,
+    pub mono_bold: FontId,
+    pub mono_italic: FontId,
+    pub mono_bold_italic: FontId,
+}
+
+impl FontSet {
+    /// A set whose mono bold and italic faces are the regular mono face.
+    pub fn new(sans: FontId, sans_bold: FontId, mono: FontId) -> FontSet {
+        FontSet { sans, sans_bold, mono, mono_bold: mono, mono_italic: mono, mono_bold_italic: mono }
+    }
 }
 
 /// A UI: the tree and reflection ([`Context`]), fonts, stylesheets, language
@@ -140,7 +152,7 @@ impl Ui {
         let sans_bold = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf")));
         let mono = self.fonts.add(load(include_bytes!("../../../assets/fonts/NotoSansMono-Regular.ttf")));
         self.fonts.set_fallbacks(vec![sans, mono]);
-        self.set_font_set(FontSet { sans, sans_bold, mono });
+        self.set_font_set(FontSet::new(sans, sans_bold, mono));
     }
 
     pub fn fonts(&self) -> &FontCollection {
@@ -150,6 +162,11 @@ impl Ui {
     pub fn fonts_mut(&mut self) -> &mut FontCollection {
         self.frame.invalidate();
         &mut self.fonts
+    }
+
+    /// The fonts in use for families and weights (set by `load_default_fonts`).
+    pub fn font_set(&self) -> Option<FontSet> {
+        self.font_set
     }
 
     pub fn set_font_set(&mut self, set: FontSet) {
@@ -386,6 +403,12 @@ impl Ui {
         }
     }
 
+    /// The size of the image `name` (set, or loaded and applied), if there
+    /// is one. An app can wait for an async load with it.
+    pub fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        self.images.get(name).map(|i| (i.width, i.height))
+    }
+
     pub fn remove_image(&mut self, name: &str) {
         self.loader.forget(name);
         if self.images.remove(name).is_some() {
@@ -427,10 +450,13 @@ impl Ui {
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
+        rf_trace::zone!("ui.update");
+        rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        drop(apply);
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -445,6 +471,9 @@ impl Ui {
             focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        rf_trace::counter!("nodes", stats.nodes);
+        rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
+        rf_trace::counter!("relayout", stats.relayout as u8);
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
@@ -561,6 +590,7 @@ impl Ui {
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
         self.set_pixel_scale(scale);
         if !self.target_jobs.is_empty() {
+            rf_trace::zone!("targets.fill");
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);

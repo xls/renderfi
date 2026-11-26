@@ -206,6 +206,18 @@ impl<N: Copy> LayoutCache<N> {
         self.roots.clear();
     }
 
+    /// Forget which layouts the tree has (the next layout writes them all
+    /// again) but keep the measured sizes. For a cache that serves several
+    /// layouts of parts of one unchanged tree.
+    pub fn keep_measured(&mut self) {
+        for &i in &self.used {
+            let s = &mut self.slots[i as usize];
+            s.state = State::None;
+            s.lay = None;
+        }
+        self.roots.clear();
+    }
+
     fn slot(&mut self, i: usize) -> &mut Slot {
         if self.slots.len() <= i {
             self.slots.resize(i + 1, Slot::EMPTY);

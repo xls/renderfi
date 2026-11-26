@@ -44,7 +44,8 @@ rf-render       display list → backend
   fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
   vulkan/metal/d3d12   GPU backends (later milestones)
 ───────────────────────────────────────────────────────────────────────────
-rf-platform (optional)  windows, input, IME, accessibility, per OS
+rf-platform (optional)  windows, input, IME, per OS
+rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -101,8 +102,12 @@ Creating and modifying widgets at runtime does not mean every widget is locked.
   be readable from other threads.
 - **Resources** (fonts, images, paths) are immutable and reference counted, so
   any thread can share them.
-- **The type registry** is copy-on-write. Hot reload replaces a type at a frame
-  boundary and keeps its id.
+- **The type registry** is copy-on-write. Only the owner thread registers
+  types; after each registration it publishes a new snapshot that every
+  thread reads (`Remote::registry`, `Remote::find_type`). So a worker can
+  create nodes of any type registered so far (`rfCreateNode`, `rfFindType`
+  and the other reflection functions see the same snapshot). Hot reload
+  replaces a type at a frame boundary and keeps its id.
 - **Inside a frame** the work is parallel: after changes are applied the tree is
   read-only, so styles, text, layout and paint recording can run on workers
   without locks. fatmap already renders deterministically on all cores.
@@ -231,6 +236,15 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - Press, release and click actions carry the modifier keys, like key and
   drag actions. `Ui::modifiers` gives them for wheel events. Function keys
   are `Key::F(n)`.
+- Drops from other apps: the app turns the window's drag events into
+  `Input::DropEnter`, `DropMove`, `DropLeave` and `Drop`. The nearest node
+  under the pointer whose `on-drop` takes one of the offered types
+  (`drop-accept`: `files`, `text`, `uri`, `html`, `image` or MIME types)
+  is the drop target: it gets `:drop-target` and `drop-enter`,
+  `drop-leave` and `drop` actions (payload: file paths or text).
+  `Ui::drop_accept` is the type to ask the window for. `Input::PointerCancel`
+  ends a press and its drags when the system takes the pointer (an OS drag
+  out of the window). No cost while no drag runs.
 
 ### 2.4.3 Accessibility
 
@@ -257,8 +271,54 @@ OS:
 Plain layout boxes and unlabelled icons are left out.
 
 Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
-tree; the bridges come with the platform work. `dump_accessibility()` gives
-tests and AI agents a semantic view of a UI.
+tree. `dump_accessibility()` gives tests and AI agents a semantic view of a
+UI.
+
+### 2.4.4 Screen reader bridges (`rf-access`)
+
+- **Shape.** `rf_access::Bridge` is the same on every OS. Each OS is one
+  backend module behind one `#[cfg]` with one function, `start`, that runs
+  the backend's own threads (`rf-access/src/backend/`). Linux has AT-SPI2;
+  on other OSes the bridge stays off. UIA and NSAccessibility will be new
+  backends of the same shape.
+- **Snapshots and diffs.** While a screen reader listens, the UI thread
+  builds a flat `Snapshot` of the tree after each drawn frame (one walk;
+  the strings move, nothing is copied) and moves it to the bridge thread.
+  That thread compares it with the last one (`rf_access::diff`) and
+  announces only the changes: children added and removed, names, values,
+  states, focus, text edits and caret moves. Queries are answered from the
+  last snapshot, so the UI thread is never asked anything.
+- **Requests.** What the screen reader asks for (press, toggle, focus,
+  set a field's text) comes back as `Request`s; `rf_access::apply` turns
+  them into normal actions (`Ui::activate` is a click without a pointer),
+  so apps handle them like input.
+- **Opt-in and free.** The Linux backend reads `org.a11y.Status`
+  (`IsEnabled`, `ScreenReaderEnabled`) and watches it; it connects to the
+  accessibility bus only when one of them is on (or when forced with
+  `Options::force` or `RF_ACCESSIBILITY=1`). Until then `Bridge::update` is
+  one atomic load and no tree is built.
+- **Threads.** One worker owns the state and writes to the buses; one
+  reader thread per connection blocks on its socket. The worker waits on
+  one queue that carries both bus messages and UI updates, so nothing
+  polls. It wakes the UI thread (rf-platform `Waker`) for requests.
+- **D-Bus.** `rf-dbus` is our own client, std only: the wire format, SASL
+  EXTERNAL over unix sockets, calls, signals, match rules, and exported
+  objects whose dispatch and introspection come from one interface
+  description.
+- **AT-SPI objects.** The application root (`Application`), a frame for
+  the window, and one object per node with `Accessible`, `Component`, and
+  where they fit `Action`, `Value`, `Text`, `EditableText` and
+  `Selection`. The parts a native widget describes (`AccessBuilder`) are
+  objects too (`n<node>p<part>`); their actions go back to the widget
+  (`Ui::access_action`). rf-app's `accessibility()` starts the bridge for
+  apps (off on the headless backend); the modeler, vterm, the node graph
+  and the guide app use it.
+- **Limits.** Extents are window coordinates (Wayland does not tell a
+  window its place on the screen). Character extents are the node's
+  extents, lines are split at `\n`, and the relation set is empty.
+  Setting a slider's value or the caret from the screen reader is not
+  done yet (keys work). Tests run on a private `dbus-daemon`, never on the
+  user's session bus.
 
 ### 2.4.4 Native widgets
 
@@ -284,9 +344,11 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   (event "emit", `Action::payload`): input still never calls app code.
 - **Caching.** The paint output is a piece of display list kept per node. It
   is reused until the widget asks for a repaint or its size, scale, opacity,
-  text style, CSS variables or properties change; a widget that only moved
-  is shifted. Measure results are kept per (known size, room). Trees without
-  native widgets pay one branch per hook.
+  text style, CSS variables or properties change. The frame's list refers
+  to it with one nested command (`Cmd::List`, see section 4): it is never
+  copied, and a widget that only moved gets another offset. Measure results
+  are kept per (known size, room). Trees without native widgets pay one
+  branch per hook.
 - **Painting is display-list commands** (`Painter`): the same on fatmap and
   on every GPU backend, with no per-primitive node overhead. Moves and
   scales are applied while recording; turned drawing uses the list's
@@ -295,31 +357,53 @@ native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
   Other threads reach a widget through properties (`Remote`, `Transaction`,
   `DataSender`), which land at the frame boundary as "properties changed".
   Instances are `Send` because a `Ui` can move to another thread.
-- **Children: simple form now.** A native widget may have child nodes. The
+- **Children.** A native widget may have child nodes. By default the
   engine lays them out by the node's `display`, paints them over the
-  widget's drawing and gives them their own input. Letting the widget place
-  its children (a layout callback) comes later, when a widget needs it.
+  widget's drawing and gives them their own input. A widget that says so
+  (`places_children`, a `layout` callback in C) places them itself: for the
+  normal layout it is then a leaf whose `measure` may ask the children for
+  their sizes (`rf_layout::measure_node`), and after the layout pass it
+  gives each child a rectangle in local coordinates. The engine lays out
+  each child's subtree for that size (`rf_layout::compute_layout_sized`),
+  parents first, so such widgets nest. Children that are not placed are
+  hidden. Everything after layout (paint, hit testing, focus,
+  accessibility, scrolling) sees ordinary node boxes. A size that depends
+  on children is measured again in every layout pass.
+- **Input method.** A widget that edits text gives its caret area
+  (`set_ime_area`, local). `Ui::ime_area` maps it to the window through
+  scrolling and transforms, the opposite way of pointer events.
+- **Text.** `TextLayout` wraps shaped text from the engine's cache: size,
+  lines, caret for an offset, offset for a point, selection rectangles
+  (the same code as text fields use).
 - **C and C++.** The spec has `callback` blocks (function pointer types).
   The table of callbacks is a struct chained through `pNext`; the context,
-  painter and access builder are handles valid during one callback. The
-  C++ wrapper makes a base class with virtual methods from the table.
-  Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
-- **Not yet:** a layout callback for children; the caret area of an input
-  method for native text editors; text layout handles in C (C can measure
-  text, not hit test it); a nested display-list command, which would save
-  the copy of a cached drawing into the frame's list (about 12 ns per
-  command; 1.2 ms for 100 000).
+  painter, children and access builder are handles valid during one
+  callback. A text layout (`RfTextLayout`) belongs to the `RfWidget` that
+  made it and ends with the callback too: no release call, nothing to
+  leak, and a layout never outlives fonts or the cache; making it again is
+  a cache lookup. The C++ wrapper makes a base class with virtual methods
+  from the table and a class per handle.
+- **Python.** The generated module has a helper (`rf.NativeWidget`,
+  `rf.register_native_widget`, wrappers for the handles; the source is
+  `crates/rf-gen/src/native_widget.py`). It keeps the ctypes callbacks and
+  the instances alive and stops exceptions at the boundary.
+  `examples/python/widget.py` is the tested example.
 
 Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
 `cargo run --release -p rf-vulkan --example native_stress`):
 
 | Case | Commands | Widget paint | Whole GPU frame |
 |---|---|---|---|
-| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.2 ms | 0.5 ms |
-| 100 000 rectangles, repainted every frame | 100 000 | 1.6 ms | 4.4 ms |
-| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
-| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
+| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.1 ms | 0.35 ms |
+| 100 000 rectangles, repainted every frame | 100 000 | 1.1 ms | 2.2 ms |
+| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.05 ms | 0.3 ms |
+| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 0.85 ms |
 | Idle | | none | none |
+
+Before the nested command the cached drawing was copied into each frame's
+list (about 9 ns per command): the same frames took 0.4, 4.1, 0.3 and
+1.0 ms, and a frame that only reused 100 000 cached commands spent 0.9 ms
+on the copy. Now that part takes no time.
 
 ### 2.5 Layout conventions
 
@@ -459,6 +543,28 @@ plus 0.1 ms for the new drawings. A layout always walks the whole tree
 (about 0.3 us per node); a layout that only visits what changed is the
 next step for the core.
 
+### 2.8 Three ways to make a widget
+
+- **Markup and CSS**, with a node type for defaults (`add_type`): boxes
+  and text; the app or CSS does the rest. No code runs for the widget.
+- **A composite widget** (`rf_widgets::Composite`, registered with
+  `Widgets::register_composite`): a control made of a few child nodes
+  (parts) plus code. It has the life of the built-in widgets of
+  rf-widgets: parts built once per node (a `parts-built` property on the
+  node marks it, so the state is in the tree), `sync` after every change
+  and from `Widgets::sync`, `widget:` actions and keys of the node, its
+  parts and its popup, popups that take and give back the focus,
+  tooltips, `on-change`, and a per-frame hook per type. One object serves
+  all nodes of a type; a widget's state is its node's properties.
+  rf-widgets' own widgets stay plain functions over one enum (they share
+  popups, lists and name tables, and need no object per type); composite
+  types are one more variant of that enum, so both go through the same
+  dispatch. A UI without composite widgets pays one test per frame.
+- **A native widget** (§2.4.4): one node that measures, paints and
+  handles input itself, for content too large or too free for nodes.
+
+Guide: `docs/guide/widgets.md`, "Composite widgets".
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -502,6 +608,20 @@ older or equal minor version.
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
   rounded), borders, glyph runs, paths, images, shadows, clips and
   transforms. Layers come next. Every backend consumes the same list.
+- **Nested lists.** `Cmd::List { list: Arc<DisplayList>, offset }` draws
+  another list in place, moved by `offset`. Cached drawings (a native
+  widget's paint, a canvas drawing) go into the frame's list as this one
+  command: nothing is copied, and scrolling only changes the offset.
+  - The meaning is fixed by `DisplayList::flatten`: the picture is the same
+    as with the nested commands copied and moved. Tests check both backends
+    against it, pixel for pixel.
+  - Both backends walk the nested list where it is (a recursive call with
+    the offsets added up); the GPU builder makes the same instances as for
+    the copied commands.
+  - Inside a `PushTransform` coordinates belong to the transform, so there
+    an offset is one more (moving) transform. Clips and transforms open
+    around the command apply to the nested list. A nested list closes what
+    it opens.
 - **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
   in an affine transform; groups nest. A list without them is drawn exactly
   as before, at the same speed.
@@ -700,7 +820,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 | tier | allowed |
 |---|---|
 | core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
-| optional features | small pure-Rust crates such as `harfrust` and AccessKit (image decoders are our own: `rf-image`) |
+| optional features | small pure-Rust crates such as `harfrust` (image decoders, D-Bus and the screen reader bridges are our own: `rf-image`, `rf-dbus`, `rf-access`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
 **Platforms**: Windows, macOS, Linux, iOS and Android.
@@ -730,6 +850,43 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
+
+### 6.1.1 Data between apps, and several windows
+
+- **Formats.** Clipboard, primary selection and drag and drop move
+  `MimeData`: the same data in several MIME types. One pure module
+  (`backend/clipboard.rs`) does the format work for every backend: the
+  names to offer (text also under the old X11 names), the bytes to send
+  for a requested name, which offer to take for what the app wants, and
+  the event the received bytes become. Backends only move bytes.
+- **Primary selection** (middle-click paste): `Selection::Primary`, on
+  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`.
+- **Drag and drop in.** The platform sends `DragEnter` (with the offered
+  types), `DragMove`, `DragLeave`, and `Drop` with the data of the
+  accepted type. The app answers each enter and move with
+  `accept_drop(type, copy or move)`; in renderfi apps the UI decides:
+  `on-drop` and `drop-accept` in the markup, `Ui::drop_accept`, and the
+  `:drop-target` state for feedback. Wayland: `wl_data_device` enter,
+  motion, leave and drop, `wl_data_offer` accept, set_actions, receive and
+  finish. X11: XDND version 5 (status after every position, finished
+  after the data is read).
+- **Drag and drop out.** A UI drag that leaves the window becomes a system
+  drag (`start_drag` with the data and an icon) while the button is still
+  held; the UI gets `PointerCancel`, the app gets `DragEnded` with the
+  action. Wayland: `wl_data_device.start_drag` with a `wl_data_source` and
+  an icon surface; X11: an XDND source with a pointer grab.
+- **Several windows.** One `Platform`, any number of windows, one `Ui` per
+  window (simple: each window has its own layout, focus and hover). Every
+  event names its window. The GPU renderers of all windows share one
+  Vulkan device (`VulkanRenderer::share_device`), each with its own
+  swapchain and glyph atlas. `rf_app::AppWindow` is the per-window glue.
+- **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
+  `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
+  window placed and flipped by us, with a pointer and keyboard grab.
+- Tests use the headless backend only: it keeps its own clipboards, records
+  `accept_drop` and `start_drag`, and `inject_drop` delivers what the
+  window accepted. The protocol parsing (Wayland events, XDND messages) is
+  pure code with unit tests. No test touches the desktop or its clipboard.
 
 ### 6.2 Image files
 
@@ -794,6 +951,24 @@ later, for example by porting more of pandite.
    200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
    (plain lines) to 4 ms (a new color every 4 cells); see
    `cargo run --release -p vterm --example bench`.
+   The font is the system's monospace font at a size in points, and the
+   cell comes from its metrics rounded to device pixels, as in ghostty;
+   box drawing, blocks, Powerline and braille are shapes on a per-row
+   canvas, snapped to device pixels, so lines have no gaps.
+   Images: the kitty graphics protocol (PNG and any rf-image format, raw
+   RGB/RGBA, zlib, chunks, files and shared memory, placements, z-index,
+   delete), iTerm2 inline images and sixel. rf-term keeps images and
+   placements (anchored to cells: they scroll into the history and are
+   erased as in kitty and xterm; each screen has its own; a byte budget
+   drops the oldest) and gives new image data to the app, which decodes it
+   on renderfi's workers through an rf-image registry (a small container
+   decoder handles raw and zlib data). vterm shows each visible placement
+   as a clipped `image` node in one of three layers (under the cell
+   backgrounds, under the text, over it). Cell sizes are reported in device
+   pixels, so an image at its natural size is 1:1 on HiDPI screens. A
+   3840x2160 PNG over the kitty protocol: about 20 ms of parsing on the UI
+   thread, spread over frames, and 90 ms of decoding on a worker
+   (`cargo run --release -p vterm --example images_bench`).
 
 ## 8. Performance targets (checked by benches)
 
@@ -802,6 +977,96 @@ later, for example by porting more of pandite.
 - Outliner with 100k nodes scrolls at full frame rate (virtualized).
 - Cold start under 150 ms.
 - Deterministic full-editor screenshot on fatmap in CI on every platform.
+
+### 8.1 Profiling (rf-trace, rf-profiler)
+
+The engine measures itself, and the viewer is made with renderfi.
+
+**rf-trace** (no dependencies) records; it is one switch for the process.
+
+- `zone!("name")` times the rest of its scope. The call site has a static
+  id; the record (start, end, id, depth) goes into a ring buffer that
+  belongs to the thread (65 536 records, the oldest are overwritten).
+  `zone!(z = "a")` and `zone!(z => "b")` time the phases of one long
+  function without new scopes.
+- `counter!("nodes", n)`, `event!("message", n)`, `frame_mark()`,
+  `set_thread_name`. Counters and events do not compute their value while
+  tracing is off.
+- **Cost** (Ryzen, release, `cargo run --release -p rf-trace --example
+  overhead`): off, a zone is one relaxed atomic load and a branch, about
+  0.3 ns; on, about 15 ns (a counter 7 ns). The feature `disable` compiles
+  all of it out. A test keeps the off cost under a (generous) bound.
+- **Clock**: the CPU's tick counter when it is invariant (measured once
+  against `Instant`, 5 ms when tracing is first turned on), else `Instant`.
+- A `Collector` reads the buffers of all threads without stopping them and
+  keeps the last N seconds as a `Capture`: zones per lane and depth,
+  frames (from one frame mark to the next), counter tracks, events.
+  Collectors only read, so there can be several.
+- A `Lane` is a lane that is not a thread: GPU work, or a tool's own work.
+- A `Capture` is plain data: `to_chrome_json` (Chrome trace events, for
+  Perfetto and `chrome://tracing`), and `save` / `load` (a compact binary
+  file; a broken file is an error, never a panic).
+- **C API**: `rfTraceSetEnabled`, `rfTraceName` (once per name),
+  `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark`,
+  `rfTraceSave` (`.json`: Chrome trace events, else the binary capture).
+
+**What the engine records** (one line each, so they are easy to keep):
+
+| where | zones | counters |
+|---|---|---|
+| `Ui::update` | `ui.update`, `ui.apply`, `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `ui.accessibility` | `nodes`, `restyled nodes`, `relayout` |
+| input, widgets | `ui.input`, `native.event`, `widgets.input`, `widgets.frame`, `dock.frame` | |
+| native widgets | `native.measure`, `native.paint` | `native commands` |
+| text fields, images | `textarea.layout`, `image.decode` (worker threads) | `images decoded` |
+| GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
+| Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
+| CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
+| rf-app | `app.draw`, and the frame mark after each present | |
+| rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
+
+**GPU time** (`rf-vulkan/src/timing.rs`). While tracing is on, a frame's
+command buffer writes timestamps around its parts: `gpu.frame`, and inside
+it `gpu.upload`, `gpu.mesh3d` / `gpu.target` per filled render target, and
+`gpu.ui_pass`. Each frame in flight has its own queries. The results are
+read without waiting when a later frame begins (a slot's results are ready
+before the slot is used again). GPU ticks are mapped to the CPU clock with
+`VK_EXT_calibrated_timestamps`, once per traced frame (a few microseconds;
+the GPU's tick rate is only known to about 0.01 %). Without the extension
+a frame's first timestamp is put at its submit. The zones go to a lane
+called "GPU". While tracing is off no query is written or read. The
+validation layer with synchronization checks stays quiet.
+
+**rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
+`profiler.event(&mut ui, &input)` before the app uses an input event and
+`profiler.frame(&mut ui)` once per loop turn (`rf_app::profiler_event`
+takes a window event). Ctrl+Shift+P opens it over the app;
+`Profiler::mount(ui, node)` makes it a panel instead. The modeler and
+vterm have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open`
+also opens the viewer.
+
+- Four native widgets (§2.4.4) paint from one model: **frame bars** (CPU
+  time colored by the 120 and 60 fps budgets, GPU time, click and drag to
+  select), the **flame chart** (lanes per thread, the GPU and the viewer;
+  Ctrl+wheel zooms at the pointer, a drag pans; hover shows name,
+  duration, self time and thread), the **zone table** (count, total,
+  average, max, self; sort by a click on a title; a filter box; a click
+  marks the zones of a name in the flame chart) and **counter graphs**.
+- Pause, Capture, Save, Load and Export JSON.
+- `rf_profiler::flame` draws and hit-tests a flame chart over any
+  `FlameSource` and an `rf_timeline::TimeAxis` (the one time-axis type);
+  the ruler above it is the rf-widgets `time-ruler` in its `time` format
+  (`250 µs`, `1.5 ms`), and the grid lines follow the ruler's steps.
+- **The viewer does not count as the app.** Its work (gathering records,
+  its input, the paint of its widgets) runs on a lane of kind
+  `LaneKind::Tool` called "profiler". The frame bars take that time out of
+  the app's CPU time. Closed, it costs one branch per call. Open and live
+  it gathers every frame (about 5 us) and refreshes ten times a second
+  (about 0.35 ms for 10 000 zones, plus 20 to 130 us of paint per widget);
+  an idle app stays idle. What is left in the app's numbers is the layout
+  and the GPU cost of the viewer's nodes.
+- `cargo run --release -p rf-profiler --example demo` runs a made-up
+  workload and writes pictures of the viewer, a Chrome JSON and a capture
+  to `out/profiler/`.
 
 ## 9. Milestones
 
@@ -816,11 +1081,14 @@ later, for example by porting more of pandite.
    - data bindings, keyed and virtual lists, the immediate-style builder
 3. **Interaction and native rendering**
    - Wayland and X11 windows, clipboard and IME
+   - drag and drop in and out, clipboard formats (HTML, PNG, file
+     lists), the primary selection, several windows, popups
    - the Vulkan backend
    - input: hover, focus, Tab, keys, drag, double-click, dismiss
    - text fields, rich text, `box-shadow`
    - block flow and Grid, pixel snapping
-   - accessibility tree, debug overlay
+   - accessibility tree, debug overlay, the AT-SPI2 screen reader bridge
+     (Linux, `rf-access` on our own D-Bus client `rf-dbus`)
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
      number field, colour picker, tooltip, time ruler, tree-view)
    - C, Rust, Python and C++ bindings generated from the spec
@@ -836,7 +1104,7 @@ later, for example by porting more of pandite.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
-   - accessibility bridges (AT-SPI, UIA, NSAccessibility)
+   - accessibility bridges (UIA, NSAccessibility; AT-SPI is done)
    - more platform layers
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
@@ -874,8 +1142,18 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | Idle | zero work |
 
 `tree-view` with 100,000 items ten levels deep, all open (a 400x800
-view, 49 row nodes; `cargo run --release -p rf-widgets --example
+view, 50 row nodes; `cargo run --release -p rf-widgets --example
 tree_bench`; each step includes the update and a new display list):
+
+Rows can come from a template (`tree-template`: any markup and widgets
+with `{item.field}` bindings, under resizable, sortable `tree-columns`).
+A row node is built once and has its own data scope; showing another item
+in it is `set_data` for the fields that differ, the same binding as
+`repeat`. Edits of bound properties are written back to the item's fields
+(the view compares the properties with what it set) and reported with
+`on-edit`. With four widgets per row (1350 nodes in all) a wheel step
+takes about 0.8 ms, a jump 1.2 ms; almost all of it is the engine's style
+and layout pass over the row nodes, which incremental layout will cut.
 
 | Operation | Time |
 |---|---|
