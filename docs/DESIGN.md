@@ -36,7 +36,8 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-layout     flexbox (grid later)
   rf-text       fonts · shaping · line breaking · hit testing
   rf-markup     HTML/CSS subset (milestone 2)
-  rf-widgets    dock, tree, list, timeline… built on the public API only
+  rf-widgets    dock, tree, list, forms… built on the public API only
+  rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -219,6 +220,17 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - Paint-only changes (hover colors, color transitions, theme colors) keep the
   layout: styles are recomputed, and layout runs only if a layout-relevant
   value changed.
+- A changed property restyles only what it can reach. Most properties
+  (`left`, `width`, `text`, a widget's `value`) give a new style to their
+  node only. The whole subtree is restyled when the children can see the
+  change: a property they inherit (`color`, `font-size`), `class`, `id`,
+  `checked`, `disabled`, `pointer-events`, a property that a stylesheet
+  reads with `[attr]`, a new or removed child, a state change (`:hover`),
+  or a running animation. So moving or sizing a box with a thousand nodes
+  inside costs one style, not a thousand (`FrameStats::styled` counts them).
+- Press, release and click actions carry the modifier keys, like key and
+  drag actions. `Ui::modifiers` gives them for wheel events. Function keys
+  are `Key::F(n)`.
 
 ### 2.4.3 Accessibility
 
@@ -335,6 +347,56 @@ without old quirks such as floats or table layout.
   "--name")`, so palettes for canvas drawings or a terminal live in CSS.
 - **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
+
+### 2.7 The timeline (rf-timeline)
+
+A timeline editor in the style of After Effects and Final Cut Pro. It is
+a crate of its own on top of renderfi and rf-widgets, with no access to
+the engine, and shows that the public API is enough for an editor of this
+size.
+
+- **Model.** `Timeline` > `Track` (a layer, an audio clip, a video clip)
+  > `Property` > `Keyframe`. It has no UI types. A key has a time, up to
+  four values, an interpolation into and out of it (linear, bezier, easy
+  ease, hold, auto bezier) and bezier handles. `Property::evaluate(time)`
+  gives the values; every interpolation is a cubic bezier segment with
+  handles that follow from its kind, so the curve drawn in the graph is
+  exactly the curve evaluated.
+- **View.** `TimelineView` builds the nodes for a model and edits the
+  model on input. Like `Widgets` it has `input`, `handle` and `frame`,
+  and it reports what happened as events (playhead, keys, selection...).
+- **Time is percent.** Bars, clips and keys are placed in percent inside
+  a few boxes that are as wide as the whole timeline at the current zoom
+  (`tl-scaled`). Zoom and pan set `left` and `width` of these boxes and
+  the range of the ruler; no key is touched and only those boxes get new
+  styles.
+- **State is paint.** Selected keys, rows and switches use `checked`
+  (`:checked` in CSS); hover uses `:hover`. Neither needs a layout.
+- **Dense things are canvases.** A waveform is one filled shape with a
+  point per pixel column, read from a pyramid of sample peaks
+  (`Audio::min_max`), drawn for the part in view and half a view on each
+  side. The graph editor draws grid, curves and handle lines on one
+  canvas; only keys and handles are nodes (to hover and drag). Film strips
+  have image nodes only for the pictures in view. A new drawing is a
+  repaint.
+- **Colors of drawings come from CSS.** Code reads the computed `color`
+  of small nodes (`tl-c-grid`, `tl-c-curve-0`, ...), so themes also reach
+  what is drawn in code.
+- **One layout per step.** After the view sets widget properties (a value
+  field, the ruler's range) it calls `Widgets::sync` for that widget at
+  once, so the next layout already shows the result.
+
+- **The time axis has no UI.** `TimeAxis` holds the whole range and the
+  part in view, and does the math: zoom at a pixel, pan, the scrollbar
+  thumb, the box that stands for the whole range. Other views with a
+  time axis can use it.
+
+Measured with 400 keys in 30 rows (1592 nodes, release): hover 0.15 ms
+(no layout), scrub 0.54 ms, pan 0.47 ms, zoom 0.49 ms, dragging a key
+0.46 ms; a zoom step with three waveforms on screen 0.23 ms of layout
+plus 0.1 ms for the new drawings. A layout always walks the whole tree
+(about 0.3 us per node); a layout that only visits what changed is the
+next step for the core.
 
 ## 3. The C ABI and the spec
 

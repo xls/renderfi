@@ -14,7 +14,7 @@
 //!   See the [`widgets`] module for how to use them.
 
 pub mod dock;
-mod tree;
+pub mod tree;
 pub mod widgets;
 
-pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, select, slider, snap, tree_view};
+pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, ruler, select, shortcut, slider, snap, tree_view};

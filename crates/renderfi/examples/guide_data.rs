@@ -186,6 +186,7 @@ fn app_files() {
     let mut ui = Ui::new();
     rf_widgets::dock::register(&mut ui).unwrap();
     rf_widgets::register(&mut ui).unwrap();
+    rf_timeline::register(&mut ui).unwrap(); // the modeler's timeline panel
     for view in ["top", "front", "right", "persp"] {
         ui.set_image(&format!("view-{view}-3d"), 1, 1, vec![0xFF2A_2D33]); // the modeler's 3D views
     }

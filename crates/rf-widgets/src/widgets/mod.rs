@@ -197,13 +197,17 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
             f("value", 1.0, "The current frame."),
             f("start", 1.0, "The frame at the left edge."),
             f("end", 250.0, "The frame at the right edge."),
+            f("min", -f64::MAX, "The first frame of the timeline: no ticks and no scrubbing before it."),
+            f("max", f64::MAX, "The last frame of the timeline."),
             f("fps", 24.0, "Frames per second, for time codes."),
-            s("format", "'frames' (frame numbers) or 'timecode' (MM:SS:FF)."),
+            s("format", "'frames' (frame numbers), 'timecode' (MM:SS:FF) or 'short' (05f, 01:00f)."),
             s("ticks-key", "What the ticks were made for. Made by the widget."),
+            f("ticks-from", 0.0, "The first frame the ticks box covers. Made by the widget."),
+            f("ticks-to", 0.0, "The last frame the ticks box covers. Made by the widget."),
             change(),
         ], tip()))?;
     add_type(ctx, "ruler-ticks", "box", "Holds the ticks and labels of a time-ruler. Made by the widget.",
-        &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("right", "0"), ("top", "0"), ("bottom", "0"), ("role", "none")], vec![])?;
+        &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("width", "100%"), ("top", "0"), ("bottom", "0"), ("role", "none")], vec![])?;
     add_type(ctx, "ruler-tick", "box", "A tick of a time-ruler; `.major` ones have a label. Made by the widget.",
         &[("position", "absolute"), ("bottom", "0"), ("width", "1"), ("height", "4")], vec![])?;
     add_type(ctx, "ruler-label", "text", "A time code of a time-ruler. Made by the widget.",
@@ -289,6 +293,8 @@ pub(crate) struct Names {
     pub fps: Atom,
     pub format: Atom,
     pub ticks_key: Atom,
+    pub ticks_from: Atom,
+    pub ticks_to: Atom,
     pub number: TypeId,
     pub number_arrow: TypeId,
     pub color: TypeId,
@@ -335,6 +341,8 @@ impl Names {
             fps: a("fps"),
             format: a("format"),
             ticks_key: a("ticks-key"),
+            ticks_from: a("ticks-from"),
+            ticks_to: a("ticks-to"),
             number: ty("number-field")?,
             number_arrow: ty("number-arrow")?,
             color: ty("color-picker")?,
@@ -614,6 +622,18 @@ impl Widgets {
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before
+    }
+
+    /// Bring one widget's parts in line with its properties now.
+    /// [`Widgets::frame`] does this for every widget after something
+    /// changed. Call this right after setting a widget's properties from
+    /// code (a `value`, a ruler's `start`) when the next layout should
+    /// already show them: it saves a second layout.
+    pub fn sync(&self, ui: &mut Ui, node: NodeId) -> Result<(), Error> {
+        match crate::tree::type_of(ui, node).and_then(|ty| self.n.kind(ty)) {
+            Some(kind) => parts::sync(ui, &self.n, node, kind),
+            None => Ok(()),
+        }
     }
 
     /// When the next frame must run even without input (a tooltip waiting

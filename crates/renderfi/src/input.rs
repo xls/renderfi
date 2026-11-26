@@ -356,6 +356,12 @@ impl Ui {
         self.input.mods = mods;
     }
 
+    /// The modifier keys down now (from the last key or press event, or
+    /// [`Ui::set_modifiers`]). Wheel events carry none: read them here.
+    pub fn modifiers(&self) -> Modifiers {
+        self.input.mods
+    }
+
     /// Where the pointer is (logical px), if over the window.
     pub fn pointer(&self) -> Option<(f32, f32)> {
         self.input.pointer

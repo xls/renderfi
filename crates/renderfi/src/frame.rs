@@ -34,6 +34,8 @@ pub struct FrameStats {
     pub glyphs: usize,
     /// False when nothing changed and the previous layout was reused.
     pub relayout: bool,
+    /// Nodes that got a new style in the update (the others kept theirs).
+    pub styled: usize,
 }
 
 /// Layout result of one node.
@@ -862,15 +864,18 @@ impl FrameState {
         let mut new_warnings = Vec::new();
         let mut any_running = false;
         let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
+        let mut styled = 0;
         if self.vars.len() < cap {
             self.vars.resize(cap, None);
         }
         while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores, parent_dirty)) = stack.pop() {
             let i = id.index().unwrap();
-            let is_dirty = parent_dirty
-                || dirty.contains(&id)
-                || ctx.node(id).is_some_and(|n| n.dirty != 0)
-                || self.animator.is_active(id);
+            let node_dirty = ctx.node(id).map_or(0, |n| n.dirty);
+            // A state change (hover) or a running animation can reach the
+            // nodes below through selectors and inherited values. A changed
+            // property does so only when its dirty bit says so.
+            let deep = parent_dirty || dirty.contains(&id) || node_dirty & rf_core::tree::dirty::SUBTREE != 0 || self.animator.is_active(id);
+            let is_dirty = deep || node_dirty != 0;
             // clean node in a targeted restyle: keep its last style
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
@@ -982,9 +987,10 @@ impl FrameState {
             styles[i] = Some(cs);
             self.vars[i] = Some(vars.clone());
             self.order.push(id);
+            styled += 1;
             if let Some(n) = ctx.node(id) {
                 for &c in n.children.iter().rev() {
-                    stack.push((c, text, vars.clone(), cursor, ignores, true));
+                    stack.push((c, text, vars.clone(), cursor, ignores, deep));
                 }
             }
         }
@@ -1020,7 +1026,7 @@ impl FrameState {
                 }
             }
             ctx.clear_dirty();
-            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, ..Default::default() };
+            self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, styled, ..Default::default() };
             return self.stats;
         }
         self.layouts.clear();
@@ -1152,6 +1158,7 @@ impl FrameState {
             flex_micros: t_flex - t_style,
             text_micros: total - t_flex,
             relayout: true,
+            styled,
             ..Default::default()
         };
         self.stats
