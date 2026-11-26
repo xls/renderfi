@@ -672,7 +672,8 @@ impl FrameState {
             match explicit(atoms::TRANSITION) {
                 Some(Value::String(t)) if !t.is_empty() => {
                     let specs = self.animator.specs(&t, &mut new_warnings);
-                    let r = self.animator.apply(id, &mut cs, &specs, inputs.now);
+                    let last = self.layouts.get(i).and_then(|l| l.as_ref()).map(|l| (l.rect.width, l.rect.height));
+                    let r = self.animator.apply(id, &mut cs, &specs, inputs.now, last);
                     any_running |= r.any;
                 }
                 _ => self.animator.clear(id),
@@ -709,6 +710,17 @@ impl FrameState {
         if self.animator.len() > 2 * self.order.len() + 64 {
             self.animator.prune(|n| ctx.node(n).is_some());
         }
+        // sizes animating to `auto`: measure them with one layout of the end styles
+        let pending = self.animator.take_pending();
+        if !pending.is_empty() {
+            let local = self.flex_layout(ctx, &styles, fonts, font_set, inputs, root, width, height);
+            for id in pending {
+                let i = id.index().unwrap();
+                if let (Some(l), Some(Some(cs))) = (local[i], styles.get_mut(i)) {
+                    self.animator.resolve(id, (l.rect.width, l.rect.height), cs, inputs.now);
+                }
+            }
+        }
         if restyle_only && self.layout_unchanged(&styles) {
             for (i, cs) in styles.into_iter().enumerate() {
                 if let (Some(cs), Some(Some(l))) = (cs, self.layouts.get_mut(i)) {
@@ -731,26 +743,7 @@ impl FrameState {
         let t_style = t0.elapsed().as_micros();
         let types = TextTypes::of(ctx);
         let svg_type = ctx.registry().find(atoms::SVG);
-        let mut adapter = Adapter {
-            ctx,
-            styles: &styles,
-            fonts,
-            font_set,
-            types,
-            svg_type,
-            language: inputs.language,
-            ime: inputs.ime,
-            vectors: inputs.vectors,
-            images: inputs.images,
-            out: vec![None; cap],
-            text_cache: &self.text_cache,
-        };
-        L::compute_layout(
-            &mut adapter,
-            root,
-            L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) },
-        );
-        let local = adapter.out;
+        let local = self.flex_layout(ctx, &styles, fonts, font_set, inputs, root, width, height);
         let t_flex = t0.elapsed().as_micros();
         let is_text = |id: NodeId| is_kind(ctx, id, types.text);
 
@@ -912,6 +905,37 @@ impl FrameState {
     }
 
     /// Identifies what the display list would show; changes whenever it would.
+    /// Flex/block/grid layout of the tree: each node's box relative to its parent.
+    #[allow(clippy::too_many_arguments)]
+    fn flex_layout(
+        &self,
+        ctx: &Context,
+        styles: &[Option<ComputedStyle>],
+        fonts: &FontCollection,
+        font_set: Option<FontSet>,
+        inputs: &StyleInputs,
+        root: NodeId,
+        width: f32,
+        height: f32,
+    ) -> Vec<Option<L::Layout>> {
+        let mut adapter = Adapter {
+            ctx,
+            styles,
+            fonts,
+            font_set,
+            types: TextTypes::of(ctx),
+            svg_type: ctx.registry().find(atoms::SVG),
+            language: inputs.language,
+            ime: inputs.ime,
+            vectors: inputs.vectors,
+            images: inputs.images,
+            out: vec![None; styles.len()],
+            text_cache: &self.text_cache,
+        };
+        L::compute_layout(&mut adapter, root, L::Size { width: L::AvailableSpace::Definite(width), height: L::AvailableSpace::Definite(height) });
+        adapter.out
+    }
+
     pub fn paint_state(&self, ctx: &Context) -> (u64, u64, u64, u32, u32) {
         (ctx.paint_version(), self.layout_key.0, self.visual_version, self.layout_key.1, self.layout_key.2)
     }

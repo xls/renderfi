@@ -290,6 +290,10 @@ struct Track {
     field: usize,
     from: Val,
     to: Val,
+    /// The value once done: `to`, or `auto` for a size animated to auto.
+    end: Val,
+    /// `to` is `auto` and still to be measured (see `Animator::resolve`).
+    pending: bool,
     start: f64,
     delay: f64,
     duration: f64,
@@ -298,9 +302,15 @@ struct Track {
 
 impl Track {
     fn value(&self, now: f64) -> (Val, bool) {
+        if self.pending {
+            // the measuring layout sees the end value
+            return (self.end, false);
+        }
         let t = ((now - self.start - self.delay) / self.duration).clamp(0.0, 1.0) as f32;
-        let done = t >= 1.0;
-        (lerp(self.from, self.to, self.easing.apply(t)), done)
+        if t >= 1.0 {
+            return (self.end, true);
+        }
+        (lerp(self.from, self.to, self.easing.apply(t)), false)
     }
 }
 
@@ -378,6 +388,8 @@ pub(crate) struct Animator {
     /// Last target (un-animated) style of each node with transitions.
     targets: HashMap<NodeId, ComputedStyle>,
     tracks: HashMap<NodeId, Vec<Track>>,
+    /// Nodes with a size track still to be measured.
+    pending: Vec<NodeId>,
     parsed: HashMap<Arc<str>, Arc<Vec<Transition>>>,
     /// Keyframe animations per node: the `animation` value and when it started.
     playing: HashMap<NodeId, (Arc<str>, f64)>,
@@ -389,6 +401,11 @@ pub(crate) struct Animator {
 pub(crate) struct Running {
     pub any: bool,
     pub layout: bool,
+}
+
+/// `width` and `height`: sizes that can animate to and from `auto`.
+fn is_size(field: usize) -> bool {
+    matches!(FIELDS[field].name, "width" | "height")
 }
 
 impl Animator {
@@ -403,7 +420,12 @@ impl Animator {
 
     /// `cs` is the new target style. Start tracks for changed fields, then
     /// write the current animated values into `cs`.
-    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64) -> Running {
+    ///
+    /// `width`/`height` animate to and from `auto` (like CSS
+    /// `interpolate-size: allow-keywords`): `auto` at the start is the size
+    /// of the last layout (`last_size`); `auto` at the end is measured by
+    /// the caller with one extra layout (see `take_pending` and `resolve`).
+    pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>) -> Running {
         let spec_for = |f: usize| specs.iter().rev().find(|s| s.field == Some(f) || s.field.is_none());
         if let Some(prev) = self.targets.get(&node) {
             for (f, field) in FIELDS.iter().enumerate() {
@@ -414,11 +436,21 @@ impl Animator {
                 let Some(spec) = spec_for(f) else { continue };
                 let tracks = self.tracks.entry(node).or_default();
                 // start from what is on screen now (mid-transition reversal)
-                let from = match tracks.iter().position(|t| t.field == f) {
+                let mut from = match tracks.iter().position(|t| t.field == f) {
                     Some(i) => tracks.swap_remove(i).value(now).0,
                     None => old,
                 };
-                tracks.push(Track { field: f, from, to: new, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
+                let auto = Val::D(Dimension::Auto);
+                if is_size(f) && from == auto
+                    && let Some((w, h)) = last_size
+                {
+                    from = Val::D(Dimension::Px(if field.name == "width" { w } else { h }));
+                }
+                let pending = is_size(f) && new == auto && from != auto;
+                if pending {
+                    self.pending.push(node);
+                }
+                tracks.push(Track { field: f, from, to: new, end: new, pending, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
             }
         }
         self.targets.insert(node, cs.clone());
@@ -439,6 +471,23 @@ impl Animator {
             }
         }
         running
+    }
+
+    /// Nodes whose `auto` end size must be measured: lay out with the
+    /// styles from `apply` (they hold `auto` there), then call `resolve`.
+    pub fn take_pending(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// The measured border-box size of a pending node: its size tracks get
+    /// their end in px, and `cs` gets the values to show now.
+    pub fn resolve(&mut self, node: NodeId, size: (f32, f32), cs: &mut ComputedStyle, now: f64) {
+        let Some(tracks) = self.tracks.get_mut(&node) else { return };
+        for t in tracks.iter_mut().filter(|t| t.pending) {
+            t.pending = false;
+            t.to = Val::D(Dimension::Px(if FIELDS[t.field].name == "width" { size.0 } else { size.1 }));
+            (FIELDS[t.field].set)(cs, t.value(now).0);
+        }
     }
 
     /// Play the node's keyframe animations into `cs` (after transitions).

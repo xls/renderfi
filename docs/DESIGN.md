@@ -229,7 +229,12 @@ without old quirks such as floats or table layout.
   `:last-child`, `:root`, descendant and `>` combinators); `!important`;
   the normal cascade order; `calc()` with px, %, `+ - * /` and parentheses
   (kept as percent + px, so it costs nothing extra in layout; px, % and
-  calc values animate into each other); negative margins and insets.
+  calc values animate into each other); negative margins and insets;
+  `width`/`height` transitions to and from `auto` (as with CSS
+  `interpolate-size: allow-keywords`, always on): `auto` at the start is
+  the last laid-out size, `auto` at the end is measured with one extra
+  layout when the transition starts, and the value goes back to `auto` when
+  it ends. The modeler's property sections slide open and shut this way.
 - **Also now:** `transition` (§2.4.2); `@keyframes` + `animation` (count,
   `infinite`, `alternate`, `forwards`, delay, easing; run by the core, never
   by scripts); `display: block` and `display: grid`; `box-shadow`;

@@ -1266,3 +1266,43 @@ fn hover_style_change_needs_a_render() {
     assert_eq!((s.pixel(5, 5), s.pixel(5, 25)), (0xFF00_0000, 0xFFFF_0000));
     assert!(!ui.needs_render(100.0, 100.0), "idle again");
 }
+
+#[test]
+fn height_transitions_to_and_from_auto() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("a", ".body { flex-shrink: 0; overflow: hidden; transition: height 100ms linear } .body.closed { height: 0 } .row { height: 20; flex-shrink: 0 }").unwrap();
+    let root = ui.load_markup(r#"<box style="flex-direction: column; align-items: stretch"><box id="b" class="body" style="flex-direction: column"><box class="row"/><box class="row"/><box class="row"/></box><box id="after" style="height: 10"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let b = ui.find("b").unwrap();
+    let h = |ui: &Ui| ui.layout(ui.find("b").unwrap()).unwrap().rect.height;
+    ui.set_time(0.0);
+    ui.update(100.0, 200.0);
+    assert_eq!(h(&ui), 60.0);
+    // collapse: from the laid-out size (auto) to 0
+    ui.toggle_class(b, "closed").unwrap();
+    ui.update(100.0, 200.0);
+    assert_eq!(h(&ui), 60.0, "starts at the full height");
+    ui.set_time(0.05);
+    ui.update(100.0, 200.0);
+    assert!((h(&ui) - 30.0).abs() < 0.5, "half way: {}", h(&ui));
+    assert_eq!(ui.layout(ui.find("after").unwrap()).unwrap().rect.y, h(&ui), "the next box follows");
+    ui.set_time(0.2);
+    ui.update(100.0, 200.0);
+    assert_eq!(h(&ui), 0.0);
+    // expand: from 0 to the measured auto height
+    ui.toggle_class(b, "closed").unwrap();
+    ui.update(100.0, 200.0);
+    assert_eq!(h(&ui), 0.0, "starts closed");
+    ui.set_time(0.25);
+    ui.update(100.0, 200.0);
+    assert!((h(&ui) - 30.0).abs() < 0.5, "half way: {}", h(&ui));
+    ui.set_time(0.5);
+    ui.update(100.0, 200.0);
+    assert_eq!(h(&ui), 60.0);
+    assert!(!ui.is_animating());
+    // done: back on auto, so new content still fits
+    let row = ui.load_markup(r#"<box class="row"/>"#).unwrap();
+    ui.append_child(b, row).unwrap();
+    ui.update(100.0, 200.0);
+    assert_eq!(h(&ui), 80.0, "auto again after the transition");
+}
