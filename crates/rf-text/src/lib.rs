@@ -8,6 +8,8 @@
 //!   text like words (HTML `inline-block`: buttons, key caps, icons).
 //! - [`TextBlock`]: one layout per paragraph, stacked (text fields: an edit
 //!   lays out one paragraph again, and painting skips what is out of view).
+//! - [`TextBuffer`]: the text of a field by paragraph, with styled runs
+//!   ([`Attrs`]) for rich text; an edit costs about the size of the change.
 //!
 //! Rasterization is NOT done here: the renderer turns outlines from
 //! [`Font::outline`] into paths (fatmap on the CPU, atlases for GPUs).
@@ -18,8 +20,10 @@
 use std::sync::Arc;
 
 pub use block::{BlockLine, Paragraph, TextBlock};
+pub use buffer::{Attrs, Change, RichText, TextBuffer};
 
 mod block;
+mod buffer;
 mod cff;
 mod font;
 mod glyf;
@@ -28,6 +32,7 @@ mod hint;
 mod kern;
 mod layout;
 mod reader;
+mod seq;
 
 pub use hint::{Fit, Zone, Zones};
 

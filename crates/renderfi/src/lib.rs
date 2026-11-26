@@ -533,7 +533,7 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
+        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).

@@ -1,148 +1,292 @@
-//! Text fields (`input`, `textarea`): their layout by paragraph, and the
-//! painting of every text node, with the selection, IME composition and
-//! caret of the field being edited.
+//! Text fields (`input`, `textarea`): their text, its layout by
+//! paragraph, and the painting of every text node, with the selection, IME
+//! composition and caret of the field being edited.
 //!
-//! A textarea's text is laid out one paragraph (text up to a `\n`) at a
-//! time. After an edit only the paragraphs that changed are laid out again:
-//! the old and new text are compared from both ends, and the paragraphs
-//! that lie wholly before or after the change are kept (those after it
-//! just move). Painting draws only the lines in view.
+//! Each field has a [`Field`]: its text in a [`TextBuffer`] (by paragraph,
+//! with styled runs for rich text) and, for a textarea, its layout in a
+//! [`TextBlock`]. An edit changes the buffer and notes which paragraphs
+//! changed ([`Change`]); the next layout lays out only those and splices
+//! them into the block. So typing costs about the size of the change, even
+//! in a million lines. Painting draws only the lines in view.
+//!
+//! The `text` property follows the buffer: at once for an input or a short
+//! text, and only when asked (`Ui::get`, `Ui::sync_field_text`, the end of
+//! the edit) for a long one, so typing never copies a big text. When the
+//! app sets `text`, the buffer takes over the difference.
 
 use crate::frame::{EditView, FrameState, NodeLayout, Piece, Widths, text_layout};
-use crate::FontSet;
+use crate::{FontSet, atoms};
 use rf_core::style::TextStyle;
-use rf_core::{Context, NodeId};
+use rf_core::{Context, NodeId, Value};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
-use rf_text::{FontCollection, PositionedGlyph, TextBlock, TextLayout};
+use rf_text::{Change, FontCollection, PositionedGlyph, RichText, TextBlock, TextBuffer, TextLayout};
 use rf_util::FastMap;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// The last two layouts of each textarea (newest first), to lay out only
-/// what an edit changed. With two, undoing a big change finds the text
-/// from before it.
+/// Texts up to this size (bytes) are written to the `text` property after
+/// every edit; longer ones only when asked.
+const EAGER_LIMIT: usize = 64 * 1024;
+
+/// The fields by node.
 #[derive(Default)]
 pub(crate) struct FieldCache {
-    map: FastMap<NodeId, Vec<Field>>,
+    map: FastMap<NodeId, Field>,
 }
 
-struct Field {
-    /// Everything besides the text that the layout depends on.
-    key: (u32, u32, u32, u32, u8, u32),
-    text: String,
-    block: Arc<TextBlock>,
+/// What the layout of a textarea depends on besides its text.
+type Key = (u32, u32, u32, u32, u32, u8, u32);
+
+pub(crate) struct Field {
+    pub doc: TextBuffer,
+    /// The `text` property value the buffer was made from or last written
+    /// to (None: not set). Another value means the app set the text.
+    synced: Option<Arc<str>>,
+    /// The buffer has edits the property does not have yet.
+    dirty: bool,
+    /// Grows when the app sets another text: undo steps no longer fit.
+    pub version: u64,
+    /// The field takes styles from the keyboard (Ctrl+B) and HTML paste.
+    pub rich: bool,
+    key: Option<Key>,
+    block: Option<Arc<TextBlock>>,
+    /// Paragraphs changed since the block was laid out.
+    pending: Option<Change>,
+}
+
+fn same(a: &Option<Arc<str>>, b: &Option<Arc<str>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn prop_text(ctx: &Context, node: NodeId) -> Option<Arc<str>> {
+    match ctx.get_set(node, atoms::TEXT) {
+        Some(Value::String(s)) => Some(s.clone()),
+        _ => None,
+    }
 }
 
 /// Length of the common start and the common end of `a` and `b` (they do
-/// not overlap).
-fn common_ends(a: &[u8], b: &[u8]) -> (usize, usize) {
+/// not overlap), on character boundaries.
+fn common_ends(a: &str, b: &str) -> (usize, usize) {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
     // whole chunks first (compared like memcmp), then single bytes
     const C: usize = 64;
-    let n = a.len().min(b.len());
+    let n = x.len().min(y.len());
     let mut p = 0;
-    while p + C <= n && a[p..p + C] == b[p..p + C] {
+    while p + C <= n && x[p..p + C] == y[p..p + C] {
         p += C;
     }
-    while p < n && a[p] == b[p] {
+    while p < n && x[p] == y[p] {
         p += 1;
     }
-    let (room, ea, eb) = (n - p, a.len(), b.len());
+    while !a.is_char_boundary(p) || !b.is_char_boundary(p) {
+        p -= 1;
+    }
+    let (room, ea, eb) = (n - p, x.len(), y.len());
     let mut s = 0;
-    while s + C <= room && a[ea - s - C..ea - s] == b[eb - s - C..eb - s] {
+    while s + C <= room && x[ea - s - C..ea - s] == y[eb - s - C..eb - s] {
         s += C;
     }
-    while s < room && a[ea - s - 1] == b[eb - s - 1] {
+    while s < room && x[ea - s - 1] == y[eb - s - 1] {
         s += 1;
+    }
+    while !a.is_char_boundary(ea - s) || !b.is_char_boundary(eb - s) {
+        s -= 1;
     }
     (p, s)
 }
 
+impl Field {
+    fn new(prop: Option<Arc<str>>) -> Field {
+        let doc = TextBuffer::new(prop.as_deref().unwrap_or(""));
+        Field { doc, synced: prop, dirty: false, version: 0, rich: false, key: None, block: None, pending: None }
+    }
+
+    fn note(&mut self, change: Change) {
+        self.pending = Some(self.pending.map_or(change, |p| p.then(change)));
+    }
+
+    /// The app set the property to `prop`: take over the difference (the
+    /// styles of the rest stay).
+    fn adopt(&mut self, prop: Option<Arc<str>>) {
+        let new = prop.as_deref().unwrap_or("");
+        let old = self.doc.text();
+        let (p, s) = common_ends(&old, new);
+        if old.len() != new.len() || p + s < old.len() {
+            let change = self.doc.replace(p, old.len() - s, &RichText::plain(&new[p..new.len() - s]));
+            self.note(change);
+            self.version += 1;
+        }
+        self.synced = prop;
+        self.dirty = false;
+    }
+
+    /// Write the buffer to the `text` property.
+    fn write(&mut self, ctx: &mut Context, node: NodeId) {
+        let _ = ctx.set(node, atoms::TEXT, Value::String(Arc::from(self.doc.text())));
+        self.synced = prop_text(ctx, node);
+        self.dirty = false;
+    }
+}
+
 impl FieldCache {
-    /// The text of a textarea laid out by paragraph.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn layout(&mut self, ctx: &Context, fonts: &FontCollection, set: &FontSet, node: NodeId, piece: &Piece, para: &TextStyle, w: Widths) -> Arc<TextBlock> {
+    /// The field of `node`, its buffer in line with the `text` property.
+    pub(crate) fn field(&mut self, ctx: &Context, node: NodeId) -> &mut Field {
         if self.map.len() > 16 && !self.map.contains_key(&node) {
             self.map.retain(|n, _| ctx.node(*n).is_some());
         }
+        let prop = prop_text(ctx, node);
+        let f = self.map.entry(node).or_insert_with(|| Field::new(prop.clone()));
+        if !same(&f.synced, &prop) {
+            f.adopt(prop);
+        }
+        f
+    }
+
+    /// The field of `node` if its buffer is in line with the property.
+    pub(crate) fn synced(&self, ctx: &Context, node: NodeId) -> Option<&Field> {
+        self.map.get(&node).filter(|f| same(&f.synced, &prop_text(ctx, node)))
+    }
+
+    /// After the buffer of `node` changed by `change`: lay out the changed
+    /// paragraphs at the next update, and write the property now when the
+    /// text changed and is small (or `eager`).
+    pub(crate) fn edited(&mut self, ctx: &mut Context, node: NodeId, change: Change, text_changed: bool, eager: bool) {
+        let Some(f) = self.map.get_mut(&node) else { return };
+        f.note(change);
+        if text_changed {
+            if eager || f.doc.len() <= EAGER_LIMIT {
+                f.write(ctx, node);
+            } else {
+                f.dirty = true;
+            }
+        }
+        ctx.mark_layout_dirty(node);
+    }
+
+    /// The text of `node` when its buffer is newer than `current`, the
+    /// property value (for `Ui::get`).
+    pub(crate) fn newer_text(&self, node: NodeId, current: &Arc<str>) -> Option<Arc<str>> {
+        let f = self.map.get(&node).filter(|f| f.dirty)?;
+        f.synced.as_ref().is_some_and(|s| Arc::ptr_eq(s, current)).then(|| Arc::from(f.doc.text()))
+    }
+
+    /// Write the buffer of `node` to its property if it has newer text.
+    pub(crate) fn sync(&mut self, ctx: &mut Context, node: NodeId) {
+        if let Some(f) = self.map.get_mut(&node).filter(|f| f.dirty) {
+            f.write(ctx, node);
+        }
+    }
+
+    /// Write every buffer with newer text to its property.
+    pub(crate) fn sync_all(&mut self, ctx: &mut Context) {
+        for (&node, f) in self.map.iter_mut().filter(|(_, f)| f.dirty) {
+            f.write(ctx, node);
+        }
+    }
+
+    /// The buffer of `node`, as it is (for painting).
+    fn doc_of(&self, node: NodeId) -> Option<&TextBuffer> {
+        self.map.get(&node).map(|f| &f.doc)
+    }
+
+    /// The text of a textarea laid out by paragraph, and whether it shows
+    /// its placeholder (`piece` holds the placeholder text when `placeholder`
+    /// is set). `ime`: a composition at a caret, shown in the layout.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn layout(
+        &mut self,
+        ctx: &Context,
+        fonts: &FontCollection,
+        set: &FontSet,
+        node: NodeId,
+        piece: &Piece,
+        placeholder: bool,
+        para: &TextStyle,
+        w: Widths,
+        ime: Option<(usize, &str)>,
+    ) -> (Arc<TextBlock>, bool) {
         let st = &piece.style;
         let key = (
             crate::frame::font_for(set, st).0,
             st.font_size.to_bits(),
             st.line_height.to_bits(),
+            st.letter_spacing.to_bits(),
             w.wrap.map_or(u32::MAX, f32::to_bits),
             para.align as u8,
             w.align.map_or(u32::MAX, f32::to_bits),
         );
-        let text: &str = &piece.text;
-        let gens = self.map.remove(&node).unwrap_or_default();
-        if let Some(f) = gens.first().filter(|f| f.key == key && f.text == text) {
-            let block = f.block.clone();
-            self.map.insert(node, gens);
-            return block;
+        // glyph colour 0: the node's colour, read when painting
+        let base = TextStyle { color: 0, ..*st };
+        let lay = |t: &RichText| lay_rich(fonts, set, node, t, &base, para, w);
+        let ime = ime.filter(|i| !i.1.is_empty());
+        if placeholder && ime.is_none() && self.field(ctx, node).doc.is_empty() {
+            return (Arc::new(TextBlock::single(lay(&RichText::plain(piece.text.as_ref())))), true);
         }
-        // the generation that shares the most with the new text
-        let old = gens
-            .iter()
-            .filter(|f| f.key == key)
-            .map(|f| (f, common_ends(f.text.as_bytes(), text.as_bytes())))
-            .max_by_key(|(_, (p, s))| p + s);
-        let lay = |s: &str| {
-            let one = [Piece { text: Cow::Borrowed(s), style: piece.style, node }];
-            Arc::new(text_layout(fonts, set, &one, &[], para, w))
-        };
-        let mut parts: Vec<(usize, Arc<TextLayout>)> = Vec::new();
-        // paragraphs kept from the old layout after the change: (index, shift)
-        let mut tail = None;
-        let mut from = 0;
-        if let Some((f, (p, s))) = old {
-            let paras = &f.block.paragraphs;
-            // before the change: the paragraph and its line break are unchanged
-            for q in paras.iter().take_while(|q| q.end() < p) {
-                parts.push((q.start, q.layout.clone()));
-                from = q.end() + 1;
+        let f = self.field(ctx, node);
+        if f.key != Some(key) || f.block.is_none() {
+            let all: Vec<&RichText> = f.doc.paragraphs_from(0).map(|(_, p)| p).collect();
+            f.block = Some(Arc::new(TextBlock::new(lay_all(&all, &lay))));
+            f.key = Some(key);
+            f.pending = None;
+        } else if let Some(ch) = f.pending.take() {
+            let new: Vec<&RichText> = f.doc.paragraphs_from(ch.first).take(ch.inserted).map(|(_, p)| p).collect();
+            let layouts = lay_all(&new, &lay);
+            Arc::make_mut(f.block.as_mut().unwrap()).splice(ch.first..ch.first + ch.removed, layouts);
+        }
+        let rich = f.doc.is_rich();
+        let block = f.block.as_mut().unwrap();
+        if block.colored != rich {
+            Arc::make_mut(block).colored = rich;
+        }
+        if let Some((caret, pre)) = ime {
+            // the composition sits at the caret until the IME commits it; the
+            // paragraph is laid out from the buffer again at the next update
+            let i = f.doc.paragraph_of(caret);
+            if let Some((start, p)) = f.doc.paragraph(i) {
+                let at = caret.saturating_sub(start).min(p.len());
+                let mut t = p.slice(0, at);
+                t.push(pre, &p.attrs_at(at));
+                t.push_rich(&p.slice(at, p.len()));
+                Arc::make_mut(block).splice(i..i + 1, vec![lay(&t)]);
+                f.note(Change { first: i, removed: 1, inserted: 1 });
             }
-            // after the change: the line break before the paragraph is unchanged
-            let cut = f.text.len() - s;
-            let first = paras.partition_point(|q| q.start <= cut).max(parts.len());
-            if first < paras.len() {
-                tail = Some((first, text.len() as isize - f.text.len() as isize));
-            }
         }
-        let old_paras = old.map_or(&[][..], |(f, _)| &f.block.paragraphs[..]);
-        let to = match tail {
-            Some((i, shift)) => (old_paras[i].start as isize + shift) as usize - 1,
-            None => text.len(),
-        };
-        let mut at = from;
-        let changed: Vec<(usize, &str)> = text[from..to]
-            .split('\n')
-            .map(|line| {
-                at += line.len() + 1;
-                (at - line.len() - 1, line)
-            })
-            .collect();
-        parts.extend(lay_all(&changed, &lay));
-        if let Some((i, shift)) = tail {
-            parts.extend(old_paras[i..].iter().map(|q| ((q.start as isize + shift) as usize, q.layout.clone())));
-        }
-        let block = Arc::new(TextBlock::new(parts));
-        let newest = Field { key, text: text.to_string(), block: block.clone() };
-        self.map.insert(node, std::iter::once(newest).chain(gens.into_iter().take(1)).collect());
-        block
+        (f.block.clone().unwrap(), false)
     }
 }
 
-/// Lay out paragraphs given as (start, text). Many of them (a new text, a
-/// new width) are shared out over threads.
-fn lay_all(paras: &[(usize, &str)], lay: &(dyn Fn(&str) -> Arc<TextLayout> + Sync)) -> Vec<(usize, Arc<TextLayout>)> {
+/// Lay out one paragraph: one piece per styled run.
+fn lay_rich(fonts: &FontCollection, set: &FontSet, node: NodeId, t: &RichText, base: &TextStyle, para: &TextStyle, w: Widths) -> Arc<TextLayout> {
+    let pieces: Vec<Piece> = if t.is_plain() {
+        vec![Piece { text: Cow::Borrowed(&t.text), style: *base, node }]
+    } else {
+        t.spans()
+            .map(|(r, a)| Piece {
+                text: Cow::Borrowed(&t.text[r]),
+                style: TextStyle { bold: base.bold || a.bold, italic: base.italic || a.italic, color: a.color.unwrap_or(0), ..*base },
+                node,
+            })
+            .collect()
+    };
+    Arc::new(text_layout(fonts, set, &pieces, &[], para, w))
+}
+
+/// Lay out paragraphs. Many of them (a new text, a new width) are shared
+/// out over threads.
+fn lay_all<T: Sync>(paras: &[T], lay: &(dyn Fn(&T) -> Arc<TextLayout> + Sync)) -> Vec<Arc<TextLayout>> {
     const CHUNK: usize = 512;
     rf_trace::zone!("textarea.layout");
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(paras.len() / CHUNK);
     if threads <= 1 {
-        return paras.iter().map(|&(at, s)| (at, lay(s))).collect();
+        return paras.iter().map(lay).collect();
     }
     std::thread::scope(|scope| {
-        let jobs: Vec<_> = paras.chunks(paras.len().div_ceil(threads)).map(|c| scope.spawn(move || c.iter().map(|&(at, s)| (at, lay(s))).collect::<Vec<_>>())).collect();
+        let jobs: Vec<_> = paras.chunks(paras.len().div_ceil(threads)).map(|c| scope.spawn(move || c.iter().map(lay).collect::<Vec<_>>())).collect();
         jobs.into_iter().flat_map(|j| j.join().expect("text layout thread")).collect()
     })
 }
@@ -159,7 +303,7 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     let op = if l.placeholder { op * 0.45 } else { op };
     let Some(b) = &l.field else {
         if let Some(t) = &l.text {
-            paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, op);
+            paint_glyphs(frame, dl, l, &t.glyphs, (cx, cy), 0, false, op);
         }
         return;
     };
@@ -190,7 +334,12 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             continue;
         }
         let glyphs = &p.layout.glyphs[lines[i0].glyph_start..lines[i1 - 1].glyph_end];
-        paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, op);
+        paint_glyphs(frame, dl, l, glyphs, (ox, oy + p.top), p.start, b.colored, op);
+    }
+    if b.colored && !l.placeholder
+        && let Some(doc) = frame.fields.doc_of(l.id)
+    {
+        paint_underlines(dl, b, doc, (top, bottom), (ox, oy), color, op);
     }
     if let Some(e) = edit {
         if e.preedit > 0 {
@@ -198,7 +347,7 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             let fill = Fill::Solid(with_opacity(color, op));
             paint_range(dl, b, (e.caret, e.caret + e.preedit), (top, bottom), (ox, oy), None, fill, |r| Rect::new(r.x, r.y + r.height - 2.0, r.width, 1.0));
         }
-        let (x, ct, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret(e.caret + e.preedit) };
+        let (x, ct, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret_at(e.caret + e.preedit, e.upstream && e.preedit == 0) };
         dl.rect(Rect::new((ox + x).round() - 0.5, oy + ct, 1.5, h), 0.0, Fill::Solid(with_opacity(color, op)));
     }
     if clip {
@@ -240,25 +389,42 @@ fn paint_range(dl: &mut DisplayList, b: &TextBlock, range: (usize, usize), band:
     range_rects(b, range, band, full, |r| dl.rect(shape(Rect::new(ox + r.x, oy + r.y, r.width, r.height)), 0.0, fill));
 }
 
+/// Underline the underlined and linked runs of a rich field in the band
+/// `top..bottom`.
+fn paint_underlines(dl: &mut DisplayList, b: &TextBlock, doc: &TextBuffer, band: (f32, f32), (ox, oy): (f32, f32), color: u32, op: f32) {
+    for p in b.visible(band.0, band.1) {
+        let Some((start, para)) = doc.paragraph(p.index) else { continue };
+        for (r, a) in para.spans().filter(|(_, a)| a.underline || a.link.is_some()) {
+            let fill = Fill::Solid(with_opacity(a.color.unwrap_or(color), op));
+            paint_range(dl, b, (start + r.start, start + r.end), band, (ox, oy), None, fill, |r| Rect::new(r.x, r.y + (r.height * 0.86).round(), r.width, 1.0));
+        }
+    }
+}
+
 /// Glyphs at (x, y). Rich text takes each span's current color; `base` is
-/// the byte offset of the glyphs' layout in the whole text.
-fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, op: f32) {
+/// the byte offset of the glyphs' layout in the whole text. With `colored`
+/// the glyphs carry their colours (0: the node's colour).
+#[allow(clippy::too_many_arguments)]
+fn paint_glyphs(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, glyphs: &[PositionedGlyph], (x, y): (f32, f32), base: usize, colored: bool, op: f32) {
     let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: x + g.x, y: y + g.y, size: g.size };
-    if l.spans.is_empty() {
+    if l.spans.is_empty() && !colored {
         // one style: its current color (no new layout needed when it changes)
         let color = with_opacity(l.style.text.color, op);
         dl.glyphs_with(color, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color));
         return;
     }
-    let color_at = |cluster: usize| {
-        let i = l.spans.partition_point(|&(end, _)| end <= base + cluster).min(l.spans.len() - 1);
+    let color_at = |g: &PositionedGlyph| {
+        if colored {
+            return if g.color == 0 { l.style.text.color } else { g.color };
+        }
+        let i = l.spans.partition_point(|&(end, _)| end <= base + g.cluster).min(l.spans.len() - 1);
         frame.layout(l.spans[i].1).map_or(l.style.text.color, |s| s.style.text.color)
     };
     let flush = |dl: &mut DisplayList, color: u32, run: Vec<GlyphInstance>| dl.glyphs_with(color, run, frame.text_render(&l.style.text, color));
     let mut run = Vec::new();
     let mut color = None;
     for g in glyphs {
-        let c = with_opacity(color_at(g.cluster), op);
+        let c = with_opacity(color_at(g), op);
         if color.is_some_and(|x| x != c) {
             flush(dl, color.unwrap(), std::mem::take(&mut run));
         }
@@ -276,9 +442,11 @@ mod tests {
 
     #[test]
     fn common_ends_do_not_overlap() {
-        assert_eq!(common_ends(b"hello", b"hello"), (5, 0));
-        assert_eq!(common_ends(b"aa", b"aaa"), (2, 0));
-        assert_eq!(common_ends(b"abcd", b"abXcd"), (2, 2));
-        assert_eq!(common_ends(b"", b"x"), (0, 0));
+        assert_eq!(common_ends("hello", "hello"), (5, 0));
+        assert_eq!(common_ends("aa", "aaa"), (2, 0));
+        assert_eq!(common_ends("abcd", "abXcd"), (2, 2));
+        assert_eq!(common_ends("", "x"), (0, 0));
+        // never inside a character: é and è share their first byte
+        assert_eq!(common_ends("aé", "aè"), (1, 0));
     }
 }
