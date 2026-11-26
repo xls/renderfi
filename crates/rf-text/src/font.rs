@@ -69,7 +69,44 @@ pub(crate) struct FontInfo {
 
 const TAG_TTCF: [u8; 4] = *b"ttcf";
 
-pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
+/// The table directory of one face of a font file.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TableDir {
+    /// Offset of the first table record.
+    records: usize,
+    count: usize,
+    /// CFF-flavoured OpenType ('OTTO').
+    pub cff: bool,
+}
+
+impl TableDir {
+    /// The table with this tag, when it lies inside `data`.
+    pub(crate) fn find(&self, data: &[u8], tag: &[u8; 4]) -> Option<Tab> {
+        for i in 0..self.count {
+            let rec = self.records + 16 * i;
+            if tag_at(data, rec)? == *tag {
+                let off = u32_at(data, rec + 8)? as usize;
+                let len = u32_at(data, rec + 12)? as usize;
+                slice(data, off, len)?;
+                return Some(Tab { off, len });
+            }
+        }
+        None
+    }
+}
+
+/// Number of faces in a font file: 1 for plain fonts, n for collections,
+/// 0 when the data does not start like a font.
+pub(crate) fn face_count(data: &[u8]) -> u32 {
+    match tag_at(data, 0) {
+        Some(TAG_TTCF) => u32_at(data, 8).unwrap_or(0).min((data.len().saturating_sub(12) / 4) as u32),
+        Some([0, 1, 0, 0]) | Some([b't', b'r', b'u', b'e']) | Some([b'O', b'T', b'T', b'O']) => 1,
+        _ => 0,
+    }
+}
+
+/// Find the table directory of face `index` (0 for plain fonts).
+pub(crate) fn table_dir(data: &[u8], index: u32) -> Result<TableDir, FontError> {
     let magic = tag_at(data, 0).ok_or(FontError::Malformed("file too short"))?;
     let dir = if magic == TAG_TTCF {
         let n = u32_at(data, 8).ok_or(FontError::Malformed("truncated ttc header"))?;
@@ -90,19 +127,14 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         b"OTTO" => true,
         _ => return Err(FontError::Malformed("unknown sfnt version")),
     };
-    let num_tables = u16_at(data, dir + 4).ok_or(FontError::Malformed("truncated table directory"))? as usize;
-    let find = |tag: &[u8; 4]| -> Option<Tab> {
-        for i in 0..num_tables {
-            let rec = dir + 12 + 16 * i;
-            if tag_at(data, rec)? == *tag {
-                let off = u32_at(data, rec + 8)? as usize;
-                let len = u32_at(data, rec + 12)? as usize;
-                slice(data, off, len)?;
-                return Some(Tab { off, len });
-            }
-        }
-        None
-    };
+    let count = u16_at(data, dir + 4).ok_or(FontError::Malformed("truncated table directory"))? as usize;
+    Ok(TableDir { records: dir + 12, count, cff })
+}
+
+pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
+    let dir = table_dir(data, index)?;
+    let cff = dir.cff;
+    let find = |tag: &[u8; 4]| dir.find(data, tag);
 
     let head = find(b"head").ok_or(FontError::Malformed("missing head"))?.get(data);
     let upem = u16_at(head, 18).ok_or(FontError::Malformed("truncated head"))?;
@@ -193,7 +225,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
 // ---------------------------------------------------------------------------
 // cmap
 
-fn select_cmap(data: &[u8], t: Tab) -> Option<Cmap> {
+pub(crate) fn select_cmap(data: &[u8], t: Tab) -> Option<Cmap> {
     let cm = t.get(data);
     let n = u16_at(cm, 2)? as usize;
     let mut best: Option<(u32, Cmap)> = None;

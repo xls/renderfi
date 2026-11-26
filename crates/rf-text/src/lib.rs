@@ -21,6 +21,7 @@ pub use block::{BlockLine, Paragraph, TextBlock};
 
 mod bitmap;
 mod block;
+mod bytes;
 mod cff;
 mod color;
 mod colr;
@@ -32,8 +33,10 @@ mod hint;
 mod kern;
 mod layout;
 mod reader;
+pub mod system;
 
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
+pub use bytes::FontBytes;
 pub use hint::{Fit, Zone, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
