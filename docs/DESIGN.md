@@ -158,6 +158,51 @@ A scriptable editor is one use case, not the product. The core supports it with:
   click and drag, scrolling to keep the caret visible, and `on-change` /
   `on-submit` actions. The app owns the clipboard (`selected_text`,
   `insert_text`).
+- `textarea` (a kind of `input`): a multi-line text field. Both share one
+  editing core (`edit.rs`); an input is a field with one line.
+  - Text: lines wrap to the width (`white-space: nowrap` or `pre` keeps
+    each line on one line and scrolls sideways); line breaks are kept;
+    pasted CR LF and CR become LF; tabs are kept. It does not grow with its
+    text (default 10 em by 3 lines): size it with CSS. It scrolls
+    (`overflow: scroll` by default, with the normal scrollbar and wheel),
+    and the view follows the caret after a move or an edit, not after the
+    wheel.
+  - Keys: Enter makes a new line (Ctrl+Enter sends `on-submit`; in an
+    input Enter submits). Up/Down move by visual line and keep the x.
+    Home/End go to the visual line's ends (End on a wrapped line stops
+    before the space it wraps at), Ctrl+Home/End to the text's ends.
+    PageUp/PageDown move and scroll by a view. Ctrl+Left/Right and
+    Ctrl+Backspace/Delete work by word (runs of letters, of punctuation,
+    and spaces). Shift extends every move. Tab types a tab when
+    `tab-inserts` is set (Shift+Tab, or Escape then Tab, still leaves);
+    otherwise it moves the focus.
+  - Mouse: a double click selects a word, a triple click a line, and a
+    drag after them extends by words or lines. A drag selection outside
+    the field scrolls it, faster the further out the pointer is
+    (`is_animating` stays true meanwhile).
+  - Undo: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Typing at one place (and
+    Backspace or Delete runs) merge into one step; a caret move, Enter or a
+    paste starts a new one. A step stores only the replaced and inserted
+    text, so a big text costs nothing extra; 500 steps per field. When the
+    app sets the text itself, the history no longer fits and is dropped.
+  - Painting: the selection is drawn per line, and a selected line break
+    reaches to the right edge (like code editors). The IME composition sits
+    at the caret on any line, underlined; `ime_area` follows it.
+  - Accessibility: role `textbox` with `multiline` set.
+  - Speed: the text is laid out per paragraph (`rf_text::TextBlock`).
+    After an edit the old and new text are compared from both ends, and only
+    the paragraphs in between are laid out again; the others are shared
+    (those after the change just move). The last two layouts are kept, so
+    undoing a big change is fast too. Only the lines in view are drawn.
+    Many paragraphs to lay out (a new text, a new width) are shared out
+    over threads. 10,000 lines (500 KB, Ryzen, release, `--example notes`):
+    first layout or a width change about 6 ms (35 ms on one thread),
+    typing about 0.2 ms per key (edit, layout and display list), a caret
+    move or a wheel step about 0.003 ms, select all about 0.03 ms, undo of
+    replacing everything about 0.25 ms.
+  - Not yet: rich text and boxes inside text fields, raw text inside
+    `<textarea>` in markup (set `text`), a caret that remembers which side
+    of a wrap it is on, bidirectional text.
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
@@ -178,7 +223,8 @@ A scriptable editor is one use case, not the product. The core supports it with:
 
 `Ui::accessibility_tree()` builds the semantic tree once, the same on every
 OS:
-- **Roles** come from `role`, or are inferred: `input` is a textbox, a node
+- **Roles** come from `role`, or are inferred: `input` is a textbox
+  (`textarea` too, marked `multiline`), a node
   with `on-click` is a button, `repeat` is a list, and text is text.
 - **Names** come from `label` (or `label-key`). Without one, a node with a
   value (sliders, spin buttons, text fields) is named by the text just
@@ -370,7 +416,10 @@ Before committing to the batched UI path, benchmark a mock modeler frame at 4K
   GPOS and `kern` kerning, and collections;
 - rich text spans, font fallback, simplified UAX #14 line breaking, alignment,
   hit testing and caret positions;
-- inline boxes (`layout_inline`): room for boxes that flow in the text.
+- inline boxes (`layout_inline`): room for boxes that flow in the text;
+- `TextBlock`: one layout per paragraph, stacked, with carets, hit testing,
+  visual lines and the paragraphs in a band (text fields use it so an edit
+  lays out one paragraph and painting skips what is out of view).
 
 Gaps:
 

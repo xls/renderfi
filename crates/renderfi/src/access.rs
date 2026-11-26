@@ -20,6 +20,8 @@ pub struct AccessNode {
     pub name: String,
     /// For text fields: the current text.
     pub value: Option<String>,
+    /// A text field with more than one line (a textarea).
+    pub multiline: bool,
     /// Window coordinates (logical px).
     pub bounds: Rect,
     pub focused: bool,
@@ -48,6 +50,7 @@ impl Ui {
                 role: "group".into(),
                 name: String::new(),
                 value: None,
+                multiline: false,
                 bounds: self.layout(root).map_or_else(Rect::default, |l| l.rect),
                 focused: false,
                 disabled: false,
@@ -67,6 +70,9 @@ impl Ui {
             }
             if let Some(v) = &n.value {
                 let _ = write!(out, " value={v:?}");
+            }
+            if n.multiline {
+                out.push_str(" multiline");
             }
             let b = n.bounds;
             let _ = write!(out, " [{} {} {}x{}]", b.x, b.y, b.width, b.height);
@@ -197,6 +203,7 @@ impl Ui {
             role,
             name,
             value,
+            multiline: self.is_textarea(node),
             bounds: l.rect,
             focused: self.focused() == Some(node) || self.editing() == Some(node),
             disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),

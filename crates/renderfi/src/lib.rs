@@ -21,6 +21,7 @@ mod animate;
 mod builder;
 mod data;
 mod edit;
+mod textfield;
 mod frame;
 mod input;
 mod markup;
@@ -37,7 +38,7 @@ pub use rf_core::{
 };
 pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
-pub use rf_text::{Font, FontCollection, FontId};
+pub use rf_text::{Font, FontCollection, FontId, TextBlock};
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
@@ -416,6 +417,7 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        self.edit_autoscroll();
         stats
     }
 
@@ -441,9 +443,9 @@ impl Ui {
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
-    /// True while a transition runs: draw another frame soon.
+    /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating()
+        self.frame.is_animating() || self.input.autoscroll.is_some()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
@@ -460,7 +462,7 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x, preedit: self.input.preedit.len() })
+        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
