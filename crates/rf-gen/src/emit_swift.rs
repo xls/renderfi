@@ -10,6 +10,12 @@
 //!   first becomes a method (`rfGetParent(ctx, ...)` -> `ui.getParent(...)`),
 //!   and the functions that take no handle become static functions of
 //!   `RenderFi`;
+//! - a handle made by an `rfCreate` function and freed by an `rfDestroy` one
+//!   (`RfApp`, `RfWindow`) becomes a class that owns it (`App`, `Window`):
+//!   its functions are methods without the class name (`rfSetWindowTitle` ->
+//!   `window.setTitle`); `App(name:)`, `app.window(ui, title:)`,
+//!   `app.run { ... }` (a closure kept alive with `Unmanaged`) and
+//!   `app.nextEvent()` are written by hand;
 //! - a negative `RfResult` throws `RenderFiError` with the message of
 //!   rfGetLastError;
 //! - a string + length becomes a `String`; an array + count an array; a
@@ -318,6 +324,12 @@ fn handler_name(callback: &str) -> String {
 
 /// One wrapper function. `ctx`: the context argument (or None for free functions).
 fn emit_fn(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &str) -> bool {
+    emit_method(o, spec, f, ctx, lead, None)
+}
+
+/// [`emit_fn`] for a method of a class that owns its handle: the method
+/// name drops the class name (`rfSetWindowTitle` -> `window.setTitle`).
+fn emit_method(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &str, class: Option<&str>) -> bool {
     let Some(args) = wrap(spec, f, ctx.is_some()) else {
         let _ = writeln!(o, "{lead}// {}: not wrapped by the rules, call the C function.", f.name);
         return false;
@@ -332,6 +344,8 @@ fn emit_fn(o: &mut String, spec: &Spec, f: &Func, ctx: Option<&str>, lead: &str)
     }
     let name = {
         let n = f.name.strip_prefix("rf").unwrap_or(&f.name);
+        let short = class.map(|c| n.replacen(c, "", 1)).filter(|s| !s.is_empty());
+        let n = short.as_deref().unwrap_or(n);
         let mut c = n.chars();
         ident(&(c.next().map(|x| x.to_ascii_lowercase().to_string()).unwrap_or_default() + c.as_str()))
     };
@@ -476,6 +490,34 @@ pub fn binding(spec: &Spec) -> String {
     }
     o.push_str("}\n\n");
 
+    // classes for the handles made by an rfCreate function and freed by an
+    // rfDestroy one (RfApp, RfWindow): they own the handle
+    for item in &spec.items {
+        let Item::Handle { name, dispatchable: true, doc } = item else { continue };
+        let Some(stem) = name.strip_prefix("Rf").filter(|s| *s != "Context") else { continue };
+        let destroy = format!("rfDestroy{stem}");
+        if !spec.funcs().any(|f| f.name == destroy) || !spec.funcs().any(|f| f.name == format!("rfCreate{stem}")) {
+            continue;
+        }
+        let _ = writeln!(o, "/// {}", doc.replace('\n', " "));
+        let _ = writeln!(o, "public final class {stem} {{\n    public let handle: OpaquePointer\n    /// Closures given to the C API, kept alive while it may call them.\n    var callbacks: [String: AnyObject] = [:]\n");
+        o.push_str(match stem {
+            "App" => APP_CLASS,
+            "Window" => WINDOW_CLASS,
+            _ => "",
+        });
+        let _ = writeln!(o, "    deinit {{\n        {destroy}(handle)\n    }}\n");
+        o.push_str("    func check(_ r: RfResult, _ what: String) throws -> Int32 {\n        try RenderFi.check(nil, r, what)\n    }\n\n");
+        for f in spec.funcs() {
+            let first = f.params.first().is_some_and(|p| p.ty.base == *name && p.ty.ptr == 0);
+            // hand-written above: rfRun with a Swift closure, rfNextAppEvent as an optional
+            if first && f.name != destroy && !HAND_WRITTEN.contains(&f.name.as_str()) {
+                emit_method(&mut o, spec, f, Some("handle"), "    ", Some(stem));
+            }
+        }
+        o.push_str("}\n\n");
+    }
+
     o.push_str("/// The functions that take no handle.\nextension RenderFi {\n");
     for f in spec.funcs() {
         let takes_handle = f.params.first().is_some_and(|p| p.ty.ptr == 0 && spec.items.iter().any(|i| matches!(i, Item::Handle { name, .. } if *name == p.ty.base)));
@@ -549,6 +591,93 @@ extension RfAction {
 
 "##;
 
+/// Functions of the owning classes that are written by hand below.
+const HAND_WRITTEN: &[&str] = &["rfRun", "rfNextAppEvent"];
+
+/// Hand-written parts of `App`: making it, windows, and the run loop with a
+/// Swift closure (kept alive with `Unmanaged` while rfRun runs).
+const APP_CLASS: &str = r#"    /// Connect to the window system (rfCreateApp). On macOS call it on the
+    /// main thread (the top level of main.swift is).
+    public init(name: String, id: String = "", flags: AppFlags = [], renderer: RendererPreference = .auto) throws {
+        let name_ = Array(name.utf8CString)
+        let id_ = Array(id.utf8CString)
+        var h: OpaquePointer? = nil
+        let r: RfResult = name_.withUnsafeBufferPointer { n in
+            id_.withUnsafeBufferPointer { i in
+                var ci = RfAppCreateInfo()
+                ci.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO
+                ci.apiVersion = headerVersion
+                ci.name = n.baseAddress
+                ci.nameLength = n.count - 1
+                ci.id = i.baseAddress
+                ci.idLength = i.count - 1
+                ci.renderer = renderer.c
+                ci.flags = flags.rawValue
+                return rfCreateApp(&ci, &h)
+            }
+        }
+        _ = try RenderFi.check(nil, r, "rfCreateApp")
+        handle = h!
+    }
+
+    /// Open a window that shows `ui` (rfCreateWindow). With `quitOnClose`
+    /// the close button ends `run`.
+    public func window(_ ui: Context, title: String, width: UInt32 = 800, height: UInt32 = 600, resizable: Bool = true, decorations: Bool = true, quitOnClose: Bool = true) throws -> Window {
+        let title_ = Array(title.utf8CString)
+        var h: OpaquePointer? = nil
+        let r: RfResult = title_.withUnsafeBufferPointer { t in
+            var wi = RfWindowCreateInfo()
+            wi.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
+            wi.context = ui.handle
+            wi.title = t.baseAddress
+            wi.titleLength = t.count - 1
+            wi.width = width
+            wi.height = height
+            wi.resizable = resizable ? 1 : 0
+            wi.decorations = decorations ? 1 : 0
+            wi.quitOnClose = quitOnClose ? 1 : 0
+            return rfCreateWindow(handle, &wi, &h)
+        }
+        _ = try check(r, "rfCreateWindow")
+        return Window(h!, app: self, context: ui)
+    }
+
+    /// Run the app (rfRun): `body` is called once per turn of the loop,
+    /// after the events and before the windows draw. Return false to stop.
+    /// The thread sleeps while nothing changes.
+    @discardableResult public func run(_ body: @escaping () -> Bool) throws -> Int32 {
+        let user = Unmanaged.passRetained(CallbackBox(body)).toOpaque()
+        defer { Unmanaged<CallbackBox<() -> Bool>>.fromOpaque(user).release() }
+        let frame: RfFrameFn = { user, _ in
+            Unmanaged<CallbackBox<() -> Bool>>.fromOpaque(user!).takeUnretainedValue().fn() ? 1 : 0
+        }
+        return try check(rfRun(handle, frame, user), "rfRun")
+    }
+
+    /// The next app or window event (rfNextAppEvent), or nil when there is none.
+    /// Its text is valid until the next call.
+    public func nextEvent() throws -> RfAppEvent? {
+        var e = RfAppEvent()
+        e.sType = RF_STRUCTURE_TYPE_APP_EVENT
+        let r = try check(rfNextAppEvent(handle, &e), "rfNextAppEvent")
+        return r == Int32(RF_EMPTY.rawValue) ? nil : e
+    }
+
+"#;
+
+/// Hand-written part of `Window`: it keeps its app and context alive.
+const WINDOW_CLASS: &str = r#"    /// The app and the UI it shows: kept alive as long as the window.
+    public let app: App
+    public let context: Context
+
+    init(_ handle: OpaquePointer, app: App, context: Context) {
+        self.handle = handle
+        self.app = app
+        self.context = context
+    }
+
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +709,15 @@ mod tests {
             "public enum InputType: Int32 {",
             "case pointerMove = 0",
             "public struct ModifierFlags: OptionSet {",
+            "public final class App {",
+            "public final class Window {",
+            "public func window(_ ui: Context, title: String",
+            "public func run(_ body: @escaping () -> Bool) throws -> Int32 {",
+            "Unmanaged.passRetained(CallbackBox(body)).toOpaque()",
+            "public func nextEvent() throws -> RfAppEvent? {",
+            "public func setTitle(_ title: String) throws -> Int32 {",
+            "public func getState() throws -> RfWindowState {",
+            "public func enableWidgets() throws -> Int32 {",
         ] {
             assert!(s.contains(want), "missing: {want}");
         }

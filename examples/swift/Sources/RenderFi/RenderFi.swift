@@ -1411,6 +1411,222 @@ public final class Context {
 
 }
 
+/// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread).
+public final class App {
+    public let handle: OpaquePointer
+    /// Closures given to the C API, kept alive while it may call them.
+    var callbacks: [String: AnyObject] = [:]
+
+    /// Connect to the window system (rfCreateApp). On macOS call it on the
+    /// main thread (the top level of main.swift is).
+    public init(name: String, id: String = "", flags: AppFlags = [], renderer: RendererPreference = .auto) throws {
+        let name_ = Array(name.utf8CString)
+        let id_ = Array(id.utf8CString)
+        var h: OpaquePointer? = nil
+        let r: RfResult = name_.withUnsafeBufferPointer { n in
+            id_.withUnsafeBufferPointer { i in
+                var ci = RfAppCreateInfo()
+                ci.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO
+                ci.apiVersion = headerVersion
+                ci.name = n.baseAddress
+                ci.nameLength = n.count - 1
+                ci.id = i.baseAddress
+                ci.idLength = i.count - 1
+                ci.renderer = renderer.c
+                ci.flags = flags.rawValue
+                return rfCreateApp(&ci, &h)
+            }
+        }
+        _ = try RenderFi.check(nil, r, "rfCreateApp")
+        handle = h!
+    }
+
+    /// Open a window that shows `ui` (rfCreateWindow). With `quitOnClose`
+    /// the close button ends `run`.
+    public func window(_ ui: Context, title: String, width: UInt32 = 800, height: UInt32 = 600, resizable: Bool = true, decorations: Bool = true, quitOnClose: Bool = true) throws -> Window {
+        let title_ = Array(title.utf8CString)
+        var h: OpaquePointer? = nil
+        let r: RfResult = title_.withUnsafeBufferPointer { t in
+            var wi = RfWindowCreateInfo()
+            wi.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO
+            wi.context = ui.handle
+            wi.title = t.baseAddress
+            wi.titleLength = t.count - 1
+            wi.width = width
+            wi.height = height
+            wi.resizable = resizable ? 1 : 0
+            wi.decorations = decorations ? 1 : 0
+            wi.quitOnClose = quitOnClose ? 1 : 0
+            return rfCreateWindow(handle, &wi, &h)
+        }
+        _ = try check(r, "rfCreateWindow")
+        return Window(h!, app: self, context: ui)
+    }
+
+    /// Run the app (rfRun): `body` is called once per turn of the loop,
+    /// after the events and before the windows draw. Return false to stop.
+    /// The thread sleeps while nothing changes.
+    @discardableResult public func run(_ body: @escaping () -> Bool) throws -> Int32 {
+        let user = Unmanaged.passRetained(CallbackBox(body)).toOpaque()
+        defer { Unmanaged<CallbackBox<() -> Bool>>.fromOpaque(user).release() }
+        let frame: RfFrameFn = { user, _ in
+            Unmanaged<CallbackBox<() -> Bool>>.fromOpaque(user!).takeUnretainedValue().fn() ? 1 : 0
+        }
+        return try check(rfRun(handle, frame, user), "rfRun")
+    }
+
+    /// The next app or window event (rfNextAppEvent), or nil when there is none.
+    /// Its text is valid until the next call.
+    public func nextEvent() throws -> RfAppEvent? {
+        var e = RfAppEvent()
+        e.sType = RF_STRUCTURE_TYPE_APP_EVENT
+        let r = try check(rfNextAppEvent(handle, &e), "rfNextAppEvent")
+        return r == Int32(RF_EMPTY.rawValue) ? nil : e
+    }
+
+    deinit {
+        rfDestroyApp(handle)
+    }
+
+    func check(_ r: RfResult, _ what: String) throws -> Int32 {
+        try RenderFi.check(nil, r, what)
+    }
+
+    // rfCreateWindow: not wrapped by the rules, call the C function.
+    /// Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id.
+    public func showFileDialog(_ pInfo: RfFileDialogInfo) throws -> UInt64 {
+        var pInfo_ = pInfo
+        var pRequest_ = UInt64()
+        let res__ = try check(rfShowFileDialog(handle, &pInfo_, &pRequest_), "rfShowFileDialog")
+        _ = res__
+        return pRequest_
+    }
+
+    /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
+    public func openUrl(_ url: String) throws -> UInt64 {
+        let url_ = Array(url.utf8CString)
+        var pRequest_ = UInt64()
+        let res__ = try check(rfOpenUrl(handle, url_, url_.count - 1, &pRequest_), "rfOpenUrl")
+        _ = res__
+        return pRequest_
+    }
+
+    /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the profiler), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
+    @discardableResult public func pollEvents(_ timeoutNs: UInt64) throws -> Int32 {
+        let res__ = try check(rfPollEvents(handle, timeoutNs), "rfPollEvents")
+        return res__
+    }
+
+    /// Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
+    @discardableResult public func wake() throws -> Int32 {
+        let res__ = try check(rfWakeApp(handle), "rfWakeApp")
+        return res__
+    }
+
+    /// End rfRun after the current turn (rfPollEvents then returns RF_EMPTY). Callable from any thread.
+    @discardableResult public func quit() throws -> Int32 {
+        let res__ = try check(rfQuit(handle), "rfQuit")
+        return res__
+    }
+
+}
+
+/// A native window that shows one context. Owned by the app's thread.
+public final class Window {
+    public let handle: OpaquePointer
+    /// Closures given to the C API, kept alive while it may call them.
+    var callbacks: [String: AnyObject] = [:]
+
+    /// The app and the UI it shows: kept alive as long as the window.
+    public let app: App
+    public let context: Context
+
+    init(_ handle: OpaquePointer, app: App, context: Context) {
+        self.handle = handle
+        self.app = app
+        self.context = context
+    }
+
+    deinit {
+        rfDestroyWindow(handle)
+    }
+
+    func check(_ r: RfResult, _ what: String) throws -> Int32 {
+        try RenderFi.check(nil, r, what)
+    }
+
+    /// Size, scale, place, visibility, focus and fullscreen of a window.
+    public func getState() throws -> RfWindowState {
+        var pState_ = RfWindowState()
+        pState_.sType = RF_STRUCTURE_TYPE_WINDOW_STATE
+        let res__ = try check(rfGetWindowState(handle, &pState_), "rfGetWindowState")
+        _ = res__
+        return pState_
+    }
+
+    @discardableResult public func setTitle(_ title: String) throws -> Int32 {
+        let title_ = Array(title.utf8CString)
+        let res__ = try check(rfSetWindowTitle(handle, title_, title_.count - 1), "rfSetWindowTitle")
+        return res__
+    }
+
+    /// Ask for a new logical size. RF_APP_EVENT_RESIZED comes when the window system agrees (a tiling window manager may not).
+    @discardableResult public func setSize(_ width: UInt32, _ height: UInt32) throws -> Int32 {
+        let res__ = try check(rfSetWindowSize(handle, width, height), "rfSetWindowSize")
+        return res__
+    }
+
+    /// The smallest logical size the user can make the window; 0 x 0: no limit.
+    @discardableResult public func setMinSize(_ width: UInt32, _ height: UInt32) throws -> Int32 {
+        let res__ = try check(rfSetWindowMinSize(handle, width, height), "rfSetWindowMinSize")
+        return res__
+    }
+
+    /// Move the window, in the units RfWindowState gives (X11 and Windows: device pixels from the top left of the screen; macOS: points from the bottom left). Wayland does not let apps place windows: there it does nothing.
+    @discardableResult public func setPosition(_ x: Int32, _ y: Int32) throws -> Int32 {
+        let res__ = try check(rfSetWindowPosition(handle, x, y), "rfSetWindowPosition")
+        return res__
+    }
+
+    /// Show or hide a window. Wayland cannot hide a window: there it is minimized.
+    @discardableResult public func setVisible(_ visible: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetWindowVisible(handle, visible), "rfSetWindowVisible")
+        return res__
+    }
+
+    /// Bring the window to the front and give it the keyboard. The system may refuse (Wayland always does); RF_APP_EVENT_FOCUS_CHANGED says when it happened.
+    @discardableResult public func focus() throws -> Int32 {
+        let res__ = try check(rfFocusWindow(handle), "rfFocusWindow")
+        return res__
+    }
+
+    /// Fill the screen, or go back. RF_APP_EVENT_RESIZED follows.
+    @discardableResult public func setFullscreen(_ fullscreen: RfBool32) throws -> Int32 {
+        let res__ = try check(rfSetWindowFullscreen(handle, fullscreen), "rfSetWindowFullscreen")
+        return res__
+    }
+
+    /// Put text on the clipboard. Wayland takes it only right after input in one of the app's windows (a key or a click). Text fields copy, cut and paste with Ctrl+C, X and V (Command on macOS) by themselves.
+    @discardableResult public func setClipboardText(_ text: String) throws -> Int32 {
+        let text_ = Array(text.utf8CString)
+        let res__ = try check(rfSetClipboardText(handle, text_, text_.count - 1), "rfSetClipboardText")
+        return res__
+    }
+
+    /// Ask for the clipboard's text. It comes later as RF_APP_EVENT_CLIPBOARD_TEXT (other apps may take a moment to send it).
+    @discardableResult public func requestClipboardText() throws -> Int32 {
+        let res__ = try check(rfRequestClipboardText(handle), "rfRequestClipboardText")
+        return res__
+    }
+
+    /// Update the window's context and draw it when its picture changed. RF_EMPTY when nothing had to be drawn (an idle window costs nothing).
+    @discardableResult public func render() throws -> Int32 {
+        let res__ = try check(rfRenderWindow(handle), "rfRenderWindow")
+        return res__
+    }
+
+}
+
 /// The functions that take no handle.
 extension RenderFi {
     /// Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works.

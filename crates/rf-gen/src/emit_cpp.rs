@@ -17,6 +17,11 @@
 //!   name drops the prefix those functions share: `rfPaintRect` -> `rect`.
 //!   The class converts to its handle, and a function that returns such a
 //!   handle returns the class (`widget.layoutText(...)` is an `rf::TextLayout`).
+//! - A handle made by an `rfCreate` function and freed by an `rfDestroy` one
+//!   (`RfApp`, `RfWindow`) gets a class that owns it (move only, destroyed
+//!   in the destructor); its method names drop the class name
+//!   (`rfSetWindowTitle` -> `window.setTitle`). `rf::App` also has a
+//!   constructor, `window(ctx, title)` and `run(callable)`.
 //! - Functions that take no handle and share a group name become free
 //!   functions in a namespace by the same rules: `rfTraceBegin(name)` ->
 //!   `rf::trace::begin(name)`. `rf::trace::Zone` times a C++ scope.
