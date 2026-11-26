@@ -109,8 +109,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-objc"
+version = "0.1.0"
+
+[[package]]
 name = "rf-platform"
 version = "0.1.0"
+dependencies = [
+ "rf-objc",
+]
 
 [[package]]
 name = "rf-profiler"

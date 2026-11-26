@@ -43,6 +43,16 @@ fn main() {
         .replace("@FM_FEATURE_SPIRV@", "0");
     write_if_changed(&cfg_dir.join("fm_config.h"), &cfg);
 
+    // RF_CHECK_ONLY=1: `cargo check` for a target this machine has no C
+    // compiler or SDK for (Windows or macOS from Linux). Nothing is compiled
+    // and nothing is linked, so the result can be type-checked but not run.
+    println!("cargo:rerun-if-env-changed=RF_CHECK_ONLY");
+    if env::var("RF_CHECK_ONLY").is_ok_and(|v| v == "1") {
+        println!("cargo:include={}", root.join("include").display());
+        println!("cargo:rerun-if-changed=build.rs");
+        return;
+    }
+
     let cc = env::var("CC").unwrap_or_else(|_| "cc".into());
     let ar = env::var("AR").unwrap_or_else(|_| "ar".into());
     let debug = env::var("PROFILE").map(|p| p == "debug").unwrap_or(false) && env::var("OPT_LEVEL").map(|o| o == "0").unwrap_or(false);
