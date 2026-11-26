@@ -110,6 +110,9 @@ impl Drawing {
 #[derive(Debug)]
 pub(crate) struct Prepared {
     items: Vec<Item>,
+    /// The items as display-list commands at 0,0 with full opacity: frames
+    /// share this list (`Cmd::List`) instead of making the commands again.
+    list: Arc<DisplayList>,
 }
 
 #[derive(Debug)]
@@ -161,7 +164,11 @@ impl Prepared {
             }
             verbs.push(v);
         }
-        Prepared { items }
+        let mut p = Prepared { items, list: Arc::default() };
+        let mut list = DisplayList::new();
+        p.draw_with(&mut list, rf_render::IDENTITY, 1.0);
+        p.list = Arc::new(list);
+        p
     }
 
     /// Draw into `dl`, at the top left of `content`, clipped to it.
@@ -170,7 +177,11 @@ impl Prepared {
             return;
         }
         dl.push_clip(content, 0.0);
-        self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        if opacity >= 1.0 {
+            dl.list(self.list.clone(), (content.x, content.y));
+        } else {
+            self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        }
         dl.pop_clip();
     }
 
@@ -230,6 +241,7 @@ mod tests {
         assert!(matches!(p.items[3], Item::Rect(r, 0.0, 0xFF12_3456) if r == Rect::new(1.0, 2.0, 3.0, 4.0)));
         let mut dl = DisplayList::new();
         p.draw(&mut dl, Rect::new(10.0, 20.0, 100.0, 100.0), 1.0);
-        assert!(dl.cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(11.0, 22.0, 3.0, 4.0))));
+        // the drawing is one nested list in the frame: look inside it
+        assert!(dl.flatten().cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if *rect == Rect::new(11.0, 22.0, 3.0, 4.0))));
     }
 }

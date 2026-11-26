@@ -24,6 +24,20 @@ pub type RfContext = *mut RfContext_T;
 /// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever.
 pub type RfNode = u64;
 
+/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap).
+#[repr(C)]
+pub struct RfTextLayout_T {
+    _private: [u8; 0],
+}
+pub type RfTextLayout = *mut RfTextLayout_T;
+
+/// The child nodes of a native widget during the layout callback. Valid only until the callback returns.
+#[repr(C)]
+pub struct RfChildren_T {
+    _private: [u8; 0],
+}
+pub type RfChildren = *mut RfChildren_T;
+
 /// A native widget's view of its node during one callback. Valid only until the callback returns.
 #[repr(C)]
 pub struct RfWidget_T {
@@ -298,6 +312,14 @@ pub struct RfRect {
     pub height: f32,
 }
 
+/// A width and a height in logical pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfSize {
+    pub width: f32,
+    pub height: f32,
+}
+
 /// One input event in logical pixels. Fields not used by the type are ignored.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -490,6 +512,35 @@ pub struct RfTextStyle {
     pub monospace: RfBool32,
 }
 
+/// The size of a text layout.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextMetrics {
+    /// Width of the widest line.
+    pub width: f32,
+    /// Sum of the line heights.
+    pub height: f32,
+    pub lineCount: u32,
+    /// Byte length of the text.
+    pub textLength: usize,
+}
+
+/// One line of a text layout. Positions are relative to the top left of the text.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfTextLine {
+    /// Byte offset of the first character.
+    pub start: usize,
+    /// For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text).
+    pub end: usize,
+    pub top: f32,
+    pub height: f32,
+    /// From the top of the text, like top.
+    pub baseline: f32,
+    /// Without trailing spaces.
+    pub width: f32,
+}
+
 /// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks).
 pub type RfWidgetCreateFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> *mut c_void>;
 
@@ -514,6 +565,9 @@ pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWid
 /// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions.
 pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
 
+/// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild).
+pub type RfWidgetLayoutFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, RfChildren)>;
+
 /// Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -531,6 +585,8 @@ pub struct RfNativeWidgetInfo {
     pub cursor: RfWidgetCursorFn,
     pub propsChanged: RfWidgetPropsChangedFn,
     pub access: RfWidgetAccessFn,
+    /// NULL: child nodes are laid out by the node's display (flex, grid, block).
+    pub layout: RfWidgetLayoutFn,
 }
 
 /// One row of a data list: a key unique in the list, and its fields.
@@ -628,6 +684,20 @@ pub type PFN_rfWidgetRequestFrame = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetFocus = unsafe extern "C" fn(RfWidget) -> RfResult;
 pub type PFN_rfWidgetEmit = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfWidgetSetProperty = unsafe extern "C" fn(RfWidget, RfAtom, *const RfValue) -> RfResult;
+pub type PFN_rfWidgetSetImeArea = unsafe extern "C" fn(RfWidget, *const RfRect) -> RfResult;
+pub type PFN_rfWidgetGetChildren = unsafe extern "C" fn(RfWidget, *mut u32, *mut RfNode) -> RfResult;
+pub type PFN_rfWidgetMeasureChild = unsafe extern "C" fn(RfWidget, RfNode, f32, f32, *mut RfSize) -> RfResult;
+pub type PFN_rfChildrenGetCount = unsafe extern "C" fn(RfChildren, *mut u32) -> RfResult;
+pub type PFN_rfChildrenGetNode = unsafe extern "C" fn(RfChildren, u32, *mut RfNode) -> RfResult;
+pub type PFN_rfChildrenMeasure = unsafe extern "C" fn(RfChildren, u32, f32, f32, *mut RfSize) -> RfResult;
+pub type PFN_rfChildrenPlace = unsafe extern "C" fn(RfChildren, u32, *const RfRect) -> RfResult;
+pub type PFN_rfWidgetLayoutText = unsafe extern "C" fn(RfWidget, *const c_char, usize, *const RfTextStyle, f32, *mut RfTextLayout) -> RfResult;
+pub type PFN_rfTextLayoutGetMetrics = unsafe extern "C" fn(RfTextLayout, *mut RfTextMetrics) -> RfResult;
+pub type PFN_rfTextLayoutGetLine = unsafe extern "C" fn(RfTextLayout, u32, *mut RfTextLine) -> RfResult;
+pub type PFN_rfTextLayoutGetCaret = unsafe extern "C" fn(RfTextLayout, usize, *mut RfRect) -> RfResult;
+pub type PFN_rfTextLayoutHitTest = unsafe extern "C" fn(RfTextLayout, f32, f32, *mut usize) -> RfResult;
+pub type PFN_rfTextLayoutGetSelectionRects = unsafe extern "C" fn(RfTextLayout, usize, usize, *mut u32, *mut RfRect) -> RfResult;
+pub type PFN_rfPaintTextLayout = unsafe extern "C" fn(RfPainter, RfTextLayout, f32, f32, u32) -> RfResult;
 pub type PFN_rfPaintRect = unsafe extern "C" fn(RfPainter, *const RfRect, f32, u32) -> RfResult;
 pub type PFN_rfPaintGradient = unsafe extern "C" fn(RfPainter, *const RfRect, f32, u32, u32) -> RfResult;
 pub type PFN_rfPaintBorder = unsafe extern "C" fn(RfPainter, *const RfRect, f32, f32, u32) -> RfResult;
@@ -713,6 +783,20 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfWidgetFocus = rfWidgetFocus;
         const _: $crate::generated::PFN_rfWidgetEmit = rfWidgetEmit;
         const _: $crate::generated::PFN_rfWidgetSetProperty = rfWidgetSetProperty;
+        const _: $crate::generated::PFN_rfWidgetSetImeArea = rfWidgetSetImeArea;
+        const _: $crate::generated::PFN_rfWidgetGetChildren = rfWidgetGetChildren;
+        const _: $crate::generated::PFN_rfWidgetMeasureChild = rfWidgetMeasureChild;
+        const _: $crate::generated::PFN_rfChildrenGetCount = rfChildrenGetCount;
+        const _: $crate::generated::PFN_rfChildrenGetNode = rfChildrenGetNode;
+        const _: $crate::generated::PFN_rfChildrenMeasure = rfChildrenMeasure;
+        const _: $crate::generated::PFN_rfChildrenPlace = rfChildrenPlace;
+        const _: $crate::generated::PFN_rfWidgetLayoutText = rfWidgetLayoutText;
+        const _: $crate::generated::PFN_rfTextLayoutGetMetrics = rfTextLayoutGetMetrics;
+        const _: $crate::generated::PFN_rfTextLayoutGetLine = rfTextLayoutGetLine;
+        const _: $crate::generated::PFN_rfTextLayoutGetCaret = rfTextLayoutGetCaret;
+        const _: $crate::generated::PFN_rfTextLayoutHitTest = rfTextLayoutHitTest;
+        const _: $crate::generated::PFN_rfTextLayoutGetSelectionRects = rfTextLayoutGetSelectionRects;
+        const _: $crate::generated::PFN_rfPaintTextLayout = rfPaintTextLayout;
         const _: $crate::generated::PFN_rfPaintRect = rfPaintRect;
         const _: $crate::generated::PFN_rfPaintGradient = rfPaintGradient;
         const _: $crate::generated::PFN_rfPaintBorder = rfPaintBorder;
@@ -797,6 +881,20 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfWidgetFocus", "owner"),
     ("rfWidgetEmit", "owner"),
     ("rfWidgetSetProperty", "owner"),
+    ("rfWidgetSetImeArea", "owner"),
+    ("rfWidgetGetChildren", "owner"),
+    ("rfWidgetMeasureChild", "owner"),
+    ("rfChildrenGetCount", "owner"),
+    ("rfChildrenGetNode", "owner"),
+    ("rfChildrenMeasure", "owner"),
+    ("rfChildrenPlace", "owner"),
+    ("rfWidgetLayoutText", "owner"),
+    ("rfTextLayoutGetMetrics", "owner"),
+    ("rfTextLayoutGetLine", "owner"),
+    ("rfTextLayoutGetCaret", "owner"),
+    ("rfTextLayoutHitTest", "owner"),
+    ("rfTextLayoutGetSelectionRects", "owner"),
+    ("rfPaintTextLayout", "owner"),
     ("rfPaintRect", "owner"),
     ("rfPaintGradient", "owner"),
     ("rfPaintBorder", "owner"),

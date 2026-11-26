@@ -36,6 +36,8 @@ typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
 typedef RfTypeId uint32_t "Reflected node type. 0 means none."
 handle RfContext dispatchable "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."
 handle RfNode u64 "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."
+handle RfTextLayout dispatchable "Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap)."
+handle RfChildren dispatchable "The child nodes of a native widget during the layout callback. Valid only until the callback returns."
 handle RfWidget dispatchable "A native widget's view of its node during one callback. Valid only until the callback returns."
 handle RfPainter dispatchable "Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback."
 handle RfAccessBuilder dispatchable "Builds the accessibility nodes inside a native widget. Valid only during the access callback."
@@ -198,6 +200,11 @@ struct RfRect "Axis aligned rectangle in logical pixels."
   float height ""
 end
 
+struct RfSize "A width and a height in logical pixels."
+  float width ""
+  float height ""
+end
+
 struct RfInputEvent "One input event in logical pixels. Fields not used by the type are ignored."
   RfInputType type ""
   float x ""
@@ -319,6 +326,22 @@ struct RfTextStyle "How to draw or measure text in a native widget. Start from t
   RfBool32 monospace ""
 end
 
+struct RfTextMetrics "The size of a text layout."
+  float width "Width of the widest line."
+  float height "Sum of the line heights."
+  uint32_t lineCount ""
+  size_t textLength "Byte length of the text."
+end
+
+struct RfTextLine "One line of a text layout. Positions are relative to the top left of the text."
+  size_t start "Byte offset of the first character."
+  size_t end "For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text)."
+  float top ""
+  float height ""
+  float baseline "From the top of the text, like top."
+  float width "Without trailing spaces."
+end
+
 callback RfWidgetCreateFn -> void* "A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks)."
   in void* userData "RfNativeWidgetInfo.userData"
   in RfWidget widget "Read the node's properties here."
@@ -369,6 +392,14 @@ callback RfWidgetAccessFn -> void "Describe the parts inside the widget (cells, 
   in RfAccessBuilder builder ""
 end
 
+callback RfWidgetLayoutFn -> void "Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild)."
+  in void* instance ""
+  in RfWidget widget ""
+  in float width "Size of the widget's content box."
+  in float height ""
+  in RfChildren children ""
+end
+
 struct RfNativeWidgetInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO "Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL."
   RfStructureType sType ""
   const void* pNext ""
@@ -381,6 +412,7 @@ struct RfNativeWidgetInfo stype=RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO "Chain it t
   RfWidgetCursorFn cursor ""
   RfWidgetPropsChangedFn propsChanged ""
   RfWidgetAccessFn access ""
+  RfWidgetLayoutFn layout "NULL: child nodes are laid out by the node's display (flex, grid, block)."
 end
 
 struct RfRow "One row of a data list: a key unique in the list, and its fields."
@@ -530,6 +562,99 @@ fn rfWidgetSetProperty -> RfResult thread=owner "Set a property of the widget's 
   in const RfValue* pValue ""
 end
 
+fn rfWidgetSetImeArea -> RfResult thread=owner "Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves."
+  in RfWidget widget ""
+  in const RfRect* pCaret optional "NULL: no caret area any more."
+end
+
+fn rfWidgetGetChildren -> RfResult thread=owner "The child nodes of the widget's node, in tree order. Two-call idiom."
+  in RfWidget widget ""
+  inout uint32_t* pCount ""
+  out RfNode* pChildren len=pCount optional ""
+end
+
+fn rfWidgetMeasureChild -> RfResult thread=owner "The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere."
+  in RfWidget widget ""
+  in RfNode child ""
+  in float availableWidth ""
+  in float availableHeight ""
+  out RfSize* pSize ""
+end
+
+fn rfChildrenGetCount -> RfResult thread=owner "How many child nodes the widget has."
+  in RfChildren children ""
+  out uint32_t* pCount ""
+end
+
+fn rfChildrenGetNode -> RfResult thread=owner "The child at an index, in tree order."
+  in RfChildren children ""
+  in uint32_t index ""
+  out RfNode* pNode ""
+end
+
+fn rfChildrenMeasure -> RfResult thread=owner "Like rfWidgetMeasureChild, by index."
+  in RfChildren children ""
+  in uint32_t index ""
+  in float availableWidth ""
+  in float availableHeight ""
+  out RfSize* pSize ""
+end
+
+fn rfChildrenPlace -> RfResult thread=owner "Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden."
+  in RfChildren children ""
+  in uint32_t index ""
+  in const RfRect* pRect ""
+end
+
+fn rfWidgetLayoutText -> RfResult thread=owner "Shape text with the engine's fonts. The layout is valid until the callback returns."
+  in RfWidget widget ""
+  in const char* text len=textLength ""
+  in size_t textLength ""
+  in const RfTextStyle* pStyle optional "NULL: the node's computed style."
+  in float maxWidth "Wrap lines at this width; 0: no wrapping."
+  out RfTextLayout* pLayout ""
+end
+
+fn rfTextLayoutGetMetrics -> RfResult thread=owner "Width, height, line count and byte length."
+  in RfTextLayout layout ""
+  out RfTextMetrics* pMetrics ""
+end
+
+fn rfTextLayoutGetLine -> RfResult thread=owner "Line `index` (0..lineCount)."
+  in RfTextLayout layout ""
+  in uint32_t index ""
+  out RfTextLine* pLine ""
+end
+
+fn rfTextLayoutGetCaret -> RfResult thread=owner "Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start."
+  in RfTextLayout layout ""
+  in size_t offset ""
+  out RfRect* pCaret ""
+end
+
+fn rfTextLayoutHitTest -> RfResult thread=owner "The byte offset of the character boundary nearest to a point (relative to the top left of the text)."
+  in RfTextLayout layout ""
+  in float x ""
+  in float y ""
+  out size_t* pOffset ""
+end
+
+fn rfTextLayoutGetSelectionRects -> RfResult thread=owner "The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom."
+  in RfTextLayout layout ""
+  in size_t start ""
+  in size_t end ""
+  inout uint32_t* pCount ""
+  out RfRect* pRects len=pCount optional ""
+end
+
+fn rfPaintTextLayout -> RfResult thread=owner "Draw a text layout with its top left corner at (x, y)."
+  in RfPainter painter ""
+  in RfTextLayout layout ""
+  in float x ""
+  in float y ""
+  in uint32_t color "Straight alpha 0xAARRGGBB."
+end
+
 fn rfPaintRect -> RfResult thread=owner "A filled rectangle with optional round corners."
   in RfPainter painter ""
   in const RfRect* pRect ""
@@ -647,7 +772,7 @@ fn rfCommitTransaction -> RfResult thread=any "Apply (owner thread) or queue (ot
   in RfContext context ""
 end
 
-fn rfCreateNode -> RfResult thread=any "Create a detached node of a registered type. The handle is valid immediately, even when queued."
+fn rfCreateNode -> RfResult thread=any "Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued."
   in RfContext context ""
   in RfAtom typeName ""
   out RfNode* pNode ""
@@ -831,7 +956,7 @@ fn rfInput -> RfResult thread=owner "Feed an input event. Actions it triggers ar
   in const RfInputEvent* pEvent ""
 end
 
-fn rfGetImeArea -> RfResult thread=owner "The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited."
+fn rfGetImeArea -> RfResult thread=owner "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
   in RfContext context ""
   out RfRect* pRect ""
 end

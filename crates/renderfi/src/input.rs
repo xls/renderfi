@@ -473,6 +473,10 @@ impl Ui {
     }
 
     /// Can Tab or a click give `n` the focus?
+    pub fn can_focus(&self, n: NodeId) -> bool {
+        self.is_focusable(n)
+    }
+
     fn is_focusable(&self, n: NodeId) -> bool {
         let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span);
         // `focusable` set on the node or by its type wins (false opts out)
@@ -488,10 +492,12 @@ impl Ui {
         self.chain(Some(n)).into_iter().find(|&x| self.is_focusable(x))
     }
 
-    /// Tab / Shift+Tab: the next or previous focusable node in tree order.
-    fn focus_step(&mut self, forward: bool) {
+    /// The nodes Tab stops at, in order: the focusable, visible nodes at or
+    /// below `within` (the root when None), in tree order. For widgets that
+    /// move the focus themselves (the rows of a tree-view).
+    pub fn focus_order(&self, within: Option<NodeId>) -> Vec<NodeId> {
         let mut list = Vec::new();
-        let mut stack: Vec<NodeId> = self.ctx.root().into_iter().collect();
+        let mut stack: Vec<NodeId> = within.or(self.ctx.root()).into_iter().collect();
         while let Some(n) = stack.pop() {
             let hidden = self.frame.layout(n).is_none_or(|l| l.style.layout.display == rf_layout::Display::None);
             if hidden {
@@ -504,6 +510,12 @@ impl Ui {
                 stack.extend(node.children.iter().rev());
             }
         }
+        list
+    }
+
+    /// Tab / Shift+Tab: the next or previous focusable node in tree order.
+    fn focus_step(&mut self, forward: bool) {
+        let list = self.focus_order(None);
         if list.is_empty() {
             return;
         }

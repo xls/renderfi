@@ -17,6 +17,8 @@ RfAtom = ctypes.c_uint32
 RfTypeId = ctypes.c_uint32
 RfContext = ctypes.c_void_p
 RfNode = ctypes.c_uint64
+RfTextLayout = ctypes.c_void_p
+RfChildren = ctypes.c_void_p
 RfWidget = ctypes.c_void_p
 RfPainter = ctypes.c_void_p
 RfAccessBuilder = ctypes.c_void_p
@@ -177,6 +179,14 @@ class RfRect(ctypes.Structure):
     ]
 
 
+class RfSize(ctypes.Structure):
+    """A width and a height in logical pixels."""
+    _fields_ = [
+        ("width", ctypes.c_float),
+        ("height", ctypes.c_float),
+    ]
+
+
 class RfInputEvent(ctypes.Structure):
     """One input event in logical pixels. Fields not used by the type are ignored."""
     _fields_ = [
@@ -318,6 +328,28 @@ class RfTextStyle(ctypes.Structure):
         ("monospace", RfBool32),
     ]
 
+
+class RfTextMetrics(ctypes.Structure):
+    """The size of a text layout."""
+    _fields_ = [
+        ("width", ctypes.c_float),
+        ("height", ctypes.c_float),
+        ("lineCount", ctypes.c_uint32),
+        ("textLength", ctypes.c_size_t),
+    ]
+
+
+class RfTextLine(ctypes.Structure):
+    """One line of a text layout. Positions are relative to the top left of the text."""
+    _fields_ = [
+        ("start", ctypes.c_size_t),
+        ("end", ctypes.c_size_t),
+        ("top", ctypes.c_float),
+        ("height", ctypes.c_float),
+        ("baseline", ctypes.c_float),
+        ("width", ctypes.c_float),
+    ]
+
 RfWidgetCreateFn = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, RfWidget)
 RfWidgetDestroyFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
 RfWidgetMeasureFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float))
@@ -326,6 +358,7 @@ RfWidgetEventFn = ctypes.CFUNCTYPE(RfBool32, ctypes.c_void_p, RfWidget, ctypes.P
 RfWidgetCursorFn = ctypes.CFUNCTYPE(RfAtom, ctypes.c_void_p, ctypes.c_float, ctypes.c_float)
 RfWidgetPropsChangedFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctypes.POINTER(RfAtom), ctypes.c_uint32)
 RfWidgetAccessFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, RfAccessBuilder)
+RfWidgetLayoutFn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, RfWidget, ctypes.c_float, ctypes.c_float, RfChildren)
 
 class RfNativeWidgetInfo(ctypes.Structure):
     """Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL."""
@@ -341,6 +374,7 @@ class RfNativeWidgetInfo(ctypes.Structure):
         ("cursor", RfWidgetCursorFn),
         ("propsChanged", RfWidgetPropsChangedFn),
         ("access", RfWidgetAccessFn),
+        ("layout", RfWidgetLayoutFn),
     ]
 
 
@@ -424,6 +458,20 @@ _SIGNATURES = {
     "rfWidgetFocus": (RfResult, [RfWidget]),
     "rfWidgetEmit": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfWidgetSetProperty": (RfResult, [RfWidget, RfAtom, ctypes.POINTER(RfValue)]),
+    "rfWidgetSetImeArea": (RfResult, [RfWidget, ctypes.POINTER(RfRect)]),
+    "rfWidgetGetChildren": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfNode)]),
+    "rfWidgetMeasureChild": (RfResult, [RfWidget, RfNode, ctypes.c_float, ctypes.c_float, ctypes.POINTER(RfSize)]),
+    "rfChildrenGetCount": (RfResult, [RfChildren, ctypes.POINTER(ctypes.c_uint32)]),
+    "rfChildrenGetNode": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfNode)]),
+    "rfChildrenMeasure": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.c_float, ctypes.c_float, ctypes.POINTER(RfSize)]),
+    "rfChildrenPlace": (RfResult, [RfChildren, ctypes.c_uint32, ctypes.POINTER(RfRect)]),
+    "rfWidgetLayoutText": (RfResult, [RfWidget, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfTextStyle), ctypes.c_float, ctypes.POINTER(RfTextLayout)]),
+    "rfTextLayoutGetMetrics": (RfResult, [RfTextLayout, ctypes.POINTER(RfTextMetrics)]),
+    "rfTextLayoutGetLine": (RfResult, [RfTextLayout, ctypes.c_uint32, ctypes.POINTER(RfTextLine)]),
+    "rfTextLayoutGetCaret": (RfResult, [RfTextLayout, ctypes.c_size_t, ctypes.POINTER(RfRect)]),
+    "rfTextLayoutHitTest": (RfResult, [RfTextLayout, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_size_t)]),
+    "rfTextLayoutGetSelectionRects": (RfResult, [RfTextLayout, ctypes.c_size_t, ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfRect)]),
+    "rfPaintTextLayout": (RfResult, [RfPainter, RfTextLayout, ctypes.c_float, ctypes.c_float, ctypes.c_uint32]),
     "rfPaintRect": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_uint32]),
     "rfPaintGradient": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_uint32, ctypes.c_uint32]),
     "rfPaintBorder": (RfResult, [RfPainter, ctypes.POINTER(RfRect), ctypes.c_float, ctypes.c_float, ctypes.c_uint32]),
@@ -522,3 +570,494 @@ def last_error(lib, ctx):
     n = ctypes.c_size_t()
     lib.rfGetLastError(ctx, ctypes.byref(msg), ctypes.byref(n))
     return ctypes.string_at(msg, n.value).decode("utf-8")
+
+# ---- native widgets ----
+#
+# A native widget in Python: derive from NativeWidget, override paint and
+# what else the widget needs, and register the class with
+# register_native_widget. The helper wraps the ctypes callbacks, keeps them
+# and the instances alive, and gives the callbacks small wrapper objects
+# (Widget, Painter, TextLayout, Children, AccessBuilder) instead of raw handles.
+# Colors are straight alpha 0xAARRGGBB; coordinates are local to the node's
+# content box. A callback in Python costs microseconds per call: fine for a
+# chart or a custom control, too slow for 100 000 rectangles per frame.
+
+def to_value(v):
+    """An RfValue for a Python value (None, bool, int, float, str or an RfValue)."""
+    if isinstance(v, RfValue):
+        return v
+    if isinstance(v, str):
+        return string_value(v)
+    out = RfValue()
+    if v is None:
+        out.type = RF_VALUE_TYPE_NULL
+    elif isinstance(v, bool):
+        out.type = RF_VALUE_TYPE_BOOL
+        out.integer = int(v)
+    elif isinstance(v, int):
+        out.type = RF_VALUE_TYPE_INT
+        out.integer = v
+    else:
+        out.type = RF_VALUE_TYPE_FLOAT
+        out.number[0] = float(v)
+    return out
+
+def from_value(v):
+    """The Python value of an RfValue (strings are copied, so it can be kept)."""
+    t = v.type
+    if t == RF_VALUE_TYPE_BOOL:
+        return bool(v.integer)
+    if t in (RF_VALUE_TYPE_INT, RF_VALUE_TYPE_COLOR, RF_VALUE_TYPE_ATOM, RF_VALUE_TYPE_NODE):
+        return v.integer
+    if t in (RF_VALUE_TYPE_FLOAT, RF_VALUE_TYPE_LENGTH):
+        return v.number[0]
+    if t == RF_VALUE_TYPE_STRING:
+        return ctypes.string_at(v.string, v.stringLength).decode("utf-8")
+    if t == RF_VALUE_TYPE_EDGES:
+        return tuple(v.number)
+    return None
+
+def _check(result, what):
+    if result < 0:
+        raise RuntimeError(f"{what} failed: {result}")
+    return result
+
+def _rect(x, y, width, height):
+    return ctypes.byref(RfRect(x, y, width, height))
+
+def text_style(color, size=0.0, bold=False, monospace=False):
+    """How to draw or measure text. Size 0: the node's CSS font-size."""
+    return RfTextStyle(color, size, int(bold), int(monospace))
+
+def _style_arg(style):
+    return ctypes.byref(style) if style is not None else None
+
+class TextLayout:
+    """Text shaped by Widget.layout_text. Valid until the callback returns."""
+
+    def __init__(self, lib, handle):
+        self._lib, self.handle = lib, handle
+
+    def metrics(self):
+        """An RfTextMetrics: width, height, lineCount, textLength."""
+        m = RfTextMetrics()
+        _check(self._lib.rfTextLayoutGetMetrics(self.handle, ctypes.byref(m)), "rfTextLayoutGetMetrics")
+        return m
+
+    def line(self, index):
+        """An RfTextLine: start, end (bytes), top, height, baseline, width."""
+        line = RfTextLine()
+        _check(self._lib.rfTextLayoutGetLine(self.handle, index, ctypes.byref(line)), "rfTextLayoutGetLine")
+        return line
+
+    def caret(self, offset):
+        """Where a caret at a byte offset goes: (x, top, height)."""
+        r = RfRect()
+        _check(self._lib.rfTextLayoutGetCaret(self.handle, offset, ctypes.byref(r)), "rfTextLayoutGetCaret")
+        return r.x, r.y, r.height
+
+    def hit_test(self, x, y):
+        """The byte offset of the character boundary nearest to a point."""
+        offset = ctypes.c_size_t()
+        _check(self._lib.rfTextLayoutHitTest(self.handle, x, y, ctypes.byref(offset)), "rfTextLayoutHitTest")
+        return offset.value
+
+    def selection_rects(self, start, end):
+        """The rectangles (x, y, width, height) covering bytes start..end, one per line."""
+        count = ctypes.c_uint32()
+        _check(self._lib.rfTextLayoutGetSelectionRects(self.handle, start, end, ctypes.byref(count), None), "rfTextLayoutGetSelectionRects")
+        rects = (RfRect * count.value)()
+        _check(self._lib.rfTextLayoutGetSelectionRects(self.handle, start, end, ctypes.byref(count), rects), "rfTextLayoutGetSelectionRects")
+        return [(r.x, r.y, r.width, r.height) for r in rects[: count.value]]
+
+class Widget:
+    """A widget's view of its node during one callback (an RfWidget)."""
+
+    def __init__(self, lib, handle):
+        self._lib, self.handle = lib, handle
+        self._state = None
+
+    def state(self):
+        """An RfWidgetState: context, node, width, height, pixelScale, time, focused, color, fontSize..."""
+        if self._state is None:
+            self._state = RfWidgetState()
+            _check(self._lib.rfWidgetGetState(self.handle, ctypes.byref(self._state)), "rfWidgetGetState")
+        return self._state
+
+    def size(self):
+        s = self.state()
+        return s.width, s.height
+
+    def atom(self, name):
+        return atom(self._lib, self.state().context, name)
+
+    def prop(self, name):
+        """A property of the node as a Python value (the default when unset)."""
+        v = RfValue()
+        _check(self._lib.rfWidgetGetProperty(self.handle, self.atom(name), ctypes.byref(v)), "rfWidgetGetProperty")
+        return from_value(v)
+
+    def var(self, name):
+        """A CSS variable in effect at the node ('--accent'), or None."""
+        p, n = utf8(name)
+        text = ctypes.POINTER(ctypes.c_char)()
+        length = ctypes.c_size_t()
+        if self._lib.rfWidgetGetVariable(self.handle, p, n, ctypes.byref(text), ctypes.byref(length)) != RF_SUCCESS:
+            return None
+        return ctypes.string_at(text, length.value).decode("utf-8")
+
+    def measure_text(self, text, style=None, max_width=0.0):
+        """(width, height) of text in the engine's fonts."""
+        p, n = utf8(text)
+        w, h = ctypes.c_float(), ctypes.c_float()
+        _check(self._lib.rfWidgetMeasureText(self.handle, p, n, _style_arg(style), max_width, ctypes.byref(w), ctypes.byref(h)), "rfWidgetMeasureText")
+        return w.value, h.value
+
+    def layout_text(self, text, style=None, max_width=0.0):
+        """Shape text: a TextLayout, valid until this callback returns."""
+        p, n = utf8(text)
+        handle = RfTextLayout()
+        _check(self._lib.rfWidgetLayoutText(self.handle, p, n, _style_arg(style), max_width, ctypes.byref(handle)), "rfWidgetLayoutText")
+        return TextLayout(self._lib, handle)
+
+    def request_repaint(self):
+        _check(self._lib.rfWidgetRequestRepaint(self.handle), "rfWidgetRequestRepaint")
+
+    def request_layout(self):
+        _check(self._lib.rfWidgetRequestLayout(self.handle), "rfWidgetRequestLayout")
+
+    def request_frame(self):
+        _check(self._lib.rfWidgetRequestFrame(self.handle), "rfWidgetRequestFrame")
+
+    def focus(self):
+        _check(self._lib.rfWidgetFocus(self.handle), "rfWidgetFocus")
+
+    def emit(self, name, payload=None):
+        """Send an action to the app (RF_ACTION_EMIT with this name and payload)."""
+        p, n = utf8(name)
+        v = to_value(payload)
+        _check(self._lib.rfWidgetEmit(self.handle, p, n, ctypes.byref(v)), "rfWidgetEmit")
+
+    def set(self, name, value):
+        """Set a property of the node (applied when the callback returns)."""
+        v = to_value(value)
+        _check(self._lib.rfWidgetSetProperty(self.handle, self.atom(name), ctypes.byref(v)), "rfWidgetSetProperty")
+
+    def set_ime_area(self, x, y, width, height):
+        """Tell the input method where the caret is (local coordinates)."""
+        _check(self._lib.rfWidgetSetImeArea(self.handle, _rect(x, y, width, height)), "rfWidgetSetImeArea")
+
+    def clear_ime_area(self):
+        _check(self._lib.rfWidgetSetImeArea(self.handle, None), "rfWidgetSetImeArea")
+
+    def children(self):
+        """The child nodes of the node (RfNode numbers), in tree order."""
+        count = ctypes.c_uint32()
+        _check(self._lib.rfWidgetGetChildren(self.handle, ctypes.byref(count), None), "rfWidgetGetChildren")
+        nodes = (RfNode * count.value)()
+        _check(self._lib.rfWidgetGetChildren(self.handle, ctypes.byref(count), nodes), "rfWidgetGetChildren")
+        return list(nodes[: count.value])
+
+    def measure_child(self, child, available_width, available_height):
+        """(width, height) a child node wants in the room offered (measure and layout callbacks)."""
+        size = RfSize()
+        _check(self._lib.rfWidgetMeasureChild(self.handle, child, available_width, available_height, ctypes.byref(size)), "rfWidgetMeasureChild")
+        return size.width, size.height
+
+class Painter:
+    """Draws a widget in local coordinates (an RfPainter)."""
+
+    def __init__(self, lib, handle):
+        self._lib, self.handle = lib, handle
+
+    def rect(self, x, y, width, height, color, radius=0.0):
+        _check(self._lib.rfPaintRect(self.handle, _rect(x, y, width, height), radius, color), "rfPaintRect")
+
+    def gradient(self, x, y, width, height, top_color, bottom_color, radius=0.0):
+        _check(self._lib.rfPaintGradient(self.handle, _rect(x, y, width, height), radius, top_color, bottom_color), "rfPaintGradient")
+
+    def border(self, x, y, width, height, color, line_width=1.0, radius=0.0):
+        _check(self._lib.rfPaintBorder(self.handle, _rect(x, y, width, height), radius, line_width, color), "rfPaintBorder")
+
+    def text(self, text, x, y, style=None):
+        """One line of text with its top left corner at (x, y). style: text_style(...)."""
+        p, n = utf8(text)
+        _check(self._lib.rfPaintText(self.handle, p, n, _style_arg(style), x, y), "rfPaintText")
+
+    def text_layout(self, layout, x, y, color):
+        _check(self._lib.rfPaintTextLayout(self.handle, layout.handle, x, y, color), "rfPaintTextLayout")
+
+    def path(self, points, fill=None, stroke=None, stroke_width=1.0, close=False):
+        """Straight lines through points [(x, y), ...], filled and/or stroked."""
+        commands = (RfDrawCommand * (len(points) + 3))()
+        n = 0
+        for i, (x, y) in enumerate(points):
+            commands[n].verb = RF_DRAW_VERB_MOVE_TO if i == 0 else RF_DRAW_VERB_LINE_TO
+            commands[n].v[0], commands[n].v[1] = x, y
+            n += 1
+        if close:
+            commands[n].verb = RF_DRAW_VERB_CLOSE
+            n += 1
+        if fill is not None:
+            commands[n].verb, commands[n].color = RF_DRAW_VERB_FILL, fill
+            n += 1
+        if stroke is not None:
+            commands[n].verb, commands[n].color = RF_DRAW_VERB_STROKE, stroke
+            commands[n].v[0] = stroke_width
+            n += 1
+        _check(self._lib.rfPaintPath(self.handle, commands, n), "rfPaintPath")
+
+    def commands(self, commands):
+        """Draw an array of RfDrawCommand (curves and all)."""
+        _check(self._lib.rfPaintPath(self.handle, commands, len(commands)), "rfPaintPath")
+
+    def image(self, name, x, y, width, height):
+        """An app image (rfSetImage). False: no image with that name."""
+        p, n = utf8(name)
+        return _check(self._lib.rfPaintImage(self.handle, p, n, _rect(x, y, width, height)), "rfPaintImage") == RF_SUCCESS
+
+    def push_clip(self, x, y, width, height, radius=0.0):
+        _check(self._lib.rfPaintPushClip(self.handle, _rect(x, y, width, height), radius), "rfPaintPushClip")
+
+    def pop_clip(self):
+        _check(self._lib.rfPaintPopClip(self.handle), "rfPaintPopClip")
+
+    def push_transform(self, a, b, c, d, e, f):
+        """x' = a x + c y + e, y' = b x + d y + f, until pop_transform."""
+        _check(self._lib.rfPaintPushTransform(self.handle, (ctypes.c_float * 6)(a, b, c, d, e, f)), "rfPaintPushTransform")
+
+    def pop_transform(self):
+        _check(self._lib.rfPaintPopTransform(self.handle), "rfPaintPopTransform")
+
+class AccessBuilder:
+    """Describes the parts inside a widget to screen readers (an RfAccessBuilder)."""
+
+    def __init__(self, lib, handle):
+        self._lib, self.handle = lib, handle
+
+    def begin(self, id, role, name, x, y, width, height):
+        rp, rn = utf8(role)
+        np, nn = utf8(name)
+        _check(self._lib.rfAccessBegin(self.handle, id, rp, rn, np, nn, _rect(x, y, width, height)), "rfAccessBegin")
+
+    def value(self, text):
+        p, n = utf8(text)
+        _check(self._lib.rfAccessSetValue(self.handle, p, n), "rfAccessSetValue")
+
+    def action(self, name):
+        p, n = utf8(name)
+        _check(self._lib.rfAccessAddAction(self.handle, p, n), "rfAccessAddAction")
+
+    def end(self):
+        _check(self._lib.rfAccessEnd(self.handle), "rfAccessEnd")
+
+class Children:
+    """The child nodes during NativeWidget.layout (an RfChildren)."""
+
+    def __init__(self, lib, handle):
+        self._lib, self.handle = lib, handle
+
+    def __len__(self):
+        count = ctypes.c_uint32()
+        _check(self._lib.rfChildrenGetCount(self.handle, ctypes.byref(count)), "rfChildrenGetCount")
+        return count.value
+
+    def node(self, index):
+        node = RfNode()
+        _check(self._lib.rfChildrenGetNode(self.handle, index, ctypes.byref(node)), "rfChildrenGetNode")
+        return node.value
+
+    def measure(self, index, available_width, available_height):
+        """(width, height) the child wants in the room offered."""
+        size = RfSize()
+        _check(self._lib.rfChildrenMeasure(self.handle, index, available_width, available_height, ctypes.byref(size)), "rfChildrenMeasure")
+        return size.width, size.height
+
+    def place(self, index, x, y, width, height):
+        """Put the child's box there (local coordinates). A child not placed is hidden."""
+        _check(self._lib.rfChildrenPlace(self.handle, index, _rect(x, y, width, height)), "rfChildrenPlace")
+
+class NativeWidget:
+    """Base class of a widget written in Python. One object is made per node
+    (the constructor gets the node's Widget) and dropped with the node. All
+    calls come on the context's owner thread. The Widget, Painter and other
+    arguments are valid only during the call: do not keep them."""
+
+    def __init__(self, widget):
+        pass
+
+    def measure(self, widget, available_width, available_height):
+        """Return (width, height), or None for no size of its own."""
+        return None
+
+    def paint(self, widget, painter):
+        raise NotImplementedError
+
+    def event(self, widget, event):
+        """event is an RfWidgetEvent. Return True when it was used."""
+        return False
+
+    def cursor(self, x, y):
+        """A cursor keyword ('grab') at a local position, or None."""
+        return None
+
+    def props_changed(self, widget, changed):
+        """changed: the names of the properties that changed."""
+
+    def access(self, widget, builder):
+        """Describe the parts inside with the AccessBuilder."""
+
+    def layout(self, widget, width, height, children):
+        """Place the child nodes. Overriding this makes the widget place them itself."""
+
+    def destroy(self):
+        """The node was destroyed."""
+
+# What must stay alive while a type is registered: the callback objects,
+# their table and the instances, by (context, type name).
+_native_types = {}
+
+def event_text(event):
+    """The text of an RfWidgetEvent (TEXT, IME_PREEDIT, ACCESS_ACTION)."""
+    return ctypes.string_at(event.text, event.textLength).decode("utf-8") if event.textLength else ""
+
+def register_native_widget(lib, ctx, name, cls, base="box", properties=None, defaults=None):
+    """Register cls (a NativeWidget subclass) as the node type `name`.
+
+    properties: {name: default} of new properties (a float, int, bool or
+    str default gives the type). defaults: {property: css text} for
+    properties of the base ('focusable': 'true'). Returns the RfTypeId.
+    """
+    import traceback
+
+    instances = {}
+    counter = [0]
+    atoms = {}
+
+    def guard(default):
+        # an exception must not cross into C: report it, return the default
+        def wrap(fn):
+            def call(*args):
+                try:
+                    return fn(*args)
+                except Exception:
+                    traceback.print_exc()
+                    return default
+            return call
+        return wrap
+
+    def overrides(method):
+        return getattr(cls, method) is not getattr(NativeWidget, method)
+
+    @guard(None)
+    def create(_user, widget):
+        counter[0] += 1
+        instances[counter[0]] = cls(Widget(lib, widget))
+        return counter[0]
+
+    @guard(None)
+    def destroy(_user, instance):
+        obj = instances.pop(instance, None)
+        if obj is not None:
+            obj.destroy()
+
+    @guard(0)
+    def measure(instance, widget, aw, ah, pw, ph):
+        size = instances[instance].measure(Widget(lib, widget), aw, ah)
+        if size is None:
+            return 0
+        pw[0], ph[0] = size
+        return 1
+
+    @guard(None)
+    def paint(instance, widget, painter):
+        instances[instance].paint(Widget(lib, widget), Painter(lib, painter))
+
+    @guard(0)
+    def event(instance, widget, e):
+        return 1 if instances[instance].event(Widget(lib, widget), e[0]) else 0
+
+    @guard(0)
+    def cursor(instance, x, y):
+        word = instances[instance].cursor(x, y)
+        if word is None:
+            return 0
+        if word not in atoms:
+            atoms[word] = atom(lib, ctx, word)
+        return atoms[word]
+
+    @guard(None)
+    def props_changed(instance, widget, changed, count):
+        names = []
+        for i in range(count):
+            text = ctypes.POINTER(ctypes.c_char)()
+            length = ctypes.c_size_t()
+            lib.rfGetAtomName(ctx, changed[i], ctypes.byref(text), ctypes.byref(length))
+            names.append(ctypes.string_at(text, length.value).decode("utf-8"))
+        instances[instance].props_changed(Widget(lib, widget), names)
+
+    @guard(None)
+    def access(instance, widget, builder):
+        instances[instance].access(Widget(lib, widget), AccessBuilder(lib, builder))
+
+    @guard(None)
+    def layout(instance, widget, width, height, children):
+        instances[instance].layout(Widget(lib, widget), width, height, Children(lib, children))
+
+    info = RfNativeWidgetInfo()
+    info.sType = RF_STRUCTURE_TYPE_NATIVE_WIDGET_INFO
+    info.create = RfWidgetCreateFn(create)
+    info.destroy = RfWidgetDestroyFn(destroy)
+    info.paint = RfWidgetPaintFn(paint)
+    # only what the class overrides: the engine skips the rest without a call
+    if overrides("measure"):
+        info.measure = RfWidgetMeasureFn(measure)
+    if overrides("event"):
+        info.event = RfWidgetEventFn(event)
+    if overrides("cursor"):
+        info.cursor = RfWidgetCursorFn(cursor)
+    if overrides("props_changed"):
+        info.propsChanged = RfWidgetPropsChangedFn(props_changed)
+    if overrides("access"):
+        info.access = RfWidgetAccessFn(access)
+    if overrides("layout"):
+        info.layout = RfWidgetLayoutFn(layout)
+
+    keep = [info, instances, create, destroy, measure, paint, event, cursor, props_changed, access, layout]
+
+    def chars(text):
+        b = text.encode("utf-8")
+        keep.append(b)
+        return ctypes.cast(ctypes.c_char_p(b), ctypes.POINTER(ctypes.c_char)), len(b)
+
+    kinds = {bool: RF_VALUE_TYPE_BOOL, int: RF_VALUE_TYPE_INT, float: RF_VALUE_TYPE_FLOAT, str: RF_VALUE_TYPE_STRING}
+    properties = properties or {}
+    props = (RfPropertyDesc * max(len(properties), 1))()
+    for i, (pname, default) in enumerate(properties.items()):
+        props[i].name, props[i].nameLength = chars(pname)
+        props[i].valueType = kinds[type(default)]
+        props[i].flags = RF_PROPERTY_PAINT_BIT
+        value = to_value(default)
+        keep.append(value)  # the bytes of a string default
+        props[i].defaultValue = value
+    defaults = defaults or {}
+    fields = (RfField * max(len(defaults), 1))()
+    for i, (fname, text) in enumerate(defaults.items()):
+        fields[i].name, fields[i].nameLength = chars(fname)
+        value = to_value(str(text))
+        keep.append(value)
+        fields[i].value = value
+
+    ci = RfTypeCreateInfo()
+    ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO
+    ci.pNext = ctypes.cast(ctypes.pointer(info), ctypes.c_void_p)
+    ci.name, ci.nameLength = chars(name)
+    ci.base, ci.baseLength = chars(base)
+    ci.pProperties, ci.propertyCount = props, len(properties)
+    ci.pDefaults, ci.defaultCount = fields, len(defaults)
+    type_id = RfTypeId()
+    result = lib.rfRegisterType(ctx, ctypes.byref(ci), ctypes.byref(type_id))
+    if result < 0:
+        raise RuntimeError(f"rfRegisterType '{name}' failed ({result}): {last_error(lib, ctx)}")
+    _native_types[(ctypes.cast(ctx, ctypes.c_void_p).value, name)] = keep
+    return type_id.value
