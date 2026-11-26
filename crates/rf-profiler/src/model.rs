@@ -151,8 +151,10 @@ impl Model {
             let last = self.bars.last().map_or(0, |f| f.index);
             self.selection = (b >= first && a <= last).then(|| (a.max(first), b.min(last)));
         }
-        if fit || self.selection.is_none() {
+        if fit {
             self.fit();
+        } else if self.selection.is_none() {
+            self.follow();
         }
         self.refresh_rows();
         self.touch();
@@ -179,6 +181,22 @@ impl Model {
         let margin = (end - start).max(1) as f64 * 0.01;
         self.origin = start as f64;
         self.axis = TimeAxis::new(start as f64 - margin, end as f64 + margin, MIN_SPAN);
+    }
+
+    /// Show the newest frame. While it fits the scale of the frame shown
+    /// before, the scale stays: the ruler and the eye need no new start
+    /// with every frame.
+    fn follow(&mut self) {
+        let (start, end) = self.shown_range();
+        let need = (end - start).max(1) as f64 * 1.02;
+        let (first, last) = self.axis.range();
+        let (before, scale) = (first - self.origin, last - first);
+        if self.axis.view() == (first, last) && scale >= need && scale <= need * 2.5 {
+            self.origin = start as f64;
+            self.axis = TimeAxis::new(start as f64 + before, start as f64 + before + scale, MIN_SPAN);
+        } else {
+            self.fit();
+        }
     }
 
     /// Select the frames from index `a` to `b` (in any order).
