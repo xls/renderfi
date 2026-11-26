@@ -2,12 +2,17 @@
 //! thread, and the differences between two copies.
 //!
 //! The UI thread only builds a [`Snapshot`] (one walk of the tree, no
-//! copies of strings: they move out of the `AccessNode`s). The bridge
-//! thread compares it with the one before ([`diff`]) and announces only
-//! what changed. Every OS bridge uses the same snapshots and changes.
+//! copies of strings: they move out of the `AccessNode`s; text layouts are
+//! shared). The bridge thread compares it with the one before ([`diff`])
+//! and announces only what changed. Every OS bridge uses the same
+//! snapshots and changes, and the same answers to the questions screen
+//! readers ask everywhere: relations ([`Snapshot::relations`]), tables
+//! ([`Snapshot::table`]) and text geometry ([`TextGeometry`]).
 
-use renderfi::{AccessNode, NodeId, Rect, Ui, Value};
+use crate::text::{TextGeometry, char_count};
+use renderfi::{AccessNode, NodeId, Rect, Relation, TableInfo, TextBlock, Ui, Value};
 use rf_util::FastMap;
+use std::sync::Arc;
 
 /// Names one accessible object: a node, or a part inside a native widget
 /// (`part` is the id the widget gave it; 0 for the node itself).
@@ -34,11 +39,15 @@ pub struct Item {
     /// The renderfi role keyword ("button", "textbox", ...).
     pub role: String,
     pub name: String,
-    /// Text fields: the text. Sliders and spin buttons: the value text.
+    /// Read after the name (`described-by`: a form field's error).
+    pub description: String,
+    /// Text fields: the text. Sliders and spin buttons: the value text. A
+    /// terminal: the lines on the screen.
     pub value: Option<String>,
     /// Sliders and spin buttons: the value as a number and its range.
     pub range: Option<Range>,
-    /// Window coordinates (logical px).
+    /// Window coordinates (logical px), where the node shows (scrolling
+    /// applied).
     pub bounds: Rect,
     pub focused: bool,
     pub disabled: bool,
@@ -51,6 +60,16 @@ pub struct Item {
     /// The renderfi actions: "click", "drag", "dismiss", "edit"; a native
     /// widget's part has its own ("select", "increment"...).
     pub actions: Vec<&'static str>,
+    /// What the node points to (its label, description, the nodes it
+    /// controls). [`Snapshot::relations`] adds the other directions.
+    pub relations: Vec<(Relation, AccessId)>,
+    /// A node with text that is not a field (a terminal): its caret.
+    pub caret: Option<usize>,
+    /// Tables, rows and cells: what the UI said (see [`Snapshot::table`]).
+    pub table: TableInfo,
+    /// Where the text of [`Item::text`] is drawn, when the node lays it
+    /// out itself (text nodes, fields). None: only the node's bounds.
+    pub geometry: Option<TextGeometry>,
 }
 
 impl Item {
@@ -58,26 +77,47 @@ impl Item {
         matches!(self.role.as_str(), "textbox" | "searchbox")
     }
 
-    /// The text a screen reader reads as the content: a field's text, else
-    /// the name of text-like nodes.
+    /// The text a screen reader reads as the content: a field's text (or a
+    /// terminal's screen), a cell's value, else the name of text-like nodes.
     pub fn text(&self) -> Option<&str> {
         match self.role.as_str() {
-            "textbox" | "searchbox" => Some(self.value.as_deref().unwrap_or("")),
-            "text" | "heading" | "link" | "tooltip" | "cell" => Some(&self.name),
+            "textbox" | "searchbox" | "terminal" => Some(self.value.as_deref().unwrap_or("")),
+            "cell" | "gridcell" => Some(self.value.as_deref().unwrap_or(&self.name)),
+            "text" | "heading" | "link" | "tooltip" => Some(&self.name),
             _ => None,
         }
+    }
+
+    /// Is its text in `value` (so a new value is a text change)?
+    pub fn text_in_value(&self) -> bool {
+        self.is_text_field() || self.role == "terminal"
     }
 
     /// Can it take the keyboard focus? (The tree does not say; this
     /// follows the roles and actions that do in renderfi.)
     pub fn focusable(&self) -> bool {
-        self.actions.iter().any(|a| matches!(*a, "click" | "edit"))
-            || matches!(self.role.as_str(), "slider" | "spinbutton" | "textbox" | "searchbox" | "tree" | "treeitem" | "listbox" | "option" | "tab" | "checkbox" | "switch" | "radio" | "combobox" | "button" | "menuitem" | "link")
+        self.actions.iter().any(|a| matches!(*a, "click" | "edit" | "select"))
+            || matches!(self.role.as_str(), "slider" | "spinbutton" | "textbox" | "searchbox" | "tree" | "treeitem" | "listbox" | "option" | "tab" | "checkbox" | "switch" | "radio" | "combobox" | "button" | "menuitem" | "link" | "terminal")
     }
 
     /// Roles whose children can be selected.
     pub fn selects_children(&self) -> bool {
-        matches!(self.role.as_str(), "list" | "listbox" | "tree" | "tablist" | "menu" | "menubar" | "radiogroup")
+        matches!(self.role.as_str(), "list" | "listbox" | "tree" | "tablist" | "menu" | "menubar" | "radiogroup" | "grid" | "treegrid")
+    }
+
+    /// A table: rows of cells (a tree with columns is one too).
+    pub fn is_table(&self) -> bool {
+        matches!(self.role.as_str(), "table" | "grid" | "treegrid") || (self.role == "tree" && self.table.cols.is_some())
+    }
+
+    /// A row of a table.
+    pub fn is_row(&self) -> bool {
+        matches!(self.role.as_str(), "row" | "treeitem")
+    }
+
+    /// A cell of a table; column and row headers are cells too.
+    pub fn is_cell(&self) -> bool {
+        matches!(self.role.as_str(), "cell" | "gridcell" | "columnheader" | "rowheader")
     }
 }
 
@@ -91,13 +131,62 @@ pub struct Range {
     pub step: f64,
 }
 
-/// The caret and selection of the field being edited, in characters.
+/// The caret and selection of the field being edited (or the caret of the
+/// focused terminal), in characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caret {
     pub node: AccessId,
     pub offset: usize,
     /// Start and end of the selection (equal when nothing is selected).
     pub selection: (usize, usize),
+}
+
+/// The kinds of relations a screen reader asks for, both directions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RelationKind {
+    LabelledBy,
+    LabelFor,
+    DescribedBy,
+    DescriptionFor,
+    ControllerFor,
+    ControlledBy,
+    /// The members of the same group (the radio buttons of a radio group).
+    MemberOf,
+}
+
+/// The cells of one table, with their rows and columns resolved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Table {
+    /// All rows and columns, also those not in view.
+    pub rows: u32,
+    pub cols: u32,
+    /// (row, column, cell) of the data cells in view, in tree order.
+    pub cells: Vec<(u32, u32, AccessId)>,
+    /// (column, header) of the column headers.
+    pub headers: Vec<(u32, AccessId)>,
+    /// (row, row object) of the rows in view.
+    pub row_items: Vec<(u32, AccessId)>,
+}
+
+impl Table {
+    pub fn cell_at(&self, row: u32, col: u32) -> Option<AccessId> {
+        self.cells.iter().find(|c| c.0 == row && c.1 == col).map(|c| c.2)
+    }
+
+    /// The (row, column) of a cell, or (row, 0) of a row object; a column
+    /// header is at row `u32::MAX`.
+    pub fn position(&self, id: AccessId) -> Option<(u32, u32)> {
+        self.cells
+            .iter()
+            .find(|c| c.2 == id)
+            .map(|c| (c.0, c.1))
+            .or_else(|| self.headers.iter().find(|h| h.1 == id).map(|h| (u32::MAX, h.0)))
+            .or_else(|| self.row_items.iter().find(|r| r.1 == id).map(|r| (r.0, 0)))
+    }
+
+    pub fn header(&self, col: u32) -> Option<AccessId> {
+        self.headers.iter().find(|h| h.0 == col).map(|h| h.1)
+    }
 }
 
 /// The whole tree at one frame, in tree order (the root first).
@@ -116,13 +205,16 @@ impl Snapshot {
         let mut s = Snapshot::default();
         s.add(ui, tree, None);
         s.focus = s.items.iter().find(|i| i.focused).map(|i| i.id);
-        s.caret = ui.selection().and_then(|(node, a, b)| {
-            let node = AccessId::node(node);
-            let text = s.get(node)?.value.as_deref()?;
-            let chars = |byte: usize| text.get(..byte).map_or(0, |t| t.chars().count());
-            let (a, b) = (chars(a), chars(b));
-            Some(Caret { node, offset: b, selection: (a, b) })
-        });
+        s.caret = ui
+            .selection()
+            .and_then(|(node, a, b)| {
+                let node = AccessId::node(node);
+                let text = s.get(node)?.value.as_deref()?;
+                let (a, b) = (crate::text::char_of(text, a), crate::text::char_of(text, b));
+                Some(Caret { node, offset: b, selection: (a, b) })
+            })
+            // a terminal's cursor
+            .or_else(|| s.focus.and_then(|f| s.get(f)).and_then(|i| Some(Caret { node: i.id, offset: i.caret?, selection: (i.caret?, i.caret?) })));
         Some(s)
     }
 
@@ -143,6 +235,7 @@ impl Snapshot {
             children: Vec::with_capacity(n.children.len()),
             role: n.role,
             name: n.name,
+            description: n.description,
             value: n.value,
             range,
             bounds: n.bounds,
@@ -154,7 +247,14 @@ impl Snapshot {
             multiline: n.multiline,
             level: n.level,
             actions: n.actions,
+            relations: n.relations.into_iter().map(|(r, node)| (r, AccessId::node(node))).collect(),
+            caret: n.caret,
+            table: n.table,
+            geometry: None,
         });
+        if id.part == 0 {
+            self.items[at].geometry = geometry_of(ui, &self.items[at]);
+        }
         for c in n.children {
             let child = AccessId { node: c.node, part: c.virtual_id };
             if !self.index.contains_key(&child) {
@@ -187,26 +287,180 @@ impl Snapshot {
         self.items.iter().rev().find(|i| contains(i.bounds, x, y))
     }
 
-    /// The selected items under a container: its descendants with
-    /// `selected`, not looking inside nested containers.
-    pub fn selected_under(&self, id: AccessId) -> Vec<AccessId> {
+    /// Is `id` inside the subtree of `top` (or `top` itself)?
+    pub fn is_under(&self, id: AccessId, top: AccessId) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if c == top {
+                return true;
+            }
+            cur = self.get(c).and_then(|i| i.parent);
+        }
+        false
+    }
+
+    /// The nearest node above `id` (not `id` itself) for which `f` holds.
+    pub fn ancestor(&self, id: AccessId, f: impl Fn(&Item) -> bool) -> Option<&Item> {
+        let mut cur = self.get(id)?.parent;
+        while let Some(c) = cur {
+            let item = self.get(c)?;
+            if f(item) {
+                return Some(item);
+            }
+            cur = item.parent;
+        }
+        None
+    }
+
+    /// The nodes under `top` (not `top`) in tree order, not looking inside
+    /// nodes for which `stop` holds (those are listed).
+    fn walk(&self, top: AccessId, stop: impl Fn(&Item) -> bool) -> Vec<&Item> {
         let mut out = Vec::new();
-        let mut stack: Vec<AccessId> = self.get(id).map(|i| i.children.iter().rev().copied().collect()).unwrap_or_default();
+        let mut stack: Vec<AccessId> = self.get(top).map(|i| i.children.iter().rev().copied().collect()).unwrap_or_default();
         while let Some(c) = stack.pop() {
             let Some(item) = self.get(c) else { continue };
-            if item.selected {
-                out.push(c);
-            }
-            if !item.selects_children() {
+            out.push(item);
+            if !stop(item) {
                 stack.extend(item.children.iter().rev());
             }
         }
         out
     }
+
+    /// The selected items under a container: its descendants with
+    /// `selected`, not looking inside nested containers.
+    pub fn selected_under(&self, id: AccessId) -> Vec<AccessId> {
+        self.walk(id, Item::selects_children).into_iter().filter(|i| i.selected).map(|i| i.id).collect()
+    }
+
+    /// All relations of `id`, both directions: what it points to, what
+    /// points to it, and the other members of its radio group.
+    pub fn relations(&self, id: AccessId) -> Vec<(RelationKind, Vec<AccessId>)> {
+        let mut out: Vec<(RelationKind, Vec<AccessId>)> = Vec::new();
+        let mut add = |k: RelationKind, target: AccessId| match out.iter_mut().find(|(kind, _)| *kind == k) {
+            Some((_, v)) => v.push(target),
+            None => out.push((k, vec![target])),
+        };
+        if let Some(item) = self.get(id) {
+            for &(r, target) in &item.relations {
+                if self.get(target).is_some() {
+                    add(forward(r), target);
+                }
+            }
+        }
+        // the other direction: one pass over the tree
+        for other in &self.items {
+            for &(r, target) in &other.relations {
+                if target == id {
+                    add(backward(r), other.id);
+                }
+            }
+        }
+        if let Some(group) = self.get(id).filter(|i| i.role == "radio").and_then(|_| self.ancestor(id, |p| p.role == "radiogroup")) {
+            for m in self.walk(group.id, |i| i.role == "radiogroup").into_iter().filter(|i| i.role == "radio") {
+                add(RelationKind::MemberOf, m.id);
+            }
+        }
+        out
+    }
+
+    /// The rows and cells of the table `id`: the positions the UI gave
+    /// (`row-index`, `col-index`, `AccessBuilder::cell`), else counted in
+    /// tree order. Nested tables are not looked into. None if `id` is not
+    /// a table.
+    pub fn table(&self, id: AccessId) -> Option<Table> {
+        let top = self.get(id).filter(|i| i.is_table())?;
+        let mut t = Table::default();
+        let mut next_row = 0;
+        let (mut max_row, mut max_col) = (None::<u32>, None::<u32>);
+        for row in self.walk(id, |i| i.is_row() || i.is_table() || i.is_cell()) {
+            if row.is_cell() {
+                // a cell straight in the table (no row object)
+                let (r, c) = (row.table.row.unwrap_or(0), row.table.col.unwrap_or(t.cells.len() as u32));
+                t.cells.push((r, c, row.id));
+                (max_row, max_col) = (max_row.max(Some(r)), max_col.max(Some(c)));
+                continue;
+            }
+            if !row.is_row() {
+                continue;
+            }
+            let cells: Vec<&Item> = self.walk(row.id, |i| i.is_cell() || i.is_table()).into_iter().filter(|i| i.is_cell()).collect();
+            let header_row = !cells.is_empty() && cells.iter().all(|c| c.role == "columnheader");
+            if header_row {
+                for (k, h) in cells.iter().enumerate() {
+                    let c = h.table.col.unwrap_or(k as u32);
+                    t.headers.push((c, h.id));
+                    max_col = max_col.max(Some(c));
+                }
+                continue;
+            }
+            let r = row.table.row.unwrap_or(next_row);
+            next_row = r + 1;
+            t.row_items.push((r, row.id));
+            max_row = max_row.max(Some(r));
+            for (k, cell) in cells.iter().enumerate() {
+                let c = cell.table.col.unwrap_or(k as u32);
+                if cell.role == "columnheader" {
+                    t.headers.push((c, cell.id));
+                } else {
+                    t.cells.push((cell.table.row.unwrap_or(r), c, cell.id));
+                }
+                max_col = max_col.max(Some(c));
+            }
+        }
+        t.rows = top.table.rows.unwrap_or_else(|| max_row.map_or(0, |r| r + 1));
+        t.cols = top.table.cols.unwrap_or_else(|| max_col.map_or(0, |c| c + 1));
+        Some(t)
+    }
+
+    /// The table a cell or row is in.
+    pub fn table_of(&self, id: AccessId) -> Option<&Item> {
+        self.ancestor(id, Item::is_table)
+    }
+}
+
+/// The relation `r` as seen from the node that has it.
+fn forward(r: Relation) -> RelationKind {
+    match r {
+        Relation::LabelledBy => RelationKind::LabelledBy,
+        Relation::DescribedBy => RelationKind::DescribedBy,
+        Relation::Controls => RelationKind::ControllerFor,
+    }
+}
+
+/// The relation `r` as seen from the node it points to.
+fn backward(r: Relation) -> RelationKind {
+    match r {
+        Relation::LabelledBy => RelationKind::LabelFor,
+        Relation::DescribedBy => RelationKind::DescriptionFor,
+        Relation::Controls => RelationKind::ControlledBy,
+    }
 }
 
 fn contains(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height
+}
+
+/// Where the text of `item` is drawn: a field's paragraphs, or a text
+/// node's layout, when they show exactly the item's text.
+fn geometry_of(ui: &Ui, item: &Item) -> Option<TextGeometry> {
+    let text = item.text()?;
+    let l = ui.layout(item.id.node)?;
+    let block = if let Some(f) = &l.field {
+        if l.placeholder {
+            return None;
+        }
+        f.clone()
+    } else {
+        Arc::new(TextBlock::single(l.text.clone()?))
+    };
+    // a label, or text trimmed by the tree, is not what the layout shows
+    if block.text_len != text.len() || char_count(text) == 0 {
+        return None;
+    }
+    // the layout is at the content box, moved by the field's own scroll
+    let (sx, sy) = if l.field.is_some() { ui.scroll_offset(item.id.node) } else { (0.0, 0.0) };
+    Some(TextGeometry { x: item.bounds.x + (l.content.x - l.rect.x) - sx, y: item.bounds.y + (l.content.y - l.rect.y) - sy, block })
 }
 
 /// The number of a slider or spin button: its `value`, `min`, `max` and
@@ -240,6 +494,7 @@ pub enum Change {
     /// `added` (new positions, lowest first) to get the new list.
     Children { parent: Option<AccessId>, removed: Vec<(usize, AccessId)>, added: Vec<(usize, AccessId)> },
     Name(AccessId),
+    Description(AccessId),
     Role(AccessId),
     /// The value text or number changed.
     Value(AccessId),
@@ -273,6 +528,9 @@ pub fn diff(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
         }
         if o.name != n.name {
             out.push(Change::Name(n.id));
+        }
+        if o.description != n.description {
+            out.push(Change::Description(n.id));
         }
         if o.role != n.role {
             out.push(Change::Role(n.id));

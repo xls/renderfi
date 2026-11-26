@@ -11,18 +11,21 @@
 //! that bus, embed the application in the registry
 //! (`org.a11y.atspi.Socket.Embed`) and ask the UI for snapshots.
 //!
-//! Limits: extents are in window coordinates (Wayland does not tell a
-//! window where it is on the screen; X11 could, later), so screen-based
-//! features like mouse review and flat review are off by the window's
-//! position. Character extents are the extents of the whole node. Lines
-//! are split at `\n` only. Setting a slider's value and moving the caret
-//! from the screen reader are not supported yet (the keyboard works).
+//! Objects: the application root has one frame per window (`f<key>`), and
+//! each frame the nodes of that window's UI (`w<key>n<node>`, with
+//! `p<part>` for the parts of a native widget).
+//!
+//! Coordinates: on X11 the app tells each window's place on the screen
+//! (`Window::set_geometry`), so screen coordinates are real, in device
+//! pixels. Wayland does not tell a window where it is: there screen
+//! coordinates are the window's own (logical pixels), so mouse review
+//! and flat review are off by the window's position.
 
 mod consts;
 mod objects;
 
-use crate::{Link, Options, Update, diff};
-use objects::{ROOT_PATH, Tree};
+use crate::{Link, Options, Update, WindowKey, diff};
+use objects::{Frame, ROOT_PATH, Tree, frame_in};
 use rf_dbus::{Connection, Kind, Message, Receiver, Sender, Value, dispatch};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -103,7 +106,7 @@ struct Live {
 }
 
 impl Live {
-    fn connect(address: &str, options: &Options, link: &Link, window: &(String, bool), tx: &mpsc::Sender<Event>) -> Option<Live> {
+    fn connect(address: &str, options: &Options, link: &Link, frames: &[Frame], tx: &mpsc::Sender<Event>) -> Option<Live> {
         let c = match Connection::open(address) {
             Ok(c) => c,
             Err(e) => {
@@ -114,7 +117,7 @@ impl Live {
         let (mut out, receiver, name) = c.split();
         read_on_thread(receiver, tx.clone(), Source::A11y);
         let mut tree = Tree::new(name.clone(), options.app_name.clone(), link.clone());
-        (tree.title, tree.window_focused) = window.clone();
+        tree.frames = frames.iter().map(|f| Frame { snap: None, title: f.title.clone(), ..*f }).collect();
         let embed = Message::call(Some("org.a11y.atspi.Registry"), ROOT_PATH, "org.a11y.atspi.Socket", "Embed").with_args(&[Value::Struct(vec![Value::str(name), Value::Path(ROOT_PATH.into())])]);
         let embed_serial = out.send(&embed).ok()?;
         link.set_active(true);
@@ -142,10 +145,8 @@ impl Live {
                 {
                     self.tree.desktop = (bus.as_str().unwrap_or_default().into(), path.as_str().unwrap_or_default().into());
                 }
-                if self.tree.window_focused {
-                    let msgs = self.tree.window_events();
-                    self.send_all(msgs);
-                }
+                let msgs: Vec<Message> = self.tree.frames.iter().filter(|f| f.focused).flat_map(|f| self.tree.window_events(f.key)).collect();
+                self.send_all(msgs);
             }
             Kind::Error if m.reply_serial == Some(self.embed_serial) => {
                 eprintln!("accessibility: the registry did not embed us: {}", m.error_text());
@@ -154,27 +155,66 @@ impl Live {
         }
     }
 
-    fn snapshot(&mut self, s: crate::Snapshot) {
+    /// The frame of `key`; a new one is announced.
+    fn frame(&mut self, key: WindowKey) -> &mut Frame {
+        if !self.tree.frames.iter().any(|f| f.key == key) {
+            self.tree.frame(key);
+            let m = self.tree.frame_event(key, true);
+            let _ = self.out.send(&m);
+        }
+        self.tree.frame(key)
+    }
+
+    fn snapshot(&mut self, key: WindowKey, s: crate::Snapshot) {
         // the first snapshot is only answered from; later ones are compared
-        if let Some(old) = self.tree.snap.replace(s) {
-            let new = self.tree.snap.as_ref().unwrap();
+        if let Some(old) = self.frame(key).snap.replace(s) {
+            let new = self.tree.frame(key).snap.as_ref().unwrap();
             let changes = diff(&old, new);
-            let msgs = self.tree.events(&old, &changes);
+            let msgs = self.tree.events(key, &old, &changes);
             self.send_all(msgs);
         }
     }
 
-    fn window(&mut self, title: &str, focused: bool) {
+    fn window(&mut self, key: WindowKey, title: &str, focused: bool) {
+        let f = self.frame(key);
+        let (new_title, new_focus) = (f.title != title, f.focused != focused);
+        (f.title, f.focused) = (title.to_string(), focused);
         let mut msgs = Vec::new();
-        if self.tree.title != title {
-            self.tree.title = title.to_string();
-            msgs.push(self.tree.title_event());
+        if new_title {
+            msgs.extend(self.tree.title_event(key));
         }
-        if self.tree.window_focused != focused {
-            self.tree.window_focused = focused;
-            msgs.extend(self.tree.window_events());
+        if new_focus {
+            msgs.extend(self.tree.window_events(key));
         }
         self.send_all(msgs);
+    }
+
+    fn close(&mut self, key: WindowKey) {
+        if self.tree.frames.iter().any(|f| f.key == key) {
+            let m = self.tree.frame_event(key, false);
+            self.tree.frames.retain(|f| f.key != key);
+            let _ = self.out.send(&m);
+        }
+    }
+}
+
+/// What the worker knows of the windows while no screen reader listens:
+/// titles, focus and places (no snapshots).
+fn remember(frames: &mut Vec<Frame>, u: &Update, app_name: &str) {
+    match u {
+        Update::Snapshot(key, _) => {
+            frame_in(frames, *key, app_name);
+        }
+        Update::Window { key, title, focused } => {
+            let f = frame_in(frames, *key, app_name);
+            (f.title, f.focused) = (title.clone(), *focused);
+        }
+        Update::Geometry { key, origin, scale } => {
+            let f = frame_in(frames, *key, app_name);
+            (f.origin, f.scale) = (*origin, *scale);
+        }
+        Update::Close(key) => frames.retain(|f| f.key != *key),
+        Update::Quit => {}
     }
 }
 
@@ -227,27 +267,31 @@ fn session(options: &Options, status: &mut Status, tx: &mpsc::Sender<Event>) -> 
 fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver<Event>) {
     let mut status = Status::default();
     let Some(mut session) = session(&options, &mut status, &tx) else { return };
-    let mut window = (options.app_name.clone(), true);
-    let mut live = None;
+    // the windows' titles, focus and places, kept while no screen reader listens
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut live: Option<Live> = None;
     let wanted = |s: &Status| options.force || s.on();
     if wanted(&status)
         && let Some(a) = &session.address
     {
-        live = Live::connect(a, &options, &link, &window, &tx);
+        live = Live::connect(a, &options, &link, &frames, &tx);
     }
     for ev in rx.iter() {
         match ev {
             Event::Ui(Update::Quit) => break,
-            Event::Ui(Update::Snapshot(s)) => {
-                if let Some(l) = &mut live {
-                    l.snapshot(s);
+            Event::Ui(u) => {
+                remember(&mut frames, &u, &options.app_name);
+                let Some(l) = &mut live else { continue };
+                match u {
+                    Update::Snapshot(key, s) => l.snapshot(key, s),
+                    Update::Window { key, title, focused } => l.window(key, &title, focused),
+                    Update::Geometry { key, origin, scale } => {
+                        let f = l.frame(key);
+                        (f.origin, f.scale) = (origin, scale);
+                    }
+                    Update::Close(key) => l.close(key),
+                    Update::Quit => {}
                 }
-            }
-            Event::Ui(Update::Window { title, focused }) => {
-                if let Some(l) = &mut live {
-                    l.window(&title, focused);
-                }
-                window = (title, focused);
             }
             Event::Bus(Source::A11y, m) => {
                 if let Some(l) = &mut live {
@@ -262,7 +306,7 @@ fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver
                     && live.is_none()
                     && wanted(&status)
                 {
-                    live = Live::connect(a, &options, &link, &window, &tx);
+                    live = Live::connect(a, &options, &link, &frames, &tx);
                 }
             }
             Event::Bus(Source::Session, m) => {
@@ -273,7 +317,7 @@ fn run(options: Options, link: Link, tx: mpsc::Sender<Event>, rx: mpsc::Receiver
                 }
                 status.read(&args[1]);
                 match (&live, wanted(&status), &session.address) {
-                    (None, true, Some(a)) => live = Live::connect(a, &options, &link, &window, &tx),
+                    (None, true, Some(a)) => live = Live::connect(a, &options, &link, &frames, &tx),
                     (None, true, None) if session.asking.is_none() => {
                         session.asking = session.out.as_mut().and_then(|o| o.send(&get_address()).ok());
                     }

@@ -195,7 +195,8 @@ fn a_screen_reader_drives_the_bridge() {
     ui.update(300.0, 200.0);
     let woken = Arc::new(Mutex::new(0));
     let w = woken.clone();
-    let opts = Options { session_address: Some(bus.address().into()), ..Options::new("Test App") };
+    // no limit on snapshots: each change below is checked at once
+    let opts = Options { session_address: Some(bus.address().into()), snapshots_per_second: u32::MAX, ..Options::new("Test App") };
     let mut bridge = Bridge::start(opts, move || *w.lock().unwrap() += 1);
 
     // no screen reader: the bridge stays off and builds nothing

@@ -493,7 +493,7 @@ Rules to know:
 
 | attribute | meaning |
 |---|---|
-| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `none`. Default `auto`: from the type and handlers. |
+| `role` | What the node is: `button`, `text`, `heading`, `textbox`, `checkbox`, `switch`, `slider`, `spinbutton`, `combobox`, `listbox`, `option`, `list`, `listitem`, `tab`, `tablist`, `tabpanel`, `menubar`, `menu`, `menuitem`, `dialog`, `alertdialog`, `status` (a polite live message, like a toast), `alert` (an urgent one), `tooltip`, `image`, `group`, `toolbar`, `statusbar`, `splitter`, `tree`, `treeitem`, `radio`, `radiogroup`, `progressbar`, `separator`, `link`, `navigation`, `region`, `searchbox`, `terminal` (its `value-text` is the screen, its `caret-offset` the cursor), `table`, `grid`, `treegrid`, `row`, `cell`, `gridcell`, `columnheader`, `rowheader`, `none`. Default `auto`: from the type and handlers. |
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |
@@ -502,6 +502,11 @@ Rules to know:
 | `selected` | The item is selected (tree items, list options). |
 | `active-descendant` | The `id` of the item the user is on in a list that keeps the focus elsewhere: a combo box's input sets it to the highlighted suggestion, which a screen reader then reads as focused. |
 | `described-by` | The `id` of a node whose text describes this one (an error message, a hint). Screen readers read it after the name; `dump_accessibility` shows it as `description="..."`. |
+| `labelled-by` | The `id` of a node whose text names this one when it has no `label`. Screen readers also learn that the other node is its label (without it, the text just before a node with a value in a row is its label). |
+| `controls` | The `id`s (space separated) of the nodes this one changes: the panel of a tab, the list of a combo box. |
+| `caret-offset` | The caret of a node that shows text but is not a text field (a terminal's cursor), in characters of its `value-text`. -1: none. |
+| `row-count`, `col-count` | A table or grid: all its rows and columns, also those not made (a long list makes only the rows in view). -1: count the ones inside. A `tree` with `col-count` is a tree table. |
+| `row-index`, `col-index` | A row or cell of a table: its row and column, from 0. -1: its place among the rows, or in its row. |
 | `validity` | Set by form validation: `valid`, `invalid`, `user-invalid` (default `none`). CSS reads it as `:valid`, `:invalid` and `:user-invalid`. See [App kit](app-kit.md#form-validation). |
 
 `ui.accessible_name(node)` gives the name of one node, as the tree computes it.
