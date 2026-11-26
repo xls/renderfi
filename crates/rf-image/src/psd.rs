@@ -11,7 +11,7 @@
 
 use crate::util::{self, be16, be32, check_size, corrupt, unsupported};
 use crate::image::{Error, ImageBuf, ImageMeta, Orientation, Result};
-use crate::provider::{CancelToken, DecodeOptions, DecoderProvider, Source};
+use crate::provider::{DecodeOptions, DecoderProvider, Source};
 
 const FORMAT: &str = "psd";
 
@@ -93,7 +93,7 @@ impl DecoderProvider for PsdDecoder {
 
     fn decode(&self, source: &Source<'_>, options: &DecodeOptions) -> Result<ImageBuf> {
         options.cancel.check()?;
-        util::guard(FORMAT, || decode(source.bytes(), &options.cancel))
+        util::guard(FORMAT, || decode(source.bytes(), options))
     }
 }
 
@@ -192,7 +192,8 @@ fn merged_alpha(section: &[u8], psb: bool) -> bool {
     false
 }
 
-fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
+fn decode(d: &[u8], options: &DecodeOptions) -> Result<ImageBuf> {
+    let cancel = &options.cancel;
     let h = header(d)?;
     let (w, ht) = (h.width, h.height);
     // Limits for the output layout before any plane is allocated.
@@ -245,7 +246,7 @@ fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
                 }
                 let src = c.take(len)?;
                 let dst = &mut planes[row * row_bytes..(row + 1) * row_bytes];
-                if packbits_into(src, dst) != row_bytes {
+                if util::packbits_into(src, dst) != row_bytes {
                     return Err(corrupt(FORMAT, "short RLE row"));
                 }
             }
@@ -383,33 +384,9 @@ fn decode(d: &[u8], cancel: &CancelToken) -> Result<ImageBuf> {
                     rgba.extend_from_slice(&[v, v, v, a]);
                 }
             }
-            util::rgbaf32_image(w, ht, &rgba)
+            crate::deep::linear_to_image(w, ht, &rgba, options.tone_map)
         }
     }
-}
-
-/// Decode PackBits into `dst`, returning the bytes written.
-fn packbits_into(src: &[u8], dst: &mut [u8]) -> usize {
-    let (mut i, mut o) = (0, 0);
-    while i < src.len() && o < dst.len() {
-        let n = src[i] as i8;
-        i += 1;
-        if n >= 0 {
-            let len = (n as usize + 1).min(dst.len() - o).min(src.len() - i);
-            dst[o..o + len].copy_from_slice(&src[i..i + len]);
-            i += n as usize + 1;
-            o += len;
-        } else if n != -128 {
-            let len = ((1 - isize::from(n)) as usize).min(dst.len() - o);
-            let Some(&b) = src.get(i) else {
-                break;
-            };
-            dst[o..o + len].fill(b);
-            i += 1;
-            o += len;
-        }
-    }
-    o
 }
 
 /// Undo ZIP-with-prediction (horizontal delta per row) for 8 and 16 bits.

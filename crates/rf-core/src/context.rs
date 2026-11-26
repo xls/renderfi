@@ -81,6 +81,8 @@ pub struct Context {
     paint_version: u64,
     /// Properties that stylesheet selectors look at (`[attr]`).
     selector_props: Vec<Atom>,
+    /// `set_root` calls, part of `structure_version`.
+    root_changes: u64,
 }
 
 impl Context {
@@ -103,6 +105,7 @@ impl Context {
             layout_version: 1,
             paint_version: 1,
             selector_props: Vec::new(),
+            root_changes: 0,
         }
     }
 
@@ -184,6 +187,15 @@ impl Context {
         self.paint_version
     }
 
+    /// Grows whenever the tree's structure changes: a node created,
+    /// destroyed, attached, detached or moved, or a new root. Property
+    /// changes (text, values, styles) never change it, so code that keeps
+    /// a list of nodes (forms and their fields) can find them again only
+    /// when this moved: one compare per frame.
+    pub fn structure_version(&self) -> u64 {
+        self.tree.structure_version() + self.root_changes
+    }
+
     /// Tell which properties the stylesheets' attribute selectors
     /// (`[axis=row]`) look at. Setting one of them restyles the node's
     /// whole subtree, like a class change; other properties that children
@@ -195,6 +207,17 @@ impl Context {
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
         self.tree.clear_dirty();
+    }
+
+    /// The content of `node` changed outside its properties (a text
+    /// field's text buffer): lay it out and paint it again, like a changed
+    /// layout property would.
+    pub fn mark_layout_dirty(&mut self, node: NodeId) {
+        if self.tree.get(node).is_some() {
+            self.tree.mark(node, dirty::LAYOUT | dirty::PAINT);
+            self.layout_version += 1;
+            self.paint_version += 1;
+        }
     }
 
     // ---- mutation (owner thread) ----------------------------------------
@@ -275,6 +298,7 @@ impl Context {
             return Err(Error::InvalidHandle);
         }
         self.root = Some(id);
+        self.root_changes += 1;
         self.layout_version += 1;
         self.paint_version += 1;
         Ok(())
@@ -332,6 +356,11 @@ impl Context {
     pub fn atom_names(&self) -> Vec<Arc<str>> {
         let it = self.shared.interner.read().unwrap();
         (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()
+    }
+
+    /// The atom of a property name (created if new).
+    pub fn atom_of(&self, prop: impl IntoAtom) -> Atom {
+        prop.into_atom(&self.shared.interner)
     }
 
     /// Look up an atom without creating it.

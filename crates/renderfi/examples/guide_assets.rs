@@ -9,7 +9,8 @@ use common::{Harness, base_ui};
 use renderfi::{Action, AssetSink, AssetSource, BundleAssets, HttpAssets, Ui};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub fn main() {
     from_bundle();
@@ -66,14 +67,7 @@ fn from_bundle() {
     use_files(&mut ui, bundle).unwrap();
     let mut h = Harness { widgets: rf_widgets::Widgets::new(&mut ui).unwrap(), ui, size: (360.0, 120.0) };
     // the image decodes on a worker thread: it shows at a later update
-    for _ in 0..500 {
-        h.frame();
-        if h.ui.assets_pending() == 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    h.frame();
+    wait_for_assets(&mut h, |_| {});
     h.png("assets-bundle");
     h.no_problems("assets-bundle");
 }
@@ -120,7 +114,7 @@ const GALLERY: &str = r##"
 
 /// `own`: an app fetcher, else the built-in HTTP client (HTTPS through the
 /// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows).
-pub fn url_source(ui: &mut Ui, own: Option<MyFetcher>) {
+pub fn url_source(ui: &mut Ui, own: Option<impl AssetSource>) {
     match own {
         Some(fetcher) => ui.set_url_source(fetcher),
         None => ui.set_url_source(HttpAssets::new().timeout(Duration::from_secs(20))),
@@ -137,21 +131,75 @@ pub fn on_load(action: &Action) -> Option<String> {
 }
 // endregion
 
-fn from_the_network() {
-    let mut ui = base_ui();
-    url_source(&mut ui, Some(MyFetcher { files: HashMap::from([("https://example.com/a.qoi".to_string(), photo())]) }));
-    let mut h = Harness::new(ui, GALLERY, (360.0, 90.0));
-    h.picture("assets-loading"); // the 404 may come in already: it is checked below
-    let mut said = Vec::new();
-    for _ in 0..500 {
+/// Frames until every load ended (or a generous deadline: a busy machine
+/// is slow, and the asserts after this say what is missing).
+fn wait_for_assets(h: &mut Harness, mut each: impl FnMut(&mut Harness)) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
         h.frame();
-        said.extend(h.ui.take_actions().iter().filter_map(on_load));
-        if h.ui.assets_pending() == 0 {
+        each(h);
+        if h.ui.assets_pending() == 0 || Instant::now() > deadline {
             break;
         }
         std::thread::sleep(Duration::from_millis(2));
     }
     h.frame();
+}
+
+/// Holds a fetcher's requests until [`Gate::open`], so the "loading"
+/// picture is sure to show the loading state. (The fetcher's 5 ms sleep is
+/// no promise: on a busy machine the first frames can take longer, and
+/// then the 404 came before the picture.)
+struct Gate<S> {
+    inner: Arc<S>,
+    held: Arc<Mutex<Held>>,
+}
+
+/// Requests not passed on yet; None once open.
+type Held = Option<Vec<(String, AssetSink)>>;
+
+impl<S: AssetSource> Gate<S> {
+    fn new(inner: S) -> Gate<S> {
+        Gate { inner: Arc::new(inner), held: Arc::new(Mutex::new(Some(Vec::new()))) }
+    }
+
+    fn handle(&self) -> Gate<S> {
+        Gate { inner: self.inner.clone(), held: self.held.clone() }
+    }
+
+    /// Pass the held requests on, and every later one at once.
+    fn open(&self) {
+        let held = self.held.lock().unwrap().take().unwrap_or_default();
+        for (url, sink) in held {
+            self.inner.request(&url, sink);
+        }
+    }
+}
+
+impl<S: AssetSource> AssetSource for Gate<S> {
+    fn read(&self, path: &str) -> Option<Cow<'_, [u8]>> {
+        self.inner.read(path)
+    }
+    fn is_async(&self) -> bool {
+        self.inner.is_async()
+    }
+    fn request(&self, url: &str, sink: AssetSink) {
+        match &mut *self.held.lock().unwrap() {
+            Some(held) => held.push((url.to_string(), sink)),
+            None => self.inner.request(url, sink),
+        }
+    }
+}
+
+fn from_the_network() {
+    let mut ui = base_ui();
+    let gate = Gate::new(MyFetcher { files: HashMap::from([("https://example.com/a.qoi".to_string(), photo())]) });
+    url_source(&mut ui, Some(gate.handle()));
+    let mut h = Harness::new(ui, GALLERY, (360.0, 90.0));
+    h.png("assets-loading");
+    gate.open();
+    let mut said = Vec::new();
+    wait_for_assets(&mut h, |h| said.extend(h.ui.take_actions().iter().filter_map(on_load)));
     said.sort();
     assert_eq!(said, ["failed: https://example.com/missing.qoi: 404 not found", "shown: https://example.com/a.qoi"]);
     let w = h.ui.take_warnings();

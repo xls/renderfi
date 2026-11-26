@@ -196,6 +196,22 @@ fn crlf_counts_as_one_line() {
     assert_eq!(doc.nodes[1].pos, pos(3, 3));
 }
 
+#[test]
+fn textarea_content_keeps_its_spaces_and_line_breaks() {
+    // like HTML: the first line break after the tag is dropped, the rest is kept
+    let doc = parse("<box><textarea id=\"t\">\n  first line\r\n\n\tsecond &amp; <b>not a tag</b>  \n</textarea><text>x  y</text></box>");
+    assert_eq!(texts(&doc, 1), vec!["  first line\n\n\tsecond & <b>not a tag</b>  \n"]);
+    assert_eq!(texts(&doc, 3), vec!["x y"], "other text still collapses");
+    assert_eq!(doc.nodes[2].pos, pos(2, 1), "the text starts on the line after the tag");
+    // only spaces are kept too; an empty textarea has no text
+    let doc = parse("<textarea>   </textarea><textarea></textarea><TEXTAREA>a</TextArea>");
+    assert_eq!(texts(&doc, 0), vec!["   "]);
+    assert!(doc.nodes[2].children.is_empty());
+    assert_eq!(texts(&doc, 3), vec!["a"]);
+    let e = one_error("<textarea>abc");
+    assert!(e.message.contains("unclosed <textarea>"), "{}", e.message);
+}
+
 // ---- style -----------------------------------------------------------------------
 
 #[test]

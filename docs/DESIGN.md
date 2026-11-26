@@ -186,8 +186,11 @@ A scriptable editor is one use case, not the product. The core supports it with:
     wheel.
   - Keys: Enter makes a new line (Ctrl+Enter sends `on-submit`; in an
     input Enter submits). Up/Down move by visual line and keep the x.
-    Home/End go to the visual line's ends (End on a wrapped line stops
-    before the space it wraps at), Ctrl+Home/End to the text's ends.
+    Home/End go to the visual line's ends, Ctrl+Home/End to the text's
+    ends. End on a wrapped line goes to its end, and the caret remembers
+    that it is there (upstream) and not at the start of the next line,
+    which is the same offset; a click right of a wrapped line does the
+    same, and Up/Down keep it.
     PageUp/PageDown move and scroll by a view. Ctrl+Left/Right and
     Ctrl+Backspace/Delete work by word (runs of letters, of punctuation,
     and spaces). Shift extends every move. Tab types a tab when
@@ -196,7 +199,10 @@ A scriptable editor is one use case, not the product. The core supports it with:
   - Mouse: a double click selects a word, a triple click a line, and a
     drag after them extends by words or lines. A drag selection outside
     the field scrolls it, faster the further out the pointer is
-    (`is_animating` stays true meanwhile).
+    (`is_animating` stays true meanwhile; the speed is
+    `Ui::set_drag_scroll_speed`, 60 px/s plus 10 per pixel out). Clicks,
+    drags and the IME area see the scrolling and transforms of all the
+    containers around the field.
   - Undo: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Typing at one place (and
     Backspace or Delete runs) merge into one step; a caret move, Enter or a
     paste starts a new one. A step stores only the replaced and inserted
@@ -206,20 +212,50 @@ A scriptable editor is one use case, not the product. The core supports it with:
     reaches to the right edge (like code editors). The IME composition sits
     at the caret on any line, underlined; `ime_area` follows it.
   - Accessibility: role `textbox` with `multiline` set.
-  - Speed: the text is laid out per paragraph (`rf_text::TextBlock`).
-    After an edit the old and new text are compared from both ends, and only
-    the paragraphs in between are laid out again; the others are shared
-    (those after the change just move). The last two layouts are kept, so
-    undoing a big change is fast too. Only the lines in view are drawn.
-    Many paragraphs to lay out (a new text, a new width) are shared out
-    over threads. 10,000 lines (500 KB, Ryzen, release, `--example notes`):
-    first layout or a width change about 6 ms (35 ms on one thread),
-    typing about 0.2 ms per key (edit, layout and display list), a caret
-    move or a wheel step about 0.003 ms, select all about 0.03 ms, undo of
-    replacing everything about 0.25 ms.
-  - Not yet: rich text and boxes inside text fields, raw text inside
-    `<textarea>` in markup (set `text`), a caret that remembers which side
-    of a wrap it is on, bidirectional text.
+  - Text: each field keeps its text in an `rf_text::TextBuffer`: the
+    paragraphs (text between `\n`) in chunks of at most 128, with Fenwick
+    trees over the chunks for counts, bytes and heights. The paragraph at
+    an offset or a height is found in O(log n), and an edit rebuilds only
+    the paragraphs it touches and reports them (`Change`). Character and
+    word moves look at the paragraphs near the caret only. The `text`
+    property follows: at once for an input or a text up to 64 KB, else
+    only when asked (`Ui::get`, `Ui::sync_field_text`, the end of the
+    edit), so typing never copies a big text. When the app sets `text`,
+    the buffer takes over the difference (common start and end).
+  - Speed: the layout is a `TextBlock` on the same chunked list: one
+    `TextLayout` per paragraph. After an edit only the changed paragraphs
+    are laid out and spliced in; the others are shared. A big edit keeps
+    the layouts it removed, so its undo does not lay them out again. Only
+    the lines in view are drawn. Many paragraphs to lay out (a new text, a
+    new width) are shared out over threads. Ryzen, release, `--example
+    notes -- --all` (ms):
+
+    | lines (size)    | first layout | typing | caret down | wheel step | select all | replace all | undo of it | key + undo |
+    |-----------------|------------:|-------:|-----------:|-----------:|-----------:|------------:|-----------:|-----------:|
+    | 10,000 (0.5 MB) | 15  | 0.023 | 0.004 | 0.003 | 0.02 | 2.6 | 2.5 | 0.022 |
+    | 100,000 (5 MB)  | 44  | 0.023 | 0.004 | 0.003 | 0.03 | 30  | 8   | 0.022 |
+    | 1,000,000 (52 MB) | 456 | 0.023 | 0.004 | 0.004 | 0.02 | 395 | 74 | 0.022 |
+
+    (Before the buffer, typing at 10,000 lines cost 0.2 ms and grew with
+    the text.)
+  - Rich text (the ground for a rich text editor): the buffer holds styled
+    runs per paragraph (`rf_text::Attrs`: bold, italic, underline, colour,
+    link). Edits keep and split them, typed text takes the style before it
+    (or one chosen at the caret), and each run is a text piece in the
+    layout (glyphs carry their colour; colour 0 still follows the node's
+    colour). Links and underlines are drawn as lines. API:
+    `Ui::field_toggle_style(node, FieldStyle::Bold)`, `field_set_color`,
+    `field_set_link`, `field_style`, `field_rich_text`, `field_html`,
+    `set_field_html`; `set_rich_text` turns on Ctrl+B/I/U and HTML paste.
+    `copy_selection` gives text and HTML, `paste(text, html)` takes them
+    (the app moves them to and from the clipboard as `text/plain` and
+    `text/html`). Style changes are undo steps. A plain field has no runs
+    and pays nothing.
+  - Markup: the content of `<textarea>` is its text, kept as written (as
+    in HTML: spaces and line breaks stay, one line break after the tag is
+    dropped).
+  - Not yet: boxes inside text fields, bidirectional text, paragraph
+    styles (lists, headings) in rich text.
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
@@ -525,9 +561,12 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   While a text field is edited its own undo takes Ctrl+Z.
 - **Forms** (`rf_app_kit::form`): rules are reflected properties
   (`required`, `min-length`, `max-length`, `pattern`, `min`, `max`,
-  `validate`) on `input` (spec) and on select, checkbox and number-field
-  (rf-widgets). `Forms::frame` checks fields whose value changed and sets
-  the core `validity` property; CSS reads it as `:valid`, `:invalid` and
+  `validate`) on `input` (spec) and on select, combo-box, radio-group,
+  date-picker (its `min`/`max` dates are rules too), time-picker,
+  checkbox and number-field (rf-widgets). `Forms::frame` finds forms and
+  fields again only when `Context::structure_version` moved (rf-core:
+  bumped only by tree edits, nodes added, removed or moved, never by
+  values), checks fields whose value changed, and sets the core `validity` property; CSS reads it as `:valid`, `:invalid` and
   `:user-invalid` (state bits, like `:checked`; a change restyles the
   subtree). `field-error` shows the first broken rule's message
   (`validation.*` keys with English built in) and is the field's
@@ -540,16 +579,20 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   (a few lookups, no allocation), and is made only for placeholders that
   have a format (`{n:number:2}`, `{d:date}`), so plain text pays nothing.
   `Date`/`DateTime` are the one copy of the Gregorian calendar math
-  (Hinnant's day counts, ISO weeks); date pickers use it too.
+  (Hinnant's day counts, ISO weeks); date pickers use it too. Month and
+  day names have one set of keys: the date picker's calendar shows them
+  through `{d:date:MMMM}` and `{d:date:EEE}` placeholders, and the time
+  picker reads `locale.am`/`locale.pm`. rf-widgets' `LANG_EN`/`LANG_DE`
+  hold them in the same format (English equals the engine's defaults).
 
 Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
 app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)
 about 0.44 us with the locale made (0.16 us of it); an email `pattern`
 0.6 us, and `(a+)+$` on 10,001 letters 0.34 ms (linear, no blow-up); an
 undo push 0.17 us when it merges, 0.8 us as a new step, an undo 0.05 us;
-`Forms::frame` 0.006 us when nothing changed, 15 us when one of 50 fields
-changed (a text change counts as a layout change, so the form is scanned
-again).
+`Forms::frame` 0.002 us when nothing changed, 1.7 us when one of 50
+fields changed (it was 10.5 us while a text change, being a layout
+change, made the form be scanned again).
 
 ### 2.5 Layout conventions
 
@@ -1220,6 +1263,35 @@ fonts under `crates/rf-text/tests/fonts` are test data only
   `WindowImpl`). One function picks the backend at start-up.
 - Adding an OS = one new gated module + one block in that function. The
   checklist is below.
+- Code that needs no OS call lives outside the backend's folder, once, and
+  has unit tests that run on every OS: X keysyms (`keysym.rs`), characters
+  and Apple key codes (`keycode.rs`), Windows virtual keys (`vkey.rs`), UTF-16 (`utf16.rs`), clipboard format choice
+  (`backend/clipboard.rs`), Windows clipboard data layouts
+  (`backend/win_formats.rs`), the pre-edit event order (`backend/ime.rs`),
+  redraw pacing (`backend/pacer.rs`), popup placement (`backend/popup.rs`).
+- **Windows** (`backend/windows/`, see `docs/platforms/windows.md`): Win32
+  with hand-written bindings. The message loop runs on its own stack (a
+  fiber), so the pull API (`wait_events`) keeps returning while Windows is
+  inside its own resize, move or menu loop, and the app draws during a
+  resize. Per-monitor DPI version 2. IMM32 for input methods (TSF later).
+  OLE for drag and drop, with COM objects written by hand.
+- **Sizes.** `Window::physical_size()` is the size to draw. Window systems
+  that count in logical pixels (Wayland) give `ceil(logical * scale)`;
+  those that count in device pixels (Windows) give the exact client size,
+  which need not be a whole logical size at a fractional scale. Apps use
+  `physical_size()` and divide by the scale for layout.
+- **Appearance.** `Platform::appearance()` gives the desktop settings an app
+  should follow: dark mode, the accent color, reduced motion, high
+  contrast. There is no event: when a setting changes, every window gets a
+  `RedrawRequested`, and the app asks again when it draws (the same rule
+  as `Window::subpixel()`). Backends keep the answer, so the call is
+  cheap. Windows: the registry (`AppsUseLightTheme`), DWM (accent),
+  `SystemParametersInfo`; re-read on `WM_SETTINGCHANGE`. Wayland and X11:
+  the settings portal on the session bus (`rf-dbus`), read by one thread
+  that starts at the first call and then sleeps until a setting changes;
+  `GTK_THEME` without a portal. macOS: `NSApplication.effectiveAppearance`.
+  Headless: `Platform::inject_appearance`. `RF_COLOR_SCHEME` overrides
+  dark or light.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
 - **Optional system libraries go through `rf-syslib`.** Each library is a
@@ -1266,11 +1338,15 @@ example of each step.
    event, the timeout or a wake-up: an idle app does no work. A `Waker`
    works from any thread. A new window gets `Resized` (with the scale) and
    `RedrawRequested` first. `RedrawRequested` comes at most once per screen
-   refresh. A scale change is a `Resized`.
+   refresh (the system's frame callback, or `backend/pacer.rs` where it
+   has none). A scale change is a `Resized`. A window stays safe to use
+   after its `Platform` is dropped.
 4. **Input through the shared tables.** Keys: `keysym.rs` (X keysyms) or
    `keycode.rs` (characters, Apple key codes); add a table there for a new
    key code set, with tests. Characters are reported without modifiers
    (`Char('1')` plus shift). Text comes as `Event::Text`, never as keys.
+   A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
+   `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
    The OS's shortcut modifier is `Modifiers::command()`.
 5. **Input methods.** Feed every IME update to `backend/ime.rs`
    (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
@@ -1286,15 +1362,17 @@ example of each step.
    colour, reduced motion, high contrast), a redraw of every window when it
    changes, and `WindowImpl::subpixel`.
 9. **Pixels.** `present` shows a CPU frame (the fallback always works).
+   If the system counts in device pixels, `WindowImpl::physical_size`
+   gives the exact size (Windows).
    `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
-   renderer in one function (`gpu_api`).
+   renderer in one place (`RendererKind::order` and `Renderer::on_window`).
 10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
     screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
     (the C build). Each has one gated module or branch per OS.
 11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
     `cargo check --target <triple>` type-checks the backend on any machine
-    (`scripts/check-apple.sh` does it for macOS). Keep clippy clean for the
-    target too.
+    (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
+    for Windows). Keep clippy clean for the target too.
 12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
@@ -1308,7 +1386,14 @@ example of each step.
   for a requested name, which offer to take for what the app wants, and
   the event the received bytes become. Backends only move bytes.
 - **Primary selection** (middle-click paste): `Selection::Primary`, on
-  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`.
+  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`. Windows has none:
+  setting it does nothing, asking gives nothing.
+- **Windows formats.** One table (`backend/windows/formats.rs`) maps MIME
+  types to clipboard formats for the clipboard and for drag and drop: text
+  is `CF_UNICODETEXT`, HTML is "HTML Format", PNG is "PNG", `text/uri-list`
+  is `CF_HDROP`, and any other type is a format registered under its own
+  name. Drops come through an OLE `IDropTarget` per window; with fibers the
+  app answers each `DragEnter` and `DragMove` before OLE gets its reply.
 - **Drag and drop in.** The platform sends `DragEnter` (with the offered
   types), `DragMove`, `DragLeave`, and `Drop` with the data of the
   accepted type. The app answers each enter and move with
@@ -1352,6 +1437,10 @@ example of each step.
   sub-menus of grabbing menus grab, never grabs on a popup without a
   grab, and without a grab closes popups by the pointer focus. The rules
   of the compositors are listed in `backend/wayland/mod.rs`.
+  Windows: an owned window that never becomes active, placed with the same
+  code inside the work area of the monitor under the anchor; with a grab
+  it gets the parent's key events, and the same press rule closes it (a
+  press in another program counts as a press outside).
 - Tests use the headless backend only: it keeps its own clipboards, records
   `accept_drop` and `start_drag`, and `inject_drop` delivers what the
   window accepted; popups wait for their parent's first frame and close on
@@ -1378,35 +1467,63 @@ are ported from pandite.
   error.
 - **Output.** Premultiplied 0xAARRGGBB, upright (EXIF orientation applied),
   the `rf_render::Image` layout, so pixels go to `set_image` without a copy.
-  16-bit and float formats are reduced to 8 bits (sRGB).
-- **Safety.** No `unsafe`. Every length and offset is checked, sizes are
+  16-bit and float formats are reduced to 8 bits (sRGB); HDR values above
+  1.0 are tone mapped (ACES fitted by default, or Reinhard, or clip).
+  `decode_deep` keeps them: a `DeepImage` of `Rgba16` or half-float
+  linear `RgbaF16` samples.
+- **Colour.** `color.rs` parses matrix/TRC ICC profiles (JPEG APP2, PNG
+  iCCP, TIFF, WebP ICCP) and the PNG `sRGB`, `cHRM` and `gAMA` chunks, and
+  converts to sRGB with small tables (3 table reads, a 3x3 multiply, 3
+  table reads per pixel, on all cores). An sRGB profile costs nothing; a
+  gamma-only profile is one table read per channel. `ColorMode::Raw`
+  keeps the stored values. LUT-based and CMYK profiles are ignored.
+- **Animation.** `decode_animation` gives an `AnimationDecoder`: frames one
+  at a time, composited on the full canvas by one shared `Canvas` (blend
+  over or source; dispose keep, clear or previous) for GIF, APNG and WebP.
+  `Registry::load` gives a still image or an animation without decoding
+  its frames; `decode_animated` collects all frames into an
+  `AnimatedImage`.
+- **Safety.** No `unsafe`, except the SSE2/AVX2 inverse DCT of JPEG
+  (`jpeg/simd.rs`, chosen at run time, tested bit for bit against the
+  scalar code). Every length and offset is checked, sizes are
   limited (65535 per side, 2^30 pixels) and checked against the file size
   before large allocations. A fuzz test mutates valid files of every format
   with a fixed seed.
 - **Speed.** JPEG: entropy decoding on one thread, then the inverse DCT
   (f32, skips zero coefficients) and the colour conversion on all cores.
   PNG: a table-driven inflate, then the filters, then the colour conversion
-  on all cores. 4000 x 3000 JPEG (q90, noisy): about 55 ms baseline,
-  170 ms progressive (libjpeg-turbo with SIMD: 53 ms and 166 ms). A
-  2000 x 1500 RGB PNG: 22 to 28 ms (inflate is about 20 ms of it).
+  on all cores. The JPEG inverse DCT is an AAN f32 transform with an
+  SSE2/AVX2 path; the IDCT, upsampling and colour conversion run per band
+  of MCU rows as soon as the entropy decoder has it. 4000 x 3000 JPEG
+  (q90, noisy): 52 ms baseline, 190 ms progressive; a plasma "photo"
+  36 ms (libjpeg-turbo djpeg on the same machine: 58, 180 and 39 ms;
+  output within 3 levels, mean 0.04). A 2000 x 1500 RGB PNG: 22 to 28 ms
+  (inflate is about 20 ms of it).
 - **renderfi.** `Ui::load_image`, `load_image_file` (C: `rfLoadImage`)
   decode on the calling thread. `load_image_async` and
   `load_image_file_async` decode on up to 4 worker threads; the result is
   shown at the next `update`, and the latest load or `set_image` of a name
   wins. `set_image_loaded_callback` lets an event loop wake up. Errors are
-  returned and reported by `take_warnings`.
+  returned and reported by `take_warnings`. Animated files play: `update`
+  shows each frame when it is due on the UI clock, the next frames decode
+  ahead on the same workers, an animation waits while its nodes are off
+  screen or `playing="false"`, and `next_frame_in` lets an event loop
+  sleep until the next frame. Each frame is a new version of the same
+  image, so GPU backends upload only that frame.
 
 | id | formats |
 |---|---|
-| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation |
-| `jpeg` | baseline, extended and progressive Huffman, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation |
+| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation, colour chunks, 16-bit deep output, APNG |
+| `jpeg` | baseline, extended and progressive, Huffman and arithmetic coding, 8 and 12-bit, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation; ICC profile |
+| `gif` | GIF87a/89a, LZW, transparency, interlace, every disposal method, loop count |
+| `webp` | lossless (VP8L), lossy (VP8) with alpha, animation (ANIM/ANMF), ICC, EXIF orientation |
+| `tiff` | baseline: uncompressed, LZW, PackBits, Deflate; strips and tiles; 1 to 16-bit and float; gray, RGB, palette, alpha; planar; orientation; ICC |
 | `bmp`, `ico` | 1 to 32 bits, RLE4/8, bit fields, OS/2 headers, PNG or JPEG inside; ICO and CUR |
-| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed and BC1 to BC5 |
+| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed, float and BC1 to BC7 (BC6H as HDR) |
 
-Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
-ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
-TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
-later, for example by porting more of pandite.
+Gaps: hierarchical and lossless arithmetic JPEG, LUT-based ICC profiles.
+Formats that need large codecs (EXR, AVIF, HEIC, JPEG XL, KTX2, camera
+RAW) can be added as providers later.
 
 ### 6.3 Asset files
 
@@ -1796,14 +1913,17 @@ takes about 0.24 ms, a jump 0.7 ms, a click to select 0.18 ms.
 
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
-  `$AR`: GCC or Clang on Linux, Apple clang on macOS (arm64 and x86_64).
-  MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
-  directly).
-- `RF_CHECK_ONLY=1` makes `fatmap-sys` compile and link nothing, for
-  `cargo check --target ...` of an OS this machine has no C compiler or SDK
-  for. `scripts/check-apple.sh` type-checks (or runs clippy on) the macOS
-  code from Linux.
-- macOS: see `docs/platforms/macos.md`.
+  `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
+  when they are on `PATH`, else `cl` with `lib` (see
+  `docs/platforms/windows.md`).
+- `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
+  link: for `cargo check` and `cargo clippy` of a target that this machine
+  has no C compiler for. `scripts/check_windows.sh` uses it to type-check
+  the Windows code from Linux or macOS.
+  Apple clang on macOS (arm64 and x86_64) is the GNU style.
+  `scripts/check-apple.sh` does the same for the macOS code.
+- macOS: see `docs/platforms/macos.md`. Windows: see
+  `docs/platforms/windows.md`.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.

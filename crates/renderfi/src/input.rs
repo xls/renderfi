@@ -169,6 +169,10 @@ pub(crate) struct InputState {
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
     /// A drag selection is scrolling its field: the time of the last step.
     pub autoscroll: Option<f64>,
+    /// How fast a drag selection scrolls (`Ui::set_drag_scroll_speed`).
+    pub drag_scroll: DragScroll,
+    /// A style chosen at the caret for the next typed text: (caret, style).
+    pub typing: Option<(usize, rf_text::Attrs)>,
     /// IME composition shown in the edited field.
     pub preedit: String,
     /// The IME area of a view that edits text its own way (a terminal),
@@ -200,6 +204,17 @@ pub(crate) struct InputState {
     pub last_drop: Option<(String, Vec<u8>)>,
     /// Number of dropped images so far: names them `drop:1`, `drop:2`, ...
     pub dropped_images: u64,
+}
+
+/// The speed of a drag selection's scrolling: pixels per second, and more
+/// for each pixel the pointer is outside the field.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DragScroll(pub f32, pub f32);
+
+impl Default for DragScroll {
+    fn default() -> DragScroll {
+        DragScroll(60.0, 10.0)
+    }
 }
 
 /// Distance the pointer must move while pressed before a drag starts.

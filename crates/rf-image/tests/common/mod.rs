@@ -15,6 +15,25 @@ pub fn still(bytes: &[u8], name: &str) -> ImageBuf {
         .unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+/// Like [`still`] with other options.
+pub fn still_with(bytes: &[u8], name: &str, opts: &DecodeOptions) -> ImageBuf {
+    Registry::standard().decode(&Source::from_bytes(bytes, Some(name.into())), opts).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// Like [`still`], with HDR values cut at 1.0 instead of tone mapped.
+pub fn still_clip(bytes: &[u8], name: &str) -> ImageBuf {
+    let mut opts = DecodeOptions::default();
+    opts.tone_map = rf_image::ToneMap::Clip;
+    still_with(bytes, name, &opts)
+}
+
+/// Decode keeping deep samples.
+pub fn deep(bytes: &[u8], name: &str) -> rf_image::DeepImage {
+    Registry::standard()
+        .decode_deep(&Source::from_bytes(bytes, Some(name.into())), &DecodeOptions::default())
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
 /// Straight-alpha [r, g, b, a] at (x, y).
 pub fn px(img: &ImageBuf, x: u32, y: u32) -> [u8; 4] {
     img.rgba(x, y)
@@ -174,4 +193,73 @@ pub fn assert_pixels(img: &rf_image::ImageBuf, want: &[u8], tol: u32, what: &str
             assert!(g.abs_diff(e) <= tol, "{what}: pixel {i}: got {got:08X}, want {w:08X}");
         }
     }
+}
+
+/// The 16-bit sample gen.py wrote at (x, y) for channel `ch`.
+pub fn sample16(x: u32, y: u32, ch: u32) -> u32 {
+    ((x * 37 + y * 91 + ch * 53) * 2179) % 65536
+}
+
+/// Display P3 colorants adapted to D50, as an ICC file stores them (one
+/// XYZ per primary).
+pub const P3_D50: [[f64; 3]; 3] = [[0.515_1, 0.241_2, -0.001_1], [0.292_0, 0.692_2, 0.041_9], [0.157_0, 0.066_6, 0.784_1]];
+/// The sRGB colorants adapted to D50.
+pub const SRGB_D50: [[f64; 3]; 3] = [[0.436_1, 0.222_5, 0.013_9], [0.385_1, 0.716_9, 0.097_1], [0.143_1, 0.060_6, 0.714_2]];
+
+/// The sRGB transfer curve as a 1024-entry ICC `curv` table.
+pub fn srgb_curve_table() -> Vec<u16> {
+    (0..1024)
+        .map(|i| {
+            let x = i as f64 / 1023.0;
+            let v = if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+            (v * 65535.0).round() as u16
+        })
+        .collect()
+}
+
+/// A matrix/TRC ICC profile with these colorants and one curve for all
+/// channels: a `para` gamma when `gamma` is given, else a `curv` table.
+pub fn icc_profile(cols: [[f64; 3]; 3], gamma: Option<f64>, table: &[u16]) -> Vec<u8> {
+    let fx = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
+    let mut tags: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+    for (sig, c) in [(*b"rXYZ", cols[0]), (*b"gXYZ", cols[1]), (*b"bXYZ", cols[2])] {
+        let mut b = b"XYZ \0\0\0\0".to_vec();
+        c.iter().for_each(|&v| b.extend_from_slice(&fx(v)));
+        tags.push((sig, b));
+    }
+    let curve = match gamma {
+        Some(g) => {
+            let mut b = b"para\0\0\0\0\0\0\0\0".to_vec();
+            b.extend_from_slice(&fx(g));
+            b
+        }
+        None => {
+            let mut b = b"curv\0\0\0\0".to_vec();
+            b.extend_from_slice(&(table.len() as u32).to_be_bytes());
+            table.iter().for_each(|v| b.extend_from_slice(&v.to_be_bytes()));
+            b
+        }
+    };
+    for sig in [*b"rTRC", *b"gTRC", *b"bTRC"] {
+        tags.push((sig, curve.clone()));
+    }
+    let mut out = vec![0u8; 128];
+    out[12..16].copy_from_slice(b"mntr");
+    out[16..20].copy_from_slice(b"RGB ");
+    out[20..24].copy_from_slice(b"XYZ ");
+    out[36..40].copy_from_slice(b"acsp");
+    out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    let mut body = Vec::new();
+    let base = 132 + 12 * tags.len();
+    for (sig, b) in &tags {
+        out.extend_from_slice(sig);
+        out.extend_from_slice(&((base + body.len()) as u32).to_be_bytes());
+        out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+        body.extend_from_slice(b);
+        body.resize(body.len().div_ceil(4) * 4, 0);
+    }
+    out.extend(body);
+    let n = out.len() as u32;
+    out[..4].copy_from_slice(&n.to_be_bytes());
+    out
 }

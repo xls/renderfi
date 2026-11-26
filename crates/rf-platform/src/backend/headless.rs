@@ -25,8 +25,8 @@ use super::clipboard::{Want, answer_from};
 use super::popup;
 use super::{BackendImpl, WakeImpl, WindowImpl};
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, WindowDesc,
-    WindowId,
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection,
+    WindowDesc, WindowId,
 };
 
 struct WindowState {
@@ -54,6 +54,7 @@ struct State {
     windows: HashMap<u64, WindowState>,
     clipboard: MimeData,
     primary: MimeData,
+    appearance: Appearance,
 }
 
 impl State {
@@ -225,6 +226,26 @@ impl BackendImpl for HeadlessBackend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         self.wake.clone()
+    }
+
+    fn appearance(&self) -> Appearance {
+        self.state.borrow().appearance
+    }
+
+    fn inject_appearance(&mut self, appearance: Appearance) {
+        let mut st = self.state.borrow_mut();
+        st.appearance = appearance;
+        // Like a real backend: every window gets a redraw.
+        let State { windows, events, .. } = &mut *st;
+        let mut ids: Vec<u64> = windows.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let w = windows.get_mut(&id).unwrap();
+            if !w.redraw_queued {
+                w.redraw_queued = true;
+                events.push_back(Event::RedrawRequested { window: WindowId(id) });
+            }
+        }
     }
 }
 
@@ -492,6 +513,20 @@ mod tests {
         q.wait_events(None);
         c.request_clipboard();
         assert_eq!(q.wait_events(None), vec![Event::Clipboard { window: c.id(), text: None }]);
+    }
+
+    #[test]
+    fn appearance_can_be_injected() {
+        let mut p = Platform::headless();
+        let a = open(&mut p, 10, 10);
+        let b = open(&mut p, 10, 10);
+        p.wait_events(None);
+        assert_eq!(p.appearance(), Appearance::default());
+        let dark = Appearance { dark: true, accent: Some(0xFF00_78D7), reduced_motion: true, high_contrast: false };
+        p.inject_appearance(dark);
+        assert_eq!(p.appearance(), dark);
+        // every window draws again with the new look
+        assert_eq!(p.wait_events(None), vec![Event::RedrawRequested { window: a.id() }, Event::RedrawRequested { window: b.id() }]);
     }
 
     #[test]

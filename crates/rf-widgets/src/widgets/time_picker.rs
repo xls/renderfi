@@ -10,13 +10,14 @@
 //! it (going round), digits type it (two digits, or one that cannot start
 //! two, move to the next field), Left/Right go to the field before or
 //! after, and on the AM/PM field A and P choose. Every change sends
-//! `on-change`. AM and PM come from the language keys `rf.am` and `rf.pm`.
+//! `on-change`. AM and PM come from the language keys `locale.am` and
+//! `locale.pm` (see `renderfi::locale`).
 //!
 //! Parts: `time-segment`s (classes `hour`, `minute`, `second`, `ampm`)
 //! with `time-separator`s between them.
 
 use super::date::Time;
-use super::{Names, Widgets, action, lang};
+use super::{Names, Widgets, action};
 use crate::tree::{add_type, children, flag, is, prop, string, type_id};
 use renderfi::{Atom, Context, Error, Key, Kind, NodeId, TypeId, Ui, Value, atoms};
 
@@ -34,7 +35,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-change", "Action name sent when the time changes."),
             s("tooltip", "Text shown after the pointer rests on the node."),
             s("tooltip-key", "Language key of the tooltip."),
-        ])?;
+        ].into_iter().chain(crate::tree::rules("Form validation: a time must be set.")).collect())?;
     add_type(ctx, "time-segment", "text", "One field of a time-picker (hour, minute, second or AM/PM). Made by the widget.",
         &[("focusable", "true"), ("role", "spinbutton"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "time-separator", "text", "The ':' between the fields of a time-picker. Made by the widget.", &[("pointer-events", "none"), ("role", "none")], vec![])?;
@@ -136,11 +137,8 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, picker: NodeId) -> Result<(), Error> 
             (Some(v), Field::Hour) => format!("{:02}", v.hour),
             (Some(v), Field::Minute) => format!("{:02}", v.minute),
             (Some(v), Field::Second) => format!("{:02}", v.second),
-            (Some(v), Field::AmPm) => {
-                lang::set_text(ui, s, if v.hour12().1 { "rf.pm" } else { "rf.am" })?;
-                ui.set(s, atoms::VALUE_TEXT, string(ui, s, atoms::TEXT))?;
-                continue;
-            }
+            // the widgets sync again when the language changes
+            (Some(v), Field::AmPm) => ui.locale().am_pm(v.hour12().1).to_string(),
         };
         ui.set(s, atoms::TEXT_KEY, Value::Null)?;
         ui.set(s, atoms::VALUE_TEXT, text.as_str())?;

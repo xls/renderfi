@@ -1,6 +1,6 @@
 //! Window targets: a Vulkan surface and its swapchain.
 //!
-//! The host gives raw window handles (Wayland or Xlib). The swapchain is made
+//! The host gives raw window handles (Wayland, Xlib or Win32). The swapchain is made
 //! on the first `present` and made again when the size changes or the window
 //! system says it is out of date. Present mode is FIFO (vsync).
 
@@ -61,6 +61,18 @@ impl VulkanRenderer {
         let info = VkXlibSurfaceCreateInfoKHR { dpy: display, window, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateXlibSurfaceKHR", unsafe { (fns.vkCreateXlibSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
+        self.create_window_target(handle)
+    }
+
+    /// A target for a Windows window. `hinstance` is the module handle
+    /// (`HINSTANCE`) and `hwnd` the window (`HWND`). The window must
+    /// outlive the target.
+    pub fn create_win32_target(&mut self, hinstance: *mut c_void, hwnd: *mut c_void) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        let fns = gpu.win32_fns.as_ref().ok_or_else(|| missing("VK_KHR_win32_surface"))?;
+        let info = VkWin32SurfaceCreateInfoKHR { hinstance, hwnd, ..Default::default() };
+        let mut handle = VK_NULL_HANDLE;
+        check("vkCreateWin32SurfaceKHR", unsafe { (fns.vkCreateWin32SurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
         self.create_window_target(handle)
     }
 
@@ -230,7 +242,7 @@ impl SwapchainTarget {
         check("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", unsafe {
             (surface_fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR)(gpu.physical_device, self.surface, &mut caps)
         })?;
-        // X11 fixes the size (`currentExtent`); Wayland lets the swapchain choose it.
+        // X11 and Windows fix the size (`currentExtent`); Wayland lets the swapchain choose it.
         let extent = if caps.currentExtent.width != u32::MAX {
             caps.currentExtent
         } else {

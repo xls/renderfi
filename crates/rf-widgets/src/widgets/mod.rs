@@ -214,9 +214,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     let widget = |role: &'static str, cursor: &'static str| [("on-key", action::KEY), ("on-hover", action::TIP), ("role", role), ("cursor", cursor)];
     let row = [("flex-direction", "row"), ("align-items", "center")];
     let both = |a: &[(&'static str, &'static str)], b: &[(&'static str, &'static str)]| [a, b].concat();
-    // form validation rules (rf-app-kit checks them inside a `form`)
-    let validate = || s("validate", "Form validation: names of validators the app registered, separated by spaces.");
-    let rules = |required: &str| vec![prop("required", Kind::Bool, false, required), validate()];
+    use crate::tree::{rules, validate_prop as validate};
 
     add_type(ctx, "button", "box", "A clickable box. Like box, plus a tooltip.",
         &[("on-hover", action::TIP), ("role", "button"), ("cursor", "pointer"), row[0], row[1]],

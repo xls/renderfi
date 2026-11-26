@@ -100,15 +100,14 @@ use self::protocol as p;
 use self::transfer::{Step, Transfer};
 use super::clipboard::Want;
 use super::ime::Preedit;
+use super::linux_appearance::Watcher;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
-use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::{
     Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
     WindowDesc, WindowId,
 };
 
-/// Logical pixels scrolled by one wheel notch.
-const WHEEL_NOTCH_PX: f32 = 48.0;
 /// `wl_shm` format code of ARGB8888.
 const SHM_FORMAT_ARGB8888: u32 = 0;
 /// A window never keeps more buffers than this.
@@ -2040,6 +2039,8 @@ impl Drop for Conn {
 pub struct WaylandBackend {
     conn: Rc<RefCell<Conn>>,
     wake: Arc<WakeFd>,
+    /// The desktop's dark mode and accent color (asked for on demand).
+    appearance: Watcher,
 }
 
 impl WaylandBackend {
@@ -2153,7 +2154,8 @@ impl WaylandBackend {
             !conn.primary_device.is_null(),
             !conn.text_input.is_null()
         );
-        Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake })
+        let appearance = Watcher::new(wake.clone());
+        Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake, appearance })
     }
 }
 
@@ -2174,6 +2176,10 @@ impl BackendImpl for WaylandBackend {
         // Even with a zero timeout we look at the socket once.
         let mut polled = false;
         loop {
+            if self.appearance.take_changed() {
+                // dark mode or the accent color changed: draw again
+                conn.windows.iter_mut().for_each(|w| w.redraw = true);
+            }
             conn.dispatch_pending();
             conn.collect_redraws();
             let now = Instant::now();
@@ -2202,6 +2208,10 @@ impl BackendImpl for WaylandBackend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         self.wake.clone()
+    }
+
+    fn appearance(&self) -> crate::Appearance {
+        self.appearance.get()
     }
 }
 
