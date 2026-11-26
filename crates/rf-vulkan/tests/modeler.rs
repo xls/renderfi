@@ -9,7 +9,7 @@ mod common;
 mod modeler;
 
 use common::{Limits, compare, renderer};
-use rf_render::{DisplayList, FatmapRenderer, Surface};
+use rf_render::{Cmd, DisplayList, FatmapRenderer, Surface};
 use rf_text::FontCollection;
 use rf_vulkan::{VulkanOptions, VulkanRenderer};
 use std::time::Instant;
@@ -23,9 +23,16 @@ fn modeler_list(theme: &str) -> (renderfi::Ui, DisplayList) {
 fn modeler_list_on(theme: &str, order: Option<renderfi::SubpixelOrder>) -> (renderfi::Ui, DisplayList) {
     let mut ui = renderfi::Ui::with_threads(0);
     ui.set_subpixel_order(order);
-    modeler::load(&mut ui, theme, "en");
+    // the first frames build what depends on sizes: ruler ticks, waveforms and film strips
+    modeler::load_sized(&mut ui, theme, "en", 1600.0, 1000.0);
     ui.update(1600.0, 1000.0);
     let list = ui.display_list().clone();
+    // the comparison covers the timeline: its waveforms (a filled shape with
+    // a point per pixel column) and the pictures of its film strip
+    let flat = list.flatten();
+    let waves = flat.cmds.iter().filter(|c| matches!(c, Cmd::Path { path, fill: Some(_), .. } if path.verbs.len() > 300)).count();
+    let pictures = flat.cmds.iter().filter(|c| matches!(c, Cmd::Image { .. })).count();
+    assert!(waves >= 2 && pictures >= 8, "{theme}: {waves} waveforms, {pictures} pictures in the list");
     (ui, list)
 }
 
