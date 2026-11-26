@@ -49,7 +49,8 @@ pub fn wiring(events: Vec<Input>) -> Vec<String> {
 | `input(&mut ui, Input) -> Vec<Action>` | `Ui::input` plus widget behavior |
 | `handle(&mut ui, &Action) -> bool` | for one action from `Ui::input`: true if it was a widget action (use it when you call `Ui::input` yourself) |
 | `frame(&mut ui) -> bool` | per frame, after the update |
-| `wake_at() -> Option<f64>` | when the next frame must run without input (a tooltip is waiting), in `Ui::now()` seconds |
+| `wake_at() -> Option<f64>` | when the next frame must run without input (a tooltip or a search-field's change is waiting), in `Ui::now()` seconds |
+| `take_actions() -> Vec<Action>` | actions that came from time passing, after `frame` (a search-field's debounced change) |
 | `popup_open()`, `popup_node()` | is a list, menu or picker open |
 | `close_popup(&mut ui)` | close it |
 | `open_context_menu(&mut ui, menu, x, y)` | open a `context-menu` at a point |
@@ -127,6 +128,7 @@ A `box` that is a row, centers its children vertically (`align-items: center`), 
 | attribute | meaning |
 |---|---|
 | `tooltip`, `tooltip-key` | text shown after the pointer rests on it for 0.5 s (`rf_widgets::TOOLTIP_DELAY`). Every widget has these |
+| `group` | in a [toolbar](#toolbar): buttons with the same group are exclusive |
 
 The tooltip is a `tooltip` node at the end of the root. It sits under the pointer, or above when there is no room. A press hides it. Use `widgets.wake_at()` in your loop so it shows without more input.
 
@@ -471,6 +473,240 @@ pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action)
 }
 ```
 
+## toolbar
+
+A row (or column) of buttons and other widgets. It has one Tab stop, arrow keys, exclusive groups and an overflow menu.
+
+```html
+<toolbar label="Edit" on-change="mode" style="width: 420">
+  <button on-click="file.new" tooltip="New"><text>New</text></button>
+  <button on-click="file.save"><text>Save</text></button>
+  <toolbar-separator/>
+  <button group="mode" checked on-click="mode.object"><text>Object</text></button>
+  <button group="mode" on-click="mode.edit"><text>Edit</text></button>
+  <toolbar-separator/>
+  <toggle on-change="snap">Snap</toggle>
+</toolbar>
+```
+
+| attribute | meaning |
+|---|---|
+| `orientation` | `horizontal` (a row, the default) or `vertical` (a column). A vertical toolbar has the class `vertical` |
+| `on-change` | sent when a button of a group gets checked. `node`: the toolbar, `target`: the button |
+| `button` `group` | buttons with the same group are exclusive: a click checks one (`checked`, so CSS can use `:checked`) and unchecks the others |
+
+- **Keys.** Tab stops at one item only (roving focus): the item used last, at first the checked button or the first item. The arrow keys move between the items (Left/Right in a row, Up/Down in a column), Home and End go to the ends, Enter or Space press a button. A widget in the toolbar keeps the keys it uses: a select keeps Up/Down, and Left/Right still move on.
+- **Groups.** The buttons' own `on-click` actions are sent as usual; the toolbar's `on-change` comes after. A button of a group needs no `on-click`.
+- **Overflow.** Items that do not fit are hidden from the end, and a » button (`toolbar-overflow`) opens a menu of them (the popup list of menus): buttons, checkboxes and toggles. A select or a slider is not listed: put those early in the toolbar. A separator hides with the item after it.
+  The toolbar measures its room from its own size, so let it fill the space (stretch, or `flex-grow: 1` in the direction it runs). A toolbar that sizes itself to its items never overflows.
+- **Tooltips** of the items of a vertical toolbar show at its side, not under the pointer.
+- Roles: `toolbar` (named by `label`), `separator`.
+
+A vertical tool column, like the modeler's:
+
+```html
+<toolbar orientation="vertical" label="Tools" on-change="tool" style="width: 40; height: 200">
+  <button group="tool" checked on-click="tool.move" tooltip="Move"><svg src="move"/></button>
+  <button group="tool" on-click="tool.rotate" tooltip="Rotate"><svg src="rotate"/></button>
+  <toolbar-separator/>
+  <button on-click="tool.knife" tooltip="Knife"><svg src="knife"/></button>
+</toolbar>
+```
+
+Helpers: `toolbar::checked(ui, toolbar, "mode") -> Option<NodeId>`, `toolbar::set_checked(ui, button)` (it unchecks the rest of its group; sends no action).
+
+## tabs
+
+Pages with a strip of tabs above them, outside the dock.
+
+```html
+<tabs active="0" closable on-change="page" on-close="page.close" style="width: 360; height: 120">
+  <tab title="Scene" title-key="tab.scene"><text>Objects, cameras and lights.</text></tab>
+  <tab title="Render"><text>Engine and samples.</text></tab>
+  <tab title="Output"><text>Resolution and file format.</text></tab>
+</tabs>
+```
+
+| attribute | meaning |
+|---|---|
+| `active` | index of the page that shows (default 0) |
+| `closable` | on `tabs`: every tab has a close button. On one `tab`: only it |
+| `on-change` | sent when the user shows another page |
+| `on-close` | sent when the user closes a tab: `target` is the `tab`. The app removes it (`ui.destroy`) or keeps it |
+| `tab` `title`, `title-key` | the text of the tab |
+
+- A click on a tab shows its page. Keys on the focused tab: Left/Right show the tab before or after, Home/End the first and last, Delete closes a closable tab. Tab stops at the active tab only.
+- When the tabs do not fit, arrows at the ends scroll them (`tab-scroll`, class `off` at an end), and a newly active tab scrolls into view.
+- An indicator line (`tab-indicator`) slides to the active tab: it has a `transition` on `left` and `width` in the default look.
+- Roles: `tablist`, `tab` (selected), `tabpanel`.
+
+Helpers: `tabs::active(ui, tabs)`, `tabs::set_active(ui, tabs, 2)`, `tabs::pages(ui, tabs)`.
+
+## accordion
+
+Sections that open and shut, like the modeler's property panels.
+
+```html
+<accordion multiple on-change="section" style="width: 280">
+  <accordion-section title="Transform" title-key="panel.transform" open>
+    <number-field value="1.25" unit=" m"/>
+  </accordion-section>
+  <accordion-section title="Material">
+    <slider value="0.35"/>
+  </accordion-section>
+</accordion>
+```
+
+| attribute | meaning |
+|---|---|
+| `accordion` `multiple` | more than one section may be open. Without it, opening one shuts the others |
+| `accordion` `on-change` | sent when the user opens or shuts a section: `target` is the section |
+| `accordion-section` `title`, `title-key` | the header text |
+| `accordion-section` `open` | the body shows |
+
+- A click on a header, or Enter or Space on the focused header, opens or shuts it. Up/Down move between headers, Home/End go to the ends.
+- The body slides: the widget sets its `height` to 0 when shut and back to `auto` when open, so a `transition` on `height` animates both ways (the default look has one; see [CSS](css.md)). A shut section has the class `closed`.
+- The content of a section moves into its `accordion-body`, also content added later.
+- Roles: the header is a `button` with `expanded`; the body is a `region` named by the title.
+
+Helpers: `accordion::is_open(ui, section)`, `accordion::set_open(ui, section, true)` (no action, other sections stay).
+
+## radio and radio-group
+
+Radios of which one is chosen.
+
+```html
+<radio-group value="solid" on-change="shading">
+  <radio value="wire">Wireframe</radio>
+  <radio value="solid">Solid</radio>
+  <radio value="rendered" disabled>Rendered</radio>
+</radio-group>
+```
+
+| attribute | meaning |
+|---|---|
+| `radio-group` `value` | the `value` of the chosen radio |
+| `radio-group` `on-change` | sent when the user chooses another radio |
+| `radio` `value` | stored in the group when chosen. Default: its text |
+| `radio` `text`, `text-key` | the label (or the content) |
+| `radio` `on-change` | for a radio outside a group: it only checks itself |
+
+- The chosen radio is `checked` (`:checked` in CSS). A click chooses. The arrow keys (any direction) choose the radio before or after, skipping disabled ones, and wrap around. Tab stops at the chosen radio only.
+- Radios may sit in rows inside the group.
+- Roles: `radiogroup`, `radio` (checked).
+
+## segmented
+
+A row of buttons of which one is chosen. It works like a radio-group; a thumb (`segmented-thumb`) slides under the chosen segment.
+
+```html
+<box style="flex-direction: row; gap: 8">
+  <segmented value="grid" on-change="view">
+    <segment value="list"><text>List</text></segment>
+    <segment value="grid"><text>Grid</text></segment>
+  </segmented>
+  <segmented value="move">
+    <segment value="select" tooltip="Select"><svg src="select"/></segment>
+    <segment value="move" tooltip="Move"><svg src="move"/></segment>
+  </segmented>
+</box>
+```
+
+`segmented` has `value` and `on-change`; `segment` has `value`, `tooltip` and `tooltip-key`. Put a text or an icon in a segment. Roles: `radiogroup` and `radio`.
+
+Helpers for both: `radio::value(ui, group)`, `radio::set_value(ui, group, "grid")`, `radio::items(ui, group)`, `radio::item_value(ui, item)`.
+
+## progress and spinner
+
+A progress bar, and a turning arc for "busy".
+
+```html
+<box style="flex-direction: column; gap: 8; width: 240">
+  <progress value="0.4"/>
+  <progress value="30" max="60"/>
+  <progress indeterminate/>
+  <spinner/>
+</box>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `value` | 0 | how far, from 0 to `max` |
+| `max` | 1 | the value when done |
+| `indeterminate` | false | unknown progress: the bar gets the class `indeterminate` and its fill runs along it (a `@keyframes` animation in the default look) |
+
+- The fill (`progress-fill`) is `value / max` of the width, set in percent: a new value needs no layout of its own, and a `transition` on `width` makes it glide.
+- A `spinner` is an `svg` with an arc; the default look turns it with `@keyframes` and `transform: rotate`. Size and color it with CSS (`width`, `height`, `color`).
+- Roles: `progressbar`. A bar's accessible value is like "40%"; a spinner is named "Busy" (set `label` to say more).
+- A running animation keeps `ui.is_animating()` true: the app draws frames while a spinner shows.
+
+Helpers: `progress::value(ui, bar)`, `progress::set_value(ui, bar, 0.75)`, `progress::fraction(ui, bar)`.
+
+## breadcrumbs
+
+The path to where the user is, as links.
+
+```html
+<breadcrumbs style="width: 360">
+  <crumb on-click="go" value="/">Home</crumb>
+  <crumb on-click="go" value="/projects">Projects</crumb>
+  <crumb on-click="go" value="/projects/renderfi">renderfi</crumb>
+  <crumb>widgets.css</crumb>
+</breadcrumbs>
+```
+
+- Every `crumb` is a link with its own `on-click` (tell them apart by `value` or `id`). The last one is where the user is: class `current`, `selected`.
+- The crumbs must be children of `breadcrumbs`. The widget puts a `crumb-separator` before every crumb but the first.
+- When the path does not fit, the crumbs after the first collapse into a … button (`crumb-more`) that opens a menu of them; choosing one sends its `on-click`. The first and the last crumb always show.
+- Keys: Enter or Space on a focused crumb clicks it; Left/Right move along the path.
+- Roles: `navigation`, `link`.
+
+Helpers: `breadcrumbs::crumbs(ui, bar)`.
+
+## search-field
+
+A text field with a search icon and a clear button. Its change is debounced: it comes once typing stops.
+
+```html
+<search-field placeholder="Search objects…" delay="0.3" on-change="find" on-submit="find.go" style="width: 240"/>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `value` | empty | the typed text (set it to change the text; no action) |
+| `placeholder`, `placeholder-key` | empty | shown while empty |
+| `delay` | 0.3 | seconds without typing before `on-change` is sent. 0: after every edit |
+| `on-change` | | the search should run: after the pause, or at once when cleared |
+| `on-submit` | | Enter. A waiting change is sent first |
+
+- `value` follows every edit at once; only the action waits.
+- **A debounced change comes from time passing, not from an input event.** Read it with `widgets.take_actions()` after `widgets.frame()` (the next `widgets.input` also returns it), and wake up at `widgets.wake_at()`.
+- The clear button (`search-clear`) shows while there is text. A click on the field outside the text types in it. The field has the class `focused` while its input has the focus (CSS has no `:focus-within`).
+- Roles: the input is a `searchbox`.
+
+Helpers: `search::value(ui, field)`, `search::set_value(ui, field, "cube")`.
+
+## password-field
+
+A text field that shows dots, with a button that shows the text.
+
+```html
+<password-field placeholder="Password" on-change="pw" on-submit="login" style="width: 240"/>
+```
+
+| attribute | meaning |
+|---|---|
+| `value` | the typed text |
+| `placeholder`, `placeholder-key` | shown while empty |
+| `revealed` | the text shows instead of dots |
+| `on-change` | sent after every edit |
+| `on-submit` | Enter |
+
+- The input has the core `password` flag ([markup](markup.md)): a dot per character, the text cannot be copied, and screen readers hear dots.
+- The eye button (`password-toggle`, `checked` while revealed, named "Show password" or "Hide password") flips `revealed`; a click keeps typing in the field, Enter or Space on the focused button keep the focus there.
+
+Helpers: `password::value(ui, field)`, `password::set_value(ui, field, "")`, `password::set_revealed(ui, field, true)`.
+
 ## Your own widget types
 
 A widget is a node type: new properties, plus new defaults for the base type's properties (size, look, cursor, role, **handlers**). Register it with `ctx.add_type(name, base, doc, defaults, props)`. After that markup can use it by name, CSS can still change every default, and its events come back as actions like those of any node. The engine reads type defaults everywhere, so you set a handler once and not on every node. From C the same is `rfRegisterType`.
@@ -528,8 +764,17 @@ The widgets set only what they need to work. `STYLE` is the default look. Change
 | color-picker | `color-picker`, `color-swatch`, `.color-popup`, `color-sv`, `color-hue`, `color-cursor`, `color-hex` |
 | tooltip | `tooltip` |
 | time-ruler | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` |
+| toolbar | `toolbar`, `toolbar.vertical`, `toolbar-separator`, `toolbar-overflow` (`.open`), `.popup-icon` (icons in its menu) |
+| tabs | `tabs`, `tab`, `tab-strip`, `tab-list`, `tab-button` (`.active`), `tab-title`, `tab-close`, `tab-indicator`, `tab-scroll` (`.left`, `.right`, `.off`) |
+| accordion | `accordion`, `accordion-section` (`.closed`), `accordion-header`, `accordion-arrow`, `accordion-title`, `accordion-body` |
+| radio | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` (`radio:checked radio-dot`) |
+| segmented | `segmented`, `segment` (`:checked`), `segmented-thumb` |
+| progress, spinner | `progress` (`.indeterminate`), `progress-fill`, `spinner` |
+| breadcrumbs | `breadcrumbs`, `crumb` (`.current`), `crumb-separator` (`.more`), `crumb-more` |
+| search-field | `search-field` (`.focused`), `search-icon`, `search-input`, `search-clear` |
+| password-field | `password-field` (`.focused`), `password-input`, `password-toggle` (`:checked`) |
 
-Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`.
+Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--tab-hover`, `--tab-indicator`, `--progress-track`.
 When you make a slider thumb wider, set the same width as `right` of `slider-rail`.
 
 Popups are absolutely placed nodes at the end of the root, so they paint on top. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.

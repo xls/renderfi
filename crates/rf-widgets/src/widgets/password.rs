@@ -67,7 +67,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     ui.set(input, atoms::PASSWORD, !shown)?;
     ui.set(toggle, atoms::CHECKED, shown)?;
     ui.set(toggle, atoms::LABEL, if shown { "Hide password" } else { "Show password" })?;
-    ui.set(parts::part(ui, toggle, 0)?, atoms::SRC, if shown { "rf-eye-off" } else { "rf-eye" })
+    ui.set(parts::part(ui, toggle, 0)?, atoms::SRC, if shown { "rf-eye-slash" } else { "rf-eye" })
 }
 
 impl Widgets {

@@ -311,7 +311,8 @@ impl Widgets {
             }
             changed = true;
         }
-        for (node, kind) in self.pack.laid_out.clone() {
+        for i in 0..self.pack.laid_out.len() {
+            let (node, kind) = self.pack.laid_out[i];
             if ui.context().node(node).is_none() {
                 continue;
             }

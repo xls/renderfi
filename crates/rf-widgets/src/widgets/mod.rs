@@ -1,5 +1,8 @@
 //! Form and editor widgets: select, menus, checkbox, toggle, slider,
-//! number field, color picker, tooltips and plain buttons.
+//! number field, color picker, tooltips and plain buttons; and a second
+//! pack (see `pack.rs`): toolbar, tabs, accordion, radio groups and
+//! segmented controls, progress and spinner, breadcrumbs, search and
+//! password fields.
 //!
 //! # Use
 //!
@@ -132,6 +135,7 @@ const ICONS: &[(&str, &str)] = &[
     ("rf-eye", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8 C3.5 4.5 5.5 3.5 8 3.5 C10.5 3.5 12.5 4.5 14.5 8 C12.5 11.5 10.5 12.5 8 12.5 C5.5 12.5 3.5 11.5 1.5 8 Z"/><circle cx="8" cy="8" r="2.2"/></svg>"#),
     ("rf-eye-off", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5 C4 11.5 6 12 8 12 C10 12 12 11.5 14 9.5"/><path d="M4 11 L3 12.5 M8 12 L8 13.8 M12 11 L13 12.5"/></svg>"#),
     ("rf-lock", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7 L5.5 5 C5.5 3.3 6.6 2.3 8 2.3 C9.4 2.3 10.5 3.3 10.5 5 L10.5 7"/></svg>"#),
+    ("rf-eye-slash", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8 C3.5 4.5 5.5 3.5 8 3.5 C10.5 3.5 12.5 4.5 14.5 8 C12.5 11.5 10.5 12.5 8 12.5 C5.5 12.5 3.5 11.5 1.5 8 Z"/><circle cx="8" cy="8" r="2.2"/><path d="M2.5 13.5 L13.5 2.5"/></svg>"#),
     ("rf-more", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4 L7.5 8 L3.5 12 M8.5 4 L12.5 8 L8.5 12"/></svg>"#),
     ("rf-close", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5"/></svg>"#),
     ("rf-search", r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 L14 14"/></svg>"#),

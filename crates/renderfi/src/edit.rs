@@ -577,9 +577,10 @@ impl Ui {
         let text = self.text_of(e.node);
         let (a, b) = e.selection();
         let word = mods.ctrl || mods.alt;
-        let (prev_word, next_word): (fn(&str, usize) -> usize, fn(&str, usize) -> usize) =
-            // in a password, word moves go to the ends: they would tell where the words are
-            if self.is_password(e.node) { (|_, _| 0, |t, _| t.len()) } else { (prev_word, next_word) };
+        // in a password, word moves go to the ends: they would tell where the words are
+        let password = self.is_password(e.node);
+        let prev_word = |t: &str, i| if password { 0 } else { prev_word(t, i) };
+        let next_word = |t: &str, i| if password { t.len() } else { next_word(t, i) };
         let ctrl = |c: char| mods.ctrl && matches!(key, Key::Char(k) if k.eq_ignore_ascii_case(&c));
         if ctrl('z') {
             return self.undo(mods.shift);
