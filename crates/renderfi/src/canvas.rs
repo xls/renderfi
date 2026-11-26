@@ -146,12 +146,17 @@ impl Prepared {
         if self.items.is_empty() || content.width <= 0.0 || content.height <= 0.0 {
             return;
         }
+        dl.push_clip(content, 0.0);
+        self.draw_with(dl, [1.0, 0.0, 0.0, 1.0, content.x, content.y], opacity);
+        dl.pop_clip();
+    }
+
+    /// Draw into `dl` through the transform `t` (not clipped).
+    pub(crate) fn draw_with(&self, dl: &mut DisplayList, t: rf_render::Transform, opacity: f32) {
         let fade = |c: u32| {
             let a = ((c >> 24) as f32 * opacity).round() as u32;
             (a.min(255) << 24) | (c & 0x00FF_FFFF)
         };
-        let t = [1.0, 0.0, 0.0, 1.0, content.x, content.y];
-        dl.push_clip(content, 0.0);
         for (path, fill, stroke) in &self.items {
             let fill = fill.map(|c| (Paint::Solid(fade(c)), FillRule::NonZero));
             let stroke = stroke.map(|(c, w)| {
@@ -160,7 +165,6 @@ impl Prepared {
             });
             dl.path(path.clone(), t, fill, stroke);
         }
-        dl.pop_clip();
     }
 }
 

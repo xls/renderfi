@@ -24,6 +24,7 @@ mod edit;
 mod frame;
 mod input;
 mod markup;
+pub mod native;
 mod vectors;
 
 pub use access::AccessNode;
@@ -36,7 +37,8 @@ pub use rf_core::{
     Transaction, TypeDesc, TypeId, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
-pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
+pub use native::{NativeWidget, WidgetCx};
+pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, Surface};
 pub use rf_text::{Font, FontCollection, FontId};
 pub use vectors::VectorImage;
 
@@ -79,6 +81,8 @@ pub struct Ui {
     started: std::time::Instant,
     /// `paint_state` of the last rendered frame.
     rendered: Option<(u64, u64, u64, u32, u32)>,
+    /// Native widget types and instances (native.rs).
+    native: std::cell::RefCell<native::NativeStore>,
 }
 
 impl Ui {
@@ -110,6 +114,7 @@ impl Ui {
             fixed_time: None,
             started: std::time::Instant::now(),
             rendered: None,
+            native: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -206,7 +211,9 @@ impl Ui {
     }
 
     pub fn destroy(&mut self, node: NodeId) -> Result<(), Error> {
-        self.ctx.destroy(node)
+        self.ctx.destroy(node)?;
+        self.native_drop_dead(); // native widgets (native.rs) go with their nodes
+        Ok(())
     }
 
     pub fn set_root(&mut self, node: NodeId) -> Result<(), Error> {
@@ -400,6 +407,7 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         self.ctx.apply_pending();
         self.apply_sent_data();
+        self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -410,6 +418,8 @@ impl Ui {
             now: self.now(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
+            native: self.native.get_mut().active().then_some(&self.native),
+            focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         // virtual lists follow the scroll position: build what came into view
@@ -443,7 +453,7 @@ impl Ui {
 
     /// True while a transition runs: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating()
+        self.frame.is_animating() || self.native_animating()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
@@ -456,7 +466,9 @@ impl Ui {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
-        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings)
+        let now = self.now();
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
@@ -480,8 +492,10 @@ impl Ui {
         self.sync_debug_overlay();
         self.edit_scroll_into_view();
         let edit = self.edit_view();
+        let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings);
+        let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, now, self.input.focused);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
         (dl, &self.fonts)
     }
 

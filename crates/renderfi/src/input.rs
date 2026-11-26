@@ -71,7 +71,7 @@ pub struct Action {
     /// The value of the handler property, e.g. "save" from `on-click="save"`.
     pub name: Arc<str>,
     /// "click", "press", "release", "change", "submit",
-    /// "drag-start", "drag" or "drag-end".
+    /// "drag-start", "drag", "drag-end"... or "emit" (sent by a native widget).
     pub event: &'static str,
     /// The node that has the handler.
     pub node: NodeId,
@@ -90,6 +90,8 @@ pub struct Action {
     pub key: Option<Key>,
     /// Modifier keys held when it happened (key events and drags).
     pub mods: Modifiers,
+    /// What a native widget sent with `WidgetCx::emit` ("emit" actions), else null.
+    pub payload: Value,
 }
 
 fn button_index(b: PointerButton) -> u32 {
@@ -149,6 +151,11 @@ impl Ui {
     /// Feed one input event. Returns the actions it triggered.
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
+        // native widgets (native.rs) get captured moves, the wheel and keys first
+        let native_after = match self.native_before(&event) {
+            Ok(after) => after,
+            Err(used) => return used,
+        };
         let mut actions = Vec::new();
         if let Input::Key { mods, .. } = event {
             self.input.mods = mods;
@@ -205,7 +212,7 @@ impl Ui {
                     if let Some((node, name)) = self.input.drag.take() {
                         // a drag ends instead of clicking
                         let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
-                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods });
+                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
                     } else if let (Some(p), Some(t)) = (pressed, hit)
                         && self.ctx.tree().is_ancestor(p, t)
                     {
@@ -235,7 +242,7 @@ impl Ui {
                 let (node, name) = self.input.drag.take().unwrap();
                 let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
                 self.input.press_pos = None;
-                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods });
+                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
@@ -245,7 +252,7 @@ impl Ui {
                     && let Some((node, name)) = self.find_handler(f, atoms::ON_KEY)
                 {
                     let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
-                    actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: 0, key: Some(key), mods });
+                    actions.push(Action { name, event: "key", node, target: f, x, y, dx: 0.0, dy: 0.0, button: 0, key: Some(key), mods, payload: Value::Null });
                 }
             }
             Input::Key { .. } => {}
@@ -254,6 +261,9 @@ impl Ui {
                 actions.extend(self.insert_text(&t));
             }
             Input::ImePreedit(t) => self.set_preedit(t),
+        }
+        if let Some(e) = native_after {
+            self.native_after(e); // native widgets (native.rs): pointer events
         }
         let mut out = std::mem::take(&mut self.input.pending);
         out.extend(actions);
@@ -281,6 +291,10 @@ impl Ui {
 
     /// The mouse cursor for the hovered node (`cursor` property, inherited).
     pub fn cursor(&self) -> Atom {
+        // a native widget (native.rs) may choose the cursor by position
+        if let Some(c) = self.native_cursor() {
+            return c;
+        }
         self.input.hovered.and_then(|n| self.frame.layout(n)).map_or(atoms::DEFAULT, |l| l.cursor)
     }
 
@@ -332,7 +346,7 @@ impl Ui {
         for (nodes, other, event) in [(&old, &new, "leave"), (&new, &old, "enter")] {
             for &n in nodes.iter().filter(|n| !other.contains(n)) {
                 if let Some(name) = self.handler_of(n, atoms::ON_HOVER) {
-                    self.input.pending.push(Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() });
+                    self.input.pending.push(Action { name, event, node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
                 }
             }
         }
@@ -366,6 +380,7 @@ impl Ui {
         let old = self.input.focused;
         self.set_state_chain_single(old, node, state::FOCUS);
         self.input.focused = node;
+        self.native_focus_changed(old, node); // native widgets (native.rs)
     }
 
     /// Can Tab or a click give `n` the focus?
@@ -518,7 +533,7 @@ impl Ui {
         for (n, name) in self.dismissable() {
             let inside = hit.is_some_and(|h| self.ctx.tree().is_ancestor(n, h));
             if !inside {
-                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() });
+                out.push(Action { name, event: "dismiss", node: n, target: hit.unwrap_or(n), x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
             }
         }
     }
@@ -527,7 +542,7 @@ impl Ui {
     fn dismiss_last(&mut self, out: &mut Vec<Action>) -> bool {
         match self.dismissable().pop() {
             Some((n, name)) => {
-                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() });
+                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
                 true
             }
             None => false,
@@ -539,7 +554,7 @@ impl Ui {
         let Some((sx, sy)) = self.input.press_pos else { return };
         let (dx, dy) = (x - sx, y - sy);
         if let Some((node, name)) = self.input.drag.clone() {
-            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods });
+            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
             return;
         }
         // text selection and splitters own their drags
@@ -549,7 +564,7 @@ impl Ui {
         }
         if let Some((node, name)) = self.input.pressed.and_then(|p| self.find_handler(p, atoms::ON_DRAG)) {
             self.input.drag = Some((node, name.clone()));
-            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods });
+            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods, payload: Value::Null });
         }
     }
 
@@ -586,7 +601,7 @@ impl Ui {
     /// Send the action of the nearest handler at or above `node`.
     fn bubble(&self, node: NodeId, prop: Atom, event: &'static str, (x, y): (f32, f32), out: &mut Vec<Action>) {
         if let Some((n, name)) = self.find_handler(node, prop) {
-            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() });
+            out.push(Action { name, event, node: n, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default(), payload: Value::Null });
         }
     }
 }
