@@ -14,6 +14,9 @@
 #[path = "../../../examples/nodegraph/demo.rs"]
 mod demo;
 
+// The files of examples/nodegraph, embedded by build.rs (rf-bundle).
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
 use renderfi::Ui;
 use rf_app::{Renderer, cursor_icon, map_event};
 use rf_platform as pf;
@@ -37,6 +40,8 @@ fn main() {
     let mut access = rf_app::accessibility(&platform, &desc.title);
 
     let mut ui = Ui::new();
+    // examples/nodegraph is in the binary (build.rs); RF_ASSETS_DIR reads it from disk
+    rf_app::use_assets(&mut ui, &platform, renderfi::BundleAssets::new(ASSETS));
     let graph = demo::load(&mut ui);
     if let Some(n) = std::env::var("RF_NODES").ok().and_then(|v| v.parse().ok()) {
         rf_widgets::nodegraph::set_graph(&mut ui, graph, rf_widgets::nodegraph::sample(n));

@@ -8,15 +8,15 @@ use crate::{Declaration, Diagnostic, MediaQuery, Pos, Rule, Stylesheet};
 
 /// Parse a whole stylesheet. `base` is the position of the first char of `src`.
 pub(crate) fn parse_stylesheet_at(src: &str, base: Pos) -> (Stylesheet, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new() };
+    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
     let mut rules = Vec::new();
     p.parse_rules(None, None, &mut rules);
-    (Stylesheet { rules, keyframes: p.keyframes }, p.diags)
+    (Stylesheet { rules, keyframes: p.keyframes, imports: p.imports }, p.diags)
 }
 
 /// Parse a declaration list (the `style` attribute).
 pub(crate) fn parse_declarations_at(src: &str, base: Pos) -> (Vec<Declaration>, Vec<Diagnostic>) {
-    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new() };
+    let mut p = CssParser { c: Cursor::new(src, base), diags: Vec::new(), keyframes: Vec::new(), imports: Vec::new() };
     let decls = p.parse_decl_list(None);
     (decls, p.diags)
 }
@@ -25,6 +25,7 @@ struct CssParser<'a> {
     c: Cursor<'a>,
     diags: Vec<Diagnostic>,
     keyframes: Vec<crate::Keyframes>,
+    imports: Vec<crate::Import>,
 }
 
 /// What stopped a scan of balanced CSS text.
@@ -246,13 +247,22 @@ impl<'a> CssParser<'a> {
             self.keyframes_block(prelude.trim(), pos, open);
             return;
         }
+        if name == "import" && !has_block {
+            match import_href(prelude) {
+                Some(href) if !nested && out.is_empty() && self.keyframes.is_empty() => {
+                    self.imports.push(crate::Import { href, pos, on_load: None, on_error: None });
+                }
+                Some(_) => self.error(pos, "@import must come before all rules; move it to the top"),
+                None => self.error(pos, "@import needs a file: @import \"theme.css\"; or @import url(theme.css);"),
+            }
+            return;
+        }
         if name != "media" {
             let hint = match name.as_str() {
-                "import" => "; put the CSS in a <style> element instead",
                 "font-face" => "; it is not supported yet",
                 _ => "",
             };
-            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes{hint}"));
+            self.error(pos, format!("unsupported at-rule '@{name}' was skipped; supported: @media, @keyframes, @import{hint}"));
             if has_block {
                 self.skip_block(open);
             }
@@ -575,4 +585,20 @@ impl MediaQuery {
             && self.min_height.is_none_or(|m| h >= m)
             && self.max_height.is_none_or(|m| h <= m)
     }
+}
+
+/// The file of an `@import` prelude: `"a.css"`, `'a.css'`, `url(a.css)` or
+/// `url("a.css")`. Media lists after it are not supported.
+fn import_href(prelude: &str) -> Option<String> {
+    let p = prelude.trim();
+    let inner = match p.strip_prefix("url(") {
+        Some(rest) => rest.strip_suffix(')')?.trim(),
+        None => p,
+    };
+    let unquoted = match inner.as_bytes().first() {
+        Some(q @ (b'"' | b'\'')) => inner.strip_prefix(*q as char)?.strip_suffix(*q as char)?,
+        _ if p.starts_with("url(") => inner,
+        _ => return None,
+    };
+    (!unquoted.is_empty() && !unquoted.contains(['"', '\'', ' '])).then(|| unquoted.to_string())
 }

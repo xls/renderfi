@@ -164,7 +164,12 @@ A scriptable editor is one use case, not the product. The core supports it with:
   Backspace/Delete, word moves (Ctrl), Home/End, Shift to extend, mouse
   click and drag, scrolling to keep the caret visible, and `on-change` /
   `on-submit` actions. The app owns the clipboard (`selected_text`,
-  `insert_text`).
+  `insert_text`). `password` shows a dot per character: the layout holds
+  the dots and the editing core maps offsets between the text and the
+  dots (in `layout_offset` / `text_offset`, where the IME composition is
+  mapped too). A password is never given to `selected_text`, its
+  accessible value is dots, word moves go to the ends, and input methods
+  are off.
 - `textarea` (a kind of `input`): a multi-line text field. Both share one
   editing core (`edit.rs`); an input is a field with one line.
   - Text: lines wrap to the width (`white-space: nowrap` or `pre` keeps
@@ -218,6 +223,17 @@ A scriptable editor is one use case, not the product. The core supports it with:
   sends key actions from the focused node. `on-hover` sends enter and leave.
   `Ui::focus`, `start_edit`, `stop_edit` and `pointer` are for widgets and
   apps.
+- Focus scopes and inert: `inert` (inherited) takes a subtree out of
+  pointer input, focus, keys and the accessibility tree; the styling pass
+  folds it into the same flag as `pointer-events: none`, so hit testing
+  costs nothing more. `modal` makes a node a focus scope. The styling pass
+  collects the `modal` nodes in tree order; after each update the last
+  showing one is the active scope (`Ui::modal_scope`). Outside it,
+  everything is inert, Tab goes round inside it, Escape and `on-dismiss`
+  stay inside it. Scopes form a stack: each remembers the focus from before
+  it opened (the focus at the end of the previous update, so a widget may
+  already have moved it inside) and gives it back when it closes. Dialogs
+  are built on this; popups opened from inside a scope go inside it.
 - Type defaults count everywhere (cursor, transitions, roles, labels,
   handlers), so a widget type sets them once.
 - Input never calls app code. It returns named actions (`on-click="save"`),
@@ -267,6 +283,10 @@ OS:
 - **Trees**: the roles `tree` and `treeitem`, and the properties `level`
   (1 for top-level items), `expanded` (`none`, `true`, `false`) and
   `selected` on any node. The `tree-view` widget sets them on its rows.
+- **More roles** for the second widget pack: `radio` and `radiogroup`
+  (a radio reads as one item and is `checked` or not), `progressbar`
+  (with `value-text`), `separator`, `link`, `navigation`, `region` and
+  `searchbox` (a text field like `textbox`).
 
 Plain layout boxes and unlabelled icons are left out.
 
@@ -847,6 +867,27 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - Adding an OS = one new gated module + one line in that function.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
+- **Optional system libraries go through `rf-syslib`.** Each library is a
+  table of function pointers, written once with the `syslib!` macro (one
+  list of C signatures, variadics allowed). The table is filled one of two
+  ways, chosen by a cargo feature of the crate that uses it: by `dlopen` at
+  run time (the default on desktops: a missing library is a clear error,
+  not a crash), or by normal or static linking at build time (an `extern
+  "C"` block; needed on iOS, where apps may not load libraries). The code
+  that calls the functions is the same either way. libcurl (`rf-http`,
+  features `curl-dynamic`, `curl-static`, `no-curl`) is the first user.
+- Moving Vulkan, Wayland and X11 onto it: today `rf-vulkan/src/loader.rs`
+  and `rf-platform/src/backend/linux_sys.rs` have their own dlopen code, and
+  `linux_sys.rs` already has a `dylib!` macro of the same shape. Replace
+  `dylib!` with `syslib!` (parameter names, `dynamic:` library names, a
+  `linked_if:` feature such as `wayland-linked`) and `Xlib::load(names)`
+  with `Xlib::get()`. Wayland also reads data symbols (the
+  `wl_*_interface` tables): from `rf_syslib::Library::sym` when dynamic, from
+  an `extern { static ... }` block when linked. Vulkan needs only
+  `vkGetInstanceProcAddr` in its table; everything else is loaded through
+  it, so the rest of rf-vulkan does not change. One difference: syslib
+  tables are `&'static` and never close their library, while the old
+  loaders close theirs on drop.
 - The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
@@ -937,6 +978,54 @@ ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
 TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
 later, for example by porting more of pandite.
 
+### 6.3 Asset files
+
+An app's markup, CSS, language tables, SVGs, images and fonts are read
+through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
+
+- **Sources.** `DirAssets` (a folder, with modification times), the bundle
+  (`rf-bundle`: a sorted table in the binary, or an `.rfb` archive for C),
+  `ChainAssets` (first hit wins), `HttpAssets`, or an app's own type. Paths
+  are from the root with `/`, normalized, and may not leave it. URLs go to
+  a separate URL source, which is off by default.
+- **Sync and async.** `read` answers at once (folder, bundle); an async
+  source answers `request` later, from any thread, through an
+  `AssetSink`. Local files are read when asked, so a shipped app's first
+  frame is complete. Async files never block a frame: one request per
+  path, cancelled when no node wants it (checked only while loads run),
+  kept in a size-limited cache, applied at the next `update`, and announced
+  through `on-load` / `on-error` actions, `asset_events` and the wake
+  callback.
+- **References.** `<link rel="stylesheet">` and `@import` are parsed by
+  rf-markup as imports; a stylesheet slot made of files is put together
+  again when a part arrives or changes (imports first, later sheets win).
+  A local `<include>` is spliced into the document before building (no
+  node left; `Document::files` keeps which file each node came from, for
+  error messages); a remote one stays an `include` node that is filled
+  later. `svg` / `image` `src` that is not a registered name is a file: the
+  frame reports such nodes, and the Ui loads them (`:loading`,
+  `placeholder`). Problems are warnings with file and line.
+- **Security.** A file from a URL resolves relative paths against itself
+  and may only reach its own origin; it can never name a local file.
+- **Hot reload.** Files read from a source with modification times are
+  watched (inotify on Linux, else polling, on one thread that wakes the
+  event loop). Stylesheets, languages, SVGs and images apply in place.
+  Markup from `load_markup_file` is rebuilt and replaces the old tree,
+  reported as `MarkupReplaced` (node ids go stale): we chose a rebuild over
+  "restart needed" because data, bindings and styles carry over and an app
+  that keeps node ids can opt out by using `load_markup`.
+- **Bundles.** `rf_bundle::embed` in build.rs writes `include_bytes!`
+  entries and `rerun-if-changed` lines; files of 4 KiB and more are
+  deflated when that saves 10% (our own compressor; the decoder is
+  rf-image's inflate, already in every binary). `rf-bundle pack` writes the
+  same files as `.rfb` or a C array. The modeler: 28.6 KB of files take
+  14.7 KB; the asset code is about 85 KB. No source set means no thread and
+  no per-frame work.
+- **Network.** rf-http: plain HTTP over `TcpStream` everywhere; HTTPS
+  through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
+  Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
+  later, through JNI). Apps with their own TLS plug in an async source.
+
 ## 7. Acceptance apps
 
 1. **Modeler**: tools on the left, a toolbar, four 3D views, an inspector with
@@ -947,17 +1036,34 @@ later, for example by porting more of pandite.
    and decoding without blocking the UI.
 3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
    per visible row with a `span` per color run, absolute boxes for cell
-   backgrounds, lines and the cursor; only changed rows are touched.
+   backgrounds and the cursor; only changed rows are touched.
    200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
-   (plain lines) to 4 ms (a new color every 4 cells); see
+   (plain lines) to 4.3 ms (a new color every 4 cells); typing (one row
+   changes) about 1 ms, most of it a full relayout of the 3200 nodes, so
+   incremental layout in the core will help most; see
    `cargo run --release -p vterm --example bench`.
    The font is the system's monospace font at a size in points, and the
    cell comes from its metrics rounded to device pixels, as in ghostty;
    box drawing, blocks, Powerline and braille are shapes on a per-row
-   canvas, snapped to device pixels, so lines have no gaps.
+   canvas, snapped to device pixels, so lines have no gaps; underlines
+   (single, double, curly, dotted, dashed, in their own color) and
+   strikethrough are drawn there too.
+   Daily use: reflow on resize (soft-wrapped lines wrap again in the screen
+   and the history; the cursor and image anchors stay on their text; the
+   alternate screen is not reflowed), selection by word, line and
+   rectangle, OSC 52 (reading off by default), OSC 8 links and URLs
+   (Ctrl+click opens http, https, file and mailto with `xdg-open`, no
+   shell), the kitty keyboard protocol (legacy stays the default), IME
+   pre-edit at the cursor (`Ui::set_ime_area` gives the candidate window
+   the cursor cell), synchronized output (mode 2026, with a timeout), and
+   an `rf-term` terminfo entry (`vterm --install-terminfo`). The terminal
+   asks the app for clipboard and link actions as requests, so tests use
+   no real clipboard. Rare cell attributes (underline color, link,
+   placeholder position) live in a table indexed by 16 bits of the cell,
+   so a cell stays 16 bytes. Pty writes run on their own thread.
    Images: the kitty graphics protocol (PNG and any rf-image format, raw
    RGB/RGBA, zlib, chunks, files and shared memory, placements, z-index,
-   delete), iTerm2 inline images and sixel. rf-term keeps images and
+   delete, unicode placeholders for tmux), iTerm2 inline images and sixel. rf-term keeps images and
    placements (anchored to cells: they scroll into the history and are
    erased as in kitty and xterm; each screen has its own; a byte budget
    drops the oldest) and gives new image data to the app, which decodes it
@@ -1090,7 +1196,18 @@ also opens the viewer.
    - accessibility tree, debug overlay, the AT-SPI2 screen reader bridge
      (Linux, `rf-access` on our own D-Bus client `rf-dbus`)
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
-     number field, colour picker, tooltip, time ruler, tree-view)
+     number field, colour picker, tooltip, time ruler, tree-view), dialogs
+     (modal on core focus scopes, `confirm`, `prompt`, stacking), toasts,
+     combo-box, date-picker and time-picker (calendar math in plain Rust,
+     English and German language tables)
+   - the second widget pack: toolbar (roving focus, exclusive groups, an
+     overflow menu, tooltips at the side of vertical ones), tabs (scroll
+     arrows, a sliding indicator, closable), accordion (bodies slide with
+     `height: auto` transitions), radio groups and segmented controls,
+     progress and spinner, breadcrumbs (collapse into a menu), search
+     field (debounced) and password field. They share one roving focus
+     helper, one fitting helper for bars with an overflow button, the
+     popup list of menus, and the tooltip code.
    - C, Rust, Python and C++ bindings generated from the spec
 
 **Next:**
@@ -1101,6 +1218,17 @@ also opens the viewer.
 5. **Data-heavy widgets**: the reflection-generated inspector, timeline
    and curve editor. The virtualized tree (`tree-view`, the modeler's
    outliner) is done.
+   The data grid (`data-grid`, a native widget that paints its cells; see
+   docs/guide/data-grid.md) is done too.
+   The inspector is done as well: `property-grid` (docs/guide/widgets.md)
+   shows a `PropertySchema` (categories with typed fields; built in code,
+   from C with `rfSetPropertySchema`, or made from a node type's
+   reflection data, where properties carry an optional category). Its
+   editors are the rf-widgets widgets. Rows are empty nodes until they come
+   into view, so 500 fields build in about 0.2 ms. The grid never changes
+   app objects: it sends change events in two steps (a live preview while
+   dragging, one commit at the end), so the app owns undo. The modeler's
+   Properties panel is a property grid.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan

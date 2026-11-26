@@ -9,8 +9,28 @@
 //! a whole number of device pixels. Heavy lines are twice as thick as light
 //! ones. Straight lines and blocks are filled rectangles (no antialiasing
 //! seams); arcs, diagonals and Powerline triangles are paths.
+//!
+//! Underlines (single, double, curly, dotted, dashed) and strikethrough
+//! are drawn here too, snapped the same way, in their own color.
 
 use renderfi::canvas::Drawing;
+use rf_term::UnderlineStyle;
+
+/// A line under or through cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Underline(UnderlineStyle),
+    Strike,
+}
+
+/// A line over `cells` cells from column `col`, in `color`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineRun {
+    pub col: usize,
+    pub cells: usize,
+    pub color: u32,
+    pub kind: LineKind,
+}
 
 /// True for characters this module draws.
 pub fn is_drawn(c: char) -> bool {
@@ -28,6 +48,8 @@ pub struct RowGeometry {
     pub scale: f32,
     /// A light line, device pixels (heavy is twice that).
     pub light: f32,
+    /// The text's baseline from the row's top, logical pixels.
+    pub baseline: f32,
 }
 
 /// Arms of a box drawing character: left, right, up, down; 0 none,
@@ -104,16 +126,21 @@ impl Shapes {
 }
 
 /// Draw the cells of one row: (column, character, color) for each drawn
-/// character. Coordinates in `d` are logical pixels from the row's corner.
-pub fn draw_row(d: &mut Drawing, cells: &[(usize, char, u32)], g: &RowGeometry) {
+/// character, and the lines. Coordinates in `d` are logical pixels from
+/// the row's corner.
+pub fn draw_row(d: &mut Drawing, cells: &[(usize, char, u32)], lines: &[LineRun], g: &RowGeometry) {
     let s = g.scale;
     let mut shapes = Shapes::default();
     let y0 = (g.origin.1 * s).round();
     let y1 = ((g.origin.1 + g.cell_h) * s).round();
+    let x = |col: usize| ((g.origin.0 + col as f32 * g.cell_w) * s).round();
+    let light = g.light.max(1.0).round();
     for &(col, ch, color) in cells {
-        let x0 = ((g.origin.0 + col as f32 * g.cell_w) * s).round();
-        let x1 = ((g.origin.0 + (col + 1) as f32 * g.cell_w) * s).round();
-        draw_cell(&mut shapes, Cell { x0, x1, y0, y1 }, ch, color, g.light.max(1.0).round());
+        draw_cell(&mut shapes, Cell { x0: x(col), x1: x(col + 1), y0, y1 }, ch, color, light);
+    }
+    let baseline = ((g.origin.1 + g.baseline) * s).round();
+    for l in lines {
+        draw_line(&mut shapes, l, (x(l.col), x(l.col + l.cells)), (y0, y1), baseline, light, (g.cell_w * s).round());
     }
     // device pixels to the row's logical coordinates
     let (ox, oy) = g.origin;
@@ -151,6 +178,66 @@ pub fn draw_row(d: &mut Drawing, cells: &[(usize, char, u32)], g: &RowGeometry) 
             emit(d, sh);
         }
         d.stroke(*color, width / s);
+    }
+}
+
+/// One underline or strikethrough from `x0` to `x1` in a row `y0..y1`
+/// (device pixels). `t` is the line width, `cell` a cell's width.
+fn draw_line(out: &mut Shapes, l: &LineRun, (x0, x1): (f32, f32), (y0, y1): (f32, f32), baseline: f32, t: f32, cell: f32) {
+    let c = l.color;
+    let style = match l.kind {
+        LineKind::Strike => {
+            let (a, b) = center(y0, y1, t);
+            out.rect(c, x0, a, x1, b);
+            return;
+        }
+        LineKind::Underline(s) => s,
+    };
+    // the room each style needs under its top
+    let room = match style {
+        UnderlineStyle::Double => 3.0 * t,
+        UnderlineStyle::Curly => 3.0 * t,
+        _ => t,
+    };
+    let top = (baseline + t).min(y1 - room).max(y0);
+    match style {
+        UnderlineStyle::Single => out.rect(c, x0, top, x1, top + t),
+        UnderlineStyle::Double => {
+            out.rect(c, x0, top, x1, top + t);
+            out.rect(c, x0, top + 2.0 * t, x1, top + 3.0 * t);
+        }
+        UnderlineStyle::Dotted => {
+            // square dots with gaps as wide, starting at each cell's left edge
+            let mut x = x0;
+            while x < x1 {
+                out.rect(c, x, top, (x + t).min(x1), top + t);
+                x += 2.0 * t;
+            }
+        }
+        UnderlineStyle::Dashed => {
+            // one dash per cell, a gap of a third of the cell
+            let mut x = x0;
+            while x < x1 {
+                let gap = (cell / 3.0).round().max(1.0);
+                out.rect(c, x, top, (x + cell - gap).min(x1), top + t);
+                x += cell;
+            }
+        }
+        UnderlineStyle::Curly => {
+            // a wave, one period per cell, stroked
+            let amp = t;
+            let mid = top + amp + t / 2.0;
+            let mut segs = Vec::new();
+            let mut x = x0;
+            while x < x1 {
+                let w = cell.min(x1 - x).max(1.0);
+                let q = w / 4.0;
+                segs.push([(x + q * 0.55, mid - amp), (x + q * 1.45, mid - amp), (x + 2.0 * q, mid)]);
+                segs.push([(x + q * 2.55, mid + amp), (x + q * 3.45, mid + amp), (x + w, mid)]);
+                x += w;
+            }
+            out.stroke(c, t, Shape::Curve((x0, mid), segs));
+        }
     }
 }
 

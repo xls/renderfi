@@ -16,6 +16,8 @@
 //! ```
 
 mod access;
+mod assets;
+mod pool;
 pub mod canvas;
 mod animate;
 mod builder;
@@ -27,10 +29,12 @@ mod input;
 mod images;
 mod markup;
 pub mod native;
+pub mod schema;
 mod targets;
 mod vectors;
 
 pub use access::AccessNode;
+pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, HttpAssets, assets_from_env, is_url, normalize_path};
 pub use builder::{Builder, NodeRef};
 pub use data::{DataSender, Row};
 pub use frame::{FrameStats, NodeLayout};
@@ -105,6 +109,10 @@ pub struct Ui {
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
     native: std::cell::RefCell<native::NativeStore>,
+    /// Property schemas by name (schema.rs).
+    schemas: schema::Schemas,
+    /// Asset files: sources, requests, hot reload (assets/).
+    assets: assets::Assets,
 }
 
 impl Ui {
@@ -139,6 +147,8 @@ impl Ui {
             started: std::time::Instant::now(),
             rendered: None,
             native: Default::default(),
+            schemas: Default::default(),
+            assets: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();
@@ -320,11 +330,12 @@ impl Ui {
     /// On parse errors nothing changes.
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
         let sheet = rf_markup::parse_stylesheet(css)?;
-        self.put_stylesheet(name, sheet);
+        self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
         Ok(())
     }
 
     pub fn remove_stylesheet(&mut self, name: &str) {
+        self.assets.sheets.remove(name);
         let before = self.sheets.len();
         self.sheets.retain(|(n, _)| n != name);
         if self.sheets.len() != before {
@@ -454,6 +465,7 @@ impl Ui {
         rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
+        self.assets_before_update(); // files that arrived or changed (assets/)
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
         drop(apply);
@@ -474,11 +486,17 @@ impl Ui {
         rf_trace::counter!("nodes", stats.nodes);
         rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
         rf_trace::counter!("relayout", stats.relayout as u8);
+        // images that nodes want and that are not registered: from the assets
+        if !self.frame.missing.is_empty() && self.assets_after_update() {
+            return self.update(width, height);
+        }
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
         }
         self.edit_autoscroll();
+        self.sync_scopes(); // focus scopes (input.rs): modal nodes that opened or closed
+        self.input.focus_seen = self.input.focused;
         stats
     }
 
@@ -501,6 +519,9 @@ impl Ui {
     /// last render. Event loops call this to skip frames that would look the same.
     pub fn needs_render(&mut self, width: f32, height: f32) -> bool {
         self.update(width, height);
+        if self.is_holding() {
+            return false; // hold_render_for_styles: stylesheets still loading
+        }
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
@@ -533,7 +554,14 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream })
+        let e = self.input.edit?;
+        if self.is_password(e.node) {
+            // the layout holds one dot per character
+            let text = self.ctx.get_set(e.node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
+            let at = |i| frame::mask_offset(text, i);
+            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false });
+        }
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
