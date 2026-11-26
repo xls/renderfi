@@ -39,6 +39,8 @@ rf-markdown = { path = "../rf-markdown" }
 rf-math = { path = "../rf-math" }
 # The guide's code editor section adds a grammar.
 rf-syntax = { path = "../rf-syntax" }
+# ... and its language server section uses rf-lsp.
+rf-lsp = { path = "../rf-lsp" }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }

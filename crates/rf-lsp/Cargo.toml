@@ -1,0 +1,23 @@
+[package]
+name = "rf-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A Language Server Protocol client for the renderfi code editor (no dependencies outside the workspace)"
+
+[dependencies]
+rf-util = { path = "../rf-util" }
+renderfi = { path = "../renderfi" }
+rf-widgets = { path = "../rf-widgets" }
+rf-syntax = { path = "../rf-syntax" }
+
+# A fake language server that answers from a script, for the tests. It is
+# a binary so the tests can start it as a child process, as a real server.
+[[bin]]
+name = "rf-lsp-fake-server"
+path = "fake/server.rs"
+test = false
+doc = false
+
+[dev-dependencies]
+rf-testkit = { path = "../rf-testkit" }

@@ -9,9 +9,11 @@ dependencies = [
  "renderfi",
  "rf-app",
  "rf-bundle",
+ "rf-lsp",
  "rf-platform",
  "rf-syntax",
  "rf-testkit",
+ "rf-util",
  "rf-widgets",
 ]
 
@@ -69,6 +71,7 @@ dependencies = [
  "rf-http",
  "rf-image",
  "rf-layout",
+ "rf-lsp",
  "rf-markdown",
  "rf-markup",
  "rf-math",
@@ -131,6 +134,7 @@ name = "rf-capi"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-lsp",
  "rf-trace",
  "rf-util",
  "rf-widgets",
@@ -189,6 +193,17 @@ name = "rf-layout"
 version = "0.1.0"
 dependencies = [
  "rf-util",
+]
+
+[[package]]
+name = "rf-lsp"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-syntax",
+ "rf-testkit",
+ "rf-util",
+ "rf-widgets",
 ]
 
 [[package]]
@@ -295,6 +310,7 @@ dependencies = [
  "rf-image",
  "rf-text",
  "rf-trace",
+ "rf-util",
 ]
 
 [[package]]
@@ -321,6 +337,9 @@ dependencies = [
 [[package]]
 name = "rf-trace"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-util"

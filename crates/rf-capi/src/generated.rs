@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, c_void};
 
-pub const RF_HEADER_VERSION: u32 = 0x00002001; // 0.2.1
+pub const RF_HEADER_VERSION: u32 = 0x00002002; // 0.2.2
 
 /// 0 = false, 1 = true
 pub type RfBool32 = u32;
@@ -1066,6 +1066,8 @@ pub const RF_CODE_EVENT_SIGNATURE: RfCodeEventType = 11;
 pub const RF_CODE_EVENT_DEFINITION: RfCodeEventType = 12;
 /// The marker column was clicked on line (toggle a breakpoint).
 pub const RF_CODE_EVENT_GUTTER_CLICK: RfCodeEventType = 13;
+/// An item of the completion list went in: offset is its index in the list.
+pub const RF_CODE_EVENT_COMPLETION_ACCEPTED: RfCodeEventType = 14;
 
 /// A place in a code editor's text: line (from 0) and byte column.
 #[repr(C)]
@@ -1145,6 +1147,9 @@ pub struct RfCodeEvent {
     pub text: *const c_char,
     pub textLength: usize,
 }
+
+/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
+pub type RfWakeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 pub type PFN_rfGetApiVersion = unsafe extern "C" fn() -> u32;
 pub type PFN_rfCreateContext = unsafe extern "C" fn(*const RfContextCreateInfo, *mut RfContext) -> RfResult;
@@ -1287,6 +1292,11 @@ pub type PFN_rfCodeEditorFold = unsafe extern "C" fn(RfContext, RfNode, u32, RfB
 pub type PFN_rfCodeEditorPaste = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
 pub type PFN_rfCodeEditorApplyEdits = unsafe extern "C" fn(RfContext, RfNode, *const RfCodeTextEdit, u32) -> RfResult;
 pub type PFN_rfCodeEditorNextEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfCodeEvent) -> RfResult;
+pub type PFN_rfLanguageServerConfigure = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
+pub type PFN_rfLanguageServerSetWakeCallback = unsafe extern "C" fn(RfContext, RfWakeFn, *mut c_void) -> RfResult;
+pub type PFN_rfCodeEditorStartLanguageServer = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize) -> RfResult;
+pub type PFN_rfCodeEditorStopLanguageServer = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfCodeEditorGetLanguageServerStatus = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
 
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
@@ -1434,6 +1444,11 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfCodeEditorPaste = rfCodeEditorPaste;
         const _: $crate::generated::PFN_rfCodeEditorApplyEdits = rfCodeEditorApplyEdits;
         const _: $crate::generated::PFN_rfCodeEditorNextEvent = rfCodeEditorNextEvent;
+        const _: $crate::generated::PFN_rfLanguageServerConfigure = rfLanguageServerConfigure;
+        const _: $crate::generated::PFN_rfLanguageServerSetWakeCallback = rfLanguageServerSetWakeCallback;
+        const _: $crate::generated::PFN_rfCodeEditorStartLanguageServer = rfCodeEditorStartLanguageServer;
+        const _: $crate::generated::PFN_rfCodeEditorStopLanguageServer = rfCodeEditorStopLanguageServer;
+        const _: $crate::generated::PFN_rfCodeEditorGetLanguageServerStatus = rfCodeEditorGetLanguageServerStatus;
     };
 }
 
@@ -1461,6 +1476,7 @@ macro_rules! rf_proc_table {
             ("rfChildrenPlace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlace, unsafe extern "C" fn()>(rfChildrenPlace) })),
             ("rfCodeEditorApplyEdits", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorApplyEdits, unsafe extern "C" fn()>(rfCodeEditorApplyEdits) })),
             ("rfCodeEditorFold", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorFold, unsafe extern "C" fn()>(rfCodeEditorFold) })),
+            ("rfCodeEditorGetLanguageServerStatus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorGetLanguageServerStatus, unsafe extern "C" fn()>(rfCodeEditorGetLanguageServerStatus) })),
             ("rfCodeEditorGetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorGetText, unsafe extern "C" fn()>(rfCodeEditorGetText) })),
             ("rfCodeEditorNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorNextEvent, unsafe extern "C" fn()>(rfCodeEditorNextEvent) })),
             ("rfCodeEditorPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorPaste, unsafe extern "C" fn()>(rfCodeEditorPaste) })),
@@ -1470,6 +1486,8 @@ macro_rules! rf_proc_table {
             ("rfCodeEditorSetLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetLanguage, unsafe extern "C" fn()>(rfCodeEditorSetLanguage) })),
             ("rfCodeEditorSetMarkers", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetMarkers, unsafe extern "C" fn()>(rfCodeEditorSetMarkers) })),
             ("rfCodeEditorSetText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorSetText, unsafe extern "C" fn()>(rfCodeEditorSetText) })),
+            ("rfCodeEditorStartLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorStartLanguageServer, unsafe extern "C" fn()>(rfCodeEditorStartLanguageServer) })),
+            ("rfCodeEditorStopLanguageServer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorStopLanguageServer, unsafe extern "C" fn()>(rfCodeEditorStopLanguageServer) })),
             ("rfCommitTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCommitTransaction, unsafe extern "C" fn()>(rfCommitTransaction) })),
             ("rfCreateContext", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateContext, unsafe extern "C" fn()>(rfCreateContext) })),
             ("rfCreateNode", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCreateNode, unsafe extern "C" fn()>(rfCreateNode) })),
@@ -1515,6 +1533,8 @@ macro_rules! rf_proc_table {
             ("rfInput", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInput, unsafe extern "C" fn()>(rfInput) })),
             ("rfInsertChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInsertChild, unsafe extern "C" fn()>(rfInsertChild) })),
             ("rfIntern", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfIntern, unsafe extern "C" fn()>(rfIntern) })),
+            ("rfLanguageServerConfigure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerConfigure, unsafe extern "C" fn()>(rfLanguageServerConfigure) })),
+            ("rfLanguageServerSetWakeCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerSetWakeCallback, unsafe extern "C" fn()>(rfLanguageServerSetWakeCallback) })),
             ("rfLoadComponents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadComponents, unsafe extern "C" fn()>(rfLoadComponents) })),
             ("rfLoadComponentsFile", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadComponentsFile, unsafe extern "C" fn()>(rfLoadComponentsFile) })),
             ("rfLoadImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLoadImage, unsafe extern "C" fn()>(rfLoadImage) })),
@@ -1732,6 +1752,11 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfCodeEditorPaste", "owner"),
     ("rfCodeEditorApplyEdits", "owner"),
     ("rfCodeEditorNextEvent", "owner"),
+    ("rfLanguageServerConfigure", "owner"),
+    ("rfLanguageServerSetWakeCallback", "owner"),
+    ("rfCodeEditorStartLanguageServer", "owner"),
+    ("rfCodeEditorStopLanguageServer", "owner"),
+    ("rfCodeEditorGetLanguageServerStatus", "owner"),
 ];
 
 /// The struct layouts of spec/renderfi.abi, checked at compile time.

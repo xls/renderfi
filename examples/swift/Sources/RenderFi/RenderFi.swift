@@ -4,7 +4,7 @@
 @_exported import CRenderFi
 
 /// The version of the header this wrapper was made from (RF_HEADER_VERSION).
-public let headerVersion: UInt32 = 0x00002001 // 0.2.1
+public let headerVersion: UInt32 = 0x00002002 // 0.2.2
 
 /// Result codes. Negative values are errors.
 public enum ResultCode: Int32 {
@@ -518,6 +518,8 @@ public enum CodeEventType: Int32 {
     case definition = 12
     /// The marker column was clicked on line (toggle a breakpoint).
     case gutterClick = 13
+    /// An item of the completion list went in: offset is its index in the list.
+    case completionAccepted = 14
     /// The C value, for the C functions.
     public var c: RfCodeEventType { RfCodeEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -585,6 +587,9 @@ extension RfAction {
 
 /// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call.
 public typealias NodesDestroyedHandler = (UnsafePointer<RfDestroyedNode>?, UInt32) -> Void
+
+/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it.
+public typealias WakeHandler = () -> Void
 
 /// One UI runtime (an RfContext). Made on the thread that owns it.
 public final class Context {
@@ -1304,6 +1309,45 @@ public final class Context {
         let res__ = try check(rfCodeEditorNextEvent(handle, node.handle, &pEvent_), "rfCodeEditorNextEvent")
         _ = res__
         return pEvent_
+    }
+
+    /// Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where).
+    @discardableResult public func languageServerConfigure(_ configPath: String, _ workspace: String) throws -> Int32 {
+        let configPath_ = Array(configPath.utf8CString)
+        let workspace_ = Array(workspace.utf8CString)
+        let res__ = try check(rfLanguageServerConfigure(handle, configPath_, configPath_.count - 1, workspace_, workspace_.count - 1), "rfLanguageServerConfigure")
+        return res__
+    }
+
+    /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
+    @discardableResult public func languageServerSetWakeCallback(_ callback: WakeHandler?) throws -> Int32 {
+        let callback_box = callback.map { CallbackBox($0) }
+        let callback_c: RfWakeFn = { u,  in Unmanaged<CallbackBox<WakeHandler>>.fromOpaque(u!).takeUnretainedValue().fn() }
+        let res__ = try check(rfLanguageServerSetWakeCallback(handle, callback_box == nil ? nil : callback_c, callback_box.map { Unmanaged.passUnretained($0).toOpaque() }), "rfLanguageServerSetWakeCallback")
+        callbacks["rfLanguageServerSetWakeCallback"] = callback_box
+        return res__
+    }
+
+    /// Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found).
+    @discardableResult public func codeEditorStartLanguageServer(_ node: Node, _ path: String) throws -> Int32 {
+        let path_ = Array(path.utf8CString)
+        let res__ = try check(rfCodeEditorStartLanguageServer(handle, node.handle, path_, path_.count - 1), "rfCodeEditorStartLanguageServer")
+        return res__
+    }
+
+    /// The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it.
+    @discardableResult public func codeEditorStopLanguageServer(_ node: Node) throws -> Int32 {
+        let res__ = try check(rfCodeEditorStopLanguageServer(handle, node.handle), "rfCodeEditorStopLanguageServer")
+        return res__
+    }
+
+    /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function.
+    public func codeEditorGetLanguageServerStatus(_ node: Node) throws -> String {
+        var pText_: UnsafePointer<CChar>? = nil
+        var pText_n = 0
+        let res__ = try check(rfCodeEditorGetLanguageServerStatus(handle, node.handle, &pText_, &pText_n), "rfCodeEditorGetLanguageServerStatus")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pText_, count: pText_n), as: UTF8.self)
     }
 
 }

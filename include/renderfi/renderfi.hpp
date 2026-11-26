@@ -258,6 +258,16 @@ public:
     RfResult codeEditorApplyEdits(RfNode node, const RfCodeTextEdit* pEdits, uint32_t editCount) { return check(ctx_, rfCodeEditorApplyEdits(ctx_, node, pEdits, editCount), "rfCodeEditorApplyEdits"); }
     /// Take the next event of a code editor, or RF_EMPTY. Call it when one of its on-* actions arrives.
     RfCodeEvent codeEditorNextEvent(RfNode node) { RfCodeEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_CODE_EVENT; check(ctx_, rfCodeEditorNextEvent(ctx_, node, &pEvent), "rfCodeEditorNextEvent"); return pEvent; }
+    /// Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where).
+    RfResult languageServerConfigure(std::string_view configPath, std::string_view workspace) { return check(ctx_, rfLanguageServerConfigure(ctx_, configPath.data(), configPath.size(), workspace.data(), workspace.size()), "rfLanguageServerConfigure"); }
+    /// Set the callback that wakes the event loop when a language server sent something (then call rfUpdate). NULL removes it. Without it, call rfUpdate now and then (every 50 ms) while servers run.
+    RfResult languageServerSetWakeCallback(RfWakeFn callback, void* userData) { return check(ctx_, rfLanguageServerSetWakeCallback(ctx_, callback, userData), "rfLanguageServerSetWakeCallback"); }
+    /// Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found).
+    RfResult codeEditorStartLanguageServer(RfNode node, std::string_view path) { return check(ctx_, rfCodeEditorStartLanguageServer(ctx_, node, path.data(), path.size()), "rfCodeEditorStartLanguageServer"); }
+    /// The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it.
+    RfResult codeEditorStopLanguageServer(RfNode node) { return check(ctx_, rfCodeEditorStopLanguageServer(ctx_, node), "rfCodeEditorStopLanguageServer"); }
+    /// The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function.
+    std::string_view codeEditorGetLanguageServerStatus(RfNode node) { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfCodeEditorGetLanguageServerStatus(ctx_, node, &pText, &pTextLength), "rfCodeEditorGetLanguageServerStatus"); return std::string_view(pText, pTextLength); }
 
 private:
     RfContext ctx_ = nullptr;

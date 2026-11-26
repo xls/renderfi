@@ -64,6 +64,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Rich text editor (styled spans, lists, links, embeds) | planned |
 | Native widgets can transform and fade the children they place (`Children::place_with`); `<carousel>` widget and a custom-carousel guide example | planned (with effect layers) |
 | Code editor (syntax highlighting, gutters, folding, multi-cursor, minimap, find, editor services): `rf_widgets::code`, `rf-syntax` | done |
+| Language servers for the code editor (LSP client: diagnostics, completion, hover, signatures, definitions, references, semantic tokens, inlay hints, format, rename, code actions; restarts after crashes; C API): `rf-lsp`, the `code` app opens a folder | done (drawing inlay hints and snippet placeholders later) |
 | Markdown viewer | planned |
 | Charts (line, bar, area, scatter, pie on canvas; large data downsampling) | planned |
 | Spell checking (Hunspell via syslib, Windows spell checker, NSSpellChecker) | later |

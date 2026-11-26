@@ -193,11 +193,11 @@ The format is described in `rf_syntax::grammar`; the built-in files are in `crat
 
 ## Editor services
 
-Everything a language server gives goes through the editor's API, so an LSP client (such as `rf-lsp`) plugs in without changes to the editor. The editor asks with events; the app answers.
+Everything a language server gives goes through the editor's API, so an LSP client plugs in without changes to the editor: `rf-lsp` does (see [Language servers](#language-servers)). The editor asks with events; the app answers.
 
 | the editor sends | the app answers with |
 |---|---|
-| `CodeEvent::Completion { offset, trigger }`: a word started, a trigger character, or Ctrl+Space | `code::set_completions`: items with a label, kind (the icon), detail, insert text and filter text, and the range they replace. Typing goes on filtering the list (fuzzy); Enter or Tab puts the item in |
+| `CodeEvent::Completion { offset, trigger }`: a word started, a trigger character, or Ctrl+Space | `code::set_completions`: items with a label, kind (the icon), detail, insert text and filter text, and the range they replace (the list's, or the item's own: `replace_start`, `replace_after`). Typing goes on filtering the list (fuzzy); Enter or Tab puts the item in and sends `CodeEvent::CompletionAccepted { index }` |
 | `CodeEvent::Hover { offset }`: the pointer rests | `code::set_hover(range, text)`: shown in a tooltip, with the diagnostics there |
 | `CodeEvent::Signature { offset, trigger }`: `(` or `,` was typed | `code::set_signature`: the signature with the current parameter in color |
 | `CodeEvent::Definition { offset }`: Alt+click (or Ctrl+click) or F12 | `code::go_to_line` or `code::set_selections` on the definition |
@@ -256,6 +256,141 @@ pub fn format_document(ui: &mut Ui, src: NodeId) {
 ```
 
 Inlay hints are kept and moved with edits, but not drawn yet.
+
+## Language servers
+
+`rf-lsp` connects editors to language servers: programs such as rust-analyzer or clangd that know a language. A server gives diagnostics, completion, hover text, signature help, definitions, references, semantic colors, inlay hints, formatting, rename and fixes ("code actions"). The client speaks the Language Server Protocol (LSP) with each server and puts the answers into the editors through the `code::` functions above.
+
+```rust
+// from: crates/renderfi/examples/guide_code.rs#code-lsp
+/// Language servers for the editors of an app (rf-lsp). The config has
+/// the built-in servers (used when their program is on PATH), then the
+/// app's `lsp.toml`, then the folder's `.lsp.toml`.
+pub fn start_servers(folder: &Path, wake: impl Fn() + Send + Sync + 'static) -> Lsp {
+    let (config, problems) = Config::load("my-editor", Some(folder));
+    for p in problems {
+        eprintln!("{p}");
+    }
+    let mut lsp = Lsp::new(config);
+    lsp.add_folder(folder);
+    // a server answered on another thread: wake the event loop
+    // (rf_platform::Waker::wake), then call after_frame
+    lsp.set_wake_callback(wake);
+    lsp
+}
+
+/// A file is in the editor (from `ui.load_file`): its server gets it.
+/// False when no server takes its language.
+pub fn file_loaded(ui: &mut Ui, lsp: &mut Lsp, src: NodeId, file: &Path, text: &str) -> bool {
+    code::set_text(ui, src, text);
+    lsp.open(ui, src, file)
+}
+
+/// Every editor action: the events go to the server first. It sends the
+/// changes and takes the requests it can answer.
+pub fn on_editor_action(ui: &mut Ui, lsp: &mut Lsp, src: NodeId) {
+    for event in code::take_events(ui, src) {
+        if !lsp.handle(ui, src, &event) {
+            language_service(ui, src, &event);
+        }
+    }
+}
+
+/// After each frame (and when the wake callback ran): the answers go into
+/// the editors; the app does what only it can do.
+pub fn after_frame(ui: &mut Ui, lsp: &mut Lsp, status: &mut String) {
+    lsp.update(ui);
+    for event in lsp.take_events() {
+        match event {
+            // a definition in a file that is not open: open it in a tab,
+            // and when it is in, `lsp.reveal(ui, tab_editor, &place)`
+            LspEvent::Show(place) => *status = format!("open {}", place.path.display()),
+            LspEvent::Message { text, .. } => *status = text,
+            _ => {}
+        }
+    }
+}
+```
+
+What goes where:
+
+| the user | the client | the server's answer goes to |
+|---|---|---|
+| types | `didChange` with the changed ranges, one message per update for all changes | |
+| saves (Ctrl+S) | `didSave` | |
+| a word starts, `.`, Ctrl+Space | `completion` | the completion list. Each item replaces its own range. When an item goes in, `resolve` gets its imports |
+| rests the pointer | `hover` | the tooltip |
+| types `(` or `,` | `signatureHelp` | the signature popup |
+| Alt+click, F12 | `definition` | the selection, or `LspEvent::Show` for another file |
+| `lsp.goto(.., Goto::References)` (or `Declaration`, `TypeDefinition`) | `references` | `LspEvent::Locations` |
+| `lsp.format` | `formatting` (or `rangeFormatting` for a selection) | the text, as one undo step |
+| `lsp.prepare_rename`, then `lsp.rename` | `prepareRename`, `rename` | `LspEvent::RenameReady`, then every open file the rename touches (one undo step each) |
+| `lsp.code_actions`, then `lsp.apply_code_action` | `codeAction`, `codeAction/resolve` | `LspEvent::CodeActions`, then the edits |
+| | | diagnostics (`publishDiagnostics`), semantic tokens (whole, then deltas) and inlay hints. The editor keeps the hints but does not draw them yet |
+
+`lsp.status_text(editor)` is the state of the editor's server in a few words, such as `rust-analyzer: indexing 40%`, for a status bar. `LspEvent::Status` says it changed. Messages of a server (`window/showMessage`) come as `LspEvent::Message`.
+
+### Nothing waits
+
+- Each server is a child process (`std::process`). Worker threads write to its input, read its output and parse the JSON. The UI thread only builds small messages and applies answers.
+- An answer for an old text is dropped: a hover after typing, signature help, semantic tokens. A request that is no longer wanted is cancelled (`$/cancelRequest`): a second completion request cancels the first.
+- Completion shows something at once. At the same word, the last list shows before the server answers. A new word (not after `.` or `::`) shows the last list of names. The server's answer then replaces the list. Typing filters the list in the editor. The server is asked again only when it said that its list is incomplete.
+- Columns: the client asks for UTF-8 columns, which are the editor's own. When a server only counts UTF-16, the client converts with the editor's helpers.
+- A server can end without being asked (a crash). It then starts again after 0.5 s. Each crash in a row doubles the wait, up to 30 s. The new process gets the open files again. After 6 crashes in a row, the server stays off (`State::Failed`).
+
+Measured on a Ryzen in release mode:
+
+- A typed character and its `didChange` cost 12 µs on the UI thread. This is the same in a file of 100,000 lines and in a small file.
+- From Ctrl+Space to the list on screen: 2 ms with the test server.
+- clangd answers a hover in 2 ms. It sends the first diagnostics of a small file 65 ms after the file opens.
+
+### Which server runs
+
+The built-in servers:
+
+| server | languages |
+|---|---|
+| rust-analyzer | Rust |
+| clangd | C, C++, Objective-C |
+| pyright, then pylsp | Python |
+| typescript-language-server | TypeScript, JavaScript |
+| vscode-css-language-server | CSS, SCSS, Less |
+| vscode-json-language-server | JSON |
+| glsl_analyzer | GLSL |
+
+If a server's program is not on `PATH`, the server does not run. The file's extension picks the language.
+
+`Config::load(app, folder)` reads `lsp.toml` from the app's settings folder (`~/.config/APP` on Linux, `%APPDATA%\APP` on Windows, `~/Library/Application Support/APP` on macOS) and then `.lsp.toml` from the folder:
+
+```toml
+# a server of your own (servers from files come before the built-in ones)
+[server.my-glsl]
+command = "/opt/glsl/bin/server"
+args = ["--stdio"]
+languages = ["glsl"]
+# JSON: the initializationOptions of initialize
+options = {"strict": true}
+# JSON: what workspace/configuration answers
+settings = {"glsl": {"version": 460}}
+
+# turn a built-in server off
+[server.pylsp]
+enabled = false
+
+# more file extensions for a language
+[extensions]
+shader = "glsl"
+```
+
+The folder's file can change `languages`, `options`, `settings` and `enabled`, but not `command` or `args`: opening a folder never runs a program that the folder names.
+
+### The code app
+
+`cargo run --release -p code -- FOLDER` opens a folder with language servers: a file tree, tabs, live diagnostics, completion, hover, F12 (a definition in another file opens in a tab, through `Ui::load_file`), References, Rename, Format and Fixes in the tool bar, and the server's state in the status bar. Without a folder it shows the sample project in the binary, with the word-list service.
+
+### From C
+
+`rfLanguageServerConfigure` reads a config file and sets the workspace folder, `rfLanguageServerSetWakeCallback` wakes your event loop, `rfCodeEditorStartLanguageServer` gives an editor's file to its server and `rfCodeEditorStopLanguageServer` takes it back. `rfCodeEditorNextEvent` gives each event to the server too, and `rfUpdate` applies the answers. `rfCodeEditorGetLanguageServerStatus` is the text for a status bar. Definitions in other files, references, rename, format and fixes are Rust only for now.
 
 ## Big files
 

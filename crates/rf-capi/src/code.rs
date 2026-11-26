@@ -25,7 +25,7 @@ thread_local! {
 }
 
 /// Run `f` with the Ui of the context, for a code editor node.
-fn with_editor(context: RfContext, node: RfNode, f: impl FnOnce(&mut Ui, NodeId) -> RfResult) -> RfResult {
+pub(crate) fn with_editor(context: RfContext, node: RfNode, f: impl FnOnce(&mut Ui, NodeId) -> RfResult) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {
             Ok(v) => v,
@@ -191,6 +191,9 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
     }
     with_editor(context, node, |ui, n| {
         let new = code::take_events(ui, n);
+        for ev in &new {
+            crate::lsp::handle(context, ui, n, ev);
+        }
         QUEUES.with(|q| {
             let mut q = q.borrow_mut();
             let e = q.entry((context as usize, node)).or_default();
@@ -248,6 +251,10 @@ pub unsafe extern "C" fn rfCodeEditorNextEvent(context: RfContext, node: RfNode,
                 CodeEvent::Definition { offset } => {
                     out.r#type = RF_CODE_EVENT_DEFINITION;
                     out.offset = *offset as u64;
+                }
+                CodeEvent::CompletionAccepted { index } => {
+                    out.r#type = RF_CODE_EVENT_COMPLETION_ACCEPTED;
+                    out.offset = *index as u64;
                 }
                 CodeEvent::GutterClick { line } => {
                     out.r#type = RF_CODE_EVENT_GUTTER_CLICK;
