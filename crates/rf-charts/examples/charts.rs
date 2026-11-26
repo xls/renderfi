@@ -137,7 +137,7 @@ fn kinds(name: &str, theme: &str) {
     let path = format!("out/charts-{name}.png");
     ui.render_to_png(path.as_ref(), w as u32, h as u32, 1.0).unwrap();
     let r = ui.layout(id(&ui, "donut")).unwrap().content;
-    ui.input(Input::PointerMove { x: r.x + r.width * 0.62, y: r.y + r.height * 0.45 });
+    ui.input(Input::PointerMove { x: r.x + r.width * 0.5 + r.height * 0.36, y: r.y + r.height * 0.55 });
     let path2 = format!("out/charts-{name}-donut-hover.png");
     ui.render_to_png(path2.as_ref(), w as u32, h as u32, 1.0).unwrap();
     for warning in ui.take_warnings() {
