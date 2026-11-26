@@ -13,6 +13,7 @@
 
 pub mod generated;
 mod native;
+mod schema;
 
 use generated::*;
 use renderfi::{Action, Atom, Row, Error, Input, Key, Kind, Length, Modifiers, NodeId, Op, PointerButton, Remote, TypeId, Ui, Value};
@@ -1376,6 +1377,7 @@ pub unsafe extern "C" fn rfTraceSave(path: *const c_char, pathLength: usize) -> 
 
 // The compiler rejects the build if any function differs from the spec.
 pub use native::*;
+pub use schema::*;
 crate::rf_check_signatures!();
 
 // Keep `c_void` referenced for the generated module on all configurations.

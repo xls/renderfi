@@ -391,6 +391,60 @@ struct RfRow "One row of a data list: a key unique in the list, and its fields."
   uint32_t fieldCount ""
 end
 
+# ---- property schemas: what an object's properties are, for a property grid ----
+
+enum RfPropertyFieldKind int32_t "What a field of a property schema holds, and so which editor a property grid gives it."
+  RF_PROPERTY_FIELD_NUMBER 0 "A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT."
+  RF_PROPERTY_FIELD_INT 1 "A whole number."
+  RF_PROPERTY_FIELD_BOOL 2 "A checkbox."
+  RF_PROPERTY_FIELD_ENUM 3 "One of `options`: a drop-down list."
+  RF_PROPERTY_FIELD_COLOR 4 "A color picker."
+  RF_PROPERTY_FIELD_TEXT 5 "A text field."
+  RF_PROPERTY_FIELD_VEC2 6 "Two numbers in one row."
+  RF_PROPERTY_FIELD_VEC3 7 "Three numbers in one row."
+  RF_PROPERTY_FIELD_VEC4 8 "Four numbers in one row."
+  RF_PROPERTY_FIELD_ANGLE 9 "A number in degrees."
+  RF_PROPERTY_FIELD_PATH 10 "A file path: a text field and a browse button."
+  RF_PROPERTY_FIELD_GROUP 11 "A nested object or an array: a row with a twirl. Fields name it as their parent."
+end
+
+flags RfPropertyFieldFlags uint32_t "Options of a field of a property schema."
+  RF_PROPERTY_FIELD_READ_ONLY_BIT 1 "Shown, but not editable."
+  RF_PROPERTY_FIELD_HIDDEN_BIT 2 "Not shown."
+  RF_PROPERTY_FIELD_SLIDER_BIT 4 "Show a number as a slider (give it a range)."
+  RF_PROPERTY_FIELD_INLINE_BIT 8 "The editor takes the whole row and shows the label itself (a checkbox with its text)."
+  RF_PROPERTY_FIELD_COLLAPSED_BIT 16 "On the first field of a category: the category starts closed."
+end
+
+struct RfPropertyField "One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs."
+  const char* id "The name the app uses for the property. Unique in the schema."
+  size_t idLength ""
+  const char* label "Shown in the label column."
+  size_t labelLength ""
+  const char* labelKey "Language key of the label, or NULL."
+  size_t labelKeyLength ""
+  const char* category "Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent."
+  size_t categoryLength ""
+  const char* parent "The id of the GROUP field this field is inside (given earlier in the array), or NULL."
+  size_t parentLength ""
+  RfPropertyFieldKind kind ""
+  RfPropertyFieldFlags flags ""
+  double minValue "Smallest number. No limits when minValue >= maxValue."
+  double maxValue "Largest number."
+  double step "Change per arrow or key press. 0: the default of the kind."
+  int32_t precision "Digits after the point. Negative: the default of the kind."
+  const char* unit "Text after a number, like ' m', or NULL."
+  size_t unitLength ""
+  const char* options "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."
+  size_t optionsLength ""
+  RfValue defaultValue "The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default."
+  const char* visibleWhen "The id of another field: this field shows only while that one has visibleValue. NULL: always."
+  size_t visibleWhenLength ""
+  RfValue visibleValue "See visibleWhen."
+  const char* doc "Shown as a tooltip on the row, or NULL."
+  size_t docLength ""
+end
+
 struct RfContextCreateInfo stype=RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO "Parameters for rfCreateContext."
   RfStructureType sType ""
   const void* pNext "Extension chain, NULL for now."
@@ -818,6 +872,14 @@ fn rfSetList -> RfResult thread=owner "Replace a data list; every <repeat each={
   in size_t pathLength ""
   in const RfRow* pRows len=rowCount optional ""
   in uint32_t rowCount ""
+end
+
+fn rfSetPropertySchema -> RfResult thread=owner "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust."
+  in RfContext context ""
+  in const char* name len=nameLength "The name markup uses."
+  in size_t nameLength ""
+  in const RfPropertyField* pFields len=fieldCount optional "The fields in row order. A field with a parent comes after it."
+  in uint32_t fieldCount ""
 end
 
 fn rfBind -> RfResult thread=owner "Bind a node property to a data path."

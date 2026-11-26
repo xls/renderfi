@@ -116,6 +116,8 @@ public:
     RfResult setData(std::string_view path, const RfValue* pValue) { return check(ctx_, rfSetData(ctx_, path.data(), path.size(), pValue), "rfSetData"); }
     /// Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).
     RfResult setList(std::string_view path, const RfRow* pRows, uint32_t rowCount) { return check(ctx_, rfSetList(ctx_, path.data(), path.size(), pRows, rowCount), "rfSetList"); }
+    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
+    RfResult setPropertySchema(std::string_view name, const RfPropertyField* pFields, uint32_t fieldCount) { return check(ctx_, rfSetPropertySchema(ctx_, name.data(), name.size(), pFields, fieldCount), "rfSetPropertySchema"); }
     /// Bind a node property to a data path.
     RfResult bind(RfNode node, RfAtom property, std::string_view path) { return check(ctx_, rfBind(ctx_, node, property, path.data(), path.size()), "rfBind"); }
     /// Feed an input event. Actions it triggers are read with rfNextAction.

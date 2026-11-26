@@ -324,6 +324,55 @@
       {"name": "pFields", "type": "const RfField*", "array": null, "len": "fieldCount", "doc": ""},
       {"name": "fieldCount", "type": "uint32_t", "array": null, "len": null, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfPropertyFieldKind", "type": "int32_t", "doc": "What a field of a property schema holds, and so which editor a property grid gives it.", "values": [
+      {"name": "RF_PROPERTY_FIELD_NUMBER", "value": 0, "doc": "A number: a number field, or a slider with RF_PROPERTY_FIELD_SLIDER_BIT."},
+      {"name": "RF_PROPERTY_FIELD_INT", "value": 1, "doc": "A whole number."},
+      {"name": "RF_PROPERTY_FIELD_BOOL", "value": 2, "doc": "A checkbox."},
+      {"name": "RF_PROPERTY_FIELD_ENUM", "value": 3, "doc": "One of `options`: a drop-down list."},
+      {"name": "RF_PROPERTY_FIELD_COLOR", "value": 4, "doc": "A color picker."},
+      {"name": "RF_PROPERTY_FIELD_TEXT", "value": 5, "doc": "A text field."},
+      {"name": "RF_PROPERTY_FIELD_VEC2", "value": 6, "doc": "Two numbers in one row."},
+      {"name": "RF_PROPERTY_FIELD_VEC3", "value": 7, "doc": "Three numbers in one row."},
+      {"name": "RF_PROPERTY_FIELD_VEC4", "value": 8, "doc": "Four numbers in one row."},
+      {"name": "RF_PROPERTY_FIELD_ANGLE", "value": 9, "doc": "A number in degrees."},
+      {"name": "RF_PROPERTY_FIELD_PATH", "value": 10, "doc": "A file path: a text field and a browse button."},
+      {"name": "RF_PROPERTY_FIELD_GROUP", "value": 11, "doc": "A nested object or an array: a row with a twirl. Fields name it as their parent."}
+    ]},
+    {"kind": "flags", "name": "RfPropertyFieldFlags", "type": "uint32_t", "doc": "Options of a field of a property schema.", "values": [
+      {"name": "RF_PROPERTY_FIELD_READ_ONLY_BIT", "value": 1, "doc": "Shown, but not editable."},
+      {"name": "RF_PROPERTY_FIELD_HIDDEN_BIT", "value": 2, "doc": "Not shown."},
+      {"name": "RF_PROPERTY_FIELD_SLIDER_BIT", "value": 4, "doc": "Show a number as a slider (give it a range)."},
+      {"name": "RF_PROPERTY_FIELD_INLINE_BIT", "value": 8, "doc": "The editor takes the whole row and shows the label itself (a checkbox with its text)."},
+      {"name": "RF_PROPERTY_FIELD_COLLAPSED_BIT", "value": 16, "doc": "On the first field of a category: the category starts closed."}
+    ]},
+    {"kind": "struct", "name": "RfPropertyField", "sType": null, "doc": "One field of a property schema (see rfSetPropertySchema). Zero the struct, then set what the field needs.", "fields": [
+      {"name": "id", "type": "const char*", "array": null, "len": null, "doc": "The name the app uses for the property. Unique in the schema."},
+      {"name": "idLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "label", "type": "const char*", "array": null, "len": null, "doc": "Shown in the label column."},
+      {"name": "labelLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "labelKey", "type": "const char*", "array": null, "len": null, "doc": "Language key of the label, or NULL."},
+      {"name": "labelKeyLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "category", "type": "const char*", "array": null, "len": null, "doc": "Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent."},
+      {"name": "categoryLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "parent", "type": "const char*", "array": null, "len": null, "doc": "The id of the GROUP field this field is inside (given earlier in the array), or NULL."},
+      {"name": "parentLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "kind", "type": "RfPropertyFieldKind", "array": null, "len": null, "doc": ""},
+      {"name": "flags", "type": "RfPropertyFieldFlags", "array": null, "len": null, "doc": ""},
+      {"name": "minValue", "type": "double", "array": null, "len": null, "doc": "Smallest number. No limits when minValue >= maxValue."},
+      {"name": "maxValue", "type": "double", "array": null, "len": null, "doc": "Largest number."},
+      {"name": "step", "type": "double", "array": null, "len": null, "doc": "Change per arrow or key press. 0: the default of the kind."},
+      {"name": "precision", "type": "int32_t", "array": null, "len": null, "doc": "Digits after the point. Negative: the default of the kind."},
+      {"name": "unit", "type": "const char*", "array": null, "len": null, "doc": "Text after a number, like ' m', or NULL."},
+      {"name": "unitLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "options", "type": "const char*", "array": null, "len": null, "doc": "ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL."},
+      {"name": "optionsLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "defaultValue", "type": "RfValue", "array": null, "len": null, "doc": "The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default."},
+      {"name": "visibleWhen", "type": "const char*", "array": null, "len": null, "doc": "The id of another field: this field shows only while that one has visibleValue. NULL: always."},
+      {"name": "visibleWhenLength", "type": "size_t", "array": null, "len": null, "doc": ""},
+      {"name": "visibleValue", "type": "RfValue", "array": null, "len": null, "doc": "See visibleWhen."},
+      {"name": "doc", "type": "const char*", "array": null, "len": null, "doc": "Shown as a tooltip on the row, or NULL."},
+      {"name": "docLength", "type": "size_t", "array": null, "len": null, "doc": ""}
+    ]},
     {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "doc": ""},
       {"name": "pNext", "type": "const void*", "array": null, "len": null, "doc": "Extension chain, NULL for now."},
@@ -684,6 +733,13 @@
       {"name": "pathLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "pRows", "type": "const RfRow*", "dir": "in", "len": "rowCount", "optional": true, "doc": ""},
       {"name": "rowCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetPropertySchema", "returns": "RfResult", "thread": "owner", "doc": "Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": "The name markup uses."},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pFields", "type": "const RfPropertyField*", "dir": "in", "len": "fieldCount", "optional": true, "doc": "The fields in row order. A field with a parent comes after it."},
+      {"name": "fieldCount", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfBind", "returns": "RfResult", "thread": "owner", "doc": "Bind a node property to a data path.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
