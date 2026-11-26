@@ -15,6 +15,7 @@ dependencies = [
  "rf-platform",
  "rf-profiler",
  "rf-render",
+ "rf-testkit",
  "rf-timeline",
  "rf-widgets",
 ]

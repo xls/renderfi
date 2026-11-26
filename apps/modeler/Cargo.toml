@@ -14,3 +14,5 @@ rf-timeline = { path = "../../crates/rf-timeline" }
 rf-platform = { path = "../../crates/rf-platform" }
 rf-app = { path = "../../crates/rf-app" }
 rf-profiler = { path = "../../crates/rf-profiler" }
+# RF_RECORD: write the input as a test script
+rf-testkit = { path = "../../crates/rf-testkit" }
