@@ -98,6 +98,9 @@ RF_ACTION_KEY = 11
 RF_ACTION_ENTER = 12
 RF_ACTION_LEAVE = 13
 RF_ACTION_EMIT = 14
+RF_ACTION_DROP_ENTER = 15
+RF_ACTION_DROP_LEAVE = 16
+RF_ACTION_DROP = 17
 
 RfValueType = ctypes.c_int32
 RF_VALUE_TYPE_NULL = 0
@@ -152,6 +155,7 @@ RF_DRAW_VERB_CUBIC_TO = 3
 RF_DRAW_VERB_CLOSE = 4
 RF_DRAW_VERB_FILL = 5
 RF_DRAW_VERB_STROKE = 6
+RF_DRAW_VERB_FILL_RECT = 7
 
 
 class RfDrawCommand(ctypes.Structure):
@@ -474,6 +478,13 @@ _SIGNATURES = {
     "rfFocus": (RfResult, [RfContext, RfNode]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToPng": (RfResult, [RfContext, ctypes.POINTER(RfRenderToPngInfo)]),
+    "rfTraceSetEnabled": (None, [ctypes.c_uint32]),
+    "rfTraceName": (ctypes.c_uint32, [ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfTraceBegin": (None, [ctypes.c_uint32]),
+    "rfTraceEnd": (None, []),
+    "rfTraceCounter": (None, [ctypes.c_uint32, ctypes.c_double]),
+    "rfTraceFrameMark": (None, []),
+    "rfTraceSave": (RfResult, [ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
 }
 
 def load(path):

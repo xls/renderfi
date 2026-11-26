@@ -308,6 +308,9 @@ impl TermView {
             self.family = Some(family);
         }
         let points = var(ui, "RF_TERM_FONT_SIZE", "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(9.0);
+        // plain glyph coverage by default, as other terminals draw text
+        let contrast = var(ui, "RF_TERM_TEXT_CONTRAST", "--term-text-contrast").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+        ui.set_text_contrast(contrast);
         let scale = self.images.scale;
         let mono = ui.font_set().map(|s| s.mono);
         let cell = mono.and_then(|f| crate::fonts::cell_metrics(ui, f, points, scale));

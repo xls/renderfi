@@ -7,8 +7,10 @@
 
 pub mod boxdraw;
 pub mod demo;
+pub mod dropped;
 pub mod fonts;
 pub mod images;
+pub mod termtheme;
 pub mod view;
 
 use renderfi::Ui;
@@ -50,6 +52,8 @@ impl Vterm {
     /// Make the view (the UI's root) and a terminal that fits `width x height`.
     pub fn new(ui: &mut Ui, width: f32, height: f32) -> Vterm {
         let mut view = TermView::new(ui);
+        // drops from other apps: renderfi finds this handler and asks for files or text
+        let _ = ui.set(view.root, renderfi::atoms::ON_DROP, dropped::DROP_ACTION);
         let (cols, rows) = view.layout(ui, width, height);
         let mut vt = Vterm { term: Terminal::new(cols, rows, SCROLLBACK), view, selection: None, selecting: false, focused: true, held: None, wheel_rest: 0.0, size: (cols, rows) };
         vt.update_cell_px();
@@ -106,6 +110,7 @@ impl Vterm {
 
     /// Update the nodes from the screen.
     pub fn sync(&mut self, ui: &mut Ui) -> SyncStats {
+        rf_trace::zone!("vterm.sync");
         let events = self.term.screen.take_image_events();
         if !events.is_empty() {
             self.view.images.apply_events(ui, events);
@@ -180,7 +185,7 @@ impl Vterm {
     }
 
     /// The program wants the mouse (and Shift is not held to select anyway).
-    fn reporting(&self, mods: Mods) -> bool {
+    pub fn reporting(&self, mods: Mods) -> bool {
         self.term.screen.modes.mouse != rf_term::MouseMode::Off && !mods.shift
     }
 

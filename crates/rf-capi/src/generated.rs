@@ -171,6 +171,12 @@ pub const RF_ACTION_ENTER: RfActionEvent = 12;
 pub const RF_ACTION_LEAVE: RfActionEvent = 13;
 /// Sent by a native widget (rfWidgetEmit): name and payload are the widget's
 pub const RF_ACTION_EMIT: RfActionEvent = 14;
+/// on-drop: a drag from another app or window moved onto the node
+pub const RF_ACTION_DROP_ENTER: RfActionEvent = 15;
+/// on-drop: the drag moved off the node, left the window or was dropped elsewhere
+pub const RF_ACTION_DROP_LEAVE: RfActionEvent = 16;
+/// on-drop: dropped on the node; payload is the file paths (one per line) or the text
+pub const RF_ACTION_DROP: RfActionEvent = 17;
 
 /// Kind of an RfValue.
 pub type RfValueType = i32;
@@ -268,13 +274,15 @@ pub const RF_DRAW_VERB_CLOSE: RfDrawVerb = 4;
 pub const RF_DRAW_VERB_FILL: RfDrawVerb = 5;
 /// Stroke that path with color, v[0] pixels wide (round joins).
 pub const RF_DRAW_VERB_STROKE: RfDrawVerb = 6;
+/// Fill the rectangle at (v[0], v[1]), v[2] wide and v[3] high, corners rounded by v[4], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts).
+pub const RF_DRAW_VERB_FILL_RECT: RfDrawVerb = 7;
 
 /// One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RfDrawCommand {
     pub verb: RfDrawVerb,
-    /// FILL and STROKE: straight alpha 0xAARRGGBB.
+    /// FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB.
     pub color: u32,
     /// Coordinates (see RfDrawVerb).
     pub v: [f32; 6],
@@ -674,6 +682,13 @@ pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResul
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToPng = unsafe extern "C" fn(RfContext, *const RfRenderToPngInfo) -> RfResult;
+pub type PFN_rfTraceSetEnabled = unsafe extern "C" fn(u32);
+pub type PFN_rfTraceName = unsafe extern "C" fn(*const c_char, usize) -> u32;
+pub type PFN_rfTraceBegin = unsafe extern "C" fn(u32);
+pub type PFN_rfTraceEnd = unsafe extern "C" fn();
+pub type PFN_rfTraceCounter = unsafe extern "C" fn(u32, f64);
+pub type PFN_rfTraceFrameMark = unsafe extern "C" fn();
+pub type PFN_rfTraceSave = unsafe extern "C" fn(*const c_char, usize) -> RfResult;
 
 /// Compile-time check that every exported function matches the spec exactly.
 /// Invoke once in the crate that defines the `#[unsafe(no_mangle)] extern "C"` functions.
@@ -752,6 +767,13 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfFocus = rfFocus;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToPng = rfRenderToPng;
+        const _: $crate::generated::PFN_rfTraceSetEnabled = rfTraceSetEnabled;
+        const _: $crate::generated::PFN_rfTraceName = rfTraceName;
+        const _: $crate::generated::PFN_rfTraceBegin = rfTraceBegin;
+        const _: $crate::generated::PFN_rfTraceEnd = rfTraceEnd;
+        const _: $crate::generated::PFN_rfTraceCounter = rfTraceCounter;
+        const _: $crate::generated::PFN_rfTraceFrameMark = rfTraceFrameMark;
+        const _: $crate::generated::PFN_rfTraceSave = rfTraceSave;
     };
 }
 
@@ -829,4 +851,11 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfFocus", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToPng", "owner"),
+    ("rfTraceSetEnabled", "free"),
+    ("rfTraceName", "free"),
+    ("rfTraceBegin", "free"),
+    ("rfTraceEnd", "free"),
+    ("rfTraceCounter", "free"),
+    ("rfTraceFrameMark", "free"),
+    ("rfTraceSave", "free"),
 ];

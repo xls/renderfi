@@ -314,6 +314,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text. See [the app loop](app-loop.md) for the window side |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -477,7 +478,7 @@ Rules to know:
 | `selected` | The item is selected (tree items, list options). |
 | `active-descendant` | The `id` of the item the user is on in a list that keeps the focus elsewhere: a combo box's input sets it to the highlighted suggestion, which a screen reader then reads as focused. |
 
-`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels.
+`ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels. A real screen reader gets the same tree: see [screen readers](app-loop.md#screen-readers).
 
 ## Hot reload
 

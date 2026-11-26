@@ -175,6 +175,8 @@ pub const ATOMS: &[&str] = &[
     "on-hover",
     "on-dismiss",
     "on-drag",
+    "on-drop",
+    "drop-accept",
     "box",
     "text-key",
     "text-args",
@@ -375,33 +377,35 @@ pub mod atoms {
     pub const ON_HOVER: Atom = Atom(166);
     pub const ON_DISMISS: Atom = Atom(167);
     pub const ON_DRAG: Atom = Atom(168);
-    pub const BOX: Atom = Atom(169);
-    pub const TEXT_KEY: Atom = Atom(170);
-    pub const TEXT_ARGS: Atom = Atom(171);
-    pub const SVG: Atom = Atom(172);
-    pub const SRC: Atom = Atom(173);
-    pub const INPUT: Atom = Atom(174);
-    pub const PLACEHOLDER: Atom = Atom(175);
-    pub const PLACEHOLDER_KEY: Atom = Atom(176);
-    pub const ON_CHANGE: Atom = Atom(177);
-    pub const ON_SUBMIT: Atom = Atom(178);
-    pub const TEXTAREA: Atom = Atom(179);
-    pub const TAB_INSERTS: Atom = Atom(180);
-    pub const RESIZES: Atom = Atom(181);
-    pub const AXIS: Atom = Atom(182);
-    pub const HORIZONTAL: Atom = Atom(183);
-    pub const VERTICAL: Atom = Atom(184);
-    pub const INVERT: Atom = Atom(185);
-    pub const SPAN: Atom = Atom(186);
-    pub const B: Atom = Atom(187);
-    pub const CODE: Atom = Atom(188);
-    pub const REPEAT: Atom = Atom(189);
-    pub const ROW_HEIGHT: Atom = Atom(190);
-    pub const FIT: Atom = Atom(191);
-    pub const CONTAIN: Atom = Atom(192);
-    pub const COVER: Atom = Atom(193);
-    pub const FILL: Atom = Atom(194);
-    pub const CANVAS: Atom = Atom(195);
+    pub const ON_DROP: Atom = Atom(169);
+    pub const DROP_ACCEPT: Atom = Atom(170);
+    pub const BOX: Atom = Atom(171);
+    pub const TEXT_KEY: Atom = Atom(172);
+    pub const TEXT_ARGS: Atom = Atom(173);
+    pub const SVG: Atom = Atom(174);
+    pub const SRC: Atom = Atom(175);
+    pub const INPUT: Atom = Atom(176);
+    pub const PLACEHOLDER: Atom = Atom(177);
+    pub const PLACEHOLDER_KEY: Atom = Atom(178);
+    pub const ON_CHANGE: Atom = Atom(179);
+    pub const ON_SUBMIT: Atom = Atom(180);
+    pub const TEXTAREA: Atom = Atom(181);
+    pub const TAB_INSERTS: Atom = Atom(182);
+    pub const RESIZES: Atom = Atom(183);
+    pub const AXIS: Atom = Atom(184);
+    pub const HORIZONTAL: Atom = Atom(185);
+    pub const VERTICAL: Atom = Atom(186);
+    pub const INVERT: Atom = Atom(187);
+    pub const SPAN: Atom = Atom(188);
+    pub const B: Atom = Atom(189);
+    pub const CODE: Atom = Atom(190);
+    pub const REPEAT: Atom = Atom(191);
+    pub const ROW_HEIGHT: Atom = Atom(192);
+    pub const FIT: Atom = Atom(193);
+    pub const CONTAIN: Atom = Atom(194);
+    pub const COVER: Atom = Atom(195);
+    pub const FILL: Atom = Atom(196);
+    pub const CANVAS: Atom = Atom(197);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -492,6 +496,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
             BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
+            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text." },
+            BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
         ],
     },
     BuiltinType {

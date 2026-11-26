@@ -16,18 +16,19 @@ pub struct StaticInterface(pub wl_interface);
 // SAFETY: the table is immutable and only points at other immutable statics.
 unsafe impl Sync for StaticInterface {}
 
-/// Argument type table shared by every message. Entries are only consulted
+/// Argument type table shared by most messages. Entries are only consulted
 /// for object/new_id arguments, where null means "any interface": we always
-/// pass the interface of new objects explicitly when marshalling, and none of
-/// the events we receive create objects.
-const NO_TYPES: &[*const wl_interface; 8] = &[std::ptr::null(); 8];
+/// pass the interface of new objects explicitly when marshalling. Events
+/// that create objects get their own list (libwayland makes the new proxy
+/// from it).
+const NO_TYPES: &[*const wl_interface] = &[std::ptr::null(); 8];
 
 macro_rules! interface {
-    ($name:literal, $version:literal, [$(($m:literal, $ms:literal)),*], [$(($e:literal, $es:literal)),*]) => {
+    ($name:literal, $version:literal, [$(($m:literal, $ms:literal)),*], [$(($e:literal, $es:literal $(, $et:expr)?)),*]) => {
         const METHODS: &[super::wl_message] = &[$(super::wl_message {
             name: $m.as_ptr(), signature: $ms.as_ptr(), types: super::NO_TYPES.as_ptr() }),*];
         const EVENTS: &[super::wl_message] = &[$(super::wl_message {
-            name: $e.as_ptr(), signature: $es.as_ptr(), types: super::NO_TYPES.as_ptr() }),*];
+            name: $e.as_ptr(), signature: $es.as_ptr(), types: super::types!($($et)?).as_ptr() }),*];
         pub static INTERFACE: super::StaticInterface = super::StaticInterface(super::wl_interface {
             name: $name.as_ptr(),
             version: $version,
@@ -39,6 +40,14 @@ macro_rules! interface {
     };
 }
 use interface;
+
+/// The type list of an event: the given one, or NO_TYPES.
+macro_rules! types {
+    () => { super::NO_TYPES };
+    // a const item, so the list lives as long as the program
+    ($t:expr) => {{ const T: &[*const super::wl_interface] = $t; T }};
+}
+use types;
 
 /// `wl_display` version 1.
 pub mod wl_display {
@@ -130,6 +139,10 @@ pub mod wl_data_device_manager {
     pub const REQ_CREATE_DATA_SOURCE: u32 = 0;
     pub const REQ_GET_DATA_DEVICE: u32 = 1;
     pub const REQ_RELEASE: u32 = 2; // since 4
+    /// `dnd_action` bits.
+    pub const DND_ACTION_COPY: u32 = 1;
+    pub const DND_ACTION_MOVE: u32 = 2;
+    pub const DND_ACTION_ASK: u32 = 4;
 }
 
 /// `wl_surface` version 7.
@@ -222,6 +235,28 @@ pub mod xdg_wm_base {
         [(c"ping", c"u")]);
 }
 
+/// `xdg_positioner` version 7.
+pub mod xdg_positioner {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_SET_SIZE: u32 = 1;
+    pub const REQ_SET_ANCHOR_RECT: u32 = 2;
+    pub const REQ_SET_ANCHOR: u32 = 3;
+    pub const REQ_SET_GRAVITY: u32 = 4;
+    pub const REQ_SET_CONSTRAINT_ADJUSTMENT: u32 = 5;
+    pub const REQ_SET_OFFSET: u32 = 6;
+    pub const REQ_SET_REACTIVE: u32 = 7; // since 3
+    pub const REQ_SET_PARENT_SIZE: u32 = 8; // since 3
+    pub const REQ_SET_PARENT_CONFIGURE: u32 = 9; // since 3
+    /// `anchor` and `gravity` values.
+    pub const BOTTOM_LEFT: u32 = 6;
+    pub const BOTTOM_RIGHT: u32 = 8;
+    /// `constraint_adjustment` bits: slide x, slide y, flip x, flip y.
+    pub const ADJUST_SLIDE_FLIP: u32 = 1 | 2 | 4 | 8;
+    super::interface!(c"xdg_positioner", 7,
+        [(c"destroy", c""), (c"set_size", c"ii"), (c"set_anchor_rect", c"iiii"), (c"set_anchor", c"u"), (c"set_gravity", c"u"), (c"set_constraint_adjustment", c"u"), (c"set_offset", c"ii"), (c"set_reactive", c"3"), (c"set_parent_size", c"3ii"), (c"set_parent_configure", c"3u")],
+        []);
+}
+
 /// `xdg_surface` version 7.
 pub mod xdg_surface {
     pub const REQ_DESTROY: u32 = 0;
@@ -258,6 +293,19 @@ pub mod xdg_toplevel {
     super::interface!(c"xdg_toplevel", 7,
         [(c"destroy", c""), (c"set_parent", c"?o"), (c"set_title", c"s"), (c"set_app_id", c"s"), (c"show_window_menu", c"ouii"), (c"move", c"ou"), (c"resize", c"ouu"), (c"set_max_size", c"ii"), (c"set_min_size", c"ii"), (c"set_maximized", c""), (c"unset_maximized", c""), (c"set_fullscreen", c"?o"), (c"unset_fullscreen", c""), (c"set_minimized", c"")],
         [(c"configure", c"iia"), (c"close", c""), (c"configure_bounds", c"4ii"), (c"wm_capabilities", c"5a")]);
+}
+
+/// `xdg_popup` version 7.
+pub mod xdg_popup {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_GRAB: u32 = 1;
+    pub const REQ_REPOSITION: u32 = 2; // since 3
+    pub const EV_CONFIGURE: u32 = 0;
+    pub const EV_POPUP_DONE: u32 = 1;
+    pub const EV_REPOSITIONED: u32 = 2; // since 3
+    super::interface!(c"xdg_popup", 7,
+        [(c"destroy", c""), (c"grab", c"ou"), (c"reposition", c"3ou")],
+        [(c"configure", c"iiii"), (c"popup_done", c""), (c"repositioned", c"3u")]);
 }
 
 /// `wp_viewporter` version 1.
@@ -370,4 +418,46 @@ pub mod zwp_text_input_manager_v3 {
     super::interface!(c"zwp_text_input_manager_v3", 2,
         [(c"destroy", c""), (c"get_text_input", c"no")],
         []);
+}
+
+/// `zwp_primary_selection_device_manager_v1` version 1.
+pub mod zwp_primary_selection_device_manager_v1 {
+    pub const REQ_CREATE_SOURCE: u32 = 0;
+    pub const REQ_GET_DEVICE: u32 = 1;
+    pub const REQ_DESTROY: u32 = 2;
+    super::interface!(c"zwp_primary_selection_device_manager_v1", 1,
+        [(c"create_source", c"n"), (c"get_device", c"no"), (c"destroy", c"")],
+        []);
+}
+
+/// `zwp_primary_selection_device_v1` version 1.
+pub mod zwp_primary_selection_device_v1 {
+    pub const REQ_SET_SELECTION: u32 = 0;
+    pub const REQ_DESTROY: u32 = 1;
+    pub const EV_DATA_OFFER: u32 = 0;
+    pub const EV_SELECTION: u32 = 1;
+    super::interface!(c"zwp_primary_selection_device_v1", 1,
+        [(c"set_selection", c"?ou"), (c"destroy", c"")],
+        [(c"data_offer", c"n", &[&super::zwp_primary_selection_offer_v1::INTERFACE.0 as *const super::wl_interface]), (c"selection", c"?o")]);
+}
+
+/// `zwp_primary_selection_offer_v1` version 1.
+pub mod zwp_primary_selection_offer_v1 {
+    pub const REQ_RECEIVE: u32 = 0;
+    pub const REQ_DESTROY: u32 = 1;
+    pub const EV_OFFER: u32 = 0;
+    super::interface!(c"zwp_primary_selection_offer_v1", 1,
+        [(c"receive", c"sh"), (c"destroy", c"")],
+        [(c"offer", c"s")]);
+}
+
+/// `zwp_primary_selection_source_v1` version 1.
+pub mod zwp_primary_selection_source_v1 {
+    pub const REQ_OFFER: u32 = 0;
+    pub const REQ_DESTROY: u32 = 1;
+    pub const EV_SEND: u32 = 0;
+    pub const EV_CANCELLED: u32 = 1;
+    super::interface!(c"zwp_primary_selection_source_v1", 1,
+        [(c"offer", c"s"), (c"destroy", c"")],
+        [(c"send", c"sh"), (c"cancelled", c"")]);
 }

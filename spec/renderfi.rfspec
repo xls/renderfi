@@ -123,6 +123,9 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_ENTER 12 "on-hover: the pointer entered the node"
   RF_ACTION_LEAVE 13 "on-hover: the pointer left the node"
   RF_ACTION_EMIT 14 "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"
+  RF_ACTION_DROP_ENTER 15 "on-drop: a drag from another app or window moved onto the node"
+  RF_ACTION_DROP_LEAVE 16 "on-drop: the drag moved off the node, left the window or was dropped elsewhere"
+  RF_ACTION_DROP 17 "on-drop: dropped on the node; payload is the file paths (one per line) or the text"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -179,11 +182,12 @@ enum RfDrawVerb int32_t "One command of a canvas drawing (see RfDrawCommand)."
   RF_DRAW_VERB_CLOSE 4 "Close the subpath."
   RF_DRAW_VERB_FILL 5 "Fill the path made since the last fill/stroke with color."
   RF_DRAW_VERB_STROKE 6 "Stroke that path with color, v[0] pixels wide (round joins)."
+  RF_DRAW_VERB_FILL_RECT 7 "Fill the rectangle at (v[0], v[1]), v[2] wide and v[3] high, corners rounded by v[4], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts)."
 end
 
 struct RfDrawCommand "One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box."
   RfDrawVerb verb ""
-  uint32_t color "FILL and STROKE: straight alpha 0xAARRGGBB."
+  uint32_t color "FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB."
   float v[6] "Coordinates (see RfDrawVerb)."
 end
 
@@ -874,6 +878,35 @@ fn rfRenderToPng -> RfResult thread=owner "Update and render the root headlessly
   in const RfRenderToPngInfo* pInfo ""
 end
 
+fn rfTraceSetEnabled -> void thread=free "Turn profiling on or off for the whole process: zones, counters and frame marks are recorded while it is on, and the last 30 seconds are kept. Off (the default) costs nothing."
+  in uint32_t enabled ""
+end
+
+fn rfTraceName -> uint32_t thread=free "The id of a zone or counter name, for rfTraceBegin and rfTraceCounter. Call it once per name and keep the id. Returns 0 on invalid arguments."
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+end
+
+fn rfTraceBegin -> void thread=free "Start a timed zone on the calling thread. Each rfTraceBegin needs one rfTraceEnd on the same thread. Zones nest."
+  in uint32_t name "From rfTraceName."
+end
+
+fn rfTraceEnd -> void thread=free "End the zone of the last rfTraceBegin on the calling thread."
+end
+
+fn rfTraceCounter -> void thread=free "Record a number that changes over time (nodes, draw calls). It is shown as a graph."
+  in uint32_t name "From rfTraceName."
+  in double value ""
+end
+
+fn rfTraceFrameMark -> void thread=free "Mark the end of a frame on the calling thread. Call it once per shown frame; it also gathers what the threads recorded."
+end
+
+fn rfTraceSave -> RfResult thread=free "Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads."
+  in const char* path len=pathLength ""
+  in size_t pathLength ""
+end
+
 # ---------------------------------------------------------------------------
 # Built-in node types (runtime reflection). Property kinds:
 #   bool int float string color length edges enum(a|b|c)
@@ -964,6 +997,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop on-hover string "" flags= "Action name sent as enter and leave when the pointer enters or leaves the node."
   prop on-dismiss string "" flags= "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."
   prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
+  prop on-drop string "" flags= "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."
+  prop drop-accept string "" flags= "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."
 end
 
 type box : node "A rectangle that lays out its children (like an HTML div)."

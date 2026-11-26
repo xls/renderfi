@@ -44,6 +44,7 @@ pub struct AccessNode {
 impl Ui {
     /// The accessibility tree of the last update (call `update` first).
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
+        rf_trace::zone!("ui.accessibility");
         let root = self.ctx.root()?;
         let active = self.active_descendant();
         let node = self.access_role(root).and_then(|r| self.access_node(root, r, active));
