@@ -506,6 +506,16 @@ impl Widgets {
         std::mem::take(&mut self.out)
     }
 
+    /// Actions that did not come from [`Widgets::input`] (a screen reader's
+    /// click, `Ui::activate`): the widgets handle theirs, and the rest
+    /// comes back with the actions the widgets made (a checkbox's
+    /// `on-change`).
+    pub fn handle_all(&mut self, ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
+        let mut rest: Vec<Action> = actions.into_iter().filter(|a| !self.handle(ui, a)).collect();
+        rest.append(&mut self.out);
+        rest
+    }
+
     /// Handle an action from `Ui::input`. Returns true if it was a widget
     /// action; the app should then ignore it.
     pub fn handle(&mut self, ui: &mut Ui, a: &Action) -> bool {

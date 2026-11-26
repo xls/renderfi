@@ -50,10 +50,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-access"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-dbus",
+ "rf-util",
+]
+
+[[package]]
 name = "rf-app"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-access",
  "rf-platform",
  "rf-profiler",
  "rf-trace",
@@ -74,6 +84,10 @@ version = "0.1.0"
 dependencies = [
  "rf-layout",
 ]
+
+[[package]]
+name = "rf-dbus"
+version = "0.1.0"
 
 [[package]]
 name = "rf-gen"

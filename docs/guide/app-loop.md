@@ -122,6 +122,12 @@ impl App {
         actions.iter().all(|a| self.action(a))
     }
 
+    /// Actions that come from elsewhere (a screen reader): the widgets take theirs first.
+    pub fn asked(&mut self, actions: Vec<Action>) -> bool {
+        let rest = self.widgets.handle_all(&mut self.ui, actions);
+        rest.iter().all(|a| self.action(a))
+    }
+
     /// How long the loop may sleep: until the next event, or until something needs a frame.
     pub fn timeout(&self) -> Option<Duration> {
         if self.ui.is_animating() {
@@ -132,14 +138,15 @@ impl App {
     }
 
     /// Update, and draw only if the picture would change. Idle apps do no work.
-    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) {
+    /// Returns true when it drew.
+    pub fn draw(&mut self, window: &mut pf::Window, renderer: &mut Renderer) -> bool {
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
         let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // After the update: build the parts of new widgets, place popups and tooltips.
         let widgets_changed = self.widgets.frame(&mut self.ui);
         if !(changed || widgets_changed || self.force) {
-            return;
+            return false;
         }
         self.force = false;
         if let Err(e) = renderer.draw(&mut self.ui, window, pw, ph, scale) {
@@ -158,6 +165,7 @@ impl App {
         for warning in self.ui.take_warnings() {
             eprintln!("warning: {warning}");
         }
+        true
     }
 }
 
@@ -176,14 +184,25 @@ pub fn run() -> Result<(), pf::Error> {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
     // Threads call `waker.wake()` after they send data, so the loop wakes up.
     let _waker = platform.waker();
+    // Screen readers (Orca on Linux): off, and free, until one runs.
+    let mut access = rf_app::accessibility(&platform, "Notes");
     let mut app = App::new();
     loop {
         for event in platform.wait_events(app.timeout()) {
+            if let pf::Event::Focused { focused, .. } = event {
+                access.set_window("Notes", focused);
+            }
             if !app.event(&mut window, event) {
                 return Ok(());
             }
         }
-        app.draw(&mut window, &mut renderer);
+        // What a screen reader asked for (press a button, set a field's text), handled like input.
+        let asked = access.actions(&mut app.ui);
+        if !app.asked(asked) {
+            return Ok(());
+        }
+        let drew = app.draw(&mut window, &mut renderer);
+        access.update(&app.ui, drew);
     }
 }
 ```
@@ -350,6 +369,18 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 - `ui.ime_area()` is the caret rectangle. Pass it to `window.set_ime_cursor_area(x, y, w, h)` so the candidate list appears next to it.
 - The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
 - When the user commits, `ImePreedit` with empty text comes first, then `Text`.
+
+## Screen readers
+
+`rf_app::accessibility(&platform, name)` connects the accessibility tree to the screen reader of the OS. On Linux that is AT-SPI2 over D-Bus, which Orca uses. Other OSes come later; there the bridge stays off.
+
+- It is **off until a screen reader runs**: the AT-SPI bus says so (`org.a11y.Status`), even when Orca starts after the app. While off, `access.update` is one atomic load. `RF_ACCESSIBILITY=1` turns it on anyway (for tools like Accerciser), `RF_ACCESSIBILITY=0` turns it off.
+- All D-Bus work runs on its own threads. The UI thread never waits for it.
+- Three calls in the loop (the `app` listing above has them): `access.set_window(title, focused)` on `Event::Focused`; `access.actions(&mut ui)` gives what the screen reader asked for (press a button, toggle a checkbox, set a field's text) as normal actions, so handle them like input (with widgets: `widgets.handle_all` first); `access.update(&ui, drew)` after each turn. While a screen reader runs, it sends the tree after each drawn frame, and only the changes are announced (focus, names, values, states, text, caret, added and removed nodes).
+- What the screen reader gets comes from the same tree as `ui.dump_accessibility()`: roles, `label`, `value-text`, `checked`, `expanded`, `selected`, `level`, and the `on-click` handlers as actions. So the markup rules in [accessibility attributes](markup.md#accessibility-attributes) are all you need.
+- `Ui::activate(node)` is the click a screen reader asks for: the node gets the focus and its `on-click` action comes back.
+- The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`.
+- Limits: positions are relative to the window (Wayland does not say where a window is), the extents of a character are those of its whole node, and lines are split at line breaks only.
 
 ## Threads
 
