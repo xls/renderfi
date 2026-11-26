@@ -124,6 +124,16 @@ pub const RF_INPUT_KEY_UP: RfInputType = 6;
 pub const RF_INPUT_TEXT: RfInputType = 7;
 /// text + textLength: an input method's composition, not committed yet (empty clears it)
 pub const RF_INPUT_IME_PREEDIT: RfInputType = 8;
+/// x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept
+pub const RF_INPUT_DROP_ENTER: RfInputType = 9;
+/// x, y: the drag moved over the window. Then ask rfAcceptDrop again
+pub const RF_INPUT_DROP_MOVE: RfInputType = 10;
+/// the drag left the window or was cancelled
+pub const RF_INPUT_DROP_LEAVE: RfInputType = 11;
+/// x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped
+pub const RF_INPUT_DROP: RfInputType = 12;
+/// the system took the pointer (an OS drag started): ends a press or drag without a click
+pub const RF_INPUT_POINTER_CANCEL: RfInputType = 13;
 
 /// Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character.
 pub type RfKey = i32;
@@ -189,7 +199,7 @@ pub const RF_ACTION_EMIT: RfActionEvent = 14;
 pub const RF_ACTION_DROP_ENTER: RfActionEvent = 15;
 /// on-drop: the drag moved off the node, left the window or was dropped elsewhere
 pub const RF_ACTION_DROP_LEAVE: RfActionEvent = 16;
-/// on-drop: dropped on the node; payload is the file paths (one per line) or the text
+/// on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...)
 pub const RF_ACTION_DROP: RfActionEvent = 17;
 
 /// Kind of an RfValue.
@@ -335,9 +345,12 @@ pub struct RfInputEvent {
     /// Unicode code point for RF_KEY_CHARACTER.
     pub character: u32,
     pub modifiers: RfModifierFlags,
-    /// RF_INPUT_TEXT: UTF-8.
+    /// RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type.
     pub text: *const c_char,
     pub textLength: usize,
+    /// RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput.
+    pub data: *const c_void,
+    pub dataLength: usize,
 }
 
 /// Something the user did that the app may act on (see the on-* properties).
@@ -366,7 +379,7 @@ pub struct RfAction {
     pub character: u32,
     /// Modifier keys held (key and pointer actions).
     pub modifiers: RfModifierFlags,
-    /// RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name.
+    /// RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name.
     pub payload: RfValue,
 }
 
@@ -743,6 +756,7 @@ pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
 pub type PFN_rfBind = unsafe extern "C" fn(RfContext, RfNode, RfAtom, *const c_char, usize) -> RfResult;
 pub type PFN_rfInput = unsafe extern "C" fn(RfContext, *const RfInputEvent) -> RfResult;
+pub type PFN_rfAcceptDrop = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDumpAccessibility = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
@@ -842,6 +856,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetList = rfSetList;
         const _: $crate::generated::PFN_rfBind = rfBind;
         const _: $crate::generated::PFN_rfInput = rfInput;
+        const _: $crate::generated::PFN_rfAcceptDrop = rfAcceptDrop;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
         const _: $crate::generated::PFN_rfDumpAccessibility = rfDumpAccessibility;
@@ -940,6 +955,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetList", "owner"),
     ("rfBind", "owner"),
     ("rfInput", "owner"),
+    ("rfAcceptDrop", "owner"),
     ("rfGetImeArea", "owner"),
     ("rfDumpTree", "owner"),
     ("rfDumpAccessibility", "owner"),

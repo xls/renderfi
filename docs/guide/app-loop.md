@@ -415,7 +415,7 @@ pub fn clipboard_formats() {
 |---|---|
 | `Event::DragEnter { mimes }`, `DragMove`, `DragLeave` | `rf_app::map_event` makes `Input::DropEnter`, `DropMove`, `DropLeave`. The UI sends `drop-enter` and `drop-leave` to the node under the pointer |
 | then `rf_app::answer_drag(&ui, &mut window, &event)` | `window.accept_drop(ui.drop_accept(), Copy)`: accept the format that node takes, or refuse. Without an answer the drop is refused |
-| `Event::Drop { data }` | `Input::Drop`: the node gets `drop`. Its payload is the file paths, one per line, or the text. `ui.drop_data()` has the MIME type and the bytes (images) |
+| `Event::Drop { data }` | `Input::Drop`: the node gets `drop`. Its payload is the file paths, one per line, or the text. An image (`image/png`, any `image/*`) is decoded on a worker thread into a new named image, and the payload is its name (`drop:1`, `drop:2`, ...): put it in `<image src={...}>` and it shows as soon as it is decoded; `ui.remove_image(name)` when you no longer need it. `ui.drop_data()` has the MIME type and the bytes |
 
 ```rust
 // from: crates/renderfi/examples/guide_app.rs#drops

@@ -81,6 +81,11 @@ enum RfInputType int32_t "Kind of an RfInputEvent."
   RF_INPUT_KEY_UP 6 "key, modifiers"
   RF_INPUT_TEXT 7 "text + textLength: committed text (typing, IME)"
   RF_INPUT_IME_PREEDIT 8 "text + textLength: an input method's composition, not committed yet (empty clears it)"
+  RF_INPUT_DROP_ENTER 9 "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"
+  RF_INPUT_DROP_MOVE 10 "x, y: the drag moved over the window. Then ask rfAcceptDrop again"
+  RF_INPUT_DROP_LEAVE 11 "the drag left the window or was cancelled"
+  RF_INPUT_DROP 12 "x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped"
+  RF_INPUT_POINTER_CANCEL 13 "the system took the pointer (an OS drag started): ends a press or drag without a click"
 end
 
 enum RfKey int32_t "Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character."
@@ -127,7 +132,7 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_EMIT 14 "Sent by a native widget (rfWidgetEmit): name and payload are the widget's"
   RF_ACTION_DROP_ENTER 15 "on-drop: a drag from another app or window moved onto the node"
   RF_ACTION_DROP_LEAVE 16 "on-drop: the drag moved off the node, left the window or was dropped elsewhere"
-  RF_ACTION_DROP 17 "on-drop: dropped on the node; payload is the file paths (one per line) or the text"
+  RF_ACTION_DROP 17 "on-drop: dropped on the node; payload is the file paths (one per line), the text, or for an image the name of the image it is decoded into (drop:1, drop:2, ...)"
 end
 
 enum RfValueType int32_t "Kind of an RfValue."
@@ -215,8 +220,10 @@ struct RfInputEvent "One input event in logical pixels. Fields not used by the t
   RfKey key ""
   uint32_t character "Unicode code point for RF_KEY_CHARACTER."
   RfModifierFlags modifiers ""
-  const char* text "RF_INPUT_TEXT: UTF-8."
+  const char* text "RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type."
   size_t textLength ""
+  const void* data "RF_INPUT_DROP: the dropped bytes, in the MIME type of text. Copied by rfInput."
+  size_t dataLength ""
 end
 
 struct RfAction "Something the user did that the app may act on (see the on-* properties)."
@@ -233,7 +240,7 @@ struct RfAction "Something the user did that the app may act on (see the on-* pr
   RfKey key "RF_ACTION_KEY: the key."
   uint32_t character "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."
   RfModifierFlags modifiers "Modifier keys held (key and pointer actions)."
-  RfValue payload "RF_ACTION_EMIT: what the widget sent along (else NULL typed). String data is valid as long as name."
+  RfValue payload "RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name."
 end
 
 struct RfField "One named value of a data list row."
@@ -956,6 +963,12 @@ fn rfInput -> RfResult thread=owner "Feed an input event. Actions it triggers ar
   in const RfInputEvent* pEvent ""
 end
 
+fn rfAcceptDrop -> RfResult thread=owner "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."
+  in RfContext context ""
+  out const char** pMime ""
+  out size_t* pMimeLength ""
+end
+
 fn rfGetImeArea -> RfResult thread=owner "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."
   in RfContext context ""
   out RfRect* pRect ""
@@ -1119,7 +1132,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop on-hover string "" flags= "Action name sent as enter and leave when the pointer enters or leaves the node."
   prop on-dismiss string "" flags= "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."
   prop on-drag string "" flags= "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."
-  prop on-drop string "" flags= "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text."
+  prop on-drop string "" flags= "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done."
   prop drop-accept string "" flags= "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text."
 end
 
