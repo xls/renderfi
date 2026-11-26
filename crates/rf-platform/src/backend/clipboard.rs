@@ -184,6 +184,12 @@ impl Answer {
         }
     }
 
+    pub fn window(&self) -> WindowId {
+        match self {
+            Answer::Text { window, .. } | Answer::Data { window, .. } | Answer::Drop { window, .. } => *window,
+        }
+    }
+
     /// The event for the received `bytes` (`None`: nothing came).
     pub fn event(self, bytes: Option<Vec<u8>>) -> Event {
         let item = |mime: String, text: Option<TextFormat>, bytes: Option<Vec<u8>>| {

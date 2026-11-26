@@ -245,6 +245,12 @@ pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
     }
 }
 
+/// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a
+/// window without a person). `None` when unset.
+pub fn auto_close() -> Option<std::time::Duration> {
+    std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,10 +310,4 @@ mod tests {
         assert_eq!((a[0].event, a[0].payload.as_str()), ("drop", Some("/tmp/a b.txt")));
         assert!(outside(&window, -1.0, 5.0) && outside(&window, 5.0, 100.0) && !outside(&window, 199.0, 99.0));
     }
-}
-
-/// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a
-/// window without a person). `None` when unset.
-pub fn auto_close() -> Option<std::time::Duration> {
-    std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
 }
