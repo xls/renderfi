@@ -23,7 +23,7 @@ fn style() -> TextStyle {
 }
 
 fn lay(fc: &FontCollection, text: &str, max_width: Option<f32>, align: TextAlign, feats: &Features) -> TextLayout {
-    layout_with_features(fc, &[Span { text, style: style() }], &LayoutOptions { max_width, align }, feats)
+    layout_with_features(fc, &[Span { text, style: style() }], &LayoutOptions { max_width, align, align_width: None }, feats)
 }
 
 #[test]

@@ -367,7 +367,7 @@ pub(crate) fn layout(
     let width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
     out.width = width;
     if options.align != TextAlign::Start {
-        let avail = max_w.unwrap_or(width);
+        let avail = max_w.or(options.align_width).unwrap_or(width);
         let mut next_box = 0;
         for (li, line) in out.lines.iter().enumerate() {
             let free = avail - line.width;

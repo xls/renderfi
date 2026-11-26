@@ -202,14 +202,35 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
     )
 }
 
-/// Wrap width of a text node whose content box is `width` wide: inputs and
-/// `nowrap` text are one line; other text wraps to its box.
-fn wrap_width(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Option<f32> {
-    (!is_kind(ctx, node, types.input) && !text.nowrap).then_some(width + 0.5)
+/// The widths a paragraph is laid out for: `wrap` (None: one line) and
+/// `align`, the width one-line text is aligned in (None: its own width).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Widths {
+    wrap: Option<f32>,
+    align: Option<f32>,
+}
+
+impl Widths {
+    fn wrap(wrap: Option<f32>) -> Widths {
+        Widths { wrap, align: None }
+    }
+}
+
+/// Widths of a text node whose content box is `width` wide: inputs and
+/// `nowrap` text are one line (`nowrap` text still aligned in its box);
+/// other text wraps to its box.
+fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle, width: f32) -> Widths {
+    if is_kind(ctx, node, types.input) {
+        Widths::default()
+    } else if text.nowrap {
+        Widths { wrap: None, align: Some(width) }
+    } else {
+        Widths::wrap(Some(width + 0.5))
+    }
 }
 
 /// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
-fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, max_width: Option<f32>) -> TextLayout {
+fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
     let spans: Vec<Span> = pieces
         .iter()
         .map(|p| Span {
@@ -228,7 +249,7 @@ fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &
         TextAlign::Center => rf_text::TextAlign::Center,
         TextAlign::End => rf_text::TextAlign::End,
     };
-    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width, align })
+    rf_text::layout_inline(fonts, &spans, boxes, &LayoutOptions { max_width: w.wrap, align, align_width: w.align })
 }
 
 /// Text layouts by content: the pieces' text and styles, the sizes of the
@@ -241,12 +262,12 @@ pub(crate) struct TextCache {
 }
 
 impl TextCache {
-    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, max_width: Option<f32>) -> Arc<TextLayout> {
+    fn layout(&mut self, fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> Arc<TextLayout> {
         use std::fmt::Write as _;
         use std::hash::Hasher as _;
         // the full key as text; its hash finds the bucket
         let mut sig = String::with_capacity(64);
-        let _ = write!(sig, "{:?}|{}|", para.align, max_width.map_or(u32::MAX, f32::to_bits));
+        let _ = write!(sig, "{:?}|{}|{}|", para.align, w.wrap.map_or(u32::MAX, f32::to_bits), w.align.map_or(u32::MAX, f32::to_bits));
         for p in pieces {
             let st = &p.style;
             let _ = write!(sig, "{}|{}|{}|{}|", font_for(set, st).0, st.font_size.to_bits(), st.line_height.to_bits(), p.text.len());
@@ -267,7 +288,7 @@ impl TextCache {
         if let Some((_, tl)) = bucket.iter().find(|(k, _)| *k == sig) {
             return tl.clone();
         }
-        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, max_width));
+        let tl = Arc::new(text_layout(fonts, set, pieces, boxes, para, w));
         bucket.push((sig, tl.clone()));
         self.entries += 1;
         if self.entries > 8192 {
@@ -476,9 +497,9 @@ impl<'a> Adapter<'a> {
     }
 
     /// The text of `node` laid out for a wrap width, with its boxes.
-    fn paragraph(&self, set: &FontSet, p: &Pieces, text: &TextStyle, wrap: Option<f32>) -> Arc<TextLayout> {
-        let boxes = boxes_at(&p.inlines, |c| Some(self.inline_child(c, wrap, text.font_size).bx));
-        self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, wrap)
+    fn paragraph(&self, set: &FontSet, p: &Pieces, text: &TextStyle, w: Widths) -> Arc<TextLayout> {
+        let boxes = boxes_at(&p.inlines, |c| Some(self.inline_child(c, w.wrap, text.font_size).bx));
+        self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, w)
     }
 
     /// The text of a text node as it is in its laid-out box: the top of its
@@ -487,8 +508,8 @@ impl<'a> Adapter<'a> {
     fn final_text(&self, node: NodeId) -> Option<(f32, Arc<TextLayout>)> {
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
-        let wrap = wrap_width(self.ctx, node, self.types, &cs.text, content.width);
-        Some((content.y - r.y, self.paragraph(&set, &self.pieces(node), &cs.text, wrap)))
+        let w = final_widths(self.ctx, node, self.types, &cs.text, content.width);
+        Some((content.y - r.y, self.paragraph(&set, &self.pieces(node), &cs.text, w)))
     }
 
     /// A child of a text node as a box in the text: laid out on its own, as
@@ -608,15 +629,15 @@ impl L::LayoutTree for &Adapter<'_> {
                     .flat_map(|p| p.text.split_whitespace().map(move |word| (word, p)))
                     .map(|(word, p)| {
                         let one = [Piece { text: Cow::Borrowed(word), style: p.style, node: p.node }];
-                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, &[], ts, None).width
+                        self.text_cache.borrow_mut().layout(self.fonts, &set, &one, &[], ts, Widths::default()).width
                     })
                     .chain(p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width))
                     .fold(0.0f32, f32::max);
-                let h = self.paragraph(&set, &p, ts, Some(w.max(1.0))).height;
+                let h = self.paragraph(&set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
         };
-        let tl = self.paragraph(&set, &p, ts, max_width);
+        let tl = self.paragraph(&set, &p, ts, Widths::wrap(max_width));
         // round up so rounding never forces an extra line break
         let (w, h) = (tl.width.ceil(), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
@@ -939,9 +960,9 @@ impl FrameState {
                         end += p.text.len();
                         spans.push((end, p.node));
                     }
-                    let wrap = wrap_width(ctx, id, types, &cs.text, content.width);
+                    let w = final_widths(ctx, id, types, &cs.text, content.width);
                     let boxes = boxes_at(&p.inlines, |c| inline.get(&c).map(|b| b.bx));
-                    let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, wrap);
+                    let tl = self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &cs.text, w);
                     // the boxes in the text go where the text layout put them
                     // (on whole pixels, so text inside a box stays sharp)
                     for (&(_, c), at) in p.inlines.iter().zip(&tl.inlines) {
@@ -1048,7 +1069,7 @@ impl FrameState {
         label.push_str(&format!("  {} x {}", l.rect.width.round(), l.rect.height.round()));
         let style = TextStyle { color: 0xFFFF_FFFF, font_size: 11.0, bold: false, family: FontFamily::Mono, line_height: 1.3, align: TextAlign::Start, nowrap: true };
         let piece = [Piece { text: Cow::Owned(label), style, node }];
-        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, None);
+        let t = self.text_cache.borrow_mut().layout(fonts, &set, &piece, &[], &style, Widths::default());
         // above the node, or below it when there is no room
         let (w, h) = (t.width + 8.0, t.height + 4.0);
         let y = if r.y >= h { r.y - h } else { r.y + r.height };

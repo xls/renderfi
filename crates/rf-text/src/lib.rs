@@ -267,6 +267,9 @@ pub struct LayoutOptions {
     /// Wrap width in pixels; `None` = a single line per paragraph.
     pub max_width: Option<f32>,
     pub align: TextAlign,
+    /// The width lines are aligned in when `max_width` is `None` (one-line
+    /// text in a wider box). `None`: the widest line.
+    pub align_width: Option<f32>,
 }
 
 /// OpenType features applied by [`layout_with_features`].

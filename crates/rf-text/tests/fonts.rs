@@ -227,7 +227,7 @@ fn exercise(f: &Font) {
     let _ = layout(
         &fc,
         &[Span { text: "AV Ty é\nok office fly ffl", style: TextStyle::default() }],
-        &LayoutOptions { max_width: Some(30.0), align: TextAlign::Center },
+        &LayoutOptions { max_width: Some(30.0), align: TextAlign::Center, align_width: None },
     );
 }
 

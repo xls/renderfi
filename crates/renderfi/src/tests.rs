@@ -1473,3 +1473,19 @@ fn icons_and_wide_boxes_in_text() {
     assert_eq!(wide.x, b.content.x);
     assert!(b.rect.height >= wide.height + 20.0, "x on the first line, the box below: {:?}", b.rect);
 }
+
+#[test]
+fn nowrap_text_keeps_its_alignment() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box style="flex-direction: column; align-items: stretch; background-color: #000000; color: #ffffff"><text id="c" style="white-space: nowrap; text-align: center">0.00 m</text><text id="e" style="white-space: nowrap; text-align: end">0.00 m</text><text id="s" style="text-align: center">0.00 m</text></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let surf = ui.render(200, 100, 1.0);
+    // leftmost lit pixel of a text line
+    let first_x = |id: &str| {
+        let r = ui.layout(ui.find(id).unwrap()).unwrap().rect;
+        (0..200).find(|&x| (r.y as u32..(r.y + r.height) as u32).any(|y| surf.pixel(x, y) & 0xFF > 0x80)).unwrap()
+    };
+    let (c, e, s) = (first_x("c"), first_x("e"), first_x("s"));
+    assert!(c.abs_diff(s) <= 1, "nowrap centers like wrapping text: {c} vs {s}");
+    assert!(e > c + 10, "end alignment works too: {e} {c}");
+}

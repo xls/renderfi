@@ -198,7 +198,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         &[("on-click", action::NUMBER_STEP), ("focusable", "false"), ("cursor", "pointer"), ("role", "none"), ("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
     add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "number-value", "text", "The shown number. Made by the widget.",
-        &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center")], vec![])?;
+        &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
 
     // color picker

@@ -100,9 +100,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     let editing = ui.has_class(field, "editing");
     parts::show(ui, label, has_label && !editing)?;
     let text = format_number(number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
-    // no-break spaces: "1.25 m" stays on one line in a narrow field
-    // (white-space: nowrap would also stop the centering)
-    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.replace(' ', "\u{a0}"))?;
+    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)
 }
 

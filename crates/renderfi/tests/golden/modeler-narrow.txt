@@ -156,7 +156,7 @@ box #root [0 0 860x640]
                     number-arrow .dec [711 342 14x18] left=0px
                       svg [712 345 12x12] src="rf-left"
                     number-label [710 341 0x0] display=none
-                    number-value [711 344 40.666668x14] text="0.00\u{a0}m"
+                    number-value [711 344 40.666668x14] text="0.00 m"
                     number-arrow .inc [737.6667 342 14x18] right=0px
                       svg [738.6667 345 12x12] src="rf-right"
                     number-editor [710 341 0x0]
@@ -164,7 +164,7 @@ box #root [0 0 860x640]
                     number-arrow .dec [757.6667 342 14x18] left=0px
                       svg [758.6667 345 12x12] src="rf-left"
                     number-label [756.6667 341 0x0] display=none
-                    number-value [757.6667 344 40.666668x14] text="1.25\u{a0}m"
+                    number-value [757.6667 344 40.666668x14] text="1.25 m"
                     number-arrow .inc [784.3334 342 14x18] right=0px
                       svg [785.3334 345 12x12] src="rf-right"
                     number-editor [756.6667 341 0x0]
@@ -172,7 +172,7 @@ box #root [0 0 860x640]
                     number-arrow .dec [804.3334 342 14x18] left=0px
                       svg [805.3334 345 12x12] src="rf-left"
                     number-label [803.3334 341 0x0] display=none
-                    number-value [804.3334 344 40.666668x14] text="0.00\u{a0}m"
+                    number-value [804.3334 344 40.666668x14] text="0.00 m"
                     number-arrow .inc [831.00006 342 14x18] right=0px
                       svg [832.00006 345 12x12] src="rf-right"
                     number-editor [803.3334 341 0x0]

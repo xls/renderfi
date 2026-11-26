@@ -17,7 +17,7 @@ fn style(size: f32) -> TextStyle {
 }
 
 fn lay(fc: &FontCollection, text: &str, max_width: Option<f32>, align: TextAlign) -> TextLayout {
-    layout(fc, &[Span { text, style: style(20.0) }], &LayoutOptions { max_width, align })
+    layout(fc, &[Span { text, style: style(20.0) }], &LayoutOptions { max_width, align, align_width: None })
 }
 
 /// Pixel width of `s` laid out on one line at size 20 (font 0), excluding trailing spaces.
@@ -269,7 +269,7 @@ fn empty_text() {
     let l = layout(
         &empty,
         &[Span { text: "hi\nthere", style: style(10.0) }],
-        &LayoutOptions { max_width: Some(5.0), align: TextAlign::Center },
+        &LayoutOptions { max_width: Some(5.0), align: TextAlign::Center, align_width: None },
     );
     assert_eq!(l.lines.len(), 2);
     assert!((l.height - 24.0).abs() < EPS);
@@ -445,7 +445,7 @@ fn boxed(offset: usize, width: f32, height: f32, align: InlineAlign) -> InlineBo
 }
 
 fn lay_boxes(fc: &FontCollection, text: &str, boxes: &[InlineBox], max_width: Option<f32>, align: TextAlign) -> TextLayout {
-    layout_inline(fc, &[Span { text, style: style(20.0) }], boxes, &LayoutOptions { max_width, align })
+    layout_inline(fc, &[Span { text, style: style(20.0) }], boxes, &LayoutOptions { max_width, align, align_width: None })
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn inline_box_sticks_to_letters_and_punctuation() {
 fn boxes_alone_break_when_nothing_else_fits() {
     let fc = coll();
     let b: Vec<InlineBox> = (0..3).map(|_| boxed(0, 40.0, 12.0, InlineAlign::Baseline(12.0))).collect();
-    let l = layout_inline(&fc, &[], &b, &LayoutOptions { max_width: Some(90.0), align: TextAlign::Start });
+    let l = layout_inline(&fc, &[], &b, &LayoutOptions { max_width: Some(90.0), align: TextAlign::Start, align_width: None });
     assert_eq!(l.lines.len(), 2);
     let at: Vec<(usize, f32, f32)> = l.inlines.iter().map(|p| (p.line, p.x, p.y)).collect();
     assert_eq!(at, [(0, 0.0, 0.0), (0, 40.0, 0.0), (1, 0.0, 12.0)]);
@@ -586,7 +586,7 @@ fn perf_layout_10k_chars() {
     }
     text.truncate(10_000);
     let spans = [Span { text: &text, style: style(16.0) }];
-    let opts = LayoutOptions { max_width: Some(400.0), align: TextAlign::Start };
+    let opts = LayoutOptions { max_width: Some(400.0), align: TextAlign::Start, align_width: None };
     let l = layout(&fc, &spans, &opts);
     let iters = 300;
     let t = std::time::Instant::now();
