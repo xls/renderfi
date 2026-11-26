@@ -330,3 +330,29 @@ input.grid-editor.end { text-align: end }
 select.grid-editor { padding: 0 2 0 6 }
 select.grid-editor:hover, select.grid-editor.open { background-color: var(--field, #1b1d21) }
 color-picker.grid-editor { padding: 3 }
+
+/* Right to left (dir="rtl" on the root or on a part of the UI). Flex rows,
+   grids and text mirror by themselves (direction: rtl). What is left are
+   paddings and margins that differ from side to side, and parts that are
+   placed with `left`. */
+[dir=rtl] select { padding: 0 8 0 4 }
+[dir=rtl] popup-item { padding: 0 6 0 10 }
+[dir=rtl] .popup-shortcut { margin: 0 24 0 0 }
+[dir=rtl] toggle-knob { left: 12 }
+[dir=rtl] toggle:checked toggle-knob { left: 0 }
+[dir=rtl] slider-fill, [dir=rtl] progress-fill { left: auto; right: 0 }
+[dir=rtl] number-label { padding: 0 6 0 0 }
+[dir=rtl] tree-row, [dir=rtl] tree-columns { padding: 0 2 0 4 }
+[dir=rtl] tree-icon { margin: 0 0 0 4 }
+[dir=rtl] tree-column { padding: 0 4 0 6 }
+[dir=rtl] tree-twirl, [dir=rtl] crumb-separator, [dir=rtl] calendar-nav { transform: scaleX(-1) }
+[dir=rtl] search-field, [dir=rtl] password-field { padding: 0 6 0 3 }
+[dir=rtl] dialog-header { margin: 0 0 0 -8 }
+[dir=rtl] toast { padding: 8 12 8 8 }
+[dir=rtl] combo-box, [dir=rtl] date-picker { padding: 0 0 0 2 }
+[dir=rtl] time-segment.ampm { margin: 0 2 0 0 }
+[dir=rtl] prop-category { padding: 0 4 0 8 }
+[dir=rtl] prop-body { padding: 4 8 4 6 }
+[dir=rtl] prop-body.closed { padding: 0 8 0 6 }
+[dir=rtl] prop-body.nested { padding: 0 14 0 0 }
+[dir=rtl] select.grid-editor { padding: 0 6 0 2 }

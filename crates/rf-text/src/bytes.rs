@@ -19,8 +19,11 @@ pub struct FontBytes {
     /// are read in the hot loops of text layout).
     ptr: *const u8,
     len: usize,
-    /// `Some`: the bytes are owned. `None`: a mapping that `drop` unmaps.
+    /// `Some`: the bytes are owned. `None`: a mapping that `drop` unmaps,
+    /// or bytes of the program itself (`fixed`).
     owned: Option<Vec<u8>>,
+    /// The bytes live as long as the program: nothing to free.
+    fixed: bool,
 }
 
 // The mapped pages are read-only and never change owner: sharing is safe.
@@ -65,7 +68,7 @@ impl FontBytes {
                     sys::mmap(std::ptr::null_mut(), len, sys::PROT_READ, sys::MAP_PRIVATE, file.as_raw_fd(), 0)
                 };
                 if ptr != sys::MAP_FAILED && !ptr.is_null() {
-                    return Ok(FontBytes { ptr: ptr as *const u8, len, owned: None });
+                    return Ok(FontBytes { ptr: ptr as *const u8, len, owned: None, fixed: false });
                 }
             }
         }
@@ -74,16 +77,22 @@ impl FontBytes {
         Ok(data.into())
     }
 
+    /// Bytes that are part of the program (`include_bytes!`). Nothing is
+    /// copied, and only the pages that are read get loaded.
+    pub fn from_static(data: &'static [u8]) -> FontBytes {
+        FontBytes { ptr: data.as_ptr(), len: data.len(), owned: None, fixed: true }
+    }
+
     /// True when the bytes are a memory map of the file.
     pub fn is_mapped(&self) -> bool {
-        self.owned.is_none()
+        self.owned.is_none() && !self.fixed
     }
 }
 
 impl From<Vec<u8>> for FontBytes {
     fn from(data: Vec<u8>) -> Self {
         // the heap block of a Vec does not move when the Vec does
-        FontBytes { ptr: data.as_ptr(), len: data.len(), owned: Some(data) }
+        FontBytes { ptr: data.as_ptr(), len: data.len(), owned: Some(data), fixed: false }
     }
 }
 
@@ -106,7 +115,7 @@ impl AsRef<[u8]> for FontBytes {
 impl Drop for FontBytes {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if self.owned.is_none() {
+        if self.is_mapped() {
             // SAFETY: the mapping made in `open`, unmapped once.
             unsafe { sys::munmap(self.ptr as *mut _, self.len) };
         }

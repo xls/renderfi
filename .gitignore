@@ -8,3 +8,4 @@
 !crates/rf-image/tests/data/*.png
 __pycache__/
 examples/swift/.build/
+/third_party/unicode/

@@ -69,6 +69,9 @@ mod guide_overlays;
 #[path = "../examples/guide_propgrid.rs"]
 mod guide_propgrid;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_rtl.rs"]
+mod guide_rtl;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_scroll.rs"]
 mod guide_scroll;
 #[allow(dead_code, unused)]
@@ -102,6 +105,10 @@ fn example_appkit() {
 #[test]
 fn example_forms() {
     guide_forms::main();
+}
+#[test]
+fn example_rtl() {
+    guide_rtl::main();
 }
 #[test]
 fn example_datagrid() {
@@ -231,6 +238,7 @@ fn app_ui() -> Ui {
     rf_widgets::nodegraph::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
+    rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();

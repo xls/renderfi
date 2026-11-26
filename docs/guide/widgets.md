@@ -1532,6 +1532,8 @@ Start at the top and go down only when the row above cannot do it. A composite w
 
 ## Styling widgets
 
+Right-to-left UIs: the widgets mirror with `dir="rtl"` on the root. See [right-to-left languages](themes-and-languages.md#right-to-left-languages).
+
 The widgets set only what they need to work. `STYLE` is the default look. Change it with CSS on the types and parts:
 
 | widget | parts to style |

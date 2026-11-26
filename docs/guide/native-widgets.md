@@ -195,6 +195,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `access(cx, builder)` | the accessibility tree is built | describe the parts inside (`begin`, `value`, `action`, `checked`, `selected`, `focused`, `end`; `table(rows, cols)` and `cell(row, col)` make them a table that counts the rows not in view, as the data grid does) |
 | `places_children() -> bool` | once, when the instance is made | `true`: the widget places its child nodes in `layout` (see [Children](#children)) |
 | `layout(cx, size, children)` | the widget's layout is computed again | give each child a rectangle |
+| `baseline() -> Option<f32>` | the widget is a box inside a `text`, after `measure` | how far below the top of the content box the text's baseline goes (a formula, a chip with a label). `None`: the bottom of the box sits on the baseline, or what `vertical-align` says |
 | `Drop` | the node was destroyed | |
 
 ### The context: `WidgetCx`
@@ -206,6 +207,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 | `style()`, `text_style()` | the computed style: CSS `color`, `font-size`, `font-weight`, `font-family` |
 | `var(name)`, `color_var(name, fallback)` | CSS variables in effect at the node: the theme |
 | `text_layout(text, style, max_width)` | shaped text: see [Text](#text) |
+| `fonts()`, `font(style)` | the UI's fonts (`rf_text::FontCollection`), and the font the engine uses for a text style: for a widget that places glyphs itself |
 | `children()`, `measure_child(node, available)` | the child nodes, and the size one wants (in `measure` and `layout` of a widget that places its children) |
 
 | ask | |
@@ -224,6 +226,7 @@ Run it: `cargo run --release -p renderfi --example guide_native` (writes `out/gu
 |---|---|
 | `rect`, `rounded_rect`, `gradient_rect`, `border`, `shadow` | boxes; colors are straight alpha `0xAARRGGBB` |
 | `text(str, style, x, y)`, `draw_text(layout, x, y, color)` | text shaped with the engine's fonts |
+| `glyphs(color, [(font, glyph, x, y, size)])` | glyphs the widget placed itself, one draw command: what no text layout gives (the parts of a stretched bracket in `rf-math`, music, a symbol font) |
 | `path(&Arc<Path>, fill, stroke)`, `fill(verbs, color)`, `stroke(verbs, color, width)`, `line(...)` | vector shapes. Keep the `Arc<Path>` between paints when the shape stays: backends cache shapes by path. |
 | `image(name, rect)` | an app image (`ui.set_image`) |
 | `drawing(&Drawing, x, y)` | a canvas drawing ([drawing.md](drawing.md)) |

@@ -542,13 +542,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let x0 = g.tracks[0][it.span[0].0].pos;
             let mut pos = [0.0; 2];
             let mut extra_end = [0.0; 2];
+            // right to left: the columns, and an item in its area, start at the right
+            let rtl = style.rtl;
             for a in 0..2 {
-                let (auto_s, auto_e) = it.auto_margins(a);
+                let (mut auto_s, mut auto_e) = it.auto_margins(a);
+                if a == 0 && rtl {
+                    (auto_s, auto_e) = (auto_e, auto_s);
+                }
                 let (o, es, ee) = align_box(it.area[a] - it.size[a] - it.msum[a], it.align[a], auto_s, auto_e);
                 pos[a] = o + es;
                 extra_end[a] = ee;
             }
-            let x = left + x0 + pos[0] + it.m.v.left;
+            let x = if rtl { left + inner_w - x0 - pos[0] - it.m.v.right - it.size[0] } else { left + x0 + pos[0] + it.m.v.left };
             let y = top + y0 + pos[1] + it.m.v.top;
             let size = Size { width: it.size[0], height: it.size[1] };
             let known = Size { width: Some(size.width), height: Some(size.height) };

@@ -60,7 +60,7 @@ use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
 use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
-use rf_text::FontCollection;
+use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -173,6 +173,14 @@ pub trait NativeWidget: Any + Send {
     /// on a call per frame.
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
         let _ = (cx, size, children);
+    }
+
+    /// For a widget inside a `text`: how far below the top of its content
+    /// box the baseline of the text goes (a formula, a chip with a label).
+    /// Asked after `measure`. `None`: the bottom of the box sits on the
+    /// baseline (or what `vertical-align` says).
+    fn baseline(&self) -> Option<f32> {
+        None
     }
 }
 
@@ -445,6 +453,18 @@ impl WidgetCx<'_> {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
     }
 
+    /// The fonts of the UI: for a widget that places glyphs itself
+    /// ([`Painter::glyphs`]).
+    pub fn fonts(&self) -> &FontCollection {
+        self.text.fonts
+    }
+
+    /// The font the engine draws text of `style` with (its `font-family`,
+    /// weight and slant). `None`: the UI has no fonts.
+    pub fn font(&self, style: &TextStyle) -> Option<FontId> {
+        self.text.set.map(|set| crate::frame::font_for(self.text.fonts, &set, style))
+    }
+
     /// Shape text with the engine's fonts. `max_width`: wrap there.
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
@@ -647,11 +667,20 @@ impl Painter<'_> {
 
     /// Draw text shaped before ([`WidgetCx::text_layout`], [`Painter::text_layout`]).
     pub fn draw_text(&mut self, layout: &TextLayout, x: f32, y: f32, color: u32) {
+        self.glyphs(color, layout.inner.glyphs.iter().map(|g| (g.font, g.glyph, x + g.x, y + g.y, g.size)));
+    }
+
+    /// Glyphs the widget placed itself: (font, glyph, x, y, size), with
+    /// the glyph's origin on its baseline at (x, y) and `size` pixels per
+    /// em. One draw command, like a run of text. For glyphs that no text
+    /// layout gives: the parts of a stretched bracket, music, icons of a
+    /// symbol font. Every glyph the painter draws goes through here.
+    pub fn glyphs(&mut self, color: u32, glyphs: impl IntoIterator<Item = (FontId, GlyphId, f32, f32, f32)>) {
         let color = self.color(color);
-        // moved and scaled text is placed here; turned text goes through
+        // moved and scaled glyphs are placed here; turned ones go through
         // the display list's transform
         let t = if self.simple { self.cur } else { IDENTITY };
-        let glyphs = layout.inner.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] }).collect();
+        let glyphs = glyphs.into_iter().map(|(font, glyph, x, y, size)| GlyphInstance { font, glyph, x: x * t[0] + t[4], y: y * t[3] + t[5], size: size * t[0] }).collect();
         if self.simple {
             self.dl.glyphs(color, glyphs);
         } else {
@@ -665,16 +694,6 @@ impl Painter<'_> {
     /// per color change.
     pub fn draw_text_runs(&mut self, layout: &TextLayout, x: f32, y: f32, runs: &[(usize, u32)]) {
         let Some(&(_, last)) = runs.last() else { return };
-        let t = if self.simple { self.cur } else { IDENTITY };
-        let glyph = |g: &rf_text::PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] };
-        let flush = |p: &mut Self, color: u32, glyphs: Vec<GlyphInstance>| {
-            let color = p.color(color);
-            if p.simple {
-                p.dl.glyphs(color, glyphs);
-            } else {
-                p.turned(|dl| dl.glyphs(color, glyphs));
-            }
-        };
         let (mut run, mut cur, mut out) = (0, None, Vec::new());
         for g in &layout.inner.glyphs {
             // glyphs follow the text order, so the run only moves forward
@@ -683,14 +702,14 @@ impl Painter<'_> {
                 run += 1;
             }
             let color = if runs[run].0 > g.cluster { runs[run].1 } else { last };
-            if cur.is_some_and(|c| c != color) {
-                flush(self, cur.unwrap(), std::mem::take(&mut out));
+            if let Some(c) = cur.filter(|c| *c != color) {
+                self.glyphs(c, std::mem::take(&mut out));
             }
             cur = Some(color);
-            out.push(glyph(g));
+            out.push((g.font, g.glyph, x + g.x, y + g.y, g.size));
         }
         if let Some(c) = cur {
-            flush(self, c, out);
+            self.glyphs(c, out);
         }
     }
 
@@ -1069,6 +1088,11 @@ impl NativeStore {
 
     pub(crate) fn has(&self, node: NodeId) -> bool {
         self.slot(node).is_some()
+    }
+
+    /// The text baseline the widget of `node` gives (`NativeWidget::baseline`).
+    pub(crate) fn baseline(&self, node: NodeId) -> Option<f32> {
+        self.slot(node)?.widget.baseline()
     }
 
     fn take(&mut self, node: NodeId) -> Option<Box<Slot>> {

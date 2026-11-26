@@ -34,7 +34,8 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 |---|---|
 | Crisp text: hinting, gamma, LCD subpixel, `font-smooth`, `text-rendering` | done |
 | Colour emoji, grapheme clusters, system font index and fallback | in progress |
-| Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping | planned |
+| Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping, `direction` and `dir="rtl"` mirroring | done (DESIGN.md §5.4). Later: Arabic fonts that need multiple and contextual substitution (the newer Noto Sans Arabic, Naskh, Kufi), Nastaliq, visual caret movement |
+| Math typesetting (`rf-math`): MathML Core and a TeX subset, OpenType MATH layout, inline and display, in Markdown | done |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
 | Effect layers: correct group opacity, CSS `filter`, `backdrop-filter` (glass), masks, blend modes | planned (after the current shader work) |
