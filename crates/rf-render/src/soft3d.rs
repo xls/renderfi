@@ -35,6 +35,18 @@ pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     m
 }
 
+/// Right-handed orthographic projection with 0..1 depth: `half_height` world
+/// units from the middle to the top edge.
+pub fn orthographic(half_height: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let mut m = [0.0; 16];
+    m[0] = 1.0 / (half_height * aspect.max(1e-6));
+    m[5] = 1.0 / half_height;
+    m[10] = 1.0 / (near - far);
+    m[14] = near / (near - far);
+    m[15] = 1.0;
+    m
+}
+
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -98,6 +110,40 @@ impl Mesh {
             m.indices.extend(tri.iter().map(|k| base + k));
         }
         m
+    }
+
+    /// Grid lines on the ground (y = 0) from -`half` to `half`, every `step`,
+    /// as thin quads `width` wide that face up. Draw with `draw_unlit`.
+    pub fn grid(half: f32, step: f32, width: f32) -> Mesh {
+        let mut m = Mesh::default();
+        let n = (half / step).round() as i32;
+        let w = width / 2.0;
+        for i in -n..=n {
+            let t = i as f32 * step;
+            // along x, then along z
+            m.quad([[-half, 0.0, t - w], [-half, 0.0, t + w], [half, 0.0, t + w], [half, 0.0, t - w]]);
+            m.quad([[t - w, 0.0, -half], [t - w, 0.0, half], [t + w, 0.0, half], [t + w, 0.0, -half]]);
+        }
+        m
+    }
+
+    /// A line from `a` to `b` as a thin quad `width` wide, flat in the plane
+    /// that holds the line and `side` (a direction across the line).
+    pub fn line(a: [f32; 3], b: [f32; 3], side: [f32; 3], width: f32) -> Mesh {
+        let s = norm(side);
+        let o = [s[0] * width / 2.0, s[1] * width / 2.0, s[2] * width / 2.0];
+        let (p, q) = (|v: [f32; 3]| [v[0] - o[0], v[1] - o[1], v[2] - o[2]], |v: [f32; 3]| [v[0] + o[0], v[1] + o[1], v[2] + o[2]]);
+        let mut m = Mesh::default();
+        m.quad([p(a), q(a), q(b), p(b)]);
+        m
+    }
+
+    /// Add a quad (for `draw_unlit`, which draws both sides).
+    fn quad(&mut self, c: [[f32; 3]; 4]) {
+        let base = self.positions.len() as u32;
+        self.positions.extend_from_slice(&c);
+        self.normals.extend_from_slice(&[[0.0, 1.0, 0.0]; 4]);
+        self.indices.extend([0, 1, 2, 0, 2, 3].iter().map(|k| base + k));
     }
 }
 
@@ -181,6 +227,18 @@ impl Soft3d {
         unsafe {
             fm::fm3d_set_model(self.ctx, model);
             fm::fm3d_draw_indexed(self.ctx, self.vertices.as_ptr(), self.vertices.len() as i32, mesh.indices.as_ptr(), mesh.indices.len() as i32);
+        }
+    }
+
+    /// Draw a mesh in one flat color (grids, axes, outlines).
+    pub fn draw_unlit(&mut self, mesh: &Mesh, model: &Mat4, color: u32) {
+        self.vertices.clear();
+        self.vertices.extend(mesh.positions.iter().map(|p| fm::fm3d_vertex { x: p[0], y: p[1], z: p[2], color, ..Default::default() }));
+        unsafe {
+            fm::fm3d_set_cull(self.ctx, fm::FM3D_CULL_NONE, fm::FM3D_FRONT_CCW);
+            fm::fm3d_set_model(self.ctx, model);
+            fm::fm3d_draw_indexed(self.ctx, self.vertices.as_ptr(), self.vertices.len() as i32, mesh.indices.as_ptr(), mesh.indices.len() as i32);
+            fm::fm3d_set_cull(self.ctx, fm::FM3D_CULL_BACK, fm::FM3D_FRONT_CCW);
         }
     }
 

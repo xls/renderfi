@@ -25,6 +25,7 @@
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
+mod views;
 
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui, Value, atoms};
 use rf_platform as pf;
@@ -48,7 +49,7 @@ fn main() {
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
-    let mut app = App { theme: "dark", lang: "en", quit: false };
+    let mut app = App { theme: "dark", lang: "en", quit: false, views: views::Views::new(), drag_last: (0.0, 0.0) };
     modeler::load(&mut ui, app.theme, app.lang);
     // the dock moves and resizes the panels; it gets every action first
     let dock_node = modeler::dock_node(&ui);
@@ -157,6 +158,8 @@ fn main() {
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
+        // 3D views that changed (size, frame, camera) get new pixels
+        app.views.update(&mut ui, scale);
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
@@ -301,6 +304,9 @@ struct App {
     lang: &'static str,
     /// File > Quit was chosen.
     quit: bool,
+    views: views::Views,
+    /// The drag offset of the last orbit step.
+    drag_last: (f32, f32),
 }
 
 impl App {
@@ -320,6 +326,15 @@ impl App {
         let name = &*a.name;
         if a.event == "change" {
             self.changed(ui, a);
+            return;
+        }
+        if name == "view.drag" {
+            // drag in the perspective view: orbit
+            if a.event == "drag-start" {
+                self.drag_last = (0.0, 0.0);
+            }
+            self.views.orbit(a.dx - self.drag_last.0, a.dy - self.drag_last.1);
+            self.drag_last = (a.dx, a.dy);
             return;
         }
         if name == "view.press" {
@@ -396,6 +411,7 @@ impl App {
             "anim.frame" => {
                 // the frame field, the ruler and the playhead show the same frame
                 let frame = number::value(ui, a.node);
+                self.views.set_frame(frame);
                 if let Some(field) = ui.find("frame") {
                     let _ = number::set_value(ui, field, frame);
                 }

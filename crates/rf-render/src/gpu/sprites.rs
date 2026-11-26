@@ -273,7 +273,10 @@ impl Sprites {
             out.extend_from_slice(tiles);
             return;
         }
-        let steady = self.image_versions.insert(image.id(), image.version()) == Some(image.version());
+        // a new image (version 1) is most likely a still picture: keep it;
+        // after that, keep an image only when its version did not change
+        let last = self.image_versions.insert(image.id(), image.version());
+        let steady = last == Some(image.version()) || (last.is_none() && image.version() == 1);
         let scaled;
         let pixels: &[u32] = if (width, height) == (image.width, image.height) {
             &image.pixels

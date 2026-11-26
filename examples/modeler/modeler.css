@@ -51,11 +51,8 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .view-title { position: absolute; left: 8; top: 6; flex-direction: row; gap: 8 }
 .view-title > .name { font-weight: bold }
 .view-title > .mode { color: var(--muted) }
-.axis-x { position: absolute; left: 0; right: 0; top: 50%; height: 2; background-color: #c8404066 }
-.axis-y { position: absolute; top: 0; bottom: 0; left: 50%; width: 2; background-color: #40c84066 }
-.object { position: absolute; left: 42%; top: 38%; width: 16%; height: 24%; border-radius: 2;
-          background-color: #8a8f9a; border-width: 2; border-color: #ffa040 }
-.view.active .object { border-radius: 10 }
+/* the 3D picture fills the view; the title sits on top */
+.view-3d { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none }
 
 /* outliner and properties */
 .outliner { padding: 6 8; gap: 4; overflow: scroll }

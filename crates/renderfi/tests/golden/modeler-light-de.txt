@@ -88,31 +88,23 @@ box #root [0 0 1600x1000]
           dock-panel #viewport .views [50 86 1226x698] title="Viewport" title-key="panel.viewport"
             box .views-row [52 88 1222x346]
               box #view-top .view [52 88 610x346] on-click="view.focus" on-press="view.press"
-                box .axis-x [53 261 608x2]
-                box .axis-y [357 89 2x344]
-                box .object [308.36 219.72 97.28x82.56]
+                image #view-top-3d .view-3d [53 89 608x344] fit=fill src="view-top-3d"
                 box .view-title [61 95 106x15]
                   text .name [61 95 22x15] text="Top"
                   text .mode [91 95 76x15] text="Orthographic"
               box #view-front .view [664 88 610x346] on-click="view.focus" on-press="view.press"
-                box .axis-x [665 261 608x2]
-                box .axis-y [969 89 2x344]
-                box .object [920.36 219.72 97.28x82.56]
+                image #view-front-3d .view-3d [665 89 608x344] fit=fill src="view-front-3d"
                 box .view-title [673 95 117x15]
                   text .name [673 95 33x15] text="Front"
                   text .mode [714 95 76x15] text="Orthographic"
             box .views-row [52 436 1222x346]
               box #view-right .view [52 436 610x346] on-click="view.focus" on-press="view.press"
-                box .axis-x [53 609 608x2]
-                box .axis-y [357 437 2x344]
-                box .object [308.36 567.72 97.28x82.56]
+                image #view-right-3d .view-3d [53 437 608x344] fit=fill src="view-right-3d"
                 box .view-title [61 443 117x15]
                   text .name [61 443 33x15] text="Right"
                   text .mode [102 443 76x15] text="Orthographic"
-              box #view-persp .view .active [664 436 610x346] on-click="view.focus" on-press="view.press"
-                box .axis-x [665 609 608x2]
-                box .axis-y [969 437 2x344]
-                box .object [920.36 567.72 97.28x82.56]
+              box #view-persp .view .active [664 436 610x346] on-click="view.focus" on-drag="view.drag" on-press="view.press"
+                image #view-persp-3d .view-3d [665 437 608x344] fit=fill src="view-persp-3d"
                 box .view-title [673 443 177x15]
                   text .name [673 443 70x15] text="Perspective"
                   text .mode [751 443 99x15] text="User Persp · Solid"

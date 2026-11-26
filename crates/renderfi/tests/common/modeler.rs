@@ -45,6 +45,10 @@ fn load_widgets(ui: &mut Ui, theme: &str, lang: &str) -> (NodeId, widgets::Widge
     ui.set_stylesheet("modeler", &read("modeler.css")).unwrap_or_else(|e| panic!("modeler.css: {e:?}"));
     ui.set_language_text(lang, &read(&format!("lang/{lang}.lang")));
     ui.set_data("status.args", "name=Cube; verts=8");
+    // the 3D views show app pixels; the app renders them (apps/modeler/src/views.rs)
+    for v in ["top", "front", "right", "persp"] {
+        ui.set_image(&format!("view-{v}-3d"), 1, 1, vec![0xFF2A_2D33]);
+    }
     // the markup uses the dock and widget node types
     widgets::dock::register(ui).expect("dock types");
     widgets::register(ui).expect("widget types");
