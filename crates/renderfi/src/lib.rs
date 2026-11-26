@@ -415,6 +415,16 @@ impl Ui {
         self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x, preedit: self.input.preedit.len() })
     }
 
+    /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
+    /// Box edges are snapped to this pixel grid when painting. `render_into`
+    /// sets it; GPU apps set it before `prepare_frame`.
+    pub fn set_pixel_scale(&mut self, scale: f32) {
+        if scale > 0.0 && scale != self.frame.pixel_scale {
+            self.frame.pixel_scale = scale;
+            self.frame.invalidate_paint();
+        }
+    }
+
     /// Update, then return what to draw: the display list and the fonts it
     /// uses. For GPU backends; the frame counts as rendered (see `needs_render`).
     pub fn prepare_frame(&mut self, width: f32, height: f32) -> (&DisplayList, &FontCollection) {
@@ -433,6 +443,7 @@ impl Ui {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
+        self.set_pixel_scale(scale);
         let (dl, fonts) = self.prepare_frame(w, h);
         renderer.render(dl, fonts, target, scale, 0xFF00_0000);
         self.frame.stats.render_micros = renderer.stats().micros;

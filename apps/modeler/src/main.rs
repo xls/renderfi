@@ -236,6 +236,7 @@ impl Renderer {
     fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         match self {
             Renderer::Gpu { gpu, target } => {
+                ui.set_pixel_scale(scale);
                 let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
                 gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
             }

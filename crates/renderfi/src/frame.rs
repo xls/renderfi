@@ -122,6 +122,17 @@ pub(crate) struct FrameState {
     text_cache: RefCell<TextCache>,
     /// Debug overlay: outline and label of one node.
     pub(crate) debug: Option<DebugOverlay>,
+    /// Device pixels per logical pixel, for snapping box edges when painting.
+    pub(crate) pixel_scale: f32,
+}
+
+/// Round a box's edges to the device pixel grid (painting only; layout keeps
+/// exact values). Sharp edges instead of edges blurred over two pixels.
+fn snap(r: Rect, scale: f32) -> Rect {
+    let s = if scale > 0.0 { scale } else { 1.0 };
+    let (x0, y0) = ((r.x * s).round() / s, (r.y * s).round() / s);
+    let (x1, y1) = (((r.x + r.width) * s).round() / s, ((r.y + r.height) * s).round() / s);
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
 #[derive(Clone, Default)]
@@ -922,7 +933,7 @@ impl FrameState {
                 if op <= 0.0 {
                     continue;
                 }
-                let r = Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
+                let r = snap(Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height), self.pixel_scale);
                 if let Some(sh) = ps.shadow {
                     let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
                     dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
