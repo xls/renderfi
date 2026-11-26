@@ -483,8 +483,11 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
     if args.is_empty() || !template.contains('{') {
         return Cow::Borrowed(template);
     }
-    // `{n:number:2}` writes the value the language's way
-    let locale = language.map(crate::locale::Locale::from_table).unwrap_or_default();
+    // `{n:number:2}` writes the value the language's way; plain `{n}` needs no locale
+    let locale = match language {
+        Some(table) if template.contains(':') => crate::locale::Locale::from_table(table),
+        _ => crate::locale::Locale::ENGLISH,
+    };
     crate::locale::fill(template, args, &locale)
 }
 

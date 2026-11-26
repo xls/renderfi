@@ -469,6 +469,15 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   `Date`/`DateTime` are the one copy of the Gregorian calendar math
   (Hinnant's day counts, ISO weeks); date pickers use it too.
 
+Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
+app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)
+about 0.44 us with the locale made (0.16 us of it); an email `pattern`
+0.6 us, and `(a+)+$` on 10,001 letters 0.34 ms (linear, no blow-up); an
+undo push 0.17 us when it merges, 0.8 us as a new step, an undo 0.05 us;
+`Forms::frame` 0.006 us when nothing changed, 15 us when one of 50 fields
+changed (a text change counts as a layout change, so the form is scanned
+again).
+
 ### 2.5 Layout conventions
 
 - Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing
