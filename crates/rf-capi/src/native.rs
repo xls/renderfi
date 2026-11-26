@@ -38,6 +38,7 @@ struct WidgetHandle {
     kept: Vec<Value>,
     /// Text layouts made by rfWidgetLayoutText: they live as long as the
     /// callback. Boxed, so the handles stay valid when the list grows.
+    #[allow(clippy::vec_box)]
     layouts: Vec<Box<TextHandle>>,
 }
 

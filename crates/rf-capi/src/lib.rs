@@ -63,6 +63,7 @@ impl TypeC {
 /// threads share (`Remote::registry`). Entries are boxed and never freed
 /// while the context lives, so pointers handed out stay valid.
 #[derive(Default)]
+#[allow(clippy::vec_box)] // boxed so that the entries never move
 struct TypeTable {
     /// By type id - 1.
     types: Vec<Box<TypeC>>,
