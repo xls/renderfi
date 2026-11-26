@@ -16,6 +16,14 @@ use crate::reader::*;
 pub(crate) const FEAT_LIGA: u8 = 1;
 pub(crate) const FEAT_CLIG: u8 = 2;
 pub(crate) const FEAT_RLIG: u8 = 4;
+/// Glyph composition (`ccmp`): how emoji fonts join a sequence (a family,
+/// a flag, a skin tone) into one glyph.
+pub(crate) const FEAT_CCMP: u8 = 8;
+
+/// Flag in the count of a buffer entry: the character may be skipped when a
+/// ligature is matched (a variation selector, a joiner). A ligature that
+/// skips it takes it in.
+pub(crate) const IGNORABLE: u16 = 0x8000;
 
 const MAX_LOOKUPS: usize = 4096;
 /// Work limit when building the coverage bitset (guards against huge ranges).
@@ -40,8 +48,11 @@ pub(crate) struct Gsub {
     lookups: Vec<Lookup>,
     /// Union of all features' lookups.
     all_mask: u8,
-    /// Bit per glyph: set when the glyph is in the coverage of some lookup.
+    /// Bit per glyph: set when the glyph is in the coverage of some lookup
+    /// of the ligature features (everything but `ccmp`).
     cover: Vec<u64>,
+    /// The same for all lookups, `ccmp` included.
+    cover_all: Vec<u64>,
     /// GDEF GlyphClassDef offset relative to the GDEF table data passed in.
     gdef_classes: Option<usize>,
 }
@@ -65,6 +76,7 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
             Some(t) if &t == b"liga" => FEAT_LIGA,
             Some(t) if &t == b"clig" => FEAT_CLIG,
             Some(t) if &t == b"rlig" => FEAT_RLIG,
+            Some(t) if &t == b"ccmp" => FEAT_CCMP,
             _ => 0,
         }
     };
@@ -171,14 +183,15 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
     if out.lookups.is_empty() {
         return None;
     }
-    out.cover = cover_bits(g, &out.lookups, num_glyphs);
+    out.cover = cover_bits(g, &out.lookups, num_glyphs, !FEAT_CCMP);
+    out.cover_all = cover_bits(g, &out.lookups, num_glyphs, !0);
     out.gdef_classes = u16_at(gdef, 4).filter(|&o| o != 0 && u16_at(gdef, 0) == Some(1)).map(usize::from);
     Some(out)
 }
 
 /// Bitset of every glyph in some subtable's coverage. When the work limit is
 /// hit, all bits are set (the bitset is only a fast pre-check).
-fn cover_bits(g: &[u8], lookups: &[Lookup], num_glyphs: u16) -> Vec<u64> {
+fn cover_bits(g: &[u8], lookups: &[Lookup], num_glyphs: u16, features: u8) -> Vec<u64> {
     let words = (num_glyphs as usize).div_ceil(64);
     let mut bits = vec![0u64; words];
     let mut work = 0usize;
@@ -187,7 +200,7 @@ fn cover_bits(g: &[u8], lookups: &[Lookup], num_glyphs: u16) -> Vec<u64> {
             *w |= 1 << (gl % 64);
         }
     };
-    for lk in lookups {
+    for lk in lookups.iter().filter(|lk| lk.mask & features != 0) {
         for &(_, st) in &lk.subs {
             let st = st as usize;
             let Some(co) = u16_at(g, st + 2) else { continue };
@@ -235,10 +248,15 @@ impl Gsub {
         self.all_mask
     }
 
-    /// Fast pre-check: can any lookup start at this glyph?
+    /// Fast pre-check: can a lookup of the ligature features start at this glyph?
     #[inline]
     pub(crate) fn may_cover(&self, glyph: u16) -> bool {
-        self.cover.get(glyph as usize / 64).is_some_and(|w| w & (1 << (glyph % 64)) != 0)
+        Self::bit(&self.cover, glyph)
+    }
+
+    #[inline]
+    fn bit(bits: &[u64], glyph: u16) -> bool {
+        bits.get(glyph as usize / 64).is_some_and(|w| w & (1 << (glyph % 64)) != 0)
     }
 
     fn ignored(&self, gdef: &[u8], flag: u16, glyph: u16) -> bool {
@@ -258,6 +276,7 @@ impl Gsub {
     /// (glyph, number of source characters). A ligature replaces several
     /// entries with one entry whose count is the sum of theirs.
     pub(crate) fn apply(&self, g: &[u8], gdef: &[u8], mask: u8, buf: &mut Vec<(u16, u16)>) {
+        let cover = if mask & FEAT_CCMP != 0 { &self.cover_all } else { &self.cover };
         for lk in &self.lookups {
             if lk.mask & mask == 0 {
                 continue;
@@ -267,7 +286,7 @@ impl Gsub {
                 let gl = buf[i].0;
                 // Cheap checks first: the coverage bitset, then (only for a
                 // match) the GDEF class.
-                if !self.may_cover(gl) {
+                if !Self::bit(cover, gl) {
                     i += 1;
                     continue;
                 }
@@ -284,8 +303,8 @@ impl Gsub {
                     } else if kind == KIND_LIGATURE
                         && let Some((lig, n)) = self.ligature(g, gdef, lk.flag, st, buf, i)
                     {
-                        let count = buf[i..i + n].iter().fold(0u16, |s, e| s.saturating_add(e.1));
-                        buf[i] = (lig, count);
+                        let count = buf[i..i + n].iter().fold(0u16, |s, e| s.saturating_add(e.1 & !IGNORABLE));
+                        buf[i] = (lig, count.min(IGNORABLE - 1));
                         buf.drain(i + 1..i + n);
                         break;
                     }
@@ -295,7 +314,9 @@ impl Gsub {
         }
     }
 
-    /// Match a ligature starting at `buf[i]`: (ligature glyph, component count).
+    /// Match a ligature starting at `buf[i]`: (ligature glyph, number of
+    /// buffer entries it takes in). Entries marked `IGNORABLE` that are not
+    /// the wanted component are skipped and taken in.
     fn ligature(&self, g: &[u8], gdef: &[u8], flag: u16, st: usize, buf: &[(u16, u16)], i: usize) -> Option<(u16, usize)> {
         let ci = coverage(g, st + u16_at(g, st + 2)? as usize, buf[i].0)?;
         if ci >= u16_at(g, st + 4)? as usize || self.ignored(gdef, flag, buf[i].0) {
@@ -311,14 +332,21 @@ impl Gsub {
             if !(2..=MAX_COMPONENTS).contains(&comps) || i + comps > buf.len() {
                 continue;
             }
+            let mut j = i + 1;
             for c in 1..comps {
                 let want = u16_at(g, lig + 4 + 2 * (c - 1));
-                let have = buf[i + c].0;
-                if want != Some(have) || self.ignored(gdef, flag, have) {
-                    continue 'lig;
+                loop {
+                    let Some(&(have, count)) = buf.get(j) else { continue 'lig };
+                    j += 1;
+                    if want == Some(have) && !self.ignored(gdef, flag, have) {
+                        break;
+                    }
+                    if count & IGNORABLE == 0 {
+                        continue 'lig;
+                    }
                 }
             }
-            return Some((glyph, comps));
+            return Some((glyph, j - i));
         }
         None
     }
@@ -445,6 +473,11 @@ mod tests {
         let mut buf = vec![(5, 1), (1, 1), (2, 1), (3, 1), (1, 1), (2, 1), (1, 1)];
         gs.apply(&g, &[], FEAT_LIGA, &mut buf);
         assert_eq!(buf, [(9, 1), (20, 3), (21, 2), (1, 1)]);
+        // An ignorable entry between components is skipped and taken in;
+        // one that is not ignorable stops the match.
+        let mut buf = vec![(1, 1), (77, 1 | IGNORABLE), (2, 1), (3, 1), (1, 1), (77, 1), (2, 1)];
+        gs.apply(&g, &[], FEAT_LIGA, &mut buf);
+        assert_eq!(buf, [(20, 4), (1, 1), (77, 1), (2, 1)]);
         // Disabled feature: nothing changes.
         let mut buf = vec![(5, 1), (1, 1), (2, 1)];
         gs.apply(&g, &[], FEAT_CLIG, &mut buf);

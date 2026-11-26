@@ -23,6 +23,7 @@ mod bitmap;
 mod block;
 mod bytes;
 mod cff;
+mod collection;
 mod color;
 mod colr;
 mod font;
@@ -37,6 +38,7 @@ pub mod system;
 
 pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Extend, GlyphKind};
 pub use bytes::FontBytes;
+pub use collection::FontCollection;
 pub use hint::{Fit, Zone, Zones};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -131,7 +133,7 @@ pub trait OutlineSink {
 /// (rather than x/y offsets) are drawn without their offset.
 #[derive(Clone)]
 pub struct Font {
-    data: Arc<Vec<u8>>,
+    data: Arc<FontBytes>,
     info: Arc<font::FontInfo>,
 }
 
@@ -152,8 +154,19 @@ impl Font {
     }
     /// Parse face `index` of a .ttc (index 0 for plain fonts).
     pub fn from_collection(data: Vec<u8>, index: u32) -> Result<Font, FontError> {
+        Self::from_font_bytes(data.into(), index)
+    }
+    /// Parse face `index` of bytes that may be a memory map
+    /// ([`FontBytes::open`]): only the pages that are read get loaded.
+    pub fn from_font_bytes(data: FontBytes, index: u32) -> Result<Font, FontError> {
         let info = font::parse(&data, index)?;
         Ok(Font { data: Arc::new(data), info: Arc::new(info) })
+    }
+    /// What kind of face this is: its weight, and whether it is italic or
+    /// monospace (from the font's own tables).
+    pub fn traits(&self) -> system::Want {
+        let s = &self.info.style;
+        system::Want { weight: s.weight, italic: s.italic, monospace: s.monospace, serif: false, emoji: false }
     }
     pub fn metrics(&self) -> FontMetrics {
         self.info.metrics
@@ -282,67 +295,6 @@ impl OutlineSink for Lean<'_> {
     }
     fn close(&mut self) {
         self.0.close()
-    }
-}
-
-/// Fonts by id plus the fallback chain used for characters the primary font lacks.
-#[derive(Clone, Default)]
-pub struct FontCollection {
-    fonts: Vec<Font>,
-    fallbacks: Vec<FontId>,
-}
-
-impl FontCollection {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn add(&mut self, font: Font) -> FontId {
-        self.fonts.push(font);
-        FontId(self.fonts.len() as u32 - 1)
-    }
-    /// The font of `id` (its drawing flags are ignored).
-    #[inline]
-    pub fn get(&self, id: FontId) -> Option<&Font> {
-        self.fonts.get(id.face().0 as usize)
-    }
-    /// The outline of a glyph as `id` asks for it: fitted to the pixel grid
-    /// (see [`Fit`]; `Fit::default()` for the plain outline), and bolder or
-    /// slanted when `id` has [`FontId::BOLD`] or [`FontId::OBLIQUE`].
-    pub fn outline(&self, id: FontId, glyph: GlyphId, fit: &Fit, sink: &mut dyn OutlineSink) -> bool {
-        let Some(font) = self.get(id) else { return false };
-        if id.0 & (FontId::BOLD | FontId::OBLIQUE) == 0 {
-            return font.outline_fitted(glyph, fit, sink);
-        }
-        font.outline_styled(glyph, fit, id.synth_bold(), id.synth_oblique(), sink)
-    }
-    pub fn len(&self) -> usize {
-        self.fonts.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.fonts.is_empty()
-    }
-    /// Fonts tried, in order, when a span's font has no glyph for a character.
-    pub fn set_fallbacks(&mut self, chain: Vec<FontId>) {
-        self.fallbacks = chain;
-    }
-    pub fn fallbacks(&self) -> &[FontId] {
-        &self.fallbacks
-    }
-    /// Glyph for `ch`: `preferred` first, then the fallback chain, else the
-    /// notdef glyph (0) of `preferred`.
-    pub fn glyph_for(&self, ch: char, preferred: FontId) -> (FontId, GlyphId) {
-        if let Some(g) = self.get(preferred).and_then(|f| f.glyph_id(ch)) {
-            return (preferred, g);
-        }
-        for &id in &self.fallbacks {
-            if id == preferred {
-                continue;
-            }
-            if let Some(g) = self.get(id).and_then(|f| f.glyph_id(ch)) {
-                return (id, g);
-            }
-        }
-        (preferred, GlyphId(0))
     }
 }
 

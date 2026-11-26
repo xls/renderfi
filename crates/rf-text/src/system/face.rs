@@ -54,7 +54,6 @@ impl FileFaces {
         if u16_at(head, 18)? == 0 {
             return None;
         }
-        let mac_style = u16_at(head, 44).unwrap_or(0);
         let num_glyphs = u16_at(dir.find(data, b"maxp")?.get(data), 4)?;
         dir.find(data, b"hhea")?;
         dir.find(data, b"hmtx")?;
@@ -63,23 +62,7 @@ impl FileFaces {
             return None;
         }
 
-        let os2 = dir.find(data, b"OS/2").map_or(&[][..], |t| t.get(data));
-        let weight = match u16_at(os2, 4) {
-            // Some old fonts store 1..=9 for 100..=900.
-            Some(w @ 1..=9) => w * 100,
-            Some(w @ 10..=1000) => w,
-            Some(w) if w > 1000 => 1000,
-            _ if mac_style & 1 != 0 => 700,
-            _ => 400,
-        };
-        let width = u16_at(os2, 6).filter(|w| (1..=9).contains(w)).unwrap_or(5);
-        let italic = match u16_at(os2, 62) {
-            Some(sel) => sel & 0x201 != 0,
-            None => mac_style & 2 != 0,
-        };
-        let fixed_pitch = dir.find(data, b"post").and_then(|t| u32_at(t.get(data), 12)).is_some_and(|v| v != 0);
-        // PANOSE: Latin text family (2) with proportion "monospaced" (9).
-        let panose_mono = u8_at(os2, 32) == Some(2) && u8_at(os2, 35) == Some(9);
+        let Style { weight, width, italic, monospace } = style(data, &dir);
         let color = [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|tag| dir.find(data, tag).is_some());
 
         let cov = match dir.find(data, b"cmap").and_then(|t| font::select_cmap(data, t)) {
@@ -99,11 +82,51 @@ impl FileFaces {
             None => (0, 0),
         };
         let bits = (italic as u16 * ITALIC)
-            | ((fixed_pitch || panose_mono) as u16 * MONOSPACE)
+            | (monospace as u16 * MONOSPACE)
             | (color as u16 * COLOR)
             | (width << WIDTH_SHIFT);
         Some(RawFace { index, family, weight, bits, cov })
     }
+}
+
+/// The style values of a face.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Style {
+    /// 1..=1000 (400: regular, 700: bold).
+    pub weight: u16,
+    /// The width class, 1..=9 (5: normal).
+    pub width: u16,
+    pub italic: bool,
+    pub monospace: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Style { weight: 400, width: 5, italic: false, monospace: false }
+    }
+}
+
+/// Read the style values from `OS/2`, `head` and `post`.
+pub(crate) fn style(data: &[u8], dir: &font::TableDir) -> Style {
+    let mac_style = dir.find(data, b"head").and_then(|t| u16_at(t.get(data), 44)).unwrap_or(0);
+    let os2 = dir.find(data, b"OS/2").map_or(&[][..], |t| t.get(data));
+    let weight = match u16_at(os2, 4) {
+        // Some old fonts store 1..=9 for 100..=900.
+        Some(w @ 1..=9) => w * 100,
+        Some(w @ 10..=1000) => w,
+        Some(w) if w > 1000 => 1000,
+        _ if mac_style & 1 != 0 => 700,
+        _ => 400,
+    };
+    let width = u16_at(os2, 6).filter(|w| (1..=9).contains(w)).unwrap_or(5);
+    let italic = match u16_at(os2, 62) {
+        Some(sel) => sel & 0x201 != 0,
+        None => mac_style & 2 != 0,
+    };
+    let fixed_pitch = dir.find(data, b"post").and_then(|t| u32_at(t.get(data), 12)).is_some_and(|v| v != 0);
+    // PANOSE: Latin text family (2) with proportion "monospaced" (9).
+    let panose_mono = u8_at(os2, 32) == Some(2) && u8_at(os2, 35) == Some(9);
+    Style { weight, width, italic, monospace: fixed_pitch || panose_mono }
 }
 
 /// Collects code point ranges at the end of a buffer, merged while they

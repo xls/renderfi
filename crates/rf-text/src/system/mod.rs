@@ -47,7 +47,7 @@
 //! - Windows and macOS only list their font folders (see `os.rs`).
 
 mod cache;
-mod face;
+pub(crate) mod face;
 mod os;
 mod rank;
 

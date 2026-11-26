@@ -65,6 +65,8 @@ pub(crate) struct FontInfo {
     pub color: crate::color::ColorTables,
     /// `color` has a usable table.
     pub has_color: bool,
+    /// Weight, slant and pitch of the face.
+    pub style: crate::system::face::Style,
 }
 
 const TAG_TTCF: [u8; 4] = *b"ttcf";
@@ -219,6 +221,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         zones: Default::default(),
         color,
         has_color,
+        style: crate::system::face::style(data, &dir),
     })
 }
 
