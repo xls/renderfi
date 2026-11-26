@@ -553,6 +553,114 @@ Input methods write Chinese, Japanese, Korean and more. They are off until a tex
 - The parts a [native widget](native-widgets.md) describes are objects too. Their actions come to the widget as `Event::AccessAction`; what the widget emits comes back from `access.actions`.
 - Limits: positions are relative to the window (Wayland does not say where a window is), the extents of a character are those of its whole node, and lines are split at line breaks only.
 
+## Desktop services
+
+`rf-services` gives apps the system's file dialogs, notifications, single instance, URL schemes and "open with the default app". It has one async API: a call starts the work and returns a `RequestId`, and the answer comes later as an `Event` from `services.take_events()`. Nothing blocks the UI thread, and nothing runs until a service is first used.
+
+- `rf_app::services(&platform, Options::new(app_id, name))` makes the services and connects their answers to the platform `Waker`, so a sleeping `wait_events` wakes up. Handle `services.take_events()` in each turn of the loop.
+- **File dialogs**: `services.open_files(&dialog)`, `save_file`, `choose_folder`. A `FileDialog` has a title, filters (`.filter("Images", &["*.png", "*.jpg"])`), a start folder, a suggested name (save), `multiple()` and a parent window (`rf_app::parent_window(&window)`). The answer is `Event::Files { request, paths }`; `paths` is empty when the user cancelled.
+- **Notifications**: `services.notify(&Notification::new(title, body).icon(name).action(id, label))`. A click gives `Event::NotificationAction` with the action `"default"`, a button gives its id; `Event::NotificationClosed` when it goes. `services.close_notification(id)` takes it away.
+- **Open a URL or file** with the default app: `services.open_url(url)`, `services.open_path(path)`. Only the schemes in `Options::allowed_schemes` are opened (`http`, `https`, `mailto` and `file` by default); others fail at once.
+
+```rust
+// from: crates/rf-services/examples/services.rs#services
+/// The parts of a notes app that use desktop services.
+pub struct Notes {
+    pub services: Services,
+    open: Option<RequestId>,
+    saved: Option<(RequestId, PathBuf)>,
+    /// What the app opened, for the tests.
+    pub opened: Vec<String>,
+}
+
+impl Notes {
+    pub fn new(services: Services) -> Notes {
+        Notes { services, open: None, saved: None, opened: Vec::new() }
+    }
+
+    /// File > Open…: the answer comes later, as an event.
+    pub fn open_dialog(&mut self) {
+        let dialog = FileDialog::new("Open a note").filter("Notes", &["*.txt", "*.md"]).filter("All files", &["*"]).multiple();
+        self.open = Some(self.services.open_files(&dialog));
+    }
+
+    /// After File > Save: say so, with a button that shows the folder.
+    pub fn saved(&mut self, path: PathBuf) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = self.services.notify(&Notification::new("Note saved", &name).icon("document-save").action("show", "Show folder"));
+        self.saved = Some((id, path));
+    }
+
+    /// Each turn of the event loop. Returns true when something happened.
+    pub fn events(&mut self) -> bool {
+        let events = self.services.take_events();
+        for e in &events {
+            match e {
+                Event::Files { request, paths } if Some(*request) == self.open => {
+                    // empty when the dialog was cancelled
+                    self.opened.extend(paths.iter().map(|p| p.display().to_string()));
+                }
+                Event::NotificationAction { request, action } if action == "show" && self.saved.as_ref().is_some_and(|s| s.0 == *request) => {
+                    let folder = self.saved.as_ref().and_then(|s| s.1.parent()).map(PathBuf::from).unwrap_or_default();
+                    if let Err(e) = self.services.open_path(&folder) {
+                        eprintln!("cannot open {}: {e}", folder.display());
+                    }
+                }
+                // a second launch, a notes:// link or a file from the file manager
+                Event::Launch(launch) => self.opened.extend(launch.urls.iter().cloned()),
+                Event::Failed { error, .. } => eprintln!("{error}"),
+                _ => {}
+            }
+        }
+        !events.is_empty()
+    }
+}
+```
+
+**Single instance.** Call `services.single_instance()` first thing in `main`, before opening a window. The first instance gets `Claim::Primary(launch)` with its own arguments. A later launch gets `Claim::Forwarded`: its arguments and working folder went to the first instance, which receives them as `Event::Launch`, and it should exit. Make the services before the platform, and connect them later with `rf_app::wake_services(&mut services, &platform)`.
+
+```rust
+// from: crates/rf-services/examples/services.rs#single-instance
+    let mut options = Options::new("org.example.Notes", "Notes");
+    options.url_schemes = vec!["notes".into()];
+    let mut services = Services::new(options);
+    // first thing: is the app running already?
+    let launch = match services.single_instance() {
+        Ok(Claim::Primary(launch)) => launch,
+        Ok(Claim::Forwarded) => return, // the running instance got our arguments
+        Err(e) => {
+            eprintln!("single instance: {e}");
+            Launch::current(&services.options().url_schemes)
+        }
+    };
+    // with rf-platform: let waker = platform.waker(); services.set_waker(move || waker.wake());
+```
+
+**URL schemes and file types.** `rf_services::register(&registration)` makes the app the handler of `notes://` links and `.note` files for the current user; `unregister` takes it back. It writes only when the app calls it (from an installer or a settings switch). On Linux it writes a `.desktop` file and `mimeapps.list` entries, on Windows registry keys under `HKEY_CURRENT_USER`; on macOS the bundle's `Info.plist` declares them (see the `rf_services::register` docs). The URLs come back in `Launch::urls`, on the first launch and in `Event::Launch` for later ones.
+
+```rust
+// from: crates/rf-services/examples/services.rs#register
+    if std::env::args().any(|a| a == "--register" || a == "--unregister") {
+        let mut r = Registration::new("org.example.Notes", "Notes");
+        r.schemes = vec!["notes".into()];
+        r.file_types = vec![FileType { mime: "application/x-example-note".into(), extensions: vec!["note".into()], description: "Note".into() }];
+        let done = if std::env::args().any(|a| a == "--register") { rf_services::register(&r) } else { rf_services::unregister(&r) };
+        if let Err(e) = done {
+            eprintln!("{e}");
+        }
+        return;
+    }
+```
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| dialogs | xdg-desktop-portal | `IFileOpenDialog`, `IFileSaveDialog` | `NSOpenPanel`, `NSSavePanel` (a sheet) |
+| notifications | `org.freedesktop.Notifications` (the portal in Flatpak) | tray balloon, no buttons | `UNUserNotificationCenter` (needs an app bundle) |
+| single instance | unix socket in `$XDG_RUNTIME_DIR` | named mutex and pipe | the bundle; the unix socket outside one |
+| open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
+
+The modeler uses it: File > Open… and File > Save show the system's dialogs, and a notification after saving has a button that opens the folder.
+
 ## Threads
 
 - **The owner thread** is the thread that made the `Ui`. Keep the `Ui`, the platform and the renderer there. Reads (`get`, `layout`, `find`) are on this thread only.

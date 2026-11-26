@@ -10,6 +10,7 @@ renderfi = { path = "../renderfi" }
 rf-trace = { path = "../rf-trace" }
 rf-profiler = { path = "../rf-profiler" }
 rf-access = { path = "../rf-access" }
+rf-services = { path = "../rf-services" }
 rf-platform = { path = "../rf-platform" }
 
 # the GPU backend: Metal on macOS and iOS, Vulkan elsewhere

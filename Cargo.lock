@@ -17,6 +17,7 @@ dependencies = [
  "rf-platform",
  "rf-profiler",
  "rf-render",
+ "rf-services",
  "rf-timeline",
  "rf-widgets",
 ]
@@ -82,6 +83,7 @@ dependencies = [
  "rf-metal",
  "rf-platform",
  "rf-profiler",
+ "rf-services",
  "rf-trace",
  "rf-vulkan",
 ]
@@ -184,6 +186,13 @@ dependencies = [
  "rf-text",
  "rf-trace",
  "rf-util",
+]
+
+[[package]]
+name = "rf-services"
+version = "0.1.0"
+dependencies = [
+ "rf-dbus",
 ]
 
 [[package]]
