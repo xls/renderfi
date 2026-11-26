@@ -555,12 +555,14 @@ impl Ui {
     /// action (or the nearest one above it) is returned, as a real click
     /// would give it.
     pub fn activate(&mut self, node: NodeId) -> Vec<Action> {
+        // the action says where the node is on screen, like a real click
         let Some(r) = self.frame.layout(node).map(|l| l.rect) else { return Vec::new() };
+        let center = rf_render::map_point(&self.frame.node_to_screen(&self.ctx, &self.input.scroll, node), r.x + r.width / 2.0, r.y + r.height / 2.0);
         if let Some(f) = self.focusable_at(node) {
             self.focus(Some(f));
         }
         let mut out = std::mem::take(&mut self.input.pending);
-        self.bubble(node, atoms::ON_CLICK, "click", (r.x + r.width / 2.0, r.y + r.height / 2.0), &mut out);
+        self.bubble(node, atoms::ON_CLICK, "click", center, &mut out);
         out
     }
 

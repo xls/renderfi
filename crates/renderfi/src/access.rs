@@ -28,7 +28,9 @@ pub struct AccessNode {
     pub value: Option<String>,
     /// A text field with more than one line (a textarea).
     pub multiline: bool,
-    /// Window coordinates (logical px).
+    /// Where it is on screen: window coordinates (logical px), scrolled
+    /// and transformed like the picture (for a node that is turned, the
+    /// upright box around it).
     pub bounds: Rect,
     pub focused: bool,
     pub disabled: bool,
@@ -67,7 +69,7 @@ impl Ui {
                 description: String::new(),
                 value: None,
                 multiline: false,
-                bounds: self.layout(root).map_or_else(Rect::default, |l| l.rect),
+                bounds: self.screen_rect(root).unwrap_or_default(),
                 focused: false,
                 disabled: false,
                 checked: None,
@@ -277,7 +279,7 @@ impl Ui {
             description,
             value,
             multiline: self.is_textarea(node),
-            bounds: l.rect,
+            bounds: self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, l.rect),
             focused: self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node),
             disabled: self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)),
             checked,

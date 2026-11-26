@@ -190,6 +190,17 @@ pub fn map_point(t: &Transform, x: f32, y: f32) -> (f32, f32) {
     (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5])
 }
 
+/// The upright box around `r` after `t`.
+pub fn map_rect(t: &Transform, r: &Rect) -> Rect {
+    if only_moves(t) {
+        return Rect::new(r.x + t[4], r.y + t[5], r.width, r.height);
+    }
+    let corners = [(r.x, r.y), (r.x + r.width, r.y), (r.x, r.y + r.height), (r.x + r.width, r.y + r.height)].map(|(x, y)| map_point(t, x, y));
+    let min = corners.iter().fold((f32::MAX, f32::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+    let max = corners.iter().fold((f32::MIN, f32::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
+    Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1)
+}
+
 /// The transform that undoes `t`. `None` when `t` squashes everything into a
 /// line or a point (like `scale(0)`): nothing of it can be seen or hit.
 pub fn invert(t: &Transform) -> Option<Transform> {

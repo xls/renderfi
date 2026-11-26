@@ -1785,10 +1785,22 @@ impl Ui {
             sizer: None,
             out: &mut out,
         };
-        // like the bounds of normal nodes: layout coordinates, not scrolled
-        let mut b = AccessBuilder { node, origin: (l.content.x, l.content.y), open: Vec::new(), done: Vec::new() };
+        // The widget gives rectangles in its content box. On screen they are
+        // where the widget's content is: moved by its own scroll offset, then
+        // scrolled and transformed like the widget (as the bounds of other nodes).
+        let own = self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0));
+        let mut b = AccessBuilder { node, origin: (l.content.x - own.0, l.content.y - own.1), open: Vec::new(), done: Vec::new() };
         slot.widget.access(&cx, &mut b);
-        b.finish()
+        let mut parts = b.finish();
+        let to_screen = self.frame.node_to_screen(&self.ctx, &self.input.scroll, node);
+        fn place(parts: &mut [AccessNode], to_screen: &Transform) {
+            for part in parts {
+                part.bounds = rf_render::map_rect(to_screen, &part.bounds);
+                place(&mut part.children, to_screen);
+            }
+        }
+        place(&mut parts, &to_screen);
+        parts
     }
 }
 

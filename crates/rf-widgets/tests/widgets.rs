@@ -380,6 +380,44 @@ fn slider_click_drag_and_keys() {
     assert_eq!(slider::value(&t.ui, sl), 30.0);
 }
 
+/// Widgets in a pane drawn at one and a half times its size (a popup that
+/// grows, a zoomed panel).
+const SCALED: &str = r##"<box style="width: 800; height: 600">
+  <box id="pane" style="position: absolute; left: 100; top: 100; width: 320; height: 120; flex-direction: column; align-items: flex-start; gap: 8; transform: scale(1.5); transform-origin: top left">
+    <slider id="sl" min="0" max="100" step="10" value="0" on-change="sl" style="width: 214"/>
+    <select id="sel" value="a" on-change="sel" style="width: 120"><option value="a">Alpha</option><option value="b">Beta</option></select>
+  </box>
+</box>"##;
+
+#[test]
+fn widgets_inside_a_transform_follow_the_pointer_and_place_their_popups() {
+    let mut t = Test::open(SCALED);
+    let (pane, sl, sel) = (t.rect_of(t.by_id("pane")), t.by_id("sl"), t.by_id("sel"));
+    // a point of the layout, where it is drawn
+    let on_screen = |x: f32, y: f32| (pane.x + (x - pane.x) * 1.5, pane.y + (y - pane.y) * 1.5);
+    let r = t.rect_of(sl);
+    assert_eq!(t.ui.screen_rect(sl).map(|s| (s.x, s.y, s.width)), Some((on_screen(r.x, r.y).0, on_screen(r.x, r.y).1, 321.0)));
+    // 214 px wide with a 14 px thumb: 200 px of travel, 300 on screen
+    let at = |v: f32| on_screen(r.x + 7.0 + v / 100.0 * 200.0, r.y + 7.0);
+    let actions = t.click(at(50.0));
+    assert_eq!(Test::names(&actions), ["sl/change"]);
+    assert_eq!(slider::value(&t.ui, sl), 50.0, "the value under the pointer, not the one 1.5 times further");
+    t.drag_mods(at(50.0), at(80.0), Modifiers::default());
+    assert_eq!(slider::value(&t.ui, sl), 80.0);
+    t.drag_mods(at(80.0), at(20.0), Modifiers::default());
+    assert_eq!(slider::value(&t.ui, sl), 20.0);
+
+    // the list opens under the select where it is drawn; the list itself is not scaled
+    t.click(id("sel"));
+    let popup = t.popup().expect("the list opens");
+    let (s, p) = (t.ui.screen_rect(sel).unwrap(), t.ui.screen_rect(popup).unwrap());
+    assert_eq!(s.width, 180.0);
+    assert_eq!((p.x, p.y), (s.x.round(), (s.y + s.height).round()));
+    assert_eq!(p, t.rect_of(popup));
+    let actions = t.click(role("option").name("Beta"));
+    assert_eq!(actions.names(), ["sel/change"]);
+}
+
 #[test]
 fn snap_steps() {
     assert_eq!(rf_widgets::snap(0.30000000000000004, 0.0, 1.0, 0.1), 0.3);
