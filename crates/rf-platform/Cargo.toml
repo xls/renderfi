@@ -7,5 +7,9 @@ license.workspace = true
 [dependencies]
 rf-util = { path = "../rf-util" }
 
+# The settings portal (dark mode, accent color) is on the session bus.
+[target.'cfg(target_os = "linux")'.dependencies]
+rf-dbus = { path = "../rf-dbus" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 rf-objc = { path = "../rf-objc" }

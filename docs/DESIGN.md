@@ -1220,6 +1220,35 @@ fonts under `crates/rf-text/tests/fonts` are test data only
   `WindowImpl`). One function picks the backend at start-up.
 - Adding an OS = one new gated module + one block in that function. The
   checklist is below.
+- Code that needs no OS call lives outside the backend's folder, once, and
+  has unit tests that run on every OS: X keysyms (`keysym.rs`), characters
+  and Apple key codes (`keycode.rs`), Windows virtual keys (`vkey.rs`), UTF-16 (`utf16.rs`), clipboard format choice
+  (`backend/clipboard.rs`), Windows clipboard data layouts
+  (`backend/win_formats.rs`), the pre-edit event order (`backend/ime.rs`),
+  redraw pacing (`backend/pacer.rs`), popup placement (`backend/popup.rs`).
+- **Windows** (`backend/windows/`, see `docs/platforms/windows.md`): Win32
+  with hand-written bindings. The message loop runs on its own stack (a
+  fiber), so the pull API (`wait_events`) keeps returning while Windows is
+  inside its own resize, move or menu loop, and the app draws during a
+  resize. Per-monitor DPI version 2. IMM32 for input methods (TSF later).
+  OLE for drag and drop, with COM objects written by hand.
+- **Sizes.** `Window::physical_size()` is the size to draw. Window systems
+  that count in logical pixels (Wayland) give `ceil(logical * scale)`;
+  those that count in device pixels (Windows) give the exact client size,
+  which need not be a whole logical size at a fractional scale. Apps use
+  `physical_size()` and divide by the scale for layout.
+- **Appearance.** `Platform::appearance()` gives the desktop settings an app
+  should follow: dark mode, the accent color, reduced motion, high
+  contrast. There is no event: when a setting changes, every window gets a
+  `RedrawRequested`, and the app asks again when it draws (the same rule
+  as `Window::subpixel()`). Backends keep the answer, so the call is
+  cheap. Windows: the registry (`AppsUseLightTheme`), DWM (accent),
+  `SystemParametersInfo`; re-read on `WM_SETTINGCHANGE`. Wayland and X11:
+  the settings portal on the session bus (`rf-dbus`), read by one thread
+  that starts at the first call and then sleeps until a setting changes;
+  `GTK_THEME` without a portal. macOS: `NSApplication.effectiveAppearance`.
+  Headless: `Platform::inject_appearance`. `RF_COLOR_SCHEME` overrides
+  dark or light.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
 - **Optional system libraries go through `rf-syslib`.** Each library is a
@@ -1266,11 +1295,15 @@ example of each step.
    event, the timeout or a wake-up: an idle app does no work. A `Waker`
    works from any thread. A new window gets `Resized` (with the scale) and
    `RedrawRequested` first. `RedrawRequested` comes at most once per screen
-   refresh. A scale change is a `Resized`.
+   refresh (the system's frame callback, or `backend/pacer.rs` where it
+   has none). A scale change is a `Resized`. A window stays safe to use
+   after its `Platform` is dropped.
 4. **Input through the shared tables.** Keys: `keysym.rs` (X keysyms) or
    `keycode.rs` (characters, Apple key codes); add a table there for a new
    key code set, with tests. Characters are reported without modifiers
    (`Char('1')` plus shift). Text comes as `Event::Text`, never as keys.
+   A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
+   `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
    The OS's shortcut modifier is `Modifiers::command()`.
 5. **Input methods.** Feed every IME update to `backend/ime.rs`
    (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
@@ -1286,15 +1319,17 @@ example of each step.
    colour, reduced motion, high contrast), a redraw of every window when it
    changes, and `WindowImpl::subpixel`.
 9. **Pixels.** `present` shows a CPU frame (the fallback always works).
+   If the system counts in device pixels, `WindowImpl::physical_size`
+   gives the exact size (Windows).
    `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
-   renderer in one function (`gpu_api`).
+   renderer in one place (`RendererKind::order` and `Renderer::on_window`).
 10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
     screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
     (the C build). Each has one gated module or branch per OS.
 11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
     `cargo check --target <triple>` type-checks the backend on any machine
-    (`scripts/check-apple.sh` does it for macOS). Keep clippy clean for the
-    target too.
+    (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
+    for Windows). Keep clippy clean for the target too.
 12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
@@ -1308,7 +1343,14 @@ example of each step.
   for a requested name, which offer to take for what the app wants, and
   the event the received bytes become. Backends only move bytes.
 - **Primary selection** (middle-click paste): `Selection::Primary`, on
-  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`.
+  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`. Windows has none:
+  setting it does nothing, asking gives nothing.
+- **Windows formats.** One table (`backend/windows/formats.rs`) maps MIME
+  types to clipboard formats for the clipboard and for drag and drop: text
+  is `CF_UNICODETEXT`, HTML is "HTML Format", PNG is "PNG", `text/uri-list`
+  is `CF_HDROP`, and any other type is a format registered under its own
+  name. Drops come through an OLE `IDropTarget` per window; with fibers the
+  app answers each `DragEnter` and `DragMove` before OLE gets its reply.
 - **Drag and drop in.** The platform sends `DragEnter` (with the offered
   types), `DragMove`, `DragLeave`, and `Drop` with the data of the
   accepted type. The app answers each enter and move with
@@ -1352,6 +1394,10 @@ example of each step.
   sub-menus of grabbing menus grab, never grabs on a popup without a
   grab, and without a grab closes popups by the pointer focus. The rules
   of the compositors are listed in `backend/wayland/mod.rs`.
+  Windows: an owned window that never becomes active, placed with the same
+  code inside the work area of the monitor under the anchor; with a grab
+  it gets the parent's key events, and the same press rule closes it (a
+  press in another program counts as a press outside).
 - Tests use the headless backend only: it keeps its own clipboards, records
   `accept_drop` and `start_drag`, and `inject_drop` delivers what the
   window accepted; popups wait for their parent's first frame and close on
@@ -1730,14 +1776,17 @@ takes about 0.24 ms, a jump 0.7 ms, a click to select 0.18 ms.
 
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
-  `$AR`: GCC or Clang on Linux, Apple clang on macOS (arm64 and x86_64).
-  MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
-  directly).
-- `RF_CHECK_ONLY=1` makes `fatmap-sys` compile and link nothing, for
-  `cargo check --target ...` of an OS this machine has no C compiler or SDK
-  for. `scripts/check-apple.sh` type-checks (or runs clippy on) the macOS
-  code from Linux.
-- macOS: see `docs/platforms/macos.md`.
+  `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
+  when they are on `PATH`, else `cl` with `lib` (see
+  `docs/platforms/windows.md`).
+- `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
+  link: for `cargo check` and `cargo clippy` of a target that this machine
+  has no C compiler for. `scripts/check_windows.sh` uses it to type-check
+  the Windows code from Linux or macOS.
+  Apple clang on macOS (arm64 and x86_64) is the GNU style.
+  `scripts/check-apple.sh` does the same for the macOS code.
+- macOS: see `docs/platforms/macos.md`. Windows: see
+  `docs/platforms/windows.md`.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.

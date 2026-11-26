@@ -1,0 +1,175 @@
+//! Desktop settings of Windows: dark or light, the accent color, less
+//! motion, high contrast, ClearType, and what we need to know about a
+//! monitor.
+//!
+//! Reading is cheap but not free (a registry read and a few system
+//! calls), so the backend keeps one [`Settings`] and reads again only on
+//! `WM_SETTINGCHANGE` and its relatives (see `window.rs`).
+
+use std::ffi::c_void;
+use std::ptr::null_mut;
+use std::time::Duration;
+
+use super::ffi::*;
+use crate::backend::pacer::frame_interval;
+use crate::utf16::to_wide;
+use crate::appearance::accent_rgb;
+use crate::{Appearance, Subpixel};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub appearance: Appearance,
+    /// The stripe order from the ClearType settings, for a monitor in its
+    /// normal orientation. `Subpixel::None`: the user turned ClearType off
+    /// (gray smoothing or none).
+    pub cleartype: Subpixel,
+}
+
+impl Settings {
+    pub fn read() -> Settings {
+        Settings {
+            appearance: Appearance {
+                // No value (Windows before 10 version 1809): light.
+                dark: apps_use_light_theme() == Some(false),
+                accent: accent_color(),
+                // "Animation effects" in the Windows settings
+                reduced_motion: system_bool(SPI_GETCLIENTAREAANIMATION) == Some(false),
+                high_contrast: high_contrast(),
+            },
+            cleartype: cleartype(),
+        }
+    }
+}
+
+/// One `BOOL` setting of `SystemParametersInfoW`.
+fn system_bool(action: u32) -> Option<bool> {
+    system_u32(action).map(|v| v != 0)
+}
+
+/// One 32 bit setting of `SystemParametersInfoW`.
+fn system_u32(action: u32) -> Option<u32> {
+    let mut value: u32 = 0;
+    // SAFETY: the actions we ask for write one 32 bit value to `data`.
+    let ok = unsafe { SystemParametersInfoW(action, 0, (&raw mut value).cast::<c_void>(), 0) };
+    (ok != 0).then_some(value)
+}
+
+/// "Choose your default app mode" in the Windows settings. The registry
+/// is the only place that has it (Windows 10 version 1809 and later).
+fn apps_use_light_theme() -> Option<bool> {
+    let key = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let name = to_wide("AppsUseLightTheme");
+    let mut value: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: both strings end with a NUL; `value` has room for `size` bytes.
+    let status = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut value).cast::<c_void>(), &mut size) };
+    (status == 0).then_some(value != 0)
+}
+
+/// The accent color of title bars and the taskbar.
+fn accent_color() -> Option<u32> {
+    let mut argb: u32 = 0;
+    let mut opaque: BOOL = 0;
+    // SAFETY: both pointers are valid for one value.
+    let hr = unsafe { DwmGetColorizationColor(&mut argb, &mut opaque) };
+    // The alpha of the colorization color is the glass strength, not part
+    // of the color.
+    (hr == S_OK).then(|| accent_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8))
+}
+
+fn high_contrast() -> bool {
+    let mut hc = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, dwFlags: 0, lpszDefaultScheme: null_mut() };
+    // SAFETY: `hc` has its size set, as SPI_GETHIGHCONTRAST wants.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast::<c_void>(), 0) };
+    ok != 0 && hc.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+/// The ClearType settings ("Adjust ClearType text" in the control panel).
+fn cleartype() -> Subpixel {
+    let smoothing = system_bool(SPI_GETFONTSMOOTHING).unwrap_or(false);
+    let kind = system_u32(SPI_GETFONTSMOOTHINGTYPE);
+    if !smoothing || kind != Some(FE_FONTSMOOTHINGCLEARTYPE) {
+        return Subpixel::None;
+    }
+    match system_u32(SPI_GETFONTSMOOTHINGORIENTATION) {
+        Some(FE_FONTSMOOTHINGORIENTATIONBGR) => Subpixel::Bgr,
+        Some(FE_FONTSMOOTHINGORIENTATIONRGB) => Subpixel::Rgb,
+        _ => Subpixel::Unknown,
+    }
+}
+
+/// Dark or light title bar and window frame (Windows 10 version 1809 and
+/// later; older versions ignore it).
+pub fn set_dark_title_bar(hwnd: HWND, dark: bool) {
+    let value: BOOL = dark as BOOL;
+    let data = (&raw const value).cast::<c_void>();
+    let size = size_of::<BOOL>() as u32;
+    // SAFETY: `data` points to a BOOL of `size` bytes. An attribute
+    // number that this Windows does not know gives an error and nothing
+    // else.
+    unsafe {
+        if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, data, size) != S_OK {
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, data, size);
+        }
+    }
+}
+
+/// The work area (the screen without the taskbar) of the monitor at a
+/// screen position, in device pixels. An empty rectangle if Windows does
+/// not tell.
+pub fn work_area(at: POINT) -> RECT {
+    let mut monitor = MONITORINFOEXW { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() };
+    // SAFETY: MONITOR_DEFAULTTONEAREST always gives a monitor; the struct
+    // has its size set.
+    unsafe { GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut monitor) };
+    monitor.rcWork
+}
+
+/// What we know about the monitor a window is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitorInfo {
+    /// The handle, to see cheaply whether the window changed monitors.
+    pub handle: HMONITOR,
+    /// The time of one frame (from the refresh rate).
+    pub frame_interval: Duration,
+    /// How the picture is turned on the panel: `DMDO_*`.
+    pub orientation: u32,
+}
+
+impl MonitorInfo {
+    /// The monitor that shows most of `hwnd`.
+    pub fn of(hwnd: HWND) -> MonitorInfo {
+        // SAFETY: MONITOR_DEFAULTTONEAREST always gives a monitor.
+        let handle = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MonitorInfo { handle, frame_interval: frame_interval(0), orientation: 0 };
+        let mut monitor = MONITORINFOEXW { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() };
+        // SAFETY: both structs have their size set and are zero otherwise,
+        // which is what these calls expect.
+        unsafe {
+            let mut mode: DEVMODEW = std::mem::zeroed();
+            mode.dmSize = size_of::<DEVMODEW>() as u16;
+            if GetMonitorInfoW(handle, &mut monitor) != 0 && EnumDisplaySettingsW(monitor.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) != 0 {
+                info.frame_interval = frame_interval(mode.dmDisplayFrequency);
+                info.orientation = mode.dmDisplayOrientation;
+            }
+        }
+        info
+    }
+
+    /// The stripe order on this monitor, from the ClearType setting.
+    ///
+    /// ClearType knows the order of the panel in its normal orientation.
+    /// On a turned monitor (portrait) the stripes lie the other way.
+    /// `DMDO_90` means the picture is turned 90 degrees clockwise on the
+    /// panel, so the panel itself stands turned 90 degrees
+    /// counter-clockwise: its left edge (red, for RGB) is at the bottom.
+    pub fn subpixel(&self, cleartype: Subpixel) -> Subpixel {
+        let quarter_turns = match self.orientation {
+            DMDO_90 => 3,
+            DMDO_180 => 2,
+            DMDO_270 => 1,
+            _ => 0,
+        };
+        cleartype.rotated(quarter_turns)
+    }
+}

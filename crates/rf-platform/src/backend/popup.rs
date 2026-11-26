@@ -10,6 +10,8 @@ pub type Rect = (i32, i32, i32, i32);
 
 /// The monitor a popup at `anchor` belongs on: the one that holds the
 /// anchor's center, else the one nearest to it. `None` without monitors.
+// Only X11 has to pick the monitor itself.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn monitor_for(monitors: &[Rect], anchor: Rect) -> Option<Rect> {
     let (cx, cy) = (anchor.0 + anchor.2 / 2, anchor.1 + anchor.3 / 2);
     // distance from the center to a rectangle (0 inside), squared
