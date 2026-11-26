@@ -283,6 +283,7 @@ class RfWidgetEvent(ctypes.Structure):
 class RfWidgetState(ctypes.Structure):
     """What a native widget can ask about its node."""
     _fields_ = [
+        ("context", RfContext),
         ("node", RfNode),
         ("width", ctypes.c_float),
         ("height", ctypes.c_float),

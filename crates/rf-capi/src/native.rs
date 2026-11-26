@@ -27,6 +27,7 @@ struct WidgetHandle {
     cx: *mut WidgetCx<'static>,
     /// False in callbacks that may only read (access).
     writable: bool,
+    context: usize,
     /// Values handed out by rfWidgetGetProperty: their strings live as long
     /// as the callback.
     kept: Vec<Value>,
@@ -64,6 +65,8 @@ struct CWidget {
     cursors: std::cell::RefCell<Vec<(RfAtom, Arc<str>)>>,
     /// Names of atoms, to turn the cursor atom into its keyword.
     remote: renderfi::Remote,
+    /// The `RfContext` the widget belongs to (as a number: it is only handed back).
+    context: usize,
 }
 
 // The instance pointer belongs to the app; callbacks run on the owner thread only.
@@ -89,7 +92,7 @@ impl CWidget {
     /// Run `f` with an `RfWidget` handle for `cx`.
     fn with_handle<R>(&self, cx: &WidgetCx, writable: bool, f: impl FnOnce(RfWidget) -> R) -> R {
         let _busy = Busy::enter(&self.busy);
-        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, kept: Vec::new() };
+        let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new() };
         f(&mut h as *mut WidgetHandle as RfWidget)
     }
 }
@@ -215,15 +218,16 @@ pub(crate) unsafe fn find_info(mut next: *const c_void) -> Option<RfNativeWidget
 }
 
 /// Make the registered type `ty` a native widget driven by `info`'s callbacks.
-pub(crate) fn make_native(ui: &mut Ui, ty: TypeId, info: RfNativeWidgetInfo, busy: Arc<AtomicU32>) -> RfResult {
+pub(crate) fn make_native(ui: &mut Ui, ty: TypeId, info: RfNativeWidgetInfo, busy: Arc<AtomicU32>, context: RfContext) -> RfResult {
     if info.paint.is_none() {
         return fail(RF_ERROR_INVALID_ARGUMENT, "rfRegisterType: RfNativeWidgetInfo needs a paint callback");
     }
     let table = Table(info);
     let remote = ui.remote();
+    let context = context as usize;
     ui.make_native(ty, move |cx| {
         let table = table; // the whole table, not its fields (it is Send as a whole)
-        let mut w = CWidget { table, instance: table.0.userData, busy: busy.clone(), cursors: Default::default(), remote: remote.clone() };
+        let mut w = CWidget { table, instance: table.0.userData, busy: busy.clone(), cursors: Default::default(), remote: remote.clone(), context };
         if let Some(create) = table.0.create {
             w.instance = w.with_handle(cx, true, |handle| unsafe { create(table.0.userData, handle) });
         }
@@ -257,13 +261,14 @@ unsafe fn request(w: RfWidget, f: impl FnOnce(&mut WidgetCx)) -> RfResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfWidgetGetState(widget_: RfWidget, pState: *mut RfWidgetState) -> RfResult {
-    let (_, cx) = match unsafe { widget(widget_, false) } {
+    let (h, cx) = match unsafe { widget(widget_, false) } {
         Ok(v) => v,
         Err(r) => return r,
     };
     let Some(out) = (unsafe { pState.as_mut() }) else { return RF_ERROR_INVALID_ARGUMENT };
     let (size, text) = (cx.size(), cx.text_style());
     *out = RfWidgetState {
+        context: h.context as RfContext,
         node: cx.node().0,
         width: size.width,
         height: size.height,

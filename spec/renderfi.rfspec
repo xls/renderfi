@@ -286,6 +286,7 @@ struct RfWidgetEvent "One event for a native widget. Positions are local: logica
 end
 
 struct RfWidgetState "What a native widget can ask about its node."
+  RfContext context "The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback."
   RfNode node ""
   float width "Width of the content box from the last layout (0 while measuring)."
   float height ""

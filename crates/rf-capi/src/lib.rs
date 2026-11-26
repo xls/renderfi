@@ -471,7 +471,7 @@ pub unsafe extern "C" fn rfRegisterType(context: RfContext, pCreateInfo: *const 
                 }
                 // callbacks chained to pNext: a native widget
                 match unsafe { native::find_info(ci.pNext) } {
-                    Some(info) => native::make_native(ui, t, info, c.busy.clone()),
+                    Some(info) => native::make_native(ui, t, info, c.busy.clone(), context),
                     None => RF_SUCCESS,
                 }
             }

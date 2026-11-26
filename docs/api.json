@@ -234,6 +234,7 @@
       {"name": "accessId", "type": "uint64_t", "array": null, "len": null, "doc": "The id given to rfAccessBegin."}
     ]},
     {"kind": "struct", "name": "RfWidgetState", "sType": null, "doc": "What a native widget can ask about its node.", "fields": [
+      {"name": "context", "type": "RfContext", "array": null, "len": null, "doc": "The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback."},
       {"name": "node", "type": "RfNode", "array": null, "len": null, "doc": ""},
       {"name": "width", "type": "float", "array": null, "len": null, "doc": "Width of the content box from the last layout (0 while measuring)."},
       {"name": "height", "type": "float", "array": null, "len": null, "doc": ""},

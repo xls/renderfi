@@ -334,6 +334,7 @@ typedef struct RfWidgetEvent {
 
 /* What a native widget can ask about its node. */
 typedef struct RfWidgetState {
+    RfContext context; /* The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback. */
     RfNode node;
     float width; /* Width of the content box from the last layout (0 while measuring). */
     float height;

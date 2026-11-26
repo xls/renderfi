@@ -434,6 +434,8 @@ pub struct RfWidgetEvent {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RfWidgetState {
+    /// The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback.
+    pub context: RfContext,
     pub node: RfNode,
     /// Width of the content box from the last layout (0 while measuring).
     pub width: f32,
