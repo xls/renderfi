@@ -4,6 +4,8 @@
 //! - [`FontCollection`]: loaded fonts plus a fallback chain.
 //! - [`layout`]: rich text (styled spans) -> lines of positioned glyphs, with
 //!   line breaking, alignment, hit testing and caret positions.
+//! - [`layout_inline`]: the same, with boxes ([`InlineBox`]) that flow in the
+//!   text like words (HTML `inline-block`: buttons, key caps, icons).
 //!
 //! Rasterization is NOT done here: the renderer turns outlines from
 //! [`Font::outline`] into paths (fatmap on the CPU, atlases for GPUs).
@@ -301,6 +303,40 @@ impl Default for Features {
     }
 }
 
+/// Where an [`InlineBox`] sits on its line, up and down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InlineAlign {
+    /// The text baseline is this many pixels below the top of the box.
+    /// The box's height puts its bottom edge on the baseline.
+    Baseline(f32),
+    /// The top of the box is at the top of the line.
+    Top,
+    /// The bottom of the box is at the bottom of the line.
+    Bottom,
+}
+
+/// A box that flows in the text like a word (HTML `inline-block`). The
+/// caller draws it; the layout only makes room and says where it goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlineBox {
+    /// Byte offset in the concatenated span text: the box sits before the
+    /// character there (`text_len` or more: after all text). It takes no bytes.
+    pub offset: usize,
+    pub width: f32,
+    pub height: f32,
+    pub align: InlineAlign,
+}
+
+/// Where an [`InlineBox`] ended up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlinePos {
+    /// Top-left corner (pixels), like glyph positions.
+    pub x: f32,
+    pub y: f32,
+    /// Index into [`TextLayout::lines`].
+    pub line: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PositionedGlyph {
     /// Font actually used (may be a fallback).
@@ -334,6 +370,8 @@ pub struct LineInfo {
 pub struct TextLayout {
     pub glyphs: Vec<PositionedGlyph>,
     pub lines: Vec<LineInfo>,
+    /// One entry per [`InlineBox`], in the same order.
+    pub inlines: Vec<InlinePos>,
     /// Widest line (pixels).
     pub width: f32,
     /// Sum of line heights (pixels).
@@ -374,7 +412,15 @@ impl TextLayout {
 /// Ligatures (`liga`, `clig`, `rlig`) are on; use [`layout_with_features`]
 /// to turn them off.
 pub fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions) -> TextLayout {
-    layout::layout(fonts, spans, options, &Features::default())
+    layout::layout(fonts, spans, &[], options, &Features::default())
+}
+
+/// Like [`layout`], with boxes in the text. `inlines` must be sorted by
+/// `offset`. A box is as wide as a word of its width: lines wrap around it,
+/// and a line grows to fit a tall box. Their places come back in
+/// [`TextLayout::inlines`]. Carets and hit testing do not see the boxes.
+pub fn layout_inline(fonts: &FontCollection, spans: &[Span], inlines: &[InlineBox], options: &LayoutOptions) -> TextLayout {
+    layout::layout(fonts, spans, inlines, options, &Features::default())
 }
 
 /// Like [`layout`], with a choice of OpenType features.
@@ -392,5 +438,5 @@ pub fn layout_with_features(
     options: &LayoutOptions,
     features: &Features,
 ) -> TextLayout {
-    layout::layout(fonts, spans, options, features)
+    layout::layout(fonts, spans, &[], options, features)
 }

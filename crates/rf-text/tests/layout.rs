@@ -438,6 +438,143 @@ fn tabs_and_controls() {
     assert_ne!(l.glyphs[1].glyph, GlyphId(0));
 }
 
+// ---- inline boxes ----------------------------------------------------------
+
+fn boxed(offset: usize, width: f32, height: f32, align: InlineAlign) -> InlineBox {
+    InlineBox { offset, width, height, align }
+}
+
+fn lay_boxes(fc: &FontCollection, text: &str, boxes: &[InlineBox], max_width: Option<f32>, align: TextAlign) -> TextLayout {
+    layout_inline(fc, &[Span { text, style: style(20.0) }], boxes, &LayoutOptions { max_width, align })
+}
+
+#[test]
+fn no_inline_boxes_is_plain_layout() {
+    let fc = coll();
+    let text = "The quick brown fox. Office AV";
+    assert_eq!(lay_boxes(&fc, text, &[], Some(120.0), TextAlign::Center), lay(&fc, text, Some(120.0), TextAlign::Center));
+}
+
+#[test]
+fn inline_box_takes_room_in_the_line() {
+    let fc = coll();
+    let plain = lay(&fc, "ab", None, TextAlign::Start);
+    let l = lay_boxes(&fc, "ab", &[boxed(1, 30.0, 10.0, InlineAlign::Baseline(10.0))], None, TextAlign::Start);
+    let a = width_of(&fc, "a");
+    // the box sits between a and b; it adds no glyph and no text byte
+    assert_eq!(l.glyphs.len(), plain.glyphs.len());
+    assert_eq!(l.text_len, 2);
+    assert_eq!(l.inlines.len(), 1);
+    assert!((l.inlines[0].x - a).abs() < EPS);
+    assert!((l.glyphs[1].x - (a + 30.0)).abs() < EPS);
+    assert!((l.width - (a + 30.0 + width_of(&fc, "b"))).abs() < EPS);
+    // a small box stands on the baseline and leaves the line as it was
+    assert_eq!(l.lines[0].height, plain.lines[0].height);
+    assert!((l.inlines[0].y - (l.lines[0].baseline - 10.0)).abs() < EPS);
+    assert_eq!(l.inlines[0].line, 0);
+}
+
+#[test]
+fn inline_box_wraps_like_a_word() {
+    let fc = coll();
+    let text = "aaa  b";
+    let b = [boxed(4, 40.0, 10.0, InlineAlign::Baseline(10.0))];
+    let first = lay(&fc, "aaa ", None, TextAlign::Start).caret(4).0;
+    // room for "aaa " and the box
+    let l = lay_boxes(&fc, text, &b, Some(first + 41.0), TextAlign::Start);
+    assert_eq!(l.lines.len(), 2);
+    assert_eq!(l.inlines[0].line, 0);
+    assert!((l.inlines[0].x - first).abs() < EPS);
+    assert!((l.lines[0].width - (first + 40.0)).abs() < EPS);
+    // one pixel too narrow: the box goes to the next line, like a word
+    let l = lay_boxes(&fc, text, &b, Some(first + 39.0), TextAlign::Start);
+    assert_eq!(l.lines.len(), 2);
+    assert_eq!((l.inlines[0].line, l.inlines[0].x), (1, 0.0));
+    assert!((l.lines[0].width - width_of(&fc, "aaa")).abs() < EPS);
+    assert!(l.inlines[0].y >= l.lines[1].top);
+}
+
+#[test]
+fn inline_box_sticks_to_letters_and_punctuation() {
+    let fc = coll();
+    // "x[box]. yyy": no break between x, the box and the full stop
+    let text = "aaa x. yyy";
+    let b = [boxed(5, 40.0, 10.0, InlineAlign::Baseline(10.0))];
+    let l = lay_boxes(&fc, text, &b, Some(width_of(&fc, "aaa x") + 20.0), TextAlign::Start);
+    assert_eq!(line_text(text, &l.lines[0]), "aaa ");
+    assert_eq!(l.inlines[0].line, 1);
+    assert!((l.inlines[0].x - width_of(&fc, "x")).abs() < EPS);
+    assert!(line_text(text, &l.lines[1]).starts_with("x."));
+}
+
+#[test]
+fn boxes_alone_break_when_nothing_else_fits() {
+    let fc = coll();
+    let b: Vec<InlineBox> = (0..3).map(|_| boxed(0, 40.0, 12.0, InlineAlign::Baseline(12.0))).collect();
+    let l = layout_inline(&fc, &[], &b, &LayoutOptions { max_width: Some(90.0), align: TextAlign::Start });
+    assert_eq!(l.lines.len(), 2);
+    let at: Vec<(usize, f32, f32)> = l.inlines.iter().map(|p| (p.line, p.x, p.y)).collect();
+    assert_eq!(at, [(0, 0.0, 0.0), (0, 40.0, 0.0), (1, 0.0, 12.0)]);
+    // lines of boxes only are as tall as the boxes
+    assert_eq!((l.width, l.height), (80.0, 24.0));
+}
+
+#[test]
+fn tall_inline_box_grows_its_line() {
+    let fc = coll();
+    let text = "aa bb cc";
+    let plain = lay(&fc, text, Some(width_of(&fc, "aa bb")), TextAlign::Start);
+    assert_eq!(plain.lines.len(), 2);
+    let (h, asc) = (plain.lines[0].height, plain.lines[0].baseline);
+
+    // on the baseline: the line grows up, the text moves down with it
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 50.0, InlineAlign::Baseline(50.0))], Some(width_of(&fc, "aa bb") + 5.0), TextAlign::Start);
+    assert_eq!(l.lines.len(), 2);
+    assert!((l.lines[0].baseline - 50.0).abs() < EPS);
+    assert!((l.lines[0].height - (50.0 + h - asc)).abs() < EPS);
+    assert_eq!(l.inlines[0].y, 0.0);
+    assert_eq!(l.glyphs[0].y, l.lines[0].baseline);
+    // the second line is not changed, only moved
+    assert!((l.lines[1].height - h).abs() < EPS);
+    assert!((l.lines[1].top - l.lines[0].height).abs() < EPS);
+    assert!((l.height - (l.lines[0].height + h)).abs() < EPS);
+
+    // a baseline inside the box: it hangs below the text baseline
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 50.0, InlineAlign::Baseline(10.0))], None, TextAlign::Start);
+    assert!((l.lines[0].baseline - asc).abs() < EPS);
+    assert!((l.lines[0].height - (asc + 40.0)).abs() < EPS);
+    assert!((l.inlines[0].y - (asc - 10.0)).abs() < EPS);
+
+    // top: the line grows down; bottom: it grows up
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 60.0, InlineAlign::Top)], None, TextAlign::Start);
+    assert_eq!((l.lines[0].height, l.lines[0].baseline, l.inlines[0].y), (60.0, asc, 0.0));
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 60.0, InlineAlign::Bottom)], None, TextAlign::Start);
+    assert_eq!((l.lines[0].height, l.inlines[0].y), (60.0, 0.0));
+    assert!((l.lines[0].baseline - (60.0 - (h - asc))).abs() < EPS);
+    // a short top or bottom box changes nothing
+    let l = lay_boxes(&fc, text, &[boxed(3, 5.0, 8.0, InlineAlign::Bottom)], None, TextAlign::Start);
+    assert_eq!((l.lines[0].height, l.lines[0].baseline), (h, asc));
+    assert!((l.inlines[0].y - (h - 8.0)).abs() < EPS);
+}
+
+#[test]
+fn inline_boxes_follow_the_alignment_and_the_end_of_the_text() {
+    let fc = coll();
+    // offsets past the text end are placed after the text
+    let b = [boxed(0, 10.0, 10.0, InlineAlign::Baseline(10.0)), boxed(99, 20.0, 10.0, InlineAlign::Baseline(10.0))];
+    let w = width_of(&fc, "ab");
+    let l = lay_boxes(&fc, "ab", &b, Some(200.0), TextAlign::End);
+    let start = 200.0 - (w + 30.0);
+    assert!((l.inlines[0].x - start).abs() < EPS);
+    assert!((l.glyphs[0].x - (start + 10.0)).abs() < EPS);
+    assert!((l.inlines[1].x - 180.0).abs() < EPS);
+    // a box before a line break stays on the first line
+    let l = lay_boxes(&fc, "a\nb", &[boxed(1, 10.0, 10.0, InlineAlign::Baseline(10.0))], None, TextAlign::Start);
+    assert_eq!(l.lines.len(), 2);
+    assert_eq!(l.inlines[0].line, 0);
+    assert!((l.lines[0].width - (width_of(&fc, "a") + 10.0)).abs() < EPS);
+}
+
 #[test]
 #[ignore]
 fn perf_layout_10k_chars() {
