@@ -139,6 +139,7 @@ dependencies = [
 name = "rf-platform"
 version = "0.1.0"
 dependencies = [
+ "rf-dbus",
  "rf-util",
 ]
 

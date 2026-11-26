@@ -40,6 +40,7 @@ use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
 use super::ime::Preedit;
+use super::linux_appearance::Watcher;
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::pacer::{DEFAULT_FRAME_INTERVAL, FramePacer, Pace};
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
@@ -763,6 +764,8 @@ fn cstring(s: &str) -> CString {
 pub struct X11Backend {
     conn: Rc<RefCell<Conn>>,
     wake: Arc<WakeFd>,
+    /// The desktop's dark mode and accent color (asked for on demand).
+    appearance: Watcher,
 }
 
 impl X11Backend {
@@ -862,7 +865,8 @@ impl X11Backend {
                 wake: wake.clone(),
                 x,
             };
-            Ok(X11Backend { conn: Rc::new(RefCell::new(conn)), wake })
+            let appearance = Watcher::new(wake.clone());
+            Ok(X11Backend { conn: Rc::new(RefCell::new(conn)), wake, appearance })
         }
     }
 }
@@ -882,6 +886,10 @@ impl BackendImpl for X11Backend {
         let mut conn = self.conn.borrow_mut();
         let mut woken = false;
         loop {
+            if self.appearance.take_changed() {
+                // dark mode or the accent color changed: draw again
+                conn.windows.iter_mut().for_each(|w| w.pacer.request_now());
+            }
             conn.pump();
             let now = Instant::now();
             conn.expire_transfer(now);
@@ -920,6 +928,10 @@ impl BackendImpl for X11Backend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         self.wake.clone()
+    }
+
+    fn appearance(&self) -> crate::Appearance {
+        self.appearance.get()
     }
 }
 

@@ -37,6 +37,8 @@ mod win_formats;
 pub mod headless;
 
 #[cfg(target_os = "linux")]
+mod linux_appearance;
+#[cfg(target_os = "linux")]
 mod linux_sys;
 #[cfg(target_os = "linux")]
 mod wayland;
