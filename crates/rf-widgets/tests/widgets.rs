@@ -732,7 +732,7 @@ fn widgets_from_the_builder() {
     });
     t.update();
     let dump = t.ui.dump_tree();
-    assert!(dump.contains("text=\"2.000\\u{a0}m\"") && dump.contains("text=\"On\""), "{dump}");
+    assert!(dump.contains("text=\"2.000 m\"") && dump.contains("text=\"On\""), "{dump}");
 }
 
 
