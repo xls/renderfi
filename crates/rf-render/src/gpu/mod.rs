@@ -14,7 +14,13 @@
 //! - **atlas** ([`Builder::atlas`]): CPU pixels of the sprite pages and the
 //!   region of each page that changed.
 //!
-//! # What a backend does (Vulkan now, Metal and D3D12 later)
+//! # What a backend does (Vulkan, D3D12; Metal later)
+//!
+//! Everything a backend does that is not a call of its GPU API is shared:
+//! see [`backend`] (frame pacing, draw calls, atlas upload layout, stats),
+//! [`TargetTable`] (render targets), [`mesh3d`] (the 3D pipeline's data) and
+//! [`timing`] (GPU zones for the profiler). A new backend uses those and
+//! adds only API calls.
 //!
 //! Per frame:
 //! 1. `let frame = builder.build(list, fonts, width, height, scale);`
@@ -24,7 +30,7 @@
 //!    Then call `builder.uploads_done()`.
 //! 3. Copy `as_bytes(frame.instances)` into a vertex buffer stepped per
 //!    instance and `as_bytes(frame.clips)` into a buffer the vertex shader reads.
-//! 4. For each batch: bind its mask page and its color page (or any dummy
+//! 4. For each batch ([`backend::draws`]): bind its mask page and its color page (or any dummy
 //!    texture for [`NO_PAGE`]) and draw 4 vertices (triangle strip) times
 //!    `batch.count` instances, starting at instance `batch.first`. A batch
 //!    with `transformed` set needs the fragment shader built with
@@ -86,11 +92,17 @@
 //!   the exact position, so edges differ by a fraction of a pixel.
 
 mod atlas;
+pub mod backend;
+pub mod mesh3d;
 mod sprites;
 mod target;
+mod target_table;
+pub mod timing;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
+pub use backend::{FRAMES_IN_FLIGHT, FrameStats, PipelineKind};
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
+pub use target_table::{FillJob, MAX_TARGETS, Target, TargetFill, TargetTable};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, IDENTITY, Paint, Rect, Surface, Transform, invert, is_axis_aligned, map_point, mul};
