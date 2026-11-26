@@ -3,11 +3,26 @@
 //! in the timeline and an outliner move undo and redo with Ctrl+Z,
 //! Ctrl+Shift+Z and Ctrl+Y, and Edit > Undo shows the step.
 
-use crate::history::Keys;
 use crate::{App, modeler};
 use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui, Value, atoms};
-use rf_timeline::{Timeline, TimelineView};
+use rf_timeline::{Keyframe, Timeline, TimelineView};
 use rf_widgets::{Widgets, number};
+
+/// The keys of every property, to compare (which keys are selected does
+/// not count: undo puts back the selection the edit began with).
+#[derive(Debug, PartialEq)]
+struct Keys(Vec<Vec<Keyframe>>);
+
+impl Keys {
+    fn of(scene: &Timeline) -> Keys {
+        let unselected = |k: &Keyframe| {
+            let mut k = k.clone();
+            k.selected = false;
+            k
+        };
+        Keys(scene.tracks.iter().flat_map(|t| t.properties.iter().map(|p| p.keys().iter().map(unselected).collect())).collect())
+    }
+}
 
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;
@@ -37,7 +52,10 @@ impl T {
             self.ui.update(W, H);
             self.widgets.frame(&mut self.ui);
             self.app.history.frame(&mut self.ui);
-            self.timeline.frame(&mut self.ui, &self.scene);
+            self.timeline.frame(&mut self.ui, &self.widgets, &mut self.scene);
+            for e in self.timeline.take_events() {
+                self.app.timeline_event(&mut self.ui, &self.scene, e);
+            }
         }
         self.ui.update(W, H);
     }
@@ -124,7 +142,7 @@ fn property_keyframe_and_outliner_edits_undo() {
     t.drag(from, (from.0 + 40.0, from.1));
     let keys_moved = Keys::of(&t.scene);
     assert_ne!(keys_moved, keys_before, "the drag moved a key");
-    assert_eq!(t.undo_item().as_deref(), Some("Undo Edit Keyframes"));
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Move Keyframes"));
 
     // 3. an outliner row dragged below Suzanne
     let tree = modeler::outliner_node(&t.ui);
@@ -169,6 +187,36 @@ fn property_keyframe_and_outliner_edits_undo() {
     assert!(!t.app.history.stack.can_redo());
     assert!(t.app.history.stack.is_dirty(), "unsaved changes");
     assert!(t.ui.take_warnings().is_empty());
+}
+
+#[test]
+fn timeline_switches_and_the_work_area_undo() {
+    let mut t = T::new();
+    // the eye of the second layer: one step
+    let eye = t.ui.find_by_class("tl-visible")[1];
+    let at = t.center(eye);
+    t.drag(at, at);
+    assert!(!t.scene.tracks[1].visible);
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Video Switch"));
+    // the end of the work area: one step for the whole drag
+    let handle = t.ui.find_by_class("tl-work-handle")[1];
+    let from = t.center(handle);
+    t.drag(from, (from.0 - 60.0, from.1));
+    let moved = t.scene.work_area;
+    assert!(moved.1 < 200.0, "{moved:?}");
+    assert_eq!(t.undo_item().as_deref(), Some("Undo Change Work Area"));
+    t.app.switch_language(&mut t.ui);
+    t.frame();
+    assert_eq!(t.undo_item().as_deref(), Some("Rückgängig: Arbeitsbereich ändern"));
+    t.key(Key::Char('z'), CTRL);
+    assert_eq!(t.scene.work_area, (0.0, 200.0));
+    t.key(Key::Char('z'), CTRL);
+    assert!(t.scene.tracks[1].visible);
+    // the timeline shows it again
+    assert_eq!(t.ui.get(t.ui.find_by_class("tl-visible")[1], "checked"), Ok(Value::Bool(true)));
+    t.key(Key::Char('y'), CTRL);
+    t.key(Key::Char('y'), CTRL);
+    assert_eq!(t.scene.work_area, moved);
 }
 
 #[test]

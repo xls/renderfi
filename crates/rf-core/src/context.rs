@@ -81,6 +81,8 @@ pub struct Context {
     paint_version: u64,
     /// Properties that stylesheet selectors look at (`[attr]`).
     selector_props: Vec<Atom>,
+    /// `set_root` calls, part of `structure_version`.
+    root_changes: u64,
 }
 
 impl Context {
@@ -103,6 +105,7 @@ impl Context {
             layout_version: 1,
             paint_version: 1,
             selector_props: Vec::new(),
+            root_changes: 0,
         }
     }
 
@@ -184,6 +187,15 @@ impl Context {
         self.paint_version
     }
 
+    /// Grows whenever the tree's structure changes: a node created,
+    /// destroyed, attached, detached or moved, or a new root. Property
+    /// changes (text, values, styles) never change it, so code that keeps
+    /// a list of nodes (forms and their fields) can find them again only
+    /// when this moved: one compare per frame.
+    pub fn structure_version(&self) -> u64 {
+        self.tree.structure_version() + self.root_changes
+    }
+
     /// Tell which properties the stylesheets' attribute selectors
     /// (`[axis=row]`) look at. Setting one of them restyles the node's
     /// whole subtree, like a class change; other properties that children
@@ -194,9 +206,17 @@ impl Context {
 
     /// Clear dirty bits after a frame used them.
     pub fn clear_dirty(&mut self) {
-        let ids: Vec<NodeId> = self.tree.iter().filter(|n| n.dirty != 0).map(|n| n.id).collect();
-        for id in ids {
-            self.tree.get_mut(id).unwrap().dirty = 0;
+        self.tree.clear_dirty();
+    }
+
+    /// The content of `node` changed outside its properties (a text
+    /// field's text buffer): lay it out and paint it again, like a changed
+    /// layout property would.
+    pub fn mark_layout_dirty(&mut self, node: NodeId) {
+        if self.tree.get(node).is_some() {
+            self.tree.mark(node, dirty::LAYOUT | dirty::PAINT);
+            self.layout_version += 1;
+            self.paint_version += 1;
         }
     }
 
@@ -278,6 +298,7 @@ impl Context {
             return Err(Error::InvalidHandle);
         }
         self.root = Some(id);
+        self.root_changes += 1;
         self.layout_version += 1;
         self.paint_version += 1;
         Ok(())
@@ -299,20 +320,23 @@ impl Context {
             coerce(&value, &pinfo.kind, &mut interner)?
         };
         let pflags = pinfo.flags;
+        // can stylesheet selectors see the change?
+        let selectors = matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY) || self.selector_props.contains(&prop);
         // can the change reach the styles of the nodes below?
-        let subtree = pflags & flags::INHERITED != 0
-            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::VALIDITY | atoms::POINTER_EVENTS | atoms::INERT)
-            || self.selector_props.contains(&prop);
-        let n = self.tree.get_mut(node).unwrap();
-        if n.store(prop, v) {
+        let subtree = selectors || pflags & flags::INHERITED != 0 || matches!(prop, atoms::POINTER_EVENTS | atoms::INERT);
+        if self.tree.get_mut(node).unwrap().store(prop, v) {
+            let mut bits = dirty::PAINT;
             if pflags & flags::LAYOUT != 0 {
-                n.dirty |= dirty::LAYOUT;
+                bits |= dirty::LAYOUT;
                 self.layout_version += 1;
             }
             if subtree {
-                n.dirty |= dirty::SUBTREE;
+                bits |= dirty::SUBTREE;
             }
-            n.dirty |= dirty::PAINT;
+            if selectors {
+                bits |= dirty::SELECTORS;
+            }
+            self.tree.mark(node, bits);
             self.paint_version += 1;
         }
         Ok(())
@@ -332,6 +356,11 @@ impl Context {
     pub fn atom_names(&self) -> Vec<Arc<str>> {
         let it = self.shared.interner.read().unwrap();
         (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()
+    }
+
+    /// The atom of a property name (created if new).
+    pub fn atom_of(&self, prop: impl IntoAtom) -> Atom {
+        prop.into_atom(&self.shared.interner)
     }
 
     /// Look up an atom without creating it.

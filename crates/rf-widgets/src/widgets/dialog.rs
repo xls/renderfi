@@ -292,7 +292,9 @@ impl Widgets {
             }
             self.finish_dialog(ui, i)?; // opened again while closing
         }
-        let (root, _) = root_rect(ui).ok_or(Error::InvalidHandle)?;
+        // the root node, not its rect: a dialog with `open` in markup opens
+        // before the first layout (Widgets::new syncs at once)
+        let root = ui.context().root().ok_or(Error::InvalidHandle)?;
         let home = match parent(ui, dialog) {
             Some(p) if !owned => Some((p, children(ui, p).iter().position(|&c| c == dialog).unwrap_or(0))),
             _ => None,
@@ -423,6 +425,9 @@ impl Widgets {
     /// Open dialogs whose `open` was set, close those whose `open` was
     /// cleared (from markup, bindings or code). Called after a change.
     pub(crate) fn dialogs_sync(&mut self, ui: &mut Ui, nodes: &[NodeId]) {
+        if ui.context().root().is_none() {
+            return; // nowhere to show them yet; set_root syncs again
+        }
         for &node in nodes {
             let open = flag(ui, node, self.n.dialog.open);
             let known = self.dialogs.iter().find(|d| d.node == node).map(|d| d.closing.is_none());

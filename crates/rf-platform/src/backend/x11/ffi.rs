@@ -1,5 +1,6 @@
-//! C types and the function table for libX11 (loaded at run time).
-//! Struct layouts follow `X11/Xlib.h` and `X11/Xutil.h`.
+//! C types and the function tables for libX11, libXrandr and libXext
+//! (all loaded at run time; the last two are optional). Struct layouts
+//! follow `X11/Xlib.h`, `X11/Xutil.h` and `X11/extensions/Xrandr.h`.
 
 #![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
 
@@ -15,6 +16,8 @@ pub type KeySym = c_ulong;
 pub type GC = *mut c_void;
 pub type XIM = *mut c_void;
 pub type XIC = *mut c_void;
+/// `int (*)(Display *, XErrorEvent *)`; the event is not read.
+pub type XErrorHandler = Option<unsafe extern "C" fn(*mut Display, *mut c_void) -> c_int>;
 
 // Event types.
 pub const KEY_PRESS: c_int = 2;
@@ -49,6 +52,7 @@ pub const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 pub const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
 
 // Window attribute flags.
+pub const CW_BACK_PIXMAP: c_ulong = 1 << 0;
 pub const CW_BORDER_PIXEL: c_ulong = 1 << 3;
 pub const CW_BIT_GRAVITY: c_ulong = 1 << 4;
 pub const CW_OVERRIDE_REDIRECT: c_ulong = 1 << 9;
@@ -64,6 +68,8 @@ pub const Z_PIXMAP: c_int = 2;
 pub const PROP_MODE_REPLACE: c_int = 0;
 /// `PropertyNotify` state: the property has a new value.
 pub const PROPERTY_NEW_VALUE: c_int = 0;
+/// `PropertyNotify` state: the property was deleted.
+pub const PROPERTY_DELETE: c_int = 1;
 /// Predefined atoms.
 pub const XA_ATOM: Atom = 4;
 pub const XA_WINDOW: Atom = 33;
@@ -71,6 +77,14 @@ pub const GRAB_MODE_ASYNC: c_int = 1;
 pub const GRAB_SUCCESS: c_int = 0;
 pub const CURRENT_TIME: c_ulong = 0;
 pub const XK_ESCAPE: KeySym = 0xff1b;
+pub const XK_SHIFT_L: KeySym = 0xffe1;
+pub const XK_SHIFT_R: KeySym = 0xffe2;
+pub const XK_CONTROL_L: KeySym = 0xffe3;
+pub const XK_CONTROL_R: KeySym = 0xffe4;
+/// SHAPE extension: the input shape (where the window takes the pointer).
+pub const SHAPE_INPUT: c_int = 2;
+pub const SHAPE_SET: c_int = 0;
+pub const SHAPE_UNSORTED: c_int = 0;
 pub const ANY_PROPERTY_TYPE: Atom = 0;
 /// Size hint flags: program-set minimum and maximum size.
 pub const P_MIN_SIZE: c_long = 1 << 4;
@@ -365,6 +379,49 @@ pub struct XSizeHints {
     pub win_gravity: c_int,
 }
 
+#[repr(C)]
+pub struct XRectangle {
+    pub x: i16,
+    pub y: i16,
+    pub width: u16,
+    pub height: u16,
+}
+
+/// One monitor of `XRRGetMonitors` (RandR 1.5).
+#[repr(C)]
+pub struct XRRMonitorInfo {
+    pub name: Atom,
+    pub primary: c_int,
+    pub automatic: c_int,
+    pub noutput: c_int,
+    pub x: c_int,
+    pub y: c_int,
+    pub width: c_int,
+    pub height: c_int,
+    pub mwidth: c_int,
+    pub mheight: c_int,
+    pub outputs: *mut c_ulong,
+}
+
+dylib! {
+    /// libXrandr: the monitors, for placing popups.
+    pub struct Xrandr {
+        fn XRRQueryExtension(*mut Display, *mut c_int, *mut c_int) -> c_int;
+        fn XRRQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
+        fn XRRGetMonitors(*mut Display, XID, c_int, *mut c_int) -> *mut XRRMonitorInfo;
+        fn XRRFreeMonitors(*mut XRRMonitorInfo);
+    }
+}
+
+dylib! {
+    /// libXext: the SHAPE extension, so the drag icon never takes the pointer.
+    pub struct Xext {
+        fn XShapeQueryExtension(*mut Display, *mut c_int, *mut c_int) -> c_int;
+        fn XShapeQueryVersion(*mut Display, *mut c_int, *mut c_int) -> c_int;
+        fn XShapeCombineRectangles(*mut Display, XID, c_int, c_int, c_int, *mut XRectangle, c_int, c_int, c_int);
+    }
+}
+
 dylib! {
     pub struct Xlib {
         fn XOpenDisplay(*const c_char) -> *mut Display;
@@ -380,6 +437,9 @@ dylib! {
             c_ulong, *mut XSetWindowAttributes) -> XID;
         fn XDestroyWindow(*mut Display, XID) -> c_int;
         fn XMapWindow(*mut Display, XID) -> c_int;
+        fn XMoveWindow(*mut Display, XID, c_int, c_int) -> c_int;
+        fn XCreatePixmap(*mut Display, XID, c_uint, c_uint, c_uint) -> XID;
+        fn XFreePixmap(*mut Display, XID) -> c_int;
         fn XStoreName(*mut Display, XID, *const c_char) -> c_int;
         fn XChangeProperty(*mut Display, XID, Atom, Atom, c_int, c_int, *const c_uchar, c_int) -> c_int;
         fn XInternAtom(*mut Display, *const c_char, c_int) -> Atom;
@@ -431,6 +491,7 @@ dylib! {
         fn XGrabKeyboard(*mut Display, XID, c_int, c_int, c_int, c_ulong) -> c_int;
         fn XUngrabKeyboard(*mut Display, c_ulong) -> c_int;
         fn XSync(*mut Display, c_int) -> c_int;
+        fn XSetErrorHandler(XErrorHandler) -> XErrorHandler;
         fn XDisplayWidth(*mut Display, c_int) -> c_int;
         fn XDisplayHeight(*mut Display, c_int) -> c_int;
     }

@@ -24,6 +24,7 @@ mod builder;
 mod data;
 mod edit;
 mod textfield;
+mod richtext;
 mod frame;
 mod input;
 mod images;
@@ -48,7 +49,8 @@ pub use rf_core::{
 pub use rf_markup::Diagnostic;
 pub use native::{NativeWidget, WidgetCx};
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Paint, Path, PathVerb, Rect, SubpixelOrder, Surface};
-pub use rf_text::{Font, FontCollection, FontId, TextBlock};
+pub use richtext::{Clip, FieldStyle};
+pub use rf_text::{Attrs, Font, FontCollection, FontId, RichText, TextBlock, TextBuffer};
 pub use rf_render::gpu::TargetJob;
 /// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
 pub use rf_image;
@@ -239,7 +241,16 @@ impl Ui {
         self.ctx.set(node, prop, value)
     }
 
+    /// A property's value. The `text` of a field is its current text even
+    /// while a long text is not yet written to the property (see
+    /// [`Ui::sync_field_text`]).
     pub fn get(&self, node: NodeId, prop: impl IntoAtom) -> Result<Value, Error> {
+        let prop = self.ctx.atom_of(prop);
+        if prop == atoms::TEXT
+            && let Some(t) = self.frame.fields.newer_text(&self.ctx, node)
+        {
+            return Ok(Value::String(t));
+        }
         self.ctx.get(node, prop)
     }
 
@@ -404,6 +415,11 @@ impl Ui {
     /// so backends upload only what changed (a 3D view can update every frame).
     pub fn set_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
         self.loader.forget(name);
+        self.store_image(name, width, height, pixels);
+    }
+
+    /// Put pixels under a name without stopping its animation.
+    fn store_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
         let img = match self.images.get(name) {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
@@ -519,6 +535,9 @@ impl Ui {
             focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        // animated images show the frames that are due; with the new layout
+        // they know which nodes are on screen (images.rs)
+        self.advance_animations();
         rf_trace::counter!("nodes", stats.nodes);
         rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
         rf_trace::counter!("relayout", stats.relayout as u8);
@@ -535,6 +554,7 @@ impl Ui {
         self.input.focus_seen = self.input.focused;
         stats
     }
+
 
     /// Seconds since the UI was created, or the time given to `set_time`.
     pub fn now(&self) -> f64 {
@@ -595,9 +615,9 @@ impl Ui {
             // the layout holds one dot per character
             let text = self.ctx.get_set(e.node, atoms::TEXT).and_then(Value::as_str).unwrap_or("");
             let at = |i| frame::mask_offset(text, i);
-            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0 });
+            return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false });
         }
-        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
@@ -649,6 +669,17 @@ impl Ui {
     /// Update, then render into `target` with the CPU backend (fatmap).
     /// The surface size sets the viewport: `surface size / scale`.
     pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        self.render_with(target, scale, Some(0xFF00_0000))
+    }
+
+    /// Like [`Ui::render_into`], drawn on top of what `target` shows: an
+    /// overlay UI (a tool over an app) is drawn after the app's.
+    pub fn render_over(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        self.render_with(target, scale, None)
+    }
+
+    /// `clear`: the color to start from, `None` to draw over the target.
+    fn render_with(&mut self, target: &mut Surface, scale: f32, clear: Option<u32>) -> FrameStats {
         let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
@@ -658,7 +689,10 @@ impl Ui {
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);
-        renderer.render(dl, fonts, target, scale, 0xFF00_0000);
+        match clear {
+            Some(clear) => renderer.render(dl, fonts, target, scale, clear),
+            None => renderer.render_over(dl, fonts, target, scale),
+        }
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
         self.renderer = Some(renderer);
@@ -725,5 +759,7 @@ impl Default for Ui {
     }
 }
 
+#[cfg(test)]
+mod incremental_tests;
 #[cfg(test)]
 mod tests;

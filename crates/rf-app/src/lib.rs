@@ -1,8 +1,10 @@
 //! rf-app: the small glue every renderfi app with a native window needs.
 //!
-//! - [`Renderer`]: the GPU when available (Metal on macOS and iOS,
-//!   Direct3D 12 on Windows, Vulkan elsewhere: [`GpuRenderer`]), else the
-//!   CPU reference renderer (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`Renderer`]: the GPU renderer of the OS when available, else the CPU
+//!   reference renderer (fatmap). [`GpuRenderer`] is the GPU backend this
+//!   build has: Metal on macOS and iOS, Direct3D 12 on Windows, Vulkan
+//!   elsewhere. [`RendererKind`] lists them and says which ones are tried
+//!   on which window system; `RF_RENDERER=cpu` forces the CPU path.
 //! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
 //!   renderfi input.
 //! - [`map_event`]: a whole window event as renderfi input, for apps that
@@ -21,6 +23,8 @@
 //! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
+//! - [`profiler_event`], [`Renderer::draw_profiled`] and [`ProfilerFiles`]:
+//!   the profiler (rf-profiler) over the app, with the desktop's file dialogs.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -49,6 +53,14 @@ pub const GPU_API: &str = if cfg!(target_vendor = "apple") {
     "Direct3D 12"
 } else {
     "Vulkan"
+};
+/// The kind of renderer that [`GpuRenderer`] is.
+pub const GPU_KIND: RendererKind = if cfg!(target_vendor = "apple") {
+    RendererKind::Metal
+} else if cfg!(windows) {
+    RendererKind::D3d12
+} else {
+    RendererKind::Vulkan
 };
 
 /// One window of an app with its own [`Ui`] and [`Renderer`]. Apps with
@@ -130,8 +142,13 @@ impl AppWindow {
 
     /// Updates the UI and draws when the picture changed (or `force` is
     /// set). Then the cursor and the input method follow the UI. Returns
-    /// true when it drew. An idle window costs nothing.
+    /// true when it drew. An idle window costs nothing. A window that is
+    /// not ready yet (a Wayland popup waiting for its parent's first frame,
+    /// `Window::is_ready`) does not draw; its `Resized` comes later.
     pub fn draw(&mut self) -> bool {
+        if !self.window.is_ready() {
+            return false;
+        }
         let (pw, ph) = self.window.physical_size();
         let scale = self.window.scale();
         if !self.ui.needs_render(pw as f32 / scale, ph as f32 / scale) && !self.force {
@@ -157,9 +174,13 @@ impl AppWindow {
     }
 
     /// How long the loop may sleep for this window: a short time while an
-    /// animation runs, else `None` (until an event).
+    /// animation runs, until the next frame of an animated image, else
+    /// `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
-        self.ui.is_animating().then(|| std::time::Duration::from_millis(8))
+        if self.ui.is_animating() {
+            return Some(std::time::Duration::from_millis(8));
+        }
+        self.ui.next_frame_in().map(std::time::Duration::from_secs_f64)
     }
 
     /// This window's key in the app's screen reader bridge.
@@ -193,26 +214,103 @@ impl AppWindow {
     }
 }
 
-/// The GPU renderer, or the CPU one as a fallback.
+/// The renderers there are. Which one an app gets is decided in one
+/// place: [`RendererKind::order`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RendererKind {
+    /// `rf-vulkan`: Linux (Wayland, X11).
+    Vulkan,
+    /// `rf-metal`: macOS and iOS.
+    Metal,
+    /// `rf-d3d12`: Windows.
+    D3d12,
+    /// fatmap on the CPU: works everywhere, also without a GPU.
+    Cpu,
+}
+
+impl RendererKind {
+    /// From a name: the values of `RF_RENDERER`.
+    pub fn parse(name: &str) -> Option<RendererKind> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "vulkan" => RendererKind::Vulkan,
+            "metal" => RendererKind::Metal,
+            "d3d12" => RendererKind::D3d12,
+            "cpu" => RendererKind::Cpu,
+            _ => return None,
+        })
+    }
+
+    /// The renderers to try for a window, best first. The CPU renderer
+    /// is always last, so there is always one that works.
+    ///
+    /// | window system | order |
+    /// |---|---|
+    /// | Wayland, X11 | Vulkan, CPU |
+    /// | Windows | D3D12, CPU |
+    /// | macOS, iOS | Metal, CPU |
+    /// | headless | CPU |
+    ///
+    /// `forced` (the value of `RF_RENDERER`) puts one kind first and
+    /// leaves only the CPU renderer behind it. A build has one GPU
+    /// renderer ([`GPU_KIND`]); another kind (Metal on Linux, Vulkan on
+    /// Windows) is skipped when it is tried.
+    pub fn order(handle: &pf::RawHandle, forced: Option<RendererKind>) -> &'static [RendererKind] {
+        use RendererKind::*;
+        match (forced, handle) {
+            (_, pf::RawHandle::Headless) | (Some(Cpu), _) => &[Cpu],
+            (Some(Vulkan), _) => &[Vulkan, Cpu],
+            (Some(Metal), _) => &[Metal, Cpu],
+            (Some(D3d12), _) => &[D3d12, Cpu],
+            (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. }) => &[Vulkan, Cpu],
+            (None, pf::RawHandle::Win32 { .. }) => &[D3d12, Cpu],
+            (None, pf::RawHandle::AppKit { .. } | pf::RawHandle::UiKit { .. }) => &[Metal, Cpu],
+        }
+    }
+}
+
+/// A GPU renderer, or the CPU one as a fallback.
+///
+/// Vulkan, Metal and Direct3D 12 have the same methods and share the `Gpu`
+/// variant ([`GpuRenderer`] is one of them, by OS). To have two GPU
+/// backends in one build (Vulkan next to Direct3D 12 on Windows: rf-vulkan
+/// has `create_win32_target` for it), add a variant here, its arm in
+/// [`Renderer::try_new`] and in the `match`es below. The choice itself is
+/// [`RendererKind::order`].
 pub enum Renderer {
+    /// [`GpuRenderer`]: Vulkan or Metal.
     Gpu { gpu: Box<GpuRenderer>, target: GpuTarget },
     Cpu { surface: Option<Surface> },
 }
 
 impl Renderer {
-    /// The GPU on the window's surface, else the CPU renderer (with a note on stderr).
+    /// The best renderer for the window (see [`RendererKind::order`];
+    /// `RF_RENDERER` picks one). When a GPU renderer cannot start, a note
+    /// goes to stderr and the next one is tried.
     pub fn new(window: &pf::Window) -> Renderer {
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
-            return Renderer::Cpu { surface: None };
+        let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
+        RendererKind::order(&window.raw_handle(), forced)
+            .iter()
+            .find_map(|kind| Renderer::try_new(*kind, window))
+            .unwrap_or(Renderer::Cpu { surface: None })
+    }
+
+    /// One kind of renderer for the window. `None`: it cannot run here.
+    fn try_new(kind: RendererKind, window: &pf::Window) -> Option<Renderer> {
+        match kind {
+            RendererKind::Cpu => Some(Renderer::Cpu { surface: None }),
+            // Vulkan, Metal or Direct3D 12: the one this build has.
+            kind if kind == GPU_KIND => match GpuRenderer::new(&GpuOptions::default()) {
+                // `on_window` gives the CPU renderer when it has no surface:
+                // that is "cannot run here" for this kind.
+                Ok(gpu) => Some(Renderer::on_window(Box::new(gpu), window)).filter(|r| !matches!(r, Renderer::Cpu { .. })),
+                Err(e) => {
+                    eprintln!("{GPU_API} not available ({e}); trying the next renderer");
+                    None
+                }
+            },
+            // a GPU API that this build does not have
+            RendererKind::Vulkan | RendererKind::Metal | RendererKind::D3d12 => None,
         }
-        let gpu = match GpuRenderer::new(&GpuOptions::default()) {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("{GPU_API} not available ({e}); using the CPU renderer");
-                return Renderer::Cpu { surface: None };
-            }
-        };
-        Renderer::on_window(Box::new(gpu), window)
     }
 
     /// A renderer for another window. On the GPU it shares this one's
@@ -277,20 +375,48 @@ impl Renderer {
     /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
     /// For the profiler (rf-trace) this is the end of a frame.
     pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        let drawn = self.draw_frame(ui, window, pw, ph, scale);
+        let drawn = self.draw_frame(ui, None, window, pw, ph, scale);
         rf_trace::frame_mark();
         drawn
     }
 
-    fn draw_frame(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    /// [`Renderer::draw`] with the profiler's viewer on top while it is
+    /// open over the app. The viewer is a UI of its own: its layout and
+    /// drawing are recorded as the profiler's work, not the app's.
+    pub fn draw_profiled(&mut self, ui: &mut Ui, profiler: &mut rf_profiler::Profiler, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        let drawn = self.draw_frame(ui, profiler.overlay(), window, pw, ph, scale);
+        rf_trace::frame_mark();
+        drawn
+    }
+
+    fn draw_frame(&mut self, ui: &mut Ui, overlay: Option<rf_profiler::OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        if pw == 0 || ph == 0 {
+            return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
+        }
         rf_trace::zone!("app.draw");
         // the screen's color stripes, for LCD text (they can change with the screen)
         ui.set_subpixel_order(subpixel_order(window.subpixel()));
+        let (w, h) = (pw as f32 / scale, ph as f32 / scale);
         match self {
             Renderer::Gpu { gpu, target } => {
                 ui.set_pixel_scale(scale);
-                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+                let (list, fonts) = ui.prepare_frame(w, h);
+                match overlay {
+                    None => gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string()),
+                    Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) => {
+                        // the viewer's layout and its share of the drawing are the profiler's work
+                        let over = {
+                            let _lane = lane.enter();
+                            rf_trace::zone!("profiler.prepare");
+                            viewer.set_pixel_scale(scale);
+                            viewer.prepare_frame(w, h).0
+                        };
+                        present_with_overlay(gpu, target, list, over, &mut lane, fonts, pw, ph, scale)
+                    }
+                }?;
+                // the swapchain committed a frame: popups waiting for it open
+                window.frame_presented();
+                Ok(())
             }
             Renderer::Cpu { surface } => {
                 if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
@@ -298,11 +424,42 @@ impl Renderer {
                 }
                 let s = surface.as_mut().unwrap();
                 ui.render_into(s, scale);
+                if let Some(rf_profiler::OverlayFrame { ui: viewer, mut lane }) = overlay {
+                    let _lane = lane.enter();
+                    rf_trace::zone!("profiler.draw");
+                    viewer.render_over(s, scale);
+                }
                 let (pixels, stride) = s.pixels();
                 window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
             }
         }
     }
+}
+
+/// Present the frame's list with the profiler's viewer on top. Vulkan
+/// draws the viewer's list after the app's and times it on the lane "GPU
+/// tools", so it does not count as the app's GPU time.
+#[cfg(not(any(target_vendor = "apple", windows)))]
+#[allow(clippy::too_many_arguments)]
+fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    let overlay = rf_vulkan::Overlay { list: over, lane };
+    gpu.present_with_overlay(target, list, Some(overlay), fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+}
+
+/// Present the frame's list with the profiler's viewer on top. Metal and
+/// Direct3D 12 draw one list: the app's is copied with the viewer's after
+/// it (on the profiler's lane), and the viewer's GPU time is not split
+/// from the app's yet.
+#[cfg(any(target_vendor = "apple", windows))]
+#[allow(clippy::too_many_arguments)]
+fn present_with_overlay(gpu: &mut GpuRenderer, target: &mut GpuTarget, list: &renderfi::DisplayList, over: &renderfi::DisplayList, lane: &mut rf_trace::Lane, fonts: &renderfi::FontCollection, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    let both = {
+        let _lane = lane.enter();
+        let mut both = list.clone();
+        both.list(std::sync::Arc::new(over.clone()), (0.0, 0.0));
+        both
+    };
+    gpu.present(target, &both, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
 }
 
 /// The platform's stripe layout as the UI wants it (`None`: gray text).
@@ -425,19 +582,25 @@ pub fn encode_png(pixels: &[u32], width: u32, height: u32) -> std::io::Result<Ve
 /// Give a window event to the profiler before the app uses it: one line at
 /// the top of the event loop,
 /// `if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }`.
-/// True when the profiler used the event: its shortcut (Ctrl+Shift+P), or
-/// any input while it lies over the app.
+/// True when the profiler used the event: its shortcut (Ctrl+Shift+P),
+/// pointer input over the viewer, keys after a click into the viewer, or
+/// all input while it is modal. Draw with [`Renderer::draw_profiled`], and
+/// add [`rf_profiler::Profiler::timeout`] to the loop's timeout so that the
+/// live view refreshes while the app is idle.
 pub fn profiler_event(profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &pf::Event) -> bool {
     // the wheel has no modifiers of its own in the UI: Ctrl+wheel zooms the flame chart
     if let pf::Event::Wheel { mods, .. } = event {
         ui.set_modifiers(map_mods(*mods));
     }
-    match map_event(event) {
-        // typed text is only for a text field (the viewer's filter box)
-        Some(Input::Text(_)) if ui.editing().is_none() => profiler.is_modal(),
-        Some(input) => profiler.event(ui, &input),
-        // while the viewer lies over the app, the app gets no keys at all
-        None => profiler.is_modal() && matches!(event, pf::Event::Key { .. } | pf::Event::Clipboard { .. }),
+    match (map_event(event), event) {
+        (Some(input), _) => profiler.event(ui, &input),
+        (None, pf::Event::Clipboard { text: Some(text), .. }) if profiler.takes_keys() => {
+            profiler.insert_text(text);
+            true
+        }
+        // keys the UI has no name for (Shift alone) are the viewer's too while it has the keys
+        (None, pf::Event::Key { .. } | pf::Event::Clipboard { .. }) => profiler.takes_keys(),
+        (None, _) => false,
     }
 }
 
@@ -480,14 +643,16 @@ pub fn auto_close() -> Option<std::time::Duration> {
     std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
 }
 
-/// The screen reader bridge for an app's window (see `rf_access`). It
-/// wakes the event loop when a screen reader asks for something. It stays
-/// off, and costs nothing, while no screen reader runs, and always on the
-/// headless backend (so tests never touch the session bus).
+/// The screen reader bridge of an app (see `rf_access`): one for all its
+/// windows. It wakes the event loop when a screen reader asks for
+/// something. It stays off, and costs nothing, while no screen reader
+/// runs, and always on the headless backend (so tests never touch the
+/// session bus).
 ///
-/// In the event loop: give `Event::Focused` to `Bridge::set_window`, handle
-/// the actions of `Bridge::actions` like those of `Ui::input`, and call
-/// `Bridge::update(&ui, drew)` after each turn.
+/// In the event loop of an app with one window: give `Event::Focused` to
+/// `Bridge::set_window`, handle the actions of `Bridge::actions` like those
+/// of `Ui::input`, and call [`update_access`] after each turn. With several
+/// windows: [`AppWindow::access_actions`] and [`AppWindow::update_access`].
 pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Bridge {
     if platform.backend() == pf::Backend::Headless {
         return rf_access::Bridge::off();
@@ -556,22 +721,104 @@ pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platfo
     });
 }
 
-/// The window as a dialog parent. X11 windows give the portal
-/// `x11:<id>`. Wayland gives none for now: the portal wants a handle
-/// exported with `xdg_foreign` (zxdg_exporter_v2), which rf-platform does
-/// not do yet, so the dialog opens without a parent.
+/// The window as a dialog parent. On Linux the portal gets
+/// `Window::export_handle`: `x11:<id>`, or on Wayland `wayland:<handle>`
+/// exported with xdg-foreign (without it the dialog has no parent).
 pub fn parent_window(window: &pf::Window) -> rf_services::ParentWindow {
     match window.raw_handle() {
-        pf::RawHandle::Xlib { window, .. } => rf_services::ParentWindow::Portal(format!("x11:{window:x}")),
+        // Windows: the dialog is owned by the window
+        pf::RawHandle::Win32 { hwnd, .. } => rf_services::ParentWindow::Win32(hwnd as isize),
         // macOS: the dialog opens as a sheet on the window
         pf::RawHandle::AppKit { ns_window, .. } => rf_services::ParentWindow::AppKit(ns_window as usize),
-        _ => rf_services::ParentWindow::None,
+        _ => window.export_handle().map_or(rf_services::ParentWindow::None, rf_services::ParentWindow::Portal),
+    }
+}
+
+/// The profiler's Save, Load and Export JSON through the desktop's file
+/// dialogs (rf-services) instead of the path field. Once per loop turn call
+/// [`ProfilerFiles::ask`]; give each event of `Services::take_events` to
+/// [`ProfilerFiles::answer`] first.
+pub struct ProfilerFiles {
+    parent: rf_services::ParentWindow,
+    /// The open dialog and what its file is for.
+    asked: Option<(rf_services::RequestId, rf_profiler::FileAction)>,
+}
+
+impl ProfilerFiles {
+    /// Turns the profiler's path field off: it asks for files from now on.
+    pub fn new(profiler: &mut rf_profiler::Profiler, parent: rf_services::ParentWindow) -> ProfilerFiles {
+        profiler.set_ask_for_files(true);
+        ProfilerFiles { parent, asked: None }
+    }
+
+    /// Open a file dialog when the viewer asked for a file.
+    pub fn ask(&mut self, profiler: &mut rf_profiler::Profiler, services: &mut rf_services::Services) {
+        use rf_profiler::FileAction;
+        let Some(request) = profiler.take_file_request() else { return };
+        let (title, filter, patterns) = match request.action {
+            FileAction::Save => ("Save the capture", "Captures", ["*.rftrace"]),
+            FileAction::Load => ("Load a capture", "Captures", ["*.rftrace"]),
+            FileAction::Export => ("Export Chrome trace JSON", "Chrome trace JSON", ["*.json"]),
+        };
+        let dialog = rf_services::FileDialog::new(title).filter(filter, &patterns).filter("All files", &["*"]).parent(self.parent.clone());
+        let id = match request.action {
+            FileAction::Load => services.open_files(&dialog),
+            _ => services.save_file(&dialog.name(&request.suggested)),
+        };
+        self.asked = Some((id, request.action));
+    }
+
+    /// Give a services event to the profiler if it is the answer to its
+    /// dialog. True when it was.
+    pub fn answer(&mut self, profiler: &mut rf_profiler::Profiler, ui: &mut Ui, event: &rf_services::Event) -> bool {
+        let Some((id, action)) = self.asked else { return false };
+        match event {
+            rf_services::Event::Files { request, paths } if *request == id => profiler.file_chosen(ui, action, paths.first().map(|p| p.as_path())),
+            rf_services::Event::Failed { request, .. } if *request == id => profiler.file_chosen(ui, action, None),
+            _ => return false,
+        }
+        self.asked = None;
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_order() {
+        use RendererKind::*;
+        let null = std::ptr::null_mut();
+        let wayland = pf::RawHandle::Wayland { display: null, surface: null };
+        let x11 = pf::RawHandle::Xlib { display: null, window: 0 };
+        let win32 = pf::RawHandle::Win32 { hwnd: null, hinstance: null };
+        // Vulkan stays the default on Linux
+        assert_eq!(RendererKind::order(&wayland, None), [Vulkan, Cpu]);
+        assert_eq!(RendererKind::order(&x11, None), [Vulkan, Cpu]);
+        assert_eq!(RendererKind::order(&win32, None), [D3d12, Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::Headless, None), [Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::AppKit { ns_view: null, ns_window: null }, None), [Metal, Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::UiKit { ui_view: null }, None), [Metal, Cpu]);
+        // the GPU renderer of this build is one of them
+        assert_eq!(GPU_KIND, if cfg!(target_vendor = "apple") { Metal } else if cfg!(windows) { D3d12 } else { Vulkan });
+        // RF_RENDERER
+        assert_eq!(RendererKind::order(&win32, Some(Vulkan)), [Vulkan, Cpu]);
+        assert_eq!(RendererKind::order(&wayland, Some(Cpu)), [Cpu]);
+        assert_eq!(RendererKind::order(&wayland, Some(D3d12)), [D3d12, Cpu]);
+        assert_eq!(RendererKind::order(&pf::RawHandle::Headless, Some(Vulkan)), [Cpu]);
+        assert_eq!(RendererKind::parse("CPU"), Some(Cpu));
+        assert_eq!(RendererKind::parse("d3d12"), Some(D3d12));
+        assert_eq!(RendererKind::parse("metal"), Some(Metal));
+        assert_eq!(RendererKind::parse("opengl"), None);
+    }
+
+    #[test]
+    fn headless_windows_are_no_dialog_parents() {
+        let mut platform = pf::Platform::headless();
+        let window = platform.create_window(&pf::WindowDesc::default()).unwrap();
+        assert_eq!(parent_window(&window), rf_services::ParentWindow::None);
+    }
 
     #[test]
     fn png_round_trip() {

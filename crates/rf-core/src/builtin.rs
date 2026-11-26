@@ -240,6 +240,7 @@ pub const ATOMS: &[&str] = &[
     "contain",
     "cover",
     "fill",
+    "playing",
     "include",
     "canvas",
 ];
@@ -480,8 +481,9 @@ pub mod atoms {
     pub const CONTAIN: Atom = Atom(231);
     pub const COVER: Atom = Atom(232);
     pub const FILL: Atom = Atom(233);
-    pub const INCLUDE: Atom = Atom(234);
-    pub const CANVAS: Atom = Atom(235);
+    pub const PLAYING: Atom = Atom(234);
+    pub const INCLUDE: Atom = Atom(235);
+    pub const CANVAS: Atom = Atom(236);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -579,7 +581,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
             BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
-            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; else the text." },
+            BuiltinProp { name: "on-drop", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as drop-enter and drop-leave when a drag from another app or window moves onto or off the node (or a child without its own handler), and drop when it is dropped there. Payload of drop: the file paths, one per line, for files; for an image (image/*) the name of a new image (drop:1, drop:2, ...) that is decoded on a worker thread, for image src; else the text. The app may remove that image when done." },
             BuiltinProp { name: "drop-accept", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "What on-drop takes, space separated: files, text, uri, html, image, or MIME types (image/png). Empty: files and text." },
             BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
             BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
@@ -701,6 +703,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-load", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file has loaded." },
             BuiltinProp { name: "on-error", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Action name sent when the src file cannot be loaded." },
             BuiltinProp { name: "fit", kind: PropKind::Enum(&["contain", "cover", "fill", "none"]), default: "contain", flags: flags::PAINT, category: "", doc: "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)." },
+            BuiltinProp { name: "playing", kind: PropKind::Bool, default: "true", flags: flags::PAINT, category: "", doc: "Animated images (GIF, APNG, WebP) play while this is true and the node is on screen; false pauses on the current frame." },
         ],
     },
     BuiltinType {

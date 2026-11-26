@@ -46,7 +46,7 @@ The built-in types:
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `on-load`, `on-error` |
-| `image` | Pixels the app provides, or an image file. | `src`, `fit`, `placeholder`, `on-load`, `on-error` |
+| `image` | Pixels the app provides, or an image file. | `src`, `fit`, `playing`, `placeholder`, `on-load`, `on-error` |
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
 | `canvas` | A drawing the app makes in code. | `src` |
 | `splitter` | A bar you drag to resize another node. | `resizes`, `axis`, `invert` |
@@ -114,7 +114,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 
 ### textarea
 
-A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` (markup content is not read: write `text`). Lines are separated by `\n`.
+A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` or write it between the tags: like HTML, the content keeps its spaces and line breaks (a line break right after `<textarea>` is dropped). Lines are separated by `\n`.
 
 ```html
 <textarea id="notes" placeholder="Write something" tab-inserts on-change="notes.edit" on-submit="notes.save" style="height: 120; padding: 8"/>
@@ -128,7 +128,11 @@ A multi-line field. It shares the editing core of `input`: caret, selection, und
 - Undo: Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y. Typing at one place merges into one step. Setting the text from code drops the history.
 - `tab-inserts` makes Tab type a tab character. Escape, then Tab, still leaves the field. Without it Tab moves the focus.
 - Pasted `\r\n` becomes `\n`. The accessibility role is `textbox` and it is marked multi-line.
-- Not yet: rich text or boxes inside it, and raw text between the tags.
+- End on a wrapped line goes to the end of that line, and the caret stays there.
+- Long texts stay fast: typing costs the same in a million lines. A text over 64 KB is written to `text` when you read it with `ui.get`, at the end of the edit, or on `ui.sync_field_text()`; call that before reading it through `ui.context()`.
+- A drag selection scrolls the field when the pointer leaves it; `ui.set_drag_scroll_speed(60.0, 10.0)` sets how fast (pixels per second, plus per pixel outside).
+- Rich text: `ui.set_rich_text(node, true)` turns on Ctrl+B, Ctrl+I, Ctrl+U and HTML paste. From code: `ui.field_toggle_style(node, FieldStyle::Bold)`, `field_set_color`, `field_set_link`, `field_html`, `set_field_html`. For the clipboard, `ui.copy_selection()` gives text and HTML, and `ui.paste(text, html)` takes them.
+- Not yet: boxes inside it.
 
 ```rust
 // from: crates/renderfi/examples/guide_forms.rs#notes-editor
@@ -176,7 +180,7 @@ pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
 ```
 
 - `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). `currentColor` is the node's `color`. See [drawing](drawing.md).
-- `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`.
+- `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
 - When the app has [asset files](assets.md) and `src` of an `svg` or `image` is not a registered name, it is a file: `src="icons/save.svg"`, `src="images/logo.png"`, or a URL. The file loads without blocking the frame. Meanwhile the node matches `:loading` and shows `placeholder` (a registered name) if it has one. `on-load` and `on-error` name the actions sent when the file arrives or fails.
 
@@ -338,7 +342,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
 | `on-dismiss` | `dismiss` | a press goes down outside the node, or Escape (for popups and dialogs) |
 | `on-drag` | `drag-start`, `drag`, `drag-end`, `drag-cancel` | the node is dragged. It starts after 4 px. A drag does not also click. Escape cancels |
-| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text. See [the app loop](app-loop.md) for the window side |
+| `on-drop` | `drop-enter`, `drop-leave`, `drop` | a drag from another app or window moves onto or off the node, or is dropped on it. `drop-accept` says what it takes (`files`, `text`, `uri`, `html`, `image` or MIME types; empty: files and text). The `drop` payload is the file paths, one per line, or the text; for an image it is the name of the image it is decoded into (`drop:1`, ...), ready for `<image src>`. See [the app loop](app-loop.md) for the window side |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 

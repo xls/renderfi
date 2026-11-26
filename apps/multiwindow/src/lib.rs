@@ -195,7 +195,7 @@ impl App {
         {
             let i = swatch_index(&t.ui, dragged);
             let (_, color) = COLORS[i];
-            let icon = swatch_icon(color);
+            let icon = swatch_icon(color, t.window.scale());
             rf_app::start_drag_out(&mut t.ui, &mut t.window, pf::MimeData::from_text(color), &[pf::DragAction::Copy], Some(&icon));
             return true;
         }
@@ -319,10 +319,14 @@ fn swatch_index(ui: &Ui, node: renderfi::NodeId) -> usize {
     }
 }
 
-/// A 24 x 24 square of `color` (#rrggbb) with a light border: the drag icon.
-fn swatch_icon(color: &str) -> pf::DragIcon {
+/// A square of `color` (#rrggbb) with a light border, 24 logical pixels
+/// wide: the drag icon. Drawn at the window's `scale` (icons are in device
+/// pixels), so it is sharp and the same size on HiDPI screens.
+pub fn swatch_icon(color: &str, scale: f32) -> pf::DragIcon {
     let rgb = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0x808080);
-    let n = 24;
-    let pixels = (0..n * n).map(|i| if i % n == 0 || i % n == n - 1 || i < n || i >= n * (n - 1) { 0xffff_ffff } else { 0xff00_0000 | rgb }).collect();
-    pf::DragIcon { pixels, width: n, height: n, hotspot: (12, 12) }
+    let n = (24.0 * scale).round().max(1.0) as u32;
+    let border = scale.round().max(1.0) as u32;
+    let edge = |v: u32| v < border || v >= n - border;
+    let pixels = (0..n * n).map(|i| if edge(i % n) || edge(i / n) { 0xffff_ffff } else { 0xff00_0000 | rgb }).collect();
+    pf::DragIcon { pixels, width: n, height: n, hotspot: (n as i32 / 2, n as i32 / 2) }
 }

@@ -8,6 +8,12 @@
 //! shared by its windows (never the real ones). IME and drag and drop calls
 //! are only recorded (see `Window::ime_state` and `Window::drag_state`);
 //! drags into a window are injected (`DragEnter`..., `Platform::inject_drop`).
+//!
+//! Popups follow the rules of the real backends, so app tests see them: a
+//! popup is not ready (`Window::is_ready`) and gets no first `Resized`
+//! until its parent showed a frame (`present` or `frame_presented`), as on
+//! Wayland; an injected button press closes the popups it is not in
+//! (`popup::popups_to_close`), with `CloseRequested` before the press.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -16,10 +22,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::clipboard::{Want, answer_from};
+use super::popup;
 use super::{BackendImpl, WakeImpl, WindowImpl};
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection, WindowDesc,
-    WindowId,
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection,
+    WindowDesc, WindowId,
 };
 
 struct WindowState {
@@ -31,6 +38,14 @@ struct WindowState {
     last_frame: Option<(Vec<u32>, u32, u32)>,
     ime: ImeState,
     drag: DragState,
+    /// The parent of a popup.
+    popup_parent: Option<WindowId>,
+    /// A frame was shown (`present` or `frame_presented`).
+    mapped: bool,
+    /// A popup waits for its parent's first frame.
+    waiting: bool,
+    /// `CloseRequested` was sent by a press outside.
+    close_sent: bool,
 }
 
 #[derive(Default)]
@@ -39,9 +54,50 @@ struct State {
     windows: HashMap<u64, WindowState>,
     clipboard: MimeData,
     primary: MimeData,
+    appearance: Appearance,
 }
 
 impl State {
+    /// The first events of a window, the same as a real backend's, so app
+    /// loops behave the same.
+    fn announce(&mut self, id: WindowId) {
+        let Some(w) = self.windows.get_mut(&id.0) else { return };
+        w.redraw_queued = true;
+        let (width, height, scale) = (w.width, w.height, w.scale);
+        self.events.push_back(Event::Resized { window: id, width, height, scale });
+        self.events.push_back(Event::RedrawRequested { window: id });
+    }
+
+    /// Window `id` showed a frame: popups that wait for it are ready.
+    fn mapped(&mut self, id: WindowId) {
+        let Some(w) = self.windows.get_mut(&id.0) else { return };
+        if std::mem::replace(&mut w.mapped, true) {
+            return;
+        }
+        let mut ready: Vec<u64> = self.windows.iter().filter(|(_, c)| c.waiting && c.popup_parent == Some(id)).map(|(k, _)| *k).collect();
+        ready.sort_unstable();
+        for k in ready {
+            if let Some(c) = self.windows.get_mut(&k) {
+                c.waiting = false;
+            }
+            self.announce(WindowId(k));
+        }
+    }
+
+    /// A press in window `pressed`: `CloseRequested` for the popups it is
+    /// not in (once each).
+    fn close_popups_outside(&mut self, pressed: WindowId) {
+        let mut popups: Vec<(WindowId, WindowId)> = self.windows.iter().filter_map(|(k, w)| Some((WindowId(*k), w.popup_parent?))).collect();
+        popups.sort_unstable_by_key(|p| p.0.0);
+        for id in popup::popups_to_close(&popups, Some(pressed)) {
+            if let Some(w) = self.windows.get_mut(&id.0)
+                && !std::mem::replace(&mut w.close_sent, true)
+            {
+                self.events.push_back(Event::CloseRequested { window: id });
+            }
+        }
+    }
+
     fn selection(&mut self, selection: Selection) -> &mut MimeData {
         match selection {
             Selection::Clipboard => &mut self.clipboard,
@@ -95,23 +151,29 @@ impl BackendImpl for HeadlessBackend {
     fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
         let (width, height) = (desc.width.max(1), desc.height.max(1));
         let mut st = self.state.borrow_mut();
-        if let Some(p) = desc.popup
-            && !st.windows.contains_key(&p.parent.0)
-        {
-            return Err(Error(format!("popup: the parent window {} is closed", p.parent.0)));
-        }
+        let waiting = match desc.popup {
+            Some(p) => match st.windows.get(&p.parent.0) {
+                Some(parent) => !parent.mapped,
+                None => return Err(Error(format!("popup: the parent window {} is closed", p.parent.0))),
+            },
+            None => false,
+        };
         st.windows.insert(id.0, WindowState {
             width,
             height,
             scale: 1.0,
-            redraw_queued: true,
+            redraw_queued: false,
             last_frame: None,
             ime: ImeState::default(),
             drag: DragState::default(),
+            popup_parent: desc.popup.map(|p| p.parent),
+            mapped: false,
+            waiting,
+            close_sent: false,
         });
-        // Same first events as a real backend, so app loops behave the same.
-        st.events.push_back(Event::Resized { window: id, width, height, scale: 1.0 });
-        st.events.push_back(Event::RedrawRequested { window: id });
+        if !waiting {
+            st.announce(id);
+        }
         Ok(Box::new(HeadlessWindow { state: self.state.clone(), id }))
     }
 
@@ -146,6 +208,9 @@ impl BackendImpl for HeadlessBackend {
         {
             (w.width, w.height, w.scale) = (width, height, scale);
         }
+        if let Event::PointerButton { window, pressed: true, .. } = event {
+            st.close_popups_outside(window);
+        }
         st.events.push_back(event);
     }
 
@@ -161,6 +226,26 @@ impl BackendImpl for HeadlessBackend {
 
     fn waker(&self) -> Arc<dyn WakeImpl> {
         self.wake.clone()
+    }
+
+    fn appearance(&self) -> Appearance {
+        self.state.borrow().appearance
+    }
+
+    fn inject_appearance(&mut self, appearance: Appearance) {
+        let mut st = self.state.borrow_mut();
+        st.appearance = appearance;
+        // Like a real backend: every window gets a redraw.
+        let State { windows, events, .. } = &mut *st;
+        let mut ids: Vec<u64> = windows.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let w = windows.get_mut(&id).unwrap();
+            if !w.redraw_queued {
+                w.redraw_queued = true;
+                events.push_back(Event::RedrawRequested { window: WindowId(id) });
+            }
+        }
     }
 }
 
@@ -193,19 +278,34 @@ impl WindowImpl for HeadlessWindow {
     }
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        if !self.ready() {
+            return Ok(()); // as on Wayland: dropped until the popup is ready
+        }
         let (w, h, stride) = (width as usize, height as usize, stride as usize);
         let mut frame = Vec::with_capacity(w * h);
         for row in 0..h {
             frame.extend_from_slice(&pixels[row * stride..row * stride + w]);
         }
-        if let Some(win) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+        let mut st = self.state.borrow_mut();
+        if let Some(win) = st.windows.get_mut(&self.id.0) {
             win.last_frame = Some((frame, width, height));
         }
+        st.mapped(self.id);
         Ok(())
     }
 
     fn raw_handle(&self) -> RawHandle {
         RawHandle::Headless
+    }
+
+    fn ready(&self) -> bool {
+        self.state.borrow().windows.get(&self.id.0).is_some_and(|w| !w.waiting)
+    }
+
+    fn presented(&mut self) {
+        if self.ready() {
+            self.state.borrow_mut().mapped(self.id);
+        }
     }
 
     fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
@@ -283,6 +383,8 @@ mod tests {
         assert_eq!(w.size(), (320, 200, 1.0));
         assert_eq!(w.physical_size(), (320, 200));
         assert!(matches!(w.raw_handle(), RawHandle::Headless));
+        // no handle for other processes (file dialogs get no parent)
+        assert_eq!(w.export_handle(), None);
         assert_eq!(
             p.wait_events(None),
             vec![
@@ -411,6 +513,20 @@ mod tests {
         q.wait_events(None);
         c.request_clipboard();
         assert_eq!(q.wait_events(None), vec![Event::Clipboard { window: c.id(), text: None }]);
+    }
+
+    #[test]
+    fn appearance_can_be_injected() {
+        let mut p = Platform::headless();
+        let a = open(&mut p, 10, 10);
+        let b = open(&mut p, 10, 10);
+        p.wait_events(None);
+        assert_eq!(p.appearance(), Appearance::default());
+        let dark = Appearance { dark: true, accent: Some(0xFF00_78D7), reduced_motion: true, high_contrast: false };
+        p.inject_appearance(dark);
+        assert_eq!(p.appearance(), dark);
+        // every window draws again with the new look
+        assert_eq!(p.wait_events(None), vec![Event::RedrawRequested { window: a.id() }, Event::RedrawRequested { window: b.id() }]);
     }
 
     #[test]
@@ -559,6 +675,51 @@ mod tests {
         let sub = p.create_window(&popup(menu.id())).unwrap();
         assert_ne!(sub.id(), menu.id());
         assert!(p.create_window(&popup(WindowId(999))).is_err());
+    }
+
+    #[test]
+    fn popups_wait_for_the_parents_first_frame() {
+        let mut p = Platform::headless();
+        let mut main = open(&mut p, 400, 300);
+        let desc = |parent| WindowDesc { width: 100, height: 50, popup: Some(Popup { parent, anchor: (5, 5, 1, 1), grab: false }), ..WindowDesc::default() };
+        p.wait_events(None);
+        // the parent has shown nothing yet: the popup waits, its frames are dropped
+        let mut menu = p.create_window(&desc(main.id())).unwrap();
+        assert!(!menu.is_ready() && main.is_ready());
+        assert!(p.wait_events(None).is_empty());
+        menu.present(&[1; 5000], 100, 50, 100).unwrap();
+        assert_eq!(menu.last_frame(), None);
+        // the parent's first frame (here from a GPU): the popup is ready now
+        main.frame_presented();
+        assert!(menu.is_ready());
+        let m = menu.id();
+        assert_eq!(p.wait_events(None), [Event::Resized { window: m, width: 100, height: 50, scale: 1.0 }, Event::RedrawRequested { window: m }]);
+        // a popup of a parent that has drawn opens at once
+        main.present(&[0; 4], 2, 2, 2).unwrap();
+        let other = p.create_window(&desc(main.id())).unwrap();
+        assert!(other.is_ready());
+    }
+
+    #[test]
+    fn a_press_outside_closes_popups() {
+        let mut p = Platform::headless();
+        let mut main = open(&mut p, 400, 300);
+        main.present(&[0; 4], 2, 2, 2).unwrap();
+        let desc = |parent, grab| WindowDesc { width: 100, height: 50, popup: Some(Popup { parent, anchor: (5, 5, 1, 1), grab }), ..WindowDesc::default() };
+        let mut menu = p.create_window(&desc(main.id(), true)).unwrap();
+        menu.present(&[0; 4], 2, 2, 2).unwrap();
+        let sub = p.create_window(&desc(menu.id(), true)).unwrap();
+        let (m, s) = (menu.id(), sub.id());
+        p.wait_events(None);
+        let press = |window| Event::PointerButton { window, x: 1.0, y: 1.0, button: MouseButton::Left, pressed: true, mods: Modifiers::default() };
+        // in the sub-menu: the menu it came from stays open
+        p.inject(press(s));
+        assert_eq!(p.wait_events(None), [press(s)]);
+        // in the main window: both close (once), before the press
+        p.inject(press(main.id()));
+        p.inject(press(main.id()));
+        let closed = Event::CloseRequested { window: m };
+        assert_eq!(p.wait_events(None), [closed, Event::CloseRequested { window: s }, press(main.id()), press(main.id())]);
     }
 
     #[test]

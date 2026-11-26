@@ -56,6 +56,11 @@ impl ImageBuf {
         &self.pixels
     }
 
+    /// The pixels, to change in place.
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
+        &mut self.pixels
+    }
+
     /// Width, height and pixels, without a copy.
     pub fn into_parts(self) -> (u32, u32, Vec<u32>) {
         (self.width, self.height, self.pixels)

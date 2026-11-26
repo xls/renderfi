@@ -279,7 +279,42 @@ fn transform_is_part_of_the_computed_style() {
     // a value that cannot be used is skipped with a warning
     ctx.set(a, "transform", "skew(10deg)").unwrap();
     let mut warnings = Vec::new();
-    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &|_| None, &mut warnings);
+    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &[], &mut warnings);
     assert!(cs.paint.transform.is_none());
     assert!(warnings.len() == 1 && warnings[0].contains("skew"), "{warnings:?}");
+}
+
+#[test]
+fn structure_version_moves_only_with_tree_edits() {
+    let mut ctx = Context::new();
+    let root = ctx.create("box").unwrap();
+    ctx.set_root(root).unwrap();
+    let a = ctx.create("box").unwrap();
+    let b = ctx.create("text").unwrap();
+    ctx.append_child(root, a).unwrap();
+    ctx.append_child(root, b).unwrap();
+    let v = ctx.structure_version();
+    // properties and dirty bits never move it
+    ctx.set(b, "text", "hello").unwrap();
+    ctx.set(a, "width", 50.0).unwrap();
+    ctx.clear_dirty();
+    assert_eq!(ctx.structure_version(), v);
+    // every edit of the tree does
+    let mut last = v;
+    let mut moved = |ctx: &Context| {
+        assert!(ctx.structure_version() > last);
+        last = ctx.structure_version();
+    };
+    ctx.insert_child(root, 0, b).unwrap();
+    moved(&ctx);
+    ctx.detach(a).unwrap();
+    moved(&ctx);
+    let c = ctx.create("box").unwrap();
+    moved(&ctx);
+    ctx.append_child(a, c).unwrap();
+    moved(&ctx);
+    ctx.destroy(c).unwrap();
+    moved(&ctx);
+    ctx.set_root(a).unwrap();
+    moved(&ctx);
 }

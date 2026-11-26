@@ -148,18 +148,15 @@ impl TextGeometry {
     }
 
     /// The box of character `c`: from its caret place to the next one on
-    /// the same line (at the end of a line: to the end of the line).
+    /// the same line (the place after the last character of a wrapped
+    /// line stays on that line). A line break has no width.
     pub fn char_rect(&self, s: &str, c: usize) -> Rect {
         let b = &self.block;
         let (at, next) = (byte_of(s, c), byte_of(s, c + 1));
         let (x0, top, h) = b.caret(at);
-        let (x1, top1, _) = b.caret(next);
-        let w = if top1 == top && next > at {
-            (x1 - x0).abs()
-        } else {
-            b.line_of(at).map_or(0.0, |l| (l.width - x0).max(0.0))
-        };
-        Rect::new(self.x + x0.min(if top1 == top { x1 } else { x0 }), self.y + top, w, h)
+        let (x1, top1, _) = b.caret_at(next, true);
+        let x1 = if top1 == top && next > at { x1 } else { x0 };
+        Rect::new(self.x + x0.min(x1), self.y + top, (x1 - x0).abs(), h)
     }
 
     /// The box around characters `a..b` (one character's box when empty).

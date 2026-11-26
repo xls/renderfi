@@ -75,7 +75,12 @@ pub enum Input {
     /// The drag left the window or was cancelled.
     DropLeave,
     /// The user dropped. `data` is in format `mime` (the one the app
-    /// accepted; text is `text/plain;charset=utf-8`).
+    /// accepted; text is `text/plain;charset=utf-8`). The "drop" action's
+    /// payload is the file paths (one per line) or the text; for an image
+    /// (`image/png`, any `image/*`) it is the name of a new image
+    /// (`drop:1`, `drop:2`, ...) that is decoded on a worker thread, so
+    /// `<image src={...}>` shows it as soon as it is ready. The app owns
+    /// that image: `remove_image(name)` when it is not needed any more.
     Drop { x: f32, y: f32, mime: String, data: Vec<u8> },
 }
 
@@ -167,6 +172,10 @@ pub(crate) struct InputState {
     pub text_clicks: Option<(NodeId, u32, f64, (f32, f32))>,
     /// A drag selection is scrolling its field: the time of the last step.
     pub autoscroll: Option<f64>,
+    /// How fast a drag selection scrolls (`Ui::set_drag_scroll_speed`).
+    pub drag_scroll: DragScroll,
+    /// A style chosen at the caret for the next typed text: (caret, style).
+    pub typing: Option<(usize, rf_text::Attrs)>,
     /// IME composition shown in the edited field.
     pub preedit: String,
     /// The IME area of a view that edits text its own way (a terminal),
@@ -196,6 +205,19 @@ pub(crate) struct InputState {
     pub dnd: Option<Box<DropState>>,
     /// The last drop: MIME type and data (until the next drag enters).
     pub last_drop: Option<(String, Vec<u8>)>,
+    /// Number of dropped images so far: names them `drop:1`, `drop:2`, ...
+    pub dropped_images: u64,
+}
+
+/// The speed of a drag selection's scrolling: pixels per second, and more
+/// for each pixel the pointer is outside the field.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DragScroll(pub f32, pub f32);
+
+impl Default for DragScroll {
+    fn default() -> DragScroll {
+        DragScroll(60.0, 10.0)
+    }
 }
 
 /// Distance the pointer must move while pressed before a drag starts.
@@ -820,7 +842,8 @@ impl Ui {
     }
 
     /// The MIME type and data of the last drop (until the next drag
-    /// enters). For data that is not text, like an image/png.
+    /// enters). For data that is not text, like an image/png (a dropped
+    /// image is also decoded into a named image: see [`Input::Drop`]).
     pub fn drop_data(&self) -> Option<(&str, &[u8])> {
         self.input.last_drop.as_ref().map(|(m, d)| (m.as_str(), d.as_slice()))
     }
@@ -883,7 +906,15 @@ impl Ui {
         }
         self.set_state_chain_single(old_node, None, state::DROP_TARGET);
         if let (Some((node, name, _)), Some(kind), Some(hit)) = (target, kind, hit) {
-            let payload = drop_payload(&mime, &data, kind);
+            let payload = if is_image_mime(&mime) {
+                // decode on a worker into a named image; the payload names it
+                self.input.dropped_images += 1;
+                let image = format!("drop:{}", self.input.dropped_images);
+                self.load_image_async(&image, data.clone());
+                Value::String(image.into())
+            } else {
+                drop_payload(&mime, &data, kind)
+            };
             out.push(Action { name, event: "drop", node, target: hit, x, y, mods: self.input.mods, payload, ..Default::default() });
         }
         self.input.last_drop = Some((mime, data));
@@ -928,6 +959,11 @@ fn is_text_name(name: &str) -> bool {
     [TEXT_MIME, "text/plain", "UTF8_STRING", "STRING", "TEXT"].iter().any(|t| same_mime(t, name))
 }
 
+/// True for `image/*` MIME types.
+fn is_image_mime(mime: &str) -> bool {
+    mime.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("image/"))
+}
+
 /// What a node with `drop-accept="accept"` takes from the `offered` MIME
 /// types: the MIME type to ask for and how to read it. Tokens are tried in
 /// order; empty means "files text".
@@ -940,8 +976,7 @@ fn drop_accepts(accept: &str, offered: &[String]) -> Option<(String, DropKind)> 
         "uri" => find("text/uri-list").or_else(|| find("text/x-moz-url")).map(|m| (m, DropKind::Uris)),
         "text" => any_text(),
         "html" => find("text/html").map(|m| (m, DropKind::Data)),
-        "image" => find("image/png")
-            .or_else(|| offered.iter().find(|o| o.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("image/"))).cloned())
+        "image" => find("image/png").or_else(|| offered.iter().find(|o| is_image_mime(o)).cloned())
             .map(|m| (m, DropKind::Data)),
         literal if literal.contains('/') && is_text_name(literal) => any_text(),
         literal if literal.contains('/') => find(literal).map(|m| (m, DropKind::Data)),

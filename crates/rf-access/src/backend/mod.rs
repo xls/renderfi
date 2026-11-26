@@ -16,32 +16,32 @@
 //! screen readers ask on every OS is answered by the snapshot itself
 //! (`Snapshot::relations`, `Snapshot::table`, `TextGeometry`), so a backend
 //! only translates. `docs/DESIGN.md` (2.4.4, "Other OSes") lists what the
-//! UIA and NSAccessibility backends need; `windows.rs` and `macos.rs` are
+//! UIA and NSAccessibility backends need; `uia.rs` and `macos.rs` are
 //! their places.
 
 use crate::{Link, Options, Update};
 
 #[cfg(target_os = "linux")]
 mod atspi;
+#[cfg(target_os = "windows")]
+mod uia;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(windows)]
-mod windows;
 
 pub(crate) fn start(options: Options, link: Link) -> Option<Box<dyn Fn(Update) + Send>> {
     #[cfg(target_os = "linux")]
     {
         atspi::start(options, link)
     }
+    #[cfg(target_os = "windows")]
+    {
+        uia::start(options, link)
+    }
     #[cfg(target_os = "macos")]
     {
         macos::start(options, link)
     }
-    #[cfg(windows)]
-    {
-        windows::start(options, link)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         let _ = (options, link);
         None

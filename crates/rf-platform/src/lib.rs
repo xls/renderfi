@@ -4,9 +4,10 @@
 //! input events). This crate is the standalone path for desktop apps.
 //!
 //! Backends: Linux Wayland (primary), Linux X11 (fallback; selected when
-//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), macOS (AppKit; see
-//! `docs/platforms/macos.md`), headless (tests). Windows, iOS and Android
-//! come later behind the same API.
+//! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), Windows (Win32; see
+//! `docs/platforms/windows.md`), macOS (AppKit; see
+//! `docs/platforms/macos.md`), headless (tests). iOS and Android come
+//! later behind the same API.
 //!
 //! Presentation for now is CPU pixels (fatmap renders into a buffer, the
 //! window shows it). GPU surfaces (Vulkan/Metal) will be exposed through
@@ -21,7 +22,8 @@
 //!
 //! # Environment variables
 //!
-//! - `RF_PLATFORM`: `wayland`, `x11` or `headless`. Forces a backend.
+//! - `RF_PLATFORM`: `wayland`, `x11`, `windows` or `headless`. Forces a
+//!   backend.
 //! - `RF_SCALE`: scale factor for X11 (overrides `Xft.dpi`).
 //! - `RF_SUBPIXEL`: `rgb`, `bgr`, `vrgb`, `vbgr` or `none`. The layout of the
 //!   screen's color stripes, when the window system does not know it or is
@@ -70,10 +72,13 @@
 use std::fmt;
 use std::sync::Arc;
 
+mod appearance;
 mod backend;
 mod data;
 mod keycode;
 mod keysym;
+mod utf16;
+mod vkey;
 
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
@@ -107,11 +112,18 @@ impl Default for WindowDesc {
 /// may reach out of the parent, and the window system moves it (flips it
 /// above or to the left, or slides it) to keep it on the screen.
 ///
-/// `width` and `height` of the [`WindowDesc`] are its size. With `grab`
-/// the backend closes it (sends [`Event::CloseRequested`]) when the user
-/// clicks elsewhere; the app then drops the window. Open popups with
-/// `grab` right after a click or key press: Wayland refuses the grab
-/// otherwise. A popup whose parent is a popup is a sub-menu.
+/// `width` and `height` of the [`WindowDesc`] are its size. A press in
+/// another window of the app closes it (the backend sends
+/// [`Event::CloseRequested`] before the press; the app then drops the
+/// window). A press in a sub-menu keeps the menus it came from open. With
+/// `grab` presses in other apps close it too. Open popups with `grab`
+/// right after a click or key press: Wayland refuses the grab otherwise. A
+/// popup whose parent is a popup is a sub-menu; sub-menus of a grabbing
+/// menu grab too. Drop popups before their parent, newest first.
+///
+/// On Wayland a popup opens only after its parent showed a frame: until
+/// then [`Window::is_ready`] is false (do not draw; `rf_app::AppWindow`
+/// waits by itself), and `Resized` comes when it opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Popup {
     pub parent: WindowId,
@@ -235,6 +247,18 @@ pub enum Subpixel {
 }
 
 impl Subpixel {
+    /// The layout when the panel is turned clockwise by this many quarter
+    /// turns (a monitor in portrait mode). One turn brings the left edge
+    /// to the top: RGB from left to right becomes RGB from top to bottom.
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    pub(crate) fn rotated(self, quarter_turns: u32) -> Subpixel {
+        const CYCLE: [Subpixel; 4] = [Subpixel::Rgb, Subpixel::VerticalRgb, Subpixel::Bgr, Subpixel::VerticalBgr];
+        match CYCLE.iter().position(|s| *s == self) {
+            Some(i) => CYCLE[(i + quarter_turns as usize) % 4],
+            None => self, // unknown or no stripes: turning changes nothing
+        }
+    }
+
     /// From a name: the values of `Xft.rgba` and of `RF_SUBPIXEL`.
     pub fn parse(name: &str) -> Option<Subpixel> {
         Some(match name.trim().to_ascii_lowercase().as_str() {
@@ -387,12 +411,12 @@ impl std::error::Error for Error {}
 pub enum RawHandle {
     Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
     Xlib { display: *mut std::ffi::c_void, window: u64 },
+    /// Windows: the window (`HWND`) and the module that made it (`HINSTANCE`).
+    Win32 { hwnd: *mut std::ffi::c_void, hinstance: *mut std::ffi::c_void },
     /// macOS: the window's content view (`NSView*`) and the `NSWindow*`.
     AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
     /// iOS: the `UIView*` the app draws into.
     UiKit { ui_view: *mut std::ffi::c_void },
-    /// Windows: the window (`HWND`) and the program's module (`HINSTANCE`).
-    Win32 { hwnd: *mut std::ffi::c_void, hinstance: *mut std::ffi::c_void },
     Headless,
 }
 
@@ -401,6 +425,7 @@ pub enum RawHandle {
 pub enum Backend {
     Wayland,
     X11,
+    Windows,
     /// macOS (AppKit).
     Macos,
     Headless,
@@ -443,6 +468,13 @@ impl fmt::Debug for Waker {
 /// at least 1x1. This is the size to pass to [`Window::present`].
 pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
     (scale_ceil(width, scale), scale_ceil(height, scale))
+}
+
+/// Device pixels to logical pixels for a window size, for window systems
+/// that count in device pixels: rounded, at least 1.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn logical_size(px: u32, scale: f32) -> u32 {
+    ((px as f32 / scale).round() as u32).max(1)
 }
 
 fn scale_ceil(v: u32, scale: f32) -> u32 {
@@ -489,6 +521,11 @@ impl Platform {
     pub fn inject(&mut self, event: Event) {
         self.backend.inject(event);
     }
+    /// Headless only: the user changed the desktop settings. Real
+    /// backends ignore the call.
+    pub fn inject_appearance(&mut self, appearance: Appearance) {
+        self.backend.inject_appearance(appearance);
+    }
     /// Headless only: the user drops `data` on `window` at (x, y). Queues
     /// `Event::Drop` with the item of the format the window accepted (see
     /// [`Window::accept_drop`]), or `DragLeave` when it refused. Real
@@ -500,8 +537,11 @@ impl Platform {
     /// contrast. Cheap (the backend keeps it up to date). When the user
     /// changes a setting, every window gets a `RedrawRequested`: read it
     /// again when you draw. Backends that cannot tell give the default.
+    ///
+    /// `RF_COLOR_SCHEME=dark` or `light` overrides the system's dark mode
+    /// (for trying a look).
     pub fn appearance(&self) -> Appearance {
-        self.backend.appearance()
+        appearance::with_env(self.backend.appearance())
     }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside
@@ -532,16 +572,21 @@ impl Window {
     }
     /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
     /// set, else what the window system reports (Wayland: `wl_output`
-    /// geometry; X11: `Xft.rgba`). It can change when the window moves to
+    /// geometry; X11: `Xft.rgba`; Windows: the ClearType settings). It can
+    /// change when the window moves to
     /// another screen, so ask again when drawing.
     pub fn subpixel(&self) -> Subpixel {
         static FORCED: std::sync::OnceLock<Option<Subpixel>> = std::sync::OnceLock::new();
         FORCED.get_or_init(|| std::env::var("RF_SUBPIXEL").ok().and_then(|v| Subpixel::parse(&v))).unwrap_or_else(|| self.imp.subpixel())
     }
-    /// The buffer size to present right now. See [`physical_size`].
+    /// The buffer size to present right now: [`physical_size`] of the
+    /// logical size, or the exact size in device pixels where the window
+    /// system counts in those (Windows: a window can be 1001 pixels wide
+    /// at scale 1.5, which is no whole logical size). On Windows it is
+    /// (0, 0) while the window is minimized: draw nothing then
+    /// (`rf_app::Renderer::draw` skips such a frame).
     pub fn physical_size(&self) -> (u32, u32) {
-        let (w, h, s) = self.imp.size();
-        physical_size(w, h, s)
+        self.imp.physical_size()
     }
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
@@ -569,6 +614,30 @@ impl Window {
     }
     pub fn raw_handle(&self) -> RawHandle {
         self.imp.raw_handle()
+    }
+    /// False while the window cannot show frames yet: on Wayland a popup
+    /// waits until its parent showed its first frame. Do not draw until
+    /// then (`present` drops frames meanwhile); a `Resized` event comes
+    /// when it is ready. True on other backends.
+    pub fn is_ready(&self) -> bool {
+        self.imp.ready()
+    }
+    /// Tells the window that a frame was shown without [`Window::present`]
+    /// (a GPU swapchain on [`Window::raw_handle`]). Call it after the GPU
+    /// presents (`rf_app::Renderer` does): popups of this window that wait
+    /// for its first frame open then. Cheap; does nothing on most backends.
+    pub fn frame_presented(&mut self) {
+        self.imp.presented();
+    }
+    /// The window's name for other processes, in the form the
+    /// xdg-desktop-portal takes as a parent window: `wayland:<handle>`
+    /// (the toplevel is exported with xdg-foreign, `zxdg_exporter_v2`, at
+    /// the first call, which waits for the compositor once; then it is
+    /// cached; a popup gives its toplevel's) or `x11:<hex window id>`.
+    /// `None` when there is none (other backends, or a compositor without
+    /// xdg-foreign). `rf_app::parent_window` uses it for file dialogs.
+    pub fn export_handle(&self) -> Option<String> {
+        self.imp.export_handle()
     }
     /// Headless only: the last presented frame as tightly packed rows
     /// (`pixels`, `width`, `height`). `None` before the first present and on
@@ -680,6 +749,25 @@ mod tests {
         assert_eq!(physical_size(100, 1000, 1.1), (110, 1100));
         assert_eq!(physical_size(1280, 800, 1.2), (1536, 960));
         assert_eq!(physical_size(0, 0, 1.0), (1, 1));
+    }
+
+    #[test]
+    fn logical_sizes() {
+        assert_eq!(logical_size(1600, 2.0), 800);
+        assert_eq!(logical_size(1001, 1.25), 801);
+        assert_eq!(logical_size(0, 1.0), 1);
+    }
+
+    #[test]
+    fn subpixel_rotation() {
+        assert_eq!(Subpixel::Rgb.rotated(0), Subpixel::Rgb);
+        assert_eq!(Subpixel::Rgb.rotated(1), Subpixel::VerticalRgb);
+        assert_eq!(Subpixel::Rgb.rotated(2), Subpixel::Bgr);
+        assert_eq!(Subpixel::Rgb.rotated(3), Subpixel::VerticalBgr);
+        assert_eq!(Subpixel::Bgr.rotated(1), Subpixel::VerticalBgr);
+        assert_eq!(Subpixel::VerticalBgr.rotated(1), Subpixel::Rgb);
+        assert_eq!(Subpixel::None.rotated(1), Subpixel::None);
+        assert_eq!(Subpixel::Unknown.rotated(3), Subpixel::Unknown);
     }
 
     #[test]

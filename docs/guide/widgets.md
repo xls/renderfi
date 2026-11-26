@@ -467,7 +467,7 @@ pub fn date_math() {
 }
 ```
 
-Month and day names, Today, OK and Cancel come from the language keys `rf.month.1` ... `rf.month.12`, `rf.weekday.short.1` (Monday) ... `rf.weekday.short.7`, `rf.week.short`, `rf.today`, `rf.am`, `rf.pm`, `rf.ok`, `rf.cancel`, `rf.close`. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
+Today, OK and Cancel come from the language keys `rf.week.short`, `rf.today`, `rf.ok`, `rf.cancel` and `rf.close`. Month and day names and AM/PM are the same keys that `{d:date}` placeholders use: `locale.months`, `locale.days-short`, `locale.am` and `locale.pm` (see [Numbers and dates](app-kit.md#numbers-and-dates)), so one line changes both. The widgets show English without a table; `rf_widgets::LANG_EN` and `rf_widgets::LANG_DE` are the English and German tables, with the `locale.*` names too. Add their lines to your own table: `ui.set_language_text("de", &format!("{}\n{my_table}", rf_widgets::LANG_DE))`.
 
 Parts: `date-input`, `date-button`; the calendar is a popup with the class `calendar-popup`: `.calendar-header` with two `calendar-nav` buttons and a `.calendar-title`, a `.calendar-grid` of `.calendar-weekday`, `.calendar-week` and `calendar-day` cells (classes `outside`, `today`, `selected`, `cursor`, and `:disabled` outside `min` and `max`), and a `calendar-today` button. The time-picker's fields are `time-segment`s (classes `hour`, `minute`, `second`, `ampm`) with `time-separator`s.
 
@@ -566,10 +566,14 @@ let mut timeline = TimelineView::new(&mut ui, &widgets, node, &model)?;
 for action in timeline.input(&mut ui, &mut widgets, &mut model, event) { /* the app's own actions */ }
 for e in timeline.take_events() { /* Event::Playhead(frame), KeysChanged, SelectionChanged, ... */ }
 // once per frame, after ui.update and widgets.frame
-timeline.frame(&mut ui, &model);                              // waveforms, film strips, curves
+timeline.frame(&mut ui, &widgets, &mut model);              // waveforms, film strips, curves; scrolls while dragging
 ```
 
 - The view changes the model itself and tells the app with events. After the app changed the model, call `timeline.sync`; for a new playhead frame only (playback) the much cheaper `timeline.set_playhead`.
+- Undo: every change (keys, handles, interpolation, values, clips, the work area, markers, switches, parents) also comes as one `Event::Edit` (one per drag, sent when it ends). Keep it on your undo stack; `edit.revert(&mut model)` and `edit.apply(&mut model)`, then `timeline.sync`. Its `key` is a language key (`timeline.undo.move-keyframes`; all are in `rf_timeline::edit::LABELS` with English text). For rf-app-kit's `UndoStack` wrap it in a small command type (see `rf_timeline::edit` and apps/modeler/src/history.rs).
+- Graph editor: the button at its top right switches between the value graph (bezier handles) and the speed graph (speed and influence of each key side, as in After Effects). On continuous keys, and on easy ease and auto bezier keys, the two handles stay on one line; Alt while dragging breaks the tangent. Each value of a property (x, y) has its own handle time.
+- Dragging keys, a clip, the work area, a marker or the playhead past the left or right edge scrolls the view, faster the further out the pointer is (that is why `frame` takes the model).
+- Switches: the shy switch of a layer and the "hide shy layers" tool hide shy layers from the list; frame blending and motion blur are flags of the model (`Event::SwitchChanged`); drag from a layer's pick whip (the spiral) onto another layer to make it the parent.
 - `Property::evaluate(frame)` gives the values of an animated property; `TimeAxis` is the zoom and pan math without UI types.
 - Mouse and keys: drag in the ruler to scrub; click keys (Shift or Ctrl adds), drag a box around them, drag them (they snap to frames, the playhead and markers); right-click a key for its interpolation; F9 easy ease; Delete; Ctrl+wheel zooms at the pointer, the wheel pans; J and K jump to the previous and next key.
 
@@ -580,7 +584,7 @@ timeline.frame(&mut ui, &model);                              // waveforms, film
 | `tl-graph-key` | a keyframe on a curve of the graph editor; `checked` when selected |
 | `tl-graph-handle` | the end of a bezier handle in the graph editor |
 
-Everything else is boxes with `tl-` classes (`tl-row`, `tl-lane`, `tl-bar`, `tl-clip`, `tl-wave`, `tl-playhead`, ...); see `crates/rf-timeline/src/timeline.css`. Theme variables (all with fallbacks to the widget ones): `--tl-row`, `--tl-line`, `--tl-header`, `--tl-accent`, `--tl-key`, `--tl-value`, `--tl-lane`, `--tl-grid`, `--tl-curve-x` ... The colors of what is drawn in code (curves, grid) are the `color` of the nodes `tl-c-grid`, `tl-c-axis`, `tl-c-curve-0` to `tl-c-curve-5`.
+Everything else is boxes with `tl-` classes (`tl-row`, `tl-lane`, `tl-bar`, `tl-clip`, `tl-wave`, `tl-playhead`, `tl-shy`, `tl-whip`, the row the pick whip points at gets `tl-whip-target`, ...); see `crates/rf-timeline/src/timeline.css`. Theme variables (all with fallbacks to the widget ones): `--tl-row`, `--tl-line`, `--tl-header`, `--tl-accent`, `--tl-key`, `--tl-value`, `--tl-lane`, `--tl-grid`, `--tl-curve-x`, `--tl-whip-target` ... The colors of what is drawn in code (curves, grid) are the `color` of the nodes `tl-c-grid`, `tl-c-axis`, `tl-c-curve-0` to `tl-c-curve-5`.
 
 ## tree-view
 

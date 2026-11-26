@@ -153,11 +153,13 @@ impl MimeData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DragIcon {
     /// Premultiplied 0xAARRGGBB, `width * height`, rows top to bottom.
-    /// In buffer pixels (the backend does not scale it).
+    /// In device pixels: draw it at the window's scale ([`crate::Window::scale`]),
+    /// like a frame. A 24 px icon is 48 x 48 at scale 2; Wayland shows it
+    /// 24 logical pixels wide, X11 as it is.
     pub pixels: Vec<u32>,
     pub width: u32,
     pub height: u32,
-    /// The pixel of the icon that sits under the pointer.
+    /// The pixel of the icon that sits under the pointer (device pixels).
     pub hotspot: (i32, i32),
 }
 

@@ -59,14 +59,15 @@ fn mutate(rng: &mut Rng, src: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Seed files: every fixture plus small hand-made files of the other formats.
+/// Seed files: every fixture in tests/data (a new format's fixtures are
+/// fuzzed by just adding them) plus small hand-made files of the other formats.
 fn seeds() -> Vec<(String, Vec<u8>)> {
     let dir = format!("{}/tests/data", env!("CARGO_MANIFEST_DIR"));
     let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".png") || n.ends_with(".jpg"))
+        .filter(|n| ![".py", ".sh", ".md"].iter().any(|e| n.ends_with(e)))
         .map(|n| (n.clone(), data(&n)))
         .collect();
     out.sort();
@@ -137,6 +138,21 @@ fn mutated_files_never_panic() {
                     Ok(Err(_)) => {}
                     Err(_) => panic!("{name}: mutation {i} panicked in {}: {bytes:02X?}", p.id()),
                 }
+                // the deep and animated paths of the same file
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    if let Ok(Some(img)) = p.decode_deep(&src, &opts) {
+                        assert_eq!(img.samples().len(), (img.width() * img.height() * 4) as usize);
+                    }
+                    if let Ok(Some(mut anim)) = p.decode_animation(&src, &opts) {
+                        for _ in 0..64 {
+                            match anim.next_frame() {
+                                Ok(Some(f)) => assert_eq!((f.image.width(), f.image.height()), (anim.width(), anim.height())),
+                                _ => break,
+                            }
+                        }
+                    }
+                }));
+                assert!(r.is_ok(), "{name}: mutation {i} panicked in {} (deep or animation): {bytes:02X?}", p.id());
             }
         }
     }
@@ -148,7 +164,7 @@ fn mutated_files_never_panic() {
 fn every_prefix_fails_cleanly() {
     // All truncations of a few files, including the empty file.
     let reg = Registry::standard();
-    for name in ["g420.jpg", "gprog.jpg", "c3d4i.png", "c6d16.png"] {
+    for name in ["g420.jpg", "gprog.jpg", "c3d4i.png", "c6d16.png", "anim.gif", "anim.png"] {
         let file = data(name);
         for cut in 0..file.len() {
             let src = Source::from_bytes(&file[..cut], Some(name.into()));

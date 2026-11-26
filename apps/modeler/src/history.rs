@@ -4,8 +4,10 @@
 //!   one per drag or typed value, is one step) and the toolbar's widgets
 //!   (the shading select, the snap toggle), recorded by a `ValueTracker`
 //!   with no code per widget;
-//! - keyframe edits in the timeline (moved, added, removed keys, changed
-//!   values), as snapshots of the keys taken when rf-timeline reports them;
+//! - every edit in the timeline (keys, handles, interpolation, values,
+//!   clips, the work area, markers, switches, parents): rf-timeline sends
+//!   each as an `Event::Edit` that can revert and apply itself, one per
+//!   drag;
 //! - outliner moves (rows dragged in the tree-view).
 //!
 //! Edit > Undo and Redo show the step ("Undo Location") and work with
@@ -16,7 +18,7 @@
 use renderfi::{Action, NodeId, Ui};
 use rf_app_kit::history::{self, HasUi, UndoMenu, ValueTracker};
 use rf_app_kit::{Command, Context, UndoStack};
-use rf_timeline::{Keyframe, Timeline, TimelineView, Vector};
+use rf_timeline::{Edit, Part, Timeline, TimelineView};
 use rf_widgets::Widgets;
 use rf_widgets::property_grid::{PropValue, PropertyChange, PropertyGrid};
 use rf_widgets::tree_view::{ItemId, TreeMove};
@@ -43,71 +45,46 @@ impl Context for Modeler {
     type Of<'a> = Parts<'a>;
 }
 
-/// The keys and static values of every property of every track.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Keys(Vec<Vec<(Vec<Keyframe>, Vector)>>);
+/// An edit made in the timeline, as rf-timeline sent it. Its label is a
+/// language key (`timeline.undo.move-keyframes`). A value field that is
+/// dragged sends many edits of one kind: they merge into one step.
+pub struct TimelineEdit(Edit);
 
-impl Keys {
-    pub fn of(scene: &Timeline) -> Keys {
-        Keys(scene.tracks.iter().map(|t| t.properties.iter().map(|p| (p.keys().to_vec(), p.value)).collect()).collect())
-    }
-
-    fn restore(&self, p: &mut Parts) {
-        for (track, props) in p.scene.tracks.iter_mut().zip(&self.0) {
-            for (prop, (keys, value)) in track.properties.iter_mut().zip(props) {
-                prop.set_keys(keys.clone());
-                prop.value = *value;
-            }
-        }
+impl TimelineEdit {
+    fn show(p: &mut Parts) {
         let r = p.timeline.sync(p.ui, p.widgets, p.scene);
         debug_assert!(r.is_ok(), "timeline sync: {r:?}");
     }
-
-    fn bytes(&self) -> usize {
-        self.0.iter().flatten().map(|(k, _)| std::mem::size_of_val(k.as_slice()) + 64).sum()
-    }
 }
 
-/// A timeline edit: the keys before and after. A drag of keys sends many
-/// changes; they merge into one step.
-pub struct KeysEdit {
-    before: Keys,
-    after: Keys,
-    /// A language key and its placeholder values.
-    label: &'static str,
-    args: String,
-}
-
-impl Command<Modeler> for KeysEdit {
+impl Command<Modeler> for TimelineEdit {
     fn apply(&mut self, p: &mut Parts) {
-        self.after.restore(p);
+        self.0.apply(p.scene);
+        Self::show(p);
     }
     fn revert(&mut self, p: &mut Parts) {
-        self.before.restore(p);
+        self.0.revert(p.scene);
+        Self::show(p);
     }
     fn label(&self) -> &str {
-        self.label
-    }
-    fn label_args(&self) -> &str {
-        &self.args
+        self.0.key
     }
     fn merge_key(&self) -> Option<u64> {
-        Some(0x7469_6d65) // timeline edits in a row
+        Some(self.0.merge_key())
     }
     fn merge(&mut self, next: &dyn Any) -> bool {
-        match next.downcast_ref::<KeysEdit>() {
-            Some(n) if (n.label, &n.args) == (self.label, &self.args) => {
-                self.after = n.after.clone();
-                true
-            }
-            _ => false,
-        }
+        next.downcast_ref::<TimelineEdit>().is_some_and(|n| self.0.merge(&n.0))
     }
     fn is_noop(&self) -> bool {
-        self.before == self.after
+        self.0.is_noop()
     }
     fn size(&self) -> usize {
-        self.before.bytes() + self.after.bytes()
+        let keys = |s: &rf_timeline::edit::PropertyState| s.keys.len() * std::mem::size_of::<rf_timeline::Keyframe>();
+        let part = |p: &Part| match p {
+            Part::Property { before, after, .. } => keys(before) + keys(after),
+            _ => 256,
+        };
+        std::mem::size_of::<Self>() + self.0.parts.iter().map(part).sum::<usize>()
     }
 }
 
@@ -192,14 +169,12 @@ pub struct History {
     pub stack: UndoStack<Modeler>,
     tracker: ValueTracker,
     menu: UndoMenu,
-    /// The timeline's keys after the last recorded edit.
-    keys: Keys,
 }
 
 impl History {
     /// Watch the panels' widgets. Not undoable: the Frame field (the
     /// playhead) and the outliner's search box.
-    pub fn new(ui: &Ui, scene: &Timeline) -> History {
+    pub fn new(ui: &Ui) -> History {
         let mut tracker = ValueTracker::new();
         if let Some(root) = ui.context().root() {
             tracker.watch(ui, root);
@@ -207,15 +182,13 @@ impl History {
         for n in ui.find("frame").into_iter().chain(ui.find_by_class("search")) {
             tracker.unwatch(ui, n);
         }
-        History { stack: UndoStack::new(), tracker, menu: UndoMenu::new(ui), keys: Keys::of(scene) }
+        History { stack: UndoStack::new(), tracker, menu: UndoMenu::new(ui) }
     }
 
     /// An action of the app. Undo and redo are done here (true: taken);
     /// a widget's change is recorded and still goes to the app (false).
     pub fn action(&mut self, p: &mut Parts, a: &Action) -> bool {
         if history::handle_action(&mut self.stack, p, a) {
-            // the timeline may have changed back: the next edit starts here
-            self.keys = Keys::of(p.scene);
             return true;
         }
         if a.event == "change"
@@ -235,19 +208,11 @@ impl History {
         self.stack.record(GridValue { grid, field: c.field.clone(), before, after, label });
     }
 
-    /// The timeline changed the scene itself: keep the keys before and after.
-    pub fn timeline_event(&mut self, scene: &Timeline, e: &rf_timeline::Event) {
-        let (label, args) = match e {
-            rf_timeline::Event::KeysChanged => ("undo.keys", String::new()),
-            rf_timeline::Event::ValueChanged { track, property } => {
-                let name = scene.tracks.get(*track).and_then(|t| t.properties.get(*property)).map_or("", |p| p.name.as_str());
-                ("undo.value", format!("name={name}"))
-            }
-            _ => return,
-        };
-        let after = Keys::of(scene);
-        let before = std::mem::replace(&mut self.keys, after.clone());
-        self.stack.record(KeysEdit { before, after, label, args });
+    /// The timeline changed the scene itself and sent the change for undo.
+    pub fn timeline_event(&mut self, e: &rf_timeline::Event) {
+        if let rf_timeline::Event::Edit(edit) = e {
+            self.stack.record(TimelineEdit(edit.clone()));
+        }
     }
 
     /// Move outliner items (the tree-view asked for it) as an undoable step.

@@ -314,19 +314,25 @@ Look before you guess: renderfi has a profiler, and its viewer runs inside your 
 let mut profiler = rf_profiler::Profiler::new(&mut ui)?;
 // in the event loop, before the app uses a window event (rf-app)
 if rf_app::profiler_event(&mut profiler, &mut ui, &event) { continue; }
+// the loop's timeout: the live view looks for new records ten times a second
+let timeout = [my_timeout, profiler.timeout(&ui)].into_iter().flatten().min();
 // once per loop turn, before ui.needs_render; redraw when it returns true
 let profiler_changed = profiler.frame(&mut ui);
+// draw: the app, and the viewer on top while it is open
+renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale)?;
 ```
 
-- **Ctrl+Shift+P** opens it over the app. `RF_PROFILE=1` records from the start, so it shows what happened before you opened it. `RF_PROFILE=open` also opens it.
-- The **frame bars** show CPU and GPU time per frame against the 120 and 60 fps budgets. Click a slow frame; drag for a range.
+- **Ctrl+Shift+P** opens it over the lower part of the window. The app keeps working above it: the viewer takes the pointer only over its own area, and the keys after you click into it. `Options { modal: true, .. }` makes it cover the window and take all input. `RF_PROFILE=1` records from the start, so it shows what happened before you opened it. `RF_PROFILE=open` also opens it.
+- Over the app the viewer is a UI of its own: its layout and drawing are not in your numbers. `profiler.mount(&mut ui, node)` shows it as a panel of your UI instead (the modeler: View > Profiler Panel).
+- The toolbar counts records that were lost (the ring buffer of a thread was full before the viewer read it). Then the picture has holes.
+- The **frame bars** show CPU and GPU time per frame against the 120 and 60 fps budgets. Click a slow frame; drag for a range. GPU time is the work the frame submitted, also when the GPU did it during the next frame.
 - The **flame chart** shows what that frame did, per thread and on the GPU. Ctrl+wheel zooms at the pointer, a drag pans. The engine's phases are there already: `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `gpu.build`, `vk.record`, `gpu.ui_pass`...
 - The **zone table** adds up the zones by name. Sort by "Self" to see where the time really goes.
-- The **counters** show nodes, restyled nodes, relayouts, draw calls, instances, glyphs and upload bytes over time. A relayout in every frame, or sprites drawn in every frame, is worth a look.
+- The **counters** show nodes, restyled nodes, new boxes, relayouts, draw calls, instances, glyphs and upload bytes over time; hover a graph for its value and time. A relayout in every frame, or sprites drawn in every frame, is worth a look.
 - Add your own code: `rf_trace::zone!("scene.update");` times the rest of the scope, `rf_trace::counter!("entities", n)` records a number. Both cost nothing while the profiler is closed.
-- **Export JSON** writes Chrome trace events: open the file in [ui.perfetto.dev](https://ui.perfetto.dev). Save and Load keep a capture for later.
+- **Export JSON** writes Chrome trace events: open the file in [ui.perfetto.dev](https://ui.perfetto.dev). Save and Load keep a capture for later. With `rf_app::ProfilerFiles` they use the desktop's file dialogs.
 - Without rf-app, call `rf_trace::frame_mark()` after you present a frame, and give `profiler.event` each `Input`.
-- In C: `rfTraceSetEnabled(1)`, `rfTraceName`, `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark` and `rfTraceSave("trace.json")`.
+- In C: `rfTraceSetEnabled(1)`, `rfTraceName`, `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark` and `rfTraceSave("trace.json")`; in C++ `rf::trace::Zone` and the rest of `rf::trace`. See [Profiling from C](c-and-bindings.md#profiling-from-c).
 
 `cargo run --release -p rf-profiler --example demo` writes pictures of the viewer to `out/profiler/`.
 

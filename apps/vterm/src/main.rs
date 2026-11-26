@@ -157,7 +157,7 @@ fn main() {
         let timeout = if pending {
             Some(Duration::ZERO)
         } else {
-            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now))].into_iter().flatten().min()
+            [blinking.then(|| blink_at.saturating_duration_since(now)), auto_close.map(|_| Duration::from_millis(50)), vt.wake_at().map(|t| t.saturating_duration_since(now)), profiler.timeout(&ui)].into_iter().flatten().min()
         };
         for event in platform.wait_events(timeout) {
             if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
@@ -331,7 +331,7 @@ fn main() {
         let layout = ui.stats();
         force = false;
         let t = Instant::now();
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         // the input method's candidate list goes next to the cursor

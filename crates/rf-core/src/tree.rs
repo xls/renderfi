@@ -65,6 +65,11 @@ pub mod dirty {
     /// look at (class, id, checked, ...). Without this bit only the node
     /// itself gets a new style.
     pub const SUBTREE: u8 = 4;
+    /// Stylesheet selectors may match differently, for this node and the
+    /// nodes below: the child list changed, or a property that selectors
+    /// look at. Without this bit the nodes still match the rules they
+    /// matched before (set together with `SUBTREE`).
+    pub const SELECTORS: u8 = 8;
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +80,7 @@ pub struct Node {
     pub children: Vec<NodeId>,
     /// Explicitly set properties, sorted by atom.
     pub props: Vec<(Atom, Value)>,
+    /// Dirty bits. Add bits with [`Tree::mark`], which also lists the node.
     pub dirty: u8,
 }
 
@@ -112,6 +118,15 @@ impl Node {
 pub struct Tree {
     slots: Vec<Option<Node>>,
     count: usize,
+    /// Nodes that became dirty since `clear_dirty` (a frame then looks at
+    /// these only, not at the whole tree). May name destroyed nodes.
+    changed: Vec<NodeId>,
+    /// Nodes taken out of their parent or destroyed since `clear_dirty`.
+    detached: Vec<NodeId>,
+    /// Bumped when a node is added, removed or moved; never by property
+    /// changes. Unlike `changed` and `detached` it is not cleared by a
+    /// frame, so code that runs between frames can compare it.
+    structure_version: u64,
 }
 
 impl Tree {
@@ -151,9 +166,11 @@ impl Tree {
             parent: None,
             children: Vec::new(),
             props: Vec::new(),
-            dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE,
+            dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS,
         });
+        self.changed.push(id);
         self.count += 1;
+        self.structure_version += 1;
         Ok(())
     }
 
@@ -170,9 +187,11 @@ impl Tree {
                 && let Some(node) = self.slots[i].take() {
                     stack.extend(node.children.iter().copied());
                     removed.push(n);
+                    self.detached.push(n);
                     self.count -= 1;
                 }
         }
+        self.structure_version += 1;
         Ok(removed)
     }
 
@@ -193,9 +212,11 @@ impl Tree {
         if let Some(p) = parent {
             if let Some(pn) = self.get_mut(p) {
                 pn.children.retain(|&c| c != id);
-                pn.dirty |= dirty::LAYOUT | dirty::SUBTREE;
             }
+            self.mark(p, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
             self.get_mut(id).unwrap().parent = None;
+            self.detached.push(id);
+            self.structure_version += 1;
         }
         Ok(())
     }
@@ -218,8 +239,47 @@ impl Tree {
         let p = self.get_mut(parent).unwrap();
         let at = index.min(p.children.len());
         p.children.insert(at, child);
-        p.dirty |= dirty::LAYOUT | dirty::SUBTREE;
+        self.mark(parent, dirty::LAYOUT | dirty::SUBTREE | dirty::SELECTORS);
+        self.structure_version += 1;
         Ok(())
+    }
+
+    /// Add dirty bits to a node and list it as changed.
+    pub fn mark(&mut self, id: NodeId, bits: u8) {
+        if let Some(n) = self.get_mut(id) {
+            let was = n.dirty;
+            n.dirty |= bits;
+            if was == 0 && bits != 0 {
+                self.changed.push(id);
+            }
+        }
+    }
+
+    /// A number that grows whenever a node is added, removed or moved
+    /// (see `Context::structure_version`).
+    pub fn structure_version(&self) -> u64 {
+        self.structure_version
+    }
+
+    /// The nodes with dirty bits (and maybe some destroyed ones).
+    pub fn changed(&self) -> &[NodeId] {
+        &self.changed
+    }
+
+    /// Nodes taken out of their parent (maybe put back elsewhere) or
+    /// destroyed since the last `clear_dirty`.
+    pub fn detached(&self) -> &[NodeId] {
+        &self.detached
+    }
+
+    /// Clear all dirty bits and both lists.
+    pub fn clear_dirty(&mut self) {
+        for id in std::mem::take(&mut self.changed) {
+            if let Some(n) = self.get_mut(id) {
+                n.dirty = 0;
+            }
+        }
+        self.detached.clear();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Node> {

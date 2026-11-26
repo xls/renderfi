@@ -110,12 +110,18 @@ const EMBOLDEN_END: f32 = 28.0;
 /// Positions within a pixel that get their own sprite (per axis).
 pub const SUBPIXEL_STEPS: i32 = 4;
 
+/// The largest coordinate [`round_i32`] gives (2^30).
+const COORD_LIMIT: f32 = 1_073_741_824.0;
+
 /// `v` rounded to the nearest whole number (half goes up). Without a call
 /// into the math library, which `f32::round` is on plain x86-64: this runs
 /// for every glyph of every frame.
 #[inline]
 pub(crate) fn round_i32(v: f32) -> i32 {
-    let v = v + 0.5;
+    // Far-away text (a node at 1e9 px) stays in a range where the pixel
+    // math after this (offsets, sizes) cannot overflow; it is off every
+    // target anyway. NaN becomes 0.
+    let v = v.clamp(-COORD_LIMIT, COORD_LIMIT) + 0.5;
     let whole = v as i32; // cuts toward zero
     whole - (v < whole as f32) as i32
 }

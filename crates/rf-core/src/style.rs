@@ -1,9 +1,11 @@
 //! Style resolution: reflected properties -> computed layout + paint style.
 //! Inherited properties (color, font-*) fall back to the parent's computed value.
 
+use crate::atom::Atom;
 use crate::builtin::atoms as a;
 use crate::context::Context;
 use crate::tree::NodeId;
+use crate::types::TypeInfo;
 use crate::value::{Length, LengthUnit, Value};
 use rf_layout as L;
 
@@ -497,196 +499,289 @@ impl TextStyle {
 
 /// Compute the style of `node` given its parent's text style.
 pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> ComputedStyle {
-    compute_layered(ctx, node, parent_text, &|_| None, &mut Vec::new())
+    compute_layered(ctx, node, parent_text, &[], &mut Vec::new())
 }
 
 /// Like [`compute`], with a stylesheet layer. A value comes from, in order:
 /// the node itself (set from code or inline `style`), then `sheet` (the CSS
-/// cascade, values already converted to the property's kind), then the
-/// parent (inherited properties only), then the type default.
+/// cascade: the winning values, already converted to the property's kind),
+/// then the parent (inherited properties only), then the type default.
 /// Values that cannot be used (an unsupported `transform`) are skipped and
 /// reported in `warnings`.
-pub fn compute_layered(
-    ctx: &Context,
-    node: NodeId,
-    parent_text: &TextStyle,
-    sheet: &dyn Fn(crate::atom::Atom) -> Option<Value>,
-    warnings: &mut Vec<String>,
-) -> ComputedStyle {
+///
+/// The work follows what is declared: the style starts as the type's
+/// defaults (made once per type, see [`StyleBase`]) and only the values of
+/// the sheet and of the node are applied on top.
+pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], warnings: &mut Vec<String>) -> ComputedStyle {
+    let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
+    let mut late = Late::default();
+    let mut cs = match base {
+        Some(base) => {
+            late = Late { transform: base.transform.as_ref(), origin: base.origin.as_ref() };
+            ComputedStyle { text: *parent_text, ..base.style.clone() }
+        }
+        None => blank(*parent_text),
+    };
     // A type that overrides an inherited property's default (like `b` for
     // font-weight) uses that default instead of the parent's value, the way a
     // browser's built-in stylesheet does.
-    let set = |p| ctx.get_set(node, p).cloned().or_else(|| sheet(p)).or_else(|| ctx.type_default(node, p));
-    let g = |p| set(p).unwrap_or_else(|| ctx.get(node, p).unwrap_or(Value::Null));
+    let inherited = base.map_or(&[][..], |b| &b.text);
+    let own = ctx.node(node).map_or(&[][..], |n| &n.props);
+    // later values win: type defaults, then the sheet, then the node
+    for (name, value) in inherited.iter().chain(sheet).chain(own) {
+        apply(ctx, &mut cs, &mut late, *name, value);
+    }
+    finish(&mut cs, late, warnings);
+    cs
+}
 
-    let mut s = L::Style {
-        display: match atom(g(a::DISPLAY)) {
-            x if x == a::NONE => L::Display::None,
-            // inline flow is the text node's job; inside, these are blocks
-            x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,
-            x if x == a::GRID => L::Display::Grid,
-            _ => L::Display::Flex,
-        },
-        position: if atom(g(a::POSITION)) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
-        inset: L::Edges { top: len(g(a::TOP)), right: len(g(a::RIGHT)), bottom: len(g(a::BOTTOM)), left: len(g(a::LEFT)) },
-        size: L::Size { width: len(g(a::WIDTH)), height: len(g(a::HEIGHT)) },
-        min_size: L::Size { width: len(g(a::MIN_WIDTH)), height: len(g(a::MIN_HEIGHT)) },
-        max_size: L::Size { width: len(g(a::MAX_WIDTH)), height: len(g(a::MAX_HEIGHT)) },
-        flex_grow: f(g(a::FLEX_GROW), 0.0),
-        flex_shrink: f(g(a::FLEX_SHRINK), 1.0),
-        flex_basis: len(g(a::FLEX_BASIS)),
-        ..L::Style::default()
-    };
-    let m = edges(g(a::MARGIN));
-    s.margin = L::Edges { top: L::Dimension::Px(m[0]), right: L::Dimension::Px(m[1]), bottom: L::Dimension::Px(m[2]), left: L::Dimension::Px(m[3]) };
-    let p = edges(g(a::PADDING));
-    s.padding = L::Edges { top: L::Dimension::Px(p[0]), right: L::Dimension::Px(p[1]), bottom: L::Dimension::Px(p[2]), left: L::Dimension::Px(p[3]) };
-    let bw = f(g(a::BORDER_WIDTH), 0.0).max(0.0);
-    s.border = L::Edges::all(bw);
-    let gap = f(g(a::GAP), 0.0).max(0.0);
-    s.gap = L::Size { width: gap, height: gap };
+/// The style every node of one type starts from: the type's defaults for
+/// all properties that are not inherited. Made once per type.
+#[derive(Clone, Debug)]
+pub struct StyleBase {
+    style: ComputedStyle,
+    /// Inherited (text) properties whose default this type or one of its
+    /// bases (not `node` itself) declares: they win over the parent's value.
+    text: Vec<(Atom, Value)>,
+    transform: Option<Value>,
+    origin: Option<Value>,
+}
 
-    s.flex_direction = match atom(g(a::FLEX_DIRECTION)) {
-        x if x == a::COLUMN => L::FlexDirection::Column,
-        x if x == a::ROW_REVERSE => L::FlexDirection::RowReverse,
-        x if x == a::COLUMN_REVERSE => L::FlexDirection::ColumnReverse,
-        _ => L::FlexDirection::Row,
-    };
-    s.flex_wrap = if atom(g(a::FLEX_WRAP)) == a::WRAP { L::FlexWrap::Wrap } else { L::FlexWrap::NoWrap };
-    s.justify_content = match atom(g(a::JUSTIFY_CONTENT)) {
-        x if x == a::FLEX_END => L::JustifyContent::FlexEnd,
-        x if x == a::CENTER => L::JustifyContent::Center,
-        x if x == a::SPACE_BETWEEN => L::JustifyContent::SpaceBetween,
-        x if x == a::SPACE_AROUND => L::JustifyContent::SpaceAround,
-        x if x == a::SPACE_EVENLY => L::JustifyContent::SpaceEvenly,
-        _ => L::JustifyContent::FlexStart,
-    };
-    s.align_items = match atom(g(a::ALIGN_ITEMS)) {
+impl StyleBase {
+    fn new(ctx: &Context, ty: &TypeInfo) -> StyleBase {
+        let node_type = ctx.registry().node_type();
+        let mut style = blank(TextStyle::ROOT);
+        let mut late = Late::default();
+        let mut text = Vec::new();
+        for p in &ty.props {
+            let declared = Some(p.declared_by) != node_type;
+            match p.name {
+                a::COLOR | a::FONT_SIZE | a::FONT_WEIGHT | a::FONT_STYLE | a::FONT_FAMILY | a::LINE_HEIGHT | a::LETTER_SPACING | a::TEXT_ALIGN | a::WHITE_SPACE | a::FONT_SMOOTH | a::TEXT_RENDERING => {
+                    if declared {
+                        text.push((p.name, p.default.clone()));
+                    }
+                }
+                // a placement counts only when the node or the sheet sets it;
+                // a transform also when a derived type declares one
+                a::GRID_COLUMN | a::GRID_ROW => {}
+                a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
+                _ => apply(ctx, &mut style, &mut late, p.name, &p.default),
+            }
+        }
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned() }
+    }
+}
+
+/// Values that are read at the end, when the others are known.
+#[derive(Default)]
+struct Late<'v> {
+    transform: Option<&'v Value>,
+    /// Only matters with a transform.
+    origin: Option<&'v Value>,
+}
+
+/// A style with nothing declared.
+fn blank(text: TextStyle) -> ComputedStyle {
+    let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_radius: 0.0, opacity: 1.0, clip: false, shadow: None, transform: None };
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline }
+}
+
+/// Apply one declared value (already of the property's kind) to a style.
+/// Properties that are not style properties do nothing.
+fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v Value) {
+    let s = &mut cs.layout;
+    let v = || value.clone();
+    let px = |e: [f32; 4]| L::Edges { top: L::Dimension::Px(e[0]), right: L::Dimension::Px(e[1]), bottom: L::Dimension::Px(e[2]), left: L::Dimension::Px(e[3]) };
+    let text = || value.as_str().unwrap_or_default();
+    let items = |x: Atom| match x {
         x if x == a::FLEX_START => L::AlignItems::FlexStart,
         x if x == a::FLEX_END => L::AlignItems::FlexEnd,
         x if x == a::CENTER => L::AlignItems::Center,
         _ => L::AlignItems::Stretch,
     };
-    s.align_self = match atom(g(a::ALIGN_SELF)) {
+    let own = |x: Atom| match x {
         x if x == a::FLEX_START => L::AlignSelf::FlexStart,
         x if x == a::FLEX_END => L::AlignSelf::FlexEnd,
         x if x == a::CENTER => L::AlignSelf::Center,
         x if x == a::STRETCH => L::AlignSelf::Stretch,
         _ => L::AlignSelf::Auto,
     };
-    s.align_content = match atom(g(a::ALIGN_CONTENT)) {
-        x if x == a::FLEX_START => L::AlignContent::FlexStart,
-        x if x == a::FLEX_END => L::AlignContent::FlexEnd,
-        x if x == a::CENTER => L::AlignContent::Center,
-        x if x == a::SPACE_BETWEEN => L::AlignContent::SpaceBetween,
-        x if x == a::SPACE_AROUND => L::AlignContent::SpaceAround,
-        _ => L::AlignContent::Stretch,
-    };
-    // grid: track lists and placements are CSS strings parsed by rf-layout
-    // (an invalid value falls back to the default, like an invalid CSS declaration)
-    let text = |v: Value| v.as_str().map(str::to_string).unwrap_or_default();
-    if s.display == L::Display::Grid {
-        s.grid_template_columns = L::parse_tracks(&text(g(a::GRID_TEMPLATE_COLUMNS))).unwrap_or_default();
-        s.grid_template_rows = L::parse_tracks(&text(g(a::GRID_TEMPLATE_ROWS))).unwrap_or_default();
-        s.grid_auto_columns = L::parse_track(&text(g(a::GRID_AUTO_COLUMNS))).unwrap_or_default();
-        s.grid_auto_rows = L::parse_track(&text(g(a::GRID_AUTO_ROWS))).unwrap_or_default();
-        s.grid_auto_flow = match atom(g(a::GRID_AUTO_FLOW)) {
-            x if x == a::COLUMN => L::GridAutoFlow::Column,
-            x if x == a::ROW_DENSE => L::GridAutoFlow::RowDense,
-            x if x == a::COLUMN_DENSE => L::GridAutoFlow::ColumnDense,
-            _ => L::GridAutoFlow::Row,
-        };
-        s.justify_items = match atom(g(a::JUSTIFY_ITEMS)) {
-            x if x == a::FLEX_START => L::AlignItems::FlexStart,
-            x if x == a::FLEX_END => L::AlignItems::FlexEnd,
-            x if x == a::CENTER => L::AlignItems::Center,
-            _ => L::AlignItems::Stretch,
-        };
-    }
-    // placement is read on every node: its parent may be a grid
-    if ctx.get_set(node, a::GRID_COLUMN).is_some() || sheet(a::GRID_COLUMN).is_some() {
-        s.grid_column = L::parse_placement(&text(g(a::GRID_COLUMN))).unwrap_or(L::GridPlacement::AUTO);
-    }
-    if ctx.get_set(node, a::GRID_ROW).is_some() || sheet(a::GRID_ROW).is_some() {
-        s.grid_row = L::parse_placement(&text(g(a::GRID_ROW))).unwrap_or(L::GridPlacement::AUTO);
-    }
-    s.justify_self = match atom(g(a::JUSTIFY_SELF)) {
-        x if x == a::FLEX_START => L::AlignSelf::FlexStart,
-        x if x == a::FLEX_END => L::AlignSelf::FlexEnd,
-        x if x == a::CENTER => L::AlignSelf::Center,
-        x if x == a::STRETCH => L::AlignSelf::Stretch,
-        _ => L::AlignSelf::Auto,
-    };
-    let overflow = atom(g(a::OVERFLOW));
-    s.overflow = match overflow {
-        x if x == a::HIDDEN => L::Overflow::Hidden,
-        x if x == a::SCROLL => L::Overflow::Scroll,
-        _ => L::Overflow::Visible,
-    };
-
-    // `set`, not `g`: nearly no node has a transform, so look as little as
-    // possible. The origin only matters with a transform.
-    let list: TransformList = parsed(set(a::TRANSFORM), TransformList::parse, warnings);
-    let transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(set(a::TRANSFORM_ORIGIN), warnings) }));
-
-    let paint = PaintStyle {
-        background: color(g(a::BACKGROUND_COLOR)),
-        gradient_to: color(g(a::BACKGROUND_GRADIENT_TO)),
-        border_width: bw,
-        border_color: color(g(a::BORDER_COLOR)),
-        border_radius: f(g(a::BORDER_RADIUS), 0.0).max(0.0),
-        opacity: f(g(a::OPACITY), 1.0).clamp(0.0, 1.0),
-        clip: s.overflow != L::Overflow::Visible,
-        shadow: g(a::BOX_SHADOW).as_str().and_then(Shadow::parse),
-        transform,
-    };
-
-    let text = TextStyle {
-        color: set(a::COLOR).map(color).unwrap_or(parent_text.color),
-        font_size: set(a::FONT_SIZE).and_then(|v| v.as_f32()).map(|v| v.max(1.0)).unwrap_or(parent_text.font_size),
-        bold: set(a::FONT_WEIGHT).map(|v| atom(v) == a::BOLD).unwrap_or(parent_text.bold),
-        italic: set(a::FONT_STYLE).map(|v| atom(v) != a::NORMAL).unwrap_or(parent_text.italic),
-        family: set(a::FONT_FAMILY)
-            .map(|v| match v.as_str().map(str::trim) {
+    match name {
+        a::DISPLAY => {
+            s.display = match atom(v()) {
+                x if x == a::NONE => L::Display::None,
+                // inline flow is the text node's job; inside, these are blocks
+                x if x == a::BLOCK || x == a::INLINE || x == a::INLINE_BLOCK => L::Display::Block,
+                x if x == a::GRID => L::Display::Grid,
+                _ => L::Display::Flex,
+            }
+        }
+        a::POSITION => s.position = if atom(v()) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
+        a::TOP => s.inset.top = len(v()),
+        a::RIGHT => s.inset.right = len(v()),
+        a::BOTTOM => s.inset.bottom = len(v()),
+        a::LEFT => s.inset.left = len(v()),
+        a::WIDTH => s.size.width = len(v()),
+        a::HEIGHT => s.size.height = len(v()),
+        a::MIN_WIDTH => s.min_size.width = len(v()),
+        a::MIN_HEIGHT => s.min_size.height = len(v()),
+        a::MAX_WIDTH => s.max_size.width = len(v()),
+        a::MAX_HEIGHT => s.max_size.height = len(v()),
+        a::FLEX_GROW => s.flex_grow = f(v(), 0.0),
+        a::FLEX_SHRINK => s.flex_shrink = f(v(), 1.0),
+        a::FLEX_BASIS => s.flex_basis = len(v()),
+        a::MARGIN => s.margin = px(edges(v())),
+        a::PADDING => s.padding = px(edges(v())),
+        a::BORDER_WIDTH => {
+            let bw = f(v(), 0.0).max(0.0);
+            s.border = L::Edges::all(bw);
+            cs.paint.border_width = bw;
+        }
+        a::GAP => {
+            let gap = f(v(), 0.0).max(0.0);
+            s.gap = L::Size { width: gap, height: gap };
+        }
+        a::FLEX_DIRECTION => {
+            s.flex_direction = match atom(v()) {
+                x if x == a::COLUMN => L::FlexDirection::Column,
+                x if x == a::ROW_REVERSE => L::FlexDirection::RowReverse,
+                x if x == a::COLUMN_REVERSE => L::FlexDirection::ColumnReverse,
+                _ => L::FlexDirection::Row,
+            }
+        }
+        a::FLEX_WRAP => s.flex_wrap = if atom(v()) == a::WRAP { L::FlexWrap::Wrap } else { L::FlexWrap::NoWrap },
+        a::JUSTIFY_CONTENT => {
+            s.justify_content = match atom(v()) {
+                x if x == a::FLEX_END => L::JustifyContent::FlexEnd,
+                x if x == a::CENTER => L::JustifyContent::Center,
+                x if x == a::SPACE_BETWEEN => L::JustifyContent::SpaceBetween,
+                x if x == a::SPACE_AROUND => L::JustifyContent::SpaceAround,
+                x if x == a::SPACE_EVENLY => L::JustifyContent::SpaceEvenly,
+                _ => L::JustifyContent::FlexStart,
+            }
+        }
+        a::ALIGN_ITEMS => s.align_items = items(atom(v())),
+        a::ALIGN_SELF => s.align_self = own(atom(v())),
+        a::ALIGN_CONTENT => {
+            s.align_content = match atom(v()) {
+                x if x == a::FLEX_START => L::AlignContent::FlexStart,
+                x if x == a::FLEX_END => L::AlignContent::FlexEnd,
+                x if x == a::CENTER => L::AlignContent::Center,
+                x if x == a::SPACE_BETWEEN => L::AlignContent::SpaceBetween,
+                x if x == a::SPACE_AROUND => L::AlignContent::SpaceAround,
+                _ => L::AlignContent::Stretch,
+            }
+        }
+        // grid: track lists and placements are CSS strings parsed by rf-layout
+        // (an invalid value falls back to the default, like an invalid CSS
+        // declaration). `finish` drops them from boxes that are no grid.
+        a::GRID_TEMPLATE_COLUMNS => s.grid_template_columns = L::parse_tracks(text()).unwrap_or_default(),
+        a::GRID_TEMPLATE_ROWS => s.grid_template_rows = L::parse_tracks(text()).unwrap_or_default(),
+        a::GRID_AUTO_COLUMNS => s.grid_auto_columns = L::parse_track(text()).unwrap_or_default(),
+        a::GRID_AUTO_ROWS => s.grid_auto_rows = L::parse_track(text()).unwrap_or_default(),
+        a::GRID_AUTO_FLOW => {
+            s.grid_auto_flow = match atom(v()) {
+                x if x == a::COLUMN => L::GridAutoFlow::Column,
+                x if x == a::ROW_DENSE => L::GridAutoFlow::RowDense,
+                x if x == a::COLUMN_DENSE => L::GridAutoFlow::ColumnDense,
+                _ => L::GridAutoFlow::Row,
+            }
+        }
+        a::JUSTIFY_ITEMS => s.justify_items = items(atom(v())),
+        // placement is kept on every node: its parent may be a grid
+        a::GRID_COLUMN => s.grid_column = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
+        a::GRID_ROW => s.grid_row = L::parse_placement(text()).unwrap_or(L::GridPlacement::AUTO),
+        a::JUSTIFY_SELF => s.justify_self = own(atom(v())),
+        a::OVERFLOW => {
+            s.overflow = match atom(v()) {
+                x if x == a::HIDDEN => L::Overflow::Hidden,
+                x if x == a::SCROLL => L::Overflow::Scroll,
+                _ => L::Overflow::Visible,
+            }
+        }
+        a::TRANSFORM => late.transform = Some(value),
+        a::TRANSFORM_ORIGIN => late.origin = Some(value),
+        a::BACKGROUND_COLOR => cs.paint.background = color(v()),
+        a::BACKGROUND_GRADIENT_TO => cs.paint.gradient_to = color(v()),
+        a::BORDER_COLOR => cs.paint.border_color = color(v()),
+        a::BORDER_RADIUS => cs.paint.border_radius = f(v(), 0.0).max(0.0),
+        a::OPACITY => cs.paint.opacity = f(v(), 1.0).clamp(0.0, 1.0),
+        a::BOX_SHADOW => cs.paint.shadow = value.as_str().and_then(Shadow::parse),
+        a::COLOR => cs.text.color = color(v()),
+        a::FONT_SIZE => {
+            if let Some(size) = value.as_f32() {
+                cs.text.font_size = size.max(1.0);
+            }
+        }
+        a::FONT_WEIGHT => cs.text.bold = atom(v()) == a::BOLD,
+        a::FONT_STYLE => cs.text.italic = atom(v()) != a::NORMAL,
+        a::LETTER_SPACING => {
+            if let Some(space) = value.as_f32().filter(|v| v.is_finite()) {
+                cs.text.letter_spacing = space;
+            }
+        }
+        a::FONT_FAMILY => {
+            cs.text.family = match value.as_str().map(str::trim) {
                 Some("mono") => FontFamily::MONO,
                 Some("sans") | Some("") | None => FontFamily::SANS,
                 Some(list) => FontFamily(ctx.intern(list)),
-            })
-            .unwrap_or(parent_text.family),
-        line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
-        letter_spacing: set(a::LETTER_SPACING).and_then(|v| v.as_f32()).filter(|v| v.is_finite()).unwrap_or(parent_text.letter_spacing),
-        align: set(a::TEXT_ALIGN)
-            .map(|v| match atom(v) {
+            }
+        }
+        a::LINE_HEIGHT => {
+            if let Some(h) = value.as_f32() {
+                cs.text.line_height = h.max(0.1);
+            }
+        }
+        a::TEXT_ALIGN => {
+            cs.text.align = match atom(v()) {
                 x if x == a::CENTER => TextAlign::Center,
                 x if x == a::END => TextAlign::End,
                 _ => TextAlign::Start,
-            })
-            .unwrap_or(parent_text.align),
-        nowrap: set(a::WHITE_SPACE).map(|v| matches!(atom(v), a::NOWRAP | a::PRE)).unwrap_or(parent_text.nowrap),
-        smooth: set(a::FONT_SMOOTH)
-            .map(|v| match atom(v) {
+            }
+        }
+        a::WHITE_SPACE => cs.text.nowrap = matches!(atom(v()), a::NOWRAP | a::PRE),
+        a::FONT_SMOOTH => {
+            cs.text.smooth = match atom(v()) {
                 x if x == a::SUBPIXEL => FontSmooth::Subpixel,
                 x if x == a::GRAYSCALE => FontSmooth::Grayscale,
                 x if x == a::NONE => FontSmooth::None,
                 _ => FontSmooth::Auto,
-            })
-            .unwrap_or(parent_text.smooth),
-        rendering: set(a::TEXT_RENDERING)
-            .map(|v| match atom(v) {
+            }
+        }
+        a::TEXT_RENDERING => {
+            cs.text.rendering = match atom(v()) {
                 x if x == a::OPTIMIZELEGIBILITY => TextRendering::OptimizeLegibility,
                 x if x == a::GEOMETRICPRECISION => TextRendering::GeometricPrecision,
                 x if x == a::OPTIMIZESPEED => TextRendering::OptimizeSpeed,
                 _ => TextRendering::Auto,
-            })
-            .unwrap_or(parent_text.rendering),
-    };
+            }
+        }
+        a::VERTICAL_ALIGN => {
+            cs.vertical_align = match atom(v()) {
+                x if x == a::MIDDLE => VerticalAlign::Middle,
+                x if x == a::TOP => VerticalAlign::Top,
+                x if x == a::BOTTOM => VerticalAlign::Bottom,
+                _ => VerticalAlign::Baseline,
+            }
+        }
+        _ => {}
+    }
+}
 
-    let vertical_align = match atom(g(a::VERTICAL_ALIGN)) {
-        x if x == a::MIDDLE => VerticalAlign::Middle,
-        x if x == a::TOP => VerticalAlign::Top,
-        x if x == a::BOTTOM => VerticalAlign::Bottom,
-        _ => VerticalAlign::Baseline,
-    };
-
-    ComputedStyle { layout: s, paint, text, vertical_align }
+/// What depends on several values: grid properties count on a grid only,
+/// the box clips when it does not show its overflow, and the transform.
+fn finish(cs: &mut ComputedStyle, late: Late, warnings: &mut Vec<String>) {
+    let s = &mut cs.layout;
+    if s.display != L::Display::Grid {
+        s.grid_template_columns = Vec::new();
+        s.grid_template_rows = Vec::new();
+        s.grid_auto_columns = L::TrackSize::Auto;
+        s.grid_auto_rows = L::TrackSize::Auto;
+        s.grid_auto_flow = L::GridAutoFlow::Row;
+        s.justify_items = L::AlignItems::Stretch;
+    }
+    cs.paint.clip = s.overflow != L::Overflow::Visible;
+    // nearly no node has a transform; the origin only matters with one
+    let list: TransformList = parsed(late.transform.cloned(), TransformList::parse, warnings);
+    cs.paint.transform = (!list.is_none()).then(|| Box::new(NodeTransform { list, origin: transform_origin(late.origin.cloned(), warnings) }));
 }

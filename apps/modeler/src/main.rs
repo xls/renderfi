@@ -53,6 +53,7 @@ mod tests;
 // The files of examples/modeler, embedded by build.rs (rf-bundle): `static ASSETS`.
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 // endregion
+mod profiler_panel;
 mod views;
 
 use renderfi::{Action, Input, NodeId, Ui, Value, atoms};
@@ -104,8 +105,12 @@ fn main() {
         eprintln!("RF_LAYOUT: {e}");
     }
 
-    // the profiler: Ctrl+Shift+P opens it over the app
+    // the profiler: Ctrl+Shift+P opens it over the app, View > Profiler
+    // Panel docks it; Save and Load use the file dialogs
     let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
+    if let Some(f) = &mut app.files {
+        f.profiler = Some(rf_app::ProfilerFiles::new(&mut profiler, f.parent.clone()));
+    }
     // RF_RECORD=file writes the input as a test script (rf-testkit replays it)
     let mut recorder = rf_testkit::Recorder::from_env();
 
@@ -123,7 +128,8 @@ fn main() {
         let timeout = if ui.is_animating() {
             Some(Duration::from_millis(4))
         } else {
-            [tooltip, play, auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
+            // (the live profiler looks for new records ten times a second)
+            [tooltip, play, profiler.timeout(&ui), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min()
         };
         let _ = dirty;
         let events = platform.wait_events(timeout);
@@ -242,6 +248,9 @@ fn main() {
                 _ => Vec::new(),
             };
             for a in actions {
+                if profile_action(&mut ui, &mut dock, &mut profiler, &a) {
+                    continue;
+                }
                 if !dock.handle(&mut ui, &a) {
                     app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
                 }
@@ -262,7 +271,7 @@ fn main() {
         }
         // answers of file dialogs and notifications
         if let Some(f) = &mut app.files {
-            f.events(&mut ui, &mut dock);
+            f.events(&mut ui, &mut dock, &mut profiler);
         }
         // what a screen reader asked for, as if the user did it
         let mut asked = access.actions(&mut ui);
@@ -281,6 +290,12 @@ fn main() {
         // 3D views that changed (size, frame, camera) are drawn again
         let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
         let profiler_changed = profiler.frame(&mut ui);
+        // the menu's check mark follows the panel (a new layout can remove it)
+        if let Some(item) = ui.find("profiler-panel")
+            && check::checked(&ui, item) != profiler.is_docked()
+        {
+            let _ = check::set_checked(&mut ui, item, profiler.is_docked());
+        }
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
@@ -288,7 +303,11 @@ fn main() {
         // Edit > Undo and Redo follow the history
         app.history.frame(&mut ui);
         // waveforms, film strips and curves are made for the zoom and the size
-        let timeline_changed = timeline.frame(&mut ui, &scene);
+        // (and the view scrolls while keys or the playhead are dragged past its edge)
+        let timeline_changed = timeline.frame(&mut ui, &widgets, &mut scene);
+        for e in timeline.take_events() {
+            app.timeline_event(&mut ui, &scene, e);
+        }
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
         rf_app::update_access(&mut access, &window, &ui, dirty);
         if !dirty {
@@ -296,7 +315,7 @@ fn main() {
         }
         force = false;
         let t = Instant::now();
-        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
+        if let Err(e) = renderer.draw_profiled(&mut ui, &mut profiler, &mut window, pw, ph, scale) {
             eprintln!("render failed: {e}");
         }
         if std::env::var("RF_VERBOSE").is_ok() {
@@ -349,7 +368,7 @@ impl App {
     fn new(ui: &Ui, scene: &Timeline) -> App {
         let mut views = views::Views::new();
         views.set_frame(scene.playhead);
-        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui, scene), files: None }
+        App { theme: "dark", lang: "en", quit: false, views, drag_last: (0.0, 0.0), playing: None, copy: None, paste_into: None, want_paste: false, history: history::History::new(ui), files: None }
     }
 
     fn switch_theme(&mut self, ui: &mut Ui) {
@@ -393,11 +412,12 @@ impl App {
 
     /// The user did something in the timeline (it changed `scene` itself).
     fn timeline_event(&mut self, ui: &mut Ui, scene: &Timeline, e: rf_timeline::Event) {
-        // key edits are undoable
-        self.history.timeline_event(scene, &e);
+        // every timeline edit is undoable
+        self.history.timeline_event(&e);
         match e {
             rf_timeline::Event::Playhead(frame) => self.frame_changed(ui, frame),
             rf_timeline::Event::ViewChanged | rf_timeline::Event::SelectionChanged => {}
+            rf_timeline::Event::Edit(edit) => println!("timeline: {}", edit.label()),
             e => println!("timeline: {e:?} ({} keys selected)", scene.selected_keys()),
         }
     }
@@ -600,11 +620,13 @@ struct Files {
     save: Option<rf_services::RequestId>,
     /// The last "saved" notification and the file it is about.
     saved: Option<(rf_services::RequestId, std::path::PathBuf)>,
+    /// The profiler's Save, Load and Export JSON.
+    profiler: Option<rf_app::ProfilerFiles>,
 }
 
 impl Files {
     fn new(services: rf_services::Services, parent: rf_services::ParentWindow) -> Files {
-        Files { services, parent, open: None, save: None, saved: None }
+        Files { services, parent, open: None, save: None, saved: None, profiler: None }
     }
 
     fn dialog(&self, title: &str) -> rf_services::FileDialog {
@@ -619,9 +641,15 @@ impl Files {
         self.save = Some(self.services.save_file(&self.dialog("Save the layout").name("modeler.layout")));
     }
 
-    fn events(&mut self, ui: &mut Ui, dock: &mut Dock) {
+    fn events(&mut self, ui: &mut Ui, dock: &mut Dock, profiler: &mut rf_profiler::Profiler) {
         use rf_services::Event;
+        if let Some(p) = &mut self.profiler {
+            p.ask(profiler, &mut self.services);
+        }
         for e in self.services.take_events() {
+            if self.profiler.as_mut().is_some_and(|p| p.answer(profiler, ui, &e)) {
+                continue;
+            }
             match e {
                 Event::Files { request, paths } if Some(request) == self.open => {
                     let Some(path) = paths.first() else { continue }; // cancelled
@@ -650,6 +678,29 @@ impl Files {
                 _ => {}
             }
         }
+    }
+}
+
+/// The profiler's actions: View > Profiler Panel, View > Profiler over
+/// the Window, and the docked viewer's own buttons. True when it was one.
+fn profile_action(ui: &mut Ui, dock: &mut Dock, profiler: &mut rf_profiler::Profiler, a: &Action) -> bool {
+    match (&*a.name, a.event) {
+        ("profiler.panel", "click") => {
+            if let Err(e) = profiler_panel::toggle(ui, dock, profiler) {
+                eprintln!("profiler panel: {e}");
+            }
+            true
+        }
+        ("profiler.overlay", "click") => {
+            if profiler.is_docked() {
+                let _ = profiler_panel::toggle(ui, dock, profiler);
+            }
+            if let Err(e) = profiler.toggle(ui) {
+                eprintln!("profiler: {e}");
+            }
+            true
+        }
+        _ => profiler.handle(ui, a),
     }
 }
 

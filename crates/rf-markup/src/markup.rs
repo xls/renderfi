@@ -14,6 +14,9 @@
 //!
 //! Characters written as entities (`&nbsp;`, `&#32;`) are never collapsed or
 //! trimmed.
+//! 4. The content of a `<textarea>` is kept as written, as in HTML: every
+//!    space and line break stays, tags inside are text, entities are
+//!    decoded, and only a line break right after `<textarea>` is dropped.
 
 use crate::css::{parse_declarations_at, parse_stylesheet_at};
 use crate::cursor::{Cursor, MAX_DIAGNOSTICS, diag, is_ws};
@@ -336,6 +339,14 @@ impl<'a> Parser<'a> {
                 let node = self.add_node(NodeKind::Element { tag: tag.clone(), attrs }, pos);
                 if !self_closing {
                     self.stack.push(Open { node, tag, pos });
+                    if self.stack.last().is_some_and(|o| o.tag == "textarea") {
+                        // its content is text as written (rule 4)
+                        let (text, tpos) = self.rcdata("textarea", pos);
+                        if !text.is_empty() {
+                            self.add_node(NodeKind::Text(text), tpos);
+                        }
+                        self.stack.pop();
+                    }
                 }
             }
         }
@@ -373,6 +384,45 @@ impl<'a> Parser<'a> {
                 self.doc.stylesheets.push(Stylesheet { imports: vec![import], ..Default::default() });
             }
             None => self.error(pos, "<link> needs href=\"file.css\""),
+        }
+    }
+
+    /// The content of an element like `<textarea>`, read as HTML reads it:
+    /// text up to `</tag>` with entities decoded and every space and line
+    /// break kept; tags inside are text. A line break right after the start
+    /// tag is dropped, and CR LF or CR becomes LF.
+    fn rcdata(&mut self, tag: &str, open: Pos) -> (String, Pos) {
+        let pos = self.c.pos();
+        let close = format!("</{tag}");
+        let mut s = String::new();
+        loop {
+            let rest = self.c.rest();
+            if rest.is_empty() {
+                self.error(open, format!("unclosed <{tag}> opened at {}:{}; add </{tag}>", open.line, open.col));
+                break;
+            }
+            let closes = rest.as_bytes().get(..close.len()).is_some_and(|b| b.eq_ignore_ascii_case(close.as_bytes()));
+            if closes && !rest[close.len()..].starts_with(is_name_char) {
+                self.c.advance_to(self.c.i + close.len());
+                self.c.skip_ws();
+                if !self.c.eat(">") {
+                    self.error(self.c.pos(), format!("expected '>' to end </{tag}>"));
+                    self.skip_past('>');
+                }
+                break;
+            }
+            if rest.starts_with('&') {
+                if let Some(ch) = self.entity() {
+                    s.push(ch);
+                }
+            } else if let Some(ch) = self.c.bump() {
+                s.push(ch);
+            }
+        }
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        match s.strip_prefix('\n') {
+            Some(rest) => (rest.to_string(), Pos { line: pos.line + 1, col: 1 }),
+            None => (s, pos),
         }
     }
 

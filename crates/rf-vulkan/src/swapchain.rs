@@ -1,13 +1,13 @@
 //! Window targets: a Vulkan surface and its swapchain.
 //!
-//! The host gives raw window handles (Wayland or Xlib). The swapchain is made
+//! The host gives raw window handles (Wayland, Xlib or Win32). The swapchain is made
 //! on the first `present` and made again when the size changes or the window
 //! system says it is out of date. Present mode is FIFO (vsync).
 
 use crate::gpu::{Error, Gpu, check, enumerate};
 use crate::vk::*;
 use crate::{Attachment, VulkanRenderer};
-use rf_render::DisplayList;
+use rf_render::{DisplayList, Overlay};
 use rf_text::FontCollection;
 use std::ffi::{c_ulong, c_void};
 use std::ptr::null;
@@ -61,6 +61,18 @@ impl VulkanRenderer {
         let info = VkXlibSurfaceCreateInfoKHR { dpy: display, window, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateXlibSurfaceKHR", unsafe { (fns.vkCreateXlibSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
+        self.create_window_target(handle)
+    }
+
+    /// A target for a Windows window. `hinstance` is the module handle
+    /// (`HINSTANCE`) and `hwnd` the window (`HWND`). The window must
+    /// outlive the target.
+    pub fn create_win32_target(&mut self, hinstance: *mut c_void, hwnd: *mut c_void) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        let fns = gpu.win32_fns.as_ref().ok_or_else(|| missing("VK_KHR_win32_surface"))?;
+        let info = VkWin32SurfaceCreateInfoKHR { hinstance, hwnd, ..Default::default() };
+        let mut handle = VK_NULL_HANDLE;
+        check("vkCreateWin32SurfaceKHR", unsafe { (fns.vkCreateWin32SurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
         self.create_window_target(handle)
     }
 
@@ -121,6 +133,25 @@ impl VulkanRenderer {
         scale: f32,
         clear: u32,
     ) -> Result<(), Error> {
+        self.present_with_overlay(target, list, None, fonts, width, height, scale, clear)
+    }
+
+    /// [`VulkanRenderer::present`] with a tool's picture on top (the
+    /// profiler's overlay, from a UI of its own that shares `fonts`). Its
+    /// CPU work is recorded on the overlay's lane and its GPU time on the
+    /// lane "GPU tools", so neither counts as the app's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_with_overlay(
+        &mut self,
+        target: &mut SwapchainTarget,
+        list: &DisplayList,
+        overlay: Option<Overlay>,
+        fonts: &FontCollection,
+        width: u32,
+        height: u32,
+        scale: f32,
+        clear: u32,
+    ) -> Result<(), Error> {
         if width == 0 || height == 0 {
             return Ok(()); // a minimized window: nothing to draw
         }
@@ -154,7 +185,7 @@ impl VulkanRenderer {
             height: target.height,
             final_layout: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         };
-        self.record(slot, &attachment, list, fonts, scale, clear)?;
+        self.record(slot, &attachment, list, overlay, fonts, scale, clear)?;
         self.submit(slot, &[target.acquired[slot]], &[target.drawn[image]])?;
         let info = VkPresentInfoKHR {
             waitSemaphoreCount: 1,
@@ -211,7 +242,7 @@ impl SwapchainTarget {
         check("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", unsafe {
             (surface_fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR)(gpu.physical_device, self.surface, &mut caps)
         })?;
-        // X11 fixes the size (`currentExtent`); Wayland lets the swapchain choose it.
+        // X11 and Windows fix the size (`currentExtent`); Wayland lets the swapchain choose it.
         let extent = if caps.currentExtent.width != u32::MAX {
             caps.currentExtent
         } else {

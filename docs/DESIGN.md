@@ -186,8 +186,11 @@ A scriptable editor is one use case, not the product. The core supports it with:
     wheel.
   - Keys: Enter makes a new line (Ctrl+Enter sends `on-submit`; in an
     input Enter submits). Up/Down move by visual line and keep the x.
-    Home/End go to the visual line's ends (End on a wrapped line stops
-    before the space it wraps at), Ctrl+Home/End to the text's ends.
+    Home/End go to the visual line's ends, Ctrl+Home/End to the text's
+    ends. End on a wrapped line goes to its end, and the caret remembers
+    that it is there (upstream) and not at the start of the next line,
+    which is the same offset; a click right of a wrapped line does the
+    same, and Up/Down keep it.
     PageUp/PageDown move and scroll by a view. Ctrl+Left/Right and
     Ctrl+Backspace/Delete work by word (runs of letters, of punctuation,
     and spaces). Shift extends every move. Tab types a tab when
@@ -196,7 +199,10 @@ A scriptable editor is one use case, not the product. The core supports it with:
   - Mouse: a double click selects a word, a triple click a line, and a
     drag after them extends by words or lines. A drag selection outside
     the field scrolls it, faster the further out the pointer is
-    (`is_animating` stays true meanwhile).
+    (`is_animating` stays true meanwhile; the speed is
+    `Ui::set_drag_scroll_speed`, 60 px/s plus 10 per pixel out). Clicks,
+    drags and the IME area see the scrolling and transforms of all the
+    containers around the field.
   - Undo: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Typing at one place (and
     Backspace or Delete runs) merge into one step; a caret move, Enter or a
     paste starts a new one. A step stores only the replaced and inserted
@@ -206,20 +212,50 @@ A scriptable editor is one use case, not the product. The core supports it with:
     reaches to the right edge (like code editors). The IME composition sits
     at the caret on any line, underlined; `ime_area` follows it.
   - Accessibility: role `textbox` with `multiline` set.
-  - Speed: the text is laid out per paragraph (`rf_text::TextBlock`).
-    After an edit the old and new text are compared from both ends, and only
-    the paragraphs in between are laid out again; the others are shared
-    (those after the change just move). The last two layouts are kept, so
-    undoing a big change is fast too. Only the lines in view are drawn.
-    Many paragraphs to lay out (a new text, a new width) are shared out
-    over threads. 10,000 lines (500 KB, Ryzen, release, `--example notes`):
-    first layout or a width change about 6 ms (35 ms on one thread),
-    typing about 0.2 ms per key (edit, layout and display list), a caret
-    move or a wheel step about 0.003 ms, select all about 0.03 ms, undo of
-    replacing everything about 0.25 ms.
-  - Not yet: rich text and boxes inside text fields, raw text inside
-    `<textarea>` in markup (set `text`), a caret that remembers which side
-    of a wrap it is on, bidirectional text.
+  - Text: each field keeps its text in an `rf_text::TextBuffer`: the
+    paragraphs (text between `\n`) in chunks of at most 128, with Fenwick
+    trees over the chunks for counts, bytes and heights. The paragraph at
+    an offset or a height is found in O(log n), and an edit rebuilds only
+    the paragraphs it touches and reports them (`Change`). Character and
+    word moves look at the paragraphs near the caret only. The `text`
+    property follows: at once for an input or a text up to 64 KB, else
+    only when asked (`Ui::get`, `Ui::sync_field_text`, the end of the
+    edit), so typing never copies a big text. When the app sets `text`,
+    the buffer takes over the difference (common start and end).
+  - Speed: the layout is a `TextBlock` on the same chunked list: one
+    `TextLayout` per paragraph. After an edit only the changed paragraphs
+    are laid out and spliced in; the others are shared. A big edit keeps
+    the layouts it removed, so its undo does not lay them out again. Only
+    the lines in view are drawn. Many paragraphs to lay out (a new text, a
+    new width) are shared out over threads. Ryzen, release, `--example
+    notes -- --all` (ms):
+
+    | lines (size)    | first layout | typing | caret down | wheel step | select all | replace all | undo of it | key + undo |
+    |-----------------|------------:|-------:|-----------:|-----------:|-----------:|------------:|-----------:|-----------:|
+    | 10,000 (0.5 MB) | 15  | 0.023 | 0.004 | 0.003 | 0.02 | 2.6 | 2.5 | 0.022 |
+    | 100,000 (5 MB)  | 44  | 0.023 | 0.004 | 0.003 | 0.03 | 30  | 8   | 0.022 |
+    | 1,000,000 (52 MB) | 456 | 0.023 | 0.004 | 0.004 | 0.02 | 395 | 74 | 0.022 |
+
+    (Before the buffer, typing at 10,000 lines cost 0.2 ms and grew with
+    the text.)
+  - Rich text (the ground for a rich text editor): the buffer holds styled
+    runs per paragraph (`rf_text::Attrs`: bold, italic, underline, colour,
+    link). Edits keep and split them, typed text takes the style before it
+    (or one chosen at the caret), and each run is a text piece in the
+    layout (glyphs carry their colour; colour 0 still follows the node's
+    colour). Links and underlines are drawn as lines. API:
+    `Ui::field_toggle_style(node, FieldStyle::Bold)`, `field_set_color`,
+    `field_set_link`, `field_style`, `field_rich_text`, `field_html`,
+    `set_field_html`; `set_rich_text` turns on Ctrl+B/I/U and HTML paste.
+    `copy_selection` gives text and HTML, `paste(text, html)` takes them
+    (the app moves them to and from the clipboard as `text/plain` and
+    `text/html`). Style changes are undo steps. A plain field has no runs
+    and pays nothing.
+  - Markup: the content of `<textarea>` is its text, kept as written (as
+    in HTML: spaces and line breaks stay, one line break after the tag is
+    dropped).
+  - Not yet: boxes inside text fields, bidirectional text, paragraph
+    styles (lists, headings) in rich text.
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
@@ -397,14 +433,14 @@ UI.
 - **Other OSes.** UIA (Windows) and NSAccessibility (macOS) are not
   written yet; the bridge stays off there. They are new backends of the
   same shape, `start(options, link)`, and use the same snapshots,
-  `diff`, requests and answers. What each one needs:
+  `diff`, requests and answers. What each one needs (the plans are also
+  in `rf-access/src/backend/uia.rs` and `macos.rs`):
   - *Windows, UIA.* The window answers `WM_GETOBJECT` with
-    `UiaReturnRawElementProvider`: the Win32 backend of rf-platform (not
-    written yet) must hand that message from its window procedure
-    to a hook the bridge installs. UIA calls providers
-    on its own threads (the window must be in a multi-threaded COM
-    apartment or the providers must be agile), so the providers answer
-    from the snapshot behind a lock, as the AT-SPI worker does. One
+    `UiaReturnRawElementProvider`: the Win32 backend of rf-platform
+    must hand that message from its window procedure to a hook the
+    bridge installs. With `ProviderOptions_UseComThreading` UIA calls the
+    providers on the window's thread, and they answer from the last
+    snapshot, never by asking the UI. One
     `IRawElementProviderFragmentRoot` per window (a frame here), one
     `IRawElementProviderFragment` per item, with the patterns that match
     the AT-SPI interfaces: Invoke and Toggle (actions), RangeValue
@@ -418,7 +454,8 @@ UI.
     `UiaRaiseStructureChangedEvent`. "A screen reader listens" is the
     first `WM_GETOBJECT` for UIA (and `UiaClientsAreListening`).
     Coordinates are screen pixels: Win32 always knows the window's place
-    (`ClientToScreen`), so `Window::screen_position` will work there.
+    (`ClientToScreen`), so `Window::screen_position` can give it there
+    too (today it is X11 only).
   - *macOS, NSAccessibility.* VoiceOver asks in the process, on the main
     thread, through the content view (`RfView`). The view gets
     `accessibilityChildren`, `accessibilityHitTest:` and
@@ -459,8 +496,9 @@ and opening URLs and files with the default app.
   all answers). `xdg-open` (no shell) when the portal is missing or
   refuses. Notifications through `org.freedesktop.Notifications`, or
   the portal's `Notification` in a Flatpak. The dialog parent is
-  `x11:<id>`; Wayland needs an `xdg_foreign` handle that rf-platform does
-  not export yet.
+  `Window::export_handle`: `x11:<id>`, or on Wayland `wayland:<handle>`
+  from xdg-foreign (`zxdg_exporter_v2`; exported at the first call, then
+  cached; a popup gives its toplevel's).
 - **Windows.** `IFileOpenDialog`/`IFileSaveDialog` by hand-declared COM
   tables, `ShellExecuteW`, tray balloons (`Shell_NotifyIconW`). Real
   toasts are a TODO: they need an AppUserModelID with a Start menu
@@ -610,9 +648,12 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   While a text field is edited its own undo takes Ctrl+Z.
 - **Forms** (`rf_app_kit::form`): rules are reflected properties
   (`required`, `min-length`, `max-length`, `pattern`, `min`, `max`,
-  `validate`) on `input` (spec) and on select, checkbox and number-field
-  (rf-widgets). `Forms::frame` checks fields whose value changed and sets
-  the core `validity` property; CSS reads it as `:valid`, `:invalid` and
+  `validate`) on `input` (spec) and on select, combo-box, radio-group,
+  date-picker (its `min`/`max` dates are rules too), time-picker,
+  checkbox and number-field (rf-widgets). `Forms::frame` finds forms and
+  fields again only when `Context::structure_version` moved (rf-core:
+  bumped only by tree edits, nodes added, removed or moved, never by
+  values), checks fields whose value changed, and sets the core `validity` property; CSS reads it as `:valid`, `:invalid` and
   `:user-invalid` (state bits, like `:checked`; a change restyles the
   subtree). `field-error` shows the first broken rule's message
   (`validation.*` keys with English built in) and is the field's
@@ -625,16 +666,20 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   (a few lookups, no allocation), and is made only for placeholders that
   have a format (`{n:number:2}`, `{d:date}`), so plain text pays nothing.
   `Date`/`DateTime` are the one copy of the Gregorian calendar math
-  (Hinnant's day counts, ISO weeks); date pickers use it too.
+  (Hinnant's day counts, ISO weeks); date pickers use it too. Month and
+  day names have one set of keys: the date picker's calendar shows them
+  through `{d:date:MMMM}` and `{d:date:EEE}` placeholders, and the time
+  picker reads `locale.am`/`locale.pm`. rf-widgets' `LANG_EN`/`LANG_DE`
+  hold them in the same format (English equals the engine's defaults).
 
 Timings (release, Ryzen; `cargo run --release -p rf-app-kit --example
 app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)
 about 0.44 us with the locale made (0.16 us of it); an email `pattern`
 0.6 us, and `(a+)+$` on 10,001 letters 0.34 ms (linear, no blow-up); an
 undo push 0.17 us when it merges, 0.8 us as a new step, an undo 0.05 us;
-`Forms::frame` 0.006 us when nothing changed, 15 us when one of 50 fields
-changed (a text change counts as a layout change, so the form is scanned
-again).
+`Forms::frame` 0.002 us when nothing changed, 1.7 us when one of 50
+fields changed (it was 10.5 us while a text change, being a layout
+change, made the form be scanned again).
 
 ### 2.5 Layout conventions
 
@@ -671,12 +716,104 @@ again).
   - A text node's own `text` comes before its boxes when it has no spans.
   - Not handled: boxes in text fields (`input`), and carets or selection
     around a box (boxes are for static text).
-  - Cost: text without boxes pays nothing. A box is laid out once per
-    frame (again only if it is wider than the text). The text cache key
-    holds the box sizes, so a changed box gives a new text layout.
+  - Cost: text without boxes pays nothing. A box is laid out when its
+    text node is measured, got another size or holds a change (again
+    only if it is wider than the text). The text cache key holds the box
+    sizes, so a changed box gives a new text layout.
 - Planned: per-side borders and border styles.
 - Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
   `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
+
+### 2.5.1 The update follows the change
+
+`Ui::update` keeps every node's style, box and text between frames. A
+frame only touches what changed, so the cost follows the size of the
+change, not the size of the tree. The three passes:
+
+1. **Styles.** rf-core lists the nodes that changed (`Tree::changed`,
+   with their dirty bits) and the ones that left the tree
+   (`Tree::detached`); nothing walks the whole tree. A changed node gets
+   a new style, and its subtree too when the change can reach it (see
+   2.4.2). Two things keep one style cheap:
+   - The style starts as the defaults of the node's type (made once per
+     type) and only the values the stylesheets and the node declare are
+     applied on top (`rf_core::style::compute_layered`).
+   - The cascade's result is kept per node. A change that no selector can
+     see (a `text`, a `color`, a `left`: the dirty bit `SELECTORS` is not
+     set) reuses it: no selector matching, no value conversion. A new
+     window size restyles everything only if it changes what an `@media`
+     rule says (`StyleIndex::media_state`).
+2. **Layout** (`rf_layout::compute_layout_cached`). rf-layout keeps, per
+   node, the sizes it measured and the last layout, each with the exact
+   constraints it was made for (`LayoutCache`). The frame reports the
+   nodes whose layout style or content changed. Their results are dropped,
+   and those of their parents, up to a **relayout boundary**:
+   - a node whose size never came from its content (a set width and
+     height; a stretched item in a container of fixed size): every answer
+     it gave was fixed by its constraints and its own style, so nothing
+     above it can change;
+   - the parent of an absolutely positioned node, which the child never
+     sizes (the playhead of a timeline, a terminal cursor).
+
+   The boundary is laid out again with the constraints it had. Below a
+   node that is laid out again, every child that kept its results and gets
+   the same constraints is skipped with its whole subtree. Boxes are kept
+   relative to the parent, so a subtree that only moves is not looked at.
+   The cache keys are the exact bits of the constraints: a cached result
+   is the same as a new one, and an incremental layout gives the very
+   same numbers as a full one.
+3. **Places and text.** Only nodes with a new box get their place in the
+   window and their text layout made again. A subtree that only moved
+   gets new positions (parent position plus local box, the same sum a
+   full update makes), nothing else.
+
+Some nodes lay out what is inside them on the side: a text node its
+boxes (2.5), a native widget that places its children (2.4.4). The main
+layout sees such a node as a leaf. A change inside goes up to that node;
+only text nodes and widgets that changed, got another size or hold a
+changed node are asked again. Their layouts use scratch caches that share
+measured sizes during one update.
+
+The display list is still built in full when anything it shows changed
+(about 0.1 us per node); frames where nothing changed reuse it.
+
+Checked by tests: `rf-layout` lays out random trees (flex, block with
+collapsing margins, grid, absolute boxes, hidden subtrees) after random
+edits both ways and compares every number bit for bit
+(`tests/incremental.rs`). `renderfi` does the same for whole UIs: random
+changes (new, moved and destroyed nodes, classes, properties, text,
+spans and boxes in text, text fields, native widgets with fixed and
+content sizes and ones that place their children, hover, resizes across
+a media query) go to two UIs, one updating incrementally and one starting
+over before each update; styles, boxes, text and display lists must be
+equal (`src/incremental_tests.rs`).
+
+Measured (release, each number the best of four runs, before and after
+this work; `style_bench`, the rf-timeline `timeline` example, the vterm
+`bench`, `tree_bench` and `notes`):
+
+| Step | Before | After |
+|---|---|---|
+| Modeler (721 nodes): everything again (new fonts) | 1.58 ms | 1.23 ms |
+| Modeler: window one pixel wider | 1.47 ms | 0.05 ms |
+| Modeler: hover move, with display list | 0.032 ms | 0.012 ms |
+| Modeler: click (press and release, two frames) | 0.28 ms | 0.10 ms |
+| Timeline (1592 nodes): hover over keys, layout part | 0.18 ms | 0.006 ms |
+| Timeline: scrub the playhead, layout part | 0.58 ms | 0.07 ms |
+| Timeline: pan | 0.52 ms | 0.05 ms |
+| Timeline: zoom | 0.53 ms | 0.14 ms |
+| Timeline: drag a key | 0.51 ms | 0.007 ms |
+| Terminal 200x60, all rows change, 50 colors per row (3201 nodes) | 3.04 ms | 1.39 ms |
+| Terminal: full plain lines, all rows change | 0.45 ms | 0.33 ms |
+| Terminal: typing, one row changes | 0.83 ms | 0.02 ms |
+| Tree view, template rows (1350 nodes): wheel step | 0.89 ms | 0.24 ms |
+| Tree view, template rows: click to select | 0.75 ms | 0.18 ms |
+| Tree view: expand or collapse 90,000 rows | 0.57 ms | 0.46 ms |
+| Textarea with 10,000 lines: typing | 0.20 ms | 0.20 ms |
+
+Typing in the big textarea is the text field's own work (finding the
+changed paragraphs), not layout. The terminal's typing frame now spends
+most of its 0.28 ms of UI time in the display list (0.25 ms).
 
 ### 2.6 CSS: what we follow
 
@@ -737,7 +874,27 @@ size.
   ease, hold, auto bezier) and bezier handles. `Property::evaluate(time)`
   gives the values; every interpolation is a cubic bezier segment with
   handles that follow from its kind, so the curve drawn in the graph is
-  exactly the curve evaluated.
+  exactly the curve evaluated. A handle has a time offset per value, so
+  the x and y of a Position ease on their own. A key can be continuous
+  (its two handles on one line) or broken. The model also gives the
+  velocity (`Property::velocity`, `speed`) and the speed and influence of
+  each key side (`ease`, `set_ease`), the numbers of After Effects'
+  Keyframe Velocity dialog.
+- **Two graphs.** The value graph shows a curve per value with bezier
+  handles; the speed graph a curve per property (sampled every 3 pixels
+  of the part in view) whose handles set speed (up and down) and
+  influence (sideways). On a continuous, easy ease or auto bezier key the
+  other handle follows; Alt breaks the tangent, as in After Effects.
+- **Undo is values.** Every change is also sent once as an
+  `Event::Edit`: the state before and after of the parts it touched (the
+  keys of a property, a track's times and switches, the work area and
+  markers). A drag is one edit, sent when it ends; Escape reverts it. The
+  app keeps edits on its own stack (the modeler wraps them in an
+  rf-app-kit `Command`), so rf-timeline needs no undo crate.
+- **Dragging past the edge scrolls.** Drags in time keep the frame under
+  the pointer when they began and follow the frame under the pointer
+  now, so `frame` can pan the axis (faster the further out the pointer
+  is) and send the same drag again.
 - **View.** `TimelineView` builds the nodes for a model and edits the
   model on input. Like `Widgets` it has `input`, `handle` and `frame`,
   and it reports what happened as events (playhead, keys, selection...).
@@ -767,12 +924,12 @@ size.
   thumb, the box that stands for the whole range. Other views with a
   time axis can use it.
 
-Measured with 400 keys in 30 rows (1592 nodes, release): hover 0.15 ms
-(no layout), scrub 0.54 ms, pan 0.47 ms, zoom 0.49 ms, dragging a key
-0.46 ms; a zoom step with three waveforms on screen 0.23 ms of layout
-plus 0.1 ms for the new drawings. A layout always walks the whole tree
-(about 0.3 us per node); a layout that only visits what changed is the
-next step for the core.
+Measured with 400 keys in 30 rows (1592 nodes, release), the update
+without the display list (0.06 ms more): hover 0.006 ms (no layout), scrub
+0.07 ms, pan 0.05 ms, zoom 0.14 ms, dragging a key 0.007 ms; a zoom step
+with three waveforms on screen 0.08 ms plus 0.1 ms for the new drawings.
+The update only visits what changed (2.5.1): the playhead is an absolute
+box, so moving it lays out one node.
 
 ### 2.8 Three ways to make a widget
 
@@ -1193,6 +1350,35 @@ fonts under `crates/rf-text/tests/fonts` are test data only
   `WindowImpl`). One function picks the backend at start-up.
 - Adding an OS = one new gated module + one block in that function. The
   checklist is below.
+- Code that needs no OS call lives outside the backend's folder, once, and
+  has unit tests that run on every OS: X keysyms (`keysym.rs`), characters
+  and Apple key codes (`keycode.rs`), Windows virtual keys (`vkey.rs`), UTF-16 (`utf16.rs`), clipboard format choice
+  (`backend/clipboard.rs`), Windows clipboard data layouts
+  (`backend/win_formats.rs`), the pre-edit event order (`backend/ime.rs`),
+  redraw pacing (`backend/pacer.rs`), popup placement (`backend/popup.rs`).
+- **Windows** (`backend/windows/`, see `docs/platforms/windows.md`): Win32
+  with hand-written bindings. The message loop runs on its own stack (a
+  fiber), so the pull API (`wait_events`) keeps returning while Windows is
+  inside its own resize, move or menu loop, and the app draws during a
+  resize. Per-monitor DPI version 2. IMM32 for input methods (TSF later).
+  OLE for drag and drop, with COM objects written by hand.
+- **Sizes.** `Window::physical_size()` is the size to draw. Window systems
+  that count in logical pixels (Wayland) give `ceil(logical * scale)`;
+  those that count in device pixels (Windows) give the exact client size,
+  which need not be a whole logical size at a fractional scale. Apps use
+  `physical_size()` and divide by the scale for layout.
+- **Appearance.** `Platform::appearance()` gives the desktop settings an app
+  should follow: dark mode, the accent color, reduced motion, high
+  contrast. There is no event: when a setting changes, every window gets a
+  `RedrawRequested`, and the app asks again when it draws (the same rule
+  as `Window::subpixel()`). Backends keep the answer, so the call is
+  cheap. Windows: the registry (`AppsUseLightTheme`), DWM (accent),
+  `SystemParametersInfo`; re-read on `WM_SETTINGCHANGE`. Wayland and X11:
+  the settings portal on the session bus (`rf-dbus`), read by one thread
+  that starts at the first call and then sleeps until a setting changes;
+  `GTK_THEME` without a portal. macOS: `NSApplication.effectiveAppearance`.
+  Headless: `Platform::inject_appearance`. `RF_COLOR_SCHEME` overrides
+  dark or light.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
 - **Optional system libraries go through `rf-syslib`.** Each library is a
@@ -1239,11 +1425,15 @@ example of each step.
    event, the timeout or a wake-up: an idle app does no work. A `Waker`
    works from any thread. A new window gets `Resized` (with the scale) and
    `RedrawRequested` first. `RedrawRequested` comes at most once per screen
-   refresh. A scale change is a `Resized`.
+   refresh (the system's frame callback, or `backend/pacer.rs` where it
+   has none). A scale change is a `Resized`. A window stays safe to use
+   after its `Platform` is dropped.
 4. **Input through the shared tables.** Keys: `keysym.rs` (X keysyms) or
    `keycode.rs` (characters, Apple key codes); add a table there for a new
    key code set, with tests. Characters are reported without modifiers
    (`Char('1')` plus shift). Text comes as `Event::Text`, never as keys.
+   A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
+   `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
    The OS's shortcut modifier is `Modifiers::command()`.
 5. **Input methods.** Feed every IME update to `backend/ime.rs`
    (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
@@ -1259,15 +1449,17 @@ example of each step.
    colour, reduced motion, high contrast), a redraw of every window when it
    changes, and `WindowImpl::subpixel`.
 9. **Pixels.** `present` shows a CPU frame (the fallback always works).
+   If the system counts in device pixels, `WindowImpl::physical_size`
+   gives the exact size (Windows).
    `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
-   renderer in one function (`gpu_api`).
+   renderer in one place (`RendererKind::order` and `Renderer::on_window`).
 10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
     screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
     (the C build). Each has one gated module or branch per OS.
 11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
     `cargo check --target <triple>` type-checks the backend on any machine
-    (`scripts/check-apple.sh` does it for macOS). Keep clippy clean for the
-    target too.
+    (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
+    for Windows). Keep clippy clean for the target too.
 12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
     done, and a manual test list for things a machine cannot check (IME,
     screens with different scales, the look of the system).
@@ -1281,7 +1473,14 @@ example of each step.
   for a requested name, which offer to take for what the app wants, and
   the event the received bytes become. Backends only move bytes.
 - **Primary selection** (middle-click paste): `Selection::Primary`, on
-  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`.
+  Wayland `zwp_primary_selection_v1`, on X11 `PRIMARY`. Windows has none:
+  setting it does nothing, asking gives nothing.
+- **Windows formats.** One table (`backend/windows/formats.rs`) maps MIME
+  types to clipboard formats for the clipboard and for drag and drop: text
+  is `CF_UNICODETEXT`, HTML is "HTML Format", PNG is "PNG", `text/uri-list`
+  is `CF_HDROP`, and any other type is a format registered under its own
+  name. Drops come through an OLE `IDropTarget` per window; with fibers the
+  app answers each `DragEnter` and `DragMove` before OLE gets its reply.
 - **Drag and drop in.** The platform sends `DragEnter` (with the offered
   types), `DragMove`, `DragLeave`, and `Drop` with the data of the
   accepted type. The app answers each enter and move with
@@ -1290,12 +1489,25 @@ example of each step.
   `:drop-target` state for feedback. Wayland: `wl_data_device` enter,
   motion, leave and drop, `wl_data_offer` accept, set_actions, receive and
   finish. X11: XDND version 5 (status after every position, finished
-  after the data is read).
+  after the data is read). A dropped image (`image/png` and the like)
+  is decoded by rf-image on a worker into a named image (`drop:N`), and
+  the `drop` action's payload names it, so `<image src>` shows it.
+- **Large data on X11.** Data bigger than one request (capped at 1 MiB)
+  moves in INCR steps, both ways, for the clipboards and XDND: the
+  property holds the size, and each delete by the reader asks for the
+  next chunk; an empty chunk ends it.
 - **Drag and drop out.** A UI drag that leaves the window becomes a system
   drag (`start_drag` with the data and an icon) while the button is still
   held; the UI gets `PointerCancel`, the app gets `DragEnded` with the
-  action. Wayland: `wl_data_device.start_drag` with a `wl_data_source` and
-  an icon surface; X11: an XDND source with a pointer grab.
+  action. The icon is in device pixels at the window's scale. Wayland:
+  `wl_data_device.start_drag` with a `wl_data_source` and an icon surface
+  (a viewport, or the buffer scale, shows it at its logical size; the
+  compositor picks the action from the keys). X11: an XDND source with a
+  pointer grab; it follows `XdndProxy`, Shift moves and Ctrl copies
+  (resent when the keys change), and the icon is an override-redirect
+  ARGB window with an empty input shape (SHAPE) that follows the pointer.
+  Calls on other apps' windows catch X errors for a moment, since such a
+  window can go away at any time.
 - **Several windows.** One `Platform`, any number of windows, one `Ui` per
   window (simple: each window has its own layout, focus and hover). Every
   event names its window. The GPU renderers of all windows share one
@@ -1303,11 +1515,25 @@ example of each step.
   swapchain and glyph atlas. `rf_app::AppWindow` is the per-window glue.
 - **Popups**: `WindowDesc::popup` (parent, anchor rectangle, grab). Wayland
   `xdg_popup` with a positioner (flip and slide), X11 an override-redirect
-  window placed and flipped by us, with a pointer and keyboard grab.
+  window placed and flipped by us inside the monitor under the anchor
+  (RandR 1.5 `XRRGetMonitors`, libXrandr loaded at run time), with a
+  pointer and keyboard grab. One shared rule (`backend/popup.rs`): a press
+  closes every popup it is not in, except the parents of the pressed
+  sub-menu. Wayland queues a popup until its parent shows a frame
+  (`Window::is_ready`, `Window::frame_presented` for GPU frames), makes
+  sub-menus of grabbing menus grab, never grabs on a popup without a
+  grab, and without a grab closes popups by the pointer focus. The rules
+  of the compositors are listed in `backend/wayland/mod.rs`.
+  Windows: an owned window that never becomes active, placed with the same
+  code inside the work area of the monitor under the anchor; with a grab
+  it gets the parent's key events, and the same press rule closes it (a
+  press in another program counts as a press outside).
 - Tests use the headless backend only: it keeps its own clipboards, records
   `accept_drop` and `start_drag`, and `inject_drop` delivers what the
-  window accepted. The protocol parsing (Wayland events, XDND messages) is
-  pure code with unit tests. No test touches the desktop or its clipboard.
+  window accepted; popups wait for their parent's first frame and close on
+  injected presses, as on the real backends. The protocol parsing
+  (Wayland events, XDND messages, INCR chunks, popup placement) is pure
+  code with unit tests. No test touches the desktop or its clipboard.
 
 ### 6.2 Image files
 
@@ -1328,35 +1554,63 @@ are ported from pandite.
   error.
 - **Output.** Premultiplied 0xAARRGGBB, upright (EXIF orientation applied),
   the `rf_render::Image` layout, so pixels go to `set_image` without a copy.
-  16-bit and float formats are reduced to 8 bits (sRGB).
-- **Safety.** No `unsafe`. Every length and offset is checked, sizes are
+  16-bit and float formats are reduced to 8 bits (sRGB); HDR values above
+  1.0 are tone mapped (ACES fitted by default, or Reinhard, or clip).
+  `decode_deep` keeps them: a `DeepImage` of `Rgba16` or half-float
+  linear `RgbaF16` samples.
+- **Colour.** `color.rs` parses matrix/TRC ICC profiles (JPEG APP2, PNG
+  iCCP, TIFF, WebP ICCP) and the PNG `sRGB`, `cHRM` and `gAMA` chunks, and
+  converts to sRGB with small tables (3 table reads, a 3x3 multiply, 3
+  table reads per pixel, on all cores). An sRGB profile costs nothing; a
+  gamma-only profile is one table read per channel. `ColorMode::Raw`
+  keeps the stored values. LUT-based and CMYK profiles are ignored.
+- **Animation.** `decode_animation` gives an `AnimationDecoder`: frames one
+  at a time, composited on the full canvas by one shared `Canvas` (blend
+  over or source; dispose keep, clear or previous) for GIF, APNG and WebP.
+  `Registry::load` gives a still image or an animation without decoding
+  its frames; `decode_animated` collects all frames into an
+  `AnimatedImage`.
+- **Safety.** No `unsafe`, except the SSE2/AVX2 inverse DCT of JPEG
+  (`jpeg/simd.rs`, chosen at run time, tested bit for bit against the
+  scalar code). Every length and offset is checked, sizes are
   limited (65535 per side, 2^30 pixels) and checked against the file size
   before large allocations. A fuzz test mutates valid files of every format
   with a fixed seed.
 - **Speed.** JPEG: entropy decoding on one thread, then the inverse DCT
   (f32, skips zero coefficients) and the colour conversion on all cores.
   PNG: a table-driven inflate, then the filters, then the colour conversion
-  on all cores. 4000 x 3000 JPEG (q90, noisy): about 55 ms baseline,
-  170 ms progressive (libjpeg-turbo with SIMD: 53 ms and 166 ms). A
-  2000 x 1500 RGB PNG: 22 to 28 ms (inflate is about 20 ms of it).
+  on all cores. The JPEG inverse DCT is an AAN f32 transform with an
+  SSE2/AVX2 path; the IDCT, upsampling and colour conversion run per band
+  of MCU rows as soon as the entropy decoder has it. 4000 x 3000 JPEG
+  (q90, noisy): 52 ms baseline, 190 ms progressive; a plasma "photo"
+  36 ms (libjpeg-turbo djpeg on the same machine: 58, 180 and 39 ms;
+  output within 3 levels, mean 0.04). A 2000 x 1500 RGB PNG: 22 to 28 ms
+  (inflate is about 20 ms of it).
 - **renderfi.** `Ui::load_image`, `load_image_file` (C: `rfLoadImage`)
   decode on the calling thread. `load_image_async` and
   `load_image_file_async` decode on up to 4 worker threads; the result is
   shown at the next `update`, and the latest load or `set_image` of a name
   wins. `set_image_loaded_callback` lets an event loop wake up. Errors are
-  returned and reported by `take_warnings`.
+  returned and reported by `take_warnings`. Animated files play: `update`
+  shows each frame when it is due on the UI clock, the next frames decode
+  ahead on the same workers, an animation waits while its nodes are off
+  screen or `playing="false"`, and `next_frame_in` lets an event loop
+  sleep until the next frame. Each frame is a new version of the same
+  image, so GPU backends upload only that frame.
 
 | id | formats |
 |---|---|
-| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation |
-| `jpeg` | baseline, extended and progressive Huffman, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation |
+| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation, colour chunks, 16-bit deep output, APNG |
+| `jpeg` | baseline, extended and progressive, Huffman and arithmetic coding, 8 and 12-bit, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation; ICC profile |
+| `gif` | GIF87a/89a, LZW, transparency, interlace, every disposal method, loop count |
+| `webp` | lossless (VP8L), lossy (VP8) with alpha, animation (ANIM/ANMF), ICC, EXIF orientation |
+| `tiff` | baseline: uncompressed, LZW, PackBits, Deflate; strips and tiles; 1 to 16-bit and float; gray, RGB, palette, alpha; planar; orientation; ICC |
 | `bmp`, `ico` | 1 to 32 bits, RLE4/8, bit fields, OS/2 headers, PNG or JPEG inside; ICO and CUR |
-| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed and BC1 to BC5 |
+| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed, float and BC1 to BC7 (BC6H as HDR) |
 
-Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
-ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
-TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
-later, for example by porting more of pandite.
+Gaps: hierarchical and lossless arithmetic JPEG, LUT-based ICC profiles.
+Formats that need large codecs (EXR, AVIF, HEIC, JPEG XL, KTX2, camera
+RAW) can be added as providers later.
 
 ### 6.3 Asset files
 
@@ -1417,10 +1671,10 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
 3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
    per visible row with a `span` per color run, absolute boxes for cell
    backgrounds and the cursor; only changed rows are touched.
-   200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
-   (plain lines) to 4.3 ms (a new color every 4 cells); typing (one row
-   changes) about 1 ms, most of it a full relayout of the 3200 nodes, so
-   incremental layout in the core will help most; see
+   200x60 cells, every row changing: about 0.55 ms of UI CPU per frame
+   (plain lines) to 2.5 ms (a new color every 4 cells); typing (one row
+   changes) about 0.3 ms, nearly all of it the display list (the layout
+   of the changed row takes 0.02 ms); see
    `cargo run --release -p vterm --example bench`.
    The font is the system's monospace font at a size in points, and the
    cell comes from its metrics rounded to device pixels, as in ghostty;
@@ -1479,28 +1733,41 @@ The engine measures itself, and the viewer is made with renderfi.
   `set_thread_name`. Counters and events do not compute their value while
   tracing is off.
 - **Cost** (Ryzen, release, `cargo run --release -p rf-trace --example
-  overhead`): off, a zone is one relaxed atomic load and a branch, about
-  0.3 ns; on, about 15 ns (a counter 7 ns). The feature `disable` compiles
-  all of it out. A test keeps the off cost under a (generous) bound.
+  overhead`, measured again 2026-11-27): off, a zone is one relaxed atomic
+  load and a branch, about 0.3 ns (a counter 0.03 ns); on, about 15 ns (a
+  counter 7 ns); the collector reads about 9.5 ns per record. The feature
+  `disable` compiles all of it out. A test keeps the off cost under a
+  (generous) bound.
 - **Clock**: the CPU's tick counter when it is invariant (measured once
   against `Instant`, 5 ms when tracing is first turned on), else `Instant`.
 - A `Collector` reads the buffers of all threads without stopping them and
   keeps the last N seconds as a `Capture`: zones per lane and depth,
   frames (from one frame mark to the next), counter tracks, events.
   Collectors only read, so there can be several.
-- A `Lane` is a lane that is not a thread: GPU work, or a tool's own work.
+- A `Lane` is a lane that is not a thread: GPU work, or a tool's own work
+  (`LaneKind::Tool` on the CPU, `LaneKind::GpuTool` on the GPU).
+- **Work of a frame on another lane.** `frame_number()` is the number of
+  the frame being made (frame marks so far). `Lane::frame_zone` adds a
+  zone of depth 0 tied to such a number; the collector turns the number
+  into the frame's index and keeps the tie as `Capture::work`
+  (`FrameWork`). So GPU work shows under the frame that submitted it, also
+  when it runs during the next frame (vsync). Saved in the binary file
+  after the old fields: older files still load.
 - A `Capture` is plain data: `to_chrome_json` (Chrome trace events, for
   Perfetto and `chrome://tracing`), and `save` / `load` (a compact binary
   file; a broken file is an error, never a panic).
 - **C API**: `rfTraceSetEnabled`, `rfTraceName` (once per name),
   `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark`,
   `rfTraceSave` (`.json`: Chrome trace events, else the binary capture).
+  The C++ header has them as `rf::trace::begin` and so on (rf-gen makes a
+  namespace for each group of free functions) and `rf::trace::Zone` for a
+  scope. The guide shows both (c-and-bindings.md, "Profiling from C").
 
 **What the engine records** (one line each, so they are easy to keep):
 
 | where | zones | counters |
 |---|---|---|
-| `Ui::update` | `ui.update`, `ui.apply`, `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `ui.accessibility` | `nodes`, `restyled nodes`, `relayout` |
+| `Ui::update` | `ui.update`, `ui.apply`, `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `ui.accessibility` | `nodes`, `restyled nodes`, `relayout`, `new boxes` (boxes the incremental layout changed) |
 | input, widgets | `ui.input`, `native.event`, `widgets.input`, `widgets.frame`, `dock.frame` | |
 | native widgets | `native.measure`, `native.paint` | `native commands` |
 | text fields, images | `textarea.layout`, `image.decode` (worker threads) | `images decoded` |
@@ -1511,25 +1778,68 @@ The engine measures itself, and the viewer is made with renderfi.
 | rf-app | `app.draw`, and the frame mark after each present | |
 | rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
 
-**GPU time** (`rf-vulkan/src/timing.rs`). While tracing is on, a frame's
-command buffer writes timestamps around its parts: `gpu.frame`, and inside
-it `gpu.upload`, `gpu.mesh3d` / `gpu.target` per filled render target, and
-`gpu.ui_pass`. Each frame in flight has its own queries. The results are
-read without waiting when a later frame begins (a slot's results are ready
-before the slot is used again). GPU ticks are mapped to the CPU clock with
-`VK_EXT_calibrated_timestamps`, once per traced frame (a few microseconds;
-the GPU's tick rate is only known to about 0.01 %). Without the extension
-a frame's first timestamp is put at its submit. The zones go to a lane
-called "GPU". While tracing is off no query is written or read. The
-validation layer with synchronization checks stays quiet.
+**GPU time** (`GpuZones` in `rf-render/src/gpu/backend.rs`, shared by the
+backends; the Vulkan part is `rf-vulkan/src/timing.rs`). While tracing is
+on, a frame's command buffer writes timestamps around its parts:
+`gpu.frame`, and inside it `gpu.upload`, `gpu.mesh3d` / `gpu.target` per
+filled render target, and `gpu.ui_pass`. Each frame in flight has its own
+queries. The results are read without waiting when a later frame begins
+(a slot's results are ready before the slot is used again). The zones go
+to a lane called "GPU"; `gpu.frame` is tied to the CPU frame that
+recorded it (`Lane::frame_zone`). The profiler's overlay has a zone of its
+own, `gpu.overlay`, on the lane "GPU tools". While tracing is off no
+query is written or read. The validation layer with synchronization
+checks stays quiet.
+
+GPU ticks are mapped to the CPU clock with `VK_EXT_calibrated_timestamps`,
+once per traced frame (a few microseconds; the GPU's tick rate is only
+known to about 0.01 %). Without the extension (`VulkanOptions::
+calibrated_timestamps: Some(false)` forces this path, and a test runs it
+next to the calibrated one) the `SubmitClock` places frames: a frame cannot
+start before its submit call began, so every frame gives a lower bound,
+and the largest is kept (a frame that waited behind GPU work is placed
+where it ran, not at its submit); a wait for a frame that blocks gives an
+upper bound, and a frame is put between the two. In the test the two
+ways agree to within a few tens of microseconds, also under the
+validation layer, whose submit call takes about 70 us. (Before, each frame was put at the end of
+its submit call: frames that waited on the GPU were placed too early and
+overlapped the frame before.)
 
 **rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
-`profiler.event(&mut ui, &input)` before the app uses an input event and
-`profiler.frame(&mut ui)` once per loop turn (`rf_app::profiler_event`
-takes a window event). Ctrl+Shift+P opens it over the app;
-`Profiler::mount(ui, node)` makes it a panel instead. The modeler and
-vterm have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open`
-also opens the viewer.
+`profiler.event(&mut ui, &input)` before the app uses an input event,
+`profiler.frame(&mut ui)` once per loop turn, and a draw that puts the
+viewer on top (`rf_app::profiler_event` takes a window event,
+`rf_app::Renderer::draw_profiled` draws). Ctrl+Shift+P opens it over the
+app; `Profiler::mount(ui, node)` makes it a panel instead (the modeler:
+View > Profiler Panel, a tab beside the timeline). The modeler and vterm
+have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open` also
+opens the viewer.
+
+- **Over the app the viewer is a UI of its own** (`Profiler::ui`). It
+  shares the app's fonts and takes the app's theme values (the CSS
+  variables at the app's root). The renderer draws the app's display list
+  and then the viewer's into the same frame (`Profiler::overlay`,
+  `rf_render::Overlay`, `VulkanRenderer::present_with_overlay`; the CPU
+  renderer draws it with `Ui::render_over`). Its style, layout, display
+  list and drawing run on the profiler's lanes, so the app's zones hold
+  only the app's work. (Metal and Direct3D 12 draw the viewer's list
+  copied after the app's: its GPU time is not split there yet.) Docked,
+  the panel is part of the app's UI: its layout counts as the app's.
+- **Not modal by default.** The viewer covers the lower part of the
+  window and the app keeps working above it. It takes the pointer over
+  its own area (a drag that began in the app stays the app's), the wheel
+  where the pointer is, and the keys after a click into it; a click into
+  the app gives them back. When the pointer moves onto the viewer, the
+  app's UI sees it leave. `Options::modal` (or `set_modal`) covers the
+  whole window and takes all input, as before.
+- **Live while the app is idle.** `Profiler::timeout` is how long the
+  app's loop may sleep before the next look for new records (ten times a
+  second while the viewer is open and live); apps add it to their loop's
+  timeout. A look that finds nothing draws nothing.
+- **Save and Load** use the path field, or with `Options::ask_for_files`
+  a `FileRequest` the app answers (`file_chosen`). `rf_app::ProfilerFiles`
+  answers them with the desktop's file dialogs (rf-services); the modeler
+  uses it.
 
 - Four native widgets (§2.4.4) paint from one model: **frame bars** (CPU
   time colored by the 120 and 60 fps budgets, GPU time, click and drag to
@@ -1537,20 +1847,30 @@ also opens the viewer.
   Ctrl+wheel zooms at the pointer, a drag pans; hover shows name,
   duration, self time and thread), the **zone table** (count, total,
   average, max, self; sort by a click on a title; a filter box; a click
-  marks the zones of a name in the flame chart) and **counter graphs**.
-- Pause, Capture, Save, Load and Export JSON.
+  marks the zones of a name in the flame chart) and **counter graphs**
+  (hover shows the value, the time and the frame).
+- GPU time in the frame bars is the GPU work the frame submitted
+  (`Capture::work`), less the viewer's own GPU work; captures without ties
+  take the GPU work that began in the frame.
+- Pause, Capture, Save, Load and Export JSON. Records that were
+  overwritten before the collector read them are counted in the toolbar
+  ("1234 records lost").
+- Labels in the flame chart, the table and the counters are measured with
+  the real fonts (`flame::fit_text`, cut with "…" after the last letter
+  that fits), not a guessed letter width.
 - `rf_profiler::flame` draws and hit-tests a flame chart over any
   `FlameSource` and an `rf_timeline::TimeAxis` (the one time-axis type);
   the ruler above it is the rf-widgets `time-ruler` in its `time` format
   (`250 µs`, `1.5 ms`), and the grid lines follow the ruler's steps.
 - **The viewer does not count as the app.** Its work (gathering records,
-  its input, the paint of its widgets) runs on a lane of kind
-  `LaneKind::Tool` called "profiler". The frame bars take that time out of
-  the app's CPU time. Closed, it costs one branch per call. Open and live
-  it gathers every frame (about 5 us) and refreshes ten times a second
-  (about 0.35 ms for 10 000 zones, plus 20 to 130 us of paint per widget);
-  an idle app stays idle. What is left in the app's numbers is the layout
-  and the GPU cost of the viewer's nodes.
+  its input, its UI, the paint of its widgets, drawing it) runs on a lane
+  of kind `LaneKind::Tool` called "profiler", its GPU time on "GPU tools".
+  The frame bars take that time out of the app's CPU and GPU time.
+  Closed, it costs one branch per call. Open and live (measured again
+  2026-11-27 with the demo, on a busy machine): it gathers every frame
+  (about 10 us) and refreshes ten times a second (about 0.4 ms for 10 000
+  zones, plus 30 to 200 us of paint per widget, and 0.3 to 0.8 ms for the
+  viewer's own style, layout and drawing); an idle app stays idle.
 - `cargo run --release -p rf-profiler --example demo` runs a made-up
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
@@ -1644,7 +1964,7 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 
 | Operation | Time |
 |---|---|
-| Full restyle + relayout | about 0.23 ms |
+| Full restyle + relayout | about 0.23 ms (the markup modeler with 721 nodes: 1.2 ms; a resize 0.05 ms) |
 | Hover move | about 0.01 ms |
 | Dock tab drag | about 0.1 ms per move |
 | GPU frame | about 0.1 ms (one draw call) |
@@ -1664,31 +1984,33 @@ in it is `set_data` for the fields that differ, the same binding as
 `repeat`. Edits of bound properties are written back to the item's fields
 (the view compares the properties with what it set) and reported with
 `on-edit`. With four widgets per row (1350 nodes in all) a wheel step
-takes about 0.8 ms, a jump 1.2 ms; almost all of it is the engine's style
-and layout pass over the row nodes, which incremental layout will cut.
+takes about 0.24 ms, a jump 0.7 ms, a click to select 0.18 ms.
 
 | Operation | Time |
 |---|---|
 | First frame (flatten 100k items, build rows) | about 1.6 ms |
-| Wheel scroll step (60 px) | about 0.17 ms |
-| Jump to any scroll position | about 0.6 ms |
-| Click to select | about 0.42 ms (a click on a plain box: 0.34 ms) |
-| Up / Down key | about 0.15 ms |
-| Collapse or expand an item with 90,000 rows inside | about 0.7 ms |
-| Filter on or off | about 0.8 ms |
+| Wheel scroll step (60 px) | about 0.06 ms |
+| Jump to any scroll position | about 0.25 ms |
+| Click to select | about 0.06 ms (a click on a plain box: 0.02 ms) |
+| Up / Down key | about 0.05 ms |
+| Collapse or expand an item with 90,000 rows inside | about 0.5 ms |
+| Filter on or off | about 0.5 ms |
 
 ## 10. Build notes
 
 - `git submodule update --init` (fatmap).
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
-  `$AR`: GCC or Clang on Linux, Apple clang on macOS (arm64 and x86_64).
-  MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
-  directly).
-- `RF_CHECK_ONLY=1` makes `fatmap-sys` compile and link nothing, for
-  `cargo check --target ...` of an OS this machine has no C compiler or SDK
-  for. `scripts/check-apple.sh` type-checks (or runs clippy on) the macOS
-  code from Linux.
-- macOS: see `docs/platforms/macos.md`.
+  `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`
+  when they are on `PATH`, else `cl` with `lib` (see
+  `docs/platforms/windows.md`).
+- `RF_CHECK_ONLY=1` makes `fatmap-sys` skip the C build and give nothing to
+  link: for `cargo check` and `cargo clippy` of a target that this machine
+  has no C compiler for. `scripts/check_windows.sh` uses it to type-check
+  the Windows code from Linux or macOS.
+  Apple clang on macOS (arm64 and x86_64) is the GNU style.
+  `scripts/check-apple.sh` does the same for the macOS code.
+- macOS: see `docs/platforms/macos.md`. Windows: see
+  `docs/platforms/windows.md`.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.
