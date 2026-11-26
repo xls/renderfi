@@ -11,9 +11,9 @@ name = "modeler"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-app",
  "rf-platform",
  "rf-render",
- "rf-vulkan",
  "rf-widgets",
 ]
 
@@ -29,6 +29,15 @@ dependencies = [
  "rf-text",
  "rf-util",
  "rf-widgets",
+]
+
+[[package]]
+name = "rf-app"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-platform",
+ "rf-vulkan",
 ]
 
 [[package]]

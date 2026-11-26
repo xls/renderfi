@@ -712,6 +712,13 @@ impl FrameState {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node)
     }
 
+    /// The CSS custom property `name` (with its `--`) in effect at `node`
+    /// after the last update.
+    pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
+        self.layout(node)?;
+        self.vars.get(node.index()?)?.as_ref()?.get(name).map(|v| v.as_str())
+    }
+
     pub fn update(
         &mut self,
         ctx: &mut Context,

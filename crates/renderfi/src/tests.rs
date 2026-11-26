@@ -1514,3 +1514,19 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
     assert_eq!(s.pixel(60, 35), 0xFF00_00FF);
     assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
 }
+
+#[test]
+fn css_variables_can_be_read_by_code() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let child = ui.add(Some(root), "box", "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_stylesheet("theme", ":root { --base: #102030; --accent: var(--base) } box box { --local: 4 }").unwrap();
+    assert_eq!(ui.css_var(child, "--accent"), None); // no update yet
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.css_var(root, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--local"), Some("4"));
+    assert_eq!(ui.css_var(root, "--local"), None);
+    assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
+}

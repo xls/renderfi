@@ -1,0 +1,134 @@
+//! rf-app: the small glue every renderfi app with a native window needs.
+//!
+//! - [`Renderer`]: Vulkan when available, else the CPU reference renderer
+//!   (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! - [`map_mods`], [`map_key`], [`map_button`]: rf-platform input to
+//!   renderfi input.
+//! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
+//! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
+//!
+//! renderfi itself has no OS code; this crate is where the two meet.
+
+use renderfi::{Key, Modifiers, PointerButton, Surface, Ui};
+use rf_platform as pf;
+use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
+
+/// The GPU renderer, or the CPU one as a fallback.
+pub enum Renderer {
+    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
+    Cpu { surface: Option<Surface> },
+}
+
+impl Renderer {
+    /// Vulkan on the window's surface, else the CPU renderer (with a note on stderr).
+    pub fn new(window: &pf::Window) -> Renderer {
+        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
+            return Renderer::Cpu { surface: None };
+        }
+        let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("Vulkan not available ({e}); using the CPU renderer");
+                return Renderer::Cpu { surface: None };
+            }
+        };
+        let mut gpu = Box::new(gpu);
+        let target = match window.raw_handle() {
+            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+        };
+        match target {
+            Ok(target) => Renderer::Gpu { gpu, target },
+            Err(e) => {
+                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
+                Renderer::Cpu { surface: None }
+            }
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
+            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
+        }
+    }
+
+    /// Render `ui` at `pw x ph` physical pixels and show it in `window`.
+    pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        match self {
+            Renderer::Gpu { gpu, target } => {
+                ui.set_pixel_scale(scale);
+                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
+                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+            }
+            Renderer::Cpu { surface } => {
+                if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
+                    *surface = Some(Surface::new(pw.max(1), ph.max(1)));
+                }
+                let s = surface.as_mut().unwrap();
+                ui.render_into(s, scale);
+                let (pixels, stride) = s.pixels();
+                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+pub fn map_mods(m: pf::Modifiers) -> Modifiers {
+    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+}
+
+pub fn map_button(b: pf::MouseButton) -> PointerButton {
+    match b {
+        pf::MouseButton::Left => PointerButton::Primary,
+        pf::MouseButton::Right => PointerButton::Secondary,
+        pf::MouseButton::Middle => PointerButton::Middle,
+        pf::MouseButton::Other(n) => PointerButton::Other(n),
+    }
+}
+
+pub fn map_key(k: &pf::Key) -> Option<Key> {
+    Some(match k {
+        pf::Key::Char(c) => Key::Char(*c),
+        pf::Key::Space => Key::Char(' '),
+        pf::Key::Enter => Key::Enter,
+        pf::Key::Tab => Key::Tab,
+        pf::Key::Backspace => Key::Backspace,
+        pf::Key::F(n) => Key::F(*n),
+        pf::Key::Delete => Key::Delete,
+        pf::Key::Escape => Key::Escape,
+        pf::Key::Left => Key::Left,
+        pf::Key::Right => Key::Right,
+        pf::Key::Up => Key::Up,
+        pf::Key::Down => Key::Down,
+        pf::Key::Home => Key::Home,
+        pf::Key::End => Key::End,
+        pf::Key::PageUp => Key::PageUp,
+        pf::Key::PageDown => Key::PageDown,
+        _ => return None,
+    })
+}
+
+/// The `cursor` CSS value under the pointer as a platform cursor.
+pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
+    let name = ui.context().atom_name(ui.cursor()).unwrap_or_default();
+    match &*name {
+        "pointer" => pf::CursorIcon::Pointer,
+        "text" => pf::CursorIcon::Text,
+        "move" => pf::CursorIcon::Move,
+        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
+        "ns-resize" => pf::CursorIcon::ResizeVertical,
+        "grab" => pf::CursorIcon::Grab,
+        "grabbing" => pf::CursorIcon::Grabbing,
+        "not-allowed" => pf::CursorIcon::NotAllowed,
+        "crosshair" => pf::CursorIcon::Crosshair,
+        _ => pf::CursorIcon::Default,
+    }
+}
+
+/// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a
+/// window without a person). `None` when unset.
+pub fn auto_close() -> Option<std::time::Duration> {
+    std::env::var("RF_AUTOCLOSE_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis)
+}

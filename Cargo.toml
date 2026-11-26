@@ -16,6 +16,7 @@ members = [
     "crates/rf-svg",
     "crates/rf-vulkan",
     "crates/rf-term",
+    "crates/rf-app",
     "apps/modeler",
 ]
 
