@@ -145,6 +145,8 @@ impl WakeImpl for Wake {
     }
 }
 
+type AppHandler = Rc<dyn Fn(AppEvent)>;
+
 /// State shared by the backend, its windows and the AppKit callbacks. One
 /// per process (AppKit has one app object), kept in a thread-local of the
 /// main thread, so windows stay usable after the backend is dropped.
@@ -158,7 +160,7 @@ pub(super) struct Shared {
     wake: Arc<Wake>,
     pub appearance: Cell<Appearance>,
     /// Where requests to the app go (`Platform::set_app_handler`).
-    app_handler: RefCell<Option<Rc<dyn Fn(AppEvent)>>>,
+    app_handler: RefCell<Option<AppHandler>>,
     /// Requests that came before a handler was set: macOS sends the files
     /// to open while the app finishes launching.
     app_events: RefCell<Vec<AppEvent>>,
@@ -651,7 +653,7 @@ impl BackendImpl for MacosBackend {
     }
 
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
-        let handler: Rc<dyn Fn(AppEvent)> = Rc::from(handler);
+        let handler: AppHandler = Rc::from(handler);
         *self.shared.app_handler.borrow_mut() = Some(handler.clone());
         for event in std::mem::take(&mut *self.shared.app_events.borrow_mut()) {
             handler(event);
