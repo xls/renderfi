@@ -2360,3 +2360,55 @@ fn css_variables_can_be_read_by_code() {
     assert_eq!(ui.css_var(root, "--local"), None);
     assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
 }
+
+#[test]
+fn text_fields_step_over_grapheme_clusters() {
+    // a family, a flag and a letter with a mark: one caret stop each, with
+    // or without a font that can draw them
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let flag = "\u{1F1E9}\u{1F1EA}";
+    let text = format!("a{family}{flag}e\u{301}b");
+    for area in [false, true] {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.add(None, "box", "padding: 10").unwrap();
+        let field = ui.add(Some(root), if area { "textarea" } else { "input" }, "width: 200; height: 60").unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 100.0);
+        ui.input(Input::PointerDown { x: 20.0, y: 20.0, button: PointerButton::Primary, mods: NONE });
+        ui.input(Input::PointerUp { x: 20.0, y: 20.0, button: PointerButton::Primary });
+        ui.input(Input::Text(text.as_str().into()));
+        ui.update(300.0, 100.0);
+        let stops = [0, 1, 1 + family.len(), 1 + family.len() + flag.len(), text.len() - 1, text.len()];
+        key(&mut ui, Key::Home, NONE);
+        for pair in stops.windows(2) {
+            assert_eq!(caret(&ui), pair[0]);
+            key(&mut ui, Key::Right, NONE);
+            assert_eq!(caret(&ui), pair[1], "right from {}", pair[0]);
+        }
+        for pair in stops.windows(2).rev() {
+            key(&mut ui, Key::Left, NONE);
+            assert_eq!(caret(&ui), pair[0], "left from {}", pair[1]);
+        }
+        // shift+right selects the whole family
+        key(&mut ui, Key::Right, NONE);
+        key(&mut ui, Key::Right, Modifiers { shift: true, ..NONE });
+        assert_eq!(ui.selected_text().as_deref(), Some(family));
+        // Delete takes the flag (after the family), Backspace the family
+        key(&mut ui, Key::Right, NONE);
+        key(&mut ui, Key::Delete, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from(format!("a{family}e\u{301}b")));
+        key(&mut ui, Key::Backspace, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from("ae\u{301}b"));
+        // and the letter with its mark goes as one
+        key(&mut ui, Key::Delete, NONE);
+        assert_eq!(ui.get(field, "text").unwrap(), Value::from("ab"));
+        // a click lands on a cluster edge
+        ui.input(Input::Text(family.into()));
+        ui.update(300.0, 100.0);
+        for x in 10..60 {
+            ui.input(Input::PointerDown { x: x as f32, y: 20.0, button: PointerButton::Primary, mods: NONE });
+            ui.input(Input::PointerUp { x: x as f32, y: 20.0, button: PointerButton::Primary });
+            assert!([0, 1, 1 + family.len(), 2 + family.len()].contains(&caret(&ui)), "click at {x}: caret {}", caret(&ui));
+        }
+    }
+}
