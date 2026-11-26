@@ -1,0 +1,220 @@
+# renderfi developer guide
+
+renderfi is a UI library for Rust, with a stable C API. It draws fast UI on the GPU (Vulkan) or on the CPU, and it can be used instead of Electron to build desktop apps: panels, forms, lists, menus, docking, rich text, vector graphics and 3D views.
+
+You write the UI as **markup and CSS** (an HTML and CSS subset). Your app logic stays in your own language. The UI has no scripts and never calls your code: **input goes in, named actions come out**.
+
+This guide is written for an AI model that builds apps with renderfi, and for human developers. Everything in it is tested: the code runs, and the markup and CSS load without warnings.
+
+## The model in six lines
+
+1. A UI is a **tree of nodes** (`box`, `text`, `input`, `svg`, `image`, `canvas`, and widgets). Each node has typed **properties**.
+2. **Markup** builds the tree. **CSS** styles it (flexbox, grid, variables for themes, transitions, animations).
+3. **Data bindings** (`text={user.name}`, `<repeat each={files}>`) show app data. The app calls `ui.set_data` and only the bound properties change.
+4. **Actions**: `on-click="file.save"` in the markup. The app calls `ui.input(event)` and gets `Action { name: "file.save", .. }` back, then decides what to do.
+5. **Widgets** (`rf-widgets`): select, slider, number field, checkbox, color picker, menus, tooltips, docking.
+6. A **frame** is `update` (styles and layout) and, only if the picture changed, a draw. An idle app does no work.
+
+## Quick start
+
+renderfi is not on crates.io. Use path dependencies, and fetch the CPU renderer once:
+
+```sh
+git submodule update --init            # fatmap, the CPU renderer
+```
+
+```toml
+[dependencies]
+renderfi = { path = "path/to/renderfi/crates/renderfi" }
+rf-widgets = { path = "path/to/renderfi/crates/rf-widgets" }   # forms, menus, docking (optional)
+rf-platform = { path = "path/to/renderfi/crates/rf-platform" } # a window (optional)
+rf-vulkan = { path = "path/to/renderfi/crates/rf-vulkan" }     # the GPU renderer (optional)
+```
+
+### 1. A PNG, with no window
+
+Load markup, lay it out, write a picture. This is also how you test a UI, and how an AI checks its own work.
+
+```rust
+// from: crates/renderfi/examples/guide_hello.rs#hello
+const HELLO: &str = r##"
+<box style="flex-direction: column; gap: 10; padding: 20; background-color: #1d1f23; color: #d8dbe0">
+  <style>
+    .title { font-size: 22; font-weight: bold }
+    .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42; cursor: pointer }
+    .btn:hover { background-color: #454953 }
+  </style>
+  <text class="title">Hello renderfi</text>
+  <text text={msg}>Click the button.</text>
+  <box class="btn" on-click="hello">Say hello</box>
+</box>"##;
+
+/// Load markup, lay it out and write a PNG. No window, no GPU.
+pub fn hello_png(path: &Path) -> std::io::Result<()> {
+    let mut ui = Ui::new();
+    let root = ui.load_markup(HELLO).unwrap_or_else(|problems| {
+        for p in &problems {
+            eprintln!("markup {p}"); // "line:col: message"
+        }
+        panic!("the markup has errors");
+    });
+    ui.set_root(root).unwrap();
+    ui.render_to_png(path, 480, 170, 1.0)?; // logical size, scale
+    println!("{}", ui.dump_tree()); // the layout as text
+    for warning in ui.take_warnings() {
+        eprintln!("warning: {warning}"); // bad CSS values and the like
+    }
+    Ok(())
+}
+```
+
+Run it: `cargo run --release -p renderfi --example guide_hello`. It writes `out/guide/hello.png` and prints the layout as text.
+
+### 2. A window
+
+The app loop is yours. The window is `rf-platform`. This one uses the CPU renderer. [The app loop](app-loop.md) adds Vulkan, widgets, the clipboard and input methods.
+
+```rust
+// from: crates/renderfi/examples/guide_hello.rs#window
+/// What the app owns: the `Ui` and its own state. The UI holds no app logic.
+pub struct Hello {
+    pub ui: Ui,
+    clicks: u32,
+    surface: Surface,
+    /// The window was exposed or resized: show a frame even if nothing changed.
+    force: bool,
+}
+
+impl Hello {
+    pub fn new() -> Hello {
+        let mut ui = Ui::new();
+        let root = ui.load_markup(HELLO).expect("markup");
+        ui.set_root(root).unwrap();
+        Hello { ui, clicks: 0, surface: Surface::new(1, 1), force: true }
+    }
+
+    /// One window event. Returns false when the app should quit.
+    pub fn event(&mut self, event: pf::Event) -> bool {
+        let actions = match event {
+            pf::Event::CloseRequested { .. } => return false,
+            pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
+                self.force = true;
+                vec![]
+            }
+            pf::Event::PointerMoved { x, y, .. } => self.ui.input(Input::PointerMove { x, y }),
+            pf::Event::PointerLeft { .. } => self.ui.input(Input::PointerLeave),
+            pf::Event::PointerButton { x, y, button: pf::MouseButton::Left, pressed, mods, .. } => {
+                let button = PointerButton::Primary;
+                let mods = Modifiers { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, logo: mods.logo };
+                self.ui.input(if pressed { Input::PointerDown { x, y, button, mods } } else { Input::PointerUp { x, y, button } })
+            }
+            _ => vec![],
+        };
+        // The UI never calls the app. It returns actions, and the app decides.
+        for action in actions {
+            self.action(&action);
+        }
+        true
+    }
+
+    fn action(&mut self, action: &Action) {
+        if &*action.name == "hello" {
+            self.clicks += 1;
+            self.ui.set_data("msg", format!("Hello! You clicked {} time(s).", self.clicks));
+        }
+    }
+
+    /// Draw if the picture changed. `needs_render` also updates the layout.
+    pub fn draw(&mut self, window: &mut pf::Window) -> Result<(), pf::Error> {
+        let (pw, ph) = window.physical_size();
+        let scale = window.scale();
+        let changed = self.ui.needs_render(pw as f32 / scale, ph as f32 / scale);
+        if !(changed || self.force) {
+            return Ok(());
+        }
+        self.force = false;
+        if (self.surface.width(), self.surface.height()) != (pw, ph) {
+            self.surface = Surface::new(pw, ph);
+        }
+        self.ui.render_into(&mut self.surface, scale);
+        let (pixels, stride) = self.surface.pixels();
+        window.present(pixels, pw, ph, stride)
+    }
+}
+
+impl Default for Hello {
+    fn default() -> Self {
+        Hello::new()
+    }
+}
+
+pub fn run_window() -> Result<(), pf::Error> {
+    let mut platform = pf::Platform::new()?;
+    let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 480, height: 170, ..Default::default() };
+    let mut window = platform.create_window(&desc)?;
+    let mut app = Hello::new();
+    loop {
+        // Sleep until an event arrives. While a transition runs, wake up every few ms.
+        let timeout = app.ui.is_animating().then(|| std::time::Duration::from_millis(8));
+        for event in platform.wait_events(timeout) {
+            if !app.event(event) {
+                return Ok(());
+            }
+        }
+        app.draw(&mut window)?;
+    }
+}
+```
+
+Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click the button: the app gets the action `hello` and changes the bound text `msg`.
+
+## The guide
+
+| page | read it when you need |
+|---|---|
+| [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
+| [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
+| [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, and docking |
+| [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
+| [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
+| [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
+| [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
+| [cookbook.md](cookbook.md) | 24 complete recipes: forms, lists, dialogs, menus, drag, charts, 3D, threads, tests |
+| [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
+
+More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop).
+
+## Rules that save time
+
+1. **Print the warnings.** `ui.take_warnings()` finds bad CSS, missing images and missing keyframes. Call it every frame while you build.
+2. **Update before input.** `ui.update(w, h)` makes the layout that input hits. Set images and register SVGs before the first update.
+3. **One root.** Markup has exactly one root element. Wrap in a `<box>`.
+4. **Use `widgets.input`** when you use widgets, and route actions to `dock.handle` first.
+5. **CSS is a subset.** No `border` shorthand, no `em`, no `flex: 1` (silently ignored), no `transform` yet. Read [what is not supported](css.md#what-is-not-supported).
+6. **`var()` only in stylesheets**, not in `style="..."`.
+7. **Row keys are path-safe**: letters, digits, `_`, `-`.
+8. **Keep the truth in the app.** The UI shows state; actions tell the app what the user did. Setting a property from code never sends an action.
+9. **Create popups when they open**, destroy them when they close.
+10. **Check without pixels**: `ui.dump_tree()` and `ui.dump_accessibility()`.
+
+## The examples are the tests
+
+Every code block in this guide starts with `// from: path#name` (`# from:` in Python). It is copied from that region of a real file, and `crates/renderfi/tests/guide.rs` checks that the two are equal.
+The same test loads every `html` block as markup and every `css` block as CSS, and fails on any warning. Blocks marked `bad` must fail, and the `text` block after them holds the exact message.
+
+```sh
+cargo test --release -p renderfi --test guide       # check the guide
+RF_GUIDE_SYNC=1 cargo test --release -p renderfi --test guide   # after you change an example: copy it into the guide
+scripts/check_guide.sh                              # build and run the C, C++ and Python code
+```
+
+## Coming soon
+
+Other work is in progress. These are **not** in this guide because they do not exist yet:
+
+- CSS `transform` (translate, rotate, scale).
+- A multi-line `textarea`.
+- A virtualized `tree-view` (outliner).
+- Decoding image files (PNG, JPEG...) into `image` pixels.
+- A timeline crate (tracks, keyframes, curves).
+- Later: D3D12 and Metal renderers, accessibility bridges for each OS, Windows/macOS/iOS/Android platform layers, a script host, and `em`/`rem`/`vw`/`vh` units.
