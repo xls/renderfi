@@ -175,13 +175,15 @@ Run it: `cargo run --release -p renderfi --example guide_hello -- window`. Click
 |---|---|
 | [markup.md](markup.md) | every node type and attribute, data binding, `repeat`, events and the actions model |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media`, transitions, keyframes, and what is not supported |
-| [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, and docking |
+| [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
 | [app-loop.md](app-loop.md) | the window, input mapping, `needs_render`, Vulkan or CPU, clipboard, IME, threads |
 | [themes-and-languages.md](themes-and-languages.md) | switching themes and languages at run time |
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
+| [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
+| [data-grid.md](data-grid.md) | `data-grid`: a table for a million rows with selection, editing, sorting, copy and paste |
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): node graphs, huge grids, scopes |
-| [cookbook.md](cookbook.md) | 29 complete recipes: forms, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests |
+| [cookbook.md](cookbook.md) | 30 complete recipes: forms, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [troubleshooting.md](troubleshooting.md) | warnings and errors, and what causes them |
 
 More in the repository: `docs/DESIGN.md` (decisions), `spec/renderfi.rfspec` and `docs/api.json` (the API as data), `examples/modeler` and `apps/modeler` (a real app: markup, CSS, themes, languages, a full loop), `apps/vterm` and `crates/rf-term` (a terminal emulator).

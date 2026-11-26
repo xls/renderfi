@@ -190,6 +190,17 @@ impl VulkanRenderer {
     pub fn new(options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         let validation = options.validation.unwrap_or_else(|| std::env::var("RF_VULKAN_VALIDATION").is_ok_and(|v| v == "1"));
         let gpu = Arc::new(Gpu::new(validation, options.lcd_text.unwrap_or(true))?);
+        Self::with_gpu(gpu, options)
+    }
+
+    /// Another renderer on the same device, for another window: it has its
+    /// own glyph atlas, frames and render targets, and shares the device,
+    /// its queue and the loaded driver. Use it from the same thread.
+    pub fn share_device(&self, options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
+        Self::with_gpu(self.gpu.clone(), options)
+    }
+
+    fn with_gpu(gpu: Arc<Gpu>, options: &VulkanOptions) -> Result<VulkanRenderer, Error> {
         // Start with null handles: if a step fails, `Drop` frees what exists.
         let mut r = VulkanRenderer {
             gpu,

@@ -2,8 +2,13 @@
 //!
 //! libX11 is loaded at run time. Frames are sent with `XPutImage` (no
 //! shared memory, no vsync). Text input uses XIM with `Xutf8LookupString`
-//! (see `xim.rs` for pre-edit and input styles). The clipboard is in
-//! `selection.rs`.
+//! (see `xim.rs` for pre-edit and input styles). The clipboard and the
+//! primary selection are in `selection.rs`, drag and drop (XDND version 5,
+//! into and out of windows) in `dnd.rs` and `xdnd.rs`.
+//!
+//! Popups ([`crate::Popup`]) are override-redirect windows placed next to
+//! their anchor and kept on the screen. With `grab` they take the pointer
+//! and keyboard; a press outside every popup sends `CloseRequested`.
 //!
 //! # Limits
 //!
@@ -12,10 +17,13 @@
 //! - `request_redraw` is paced by a 60 Hz timer, not by the display.
 //! - Xlib ends the process when the X server goes away. We do not
 //!   replace its error handlers (they are global to the process).
-//! - No XShm, no primary selection (middle click paste), no drag and drop.
+//! - No XShm. No drag icon. Popups are kept inside the first screen's
+//!   size (no per-monitor bounds).
 
+mod dnd;
 mod ffi;
 mod selection;
+mod xdnd;
 mod xim;
 
 use std::cell::RefCell;
@@ -26,14 +34,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use self::ffi::*;
-use self::selection::{Atoms, Paste};
+use self::dnd::{DragOut, DropIn};
+use self::selection::{Atoms, OWNED, Transfers, owned_none};
+use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
-use super::clipboard::TextFormat;
+use super::clipboard::Want;
 use super::ime::Preedit;
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
-use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, Subpixel, WindowDesc, WindowId};
+use crate::{
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
+    WindowDesc, WindowId,
+};
+use std::collections::HashMap;
 
 /// Logical pixels scrolled by one wheel notch (same as on Wayland).
 const WHEEL_NOTCH_PX: f32 = 48.0;
@@ -146,6 +160,10 @@ struct XWin {
     redraw: bool,
     /// Time of the last present, to pace redraws.
     presented: Option<Instant>,
+    /// A popup that holds the pointer and keyboard grab.
+    grab: bool,
+    /// The last `accept_drop`: format and action.
+    accept: Option<(String, DragAction)>,
 }
 
 struct Conn {
@@ -166,9 +184,21 @@ struct Conn {
     /// Hidden window that owns the clipboard and receives pastes.
     helper: XID,
     atoms: Atoms,
-    /// Our clipboard text while we own the clipboard.
-    clip_text: Option<String>,
-    paste: Option<Paste>,
+    /// Our data while we own the clipboard, the primary selection and the
+    /// data of our drag (`selection::DND`).
+    owned: [Option<MimeData>; OWNED],
+    transfers: Transfers,
+    /// Atoms by name and names by atom (formats are arbitrary names).
+    atom_ids: RefCell<HashMap<String, Atom>>,
+    atom_names: RefCell<HashMap<Atom, String>>,
+    dnd: DndAtoms,
+    /// A drag over one of our windows.
+    drop_in: Option<DropIn>,
+    /// A drag out of one of our windows.
+    drag_out: Option<DragOut>,
+    /// Mouse buttons held (presses minus releases on our windows).
+    buttons: u32,
+    screen: c_int,
     /// Largest property we can write in one request, in bytes.
     max_property_bytes: usize,
     /// Server time of the last input event (0 = CurrentTime).
@@ -241,8 +271,12 @@ impl Conn {
             }
             // ConfigureNotify has the window in another field.
             let xid = if kind == CONFIGURE_NOTIFY { ev.configure.window } else { ev.any.window };
-            if matches!(kind, KEY_PRESS | KEY_RELEASE | BUTTON_PRESS | BUTTON_RELEASE) {
+            if matches!(kind, KEY_PRESS | KEY_RELEASE | BUTTON_PRESS | BUTTON_RELEASE | MOTION_NOTIFY) {
                 self.last_time = ev.key.time;
+            }
+            // our drag owns the pointer and keys of its window
+            if self.drag_out.is_some() && self.drag_event(ev) {
+                return;
             }
             if xid == self.helper {
                 match kind {
@@ -271,6 +305,12 @@ impl Conn {
                 BUTTON_PRESS | BUTTON_RELEASE => {
                     let b = ev.key;
                     let pressed = kind == BUTTON_PRESS;
+                    if x_button(b.detail).is_some() {
+                        self.buttons = if pressed { self.buttons + 1 } else { self.buttons.saturating_sub(1) };
+                    }
+                    if pressed {
+                        self.close_popups_outside(b.x_root, b.y_root);
+                    }
                     let mods = x_mods(b.state);
                     if let Some(button) = x_button(b.detail) {
                         let (x, y) = (b.x as f32 / s, b.y as f32 / s);
@@ -324,6 +364,9 @@ impl Conn {
                 }
                 CLIENT_MESSAGE => {
                     let c = ev.client;
+                    if self.on_dnd_message(xid, &c) {
+                        return;
+                    }
                     if c.message_type == self.wm_protocols && c.data[0] as Atom == self.wm_delete_window {
                         self.events.push(Event::CloseRequested { window });
                     }
@@ -439,8 +482,71 @@ impl Conn {
         next
     }
 
+    /// Where a popup goes (root coordinates, device pixels).
+    fn popup_position(&self, popup: &crate::Popup, px: (u32, u32)) -> Result<(i32, i32), Error> {
+        let parent = self.win_index(popup.parent).ok_or_else(|| Error(format!("popup: the parent window {} is closed", popup.parent.0)))?;
+        let (mut ox, mut oy, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
+        // SAFETY: open display, live windows, valid out pointers.
+        let (sw, sh) = unsafe {
+            (self.x.XTranslateCoordinates)(self.display, self.windows[parent].window, self.root, 0, 0, &mut ox, &mut oy, &mut child);
+            ((self.x.XDisplayWidth)(self.display, self.screen), (self.x.XDisplayHeight)(self.display, self.screen))
+        };
+        let s = self.scale;
+        let (x, y, w, h) = popup.anchor;
+        let anchor = (ox + (x as f32 * s).round() as i32, oy + (y as f32 * s).round() as i32, (w as f32 * s).round() as i32, (h as f32 * s).round() as i32);
+        Ok(xdnd::place_popup(anchor, (px.0 as i32, px.1 as i32), (sw, sh)))
+    }
+
+    /// Grabs the pointer and keyboard for a popup. The window must be
+    /// mapped; the server may need a moment for that, so try a few times.
+    fn grab_popup(&self, window: XID) {
+        let mask = (BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | ENTER_WINDOW_MASK | LEAVE_WINDOW_MASK) as c_uint;
+        for _ in 0..20 {
+            // SAFETY: open display, our window.
+            let g = unsafe {
+                (self.x.XSync)(self.display, 0);
+                (self.x.XGrabPointer)(self.display, window, 1, mask, GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, 0, 0, CURRENT_TIME)
+            };
+            if g == GRAB_SUCCESS {
+                // SAFETY: as above.
+                unsafe { (self.x.XGrabKeyboard)(self.display, window, 1, GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, CURRENT_TIME) };
+                self.flush();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        trace!("x11: popup grab failed");
+    }
+
+    /// A press at root (x, y): grabbing popups that do not hold the point
+    /// get `CloseRequested`.
+    fn close_popups_outside(&mut self, rx: i32, ry: i32) {
+        if !self.windows.iter().any(|w| w.grab) {
+            return;
+        }
+        for i in 0..self.windows.len() {
+            let w = &self.windows[i];
+            if !w.grab {
+                continue;
+            }
+            let (mut x, mut y, mut child) = (0 as c_int, 0 as c_int, 0 as XID);
+            // SAFETY: open display, live windows, valid out pointers.
+            unsafe { (self.x.XTranslateCoordinates)(self.display, self.root, w.window, rx, ry, &mut x, &mut y, &mut child) };
+            let inside = x >= 0 && y >= 0 && (x as u32) < w.px.0 && (y as u32) < w.px.1;
+            if !inside {
+                self.events.push(Event::CloseRequested { window: w.id });
+            }
+        }
+    }
+
     fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<(), Error> {
         let px = crate::physical_size(desc.width.max(1), desc.height.max(1), self.scale);
+        let at = match &desc.popup {
+            Some(p) => Some(self.popup_position(p, px)?),
+            None => None,
+        };
+        let parent = desc.popup.and_then(|p| self.win_index(p.parent)).map(|i| self.windows[i].window);
+        let window_type = at.map(|_| (self.atom("_NET_WM_WINDOW_TYPE"), self.atom("_NET_WM_WINDOW_TYPE_POPUP_MENU")));
         let title = cstring(&desc.title);
         let app_id = cstring(&desc.app_id);
         // SAFETY: the display is open. All pointers passed below point at
@@ -464,11 +570,16 @@ impl Conn {
             if self.colormap != 0 {
                 mask |= CW_COLORMAP;
             }
+            if at.is_some() {
+                attrs.override_redirect = 1;
+                mask |= CW_OVERRIDE_REDIRECT;
+            }
+            let (x, y) = at.unwrap_or((0, 0));
             let window = (self.x.XCreateWindow)(
                 self.display,
                 self.root,
-                0,
-                0,
+                x,
+                y,
                 px.0,
                 px.1,
                 0,
@@ -498,6 +609,15 @@ impl Conn {
                 };
                 (self.x.XSetWMNormalHints)(self.display, window, &mut hints);
             }
+            if let (Some(parent), Some((kind, popup_menu))) = (parent, window_type) {
+                let menu = popup_menu as c_long;
+                (self.x.XChangeProperty)(self.display, window, kind, XA_ATOM, 32, PROP_MODE_REPLACE, (&menu as *const c_long).cast(), 1);
+                let p = parent as c_long;
+                let transient = self.atom("WM_TRANSIENT_FOR");
+                (self.x.XChangeProperty)(self.display, window, transient, XA_WINDOW, 32, PROP_MODE_REPLACE, (&p as *const c_long).cast(), 1);
+            } else {
+                self.set_dnd_aware(window);
+            }
             let gc = (self.x.XCreateGC)(self.display, window, 0, ptr::null_mut());
             let xim = SharedPreedit::default();
             let (ic, ic_style) = self.create_ic(window, false, &xim, (0, 0));
@@ -518,7 +638,12 @@ impl Conn {
                 px,
                 redraw: true,
                 presented: None,
+                grab: desc.popup.is_some_and(|p| p.grab),
+                accept: None,
             });
+            if desc.popup.is_some_and(|p| p.grab) {
+                self.grab_popup(window);
+            }
         }
         let (width, height) = (logical_size(px.0, self.scale), logical_size(px.1, self.scale));
         self.events.push(Event::Resized { window: id, width, height, scale: self.scale });
@@ -547,6 +672,18 @@ impl Conn {
     fn destroy_window(&mut self, id: WindowId) {
         let Some(i) = self.win_index(id) else { return };
         let w = self.windows.remove(i);
+        self.forget_dnd(id);
+        if w.grab {
+            // SAFETY: open display.
+            unsafe {
+                (self.x.XUngrabPointer)(self.display, CURRENT_TIME);
+                (self.x.XUngrabKeyboard)(self.display, CURRENT_TIME);
+            }
+            // a parent menu that grabbed before takes the grab back
+            if let Some(p) = self.windows.iter().rev().find(|w| w.grab) {
+                self.grab_popup(p.window);
+            }
+        }
         // SAFETY: these objects belong to the window and are not used again.
         unsafe {
             if !w.ic.is_null() {
@@ -694,14 +831,16 @@ impl X11Backend {
                 (x.XCreateWindow)(display, root, 0, 0, 1, 1, 0, 0, INPUT_ONLY, ptr::null_mut(), CW_EVENT_MASK, &mut attrs);
             let atoms = Atoms {
                 clipboard: atom(c"CLIPBOARD"),
+                primary: atom(c"PRIMARY"),
                 targets: atom(c"TARGETS"),
                 incr: atom(c"INCR"),
                 property: atom(c"RF_PLATFORM_CLIPBOARD"),
-                formats: TextFormat::ALL.map(|f| {
-                    let name = CString::new(f.name()).unwrap_or_default();
-                    atom(&name)
-                }),
+                utf8_string: atom(c"UTF8_STRING"),
             };
+            let dnd = DndAtoms::from_list(DndAtoms::NAMES.map(|n| {
+                let name = CString::new(n).unwrap_or_default();
+                atom(&name)
+            }));
             // In 4-byte units. Leave room for the request header.
             let max_request = match (x.XExtendedMaxRequestSize)(display) {
                 0 => (x.XMaxRequestSize)(display),
@@ -722,8 +861,15 @@ impl X11Backend {
                 im_styles,
                 helper,
                 atoms,
-                clip_text: None,
-                paste: None,
+                owned: owned_none(),
+                transfers: Transfers::default(),
+                atom_ids: RefCell::default(),
+                atom_names: RefCell::default(),
+                dnd,
+                drop_in: None,
+                drag_out: None,
+                buttons: 0,
+                screen,
                 max_property_bytes,
                 last_time: 0,
                 scale,
@@ -757,7 +903,8 @@ impl BackendImpl for X11Backend {
         loop {
             conn.pump();
             let now = Instant::now();
-            conn.expire_paste(now);
+            conn.expire_transfer(now);
+            conn.expire_drag(now);
             let next_redraw = conn.collect_redraws(now);
             if !conn.events.is_empty() || woken {
                 break;
@@ -767,8 +914,9 @@ impl BackendImpl for X11Backend {
             if wait.is_some_and(|w| w.is_zero()) {
                 break;
             }
-            let paste = conn.paste_deadline().map(|d| d.saturating_duration_since(now));
-            for r in [next_redraw, paste].into_iter().flatten() {
+            let paste = conn.transfer_deadline().map(|d| d.saturating_duration_since(now));
+            let drag = conn.drag_deadline().map(|d| d.saturating_duration_since(now));
+            for r in [next_redraw, paste, drag].into_iter().flatten() {
                 wait = Some(wait.map_or(r, |w| w.min(r)));
             }
             conn.flush();
@@ -848,12 +996,26 @@ impl WindowImpl for X11Window {
         self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
     }
 
-    fn set_clipboard(&mut self, text: &str) {
-        self.conn.borrow_mut().set_clipboard(text);
+    fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        self.conn.borrow_mut().set_selection(selection, data);
     }
 
-    fn request_clipboard(&mut self) {
-        self.conn.borrow_mut().request_clipboard(self.id);
+    fn request_selection(&mut self, selection: Selection, want: Want) {
+        self.conn.borrow_mut().request_selection(self.id, selection, want);
+    }
+
+    fn accept_drop(&mut self, mime: Option<&str>, action: DragAction) {
+        let mut conn = self.conn.borrow_mut();
+        let Some(i) = conn.win_index(self.id) else { return };
+        let accept = mime.map(|m| (m.to_string(), action));
+        if conn.windows[i].accept != accept {
+            conn.windows[i].accept = accept;
+            conn.send_status();
+        }
+    }
+
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], _icon: Option<&DragIcon>) {
+        self.conn.borrow_mut().start_drag(self.id, data, actions);
     }
 
     fn set_ime_allowed(&mut self, allowed: bool) {

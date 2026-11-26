@@ -18,7 +18,11 @@ fn main() {
     for (theme, lang) in [("dark", "en"), ("light", "de")] {
         shot(theme, lang, "menu", |ui, w| click_id(ui, w, None, Some("menu.edit")));
         shot(theme, lang, "select", |ui, w| click_id(ui, w, Some("shading"), None));
-        shot(theme, lang, "color", |ui, w| click_id(ui, w, Some("base-color"), None));
+        shot(theme, lang, "color", |ui, w| {
+            let at = center(ui, property_editor(ui, w, "color", 0));
+            w.input(ui, Input::PointerMove { x: at.0, y: at.1 });
+            click(ui, w, at);
+        });
         shot(theme, lang, "context", |ui, w| {
             let view = ui.find("view-persp").unwrap();
             let r = ui.layout(view).unwrap().rect;
@@ -32,7 +36,7 @@ fn main() {
             ui.set_time(1.0);
         });
         shot(theme, lang, "editing", |ui, w| {
-            let (x, y) = center(ui, ui.find("loc-y").unwrap());
+            let (x, y) = center(ui, property_editor(ui, w, "location", 1));
             w.input(ui, Input::PointerMove { x, y });
             click(ui, w, (x, y));
         });
@@ -44,7 +48,10 @@ fn shot(theme: &str, lang: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widg
     let mut ui = Ui::with_threads(0);
     ui.set_time(0.0);
     let mut m = modeler::open(&mut ui, theme, lang);
-    m.frame(&mut ui, W, H);
+    // the first frames: the rows of the Properties panel get their editors once they are laid out
+    for _ in 0..3 {
+        m.frame(&mut ui, W, H);
+    }
     act(&mut ui, &mut m.widgets);
     frame(&mut ui, &mut m.widgets);
     // past the popups' fade-in
@@ -58,6 +65,11 @@ fn shot(theme: &str, lang: &str, name: &str, act: impl FnOnce(&mut Ui, &mut Widg
         eprintln!("{name}: {warning}");
     }
     println!("{path}");
+}
+
+/// An editor of the Properties panel (a property-grid).
+fn property_editor(ui: &Ui, w: &Widgets, field: &str, cell: usize) -> renderfi::NodeId {
+    w.property_grid(modeler::properties_node(ui)).unwrap().editors(field)[cell]
 }
 
 fn frame(ui: &mut Ui, w: &mut Widgets) {

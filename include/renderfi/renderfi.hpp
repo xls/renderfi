@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 #include <utility>
 
@@ -68,7 +69,7 @@ public:
     RfResult beginTransaction() { return check(ctx_, rfBeginTransaction(ctx_), "rfBeginTransaction"); }
     /// Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.
     RfResult commitTransaction() { return check(ctx_, rfCommitTransaction(ctx_), "rfCommitTransaction"); }
-    /// Create a detached node of a registered type. The handle is valid immediately, even when queued.
+    /// Create a detached node of a registered type: a built-in one or one registered with rfRegisterType before this call, on any thread. The handle is valid immediately, even when queued.
     RfNode createNode(RfAtom typeName) { RfNode pNode{}; check(ctx_, rfCreateNode(ctx_, typeName, &pNode), "rfCreateNode"); return pNode; }
     /// Destroy a node and its subtree.
     RfResult destroyNode(RfNode node) { return check(ctx_, rfDestroyNode(ctx_, node), "rfDestroyNode"); }
@@ -96,6 +97,18 @@ public:
     RfResult setStylesheet(std::string_view name, std::string_view css) { return check(ctx_, rfSetStylesheet(ctx_, name.data(), name.size(), css.data(), css.size()), "rfSetStylesheet"); }
     /// Use a language table given as 'key = value' lines for text-key properties.
     RfResult setLanguageText(std::string_view code, std::string_view table) { return check(ctx_, rfSetLanguageText(ctx_, code.data(), code.size(), table.data(), table.size()), "rfSetLanguageText"); }
+    /// Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken.
+    RfResult setAssetBundle(const uint8_t* pBytes, size_t byteCount) { return check(ctx_, rfSetAssetBundle(ctx_, pBytes, byteCount), "rfSetAssetBundle"); }
+    /// Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle.
+    RfResult setAssetDirectory(std::string_view path) { return check(ctx_, rfSetAssetDirectory(ctx_, path.data(), path.size()), "rfSetAssetDirectory"); }
+    /// Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing.
+    RfNode loadMarkupFile(std::string_view path) { RfNode pRoot{}; check(ctx_, rfLoadMarkupFile(ctx_, path.data(), path.size(), &pRoot), "rfLoadMarkupFile"); return pRoot; }
+    /// Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings.
+    RfResult setStylesheetFile(std::string_view name, std::string_view path) { return check(ctx_, rfSetStylesheetFile(ctx_, name.data(), name.size(), path.data(), path.size()), "rfSetStylesheetFile"); }
+    /// Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing.
+    RfResult loadLanguageFile(std::string_view code, std::string_view path) { return check(ctx_, rfLoadLanguageFile(ctx_, code.data(), code.size(), path.data(), path.size()), "rfLoadLanguageFile"); }
+    /// How many asset files are still loading (from the network or decoding).
+    uint32_t assetsPending() { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
@@ -116,11 +129,13 @@ public:
     RfResult setData(std::string_view path, const RfValue* pValue) { return check(ctx_, rfSetData(ctx_, path.data(), path.size(), pValue), "rfSetData"); }
     /// Replace a data list; every <repeat each={path}> updates by key (kept rows keep their nodes).
     RfResult setList(std::string_view path, const RfRow* pRows, uint32_t rowCount) { return check(ctx_, rfSetList(ctx_, path.data(), path.size(), pRows, rowCount), "rfSetList"); }
+    /// Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust.
+    RfResult setPropertySchema(std::string_view name, const RfPropertyField* pFields, uint32_t fieldCount) { return check(ctx_, rfSetPropertySchema(ctx_, name.data(), name.size(), pFields, fieldCount), "rfSetPropertySchema"); }
     /// Bind a node property to a data path.
     RfResult bind(RfNode node, RfAtom property, std::string_view path) { return check(ctx_, rfBind(ctx_, node, property, path.data(), path.size()), "rfBind"); }
     /// Feed an input event. Actions it triggers are read with rfNextAction.
     RfResult input(const RfInputEvent* pEvent) { return check(ctx_, rfInput(ctx_, pEvent), "rfInput"); }
-    /// The caret of the edited text field (window coordinates, logical px) for the IME candidate window, or RF_EMPTY when no field is edited.
+    /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.
     RfRect getImeArea() { RfRect pRect{}; check(ctx_, rfGetImeArea(ctx_, &pRect), "rfGetImeArea"); return pRect; }
     /// The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.
     std::string_view dumpTree() { const char* pText = nullptr; size_t pTextLength = 0; check(ctx_, rfDumpTree(ctx_, &pText, &pTextLength), "rfDumpTree"); return std::string_view(pText, pTextLength); }
@@ -143,11 +158,54 @@ private:
     RfContext ctx_ = nullptr;
 };
 
+/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap).
+class TextLayout {
+public:
+    explicit TextLayout(RfTextLayout h) : h_(h) {}
+    RfTextLayout handle() const { return h_; }
+    operator RfTextLayout() const { return h_; }
+
+    /// Width, height, line count and byte length.
+    RfTextMetrics getMetrics() { RfTextMetrics pMetrics{}; check(nullptr, rfTextLayoutGetMetrics(h_, &pMetrics), "rfTextLayoutGetMetrics"); return pMetrics; }
+    /// Line `index` (0..lineCount).
+    RfTextLine getLine(uint32_t index) { RfTextLine pLine{}; check(nullptr, rfTextLayoutGetLine(h_, index, &pLine), "rfTextLayoutGetLine"); return pLine; }
+    /// Where a caret at a byte offset goes: x, the top of its line and the line height (width is 0). Offsets inside a character snap to its start.
+    RfRect getCaret(size_t offset) { RfRect pCaret{}; check(nullptr, rfTextLayoutGetCaret(h_, offset, &pCaret), "rfTextLayoutGetCaret"); return pCaret; }
+    /// The byte offset of the character boundary nearest to a point (relative to the top left of the text).
+    size_t hitTest(float x, float y) { size_t pOffset{}; check(nullptr, rfTextLayoutHitTest(h_, x, y, &pOffset), "rfTextLayoutHitTest"); return pOffset; }
+    /// The rectangles that cover the bytes start..end, one per line: what a selection paints. Two-call idiom.
+    std::vector<RfRect> getSelectionRects(size_t start, size_t end) { uint32_t pCount = 0; check(nullptr, rfTextLayoutGetSelectionRects(h_, start, end, &pCount, nullptr), "rfTextLayoutGetSelectionRects"); std::vector<RfRect> out(pCount); check(nullptr, rfTextLayoutGetSelectionRects(h_, start, end, &pCount, out.data()), "rfTextLayoutGetSelectionRects"); out.resize(pCount); return out; }
+
+private:
+    RfTextLayout h_;
+};
+
+/// The child nodes of a native widget during the layout callback. Valid only until the callback returns.
+class Children {
+public:
+    explicit Children(RfChildren h) : h_(h) {}
+    RfChildren handle() const { return h_; }
+    operator RfChildren() const { return h_; }
+
+    /// How many child nodes the widget has.
+    uint32_t getCount() { uint32_t pCount{}; check(nullptr, rfChildrenGetCount(h_, &pCount), "rfChildrenGetCount"); return pCount; }
+    /// The child at an index, in tree order.
+    RfNode getNode(uint32_t index) { RfNode pNode{}; check(nullptr, rfChildrenGetNode(h_, index, &pNode), "rfChildrenGetNode"); return pNode; }
+    /// Like rfWidgetMeasureChild, by index.
+    RfSize measure(uint32_t index, float availableWidth, float availableHeight) { RfSize pSize{}; check(nullptr, rfChildrenMeasure(h_, index, availableWidth, availableHeight, &pSize), "rfChildrenMeasure"); return pSize; }
+    /// Put the border box of a child at a rectangle in the widget's local coordinates. The size given wins over the child's CSS size. A child that is not placed is hidden.
+    RfResult place(uint32_t index, const RfRect* pRect) { return check(nullptr, rfChildrenPlace(h_, index, pRect), "rfChildrenPlace"); }
+
+private:
+    RfChildren h_;
+};
+
 /// A native widget's view of its node during one callback. Valid only until the callback returns.
 class Widget {
 public:
     explicit Widget(RfWidget h) : h_(h) {}
     RfWidget handle() const { return h_; }
+    operator RfWidget() const { return h_; }
 
     /// Size, scale, time, focus and computed text style of the widget's node.
     RfWidgetState getState() { RfWidgetState pState{}; check(nullptr, rfWidgetGetState(h_, &pState), "rfWidgetGetState"); return pState; }
@@ -167,6 +225,14 @@ public:
     RfResult emit(std::string_view name, const RfValue* pPayload) { return check(nullptr, rfWidgetEmit(h_, name.data(), name.size(), pPayload), "rfWidgetEmit"); }
     /// Set a property of the widget's node (applied when the callback returns).
     RfResult setProperty(RfAtom property, const RfValue* pValue) { return check(nullptr, rfWidgetSetProperty(h_, property, pValue), "rfWidgetSetProperty"); }
+    /// Tell the input method where the caret is (local coordinates), so its candidate window opens next to it: rfGetImeArea returns the rectangle in window coordinates while the widget has the focus. Call it again when the caret moves.
+    RfResult setImeArea(const RfRect* pCaret) { return check(nullptr, rfWidgetSetImeArea(h_, pCaret), "rfWidgetSetImeArea"); }
+    /// The child nodes of the widget's node, in tree order. Two-call idiom.
+    std::vector<RfNode> getChildren() { uint32_t pCount = 0; check(nullptr, rfWidgetGetChildren(h_, &pCount, nullptr), "rfWidgetGetChildren"); std::vector<RfNode> out(pCount); check(nullptr, rfWidgetGetChildren(h_, &pCount, out.data()), "rfWidgetGetChildren"); out.resize(pCount); return out; }
+    /// The size (border box) a child node wants in the room offered: its CSS size where set, else the size of its content. Infinity: as much as wanted. Works in the measure and layout callbacks of a widget that places its children; the size is 0 elsewhere.
+    RfSize measureChild(RfNode child, float availableWidth, float availableHeight) { RfSize pSize{}; check(nullptr, rfWidgetMeasureChild(h_, child, availableWidth, availableHeight, &pSize), "rfWidgetMeasureChild"); return pSize; }
+    /// Shape text with the engine's fonts. The layout is valid until the callback returns.
+    TextLayout layoutText(std::string_view text, const RfTextStyle* pStyle, float maxWidth) { RfTextLayout pLayout{}; check(nullptr, rfWidgetLayoutText(h_, text.data(), text.size(), pStyle, maxWidth, &pLayout), "rfWidgetLayoutText"); return TextLayout(pLayout); }
 
 private:
     RfWidget h_;
@@ -177,7 +243,10 @@ class Painter {
 public:
     explicit Painter(RfPainter h) : h_(h) {}
     RfPainter handle() const { return h_; }
+    operator RfPainter() const { return h_; }
 
+    /// Draw a text layout with its top left corner at (x, y).
+    RfResult textLayout(RfTextLayout layout, float x, float y, uint32_t color) { return check(nullptr, rfPaintTextLayout(h_, layout, x, y, color), "rfPaintTextLayout"); }
     /// A filled rectangle with optional round corners.
     RfResult rect(const RfRect* pRect, float radius, uint32_t color) { return check(nullptr, rfPaintRect(h_, pRect, radius, color), "rfPaintRect"); }
     /// A rectangle filled with a gradient from top to bottom.
@@ -206,6 +275,7 @@ class AccessBuilder {
 public:
     explicit AccessBuilder(RfAccessBuilder h) : h_(h) {}
     RfAccessBuilder handle() const { return h_; }
+    operator RfAccessBuilder() const { return h_; }
 
     /// Start an accessibility node inside the widget. Nodes begun before its rfAccessEnd are its children.
     RfResult begin(uint64_t id, std::string_view role, std::string_view name, const RfRect* pBounds) { return check(nullptr, rfAccessBegin(h_, id, role.data(), role.size(), name.data(), name.size(), pBounds), "rfAccessBegin"); }
@@ -241,6 +311,10 @@ public:
     virtual void propsChanged(Widget, const RfAtom* /*changed*/, uint32_t /*count*/) {}
     /// Describe the parts inside the widget to screen readers.
     virtual void access(Widget, AccessBuilder) {}
+    /// Place the child nodes (`children.place(index, &rect)`) in a content
+    /// box of `width` x `height`. A class that overrides this places its
+    /// children itself; else the node's display lays them out.
+    virtual void layout(Widget, float /*width*/, float /*height*/, Children) {}
 };
 
 /// Register `T` (a `NativeWidget` with a constructor taking `rf::Widget`) as
@@ -265,6 +339,12 @@ RfTypeId registerNativeWidget(Context& ctx, std::string_view name, std::string_v
         try { static_cast<NativeWidget*>(p)->propsChanged(Widget(h), changed, count); } catch (...) {}
     };
     w.access = [](void* p, RfWidget h, RfAccessBuilder b) { try { static_cast<NativeWidget*>(p)->access(Widget(h), AccessBuilder(b)); } catch (...) {} };
+    // only a class with its own layout() places its children
+    if (!std::is_same<decltype(&T::layout), decltype(&NativeWidget::layout)>::value) {
+        w.layout = [](void* p, RfWidget h, float width, float height, RfChildren c) {
+            try { static_cast<NativeWidget*>(p)->layout(Widget(h), width, height, Children(c)); } catch (...) {}
+        };
+    }
     RfTypeCreateInfo ci{};
     ci.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
     ci.pNext = &w;

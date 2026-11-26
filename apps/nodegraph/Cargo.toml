@@ -6,6 +6,9 @@ license.workspace = true
 description = "A node editor made with a native renderfi widget, in a window"
 publish = false
 
+[build-dependencies]
+rf-bundle = { path = "../../crates/rf-bundle" }
+
 [dependencies]
 renderfi = { path = "../../crates/renderfi" }
 rf-widgets = { path = "../../crates/rf-widgets" }

@@ -1,0 +1,26 @@
+# rf-term: the terminfo entry of rf-term (vterm, renderfi's terminal).
+# xterm-256color plus what rf-term does beyond it: 24-bit color (Tc, RGB),
+# styled and colored underlines (Smulx, Setulc), synchronized output
+# (Sync), bracketed paste (BE, BD, PS, PE), focus events (fe, fd, kxIN,
+# kxOUT) and cursor shapes (Ss, Se).
+#
+# Install it for your user with `vterm --install-terminfo`, which runs
+# `tic -x -o ~/.terminfo` on this file.
+rf-term|rf-term terminal emulator (vterm on renderfi),
+	Tc,
+	RGB,
+	Su,
+	Smulx=\E[4:%p1%dm,
+	Setulc=\E[58:2:%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m,
+	Sync=\E[?2026%?%p1%{1}%-%tl%eh%;,
+	BE=\E[?2004h,
+	BD=\E[?2004l,
+	PS=\E[200~,
+	PE=\E[201~,
+	fe=\E[?1004h,
+	fd=\E[?1004l,
+	kxIN=\E[I,
+	kxOUT=\E[O,
+	Ss=\E[%p1%d\sq,
+	Se=\E[2\sq,
+	use=xterm-256color,

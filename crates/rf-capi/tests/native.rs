@@ -210,7 +210,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
 
         // the type: one new property, focusable, and the callback table in pNext
         let (pn, pnn) = s("value");
-        let props = [RfPropertyDesc { name: pn, nameLength: pnn, valueType: RF_VALUE_TYPE_FLOAT, flags: RF_PROPERTY_PAINT_BIT, defaultValue: float_value(0.25), keywords: std::ptr::null(), keywordsLength: 0, doc: std::ptr::null(), docLength: 0 }];
+        let props = [RfPropertyDesc { name: pn, nameLength: pnn, valueType: RF_VALUE_TYPE_FLOAT, flags: RF_PROPERTY_PAINT_BIT, defaultValue: float_value(0.25), keywords: std::ptr::null(), keywordsLength: 0, doc: std::ptr::null(), docLength: 0, category: std::ptr::null(), categoryLength: 0 }];
         let (fname, fnn) = s("focusable");
         let defaults = [RfField { name: fname, nameLength: fnn, value: string_value("true") }];
         let table = RfNativeWidgetInfo {
@@ -225,6 +225,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
             cursor: Some(cursor),
             propsChanged: Some(props_changed),
             access: Some(access),
+            layout: None,
         };
         let (name, nn) = s("meter");
         let (base, bn) = s("box");

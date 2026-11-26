@@ -206,21 +206,11 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     }
 }
 
-/// Paint the byte range `a..z` line by line (only lines in the band
-/// `top..bottom`). With `full`, a selected line break reaches to x = `full`,
-/// like the selection in code editors. `shape` turns a line's piece into
-/// the rectangle drawn (an underline for the composition).
-#[allow(clippy::too_many_arguments)]
-fn paint_range(
-    dl: &mut DisplayList,
-    b: &TextBlock,
-    (a, z): (usize, usize),
-    (top, bottom): (f32, f32),
-    (ox, oy): (f32, f32),
-    full: Option<f32>,
-    fill: Fill,
-    shape: impl Fn(Rect) -> Rect,
-) {
+/// The rectangles of the byte range `a..z`, one per line (only lines in
+/// the band `top..bottom`), relative to the top left of the text. With
+/// `full`, a selected line break reaches to x = `full`, like the selection
+/// in code editors.
+pub(crate) fn range_rects(b: &TextBlock, (a, z): (usize, usize), (top, bottom): (f32, f32), full: Option<f32>, mut emit: impl FnMut(Rect)) {
     for (p, ln) in b.lines_in(top, bottom) {
         let (lo, hi) = (a.max(ln.start), z.min(ln.end));
         // a wrapped line ends before its `end` (that offset is on the next line)
@@ -237,9 +227,17 @@ fn paint_range(
             _ => x_at(hi),
         };
         if x1 > x0 {
-            dl.rect(shape(Rect::new(ox + x0, oy + ln.top, x1 - x0, ln.height)), 0.0, fill);
+            emit(Rect::new(x0, ln.top, x1 - x0, ln.height));
         }
     }
+}
+
+/// Paint the byte range `a..z` line by line (see `range_rects`). `shape`
+/// turns a line's piece into the rectangle drawn (an underline for the
+/// composition).
+#[allow(clippy::too_many_arguments)]
+fn paint_range(dl: &mut DisplayList, b: &TextBlock, range: (usize, usize), band: (f32, f32), (ox, oy): (f32, f32), full: Option<f32>, fill: Fill, shape: impl Fn(Rect) -> Rect) {
+    range_rects(b, range, band, full, |r| dl.rect(shape(Rect::new(ox + r.x, oy + r.y, r.width, r.height)), 0.0, fill));
 }
 
 /// Glyphs at (x, y). Rich text takes each span's current color; `base` is

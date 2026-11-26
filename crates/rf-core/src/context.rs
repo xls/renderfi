@@ -40,6 +40,9 @@ struct Shared {
     queue: Mutex<Vec<Vec<Op>>>,
     alloc: Mutex<HandleAllocator>,
     interner: RwLock<Interner>,
+    /// The type registry as other threads see it: the owner swaps in a new
+    /// snapshot after every registration.
+    registry: RwLock<Arc<Registry>>,
 }
 
 /// Anything that names an atom: an `Atom` or a `&str` (interned on use).
@@ -91,6 +94,7 @@ impl Context {
                 queue: Mutex::new(Vec::new()),
                 alloc: Mutex::new(HandleAllocator::default()),
                 interner: RwLock::new(interner),
+                registry: RwLock::new(registry.clone()),
             }),
             registry,
             tree: Tree::default(),
@@ -140,8 +144,16 @@ impl Context {
 
     pub fn register_type(&mut self, desc: TypeDesc) -> Result<TypeId, Error> {
         let mut interner = self.shared.interner.write().unwrap();
-        let id = Arc::make_mut(&mut self.registry).register(desc, &mut interner)?;
+        // Other threads see the registry through `Remote::registry`. Their
+        // copy is let go while the type is added (so the registry is changed
+        // in place, not copied) and set again before the lock opens.
+        let mut shared = self.shared.registry.write().unwrap();
+        *shared = Arc::default();
+        let id = Arc::make_mut(&mut self.registry).register(desc, &mut interner);
+        *shared = self.registry.clone();
+        drop(shared);
         drop(interner);
+        let id = id?;
         self.layout_version += 1;
         Ok(id)
     }
@@ -241,6 +253,7 @@ impl Context {
                 default: value.clone(),
                 flags: p.flags,
                 doc: p.doc.to_string(),
+                category: self.atom_name(p.category).map(|s| s.to_string()).unwrap_or_default(),
             });
         }
         self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
@@ -288,7 +301,7 @@ impl Context {
         let pflags = pinfo.flags;
         // can the change reach the styles of the nodes below?
         let subtree = pflags & flags::INHERITED != 0
-            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS)
+            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS | atoms::INERT)
             || self.selector_props.contains(&prop);
         let n = self.tree.get_mut(node).unwrap();
         if n.store(prop, v) {
@@ -447,6 +460,19 @@ impl Remote {
 
     pub fn atom_name(&self, a: Atom) -> Option<Arc<str>> {
         self.shared.interner.read().unwrap().name(a).cloned()
+    }
+
+    /// The type registry as of the last registration on the owner thread:
+    /// built-in types and every type registered at runtime. A snapshot;
+    /// later registrations do not change it.
+    pub fn registry(&self) -> Arc<Registry> {
+        self.shared.registry.read().unwrap().clone()
+    }
+
+    /// The type named `name`, if it is registered (from any thread).
+    pub fn find_type(&self, name: impl IntoAtom) -> Option<TypeId> {
+        let name = name.into_atom(&self.shared.interner);
+        self.shared.registry.read().unwrap().find(name)
     }
 
     /// Queue a single-op transaction.
