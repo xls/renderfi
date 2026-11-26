@@ -428,7 +428,7 @@ fn calendar_names(t: &Test) -> (String, Vec<String>) {
 
 #[test]
 fn calendar_names_come_from_the_locale_keys() {
-    let mut t = Test::new(DATES);
+    let mut t = Test::open(DATES);
     open_calendar(&mut t, "sun");
     let (month, days) = calendar_names(&t);
     assert_eq!(month, "November");

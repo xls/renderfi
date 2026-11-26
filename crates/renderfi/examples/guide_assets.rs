@@ -152,9 +152,11 @@ fn wait_for_assets(h: &mut Harness, mut each: impl FnMut(&mut Harness)) {
 /// then the 404 came before the picture.)
 struct Gate<S> {
     inner: Arc<S>,
-    /// Requests not passed on yet; None once open.
-    held: Arc<Mutex<Option<Vec<(String, AssetSink)>>>>,
+    held: Arc<Mutex<Held>>,
 }
+
+/// Requests not passed on yet; None once open.
+type Held = Option<Vec<(String, AssetSink)>>;
 
 impl<S: AssetSource> Gate<S> {
     fn new(inner: S) -> Gate<S> {
