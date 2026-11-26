@@ -13,7 +13,7 @@
 //!
 //! While tracing is off nothing here runs.
 
-use crate::objc::{Id, msg};
+use rf_objc::{Id, msg};
 use rf_trace::{Lane, LaneKind};
 
 #[link(name = "QuartzCore", kind = "framework")]

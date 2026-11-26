@@ -6,7 +6,7 @@
 //! shown in step with the display (vsync).
 
 use crate::mtl::Error;
-use crate::objc::{Id, Obj, Pool, class, msg};
+use rf_objc::{Id, Obj, Pool, class, msg};
 use crate::{Attachment, Destination, MetalRenderer, TARGET_FORMAT};
 use rf_render::DisplayList;
 use rf_text::FontCollection;

@@ -175,7 +175,7 @@ impl Shared {
         }
         trace!("settings changed: {new:?}");
         for w in self.open_windows() {
-            settings::set_dark_title_bar(w.hwnd(), new.appearance.is_dark());
+            settings::set_dark_title_bar(w.hwnd(), new.appearance.dark);
             w.request_redraw();
         }
     }

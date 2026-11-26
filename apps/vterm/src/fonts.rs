@@ -49,11 +49,14 @@ fn squash(s: &str) -> String {
 }
 
 fn font_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = vec!["/usr/share/fonts".into(), "/usr/local/share/fonts".into()];
+    // Linux folders, then the macOS ones; folders that do not exist are skipped
+    let mut dirs: Vec<PathBuf> =
+        vec!["/usr/share/fonts".into(), "/usr/local/share/fonts".into(), "/System/Library/Fonts".into(), "/Library/Fonts".into()];
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         dirs.push(home.join(".local/share/fonts"));
         dirs.push(home.join(".fonts"));
+        dirs.push(home.join("Library/Fonts"));
     }
     dirs
 }

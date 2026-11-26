@@ -3,7 +3,8 @@
 //!   cargo run --release -p vterm
 //!   cargo run --release -p vterm -- --install-terminfo
 //!
-//! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes.
+//! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes (on macOS
+//!   also Cmd+C and Cmd+V).
 //! - Ctrl+Shift+P opens the profiler over the terminal (`RF_PROFILE=1`
 //!   records from the start).
 //! - Drag with the left button to select; double click selects a word,
@@ -206,6 +207,24 @@ fn main() {
                         vt.update_hover(&ui, new_mods);
                     }
                     mods = new_mods;
+                    // Command (macOS; Super elsewhere) is never for the
+                    // shell: Cmd+C and Cmd+V are copy and paste, and
+                    // Ctrl+C stays the interrupt key
+                    if m.logo {
+                        if !pressed {
+                            continue;
+                        }
+                        match key {
+                            pf::Key::Char('c') => {
+                                if let Some(text) = vt.selected_text() {
+                                    window.set_clipboard(&text);
+                                }
+                            }
+                            pf::Key::Char('v') => window.request_clipboard(),
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let Some(k) = map_key(&key) else { continue };
                     let action = match (pressed, repeat) {
                         (false, _) => KeyAction::Release,

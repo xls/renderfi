@@ -13,7 +13,8 @@ use std::time::Duration;
 use super::ffi::*;
 use crate::backend::pacer::frame_interval;
 use crate::utf16::to_wide;
-use crate::{Appearance, ColorScheme, Subpixel};
+use crate::appearance::accent_rgb;
+use crate::{Appearance, Subpixel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -28,11 +29,8 @@ impl Settings {
     pub fn read() -> Settings {
         Settings {
             appearance: Appearance {
-                scheme: match apps_use_light_theme() {
-                    Some(true) => ColorScheme::Light,
-                    Some(false) => ColorScheme::Dark,
-                    None => ColorScheme::NoPreference,
-                },
+                // No value (Windows before 10 version 1809): light.
+                dark: apps_use_light_theme() == Some(false),
                 accent: accent_color(),
                 // "Animation effects" in the Windows settings
                 reduced_motion: system_bool(SPI_GETCLIENTAREAANIMATION) == Some(false),
@@ -69,12 +67,14 @@ fn apps_use_light_theme() -> Option<bool> {
 }
 
 /// The accent color of title bars and the taskbar.
-fn accent_color() -> Option<[u8; 3]> {
+fn accent_color() -> Option<u32> {
     let mut argb: u32 = 0;
     let mut opaque: BOOL = 0;
     // SAFETY: both pointers are valid for one value.
     let hr = unsafe { DwmGetColorizationColor(&mut argb, &mut opaque) };
-    (hr == S_OK).then_some([(argb >> 16) as u8, (argb >> 8) as u8, argb as u8])
+    // The alpha of the colorization color is the glass strength, not part
+    // of the color.
+    (hr == S_OK).then(|| accent_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8))
 }
 
 fn high_contrast() -> bool {

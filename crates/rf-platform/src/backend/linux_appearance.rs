@@ -6,7 +6,7 @@
 //!
 //! | namespace | key | meaning |
 //! |---|---|---|
-//! | `org.freedesktop.appearance` | `color-scheme` | 1: dark, 2: light |
+//! | `org.freedesktop.appearance` | `color-scheme` | 1: dark; 2: light, 0: no preference |
 //! | `org.freedesktop.appearance` | `accent-color` | red, green, blue from 0 to 1 |
 //! | `org.freedesktop.appearance` | `contrast` | 1: more contrast |
 //! | `org.freedesktop.appearance` | `reduced-motion` | 1: less motion (new portals) |
@@ -31,8 +31,8 @@ use rf_dbus::{Connection, Message, Sender, Value};
 
 use super::WakeImpl;
 use super::trace;
-use crate::appearance::accent_from_portal;
-use crate::{Appearance, ColorScheme};
+use crate::Appearance;
+use crate::appearance::{accent_from_portal, dark_from_gtk_theme, dark_from_portal};
 
 const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -48,7 +48,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// The settings without a portal.
 fn from_env() -> Appearance {
     let theme = std::env::var("GTK_THEME").unwrap_or_default();
-    Appearance { scheme: ColorScheme::from_gtk_theme(&theme), ..Appearance::default() }
+    Appearance { dark: dark_from_gtk_theme(&theme), ..Appearance::default() }
 }
 
 /// Applies one setting of the portal to `a`. Unknown settings change
@@ -56,7 +56,7 @@ fn from_env() -> Appearance {
 fn apply(a: &mut Appearance, namespace: &str, key: &str, value: &Value) {
     let number = || value.as_i64().unwrap_or(0);
     match (namespace, key) {
-        (NS_APPEARANCE, "color-scheme") => a.scheme = ColorScheme::from_portal(number() as u32),
+        (NS_APPEARANCE, "color-scheme") => a.dark = dark_from_portal(number() as u32),
         (NS_APPEARANCE, "accent-color") => {
             let rgb: Vec<f64> = value.items().iter().filter_map(Value::as_f64).collect();
             a.accent = <[f64; 3]>::try_from(rgb).ok().and_then(accent_from_portal);
@@ -242,12 +242,12 @@ mod tests {
     fn single_settings() {
         let mut a = Appearance::default();
         apply(&mut a, NS_APPEARANCE, "color-scheme", &Value::variant(Value::U32(1)));
-        assert!(a.is_dark());
+        assert!(a.dark);
         apply(&mut a, NS_APPEARANCE, "color-scheme", &Value::U32(2));
-        assert_eq!(a.scheme, ColorScheme::Light);
+        assert!(!a.dark);
         let color = Value::Struct(vec![Value::F64(1.0), Value::F64(0.5), Value::F64(0.0)]);
         apply(&mut a, NS_APPEARANCE, "accent-color", &Value::variant(color));
-        assert_eq!(a.accent, Some([255, 128, 0]));
+        assert_eq!(a.accent, Some(0xFFFF_8000));
         // out of range: no accent color
         let none = Value::Struct(vec![Value::F64(-1.0), Value::F64(0.0), Value::F64(0.0)]);
         apply(&mut a, NS_APPEARANCE, "accent-color", &none);
@@ -292,7 +292,7 @@ mod tests {
         );
         let mut a = Appearance::default();
         apply_all(&mut a, &all);
-        assert!(a.is_dark());
+        assert!(a.dark);
         // the portal's own key wins over GNOME's
         assert!(!a.reduced_motion);
         // only GNOME's key

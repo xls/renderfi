@@ -1,12 +1,12 @@
 //! Where popups go. Shared by the backends that place popups themselves
-//! (X11, Windows; a Wayland compositor does it). No OS code.
+//! (X11, Windows, macOS); Wayland leaves it to the compositor. No OS code.
 
 // Not every OS has a backend that uses this.
-#![cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "linux", target_os = "windows", target_os = "macos")), allow(dead_code))]
 
 /// Where a popup of `size` goes on a screen of `screen` size, next to the
-/// `anchor` rectangle (x, y, width, height; all device pixels, relative
-/// to the screen's top-left corner): below the anchor's left edge.
+/// `anchor` rectangle (x, y, width, height; all in the same unit, with
+/// the screen's top-left corner as origin): below the anchor's left edge.
 /// Flipped above the anchor when there is no room below but more above,
 /// and moved left when it would leave the right edge. Never off the
 /// top-left corner.

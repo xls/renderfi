@@ -354,8 +354,11 @@ pub fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
     }
 }
 
+/// The UI's shortcuts are written with Ctrl (Ctrl+C, Ctrl+A, Ctrl+Z). On
+/// macOS the Command key does that job, so there Command also counts as
+/// Ctrl for the UI (see `pf::Modifiers::command`).
 pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
+    Modifiers { shift: m.shift, ctrl: m.ctrl || (cfg!(target_os = "macos") && m.logo), alt: m.alt, logo: m.logo }
 }
 
 pub fn map_button(b: pf::MouseButton) -> PointerButton {
@@ -544,6 +547,17 @@ pub fn services(platform: &pf::Platform, options: rf_services::Options) -> rf_se
 pub fn wake_services(services: &mut rf_services::Services, platform: &pf::Platform) {
     let waker = platform.waker();
     services.set_waker(move || waker.wake());
+    // What the OS asks of the running app (macOS: files and links to open,
+    // a click on the Dock icon) comes through the platform layer.
+    let handle = services.handle();
+    platform.set_app_handler(move |event| {
+        handle.send(match event {
+            pf::AppEvent::OpenUrls(urls) => {
+                rf_services::Event::Launch(rf_services::Launch { args: Vec::new(), cwd: std::env::current_dir().unwrap_or_default(), urls })
+            }
+            pf::AppEvent::Reopen => rf_services::Event::Reopen,
+        })
+    });
 }
 
 /// The window as a dialog parent. X11 windows give the portal

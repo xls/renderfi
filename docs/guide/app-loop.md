@@ -90,7 +90,7 @@ impl App {
                 }
                 ui.set_modifiers(m);
                 // The app owns the clipboard: copy and cut here, paste arrives later as Event::Clipboard.
-                if pressed && mods.ctrl && ui.editing().is_some() {
+                if pressed && mods.command() && ui.editing().is_some() {
                     match key {
                         pf::Key::Char('c') | pf::Key::Char('x') => {
                             if let Some(text) = ui.selected_text() {
@@ -105,7 +105,7 @@ impl App {
                     }
                 }
                 // App shortcuts only while no text is typed and no popup is open.
-                if pressed && mods.ctrl && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
+                if pressed && mods.command() && key == pf::Key::Char('q') && ui.editing().is_none() && !self.widgets.popup_open() {
                     return false;
                 }
                 match map_key(&key) {
@@ -222,7 +222,7 @@ The same `App` runs on the headless backend in the tests (`guide_app::headless_d
 | `platform.wait_events(timeout) -> Vec<Event>` | wait for events. `None`: until one comes. `Some(d)`: at most `d` |
 | `platform.waker()` | a `Waker` (`Clone + Send`) that makes a blocked `wait_events` return. Call `waker.wake()` from other threads |
 | `window.physical_size()`, `window.scale()` | the size to draw in device pixels, and device pixels per logical pixel. (0, 0) while a window is minimized on Windows: skip the frame (`Renderer::draw` does) |
-| `platform.appearance()` | the desktop settings: `scheme` (dark or light), `accent`, `reduced_motion`, `high_contrast`. Cheap. When the user changes one, every window gets `RedrawRequested`: ask again when drawing |
+| `platform.appearance()` | the desktop settings: `dark`, `accent`, `reduced_motion`, `high_contrast`. Cheap. When the user changes one, every window gets `RedrawRequested`: ask again when drawing |
 | `window.present(pixels, w, h, stride)` | show a frame of premultiplied `0xAARRGGBB` pixels (the CPU path) |
 | `window.set_cursor(CursorIcon)`, `set_title`, `request_redraw` | |
 | `window.raw_handle()` | the native handles for GPU surfaces (`Wayland`, `Xlib`, `Win32`, `AppKit`, `UiKit` or `Headless`) |

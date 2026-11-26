@@ -441,10 +441,9 @@ mod tests {
         let b = open(&mut p, 10, 10);
         p.wait_events(None);
         assert_eq!(p.appearance(), Appearance::default());
-        let dark = Appearance { scheme: ColorScheme::Dark, accent: Some([0, 120, 215]), reduced_motion: true, high_contrast: false };
+        let dark = Appearance { dark: true, accent: Some(0xFF00_78D7), reduced_motion: true, high_contrast: false };
         p.inject_appearance(dark);
         assert_eq!(p.appearance(), dark);
-        assert!(p.appearance().is_dark());
         // every window draws again with the new look
         assert_eq!(p.wait_events(None), vec![Event::RedrawRequested { window: a.id() }, Event::RedrawRequested { window: b.id() }]);
     }

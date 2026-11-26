@@ -18,9 +18,9 @@
 //! ends; ours is set by the first notification, so set it early with any
 //! notify call, or have the platform layer call into this later.
 
-use super::objc::*;
+use super::ns;
+use rf_objc::{ClassBuilder, Id, NIL, Sel, block1, block2, call_block0, call_block1, class, file_nsurl, imp, msg, ns_array, sel, string_from};
 use crate::{Event, Handle, Notification, RequestId};
-use std::ffi::c_void;
 use std::sync::Mutex;
 
 /// Where the delegate sends clicks (the latest `Services`).
@@ -56,27 +56,38 @@ fn send(e: Event) {
 fn center() -> Option<Id> {
     // SAFETY: documented NSBundle and UNUserNotificationCenter methods.
     unsafe {
-        let bundle: Id = msg(class(c"NSBundle"), c"mainBundle");
-        let ident: Id = if bundle.is_null() { NIL } else { msg(bundle, c"bundleIdentifier") };
-        let cls = class(c"UNUserNotificationCenter");
+        let bundle: Id = msg![_; class!("NSBundle"), "mainBundle"];
+        let ident: Id = if bundle.is_null() { NIL } else { msg![_; bundle, "bundleIdentifier"] };
+        let cls = class!("UNUserNotificationCenter");
         if ident.is_null() || cls.is_null() {
             return None;
         }
-        let center: Id = msg(cls, c"currentNotificationCenter");
-        let delegate: Id = msg(center, c"delegate");
+        let center: Id = msg![_; cls, "currentNotificationCenter"];
+        let delegate: Id = msg![_; center, "delegate"];
         if delegate.is_null() {
-            let dcls = make_class(
-                c"RFServicesNotificationDelegate",
-                c"NSObject",
-                &[
-                    (c"userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", did_receive as *const c_void, c"v@:@@@?"),
-                    (c"userNotificationCenter:willPresentNotification:withCompletionHandler:", will_present as *const c_void, c"v@:@@@?"),
-                ],
-                &[c"UNUserNotificationCenterDelegate"],
-            );
+            type Handler = unsafe extern "C" fn(Id, Sel, Id, Id, Id);
+            // made once; a second call finds the class
+            let dcls = match ClassBuilder::new(c"RFServicesNotificationDelegate", class!("NSObject")) {
+                Some(mut b) => {
+                    b.add_protocol(c"UNUserNotificationCenterDelegate");
+                    // "@?" is the encoding of a block
+                    b.add_method(
+                        sel!("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:"),
+                        imp!(did_receive: Handler),
+                        &["v", "@", "@", "@?"],
+                    );
+                    b.add_method(
+                        sel!("userNotificationCenter:willPresentNotification:withCompletionHandler:"),
+                        imp!(will_present: Handler),
+                        &["v", "@", "@", "@?"],
+                    );
+                    b.register()
+                }
+                None => class!("RFServicesNotificationDelegate"),
+            };
             // never released: the center keeps only a weak reference
-            let d: Id = msg(msg::<Id>(dcls, c"alloc"), c"init");
-            msg1::<Id, ()>(center, c"setDelegate:", d);
+            let d: Id = msg![_; msg![Id: dcls, "alloc"], "init"];
+            msg![(): center, "setDelegate:", d => Id];
         }
         Some(center)
     }
@@ -87,9 +98,9 @@ unsafe extern "C" fn did_receive(_this: Id, _cmd: Sel, _center: Id, response: Id
     // SAFETY: the documented UNNotificationResponse properties; `done` is
     // a `void (^)(void)` block.
     unsafe {
-        let action = string(msg(response, c"actionIdentifier"));
-        let request: Id = msg(msg::<Id>(response, c"notification"), c"request");
-        let ident = string(msg(request, c"identifier"));
+        let action = string_from(msg![_; response, "actionIdentifier"]);
+        let request: Id = msg![_; msg![Id: response, "notification"], "request"];
+        let ident = string_from(msg![_; request, "identifier"]);
         if let Some(n) = ident.strip_prefix("rf-").and_then(|n| n.parse().ok()) {
             let request = RequestId(n);
             send(match action.as_str() {
@@ -119,30 +130,30 @@ pub(super) fn show(id: RequestId, n: &Notification, handle: Handle) {
     let ident = note_id(id);
     // SAFETY: documented UserNotifications methods on the main thread.
     unsafe {
-        let content: Id = msg(msg::<Id>(class(c"UNMutableNotificationContent"), c"alloc"), c"init");
-        msg1::<Id, ()>(content, c"setTitle:", nsstring(&n.title));
-        msg1::<Id, ()>(content, c"setBody:", nsstring(&n.body));
+        let content: Id = msg![_; msg![Id: class!("UNMutableNotificationContent"), "alloc"], "init"];
+        msg![(): content, "setTitle:", ns(&n.title) => Id];
+        msg![(): content, "setBody:", ns(&n.body) => Id];
         // a category for the buttons and to hear about dismissals
-        let actions: Vec<Id> = n.actions.iter().map(|(aid, label)| msg3::<Id, Id, usize, Id>(class(c"UNNotificationAction"), c"actionWithIdentifier:title:options:", nsstring(aid), nsstring(label), 0)).collect();
-        let category: Id = msg4(class(c"UNNotificationCategory"), c"categoryWithIdentifier:actions:intentIdentifiers:options:", nsstring(&ident), nsarray(&actions), nsarray(&[]), CUSTOM_DISMISS);
+        let actions: Vec<Id> = n.actions.iter().map(|(aid, label)| msg![Id: class!("UNNotificationAction"), "actionWithIdentifier:title:options:", ns(aid) => Id, ns(label) => Id, 0 => usize]).collect();
+        let category: Id = msg![_; class!("UNNotificationCategory"), "categoryWithIdentifier:actions:intentIdentifiers:options:", ns(&ident), ns_array(&actions), ns_array(&[]), CUSTOM_DISMISS];
         if let Ok(mut all) = CATEGORIES.lock() {
-            let _: Id = msg(category, c"retain");
+            let _: Id = msg![_; category, "retain"];
             all.push(category as usize);
             let items: Vec<Id> = all.iter().map(|c| *c as Id).collect();
-            let set: Id = msg1(class(c"NSSet"), c"setWithArray:", nsarray(&items));
-            msg1::<Id, ()>(center, c"setNotificationCategories:", set);
+            let set: Id = msg![_; class!("NSSet"), "setWithArray:", ns_array(&items)];
+            msg![(): center, "setNotificationCategories:", set => Id];
         }
-        msg1::<Id, ()>(content, c"setCategoryIdentifier:", nsstring(&ident));
+        msg![(): content, "setCategoryIdentifier:", ns(&ident) => Id];
         if n.icon.starts_with('/') {
             let url = file_nsurl(std::path::Path::new(&n.icon));
-            let att: Id = msg4(class(c"UNNotificationAttachment"), c"attachmentWithIdentifier:URL:options:error:", nsstring("icon"), url, NIL, std::ptr::null_mut::<Id>());
+            let att: Id = msg![_; class!("UNNotificationAttachment"), "attachmentWithIdentifier:URL:options:error:", ns("icon"), url, NIL, std::ptr::null_mut::<Id>()];
             if !att.is_null() {
-                msg1::<Id, ()>(content, c"setAttachments:", nsarray(&[att]));
+                msg![(): content, "setAttachments:", ns_array(&[att]) => Id];
             }
         }
-        let request: Id = msg3(class(c"UNNotificationRequest"), c"requestWithIdentifier:content:trigger:", nsstring(&ident), content, NIL);
-        let _: Id = msg(request, c"retain");
-        msg::<()>(content, c"release");
+        let request: Id = msg![_; class!("UNNotificationRequest"), "requestWithIdentifier:content:trigger:", ns(&ident), content, NIL];
+        let _: Id = msg![_; request, "retain"];
+        msg![(): content, "release"];
         // ask for permission (asked once, then remembered), then add it;
         // both answers come on a background queue
         let (r, c) = (request as usize, center as usize);
@@ -155,13 +166,13 @@ pub(super) fn show(id: RequestId, n: &Notification, handle: Handle) {
                         h.failed(id, "the notification was not added");
                     }
                 });
-                msg2::<Id, Id, ()>(center, c"addNotificationRequest:withCompletionHandler:", request, added.as_ptr());
+                msg![(): center, "addNotificationRequest:withCompletionHandler:", request => Id, added.as_ptr() => Id];
             } else {
                 handle.failed(id, "notifications are not allowed for this app");
             }
-            msg::<()>(request, c"release");
+            msg![(): request, "release"];
         });
-        msg2::<usize, Id, ()>(center, c"requestAuthorizationWithOptions:completionHandler:", AUTH_OPTIONS, auth.as_ptr());
+        msg![(): center, "requestAuthorizationWithOptions:completionHandler:", AUTH_OPTIONS => usize, auth.as_ptr() => Id];
     }
 }
 
@@ -169,9 +180,9 @@ pub(super) fn close(id: RequestId, handle: Handle) {
     let Some(center) = center() else { return };
     // SAFETY: documented UNUserNotificationCenter methods
     unsafe {
-        let ids = nsarray(&[nsstring(&note_id(id))]);
-        msg1::<Id, ()>(center, c"removeDeliveredNotificationsWithIdentifiers:", ids);
-        msg1::<Id, ()>(center, c"removePendingNotificationRequestsWithIdentifiers:", ids);
+        let ids = ns_array(&[ns(&note_id(id))]);
+        msg![(): center, "removeDeliveredNotificationsWithIdentifiers:", ids => Id];
+        msg![(): center, "removePendingNotificationRequestsWithIdentifiers:", ids => Id];
     }
     handle.send(Event::NotificationClosed { request: id });
 }

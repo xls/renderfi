@@ -162,7 +162,7 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
 - [ ] With Windows in dark mode ("Choose your default app mode"), the
       title bar is dark. Switch to light while the app runs: the title bar
       follows.
-- [ ] `Platform::appearance()` gives the right `scheme` and `accent`, and
+- [ ] `Platform::appearance()` gives the right `dark` and `accent`, and
       `reduced_motion` follows "Animation effects" (Accessibility, Visual
       effects), `high_contrast` follows a contrast theme. (Print it from a
       small test app; the apps do not use it yet.)

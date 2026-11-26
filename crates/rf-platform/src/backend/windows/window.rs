@@ -470,7 +470,7 @@ pub fn create(shared: &Rc<Shared>, id: WindowId, desc: &WindowDesc) -> Result<Bo
         AdjustWindowRectExForDpi(&mut rect, style, 0, ex_style, dpi);
         SetWindowPos(hwnd, 0, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
-        settings::set_dark_title_bar(hwnd, shared.settings.get().appearance.is_dark());
+        settings::set_dark_title_bar(hwnd, shared.settings.get().appearance.dark);
         // The input method is off until the app allows it.
         state.ime_associate(false);
         state.register_drop_target();

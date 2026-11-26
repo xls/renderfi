@@ -21,6 +21,8 @@ use crate::{Link, Options, Update};
 mod atspi;
 #[cfg(target_os = "windows")]
 mod uia;
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub(crate) fn start(options: Options, link: Link) -> Option<Box<dyn Fn(Update) + Send>> {
     #[cfg(target_os = "linux")]
@@ -31,7 +33,11 @@ pub(crate) fn start(options: Options, link: Link) -> Option<Box<dyn Fn(Update) +
     {
         uia::start(options, link)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::start(options, link)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         let _ = (options, link);
         None

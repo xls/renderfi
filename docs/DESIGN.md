@@ -380,8 +380,9 @@ and opening URLs and files with the default app.
   toasts are a TODO: they need an AppUserModelID with a Start menu
   shortcut and WinRT (`ToastNotificationManager`) by hand.
 - **macOS.** `NSOpenPanel`/`NSSavePanel` as sheets,
-  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through a
-  small Objective-C helper with a hand-made block ABI. Public APIs only;
+  `UNUserNotificationCenter` (needs a bundle), `NSWorkspace`, through
+  `rf-objc` (the one Objective-C helper of the repository; it also has the
+  hand-made block ABI). Public APIs only;
   panels give sandboxed apps access to the chosen files. Security-scoped
   bookmarks (to keep that access after a restart) are documented, not
   wrapped yet.
@@ -391,8 +392,12 @@ and opening URLs and files with the default app.
   sends its arguments and working folder and exits; the first gets
   `Event::Launch` (with the URLs and files found in the arguments). On
   macOS a bundle is single instance already: the platform layer's
-  application delegate passes `application:openURLs:` on with
-  `Handle::send(Event::Launch(..))`.
+  application delegate turns `application:openURLs:` and
+  `applicationShouldHandleReopen:hasVisibleWindows:` into
+  `rf_platform::AppEvent`s (`Platform::set_app_handler`; rf-platform does
+  not know rf-services), and `rf_app::wake_services` passes them on with
+  `Handle::send` as `Event::Launch(..)` and `Event::Reopen`. URLs that
+  arrive while the app still launches are kept until the handler is set.
 - **URL schemes and file types.** `register` is an explicit install
   helper: a `.desktop` file, `mimeapps.list` and a shared-mime-info
   package on Linux, keys under `HKCU\Software\Classes` on Windows, the
@@ -1026,11 +1031,11 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   `rf-platform/src/backend/{headless,wayland,x11,windows,macos,ios,android}`.
   Every backend implements the same private traits (`BackendImpl`,
   `WindowImpl`). One function picks the backend at start-up.
-- Adding an OS = one new gated module + one block in that function (the
-  checklist is below).
+- Adding an OS = one new gated module + one block in that function. The
+  checklist is below.
 - Code that needs no OS call lives outside the backend's folder, once, and
-  has unit tests that run on every OS: X keysyms (`keysym.rs`), Windows
-  virtual keys (`vkey.rs`), UTF-16 (`utf16.rs`), clipboard format choice
+  has unit tests that run on every OS: X keysyms (`keysym.rs`), characters
+  and Apple key codes (`keycode.rs`), Windows virtual keys (`vkey.rs`), UTF-16 (`utf16.rs`), clipboard format choice
   (`backend/clipboard.rs`), Windows clipboard data layouts
   (`backend/win_formats.rs`), the pre-edit event order (`backend/ime.rs`),
   redraw pacing (`backend/pacer.rs`), popup placement (`backend/popup.rs`).
@@ -1046,7 +1051,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   which need not be a whole logical size at a fractional scale. Apps use
   `physical_size()` and divide by the scale for layout.
 - **Appearance.** `Platform::appearance()` gives the desktop settings an app
-  should follow: dark or light, the accent color, reduced motion, high
+  should follow: dark mode, the accent color, reduced motion, high
   contrast. There is no event: when a setting changes, every window gets a
   `RedrawRequested`, and the app asks again when it draws (the same rule
   as `Window::subpixel()`). Backends keep the answer, so the call is
@@ -1054,8 +1059,9 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   `SystemParametersInfo`; re-read on `WM_SETTINGCHANGE`. Wayland and X11:
   the settings portal on the session bus (`rf-dbus`), read by one thread
   that starts at the first call and then sleeps until a setting changes;
-  `GTK_THEME` without a portal. Headless: `Platform::inject_appearance`.
-  `RF_COLOR_SCHEME` overrides dark or light.
+  `GTK_THEME` without a portal. macOS: `NSApplication.effectiveAppearance`.
+  Headless: `Platform::inject_appearance`. `RF_COLOR_SCHEME` overrides
+  dark or light.
 - Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time
   with `dlopen`, so a binary still runs headless on machines without them.
 - **Optional system libraries go through `rf-syslib`.** Each library is a
@@ -1082,42 +1088,64 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 - The core crates (rf-core, rf-layout, rf-text, rf-render, renderfi) have no
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
+- macOS is written this way (`backend/macos/`, AppKit through the
+  Objective-C runtime with our own `rf-objc`, public API only). How to
+  build, run and test it by hand: `docs/platforms/macos.md`.
 
-#### Adding a platform
+**Adding a platform: the checklist.** The macOS backend is the newest
+example of each step.
 
-1. `rf-platform/src/backend/<name>/mod.rs`: implement `BackendImpl` (the
-   connection: windows, `wait_events`, the waker, `appearance`) and
-   `WindowImpl` (one window). `headless.rs` is the smallest example,
-   `windows/` a full one with one file per topic. Add the gated `mod` and
-   one block in `backend::native`.
-2. Public names: a variant in `Backend` and in `RawHandle` (never gated),
-   and the backend's name for `RF_PLATFORM`.
-3. Events, with the same meaning as on the other backends:
-   - first `Resized`, then `RedrawRequested`, for a new window;
-   - logical pixels in events, the scale in `Resized`, the exact size in
-     `WindowImpl::physical_size` if the system counts in device pixels;
-   - `Key` (unshifted character, lowercase) and `Text` (typed characters,
-     no control codes) as two events; modifiers of the layout's AltGr key
-     are not `ctrl` + `alt`;
-   - wheel: `backend::WHEEL_NOTCH_PX` per notch, positive `dy` scrolls
-     content down;
-   - pre-edit and commit through `backend::ime::Preedit`;
-   - clipboard and drops through `backend::clipboard` (`pick`, `Answer`):
-     exactly one answer per request.
-4. Idle costs nothing: block in the system's wait call. Pace
-   `request_redraw` with the system's frame callback, or with
-   `backend::pacer::FramePacer` if it has none.
-5. `Waker::wake` works from any thread and is not lost when it comes
-   before the wait.
-6. A window stays safe to use after its `Platform` is dropped.
-7. Pure logic (tables, parsers, data layouts) goes outside the backend's
-   folder with unit tests.
-8. `rf-app`: the window handle in `Renderer::on_window` and
-   `parent_window`, and the renderer order in `RendererKind::order`.
-9. `rf-access/src/backend/`: a module with `start` (it may return `None`).
-10. `docs/platforms/<name>.md`: how to build, what is not done, and a
-    manual test checklist. A way to type-check from another OS
-    (`scripts/check_windows.sh` with `RF_CHECK_ONLY=1`).
+1. **The module.** `rf-platform/src/backend/<os>/` behind one
+   `#[cfg(target_os = "...")]` in `backend/mod.rs`. It implements
+   `BackendImpl` and `WindowImpl` and has a `connect()`. Add its block to
+   `backend::native`, and its variants to `Backend` and `RawHandle` (never
+   gated: every OS sees every variant).
+2. **Raw FFI in one place.** Declare the OS functions by hand in the
+   module's `ffi.rs`. Helpers that other crates need too go in a small
+   crate of their own (`rf-objc` for Apple: the Metal renderer and the
+   accessibility bridge use it as well).
+3. **The event loop contract.** `wait_events` blocks in the OS until an
+   event, the timeout or a wake-up: an idle app does no work. A `Waker`
+   works from any thread. A new window gets `Resized` (with the scale) and
+   `RedrawRequested` first. `RedrawRequested` comes at most once per screen
+   refresh (the system's frame callback, or `backend/pacer.rs` where it
+   has none). A scale change is a `Resized`. A window stays safe to use
+   after its `Platform` is dropped.
+4. **Input through the shared tables.** Keys: `keysym.rs` (X keysyms) or
+   `keycode.rs` (characters, Apple key codes); add a table there for a new
+   key code set, with tests. Characters are reported without modifiers
+   (`Char('1')` plus shift). Text comes as `Event::Text`, never as keys.
+   A layout's AltGr key is not `ctrl` + `alt`. One wheel notch is
+   `backend::WHEEL_NOTCH_PX`. Windows virtual keys are in `vkey.rs`.
+   The OS's shortcut modifier is `Modifiers::command()`.
+5. **Input methods.** Feed every IME update to `backend/ime.rs`
+   (`Preedit::update`), which makes the `ImePreedit` and `Text` events in
+   the same order on every OS. Place the candidate window from
+   `set_ime_cursor_area`.
+6. **Clipboard and drag and drop.** Map the OS's format names to MIME
+   types; `backend/clipboard.rs` picks formats and builds the answers
+   (`pick`, `Answer`). Every request gets exactly one answer.
+7. **Popups.** If the window system does not place popups itself, use
+   `backend/popup.rs` (`place_popup`). A popup with a grab closes on a
+   click elsewhere.
+8. **The look of the system.** `BackendImpl::appearance` (dark mode, accent
+   colour, reduced motion, high contrast), a redraw of every window when it
+   changes, and `WindowImpl::subpixel`.
+9. **Pixels.** `present` shows a CPU frame (the fallback always works).
+   If the system counts in device pixels, `WindowImpl::physical_size`
+   gives the exact size (Windows).
+   `raw_handle` gives the GPU backend what it needs; `rf-app` maps it to a
+   renderer in one place (`RendererKind::order` and `Renderer::on_window`).
+10. **The other crates with OS code.** `rf-term` (pty), `rf-access` (the
+    screen reader bridge, one module per OS in `backend/`), `fatmap-sys`
+    (the C build). Each has one gated module or branch per OS.
+11. **Check it without the OS.** `RF_CHECK_ONLY=1` skips the C build, so
+    `cargo check --target <triple>` type-checks the backend on any machine
+    (`scripts/check-apple.sh` does it for macOS, `scripts/check_windows.sh`
+    for Windows). Keep clippy clean for the target too.
+12. **Docs.** `docs/platforms/<os>.md`: how to build and run, what is not
+    done, and a manual test list for things a machine cannot check (IME,
+    screens with different scales, the look of the system).
 
 ### 6.1.1 Data between apps, and several windows
 
@@ -1544,6 +1572,10 @@ and layout pass over the row nodes, which incremental layout will cut.
   link: for `cargo check` and `cargo clippy` of a target that this machine
   has no C compiler for. `scripts/check_windows.sh` uses it to type-check
   the Windows code from Linux or macOS.
+  Apple clang on macOS (arm64 and x86_64) is the GNU style.
+  `scripts/check-apple.sh` does the same for the macOS code.
+- macOS: see `docs/platforms/macos.md`. Windows: see
+  `docs/platforms/windows.md`.
 - `scripts/build_c_example.sh` and `scripts/build_cpp_example.sh` build and run
   the C and C++ examples against `librenderfi_c.a`; `examples/python/hello.py`
   uses the generated Python binding.

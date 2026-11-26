@@ -142,6 +142,7 @@ version = "0.1.0"
 name = "rf-http"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-syslib",
 ]
 
@@ -172,6 +173,7 @@ name = "rf-metal"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-objc",
  "rf-render",
  "rf-text",
  "rf-timeline",
@@ -180,10 +182,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-objc"
+version = "0.1.0"
+
+[[package]]
 name = "rf-platform"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-objc",
  "rf-util",
 ]
 
@@ -213,6 +220,7 @@ name = "rf-services"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-objc",
 ]
 
 [[package]]

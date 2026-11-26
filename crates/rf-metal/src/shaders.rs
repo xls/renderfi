@@ -14,7 +14,7 @@
 //! between this backend and the others; it has no effect on metallibs.
 
 use crate::mtl::{Error, Gpu, made};
-use crate::objc::{Id, NIL, Obj, class, msg, nsstring};
+use rf_objc::{Id, NIL, Obj, class, msg, nsstring};
 use std::sync::Mutex;
 
 /// The shader libraries. The three UI ones are variants of one source

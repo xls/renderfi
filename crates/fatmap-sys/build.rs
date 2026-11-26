@@ -3,7 +3,8 @@
 //!
 //! Two command line styles are handled (see [`Style`]):
 //!
-//! - GNU (`cc`, `gcc`, `clang`) with `ar`: Linux, macOS, MinGW.
+//! - GNU (`cc`, `gcc`, `clang`) with `ar`: Linux, MinGW, and Apple clang on
+//!   macOS (arm64 and x86_64; fatmap supports macOS 11 and later).
 //! - MSVC (`clang-cl` or `cl`) with `llvm-lib` or `lib`: the Rust
 //!   `*-windows-msvc` targets. `clang-cl` is used when it is on `PATH`
 //!   (it finds Visual Studio's headers by itself, and its C11 support is
@@ -82,6 +83,19 @@ fn main() {
         common.push(format!("--target={target}"));
     }
     let simd = |level: Simd| style.simd_flags(level, &arch);
+
+    if os == "macos" {
+        // Apple clang (`cc` on a Mac) builds for the host CPU unless told
+        // otherwise: name the target's CPU, so a cross build (x86_64 on
+        // Apple silicon) works. The deployment target must match the one
+        // rustc links with, or the linker warns about newer objects.
+        let apple_arch = if arch == "aarch64" { "arm64" } else { arch.as_str() };
+        common.push("-arch".into());
+        common.push(apple_arch.into());
+        let min = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".into());
+        common.push(format!("-mmacosx-version-min={min}"));
+        println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    }
 
     // (file, extra flags)
     let mut units: Vec<(&str, Vec<String>)> = Vec::new();

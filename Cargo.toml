@@ -17,6 +17,7 @@ members = [
     "crates/rf-markdown",
     "crates/rf-timeline",
     "crates/rf-markup",
+    "crates/rf-objc",
     "crates/rf-platform",
     "crates/rf-svg",
     "crates/rf-image",
