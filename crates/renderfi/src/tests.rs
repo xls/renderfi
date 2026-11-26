@@ -2199,3 +2199,42 @@ fn state_changes_restyle_only_what_rules_can_affect_but_still_apply() {
     assert_eq!(s.pixel(5, 5), 0xFF00_0000);
     assert_ne!(s.pixel(5, 25), 0xFF00_FF00);
 }
+
+#[test]
+fn setting_the_text_of_the_edited_field_keeps_the_caret_inside() {
+    for tag in ["input", "textarea"] {
+        let mut ui = Ui::new();
+        let root = ui.load_markup(&format!(r#"<box><{tag} id="f" style="width: 100; height: 40"/></box>"#)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(200.0, 100.0);
+        let f = ui.find("f").unwrap();
+        ui.focus(Some(f));
+        ui.input(Input::Text("hello".into()));
+        // the app clears the field while the user is typing in it
+        ui.set(f, atoms::TEXT, "").unwrap();
+        ui.input(Input::Text("again".into()));
+        assert_eq!(ui.get(f, atoms::TEXT).unwrap().as_str(), Some("again"), "{tag}");
+        // and shortens it
+        ui.set(f, atoms::TEXT, "ab").unwrap();
+        ui.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+        assert_eq!(ui.get(f, atoms::TEXT).unwrap().as_str(), Some("a"), "{tag}");
+        ui.update(200.0, 100.0);
+        ui.render(200, 100, 1.0);
+    }
+}
+
+#[test]
+fn css_variables_can_be_read_by_code() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let child = ui.add(Some(root), "box", "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_stylesheet("theme", ":root { --base: #102030; --accent: var(--base) } box box { --local: 4 }").unwrap();
+    assert_eq!(ui.css_var(child, "--accent"), None); // no update yet
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.css_var(root, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--local"), Some("4"));
+    assert_eq!(ui.css_var(root, "--local"), None);
+    assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
+}

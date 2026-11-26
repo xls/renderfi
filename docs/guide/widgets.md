@@ -308,6 +308,170 @@ pub fn set_frame(ui: &mut Ui, frame: f64) {
 }
 ```
 
+## tree-view
+
+An outliner like Blender's: a tree of items that is fast with 100 000 items. Only the rows on screen are nodes (a small pool that moves while you scroll), so a tree of 100 000 items has as many nodes as one of 100.
+
+```html
+<tree-view id="outliner" row-height="22" indent="16" filter=""
+           on-change="tree.select" on-move="tree.move" on-rename="tree.rename"
+           on-toggle="tree.toggle" on-context-menu="tree.menu" style="height: 220"/>
+```
+
+| attribute | default | meaning |
+|---|---|---|
+| `row-height` | 20 | height of every row |
+| `indent` | 16 | indent per level |
+| `filter` | empty | show only items whose label contains this text (any case), with their parents |
+| `on-change` | | action when the selection or the active item changes (`change`) |
+| `on-toggle` | | a toggle icon was switched (`toggle`) |
+| `on-rename` | | an item was renamed (`rename`) |
+| `on-move` | | items were dropped (`move`). The app applies the move |
+| `on-context-menu` | | a right click (`context-menu`): open a menu at the action's `x`, `y` |
+
+**The model.** The items live in a `TreeModel` that you own and give to the view with `widgets.set_tree_model(&mut ui, tree, model)`. Change it later through `widgets.tree_model_mut(tree)`: the view follows at the next `widgets.frame`. `tree_model(tree)` reads it, `tree_visible(tree)` lists the rows in order.
+
+| `TreeModel` | what it does |
+|---|---|
+| `TreeModel::new()`, `with_toggles(vec![Toggle::visible(), Toggle::lock(), Toggle::new(name, on_icon, off_icon)])` | a model, with icons at the right of every row that switch a flag |
+| `add(parent, label)`, `add_with_icon(parent, label, svg_name)` | add an item as the last child (`None`: a root). Returns its `ItemId` |
+| `remove(id)` | remove an item and everything inside it |
+| `item(id)`, `item_mut(id)` | read it, or change `label`, `icon`, `expanded`, `flags` and `data` (a number of yours, like an object id) |
+| `roots()`, `children_of(parent)`, `parent(id)`, `depth(id)`, `preorder()`, `len()` | read the structure |
+| `set_expanded(id, on)`, `set_expanded_all(id, on)` | open or close one item, or a whole subtree |
+| `selected()`, `is_selected(id)`, `set_selected(id, on)`, `select_only(id)`, `clear_selection()`, `active()`, `set_active(id)` | the selection and the active item |
+| `flag(id, toggle)`, `set_flag(id, toggle, on)` | the state of a toggle |
+| `apply_move(&TreeMove)`, `can_move(&TreeMove)` | do a move asked by the view. False (and nothing changes) if the target is inside a moved item |
+
+**What the user can do.**
+
+- Click selects, Ctrl+click adds or removes, Shift+click selects a range.
+- Click the twirl (arrow) to open or close. Shift+click does the whole subtree.
+- Keys: Up/Down, Home/End, PageUp/PageDown (Shift extends the selection, Ctrl moves without selecting, Space then selects). Left closes or goes to the parent, Right opens or goes to the first child. Ctrl+A selects all. Typing letters finds the next item that starts with them.
+- Double-click or F2 renames in place. Enter keeps the name, Escape throws it away.
+- Drag items above, below or into another item. A line or a highlight shows where they go, a closed item opens when the pointer rests on it, and the view scrolls near its edges.
+- The toggle icons switch a flag of the row.
+
+**Events.** The view changes selection, open state, toggles and labels in its own model, and sends the action named by the attribute. `widgets.tree_event(tree)` tells the details while you handle the action:
+
+| `TreeEvent` | meaning |
+|---|---|
+| `Select` | the selection or the active item changed: read them from the model |
+| `Toggle { item, toggle, on }` | toggle `toggle` of `item` is now `on` |
+| `Rename { item, old }` | `item` has its new label. `old` was the label before |
+| `Move(TreeMove)` | items were dropped (`items`, `target`, `position`: `Before`, `After` or `Into`). **Nothing changed yet**: call `model.apply_move(&m)` |
+| `ContextMenu { item }` | a right click, on an item (now selected) or on empty space |
+
+Style it with CSS: `tree-body`, `tree-row` (classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`), `tree-indent`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-toggle` (class `off`), `tree-drop-line`, `tree-rename`. Rows have the role `treeitem` with `level`, `expanded` and `selected`. Register item icons with `ui.add_svg`.
+
+```rust
+// from: crates/renderfi/examples/guide_tree.rs#tree-view
+const OUTLINER: &str = r##"
+<box class="app">
+  <input id="filter" class="field" placeholder="Filter..." on-change="tree.filter"/>
+  <tree-view id="outliner" class="card grow" row-height="22" indent="16"
+             on-change="tree.select" on-move="tree.move" on-rename="tree.rename"
+             on-toggle="tree.toggle" on-context-menu="tree.menu"/>
+  <context-menu id="tree-menu">
+    <menu-item on-click="tree.delete">Delete</menu-item>
+  </context-menu>
+  <text class="muted" text={tree.status}/>
+</box>"##;
+
+/// The items live in a model that you own. Rows have labels, icons, an open
+/// state, two toggle icons (the eye and the lock) and a `data` number of
+/// your own, for example an index into your scene.
+pub fn scene_model() -> TreeModel {
+    let mut model = TreeModel::with_toggles(vec![Toggle::visible(), Toggle::lock()]);
+    let scene = model.add(None, "Scene");
+    model.add(Some(scene), "Camera");
+    model.add(Some(scene), "Light");
+    let cube = model.add(Some(scene), "Cube");
+    model.add(Some(cube), "Bevel");
+    model.add(Some(scene), "Suzanne");
+    model.set_expanded(scene, true);
+    model.set_expanded(cube, true);
+    for id in model.preorder() {
+        model.set_flag(id, 0, true); // everything is visible
+    }
+    model
+}
+
+/// Call it for every action. The tree changes its own model for selection,
+/// open state, toggles and renaming. A move it only asks for: you apply it.
+pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action) {
+    match &*a.name {
+        "tree.filter" => {
+            let text = ui.get(a.node, renderfi::atoms::TEXT).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            ui.set(tree, "filter", text).unwrap(); // only matching items and their parents show
+        }
+        "tree.move" => {
+            if let Some(TreeEvent::Move(m)) = widgets.tree_event(tree).cloned() {
+                widgets.tree_model_mut(tree).unwrap().apply_move(&m); // false: not allowed (into itself)
+            }
+        }
+        "tree.menu" => {
+            let menu = ui.find("tree-menu").unwrap();
+            widgets.open_context_menu(ui, menu, a.x, a.y).unwrap();
+        }
+        "tree.delete" => {
+            let model = widgets.tree_model_mut(tree).unwrap();
+            for id in model.selected() {
+                if model.contains(id) {
+                    model.remove(id); // and everything inside it
+                }
+            }
+        }
+        _ => {}
+    }
+    // after any action: show what is selected
+    let model = widgets.tree_model(tree).unwrap();
+    let names: Vec<&str> = model.selected().iter().map(|&i| model.item(i).label.as_str()).collect();
+    ui.set_data("tree.status", format!("selected: {}", names.join(", ")));
+}
+```
+
+## Your own widget types
+
+A widget is a node type: new properties, plus new defaults for the base type's properties (size, look, cursor, role, **handlers**). Register it with `ctx.add_type(name, base, doc, defaults, props)`. After that markup can use it by name, CSS can still change every default, and its events come back as actions like those of any node. The engine reads type defaults everywhere, so you set a handler once and not on every node. From C the same is `rfRegisterType`.
+
+```rust
+// from: crates/renderfi/examples/guide_widgets.rs#custom-widget
+/// Your own widget type: a `box` with a `value` property and defaults for its size, look, cursor
+/// and handler. Markup can use it by name, CSS can still change every default, and its events come
+/// back as actions like those of any node. (From C: `rfRegisterType`.)
+pub fn register_knob(ui: &mut Ui) -> Result<(), renderfi::Error> {
+    let value = PropDesc { name: "value".into(), kind: Kind::Float, default: Value::Float(0.5), flags: flags::PAINT, doc: "0 to 1".into() };
+    let defaults: [(&str, Value); 6] = [
+        ("width", "24px".into()),
+        ("height", "24px".into()),
+        ("border-radius", "12".into()),
+        ("background-color", "#4a8cff".into()),
+        ("on-drag", "knob.turn".into()), // a default handler: every knob sends this action when dragged
+        ("role", "slider".into()),
+    ];
+    ui.context_mut().add_type("knob", "box", "A round knob you drag up and down.", &defaults, vec![value])?;
+    Ok(())
+}
+
+/// The app turns the value. The knob has no code of its own: it is a node type.
+pub fn knob_action(ui: &mut Ui, a: &renderfi::Action, start: &mut f32) {
+    if &*a.name != "knob.turn" {
+        return;
+    }
+    if a.event == "drag-start" {
+        *start = ui.get(a.node, "value").ok().and_then(|v| v.as_f32()).unwrap_or(0.5);
+    }
+    let v = (*start - a.dy * 0.01).clamp(0.0, 1.0);
+    ui.set(a.node, "value", v).unwrap();
+    ui.set(a.node, "opacity", 0.3 + 0.7 * v).unwrap(); // show it
+}
+```
+
+- `ctx.derive_type(name, base, doc, defaults)` is the short form without new properties.
+- Parts a widget needs (a thumb, a label) are child nodes: build them when your code first sees the widget (as `Widgets::frame` does for the built-in ones), keep them in sync with its properties, and give them types too.
+- For widgets with a lot of content, keep few nodes: pool rows like the tree-view does, or draw with a `canvas`.
+
 ## Styling widgets
 
 The widgets set only what they need to work. `STYLE` is the default look. Change it with CSS on the types and parts:

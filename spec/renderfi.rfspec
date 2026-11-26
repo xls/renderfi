@@ -496,6 +496,14 @@ fn rfRenderNodeToTarget -> RfResult thread=owner "Draw a node and its subtree in
   in uint32_t clearColor "Background of the target, straight alpha 0xAARRGGBB."
 end
 
+fn rfLoadImage -> RfResult thread=owner "Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const uint8_t* pBytes len=byteCount "The whole file."
+  in size_t byteCount ""
+end
+
 fn rfSetDrawing -> RfResult thread=owner "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."
   in RfContext context ""
   in const char* name len=nameLength ""

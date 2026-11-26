@@ -134,7 +134,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `font-family` | `sans`, `mono` | `sans` | yes |
 | `line-height` | a multiple of `font-size`, like `1.25` (not pixels) | `1.25` | yes |
 | `text-align` | `start`, `center`, `end` | `start` | yes |
-| `white-space` | `normal`, `nowrap` | `normal` | yes |
+| `white-space` | `normal` (wrap to the width), `nowrap` (one line), `pre` (break only at line breaks in the text; in a `textarea` it also keeps each line on one line) | `normal` | yes |
 
 ### Identity, input and motion
 

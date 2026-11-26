@@ -21,7 +21,14 @@ RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference re
 cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
 cargo run --release -p renderfi --example viewport3d    # a CPU 3D view inside a UI -> out/viewport3d.png
 cargo run --release -p rf-platform --example window     # raw window + input test
+cargo run --release -p vterm                            # a terminal emulator running your shell
+cargo run --release -p vterm --example headless         # PNGs of canned terminal output -> out/vterm.png
+cargo run --release -p vterm --example bench            # frame cost of 200x60 full-screen updates
 ```
+
+In vterm: drag to select, **Ctrl+Shift+C** / **Ctrl+Shift+V** copy and
+paste, the wheel and **Shift+PageUp/PageDown** scroll the history. The theme
+(palette included) is `apps/vterm/theme.css`.
 
 In the modeler:
 - Hover and click buttons, tools, outliner rows and keyframes.
@@ -89,6 +96,9 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
 | `crates/rf-widgets` | reusable widgets on the public API: docking (tabs, drag-to-dock, splits, save/restore), select, menus, checkbox, toggle, slider, number field, colour picker, tooltip |
 | `apps/modeler` | the modeler demo app |
+| `crates/rf-term` | terminal emulation: VT parser, screen model, key encoding, Linux pty |
+| `crates/rf-app` | glue for apps in a native window: Vulkan with CPU fallback, input mapping |
+| `apps/vterm` | a terminal emulator on renderfi (one text node per row, spans per color run) |
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
 | `crates/rf-capi` | C ABI (`librenderfi_c`), signatures checked against the spec at compile time |
@@ -103,6 +113,22 @@ There are no third-party Rust crates in the dependency graph.
 the same size only repaints: a 3D view can send a new frame every frame.
 `rf_render::soft3d::Soft3d` renders lit meshes on the CPU (fatmap's fm3d) for
 such a view; GPU 3D views will use the same node.
+
+## Image files
+
+`Ui::load_image(name, bytes)` and `Ui::load_image_file(name, path)` decode
+an image file and show it in `<image src="name"/>` (C: `rfLoadImage`).
+`load_image_async` / `load_image_file_async` decode on worker threads; the
+image appears at the next `update`. Errors are returned and also reported by
+`take_warnings`.
+
+The decoders are in `rf-image` (no dependencies): PNG, JPEG (baseline,
+progressive, lossless), BMP, ICO, TGA, QOI, PSD, HDR and DDS. Each format is
+a `DecoderProvider`; apps add their own with
+`ui.decoders_mut().add_decoder_first(...)`. A 4000 x 3000 JPEG decodes in
+about 55 ms (progressive: about 170 ms).
+
+    cargo run --release -p renderfi --example photo -- path/to/file.jpg
 
 ## License
 

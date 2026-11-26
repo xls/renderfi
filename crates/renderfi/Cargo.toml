@@ -18,10 +18,12 @@ rf-text = { path = "../rf-text" }
 rf-render = { path = "../rf-render" }
 rf-markup = { path = "../rf-markup" }
 rf-svg = { path = "../rf-svg" }
+rf-image = { path = "../rf-image" }
 
 [dev-dependencies]
 # The modeler (tests, examples) uses the dock widget.
 rf-widgets = { path = "../rf-widgets" }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
+rf-app = { path = "../rf-app" }
 rf-vulkan = { path = "../rf-vulkan" }

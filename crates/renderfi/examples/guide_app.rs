@@ -10,9 +10,9 @@
 mod common;
 
 use common::base_ui;
-use renderfi::{Action, Input, Key, Modifiers, PointerButton, Row, Surface, Ui, Value, atoms};
+use renderfi::{Action, Input, Row, Ui, Value, atoms};
+use rf_app::{Renderer, cursor_icon, map_button, map_key, map_mods};
 use rf_platform as pf;
-use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use rf_widgets::Widgets;
 use std::time::Duration;
 
@@ -33,113 +33,6 @@ const NOTES: &str = r##"
   <checkbox id="shout" on-change="shout">Shout</checkbox>
   <text class="muted" text={status}/>
 </box>"##;
-// endregion
-
-// region: renderer
-/// The GPU renderer, or the CPU one when there is no Vulkan (or `RF_RENDERER=cpu`).
-pub enum Renderer {
-    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
-    Cpu { surface: Surface },
-}
-
-impl Renderer {
-    pub fn new(window: &pf::Window) -> Renderer {
-        let cpu = || Renderer::Cpu { surface: Surface::new(1, 1) };
-        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") || matches!(window.raw_handle(), pf::RawHandle::Headless) {
-            return cpu();
-        }
-        let mut gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
-            Ok(gpu) => Box::new(gpu),
-            Err(e) => {
-                eprintln!("Vulkan is not available ({e}); using the CPU renderer");
-                return cpu();
-            }
-        };
-        let target = match window.raw_handle() {
-            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
-            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
-            pf::RawHandle::Headless => unreachable!("handled above"),
-        };
-        match target {
-            Ok(target) => Renderer::Gpu { gpu, target },
-            Err(e) => {
-                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
-                cpu()
-            }
-        }
-    }
-
-    pub fn name(&self) -> String {
-        match self {
-            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
-            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
-        }
-    }
-
-    /// Draw one frame of `ui` into the window. `pw`, `ph`: the window's size in device pixels.
-    pub fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
-        match self {
-            Renderer::Gpu { gpu, target } => {
-                ui.set_pixel_scale(scale);
-                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
-                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
-            }
-            Renderer::Cpu { surface } => {
-                if (surface.width(), surface.height()) != (pw, ph) {
-                    *surface = Surface::new(pw.max(1), ph.max(1));
-                }
-                ui.render_into(surface, scale);
-                let (pixels, stride) = surface.pixels();
-                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
-            }
-        }
-    }
-}
-// endregion
-
-// region: input-map
-pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl, alt: m.alt, logo: m.logo }
-}
-
-/// Keys the UI knows. Others (Shift alone, Insert...) are not sent.
-pub fn map_key(k: &pf::Key) -> Option<Key> {
-    Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
-        pf::Key::Space => Key::Char(' '),
-        pf::Key::Enter => Key::Enter,
-        pf::Key::Tab => Key::Tab,
-        pf::Key::Backspace => Key::Backspace,
-        pf::Key::Delete => Key::Delete,
-        pf::Key::Escape => Key::Escape,
-        pf::Key::Left => Key::Left,
-        pf::Key::Right => Key::Right,
-        pf::Key::Up => Key::Up,
-        pf::Key::Down => Key::Down,
-        pf::Key::Home => Key::Home,
-        pf::Key::End => Key::End,
-        pf::Key::PageUp => Key::PageUp,
-        pf::Key::PageDown => Key::PageDown,
-        pf::Key::F(n) => Key::F(*n),
-        _ => return None,
-    })
-}
-
-/// The `cursor` of the hovered node as a window cursor.
-pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
-    match ui.context().atom_name(ui.cursor()).as_deref().unwrap_or("default") {
-        "pointer" => pf::CursorIcon::Pointer,
-        "text" => pf::CursorIcon::Text,
-        "move" => pf::CursorIcon::Move,
-        "ew-resize" => pf::CursorIcon::ResizeHorizontal,
-        "ns-resize" => pf::CursorIcon::ResizeVertical,
-        "grab" => pf::CursorIcon::Grab,
-        "grabbing" => pf::CursorIcon::Grabbing,
-        "not-allowed" => pf::CursorIcon::NotAllowed,
-        "crosshair" => pf::CursorIcon::Crosshair,
-        _ => pf::CursorIcon::Default,
-    }
-}
 // endregion
 
 // region: app
@@ -180,9 +73,7 @@ impl App {
                 };
                 if !text.is_empty() {
                     self.notes.push(if self.shout { text.to_uppercase() } else { text });
-                    // Clear the field. start_edit puts the caret back to the start of the new text.
-                    self.ui.set(a.node, atoms::TEXT, "").unwrap();
-                    self.ui.start_edit(a.node);
+                    self.ui.set(a.node, atoms::TEXT, "").unwrap(); // clear the field; the caret follows
                     self.show_notes();
                 }
             }
@@ -205,12 +96,7 @@ impl App {
             pf::Event::PointerMoved { x, y, .. } => self.widgets.input(ui, Input::PointerMove { x, y }),
             pf::Event::PointerLeft { .. } => self.widgets.input(ui, Input::PointerLeave),
             pf::Event::PointerButton { x, y, button, pressed, mods, .. } => {
-                let button = match button {
-                    pf::MouseButton::Left => PointerButton::Primary,
-                    pf::MouseButton::Right => PointerButton::Secondary,
-                    pf::MouseButton::Middle => PointerButton::Middle,
-                    pf::MouseButton::Other(n) => PointerButton::Other(n),
-                };
+                let button = map_button(button);
                 let event = if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } };
                 self.widgets.input(ui, event)
             }

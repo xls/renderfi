@@ -30,7 +30,9 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | properties | `rfSetProperty` (a null-typed value resets it), `rfGetProperty` |
 | markup and style | `rfLoadMarkup`, `rfSetStylesheet`, `rfSetLanguageText`, `rfAddSvg` |
 | data | `rfSetData`, `rfSetList`, `rfBind` |
-| pictures | `rfSetImage`, `rfSetDrawing` |
+| pictures | `rfSetImage`, `rfLoadImage` (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS), `rfSetDrawing` |
+| render targets | `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget`, `rfRenderNodeToTarget` |
+| your own types | `rfRegisterType` (a widget type for markup, with new properties and defaults) |
 | frames | `rfUpdate`, `rfGetLayout`, `rfRenderToPng` |
 | input | `rfInput`, `rfNextAction`, `rfFocus`, `rfGetImeArea` |
 | debugging | `rfDumpTree`, `rfDumpAccessibility`, `rfSetDebugOverlay`, `rfGetLastError` |
@@ -38,7 +40,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 
 What it does **not** have yet:
 
-- The widgets and docking (`select`, `slider`, `dock`...) are Rust crates. They are not registered in a C context.
+- The widgets and docking (`select`, `slider`, `dock`...) are Rust crates. They are not registered in a C context. You can register **your own** widget types with `rfRegisterType`.
 - A window and a GPU renderer. From C you render to a PNG, or you take over drawing in your host. A native window comes from the host app.
 - A way to find a node by `id`. Markup gives you only the root handle. Keep the handles of nodes you create with `rfCreateNode`, or use `RfAction.node` and `RfAction.target`, which name the nodes that were hit.
 - Classes have no function of their own: `rfSetProperty(ctx, node, atom("class"), "a b")`.
@@ -219,6 +221,63 @@ static void* worker(void* p) {
     return r == RF_QUEUED ? p : NULL;
 }
 ```
+
+Render targets, image files and your own widget type:
+
+```c
+// from: examples/c/guide.c#c-more
+/* A render target: a texture that <image src="thumb"/> shows. The node is drawn into it (UI to texture)
+   before the next frame. Sizes are in device pixels. */
+static int thumbnail(RfContext ctx, RfNode node) {
+    CHECK(rfCreateTarget(ctx, "thumb", 5, 160, 100));
+    CHECK(rfRenderNodeToTarget(ctx, "thumb", 5, node, 1.0f, 0xFF000000u));
+    return 0;
+}
+
+/* Decode an image file you have in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in
+   <image src="name"/>. RF_ERROR_PARSE on a bad file: rfGetLastError has the reason. */
+static int load_image_file(RfContext ctx, const char* name, const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return 1;
+    static unsigned char buf[1 << 20];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    CHECK(rfLoadImage(ctx, name, strlen(name), buf, n));
+    return 0;
+}
+
+/* Your own widget type, usable in markup by name: a "knob" with a value property, defaults for the
+   base type (size, look, a drag handler) and a role. Its events come back as actions. */
+static int register_knob(RfContext ctx) {
+    RfPropertyDesc props[1]; memset(props, 0, sizeof props);
+    props[0].name = "value"; props[0].nameLength = 5;
+    props[0].valueType = RF_VALUE_TYPE_FLOAT;
+    props[0].flags = RF_PROPERTY_PAINT_BIT;
+    props[0].defaultValue.type = RF_VALUE_TYPE_FLOAT; props[0].defaultValue.number[0] = 0.5;
+    props[0].doc = "0 to 1"; props[0].docLength = 6;
+
+    const char* defaults[][2] = { { "width", "24px" }, { "height", "24px" }, { "border-radius", "12" },
+                                  { "background-color", "#4a8cff" }, { "on-drag", "knob.turn" }, { "role", "slider" } };
+    RfField fields[6];
+    for (int i = 0; i < 6; i++) { /* a string default is parsed like CSS text */
+        memset(&fields[i], 0, sizeof fields[i]);
+        fields[i].name = defaults[i][0]; fields[i].nameLength = strlen(defaults[i][0]);
+        fields[i].value = string_value(defaults[i][1]);
+    }
+    RfTypeCreateInfo info; memset(&info, 0, sizeof info);
+    info.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
+    info.name = "knob"; info.nameLength = 4;
+    info.base = "box"; info.baseLength = 3;
+    info.doc = "A round knob."; info.docLength = 13;
+    info.pProperties = props; info.propertyCount = 1;
+    info.pDefaults = fields; info.defaultCount = 6;
+    RfTypeId type;
+    CHECK(rfRegisterType(ctx, &info, &type));
+    return 0;
+}
+```
+
+The keys are `RfKey` values; `RF_KEY_FUNCTION` is a function key (F1 to F24), with its number in `character`.
 
 Build and run: `scripts/check_guide.sh`, or by hand:
 

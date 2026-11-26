@@ -1,0 +1,13 @@
+[package]
+name = "vterm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A terminal emulator on renderfi"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-term = { path = "../../crates/rf-term" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }

@@ -6,7 +6,7 @@
 mod common;
 
 use common::{Harness, base_ui};
-use renderfi::{Action, Key, NodeId, PointerButton, Row, Ui, Value, atoms};
+use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Row, Ui, Value, atoms};
 use rf_widgets::{check, color, number, select, slider};
 
 pub fn main() {
@@ -14,6 +14,7 @@ pub fn main() {
     validation();
     search_list();
     master_detail();
+    notes_editor();
 }
 
 // region: settings
@@ -321,4 +322,65 @@ fn master_detail() {
     h.frame();
     assert_eq!(h.ui.data("detail.name"), Some(&Value::from("Grace Hopper")));
     h.png("master-detail");
+}
+
+// region: notes-editor
+const NOTES_EDITOR: &str = r##"
+<box class="app">
+  <style>
+    textarea { padding: 8 10; border-radius: 6; background-color: var(--field); border-width: 1; border-color: var(--line); cursor: text }
+    textarea:focus { border-color: var(--accent) }
+    .code { font-family: mono; font-size: 12; white-space: pre }
+  </style>
+  <text class="title">Notes</text>
+  <textarea id="notes" style="height: 110" placeholder="Write something" on-change="notes.edit" on-submit="notes.save"/>
+  <text class="muted">A code field: Tab types a tab, lines do not wrap.</text>
+  <textarea id="code" class="code" style="height: 70" tab-inserts/>
+  <text class="muted" text={notes.status}/>
+</box>"##;
+
+/// A textarea is an `input` with many lines. Its `text` is the whole text with `\n` line breaks.
+/// Enter makes a new line and Ctrl+Enter sends `on-submit`. Up/Down, Home/End, PageUp/PageDown,
+/// Ctrl+arrows (by word), double and triple click, and Ctrl+Z / Ctrl+Y (undo, redo) work.
+/// It does not grow with its text: give it a height. `tab-inserts` makes Tab type a tab
+/// (Escape, then Tab, still leaves the field). `white-space: pre` keeps each line on one line.
+/// Returns the text when the user pressed Ctrl+Enter.
+pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
+    let text = input_text(ui, a.node);
+    match &*a.name {
+        "notes.edit" => {
+            ui.set_data("notes.status", format!("{} lines, {} characters", text.lines().count().max(1), text.chars().count()));
+            None
+        }
+        "notes.save" => Some(text),
+        _ => None,
+    }
+}
+// endregion
+
+fn notes_editor() {
+    let mut h = Harness::new(base_ui(), NOTES_EDITOR, (520.0, 330.0));
+    h.ui.set_data("notes.status", "0 lines");
+    let notes = h.ui.find("notes").unwrap();
+    h.ui.set(notes, "text", "Shopping\n- oat milk\n- bread").unwrap(); // set the whole text from code
+    h.frame();
+    h.ui.focus(Some(notes));
+    let (none, ctrl) = (Modifiers::default(), Modifiers { ctrl: true, ..Modifiers::default() });
+    h.press(Key::End, ctrl); // the end of the text
+    let mut saved = None;
+    for a in h.press(Key::Enter, none).into_iter().chain(h.input(Input::Text("- coffee".into()))) {
+        notes_action(&mut h.ui, &a);
+    }
+    assert_eq!(input_text(&h.ui, notes), "Shopping\n- oat milk\n- bread\n- coffee");
+    for a in h.press(Key::Char('z'), ctrl) {
+        notes_action(&mut h.ui, &a); // undo: the typing run, then the line break, are separate steps
+    }
+    assert_eq!(input_text(&h.ui, notes), "Shopping\n- oat milk\n- bread\n");
+    for a in h.press(Key::Enter, ctrl) {
+        saved = saved.or(notes_action(&mut h.ui, &a));
+    }
+    assert_eq!(saved.as_deref(), Some("Shopping\n- oat milk\n- bread\n"));
+    let code = h.ui.find("code").unwrap();
+    h.ui.set(code, "text", "fn main() {\n\tprintln!(\"a very long line that does not wrap because white-space is pre\");\n}").unwrap();
+    h.png("notes-editor");
 }

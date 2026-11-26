@@ -113,6 +113,10 @@ pub fn classes_and_stylesheets() {
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme", "app"]);
     assert!(ui.set_stylesheet("app", ".a { color: ").is_err()); // nothing changes on errors
     ui.remove_stylesheet("app");
+    ui.update(200.0, 100.0);
+    // a variable in effect at a node, as text: for code that draws with theme colors
+    assert_eq!(ui.css_var(root, "--accent"), Some("#ffa040"));
+    assert_eq!(ui.css_var(root, "--missing"), None);
 
     // icons for <svg src="name"/>, and a language for text-key
     ui.add_svg("dot", r#"<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg>"#).unwrap();

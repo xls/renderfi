@@ -279,26 +279,6 @@ pub fn stylesheet_errors_change_nothing() {
 | letters are typed twice, or shortcuts type text | send `Text` only to a text field (`ui.editing().is_some()`), and shortcuts as `Key` only when no field is edited |
 | a click does not focus | only nodes with `on-click`, `on-key`, `focusable`, or inputs take focus |
 | a hidden dialog closes things | a node with `on-dismiss` gets an action for every outside press even when hidden. Create it when it opens, destroy it when it closes |
-| a panic about a byte index after clearing an input | when you set the `text` of the input being edited, call `ui.start_edit(node)` after it |
-
-```rust
-// from: crates/renderfi/examples/guide_trouble.rs#trouble-clear-field
-/// Clearing the text of the field the user is typing in: tell the editor with `start_edit`,
-/// so its caret goes to the end of the new text.
-pub fn typing_after_clearing_a_field() {
-    let mut ui = Ui::new();
-    let root = ui.load_markup(r#"<box><input id="field" style="width: 120; height: 20"/></box>"#).unwrap();
-    ui.set_root(root).unwrap();
-    ui.update(200.0, 100.0);
-    let field = ui.find("field").unwrap();
-    ui.focus(Some(field));
-    ui.input(Input::Text("hello".into()));
-    ui.set(field, atoms::TEXT, "").unwrap();
-    ui.start_edit(field); // without this the caret stays at 5, past the end of ""
-    ui.input(Input::Text("again".into()));
-    assert_eq!(ui.get(field, atoms::TEXT).unwrap().as_str(), Some("again"));
-}
-```
 
 ## Errors in code
 

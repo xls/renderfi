@@ -368,6 +368,7 @@ typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* na
 typedef RfResult (RF_CALL *PFN_rfResizeTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
 typedef RfResult (RF_CALL *PFN_rfDestroyTarget)(RfContext context, const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfRenderNodeToTarget)(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
+typedef RfResult (RF_CALL *PFN_rfLoadImage)(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
@@ -537,6 +538,12 @@ RF_API RfResult RF_CALL rfDestroyTarget(RfContext context, const char* name, siz
  * clearColor (in): Background of the target, straight alpha 0xAARRGGBB.
  */
 RF_API RfResult RF_CALL rfRenderNodeToTarget(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
+
+/* Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
+ * name (in, len=nameLength)
+ * pBytes (in, len=byteCount): The whole file.
+ */
+RF_API RfResult RF_CALL rfLoadImage(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 
 /* Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. [thread: owner]
  * name (in, len=nameLength)

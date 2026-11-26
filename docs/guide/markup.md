@@ -44,6 +44,7 @@ The built-in types:
 | `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args` |
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
+| `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src` |
 | `image` | Pixels the app provides. | `src`, `fit` |
 | `canvas` | A drawing the app makes in code. | `src` |
@@ -95,7 +96,60 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 
 - `on-change` sends an action after each edit. `on-submit` sends one on Enter.
 - Clicking or tabbing to an input starts editing with all text selected.
-- To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`, then `ui.start_edit(node)` if the user is typing in it.
+- To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
+
+### textarea
+
+A multi-line field. It shares the editing core of `input`: caret, selection, undo, clipboard through the app. Set its text with `ui.set(node, "text", ...)` (markup content is not read: write `text`). Lines are separated by `\n`.
+
+```html
+<textarea id="notes" placeholder="Write something" tab-inserts on-change="notes.edit" on-submit="notes.save" style="height: 120; padding: 8"/>
+```
+
+- Lines wrap to the width. `white-space: nowrap` or `pre` keeps each line on one line and scrolls sideways (use `pre` with `font-family: mono` for code).
+- It does not grow with its text: give it a height (`style="height: 120"`). It scrolls (`overflow: scroll` by default).
+- Enter makes a new line. **Ctrl+Enter sends `on-submit`.** In an `input`, Enter submits.
+- Keys: Up/Down move by visual line and keep the column; Home/End go to the ends of the line, Ctrl+Home/End to the ends of the text; PageUp/PageDown; Ctrl+Left/Right and Ctrl+Backspace/Delete work by word; Shift extends every move; Ctrl+A.
+- Mouse: a double click selects a word, a triple click a line.
+- Undo: Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y. Typing at one place merges into one step. Setting the text from code drops the history.
+- `tab-inserts` makes Tab type a tab character. Escape, then Tab, still leaves the field. Without it Tab moves the focus.
+- Pasted `\r\n` becomes `\n`. The accessibility role is `textbox` and it is marked multi-line.
+- Not yet: rich text or boxes inside it, and raw text between the tags.
+
+```rust
+// from: crates/renderfi/examples/guide_forms.rs#notes-editor
+const NOTES_EDITOR: &str = r##"
+<box class="app">
+  <style>
+    textarea { padding: 8 10; border-radius: 6; background-color: var(--field); border-width: 1; border-color: var(--line); cursor: text }
+    textarea:focus { border-color: var(--accent) }
+    .code { font-family: mono; font-size: 12; white-space: pre }
+  </style>
+  <text class="title">Notes</text>
+  <textarea id="notes" style="height: 110" placeholder="Write something" on-change="notes.edit" on-submit="notes.save"/>
+  <text class="muted">A code field: Tab types a tab, lines do not wrap.</text>
+  <textarea id="code" class="code" style="height: 70" tab-inserts/>
+  <text class="muted" text={notes.status}/>
+</box>"##;
+
+/// A textarea is an `input` with many lines. Its `text` is the whole text with `\n` line breaks.
+/// Enter makes a new line and Ctrl+Enter sends `on-submit`. Up/Down, Home/End, PageUp/PageDown,
+/// Ctrl+arrows (by word), double and triple click, and Ctrl+Z / Ctrl+Y (undo, redo) work.
+/// It does not grow with its text: give it a height. `tab-inserts` makes Tab type a tab
+/// (Escape, then Tab, still leaves the field). `white-space: pre` keeps each line on one line.
+/// Returns the text when the user pressed Ctrl+Enter.
+pub fn notes_action(ui: &mut Ui, a: &Action) -> Option<String> {
+    let text = input_text(ui, a.node);
+    match &*a.name {
+        "notes.edit" => {
+            ui.set_data("notes.status", format!("{} lines, {} characters", text.lines().count().max(1), text.chars().count()));
+            None
+        }
+        "notes.save" => Some(text),
+        _ => None,
+    }
+}
+```
 
 ### svg, image and canvas
 
@@ -396,6 +450,9 @@ Rules to know:
 | `label`, `label-key` | The accessible name. |
 | `value-text` | The accessible value of a slider or spin button. |
 | `focusable` | Tab can reach it. |
+| `level` | The level of a tree item: 1 for a top-level item. 0: not set. |
+| `expanded` | `true` or `false` for an item that can open (tree items, menus). `none`: it cannot open. |
+| `selected` | The item is selected (tree items, list options). |
 
 `ui.dump_accessibility()` shows what a screen reader sees: `button "Save" [x y w h] (click)`. It is also the best way for an AI to check a UI without pixels.
 

@@ -81,8 +81,8 @@ pub fn stylesheet_errors_change_nothing() {
 // endregion
 
 // region: trouble-clear-field
-/// Clearing the text of the field the user is typing in: tell the editor with `start_edit`,
-/// so its caret goes to the end of the new text.
+/// Clearing or changing the text of the field the user is typing in is fine:
+/// the caret and the selection are put back inside the new text.
 pub fn typing_after_clearing_a_field() {
     let mut ui = Ui::new();
     let root = ui.load_markup(r#"<box><input id="field" style="width: 120; height: 20"/></box>"#).unwrap();
@@ -92,7 +92,6 @@ pub fn typing_after_clearing_a_field() {
     ui.focus(Some(field));
     ui.input(Input::Text("hello".into()));
     ui.set(field, atoms::TEXT, "").unwrap();
-    ui.start_edit(field); // without this the caret stays at 5, past the end of ""
     ui.input(Input::Text("again".into()));
     assert_eq!(ui.get(field, atoms::TEXT).unwrap().as_str(), Some("again"));
 }
