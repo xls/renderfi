@@ -329,4 +329,20 @@ impl StyleIndex {
     pub fn cascade<E: Element>(&self, element: E, viewport: (f32, f32), inline: &[Declaration], parent_vars: &Vars) -> Cascaded {
         self.inner.cascade(element, viewport, inline, parent_vars)
     }
+
+    /// The same cascade without copying (for engines styling many nodes per
+    /// frame): winning declarations go to `out` (cleared first) as borrowed
+    /// names and values; only `var()` substitution allocates. Returns the
+    /// element's variables only when it defines its own; `None` means "the
+    /// same as `parent_vars`", so callers can share the parent's map.
+    pub fn cascade_into<'a, E: Element>(
+        &'a self,
+        element: E,
+        viewport: (f32, f32),
+        inline: &'a [Declaration],
+        parent_vars: &Vars,
+        out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
+    ) -> Option<Vars> {
+        self.inner.cascade_into(element, viewport, inline, parent_vars, out)
+    }
 }

@@ -77,6 +77,7 @@ impl Index {
         }
     }
 
+    /// The cascade with owned results (see `cascade_into` for the fast form).
     pub(crate) fn cascade<E: Element>(
         &self,
         el: E,
@@ -84,6 +85,27 @@ impl Index {
         inline: &[Declaration],
         parent_vars: &Vars,
     ) -> Cascaded {
+        let mut out = Vec::new();
+        let vars = self.cascade_into(el, viewport, inline, parent_vars, &mut out);
+        Cascaded {
+            declarations: out.into_iter().map(|(n, v)| (n.to_string(), v.into_owned())).collect(),
+            vars: vars.unwrap_or_else(|| parent_vars.clone()),
+        }
+    }
+
+    /// The cascade without copying: winning declarations are pushed to `out`
+    /// (cleared first) as borrowed names and values; only `var()`
+    /// substitution allocates. Returns the element's variables only when it
+    /// defines its own; `None` means "the same as `parent_vars`".
+    pub(crate) fn cascade_into<'a, E: Element>(
+        &'a self,
+        el: E,
+        viewport: (f32, f32),
+        inline: &'a [Declaration],
+        parent_vars: &Vars,
+        out: &mut Vec<(&'a str, std::borrow::Cow<'a, str>)>,
+    ) -> Option<Vars> {
+        out.clear();
         // 1. Matching rules, in cascade order.
         let mut matched: Vec<(u64, u32)> = Vec::with_capacity(16);
         if let Some(id) = el.id()
@@ -131,17 +153,17 @@ impl Index {
         props.apply(inline, true);
 
         // 3. Custom properties, then var() in everything else.
-        let vars = resolve_vars(&props.custom, parent_vars);
-        let mut declarations = Vec::with_capacity(props.normal.len());
+        let own_vars = (!props.custom.is_empty()).then(|| resolve_vars(&props.custom, parent_vars));
+        let vars = own_vars.as_ref().unwrap_or(parent_vars);
         for &(name, value) in &props.normal {
             if !has_var(value) {
-                declarations.push((name.to_string(), value.to_string()));
+                out.push((name, std::borrow::Cow::Borrowed(value)));
             } else if let Some(v) = substitute(value, &mut |n| vars.get(n).cloned(), 0) {
-                declarations.push((name.to_string(), v));
+                out.push((name, std::borrow::Cow::Owned(v)));
             }
             // else: invalid at computed-value time; the property is dropped.
         }
-        Cascaded { declarations, vars }
+        own_vars
     }
 }
 

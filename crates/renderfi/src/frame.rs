@@ -114,7 +114,7 @@ pub(crate) struct FrameState {
     vars: Vec<Option<Arc<Vars>>>,
     /// CSS text -> typed value, per node type and property. The same few
     /// declarations repeat on many nodes and every frame; parse them once.
-    converted: FastMap<(TypeId, Atom, String), Option<Value>>,
+    converted: FastMap<(TypeId, Atom), FastMap<String, Option<Value>>>,
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
@@ -541,6 +541,7 @@ impl FrameState {
         let mut stack = vec![(root, TextStyle::ROOT, Arc::new(Vars::new()), atoms::DEFAULT, false, !targeted)];
         let mut new_warnings = Vec::new();
         let mut any_running = false;
+        let mut decls: Vec<(&str, Cow<str>)> = Vec::new();
         if self.vars.len() < cap {
             self.vars.resize(cap, None);
         }
@@ -565,15 +566,15 @@ impl FrameState {
             let (sheet_values, vars) = match inputs.index {
                 Some(index) => {
                     let el = El { ctx, id, type_names: &type_names, atom_names: &atom_names, states: inputs.states };
-                    let c = index.cascade(el, (width, height), &[], &parent_vars);
-                    let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(c.declarations.len());
+                    let own_vars = index.cascade_into(el, (width, height), &[], &parent_vars, &mut decls);
+                    let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
                     let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
-                    for (name, value) in c.declarations {
-                        let atom = match self.names.get(&name) {
+                    for (name, value) in decls.drain(..) {
+                        let atom = match self.names.get(name) {
                             Some(a) => *a,
                             None => {
-                                let a = ctx.lookup_atom(&name);
-                                self.names.insert(name.clone(), a);
+                                let a = ctx.lookup_atom(name);
+                                self.names.insert(name.to_string(), a);
                                 a
                             }
                         };
@@ -581,22 +582,22 @@ impl FrameState {
                             new_warnings.push(format!("CSS: unknown property '{name}'"));
                             continue;
                         };
-                        let key = (ty, a, value);
-                        let v = match self.converted.get(&key) {
+                        let per_prop = self.converted.entry((ty, a)).or_default();
+                        let v = match per_prop.get(value.as_ref()) {
                             Some(v) => v.clone(),
                             None => {
-                                let v = match ctx.convert(id, a, &Value::from(key.2.as_str())) {
+                                let v = match ctx.convert(id, a, &Value::from(value.as_ref())) {
                                     Ok(v) => Some(v),
                                     Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
                                     Err(e) => {
-                                        new_warnings.push(format!("CSS: {name}: {}: {e}", key.2));
+                                        new_warnings.push(format!("CSS: {name}: {value}: {e}"));
                                         None
                                     }
                                 };
-                                if self.converted.len() > 8192 {
-                                    self.converted.clear();
+                                if per_prop.len() > 1024 {
+                                    per_prop.clear();
                                 }
-                                self.converted.insert(key, v.clone());
+                                per_prop.insert(value.into_owned(), v.clone());
                                 v
                             }
                         };
@@ -604,7 +605,8 @@ impl FrameState {
                             vals.push((a, v));
                         }
                     }
-                    (vals, Arc::new(c.vars))
+                    // a node without its own variables shares its parent's map
+                    (vals, own_vars.map_or_else(|| parent_vars.clone(), Arc::new))
                 }
                 None => (Vec::new(), parent_vars.clone()),
             };
