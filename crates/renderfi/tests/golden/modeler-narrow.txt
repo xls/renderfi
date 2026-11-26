@@ -297,7 +297,60 @@ box #root [0 0 860x640]
               box .track-name [0 550 160x24]
                 text [8 554.5 83x15] text="Camera · Focal"
             box .tracks [160 480 700x138]
-              box .ruler [160 480 700x22]
+              time-ruler #ruler [160 480 700x22] end=250 format="timecode" fps=24 on-change="anim.frame" start=1 ticks-key="1|250|24|true|24|4" tooltip="Drag to scrub" tooltip-key="tip.scrub" value=48 value-text="00:02:00"
+                ruler-ticks [160 480 700x22]
+                  ruler-tick [174.05623 498 1x4] left=2.008032%
+                  ruler-tick [190.92369 498 1x4] left=4.4176707%
+                  ruler-tick [207.79117 498 1x4] left=6.827309%
+                  ruler-tick .major [224.65863 493 1x9] left=9.236948%
+                  ruler-label [228.65863 483 48x13] left=9.236948% text="00:01:00"
+                  ruler-tick [241.5261 498 1x4] left=11.646586%
+                  ruler-tick [258.3936 498 1x4] left=14.056225%
+                  ruler-tick [275.26105 498 1x4] left=16.465864%
+                  ruler-tick .major [292.1285 493 1x9] left=18.875502%
+                  ruler-label [296.1285 483 48x13] left=18.875502% text="00:02:00"
+                  ruler-tick [308.99597 498 1x4] left=21.285141%
+                  ruler-tick [325.86346 498 1x4] left=23.694778%
+                  ruler-tick [342.7309 498 1x4] left=26.104418%
+                  ruler-tick .major [359.5984 493 1x9] left=28.514057%
+                  ruler-label [363.5984 483 48x13] left=28.514057% text="00:03:00"
+                  ruler-tick [376.46588 498 1x4] left=30.923695%
+                  ruler-tick [393.3333 498 1x4] left=33.333332%
+                  ruler-tick [410.2008 498 1x4] left=35.742973%
+                  ruler-tick .major [427.06827 493 1x9] left=38.15261%
+                  ruler-label [431.06827 483 48x13] left=38.15261% text="00:04:00"
+                  ruler-tick [443.93573 498 1x4] left=40.56225%
+                  ruler-tick [460.8032 498 1x4] left=42.971886%
+                  ruler-tick [477.6707 498 1x4] left=45.381527%
+                  ruler-tick .major [494.53818 493 1x9] left=47.791164%
+                  ruler-label [498.53818 483 48x13] left=47.791164% text="00:05:00"
+                  ruler-tick [511.40564 498 1x4] left=50.2008%
+                  ruler-tick [528.2731 498 1x4] left=52.610443%
+                  ruler-tick [545.1405 498 1x4] left=55.02008%
+                  ruler-tick .major [562.008 493 1x9] left=57.429718%
+                  ruler-label [566.008 483 48x13] left=57.429718% text="00:06:00"
+                  ruler-tick [578.8755 498 1x4] left=59.83936%
+                  ruler-tick [595.743 498 1x4] left=62.248997%
+                  ruler-tick [612.6105 498 1x4] left=64.65864%
+                  ruler-tick .major [629.4779 493 1x9] left=67.068275%
+                  ruler-label [633.4779 483 48x13] left=67.068275% text="00:07:00"
+                  ruler-tick [646.3454 498 1x4] left=69.47791%
+                  ruler-tick [663.2129 498 1x4] left=71.88755%
+                  ruler-tick [680.0803 498 1x4] left=74.29719%
+                  ruler-tick .major [696.94775 493 1x9] left=76.706825%
+                  ruler-label [700.94775 483 48x13] left=76.706825% text="00:08:00"
+                  ruler-tick [713.81525 498 1x4] left=79.11646%
+                  ruler-tick [730.6828 498 1x4] left=81.52611%
+                  ruler-tick [747.55023 498 1x4] left=83.935745%
+                  ruler-tick .major [764.4177 493 1x9] left=86.34538%
+                  ruler-label [768.4177 483 48x13] left=86.34538% text="00:09:00"
+                  ruler-tick [781.28516 498 1x4] left=88.75502%
+                  ruler-tick [798.1526 498 1x4] left=91.16466%
+                  ruler-tick [815.0201 498 1x4] left=93.574295%
+                  ruler-tick .major [831.8875 493 1x9] left=95.98393%
+                  ruler-label [835.8875 483 48x13] left=95.98393% text="00:10:00"
+                  ruler-tick [848.75507 498 1x4] left=98.39358%
+                ruler-badge [261.1285 483 62x16] left=calc(18.875502% - 31px) text="00:02:00" width=62px
               box .track .odd [160 502 700x24]
                 box .key [188 509 10x10] left=4% on-click="key.select"
                 box .key .selected [377 509 10x10] left=31% on-click="key.select"

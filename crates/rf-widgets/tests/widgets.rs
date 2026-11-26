@@ -745,3 +745,29 @@ fn menu_item_shortcuts_send_their_action() {
     // a disabled item does nothing; a key without the modifier does nothing
     assert!(Test::names(&t.key(Key::Char('n'))).iter().all(|n| n != "file.new/click"));
 }
+
+#[test]
+fn time_ruler_scrubs_and_labels() {
+    let mut t = Test::new(r#"<box style="flex-direction: column"><time-ruler id="r" start="0" end="100" value="10" format="timecode" fps="25" on-change="frame"/></box>"#);
+    let r = t.rect(t.node("r"));
+    // labels: time codes, spaced out for the width (800 px / 100 frames)
+    let dump = t.ui.dump_tree();
+    assert!(dump.contains("ruler-label") && dump.contains("text=\"00:00:20\"") && dump.contains("text=\"00:01:15\""), "{dump}");
+    assert!(dump.contains("ruler-badge") && dump.contains("text=\"00:00:10\""), "{dump}");
+    // press in the middle: frame 50, an on-change action
+    let a = t.press((r.x + r.width * 0.5, r.y + 5.0));
+    assert!(Test::names(&a).contains(&"frame/change".to_string()), "{a:?}");
+    assert_eq!(t.ui.get(t.node("r"), "value").unwrap().as_f32(), Some(50.0));
+    // drag to the right edge: the last frame
+    let a = t.input(Input::PointerMove { x: r.x + r.width + 50.0, y: r.y + 5.0 });
+    assert!(Test::names(&a).contains(&"frame/change".to_string()), "{a:?}");
+    assert_eq!(t.ui.get(t.node("r"), "value").unwrap().as_f32(), Some(100.0));
+    t.release((r.x + r.width, r.y + 5.0));
+    // keys step one frame
+    t.ui.focus(Some(t.node("r")));
+    t.key(Key::Left);
+    assert_eq!(t.ui.get(t.node("r"), "value").unwrap().as_f32(), Some(99.0));
+    // idle: nothing to do
+    t.update();
+    assert!(!t.w.frame(&mut t.ui), "an idle ruler makes no work");
+}

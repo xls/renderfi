@@ -297,7 +297,112 @@ box #root [0 0 1600x1000]
               box .track-name [0 910 160x24]
                 text [8 914.5 83x15] text="Camera · Focal"
             box .tracks [160 840 1440x138]
-              box .ruler [160 840 1440x22]
+              time-ruler #ruler [160 840 1440x22] end=250 format="timecode" fps=24 on-change="anim.frame" start=1 ticks-key="1|250|24|true|12|4" tooltip="Drag to scrub" tooltip-key="tip.scrub" value=48 value-text="00:02:00"
+                ruler-ticks [160 840 1440x22]
+                  ruler-tick [171.56627 858 1x4] left=0.8032129%
+                  ruler-tick [188.91566 858 1x4] left=2.008032%
+                  ruler-tick [206.26506 858 1x4] left=3.2128515%
+                  ruler-tick .major [223.61446 853 1x9] left=4.4176707%
+                  ruler-label [227.61446 843 48x13] left=4.4176707% text="00:00:12"
+                  ruler-tick [240.96387 858 1x4] left=5.62249%
+                  ruler-tick [258.31326 858 1x4] left=6.827309%
+                  ruler-tick [275.66266 858 1x4] left=8.032128%
+                  ruler-tick .major [293.01205 853 1x9] left=9.236948%
+                  ruler-label [297.01205 843 48x13] left=9.236948% text="00:01:00"
+                  ruler-tick [310.36145 858 1x4] left=10.441767%
+                  ruler-tick [327.71085 858 1x4] left=11.646586%
+                  ruler-tick [345.06024 858 1x4] left=12.851406%
+                  ruler-tick .major [362.4096 853 1x9] left=14.056225%
+                  ruler-label [366.4096 843 48x13] left=14.056225% text="00:01:12"
+                  ruler-tick [379.75903 858 1x4] left=15.2610445%
+                  ruler-tick [397.10846 858 1x4] left=16.465864%
+                  ruler-tick [414.45782 858 1x4] left=17.670683%
+                  ruler-tick .major [431.80722 853 1x9] left=18.875502%
+                  ruler-label [435.80722 843 48x13] left=18.875502% text="00:02:00"
+                  ruler-tick [449.15662 858 1x4] left=20.08032%
+                  ruler-tick [466.50604 858 1x4] left=21.285141%
+                  ruler-tick [483.85544 858 1x4] left=22.48996%
+                  ruler-tick .major [501.2048 853 1x9] left=23.694778%
+                  ruler-label [505.2048 843 48x13] left=23.694778% text="00:02:12"
+                  ruler-tick [518.5542 858 1x4] left=24.8996%
+                  ruler-tick [535.9036 858 1x4] left=26.104418%
+                  ruler-tick [553.25305 858 1x4] left=27.309237%
+                  ruler-tick .major [570.6024 853 1x9] left=28.514057%
+                  ruler-label [574.6024 843 48x13] left=28.514057% text="00:03:00"
+                  ruler-tick [587.9518 858 1x4] left=29.718876%
+                  ruler-tick [605.3012 858 1x4] left=30.923695%
+                  ruler-tick [622.6506 858 1x4] left=32.128513%
+                  ruler-tick .major [640 853 1x9] left=33.333332%
+                  ruler-label [644 843 48x13] left=33.333332% text="00:03:12"
+                  ruler-tick [657.34937 858 1x4] left=34.53815%
+                  ruler-tick [674.69885 858 1x4] left=35.742973%
+                  ruler-tick [692.0482 858 1x4] left=36.947792%
+                  ruler-tick .major [709.3976 853 1x9] left=38.15261%
+                  ruler-label [713.3976 843 48x13] left=38.15261% text="00:04:00"
+                  ruler-tick [726.747 858 1x4] left=39.35743%
+                  ruler-tick [744.0964 858 1x4] left=40.56225%
+                  ruler-tick [761.4458 858 1x4] left=41.767067%
+                  ruler-tick .major [778.79517 853 1x9] left=42.971886%
+                  ruler-label [782.79517 843 48x13] left=42.971886% text="00:04:12"
+                  ruler-tick [796.1446 858 1x4] left=44.17671%
+                  ruler-tick [813.49396 858 1x4] left=45.381527%
+                  ruler-tick [830.8434 858 1x4] left=46.586346%
+                  ruler-tick .major [848.19275 853 1x9] left=47.791164%
+                  ruler-label [852.19275 843 48x13] left=47.791164% text="00:05:00"
+                  ruler-tick [865.5422 858 1x4] left=48.995983%
+                  ruler-tick [882.89154 858 1x4] left=50.2008%
+                  ruler-tick [900.241 858 1x4] left=51.405624%
+                  ruler-tick .major [917.5904 853 1x9] left=52.610443%
+                  ruler-label [921.5904 843 48x13] left=52.610443% text="00:05:12"
+                  ruler-tick [934.93976 858 1x4] left=53.81526%
+                  ruler-tick [952.2891 858 1x4] left=55.02008%
+                  ruler-tick [969.6385 858 1x4] left=56.2249%
+                  ruler-tick .major [986.988 853 1x9] left=57.429718%
+                  ruler-label [990.988 843 48x13] left=57.429718% text="00:06:00"
+                  ruler-tick [1004.33734 858 1x4] left=58.634537%
+                  ruler-tick [1021.68677 858 1x4] left=59.83936%
+                  ruler-tick [1039.0361 858 1x4] left=61.044178%
+                  ruler-tick .major [1056.3855 853 1x9] left=62.248997%
+                  ruler-label [1060.3855 843 48x13] left=62.248997% text="00:06:12"
+                  ruler-tick [1073.7349 858 1x4] left=63.453815%
+                  ruler-tick [1091.0844 858 1x4] left=64.65864%
+                  ruler-tick [1108.4338 858 1x4] left=65.86346%
+                  ruler-tick .major [1125.7832 853 1x9] left=67.068275%
+                  ruler-label [1129.7832 843 48x13] left=67.068275% text="00:07:00"
+                  ruler-tick [1143.1326 858 1x4] left=68.273094%
+                  ruler-tick [1160.4819 858 1x4] left=69.47791%
+                  ruler-tick [1177.8313 858 1x4] left=70.68273%
+                  ruler-tick .major [1195.1807 853 1x9] left=71.88755%
+                  ruler-label [1199.1807 843 48x13] left=71.88755% text="00:07:12"
+                  ruler-tick [1212.53 858 1x4] left=73.09237%
+                  ruler-tick [1229.8795 858 1x4] left=74.29719%
+                  ruler-tick [1247.2289 858 1x4] left=75.50201%
+                  ruler-tick .major [1264.5782 853 1x9] left=76.706825%
+                  ruler-label [1268.5782 843 48x13] left=76.706825% text="00:08:00"
+                  ruler-tick [1281.9276 858 1x4] left=77.911644%
+                  ruler-tick [1299.277 858 1x4] left=79.11646%
+                  ruler-tick [1316.6265 858 1x4] left=80.32128%
+                  ruler-tick .major [1333.976 853 1x9] left=81.52611%
+                  ruler-label [1337.976 843 48x13] left=81.52611% text="00:08:12"
+                  ruler-tick [1351.3253 858 1x4] left=82.73093%
+                  ruler-tick [1368.6748 858 1x4] left=83.935745%
+                  ruler-tick [1386.0242 858 1x4] left=85.140564%
+                  ruler-tick .major [1403.3735 853 1x9] left=86.34538%
+                  ruler-label [1407.3735 843 48x13] left=86.34538% text="00:09:00"
+                  ruler-tick [1420.7229 858 1x4] left=87.5502%
+                  ruler-tick [1438.0723 858 1x4] left=88.75502%
+                  ruler-tick [1455.4218 858 1x4] left=89.95984%
+                  ruler-tick .major [1472.7711 853 1x9] left=91.16466%
+                  ruler-label [1476.7711 843 48x13] left=91.16466% text="00:09:12"
+                  ruler-tick [1490.1205 858 1x4] left=92.36948%
+                  ruler-tick [1507.4698 858 1x4] left=93.574295%
+                  ruler-tick [1524.8192 858 1x4] left=94.77911%
+                  ruler-tick .major [1542.1686 853 1x9] left=95.98393%
+                  ruler-label [1546.1686 843 48x13] left=95.98393% text="00:10:00"
+                  ruler-tick [1559.518 858 1x4] left=97.18875%
+                  ruler-tick [1576.8676 858 1x4] left=98.39358%
+                  ruler-tick [1594.2169 858 1x4] left=99.5984%
+                ruler-badge [400.80722 843 62x16] left=calc(18.875502% - 31px) text="00:02:00" width=62px
               box .track .odd [160 862 1440x24]
                 box .key [217.6 869 10x10] left=4% on-click="key.select"
                 box .key .selected [606.4 869 10x10] left=31% on-click="key.select"

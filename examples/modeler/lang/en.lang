@@ -71,3 +71,4 @@ outliner.search = Search…
 anim.start = Jump to Start
 anim.end = Jump to End
 dock.maximize = Maximize
+tip.scrub = Drag to scrub through the animation

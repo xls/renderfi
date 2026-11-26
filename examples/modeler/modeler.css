@@ -92,7 +92,6 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .track-names { width: 160; flex-direction: column; padding: 22 0 0 0; background-color: var(--bg) }
 .track-name { height: 24; padding: 0 8; align-items: center }
 .tracks { flex-grow: 1; flex-direction: column; overflow: hidden }
-.ruler { height: 22; background-color: var(--header) }
 .track { height: 24 }
 .track-name:first-child, .track.odd { background-color: #ffffff06 }
 .key { position: absolute; top: 7; width: 10; height: 10; border-radius: 5; background-color: #c8ccd4;

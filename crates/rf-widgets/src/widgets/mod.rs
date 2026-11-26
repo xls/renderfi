@@ -69,6 +69,7 @@ pub mod color;
 pub mod menu;
 pub mod number;
 pub mod select;
+pub mod ruler;
 pub mod shortcut;
 pub mod slider;
 
@@ -83,6 +84,7 @@ pub(crate) mod action {
     pub const DISMISS: &str = "widget:dismiss";
     pub const CHECK: &str = "widget:check";
     pub const SLIDER: &str = "widget:slider";
+    pub const RULER: &str = "widget:ruler";
     pub const NUMBER: &str = "widget:number";
     pub const NUMBER_STEP: &str = "widget:number-step";
     pub const NUMBER_SUBMIT: &str = "widget:number-submit";
@@ -180,6 +182,27 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "slider-rail", "box", "Where the thumb moves: the slider without the thumb's width at the right. Made by the widget.", &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("right", "14")], vec![])?;
     add_type(ctx, "slider-thumb", "box", "The knob of a slider. Made by the widget.", &[("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14")], vec![])?;
 
+    // time ruler
+    add_type(ctx, "time-ruler", "box", "The header of a timeline with time codes: press or drag to scrub.",
+        &both(&widget("slider", "default"), &[("on-press", action::RULER), ("on-drag", action::RULER), ("height", "22"), ("flex-shrink", "0"), ("overflow", "hidden")]),
+        with(vec![
+            f("value", 1.0, "The current frame."),
+            f("start", 1.0, "The frame at the left edge."),
+            f("end", 250.0, "The frame at the right edge."),
+            f("fps", 24.0, "Frames per second, for time codes."),
+            s("format", "'frames' (frame numbers) or 'timecode' (MM:SS:FF)."),
+            s("ticks-key", "What the ticks were made for. Made by the widget."),
+            change(),
+        ], tip()))?;
+    add_type(ctx, "ruler-ticks", "box", "Holds the ticks and labels of a time-ruler. Made by the widget.",
+        &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("right", "0"), ("top", "0"), ("bottom", "0"), ("role", "none")], vec![])?;
+    add_type(ctx, "ruler-tick", "box", "A tick of a time-ruler; `.major` ones have a label. Made by the widget.",
+        &[("position", "absolute"), ("bottom", "0"), ("width", "1"), ("height", "4")], vec![])?;
+    add_type(ctx, "ruler-label", "text", "A time code of a time-ruler. Made by the widget.",
+        &[("position", "absolute"), ("top", "3"), ("white-space", "nowrap"), ("role", "none")], vec![])?;
+    add_type(ctx, "ruler-badge", "text", "The current frame on a time-ruler. Made by the widget.",
+        &[("pointer-events", "none"), ("position", "absolute"), ("top", "3"), ("height", "16"), ("text-align", "center"), ("white-space", "nowrap"), ("role", "none")], vec![])?;
+
     // number field
     add_type(ctx, "number-field", "box", "A number: drag left/right to change it (Shift: fine), click to type, arrows step it.",
         &both(&widget("spinbutton", "ew-resize"), &[("on-click", action::NUMBER), ("on-drag", action::NUMBER), row[0], row[1], ("overflow", "hidden")]),
@@ -230,6 +253,7 @@ pub(crate) enum WidgetKind {
     Slider,
     Number,
     Color,
+    Ruler,
 }
 
 /// Type ids and property atoms, looked up once.
@@ -249,6 +273,13 @@ pub(crate) struct Names {
     pub toggle_track: TypeId,
     pub slider: TypeId,
     pub slider_track: TypeId,
+    pub ruler: TypeId,
+    pub ruler_ticks: TypeId,
+    pub start: Atom,
+    pub end: Atom,
+    pub fps: Atom,
+    pub format: Atom,
+    pub ticks_key: Atom,
     pub number: TypeId,
     pub number_arrow: TypeId,
     pub color: TypeId,
@@ -287,6 +318,13 @@ impl Names {
             toggle_track: ty("toggle-track")?,
             slider: ty("slider")?,
             slider_track: ty("slider-track")?,
+            ruler: ty("time-ruler")?,
+            ruler_ticks: ty("ruler-ticks")?,
+            start: a("start"),
+            end: a("end"),
+            fps: a("fps"),
+            format: a("format"),
+            ticks_key: a("ticks-key"),
             number: ty("number-field")?,
             number_arrow: ty("number-arrow")?,
             color: ty("color-picker")?,
@@ -316,6 +354,7 @@ impl Names {
             t if t == self.slider => WidgetKind::Slider,
             t if t == self.number => WidgetKind::Number,
             t if t == self.color => WidgetKind::Color,
+            t if t == self.ruler => WidgetKind::Ruler,
             _ => return None,
         })
     }
@@ -368,6 +407,8 @@ pub struct Widgets {
     pub(crate) out: Vec<Action>,
     /// `paint_version` after the last sync: no change, no work.
     seen: u64,
+    /// The time rulers (their ticks follow their width).
+    pub(crate) rulers: Vec<NodeId>,
 }
 
 impl Widgets {
@@ -383,6 +424,7 @@ impl Widgets {
             suppress: None,
             out: Vec::new(),
             seen: u64::MAX,
+            rulers: Vec::new(),
         };
         w.sync_all(ui);
         Ok(w)
@@ -456,6 +498,8 @@ impl Widgets {
             (action::CHECK, "click") => self.toggle_check(ui, a.node),
             (action::SLIDER, "press") if a.button == 0 => self.slide(ui, a),
             (action::SLIDER, "drag-start" | "drag" | "drag-end") => self.slide(ui, a),
+            (action::RULER, "press") if a.button == 0 => self.scrub(ui, a),
+            (action::RULER, "drag-start" | "drag" | "drag-end") => self.scrub(ui, a),
             (action::NUMBER, "click") => self.start_edit(ui, a.node),
             (action::NUMBER, _) => self.number_drag(ui, a),
             (action::NUMBER_STEP, "click") => self.number_arrow(ui, a.node),
@@ -502,6 +546,7 @@ impl Widgets {
             WidgetKind::Color if enter => self.open_color(ui, node).map(|_| true),
             WidgetKind::Slider => self.slider_key(ui, node, key),
             WidgetKind::Number => self.number_key(ui, node, key),
+            WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
         };
         r.unwrap_or(false)
@@ -535,6 +580,7 @@ impl Widgets {
             self.sync_all(ui);
         }
         self.place_popup(ui);
+        changed |= self.rulers_frame(ui);
         changed |= self.edit_ended(ui);
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
@@ -560,6 +606,7 @@ impl Widgets {
     /// Bring every widget's parts in line with its properties.
     fn sync_all(&mut self, ui: &mut Ui) {
         let widgets: Vec<(NodeId, WidgetKind)> = ui.context().tree().iter().filter_map(|n| Some((n.id, self.n.kind(n.ty)?))).collect();
+        self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         for (node, kind) in widgets {
             let r = parts::sync(ui, &self.n, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");

@@ -1,7 +1,7 @@
 //! The child nodes a widget shows (arrows, thumbs, labels), and keeping
 //! them in sync with the widget's properties.
 
-use super::{Names, WidgetKind, check, color, menu, number, select, slider};
+use super::{Names, WidgetKind, check, color, menu, number, ruler, select, slider};
 use crate::tree::{children, is};
 use renderfi::{Error, NodeId, TypeId, Ui, atoms};
 
@@ -14,6 +14,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: WidgetKind) -> Re
         WidgetKind::Slider => slider::sync(ui, n, node),
         WidgetKind::Number => number::sync(ui, n, node),
         WidgetKind::Color => color::sync(ui, n, node),
+        WidgetKind::Ruler => ruler::sync(ui, n, node),
     }
 }
 

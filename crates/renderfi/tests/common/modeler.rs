@@ -18,6 +18,20 @@ fn read(rel: &str) -> String {
 
 /// Build the modeler with a theme ("dark", "light") and a language ("en", "de").
 pub fn load(ui: &mut Ui, theme: &str, lang: &str) -> NodeId {
+    load_widgets(ui, theme, lang).0
+}
+
+/// Load, lay out at `width x height` and let the widgets react once (like
+/// an app's first frames): parts that depend on sizes (ruler ticks) are made.
+#[allow(dead_code)]
+pub fn load_sized(ui: &mut Ui, theme: &str, lang: &str, width: f32, height: f32) -> NodeId {
+    let (root, mut w) = load_widgets(ui, theme, lang);
+    ui.update(width, height);
+    w.frame(ui);
+    root
+}
+
+fn load_widgets(ui: &mut Ui, theme: &str, lang: &str) -> (NodeId, widgets::Widgets) {
     set_theme(ui, theme);
     // every icons/<name>.svg becomes <svg src="name"/>
     let mut icons: Vec<_> = std::fs::read_dir(dir().join("icons")).unwrap().flatten().map(|e| e.path()).collect();
@@ -39,9 +53,9 @@ pub fn load(ui: &mut Ui, theme: &str, lang: &str) -> NodeId {
     // add the tab strips and the handles. This `Dock` is dropped: an app that
     // takes input makes its own with `Dock::attach` (see apps/modeler).
     widgets::dock::Dock::attach(ui, dock_node(ui)).unwrap_or_else(|e| panic!("dock: {e}"));
-    // build the widgets' parts (arrows, thumbs, ...); dropped like the Dock
-    widgets::Widgets::new(ui).unwrap_or_else(|e| panic!("widgets: {e}"));
-    root
+    // build the widgets' parts (arrows, thumbs, ...)
+    let w = widgets::Widgets::new(ui).unwrap_or_else(|e| panic!("widgets: {e}"));
+    (root, w)
 }
 
 /// The `<dock>` of the work area.

@@ -54,21 +54,21 @@ fn check(name: &str, ui: &mut Ui, width: u32, height: u32) {
 #[test]
 fn modeler_dark_english() {
     let mut ui = Ui::with_threads(0);
-    modeler::load(&mut ui, "dark", "en");
+    modeler::load_sized(&mut ui, "dark", "en", 1600.0, 1000.0);
     check("modeler-dark-en", &mut ui, 1600, 1000);
 }
 
 #[test]
 fn modeler_light_german() {
     let mut ui = Ui::with_threads(0);
-    modeler::load(&mut ui, "light", "de");
+    modeler::load_sized(&mut ui, "light", "de", 1600.0, 1000.0);
     check("modeler-light-de", &mut ui, 1600, 1000);
 }
 
 #[test]
 fn modeler_narrow_window_uses_media_query() {
     let mut ui = Ui::with_threads(0);
-    modeler::load(&mut ui, "dark", "en");
+    modeler::load_sized(&mut ui, "dark", "en", 860.0, 640.0);
     check("modeler-narrow", &mut ui, 860, 640);
 }
 

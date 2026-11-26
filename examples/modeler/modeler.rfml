@@ -165,7 +165,7 @@
               <box class="track-name"><text>Camera · Focal</text></box>
             </box>
             <box class="tracks">
-              <box class="ruler"/>
+              <time-ruler id="ruler" start="1" end="250" fps="24" value="48" format="timecode" on-change="anim.frame" tooltip="Drag to scrub" tooltip-key="tip.scrub"/>
               <box class="track odd">
                 <box class="key" style="left: 4%" on-click="key.select"/>
                 <box class="key selected" style="left: 31%" on-click="key.select"/>

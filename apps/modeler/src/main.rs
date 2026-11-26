@@ -393,8 +393,14 @@ impl App {
             "material.metallic" | "material.roughness" => format!("{:.2}", slider::value(ui, a.node)),
             "snap" | "modifier.bevel" | "modifier.subdivision" => format!("{}", check::checked(ui, a.node)),
             "anim.frame" => {
-                // the playhead follows the frame
+                // the frame field, the ruler and the playhead show the same frame
                 let frame = number::value(ui, a.node);
+                if let Some(field) = ui.find("frame") {
+                    let _ = number::set_value(ui, field, frame);
+                }
+                if let Some(ruler) = ui.find("ruler") {
+                    let _ = ui.set(ruler, "value", frame);
+                }
                 if let Some(head) = ui.find_by_class("playhead").first() {
                     let _ = ui.set(*head, atoms::LEFT, renderfi::Length::percent(((frame - 1.0) / 249.0 * 100.0) as f32));
                 }
