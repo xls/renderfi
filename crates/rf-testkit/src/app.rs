@@ -6,7 +6,7 @@ use crate::locator::{Found, Locator, Scene, screen_rect, visible_rect};
 use crate::report::{describe, excerpt, overview};
 use renderfi::{AccessNode, Action, Input, Key, Modifiers, NodeId, PointerButton, Rect, Ui, Value};
 use rf_widgets::Widgets;
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 /// Clock step of [`TestApp::tick`], [`TestApp::wait_for`] and [`TestApp::settle`]: one frame at 60 Hz.
 pub const STEP: f64 = 1.0 / 60.0;
@@ -50,9 +50,23 @@ impl From<(f32, f32)> for Target {
 pub struct Actions(pub Vec<Action>);
 
 impl Deref for Actions {
-    type Target = [Action];
-    fn deref(&self) -> &[Action] {
+    type Target = Vec<Action>;
+    fn deref(&self) -> &Vec<Action> {
         &self.0
+    }
+}
+
+impl DerefMut for Actions {
+    fn deref_mut(&mut self) -> &mut Vec<Action> {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for Actions {
+    type Item = Action;
+    type IntoIter = std::vec::IntoIter<Action>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
     }
 }
 
