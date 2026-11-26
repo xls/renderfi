@@ -1,0 +1,9 @@
+[package]
+name = "fatmap-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "fatmap"
+description = "Raw FFI to fatmap (vendored C11 CPU renderer), built without the cc crate"
+
+[dependencies]

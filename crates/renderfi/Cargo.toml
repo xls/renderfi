@@ -1,0 +1,17 @@
+[package]
+name = "renderfi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend via fatmap)"
+
+[features]
+default = ["default-fonts"]
+# Embed Noto Sans (OFL, ~1.8 MB) so text works with zero setup.
+default-fonts = []
+
+[dependencies]
+rf-core = { path = "../rf-core" }
+rf-layout = { path = "../rf-layout" }
+rf-text = { path = "../rf-text" }
+rf-render = { path = "../rf-render" }

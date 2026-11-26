@@ -1,0 +1,517 @@
+//! Spec model, parser and binding-rule validation.
+
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub name: String,
+    pub version: (u32, u32, u32),
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Item {
+    Typedef { name: String, ty: CType, doc: String },
+    Handle { name: String, dispatchable: bool, doc: String },
+    Enum(Enum),
+    Struct(Struct),
+    Fn(Func),
+    Type(NodeType),
+}
+
+#[derive(Debug, Clone)]
+pub struct Enum {
+    pub name: String,
+    pub ty: String,
+    pub doc: String,
+    pub is_flags: bool,
+    pub values: Vec<(String, i64, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Struct {
+    pub name: String,
+    pub stype: Option<String>,
+    pub doc: String,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub ty: CType,
+    pub name: String,
+    pub array: Option<u32>,
+    pub doc: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    In,
+    Out,
+    InOut,
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub dir: Dir,
+    pub ty: CType,
+    pub name: String,
+    pub len: Option<String>,
+    pub optional: bool,
+    pub doc: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Func {
+    pub name: String,
+    pub ret: CType,
+    pub thread: String,
+    pub doc: String,
+    pub params: Vec<Param>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NodeType {
+    pub name: String,
+    pub base: Option<String>,
+    pub doc: String,
+    pub props: Vec<Prop>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Prop {
+    pub name: String,
+    pub kind: String,
+    pub enum_values: Vec<String>,
+    pub default: String,
+    pub flags: Vec<String>,
+    pub doc: String,
+}
+
+/// A C type: optional leading const, a base name, and pointer depth.
+/// `const char**` = { is_const: true, base: "char", ptr: 2 } (pointer to pointer to const char).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CType {
+    pub is_const: bool,
+    pub base: String,
+    pub ptr: u8,
+}
+
+impl CType {
+    pub fn parse(s: &str) -> CType {
+        let s = s.trim();
+        let (is_const, rest) = match s.strip_prefix("const ") {
+            Some(r) => (true, r.trim()),
+            None => (false, s),
+        };
+        let ptr = rest.chars().filter(|&c| c == '*').count() as u8;
+        let base = rest.trim_end_matches('*').trim().to_string();
+        CType { is_const, base, ptr }
+    }
+    pub fn c(&self) -> String {
+        format!("{}{}{}", if self.is_const { "const " } else { "" }, self.base, "*".repeat(self.ptr as usize))
+    }
+    pub fn is_void(&self) -> bool {
+        self.base == "void" && self.ptr == 0
+    }
+}
+
+pub const PRIMITIVES: &[&str] = &[
+    "void", "char", "float", "double", "size_t", "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t",
+    "int64_t", "uint64_t",
+];
+
+/// Split a line into tokens; "quoted strings" are single tokens (quotes kept to mark them).
+fn tokenize(line: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut chars = line.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if c == '"' {
+            chars.next();
+            let mut s = String::from("\"");
+            loop {
+                match chars.next() {
+                    Some('"') => break,
+                    Some('\\') => {
+                        if let Some(n) = chars.next() {
+                            s.push(n)
+                        }
+                    }
+                    Some(ch) => s.push(ch),
+                    None => return Err("unterminated string".into()),
+                }
+            }
+            out.push(s);
+        } else if c == '#' && (out.is_empty() || line[line.len() - chars.clone().count()..].chars().nth(1).is_none_or(char::is_whitespace)) {
+            // a comment: '#' at line start or followed by whitespace ("#fff" is a color token)
+            break;
+        } else {
+            let mut s = String::new();
+            while let Some(&ch) = chars.peek() {
+                if ch.is_whitespace() {
+                    break;
+                }
+                s.push(ch);
+                chars.next();
+            }
+            out.push(s);
+        }
+    }
+    Ok(out)
+}
+
+fn is_quoted(t: &str) -> bool {
+    t.starts_with('"')
+}
+fn unq(t: &str) -> String {
+    t.strip_prefix('"').unwrap_or(t).to_string()
+}
+
+/// Splits off a trailing quoted doc string if there are more than `min` tokens.
+fn take_doc(toks: &mut Vec<String>, min: usize) -> String {
+    if toks.len() > min && toks.last().is_some_and(|t| is_quoted(t)) {
+        unq(&toks.pop().unwrap())
+    } else {
+        String::new()
+    }
+}
+
+/// Join tokens forming a C type and a trailing identifier: ["const", "char*", "name"].
+fn split_type_name(toks: &[String]) -> Result<(CType, String, Option<u32>), String> {
+    if toks.len() < 2 {
+        return Err("expected <type> <name>".into());
+    }
+    let name_tok = &toks[toks.len() - 1];
+    let ty = CType::parse(&toks[..toks.len() - 1].join(" "));
+    let (name, array) = match name_tok.find('[') {
+        Some(i) => {
+            let n: u32 = name_tok[i + 1..].trim_end_matches(']').parse().map_err(|_| "bad array size")?;
+            (name_tok[..i].to_string(), Some(n))
+        }
+        None => (name_tok.clone(), None),
+    };
+    Ok((ty, name, array))
+}
+
+pub fn parse(text: &str) -> Result<Spec, String> {
+    let mut spec = Spec { name: String::new(), version: (0, 0, 0), items: Vec::new() };
+    let mut open: Option<Item> = None;
+
+    for (i, raw) in text.lines().enumerate() {
+        let ln = i + 1;
+        let err = |m: String| format!("{ln}: {m}");
+        let mut t = tokenize(raw).map_err(err)?;
+        if t.is_empty() {
+            continue;
+        }
+        let kw = t[0].clone();
+
+        if kw == "end" {
+            let item = open.take().ok_or_else(|| err("'end' without block".into()))?;
+            spec.items.push(item);
+            continue;
+        }
+
+        if let Some(item) = open.as_mut() {
+            match item {
+                Item::Enum(e) => {
+                    let doc = take_doc(&mut t, 2);
+                    if t.len() != 2 {
+                        return Err(err("expected <NAME> <value> \"doc\"".into()));
+                    }
+                    let v = parse_int(&t[1]).ok_or_else(|| err(format!("bad integer {}", t[1])))?;
+                    e.values.push((t[0].clone(), v, doc));
+                }
+                Item::Struct(s) => {
+                    let doc = take_doc(&mut t, 2);
+                    let (ty, name, array) = split_type_name(&t).map_err(err)?;
+                    s.fields.push(Field { ty, name, array, doc });
+                }
+                Item::Fn(f) => {
+                    let doc = take_doc(&mut t, 3);
+                    let dir = match t[0].as_str() {
+                        "in" => Dir::In,
+                        "out" => Dir::Out,
+                        "inout" => Dir::InOut,
+                        o => return Err(err(format!("expected in/out/inout, got {o}"))),
+                    };
+                    let mut rest: Vec<String> = t[1..].to_vec();
+                    let mut len = None;
+                    let mut optional = false;
+                    while let Some(last) = rest.last() {
+                        if let Some(l) = last.strip_prefix("len=") {
+                            len = Some(l.to_string());
+                            rest.pop();
+                        } else if last == "optional" {
+                            optional = true;
+                            rest.pop();
+                        } else {
+                            break;
+                        }
+                    }
+                    let (ty, name, _) = split_type_name(&rest).map_err(err)?;
+                    f.params.push(Param { dir, ty, name, len, optional, doc });
+                }
+                Item::Type(nt) => {
+                    if t[0] != "prop" {
+                        return Err(err("expected 'prop'".into()));
+                    }
+                    let doc = take_doc(&mut t, 4);
+                    if t.len() < 4 {
+                        return Err(err("expected prop <name> <kind> <default> [flags=..]".into()));
+                    }
+                    let name = t[1].clone();
+                    let (kind, enum_values) = if let Some(inner) = t[2].strip_prefix("enum(") {
+                        let inner = inner.trim_end_matches(')');
+                        ("enum".to_string(), inner.split('|').map(str::to_string).collect())
+                    } else {
+                        (t[2].clone(), Vec::new())
+                    };
+                    let default = unq(&t[3]);
+                    let mut flags = Vec::new();
+                    for extra in &t[4..] {
+                        if let Some(f) = extra.strip_prefix("flags=") {
+                            flags.extend(f.split(',').filter(|s| !s.is_empty()).map(str::to_string));
+                        } else {
+                            return Err(err(format!("unexpected token {extra}")));
+                        }
+                    }
+                    nt.props.push(Prop { name, kind, enum_values, default, flags, doc });
+                }
+                _ => unreachable!(),
+            }
+            continue;
+        }
+
+        match kw.as_str() {
+            "api" => {
+                if t.len() != 3 {
+                    return Err(err("expected api <name> <version>".into()));
+                }
+                spec.name = t[1].clone();
+                let v: Vec<u32> = t[2].split('.').filter_map(|p| p.parse().ok()).collect();
+                if v.len() != 3 {
+                    return Err(err("version must be major.minor.patch".into()));
+                }
+                spec.version = (v[0], v[1], v[2]);
+            }
+            "typedef" => {
+                let doc = take_doc(&mut t, 3);
+                if t.len() < 3 {
+                    return Err(err("expected typedef <Name> <c-type>".into()));
+                }
+                spec.items.push(Item::Typedef { name: t[1].clone(), ty: CType::parse(&t[2..].join(" ")), doc });
+            }
+            "handle" => {
+                let doc = take_doc(&mut t, 3);
+                if t.len() != 3 {
+                    return Err(err("expected handle <Name> dispatchable|u64".into()));
+                }
+                let dispatchable = match t[2].as_str() {
+                    "dispatchable" => true,
+                    "u64" => false,
+                    o => return Err(err(format!("unknown handle kind {o}"))),
+                };
+                spec.items.push(Item::Handle { name: t[1].clone(), dispatchable, doc });
+            }
+            "enum" | "flags" => {
+                let doc = take_doc(&mut t, 3);
+                if t.len() != 3 {
+                    return Err(err(format!("expected {kw} <Name> <int-type>")));
+                }
+                open = Some(Item::Enum(Enum {
+                    name: t[1].clone(),
+                    ty: t[2].clone(),
+                    doc,
+                    is_flags: kw == "flags",
+                    values: Vec::new(),
+                }));
+            }
+            "struct" => {
+                let doc = take_doc(&mut t, 2);
+                let stype = t.get(2).and_then(|s| s.strip_prefix("stype=")).map(str::to_string);
+                open = Some(Item::Struct(Struct { name: t[1].clone(), stype, doc, fields: Vec::new() }));
+            }
+            "fn" => {
+                let doc = take_doc(&mut t, 4);
+                // fn <name> -> <ret...> thread=x
+                let arrow = t.iter().position(|s| s == "->").ok_or_else(|| err("expected ->".into()))?;
+                let thread_pos = t.iter().position(|s| s.starts_with("thread=")).ok_or_else(|| err("missing thread=".into()))?;
+                let ret = CType::parse(&t[arrow + 1..thread_pos].join(" "));
+                let thread = t[thread_pos]["thread=".len()..].to_string();
+                open = Some(Item::Fn(Func { name: t[1].clone(), ret, thread, doc, params: Vec::new() }));
+            }
+            "type" => {
+                let doc = take_doc(&mut t, 2);
+                let base = if t.len() >= 4 && t[2] == ":" { Some(t[3].clone()) } else { None };
+                open = Some(Item::Type(NodeType { name: t[1].clone(), base, doc, props: Vec::new() }));
+            }
+            o => return Err(err(format!("unknown keyword {o}"))),
+        }
+    }
+    if open.is_some() {
+        return Err("unterminated block at end of file".into());
+    }
+    Ok(spec)
+}
+
+fn parse_int(s: &str) -> Option<i64> {
+    if let Some(h) = s.strip_prefix("0x") {
+        i64::from_str_radix(h, 16).ok()
+    } else {
+        s.parse().ok()
+    }
+}
+
+/// Binding rules: every language must be able to bind the result.
+pub fn validate(spec: &Spec) -> Result<(), String> {
+    let mut known: HashSet<String> = PRIMITIVES.iter().map(|s| s.to_string()).collect();
+    let mut structs: HashSet<String> = HashSet::new();
+    let mut enum_values: HashSet<String> = HashSet::new();
+    let mut names: HashMap<String, ()> = HashMap::new();
+    let mut node_types: HashSet<String> = HashSet::new();
+
+    let mut def = |n: &str| -> Result<(), String> {
+        if names.insert(n.to_string(), ()).is_some() {
+            return Err(format!(" duplicate definition {n}"));
+        }
+        Ok(())
+    };
+
+    for item in &spec.items {
+        match item {
+            Item::Typedef { name, ty, .. } => {
+                def(name)?;
+                if ty.ptr > 0 || !PRIMITIVES.contains(&ty.base.as_str()) {
+                    return Err(format!(" typedef {name}: only plain integer/float typedefs are allowed"));
+                }
+                known.insert(name.clone());
+            }
+            Item::Handle { name, .. } => {
+                def(name)?;
+                known.insert(name.clone());
+            }
+            Item::Enum(e) => {
+                def(&e.name)?;
+                let ok = if e.is_flags { e.ty == "uint32_t" } else { e.ty == "int32_t" };
+                if !ok {
+                    return Err(format!(" {}: enums must be int32_t, flags uint32_t", e.name));
+                }
+                for (v, n, _) in &e.values {
+                    if !enum_values.insert(v.clone()) {
+                        return Err(format!(" duplicate enum value {v}"));
+                    }
+                    if *n < i32::MIN as i64 || *n > u32::MAX as i64 {
+                        return Err(format!(" {v}: does not fit 32 bits"));
+                    }
+                }
+                known.insert(e.name.clone());
+            }
+            Item::Struct(s) => {
+                def(&s.name)?;
+                for f in &s.fields {
+                    if !known.contains(&f.ty.base) {
+                        return Err(format!(" {}.{}: unknown type {}", s.name, f.name, f.ty.base));
+                    }
+                    if f.ty.base == "void" && f.ty.ptr == 0 {
+                        return Err(format!(" {}.{}: void field", s.name, f.name));
+                    }
+                }
+                if let Some(st) = &s.stype {
+                    if !enum_values.contains(st) {
+                        return Err(format!(" {}: unknown stype {st}", s.name));
+                    }
+                    let f0 = s.fields.first().map(|f| (f.name.as_str(), f.ty.base.as_str()));
+                    let f1 = s.fields.get(1).map(|f| (f.name.as_str(), f.ty.c()));
+                    if f0 != Some(("sType", "RfStructureType")) || f1 != Some(("pNext", "const void*".to_string())) {
+                        return Err(format!(" {}: extensible structs start with sType, pNext", s.name));
+                    }
+                }
+                known.insert(s.name.clone());
+                structs.insert(s.name.clone());
+            }
+            Item::Fn(f) => {
+                def(&f.name)?;
+                if !["free", "any", "owner"].contains(&f.thread.as_str()) {
+                    return Err(format!(" {}: thread must be free|any|owner", f.name));
+                }
+                if !known.contains(&f.ret.base) || (f.ret.ptr == 0 && structs.contains(&f.ret.base)) {
+                    return Err(format!(" {}: return type must be a scalar, handle or void", f.name));
+                }
+                let pnames: HashSet<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+                for p in &f.params {
+                    if !known.contains(&p.ty.base) {
+                        return Err(format!(" {}({}): unknown type {}", f.name, p.name, p.ty.base));
+                    }
+                    if p.ty.ptr == 0 && structs.contains(&p.ty.base) {
+                        return Err(format!(" {}({}): structs are passed by pointer", f.name, p.name));
+                    }
+                    if p.dir != Dir::In && p.ty.ptr == 0 {
+                        return Err(format!(" {}({}): out parameters must be pointers", f.name, p.name));
+                    }
+                    if let Some(l) = &p.len
+                        && !pnames.contains(l.as_str()) {
+                            return Err(format!(" {}({}): len refers to unknown parameter {l}", f.name, p.name));
+                        }
+                    if p.ty.base == "char" && p.ty.ptr == 1 && p.dir == Dir::In && p.len.is_none() {
+                        return Err(format!(" {}({}): strings are pointer + length (add len=)", f.name, p.name));
+                    }
+                }
+            }
+            Item::Type(t) => {
+                if !node_types.insert(t.name.clone()) {
+                    return Err(format!(" duplicate node type {}", t.name));
+                }
+                if let Some(b) = &t.base
+                    && !node_types.contains(b) {
+                        return Err(format!(" type {}: base {b} must be defined first", t.name));
+                    }
+                let kinds = ["bool", "int", "float", "string", "color", "length", "edges", "enum"];
+                let flag_names = ["layout", "paint", "inherited", "animatable", "read-only"];
+                for p in &t.props {
+                    if !kinds.contains(&p.kind.as_str()) {
+                        return Err(format!(" {}.{}: unknown kind {}", t.name, p.name, p.kind));
+                    }
+                    if p.kind == "enum" && !p.enum_values.contains(&p.default) {
+                        return Err(format!(" {}.{}: default {} is not an allowed value", t.name, p.name, p.default));
+                    }
+                    for f in &p.flags {
+                        if !flag_names.contains(&f.as_str()) {
+                            return Err(format!(" {}.{}: unknown flag {f}", t.name, p.name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+impl Spec {
+    pub fn enums(&self) -> impl Iterator<Item = &Enum> {
+        self.items.iter().filter_map(|i| if let Item::Enum(e) = i { Some(e) } else { None })
+    }
+    pub fn structs(&self) -> impl Iterator<Item = &Struct> {
+        self.items.iter().filter_map(|i| if let Item::Struct(s) = i { Some(s) } else { None })
+    }
+    pub fn funcs(&self) -> impl Iterator<Item = &Func> {
+        self.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some(f) } else { None })
+    }
+    pub fn node_types(&self) -> impl Iterator<Item = &NodeType> {
+        self.items.iter().filter_map(|i| if let Item::Type(t) = i { Some(t) } else { None })
+    }
+    pub fn is_flags(&self, name: &str) -> bool {
+        self.enums().any(|e| e.is_flags && e.name == name)
+    }
+}
+
+/// `RfPropertyFlags` -> `RfPropertyFlagBits` (Vulkan naming).
+pub fn flag_bits_name(flags: &str) -> String {
+    match flags.strip_suffix("Flags") {
+        Some(stem) => format!("{stem}FlagBits"),
+        None => format!("{flags}Bits"),
+    }
+}

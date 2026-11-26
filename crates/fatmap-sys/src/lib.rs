@@ -1,0 +1,157 @@
+//! Raw FFI to fatmap's core + 2D canvas API (vendored at third_party/fatmap).
+//!
+//! Hand-written for milestone 1 and limited to what rf-render uses. Once
+//! fatmap's Vulkan-style API exists, these declarations will be generated
+//! from its spec like the rest of the project's bindings.
+#![allow(non_camel_case_types)]
+
+use std::ffi::{c_char, c_int, c_void};
+
+pub type fm_color = u32;
+
+pub const FM_FORMAT_ARGB32: c_int = 0;
+pub const FM_FORMAT_A8: c_int = 1;
+
+pub const FM_FILL_NONZERO: c_int = 0;
+pub const FM_FILL_EVENODD: c_int = 1;
+
+pub const FM_AA_NONE: c_int = 0;
+pub const FM_AA_ANALYTIC: c_int = 1;
+
+pub const FM_OP_SRC_OVER: c_int = 0;
+pub const FM_OP_COPY: c_int = 9;
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct fm_surface {
+    pub data: *mut c_void,
+    pub width: c_int,
+    pub height: c_int,
+    pub stride: c_int,
+    pub format: c_int,
+    pub owns_data: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct fm_affine {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub e: f32,
+    pub f: f32,
+}
+
+#[repr(C)]
+pub struct fm2d_ctx {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct fm2d_path {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct fm2d_paint {
+    _private: [u8; 0],
+}
+
+/// fatmap's executor: a struct with a function pointer, so only used opaquely here.
+#[repr(C)]
+pub struct fm_executor {
+    _private: [u8; 0],
+}
+
+unsafe extern "C" {
+    pub fn fm_version_string() -> *const c_char;
+    pub fn fm_init();
+    pub fn fm_simd_current() -> c_int;
+    pub fn fm_simd_name(level: c_int) -> *const c_char;
+
+    pub fn fm_surface_create(width: c_int, height: c_int, format: c_int) -> *mut fm_surface;
+    pub fn fm_surface_wrap(data: *mut c_void, width: c_int, height: c_int, stride: c_int, format: c_int)
+    -> *mut fm_surface;
+    pub fn fm_surface_destroy(s: *mut fm_surface);
+    pub fn fm_surface_clear(s: *mut fm_surface, c: fm_color);
+    pub fn fm_surface_get_pixel(s: *const fm_surface, x: c_int, y: c_int) -> fm_color;
+    pub fn fm_surface_write_png(s: *const fm_surface, path: *const c_char) -> c_int;
+
+    pub fn fm_executor_create(threads: c_int) -> *mut fm_executor;
+    pub fn fm_executor_destroy(ex: *mut fm_executor);
+
+    pub fn fm2d_create(target: *mut fm_surface) -> *mut fm2d_ctx;
+    pub fn fm2d_destroy(ctx: *mut fm2d_ctx);
+    pub fn fm2d_set_target(ctx: *mut fm2d_ctx, target: *mut fm_surface);
+    pub fn fm2d_set_antialias(ctx: *mut fm2d_ctx, aa: c_int);
+    pub fn fm2d_set_deferred(ctx: *mut fm2d_ctx, on: c_int);
+    pub fn fm2d_set_executor(ctx: *mut fm2d_ctx, ex: *mut fm_executor);
+    pub fn fm2d_flush(ctx: *mut fm2d_ctx);
+    pub fn fm2d_clear(ctx: *mut fm2d_ctx, c: fm_color);
+
+    pub fn fm2d_save(ctx: *mut fm2d_ctx);
+    pub fn fm2d_restore(ctx: *mut fm2d_ctx);
+    pub fn fm2d_reset(ctx: *mut fm2d_ctx);
+    pub fn fm2d_translate(ctx: *mut fm2d_ctx, x: f32, y: f32);
+    pub fn fm2d_scale(ctx: *mut fm2d_ctx, x: f32, y: f32);
+    pub fn fm2d_set_transform(ctx: *mut fm2d_ctx, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32);
+    pub fn fm2d_reset_transform(ctx: *mut fm2d_ctx);
+    pub fn fm2d_set_global_alpha(ctx: *mut fm2d_ctx, alpha: f32);
+    pub fn fm2d_set_composite_op(ctx: *mut fm2d_ctx, op: c_int);
+
+    pub fn fm2d_set_fill_color(ctx: *mut fm2d_ctx, c: fm_color);
+    pub fn fm2d_set_stroke_color(ctx: *mut fm2d_ctx, c: fm_color);
+    pub fn fm2d_set_fill_paint(ctx: *mut fm2d_ctx, paint: *mut fm2d_paint);
+    pub fn fm2d_set_line_width(ctx: *mut fm2d_ctx, w: f32);
+
+    pub fn fm2d_paint_linear(x0: f32, y0: f32, x1: f32, y1: f32) -> *mut fm2d_paint;
+    pub fn fm2d_paint_add_stop(p: *mut fm2d_paint, offset: f32, c: fm_color);
+    pub fn fm2d_paint_release(p: *mut fm2d_paint);
+
+    pub fn fm2d_begin_path(ctx: *mut fm2d_ctx);
+    pub fn fm2d_round_rect(ctx: *mut fm2d_ctx, x: f32, y: f32, w: f32, h: f32, radii: *const f32, count: c_int);
+    pub fn fm2d_rect(ctx: *mut fm2d_ctx, x: f32, y: f32, w: f32, h: f32);
+    pub fn fm2d_fill(ctx: *mut fm2d_ctx, rule: c_int);
+    pub fn fm2d_stroke(ctx: *mut fm2d_ctx);
+    pub fn fm2d_clip(ctx: *mut fm2d_ctx, rule: c_int);
+    pub fn fm2d_fill_rect(ctx: *mut fm2d_ctx, x: f32, y: f32, w: f32, h: f32);
+    pub fn fm2d_fill_path(ctx: *mut fm2d_ctx, path: *const fm2d_path, rule: c_int);
+    pub fn fm2d_stroke_path(ctx: *mut fm2d_ctx, path: *const fm2d_path);
+    pub fn fm2d_clip_path(ctx: *mut fm2d_ctx, path: *const fm2d_path, rule: c_int);
+    pub fn fm2d_draw_image_scaled(ctx: *mut fm2d_ctx, img: *const fm_surface, dx: f32, dy: f32, dw: f32, dh: f32);
+
+    pub fn fm2d_path_create() -> *mut fm2d_path;
+    pub fn fm2d_path_destroy(p: *mut fm2d_path);
+    pub fn fm2d_path_add_path(p: *mut fm2d_path, other: *const fm2d_path, m: *const fm_affine);
+    pub fn fm2d_path_close(p: *mut fm2d_path);
+    pub fn fm2d_path_move_to(p: *mut fm2d_path, x: f32, y: f32);
+    pub fn fm2d_path_line_to(p: *mut fm2d_path, x: f32, y: f32);
+    pub fn fm2d_path_quad_to(p: *mut fm2d_path, cx: f32, cy: f32, x: f32, y: f32);
+    pub fn fm2d_path_bezier_to(p: *mut fm2d_path, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32);
+    pub fn fm2d_path_rect(p: *mut fm2d_path, x: f32, y: f32, w: f32, h: f32);
+    pub fn fm2d_path_round_rect(p: *mut fm2d_path, x: f32, y: f32, w: f32, h: f32, radii: *const f32, count: c_int);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    #[test]
+    fn draws_a_rect() {
+        unsafe {
+            fm_init();
+            let v = CStr::from_ptr(fm_version_string()).to_str().unwrap();
+            assert!(!v.is_empty());
+            let s = fm_surface_create(64, 64, FM_FORMAT_ARGB32);
+            assert!(!s.is_null());
+            let ctx = fm2d_create(s);
+            fm2d_clear(ctx, 0xFF00_0000);
+            fm2d_set_fill_color(ctx, 0xFFFF_0000);
+            fm2d_fill_rect(ctx, 8.0, 8.0, 16.0, 16.0);
+            assert_eq!(fm_surface_get_pixel(s, 10, 10), 0xFFFF_0000);
+            assert_eq!(fm_surface_get_pixel(s, 40, 40), 0xFF00_0000);
+            fm2d_destroy(ctx);
+            fm_surface_destroy(s);
+        }
+    }
+}

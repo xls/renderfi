@@ -1,0 +1,249 @@
+{
+  "api": "renderfi",
+  "version": "0.1.0",
+  "items": [
+    {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
+    {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
+    {"kind": "typedef", "name": "RfTypeId", "type": "uint32_t", "doc": "Reflected node type. 0 means none."},
+    {"kind": "handle", "name": "RfContext", "dispatchable": true, "doc": "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."},
+    {"kind": "handle", "name": "RfNode", "dispatchable": false, "doc": "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."},
+    {"kind": "enum", "name": "RfResult", "type": "int32_t", "doc": "Result codes. Negative values are errors.", "values": [
+      {"name": "RF_SUCCESS", "value": 0, "doc": "The call succeeded."},
+      {"name": "RF_INCOMPLETE", "value": 1, "doc": "The output array was too small; the count holds the number written."},
+      {"name": "RF_QUEUED", "value": 2, "doc": "Called off the owner thread: the change was queued for the next frame."},
+      {"name": "RF_ERROR_INVALID_ARGUMENT", "value": -1, "doc": "A pointer was NULL or a value out of range."},
+      {"name": "RF_ERROR_INVALID_HANDLE", "value": -2, "doc": "A context or node handle is invalid or was destroyed."},
+      {"name": "RF_ERROR_WRONG_THREAD", "value": -3, "doc": "An owner-thread function was called from another thread."},
+      {"name": "RF_ERROR_UNKNOWN_TYPE", "value": -4, "doc": "No type with that name is registered."},
+      {"name": "RF_ERROR_UNKNOWN_PROPERTY", "value": -5, "doc": "The node's type has no property with that name."},
+      {"name": "RF_ERROR_TYPE_MISMATCH", "value": -6, "doc": "The value cannot be converted to the property's type."},
+      {"name": "RF_ERROR_INCOMPATIBLE_VERSION", "value": -7, "doc": "The requested API version is not supported."},
+      {"name": "RF_ERROR_IO", "value": -8, "doc": "A file could not be read or written."},
+      {"name": "RF_ERROR_CYCLE", "value": -9, "doc": "The operation would make a node its own ancestor."},
+      {"name": "RF_ERROR_READ_ONLY", "value": -10, "doc": "The property is computed by the engine and cannot be set."},
+      {"name": "RF_ERROR_INTERNAL", "value": -11, "doc": "An internal error (a bug was caught at the API boundary)."}
+    ]},
+    {"kind": "enum", "name": "RfStructureType", "type": "int32_t", "doc": "Identifies extensible structs (sType).", "values": [
+      {"name": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "value": 1, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TYPE_INFO", "value": 2, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "value": 3, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "value": 4, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfValueType", "type": "int32_t", "doc": "Kind of an RfValue.", "values": [
+      {"name": "RF_VALUE_TYPE_NULL", "value": 0, "doc": "No value / reset to default."},
+      {"name": "RF_VALUE_TYPE_BOOL", "value": 1, "doc": "integer: 0 or 1"},
+      {"name": "RF_VALUE_TYPE_INT", "value": 2, "doc": "integer"},
+      {"name": "RF_VALUE_TYPE_FLOAT", "value": 3, "doc": "number[0]"},
+      {"name": "RF_VALUE_TYPE_STRING", "value": 4, "doc": "string + stringLength (UTF-8)"},
+      {"name": "RF_VALUE_TYPE_COLOR", "value": 5, "doc": "integer: straight alpha 0xAARRGGBB"},
+      {"name": "RF_VALUE_TYPE_LENGTH", "value": 6, "doc": "number[0] with unit"},
+      {"name": "RF_VALUE_TYPE_EDGES", "value": 7, "doc": "number[0..4]: top, right, bottom, left (pixels)"},
+      {"name": "RF_VALUE_TYPE_ATOM", "value": 8, "doc": "integer: an RfAtom (enumerated keywords like 'column')"},
+      {"name": "RF_VALUE_TYPE_NODE", "value": 9, "doc": "integer: an RfNode handle"}
+    ]},
+    {"kind": "enum", "name": "RfLengthUnit", "type": "int32_t", "doc": "Unit of a RF_VALUE_TYPE_LENGTH value.", "values": [
+      {"name": "RF_LENGTH_UNIT_PX", "value": 0, "doc": "Logical pixels."},
+      {"name": "RF_LENGTH_UNIT_PERCENT", "value": 1, "doc": "Percent of the containing block (50 = 50%)."},
+      {"name": "RF_LENGTH_UNIT_AUTO", "value": 2, "doc": "Automatic (number ignored)."}
+    ]},
+    {"kind": "flags", "name": "RfPropertyFlags", "type": "uint32_t", "doc": "What a property affects and how it behaves.", "values": [
+      {"name": "RF_PROPERTY_LAYOUT_BIT", "value": 1, "doc": "Changing it invalidates layout."},
+      {"name": "RF_PROPERTY_PAINT_BIT", "value": 2, "doc": "Changing it invalidates painting only."},
+      {"name": "RF_PROPERTY_INHERITED_BIT", "value": 4, "doc": "Unset values inherit from the parent (like CSS color)."},
+      {"name": "RF_PROPERTY_ANIMATABLE_BIT", "value": 8, "doc": "Can be animated and keyframed."},
+      {"name": "RF_PROPERTY_READ_ONLY_BIT", "value": 16, "doc": "Computed by the engine; cannot be set."}
+    ]},
+    {"kind": "struct", "name": "RfValue", "sType": null, "doc": "A tagged value. Deliberately not a union so every FFI can bind it.", "fields": [
+      {"name": "type", "type": "RfValueType", "array": null, "doc": "Which fields are meaningful."},
+      {"name": "unit", "type": "RfLengthUnit", "array": null, "doc": "RF_VALUE_TYPE_LENGTH only."},
+      {"name": "integer", "type": "int64_t", "array": null, "doc": "BOOL, INT, COLOR, ATOM, NODE."},
+      {"name": "number", "type": "double", "array": 4, "doc": "FLOAT, LENGTH (number[0]), EDGES (all four)."},
+      {"name": "string", "type": "const char*", "array": null, "doc": "STRING: UTF-8, not necessarily NUL terminated."},
+      {"name": "stringLength", "type": "size_t", "array": null, "doc": "STRING: length in bytes."}
+    ]},
+    {"kind": "struct", "name": "RfRect", "sType": null, "doc": "Axis aligned rectangle in logical pixels.", "fields": [
+      {"name": "x", "type": "float", "array": null, "doc": ""},
+      {"name": "y", "type": "float", "array": null, "doc": ""},
+      {"name": "width", "type": "float", "array": null, "doc": ""},
+      {"name": "height", "type": "float", "array": null, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfContextCreateInfo", "sType": "RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO", "doc": "Parameters for rfCreateContext.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "doc": "Extension chain, NULL for now."},
+      {"name": "apiVersion", "type": "uint32_t", "array": null, "doc": "RF_MAKE_API_VERSION of the API the caller was written against."},
+      {"name": "workerThreads", "type": "uint32_t", "array": null, "doc": "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
+      {"name": "loadDefaultFonts", "type": "RfBool32", "array": null, "doc": "Load the bundled Noto Sans fonts."}
+    ]},
+    {"kind": "struct", "name": "RfTypeInfo", "sType": "RF_STRUCTURE_TYPE_TYPE_INFO", "doc": "Reflection data of a node type.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "doc": ""},
+      {"name": "name", "type": "RfAtom", "array": null, "doc": "e.g. 'box'"},
+      {"name": "base", "type": "RfTypeId", "array": null, "doc": "Base type or 0."},
+      {"name": "propertyCount", "type": "uint32_t", "array": null, "doc": "Properties including inherited ones (index them with rfGetPropertyInfo)."},
+      {"name": "doc", "type": "const char*", "array": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+    ]},
+    {"kind": "struct", "name": "RfPropertyInfo", "sType": "RF_STRUCTURE_TYPE_PROPERTY_INFO", "doc": "Reflection data of a property.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "doc": ""},
+      {"name": "name", "type": "RfAtom", "array": null, "doc": "e.g. 'flex-direction'"},
+      {"name": "valueType", "type": "RfValueType", "array": null, "doc": ""},
+      {"name": "flags", "type": "RfPropertyFlags", "array": null, "doc": ""},
+      {"name": "defaultValue", "type": "RfValue", "array": null, "doc": "String data valid for the context's lifetime."},
+      {"name": "pEnumValues", "type": "const RfAtom*", "array": null, "doc": "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."},
+      {"name": "enumValueCount", "type": "uint32_t", "array": null, "doc": ""},
+      {"name": "doc", "type": "const char*", "array": null, "doc": "NUL terminated UTF-8, valid for the context's lifetime."}
+    ]},
+    {"kind": "struct", "name": "RfRenderToPngInfo", "sType": "RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO", "doc": "Headless rendering into a PNG file.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "doc": ""},
+      {"name": "path", "type": "const char*", "array": null, "doc": "UTF-8 file path."},
+      {"name": "pathLength", "type": "size_t", "array": null, "doc": ""},
+      {"name": "width", "type": "uint32_t", "array": null, "doc": "Logical width."},
+      {"name": "height", "type": "uint32_t", "array": null, "doc": "Logical height."},
+      {"name": "scale", "type": "float", "array": null, "doc": "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."}
+    ]},
+    {"kind": "function", "name": "rfGetApiVersion", "returns": "uint32_t", "thread": "free", "doc": "Version of the implementation, as RF_MAKE_API_VERSION.", "params": []},
+    {"kind": "function", "name": "rfCreateContext", "returns": "RfResult", "thread": "free", "doc": "Create a context. The calling thread becomes its owner.", "params": [
+      {"name": "pCreateInfo", "type": "const RfContextCreateInfo*", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pContext", "type": "RfContext*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyContext", "returns": "void", "thread": "owner", "doc": "Destroy a context and everything it owns.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetSchemaJson", "returns": "RfResult", "thread": "free", "doc": "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pJson", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfIntern", "returns": "RfAtom", "thread": "free", "doc": "Intern a UTF-8 string. Returns 0 on invalid arguments.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
+      {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetAtomName", "returns": "RfResult", "thread": "free", "doc": "The string of an atom; the pointer is valid for the context's lifetime.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "atom", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pName", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfEnumerateTypes", "returns": "RfResult", "thread": "free", "doc": "Two-call idiom: pass NULL to get the count, then an array.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pCount", "type": "uint32_t*", "dir": "inout", "len": null, "optional": false, "doc": ""},
+      {"name": "pTypes", "type": "RfTypeId*", "dir": "out", "len": "pCount", "optional": true, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfFindType", "returns": "RfResult", "thread": "free", "doc": "Look a type up by name.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "name", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pType", "type": "RfTypeId*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetTypeInfo", "returns": "RfResult", "thread": "free", "doc": "", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "type", "type": "RfTypeId", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "RfTypeInfo*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetPropertyInfo", "returns": "RfResult", "thread": "free", "doc": "Property `index` (0..propertyCount) of a type, base type properties first.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "type", "type": "RfTypeId", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "index", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "RfPropertyInfo*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfBeginTransaction", "returns": "RfResult", "thread": "any", "doc": "Group this thread's following changes; they apply together at rfCommitTransaction.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCommitTransaction", "returns": "RfResult", "thread": "any", "doc": "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCreateNode", "returns": "RfResult", "thread": "any", "doc": "Create a detached node of a registered type. The handle is valid immediately, even when queued.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "typeName", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pNode", "type": "RfNode*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDestroyNode", "returns": "RfResult", "thread": "any", "doc": "Destroy a node and its subtree.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfAppendChild", "returns": "RfResult", "thread": "any", "doc": "Move `child` to the end of `parent`'s children.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "parent", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "child", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDetachNode", "returns": "RfResult", "thread": "any", "doc": "Remove a node from its parent (it stays alive).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetRoot", "returns": "RfResult", "thread": "any", "doc": "The node laid out and rendered as the window content.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetProperty", "returns": "RfResult", "thread": "any", "doc": "Set a property. A NULL-typed value resets it to the default.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const RfValue*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetProperty", "returns": "RfResult", "thread": "owner", "doc": "Read a property (the default when unset). String data is valid until the node changes.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "property", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "RfValue*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfUpdate", "returns": "RfResult", "thread": "owner", "doc": "Frame boundary: apply queued changes, resolve styles, lay out for a viewport.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "width", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "height", "type": "float", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetLayout", "returns": "RfResult", "thread": "owner", "doc": "Border box of a node in viewport coordinates, from the last rfUpdate.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pRect", "type": "RfRect*", "dir": "out", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRenderToPng", "returns": "RfResult", "thread": "owner", "doc": "Update and render the root headlessly (CPU backend) into a PNG.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
+      {"name": "pInfo", "type": "const RfRenderToPngInfo*", "dir": "in", "len": null, "optional": false, "doc": ""}
+    ]},
+    {"kind": "nodeType", "name": "node", "base": null, "doc": "Base of every UI node: CSS box model + flexbox.", "properties": [
+      {"name": "display", "kind": "enum", "values": ["flex", "none"], "default": "flex", "flags": ["layout"], "doc": "none removes the node from layout and painting."},
+      {"name": "position", "kind": "enum", "values": ["relative", "absolute"], "default": "relative", "flags": ["layout"], "doc": ""},
+      {"name": "left", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": "Inset for absolute positioning."},
+      {"name": "top", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "right", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "bottom", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "min-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "min-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "max-width", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "max-height", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "margin", "kind": "edges", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": "top right bottom left"},
+      {"name": "padding", "kind": "edges", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": "top right bottom left"},
+      {"name": "flex-direction", "kind": "enum", "values": ["row", "column", "row-reverse", "column-reverse"], "default": "row", "flags": ["layout"], "doc": ""},
+      {"name": "flex-wrap", "kind": "enum", "values": ["nowrap", "wrap"], "default": "nowrap", "flags": ["layout"], "doc": ""},
+      {"name": "justify-content", "kind": "enum", "values": ["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"], "default": "flex-start", "flags": ["layout"], "doc": ""},
+      {"name": "align-items", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center"], "default": "stretch", "flags": ["layout"], "doc": ""},
+      {"name": "align-self", "kind": "enum", "values": ["auto", "stretch", "flex-start", "flex-end", "center"], "default": "auto", "flags": ["layout"], "doc": ""},
+      {"name": "align-content", "kind": "enum", "values": ["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"], "default": "stretch", "flags": ["layout"], "doc": ""},
+      {"name": "flex-grow", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "flex-shrink", "kind": "float", "values": [], "default": "1", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "flex-basis", "kind": "length", "values": [], "default": "auto", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "gap", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": "Space between children."},
+      {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "visible", "flags": ["layout", "paint"], "doc": "hidden and scroll clip the children."},
+      {"name": "background-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "background-gradient-to", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": "When set, background is a vertical gradient from background-color."},
+      {"name": "border-width", "kind": "float", "values": [], "default": "0", "flags": ["layout", "animatable"], "doc": ""},
+      {"name": "border-color", "kind": "color", "values": [], "default": "#00000000", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "border-radius", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "opacity", "kind": "float", "values": [], "default": "1", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "doc": "Text color."},
+      {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},
+      {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "doc": ""},
+      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "doc": ""},
+      {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "doc": "Multiple of font-size."},
+      {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "doc": ""},
+      {"name": "id", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Name used by markup, scripts and tests to find the node."}
+    ]},
+    {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
+    {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width).", "properties": [
+      {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "UTF-8 content."}
+    ]}
+  ]
+}

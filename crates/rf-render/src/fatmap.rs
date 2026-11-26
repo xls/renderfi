@@ -1,0 +1,297 @@
+//! fatmap backend: the display list on the CPU, multithreaded and deterministic.
+
+use crate::{Cmd, DisplayList, Fill, Rect};
+use fatmap_sys as fm;
+use rf_text::{FontCollection, FontId, GlyphId, OutlineSink};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::path::Path;
+
+/// An owned ARGB32 (premultiplied) pixel buffer.
+pub struct Surface {
+    raw: *mut fm::fm_surface,
+}
+
+// The surface is plain memory owned by this value.
+unsafe impl Send for Surface {}
+
+impl Surface {
+    pub fn new(width: u32, height: u32) -> Surface {
+        assert!(width > 0 && height > 0 && width <= 32767 && height <= 32767, "surface size out of range");
+        unsafe { fm::fm_init() };
+        let raw = unsafe { fm::fm_surface_create(width as i32, height as i32, fm::FM_FORMAT_ARGB32) };
+        assert!(!raw.is_null(), "out of memory");
+        Surface { raw }
+    }
+    pub fn width(&self) -> u32 {
+        unsafe { (*self.raw).width as u32 }
+    }
+    pub fn height(&self) -> u32 {
+        unsafe { (*self.raw).height as u32 }
+    }
+    /// Straight alpha 0xAARRGGBB at (x, y).
+    pub fn pixel(&self, x: u32, y: u32) -> u32 {
+        unsafe { fm::fm_surface_get_pixel(self.raw, x as i32, y as i32) }
+    }
+    pub fn clear(&mut self, color: u32) {
+        unsafe { fm::fm_surface_clear(self.raw, color) }
+    }
+    /// Rows of premultiplied 0xAARRGGBB pixels.
+    pub fn rows(&self) -> impl Iterator<Item = &[u32]> {
+        let s = unsafe { &*self.raw };
+        (0..s.height as usize).map(move |y| unsafe {
+            std::slice::from_raw_parts((s.data as *const u8).add(y * s.stride as usize) as *const u32, s.width as usize)
+        })
+    }
+    /// FNV-1a over the pixels: a cheap fingerprint for golden tests.
+    pub fn hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for row in self.rows() {
+            for &p in row {
+                h ^= p as u64;
+                h = h.wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        }
+        h
+    }
+    pub fn write_png(&self, path: &Path) -> std::io::Result<()> {
+        let c = CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
+        if unsafe { fm::fm_surface_write_png(self.raw, c.as_ptr()) } == 1 {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("fm_surface_write_png failed"))
+        }
+    }
+    pub(crate) fn raw(&mut self) -> *mut fm::fm_surface {
+        self.raw
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe { fm::fm_surface_destroy(self.raw) }
+    }
+}
+
+struct Path2D(*mut fm::fm2d_path);
+impl Path2D {
+    fn new() -> Path2D {
+        Path2D(unsafe { fm::fm2d_path_create() })
+    }
+}
+impl Drop for Path2D {
+    fn drop(&mut self) {
+        unsafe { fm::fm2d_path_destroy(self.0) }
+    }
+}
+unsafe impl Send for Path2D {}
+
+struct PathSink<'a>(&'a Path2D);
+impl OutlineSink for PathSink<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        unsafe { fm::fm2d_path_move_to(self.0.0, x, y) }
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        unsafe { fm::fm2d_path_line_to(self.0.0, x, y) }
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        unsafe { fm::fm2d_path_quad_to(self.0.0, cx, cy, x, y) }
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        unsafe { fm::fm2d_path_bezier_to(self.0.0, c1x, c1y, c2x, c2y, x, y) }
+    }
+    fn close(&mut self) {
+        unsafe { fm::fm2d_path_close(self.0.0) }
+    }
+}
+
+/// Renders display lists with fatmap's 2D canvas engine.
+pub struct FatmapRenderer {
+    executor: *mut fm::fm_executor,
+    /// Glyph outlines in font units (y up), flattened once by fatmap per use.
+    glyphs: HashMap<(FontId, GlyphId), Option<Path2D>>,
+    stats: RenderStats,
+}
+
+unsafe impl Send for FatmapRenderer {}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RenderStats {
+    pub commands: usize,
+    pub glyphs: usize,
+    pub cached_glyph_outlines: usize,
+    pub micros: u128,
+}
+
+impl FatmapRenderer {
+    /// `threads`: 0 = one per CPU core, 1 = render on the calling thread.
+    pub fn new(threads: u32) -> FatmapRenderer {
+        unsafe { fm::fm_init() };
+        let executor = if threads == 1 { std::ptr::null_mut() } else { unsafe { fm::fm_executor_create(threads as i32) } };
+        FatmapRenderer { executor, glyphs: HashMap::new(), stats: RenderStats::default() }
+    }
+
+    pub fn stats(&self) -> RenderStats {
+        self.stats
+    }
+
+    /// Render `list` into `target`. `scale` = device pixels per logical pixel.
+    pub fn render(&mut self, list: &DisplayList, fonts: &FontCollection, target: &mut Surface, scale: f32, clear: u32) {
+        let t0 = std::time::Instant::now();
+        let mut glyph_count = 0;
+        // paths and paints referenced by deferred commands stay alive until the flush
+        let mut keep_paths: Vec<Path2D> = Vec::new();
+        let mut keep_paints: Vec<*mut fm::fm2d_paint> = Vec::new();
+        unsafe {
+            let ctx = fm::fm2d_create(target.raw());
+            if !self.executor.is_null() {
+                fm::fm2d_set_executor(ctx, self.executor);
+                fm::fm2d_set_deferred(ctx, 1);
+            }
+            fm::fm2d_clear(ctx, clear);
+            fm::fm2d_set_transform(ctx, scale, 0.0, 0.0, scale, 0.0, 0.0);
+
+            for cmd in &list.cmds {
+                match cmd {
+                    Cmd::Rect { rect, radius, fill } => {
+                        match *fill {
+                            Fill::Solid(c) => fm::fm2d_set_fill_color(ctx, c),
+                            Fill::VerticalGradient(a, b) => {
+                                let p = fm::fm2d_paint_linear(0.0, rect.y, 0.0, rect.y + rect.height);
+                                fm::fm2d_paint_add_stop(p, 0.0, a);
+                                fm::fm2d_paint_add_stop(p, 1.0, b);
+                                fm::fm2d_set_fill_paint(ctx, p);
+                                keep_paints.push(p);
+                            }
+                        }
+                        if *radius <= 0.0 {
+                            fm::fm2d_fill_rect(ctx, rect.x, rect.y, rect.width, rect.height);
+                        } else {
+                            fm::fm2d_begin_path(ctx);
+                            let r = clamp_radius(rect, *radius);
+                            fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+                            fm::fm2d_fill(ctx, fm::FM_FILL_NONZERO);
+                        }
+                    }
+                    Cmd::Border { rect, radius, width, color } => {
+                        let w = width.min(rect.width / 2.0).min(rect.height / 2.0);
+                        let p = Path2D::new();
+                        let ro = clamp_radius(rect, *radius);
+                        fm::fm2d_path_round_rect(p.0, rect.x, rect.y, rect.width, rect.height, &ro, 1);
+                        let inner = Rect::new(rect.x + w, rect.y + w, rect.width - 2.0 * w, rect.height - 2.0 * w);
+                        if !inner.is_empty() {
+                            let ri = (ro - w).max(0.0);
+                            fm::fm2d_path_round_rect(p.0, inner.x, inner.y, inner.width, inner.height, &ri, 1);
+                        }
+                        fm::fm2d_set_fill_color(ctx, *color);
+                        fm::fm2d_fill_path(ctx, p.0, fm::FM_FILL_EVENODD);
+                        keep_paths.push(p);
+                    }
+                    Cmd::Glyphs { color, glyphs } => {
+                        let run = Path2D::new();
+                        for g in glyphs {
+                            let Some(font) = fonts.get(g.font) else { continue };
+                            let entry = self.glyphs.entry((g.font, g.glyph)).or_insert_with(|| {
+                                let p = Path2D::new();
+                                font.outline(g.glyph, &mut PathSink(&p)).then_some(p)
+                            });
+                            let Some(gp) = entry else { continue };
+                            let k = g.size / font.metrics().units_per_em.max(1) as f32;
+                            // snap the baseline to the device pixel grid: crisper text
+                            let y = (g.y * scale).round() / scale;
+                            let m = fm::fm_affine { a: k, b: 0.0, c: 0.0, d: -k, e: g.x, f: y };
+                            fm::fm2d_path_add_path(run.0, gp.0, &m);
+                            glyph_count += 1;
+                        }
+                        fm::fm2d_set_fill_color(ctx, *color);
+                        fm::fm2d_fill_path(ctx, run.0, fm::FM_FILL_NONZERO);
+                        keep_paths.push(run);
+                    }
+                    Cmd::PushClip { rect, radius } => {
+                        fm::fm2d_save(ctx);
+                        fm::fm2d_begin_path(ctx);
+                        if *radius > 0.0 {
+                            let r = clamp_radius(rect, *radius);
+                            fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+                        } else {
+                            fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
+                        }
+                        fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
+                    }
+                    Cmd::PopClip => fm::fm2d_restore(ctx),
+                }
+            }
+            fm::fm2d_flush(ctx);
+            fm::fm2d_destroy(ctx);
+            for p in keep_paints {
+                fm::fm2d_paint_release(p);
+            }
+        }
+        drop(keep_paths);
+        self.stats = RenderStats {
+            commands: list.cmds.len(),
+            glyphs: glyph_count,
+            cached_glyph_outlines: self.glyphs.len(),
+            micros: t0.elapsed().as_micros(),
+        };
+    }
+
+    /// Drop cached outlines (e.g. after fonts are unloaded).
+    pub fn clear_cache(&mut self) {
+        self.glyphs.clear();
+    }
+}
+
+impl Drop for FatmapRenderer {
+    fn drop(&mut self) {
+        self.glyphs.clear();
+        if !self.executor.is_null() {
+            unsafe { fm::fm_executor_destroy(self.executor) }
+        }
+    }
+}
+
+fn clamp_radius(r: &Rect, radius: f32) -> f32 {
+    radius.min(r.width / 2.0).min(r.height / 2.0).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DisplayList, Fill, Rect};
+
+    #[test]
+    fn rects_borders_clips() {
+        let mut s = Surface::new(100, 100);
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(10.0, 10.0, 80.0, 80.0), 0.0, Fill::Solid(0xFFFF_0000));
+        dl.border(Rect::new(10.0, 10.0, 80.0, 80.0), 0.0, 4.0, 0xFF00_FF00);
+        dl.push_clip(Rect::new(0.0, 0.0, 50.0, 100.0), 0.0);
+        dl.rect(Rect::new(0.0, 40.0, 100.0, 20.0), 0.0, Fill::Solid(0xFF00_00FF));
+        dl.pop_clip();
+        let mut r = FatmapRenderer::new(1);
+        r.render(&dl, &FontCollection::new(), &mut s, 1.0, 0xFF00_0000);
+        assert_eq!(s.pixel(5, 5), 0xFF00_0000);
+        assert_eq!(s.pixel(30, 30), 0xFFFF_0000);
+        assert_eq!(s.pixel(11, 30), 0xFF00_FF00, "border");
+        assert_eq!(s.pixel(30, 50), 0xFF00_00FF, "inside clip");
+        assert_eq!(s.pixel(70, 50), 0xFFFF_0000, "outside clip");
+    }
+
+    #[test]
+    fn threaded_output_is_identical() {
+        let mut dl = DisplayList::new();
+        for i in 0..200 {
+            let f = i as f32;
+            dl.rect(Rect::new(f * 1.7 % 300.0, f * 2.3 % 200.0, 40.0, 30.0), 6.0, Fill::Solid(0x80FF_8000 | i));
+            dl.border(Rect::new(f * 3.1 % 300.0, f * 1.3 % 200.0, 50.0, 25.0), 5.0, 1.5, 0xC000_80FF);
+        }
+        let fonts = FontCollection::new();
+        let mut a = Surface::new(320, 240);
+        let mut b = Surface::new(320, 240);
+        FatmapRenderer::new(1).render(&dl, &fonts, &mut a, 1.0, 0xFF20_2020);
+        FatmapRenderer::new(0).render(&dl, &fonts, &mut b, 1.0, 0xFF20_2020);
+        assert_eq!(a.hash(), b.hash());
+    }
+}

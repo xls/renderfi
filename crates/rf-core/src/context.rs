@@ -1,0 +1,427 @@
+//! The context: one writer (the owner thread), any number of submitters.
+//!
+//! - The owner thread mutates the tree directly through `&mut Context`.
+//! - Any other thread uses a [`Remote`] to build [`Transaction`]s. Node ids
+//!   are reserved immediately (so a remote can create a node and refer to it
+//!   in the same transaction), and committed transactions are applied, in
+//!   order and each as a whole, by [`Context::apply_pending`] at the next
+//!   frame boundary.
+//! - The tree is never locked and never visible half-updated.
+
+use crate::atom::{Atom, Interner};
+use crate::error::Error;
+use crate::tree::{HandleAllocator, Node, NodeId, Tree, dirty};
+use crate::types::{Registry, TypeDesc, TypeId, TypeInfo, coerce, flags};
+use crate::value::Value;
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::ThreadId;
+
+/// A queued change.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Create { id: NodeId, ty: Atom },
+    Destroy(NodeId),
+    Append { parent: NodeId, child: NodeId },
+    Detach(NodeId),
+    SetRoot(NodeId),
+    Set { node: NodeId, prop: Atom, value: Value },
+}
+
+/// A failed queued change, reported after `apply_pending`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpError {
+    pub op: Op,
+    pub error: Error,
+}
+
+struct Shared {
+    queue: Mutex<Vec<Vec<Op>>>,
+    alloc: Mutex<HandleAllocator>,
+    interner: RwLock<Interner>,
+}
+
+/// Anything that names an atom: an `Atom` or a `&str` (interned on use).
+pub trait IntoAtom {
+    fn into_atom(self, interner: &RwLock<Interner>) -> Atom;
+}
+impl IntoAtom for Atom {
+    fn into_atom(self, _: &RwLock<Interner>) -> Atom {
+        self
+    }
+}
+impl IntoAtom for &str {
+    fn into_atom(self, interner: &RwLock<Interner>) -> Atom {
+        if let Some(a) = interner.read().unwrap().lookup(self) {
+            return a;
+        }
+        interner.write().unwrap().intern(self)
+    }
+}
+impl IntoAtom for &String {
+    fn into_atom(self, interner: &RwLock<Interner>) -> Atom {
+        self.as_str().into_atom(interner)
+    }
+}
+
+pub struct Context {
+    owner: ThreadId,
+    shared: Arc<Shared>,
+    registry: Arc<Registry>,
+    tree: Tree,
+    root: Option<NodeId>,
+    errors: Vec<OpError>,
+    /// Bumped on every change that needs a new layout.
+    layout_version: u64,
+    /// Bumped on every change that needs repainting.
+    paint_version: u64,
+}
+
+impl Context {
+    /// Create a context owned by the calling thread.
+    pub fn new() -> Context {
+        let mut interner = Interner::with_builtins();
+        let registry = Arc::new(Registry::with_builtins(&mut interner));
+        Context {
+            owner: std::thread::current().id(),
+            shared: Arc::new(Shared {
+                queue: Mutex::new(Vec::new()),
+                alloc: Mutex::new(HandleAllocator::default()),
+                interner: RwLock::new(interner),
+            }),
+            registry,
+            tree: Tree::default(),
+            root: None,
+            errors: Vec::new(),
+            layout_version: 1,
+            paint_version: 1,
+        }
+    }
+
+    /// True on the owner thread.
+    pub fn is_owner(&self) -> bool {
+        std::thread::current().id() == self.owner
+    }
+
+    /// Make the calling thread the owner. Needs `&mut`, so no other thread
+    /// can be using the context at the same time.
+    pub fn rebind_owner(&mut self) {
+        self.owner = std::thread::current().id();
+    }
+
+    /// A handle other threads use to submit changes.
+    pub fn remote(&self) -> Remote {
+        Remote { shared: self.shared.clone() }
+    }
+
+    // ---- atoms & reflection ---------------------------------------------
+
+    pub fn intern(&self, s: &str) -> Atom {
+        s.into_atom(&self.shared.interner)
+    }
+
+    pub fn atom_name(&self, a: Atom) -> Option<Arc<str>> {
+        self.shared.interner.read().unwrap().name(a).cloned()
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// Shared snapshot of the registry (copy-on-write: later registrations
+    /// do not change a snapshot already handed out).
+    pub fn registry_snapshot(&self) -> Arc<Registry> {
+        self.registry.clone()
+    }
+
+    pub fn register_type(&mut self, desc: TypeDesc) -> Result<TypeId, Error> {
+        let mut interner = self.shared.interner.write().unwrap();
+        let id = Arc::make_mut(&mut self.registry).register(desc, &mut interner)?;
+        drop(interner);
+        self.layout_version += 1;
+        Ok(id)
+    }
+
+    pub fn type_info(&self, node: NodeId) -> Option<&Arc<TypeInfo>> {
+        self.registry.get(self.tree.get(node)?.ty)
+    }
+
+    // ---- tree access ------------------------------------------------------
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.tree.get(id)
+    }
+
+    pub fn root(&self) -> Option<NodeId> {
+        self.root.filter(|r| self.tree.contains(*r))
+    }
+
+    pub fn layout_version(&self) -> u64 {
+        self.layout_version
+    }
+
+    pub fn paint_version(&self) -> u64 {
+        self.paint_version
+    }
+
+    /// Clear dirty bits after a frame used them.
+    pub fn clear_dirty(&mut self) {
+        let ids: Vec<NodeId> = self.tree.iter().filter(|n| n.dirty != 0).map(|n| n.id).collect();
+        for id in ids {
+            self.tree.get_mut(id).unwrap().dirty = 0;
+        }
+    }
+
+    // ---- mutation (owner thread) ----------------------------------------
+
+    pub fn create(&mut self, ty: impl IntoAtom) -> Result<NodeId, Error> {
+        let ty = ty.into_atom(&self.shared.interner);
+        let tid = self.registry.find(ty).ok_or(Error::UnknownType)?;
+        let id = self.shared.alloc.lock().unwrap().reserve();
+        self.tree.insert(id, tid)?;
+        Ok(id)
+    }
+
+    pub fn destroy(&mut self, id: NodeId) -> Result<(), Error> {
+        let removed = self.tree.remove_subtree(id)?;
+        let mut alloc = self.shared.alloc.lock().unwrap();
+        for r in removed {
+            alloc.release(r);
+        }
+        self.layout_version += 1;
+        self.paint_version += 1;
+        Ok(())
+    }
+
+    pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
+        self.tree.append_child(parent, child)?;
+        self.layout_version += 1;
+        self.paint_version += 1;
+        Ok(())
+    }
+
+    pub fn detach(&mut self, id: NodeId) -> Result<(), Error> {
+        self.tree.detach(id)?;
+        self.layout_version += 1;
+        self.paint_version += 1;
+        Ok(())
+    }
+
+    pub fn set_root(&mut self, id: NodeId) -> Result<(), Error> {
+        if !self.tree.contains(id) {
+            return Err(Error::InvalidHandle);
+        }
+        self.root = Some(id);
+        self.layout_version += 1;
+        self.paint_version += 1;
+        Ok(())
+    }
+
+    /// Set a property; the value is converted to the property's kind
+    /// (see [`crate::types::coerce`]). `Value::Null` resets to the default.
+    pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
+        let prop = prop.into_atom(&self.shared.interner);
+        let value = value.into();
+        let ty = self.tree.get(node).ok_or(Error::InvalidHandle)?.ty;
+        let tinfo = self.registry.get(ty).ok_or(Error::UnknownType)?;
+        let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
+        if pinfo.flags & flags::READ_ONLY != 0 {
+            return Err(Error::ReadOnly);
+        }
+        let v = {
+            let mut interner = self.shared.interner.write().unwrap();
+            coerce(&value, &pinfo.kind, &mut interner)?
+        };
+        let pflags = pinfo.flags;
+        let n = self.tree.get_mut(node).unwrap();
+        if n.store(prop, v) {
+            if pflags & flags::LAYOUT != 0 {
+                n.dirty |= dirty::LAYOUT;
+                self.layout_version += 1;
+            }
+            n.dirty |= dirty::PAINT;
+            self.paint_version += 1;
+        }
+        Ok(())
+    }
+
+    /// The property's value: explicitly set, else the type default.
+    /// (Inheritance is resolved by style computation, not here.)
+    pub fn get(&self, node: NodeId, prop: impl IntoAtom) -> Result<Value, Error> {
+        let prop = prop.into_atom(&self.shared.interner);
+        let n = self.tree.get(node).ok_or(Error::InvalidHandle)?;
+        let tinfo = self.registry.get(n.ty).ok_or(Error::UnknownType)?;
+        let pinfo = tinfo.property(prop).ok_or(Error::UnknownProperty)?;
+        Ok(n.get_set(prop).cloned().unwrap_or_else(|| pinfo.default.clone()))
+    }
+
+    /// Explicitly set value only (no default).
+    pub fn get_set(&self, node: NodeId, prop: Atom) -> Option<&Value> {
+        self.tree.get(node)?.get_set(prop)
+    }
+
+    /// Find the first node in the tree whose `id` property equals `name`.
+    pub fn find_by_id(&self, name: &str) -> Option<NodeId> {
+        let id_atom = crate::builtin::atoms::ID;
+        self.tree.iter().find(|n| n.get_set(id_atom).and_then(Value::as_str) == Some(name)).map(|n| n.id)
+    }
+
+    // ---- transactions -----------------------------------------------------
+
+    /// Start a transaction (usable from this thread; see [`Context::commit`]).
+    pub fn transaction(&self) -> Transaction {
+        Transaction { shared: self.shared.clone(), ops: Vec::new() }
+    }
+
+    /// Apply a transaction now (owner thread). Stops at the first failing op
+    /// and returns its error; earlier ops stay applied.
+    pub fn commit(&mut self, tx: Transaction) -> Result<(), OpError> {
+        self.apply_ops(tx.ops, false)
+    }
+
+    /// Frame boundary: apply all queued transactions in commit order.
+    /// Returns the number of transactions applied; failures are collected
+    /// in [`Context::take_errors`].
+    pub fn apply_pending(&mut self) -> usize {
+        let batches = std::mem::take(&mut *self.shared.queue.lock().unwrap());
+        let n = batches.len();
+        for ops in batches {
+            if let Err(e) = self.apply_ops(ops, true) {
+                self.errors.push(e);
+            }
+        }
+        n
+    }
+
+    pub fn take_errors(&mut self) -> Vec<OpError> {
+        std::mem::take(&mut self.errors)
+    }
+
+    fn apply_ops(&mut self, ops: Vec<Op>, continue_on_error: bool) -> Result<(), OpError> {
+        let mut first_err = None;
+        for op in ops {
+            let r = match &op {
+                Op::Create { id, ty } => match self.registry.find(*ty) {
+                    Some(tid) => self.tree.insert(*id, tid),
+                    None => {
+                        // the reserved id will never materialize: free it
+                        self.shared.alloc.lock().unwrap().release(*id);
+                        Err(Error::UnknownType)
+                    }
+                },
+                Op::Destroy(id) => self.destroy(*id),
+                Op::Append { parent, child } => self.append_child(*parent, *child),
+                Op::Detach(id) => self.detach(*id),
+                Op::SetRoot(id) => self.set_root(*id),
+                Op::Set { node, prop, value } => self.set(*node, *prop, value.clone()),
+            };
+            if let Err(error) = r {
+                let e = OpError { op, error };
+                if !continue_on_error {
+                    return Err(e);
+                }
+                if first_err.is_none() {
+                    first_err = Some(e);
+                } else {
+                    self.errors.push(e);
+                }
+            }
+        }
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Submits changes from any thread. Cheap to clone, `Send + Sync`.
+#[derive(Clone)]
+pub struct Remote {
+    shared: Arc<Shared>,
+}
+
+impl Remote {
+    pub fn transaction(&self) -> Transaction {
+        Transaction { shared: self.shared.clone(), ops: Vec::new() }
+    }
+
+    pub fn intern(&self, s: &str) -> Atom {
+        s.into_atom(&self.shared.interner)
+    }
+
+    pub fn atom_name(&self, a: Atom) -> Option<Arc<str>> {
+        self.shared.interner.read().unwrap().name(a).cloned()
+    }
+
+    /// Queue a single-op transaction.
+    pub fn submit(&self, op: Op) {
+        self.shared.queue.lock().unwrap().push(vec![op]);
+    }
+
+    /// Number of transactions waiting for the next frame.
+    pub fn pending(&self) -> usize {
+        self.shared.queue.lock().unwrap().len()
+    }
+}
+
+/// A batch of changes applied together. Build it on any thread; commit with
+/// [`Transaction::commit`] (queues for the next frame) or, on the owner
+/// thread, [`Context::commit`] (applies now).
+pub struct Transaction {
+    shared: Arc<Shared>,
+    ops: Vec<Op>,
+}
+
+impl Transaction {
+    /// Create a node. The id is valid immediately for use in this and later transactions.
+    pub fn create(&mut self, ty: impl IntoAtom) -> NodeId {
+        let ty = ty.into_atom(&self.shared.interner);
+        let id = self.shared.alloc.lock().unwrap().reserve();
+        self.ops.push(Op::Create { id, ty });
+        id
+    }
+    pub fn destroy(&mut self, id: NodeId) {
+        self.ops.push(Op::Destroy(id));
+    }
+    pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
+        self.ops.push(Op::Append { parent, child });
+    }
+    pub fn detach(&mut self, id: NodeId) {
+        self.ops.push(Op::Detach(id));
+    }
+    pub fn set_root(&mut self, id: NodeId) {
+        self.ops.push(Op::SetRoot(id));
+    }
+    pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) {
+        let prop = prop.into_atom(&self.shared.interner);
+        self.ops.push(Op::Set { node, prop, value: value.into() });
+    }
+    pub fn push(&mut self, op: Op) {
+        self.ops.push(op);
+    }
+    pub fn ops(&self) -> &[Op] {
+        &self.ops
+    }
+    pub fn is_empty(&self) -> bool {
+        self.ops.is_empty()
+    }
+    /// Queue for the next frame boundary.
+    pub fn commit(self) {
+        if !self.ops.is_empty() {
+            self.shared.queue.lock().unwrap().push(self.ops);
+        }
+    }
+    /// Take the ops out (e.g. for the owner thread to apply directly).
+    pub fn into_ops(self) -> Vec<Op> {
+        self.ops
+    }
+}

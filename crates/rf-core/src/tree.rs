@@ -1,0 +1,221 @@
+//! Node storage with generational handles.
+
+use crate::atom::Atom;
+use crate::error::Error;
+use crate::types::TypeId;
+use crate::value::Value;
+
+/// Generational node handle: low 32 bits = slot index + 1, high 32 bits = generation.
+/// `NodeId(0)` is null. A destroyed node's id never becomes valid again
+/// (until its slot's generation wraps after 2^32 reuses).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub u64);
+
+impl NodeId {
+    pub const NULL: NodeId = NodeId(0);
+    pub fn new(index: u32, generation: u32) -> NodeId {
+        NodeId(((generation as u64) << 32) | (index as u64 + 1))
+    }
+    pub fn is_null(self) -> bool {
+        self.0 & 0xFFFF_FFFF == 0
+    }
+    pub fn index(self) -> Option<usize> {
+        let lo = (self.0 & 0xFFFF_FFFF) as u32;
+        if lo == 0 { None } else { Some(lo as usize - 1) }
+    }
+    pub fn generation(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+}
+
+/// Hands out node ids. Shared (behind a mutex) so any thread can reserve an
+/// id immediately, even when the node itself is created later on the owner thread.
+#[derive(Debug, Default)]
+pub struct HandleAllocator {
+    generations: Vec<u32>,
+    free: Vec<u32>,
+}
+
+impl HandleAllocator {
+    pub fn reserve(&mut self) -> NodeId {
+        if let Some(i) = self.free.pop() {
+            NodeId::new(i, self.generations[i as usize])
+        } else {
+            let i = self.generations.len() as u32;
+            self.generations.push(1);
+            NodeId::new(i, 1)
+        }
+    }
+    /// Invalidate `id` and recycle its slot.
+    pub fn release(&mut self, id: NodeId) {
+        if let Some(i) = id.index()
+            && self.generations.get(i).copied() == Some(id.generation()) {
+                self.generations[i] = self.generations[i].wrapping_add(1).max(1);
+                self.free.push(i as u32);
+            }
+    }
+}
+
+/// Dirty bits.
+pub mod dirty {
+    pub const LAYOUT: u8 = 1;
+    pub const PAINT: u8 = 2;
+}
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub id: NodeId,
+    pub ty: TypeId,
+    pub parent: Option<NodeId>,
+    pub children: Vec<NodeId>,
+    /// Explicitly set properties, sorted by atom.
+    pub props: Vec<(Atom, Value)>,
+    pub dirty: u8,
+}
+
+impl Node {
+    pub fn get_set(&self, name: Atom) -> Option<&Value> {
+        self.props.binary_search_by_key(&name, |(a, _)| *a).ok().map(|i| &self.props[i].1)
+    }
+    /// Store a coerced value; `Value::Null` removes it. Returns true if it changed.
+    pub fn store(&mut self, name: Atom, v: Value) -> bool {
+        match self.props.binary_search_by_key(&name, |(a, _)| *a) {
+            Ok(i) => {
+                if v == Value::Null {
+                    self.props.remove(i);
+                    true
+                } else if self.props[i].1 != v {
+                    self.props[i].1 = v;
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(i) => {
+                if v == Value::Null {
+                    false
+                } else {
+                    self.props.insert(i, (name, v));
+                    true
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Tree {
+    slots: Vec<Option<Node>>,
+    count: usize,
+}
+
+impl Tree {
+    pub fn len(&self) -> usize {
+        self.count
+    }
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn get(&self, id: NodeId) -> Option<&Node> {
+        let n = self.slots.get(id.index()?)?.as_ref()?;
+        (n.id == id).then_some(n)
+    }
+
+    pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        let n = self.slots.get_mut(id.index()?)?.as_mut()?;
+        (n.id == id).then_some(n)
+    }
+
+    pub fn contains(&self, id: NodeId) -> bool {
+        self.get(id).is_some()
+    }
+
+    /// Materialize a node for a reserved id.
+    pub fn insert(&mut self, id: NodeId, ty: TypeId) -> Result<(), Error> {
+        let i = id.index().ok_or(Error::InvalidHandle)?;
+        if self.slots.len() <= i {
+            self.slots.resize_with(i + 1, || None);
+        }
+        if self.slots[i].is_some() {
+            return Err(Error::InvalidHandle);
+        }
+        self.slots[i] = Some(Node {
+            id,
+            ty,
+            parent: None,
+            children: Vec::new(),
+            props: Vec::new(),
+            dirty: dirty::LAYOUT | dirty::PAINT,
+        });
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Detach `id` and remove it with its subtree. Returns the removed ids.
+    pub fn remove_subtree(&mut self, id: NodeId) -> Result<Vec<NodeId>, Error> {
+        if !self.contains(id) {
+            return Err(Error::InvalidHandle);
+        }
+        self.detach(id)?;
+        let mut removed = Vec::new();
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            if let Some(i) = n.index()
+                && let Some(node) = self.slots[i].take() {
+                    stack.extend(node.children.iter().copied());
+                    removed.push(n);
+                    self.count -= 1;
+                }
+        }
+        Ok(removed)
+    }
+
+    pub fn is_ancestor(&self, ancestor: NodeId, mut node: NodeId) -> bool {
+        loop {
+            if node == ancestor {
+                return true;
+            }
+            match self.get(node).and_then(|n| n.parent) {
+                Some(p) => node = p,
+                None => return false,
+            }
+        }
+    }
+
+    pub fn detach(&mut self, id: NodeId) -> Result<(), Error> {
+        let parent = self.get(id).ok_or(Error::InvalidHandle)?.parent;
+        if let Some(p) = parent {
+            if let Some(pn) = self.get_mut(p) {
+                pn.children.retain(|&c| c != id);
+                pn.dirty |= dirty::LAYOUT;
+            }
+            self.get_mut(id).unwrap().parent = None;
+        }
+        Ok(())
+    }
+
+    pub fn append_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), Error> {
+        if !self.contains(parent) || !self.contains(child) {
+            return Err(Error::InvalidHandle);
+        }
+        if self.is_ancestor(child, parent) {
+            return Err(Error::Cycle);
+        }
+        self.detach(child)?;
+        self.get_mut(child).unwrap().parent = Some(parent);
+        let p = self.get_mut(parent).unwrap();
+        p.children.push(child);
+        p.dirty |= dirty::LAYOUT;
+        Ok(())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.slots.iter().filter_map(|s| s.as_ref())
+    }
+
+    /// Highest slot index + 1 (for dense side tables indexed by `NodeId::index`).
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+}

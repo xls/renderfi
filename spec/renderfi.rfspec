@@ -1,0 +1,319 @@
+# renderfi API specification: the single source of truth.
+#
+# tools: `cargo run -p rf-gen` regenerates
+#   include/renderfi/renderfi.h            C header
+#   crates/rf-capi/src/generated.rs        repr(C) types + signature checks
+#   crates/rf-core/src/builtin.rs          built-in reflection tables + atoms
+#   docs/api.json                          machine readable schema (tools, AI, dynamic bindings)
+# `cargo run -p rf-gen -- --check` fails when a generated file is stale (CI).
+#
+# Syntax (line based, '#' comments, "quoted" doc strings at line end):
+#   api <name> <major.minor.patch>
+#   typedef <Name> <c-type> "doc"
+#   handle <Name> dispatchable|u64 "doc"
+#   enum <Name> <int-type> "doc" / <VALUE> <int> "doc" / end
+#   flags <Name> <uint-type> "doc" / <BIT> <int> "doc" / end
+#   struct <Name> [stype=<VALUE>] "doc" / <c-type> <name>[N] "doc" / end
+#   fn <name> -> <c-type> thread=free|any|owner "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
+#   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
+#
+# Thread annotations:
+#   free   callable from any thread at any time, never queued
+#   any    callable from any thread; off the owner thread the call is queued and
+#          applied at the next frame boundary (in order, atomically per transaction)
+#   owner  only on the thread that created the context (else RF_ERROR_WRONG_THREAD)
+#
+# Rules that keep every language able to bind this API (checked by rf-gen):
+#   no unions, no varargs, no bitfields, no structs passed by value,
+#   fixed width integers, 32-bit enums, UTF-8 strings as pointer + length.
+
+api renderfi 0.1.0
+
+typedef RfBool32 uint32_t "0 = false, 1 = true"
+typedef RfAtom uint32_t "Interned UTF-8 string. 0 is the invalid atom."
+typedef RfTypeId uint32_t "Reflected node type. 0 means none."
+handle RfContext dispatchable "One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it."
+handle RfNode u64 "Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever."
+
+enum RfResult int32_t "Result codes. Negative values are errors."
+  RF_SUCCESS 0 "The call succeeded."
+  RF_INCOMPLETE 1 "The output array was too small; the count holds the number written."
+  RF_QUEUED 2 "Called off the owner thread: the change was queued for the next frame."
+  RF_ERROR_INVALID_ARGUMENT -1 "A pointer was NULL or a value out of range."
+  RF_ERROR_INVALID_HANDLE -2 "A context or node handle is invalid or was destroyed."
+  RF_ERROR_WRONG_THREAD -3 "An owner-thread function was called from another thread."
+  RF_ERROR_UNKNOWN_TYPE -4 "No type with that name is registered."
+  RF_ERROR_UNKNOWN_PROPERTY -5 "The node's type has no property with that name."
+  RF_ERROR_TYPE_MISMATCH -6 "The value cannot be converted to the property's type."
+  RF_ERROR_INCOMPATIBLE_VERSION -7 "The requested API version is not supported."
+  RF_ERROR_IO -8 "A file could not be read or written."
+  RF_ERROR_CYCLE -9 "The operation would make a node its own ancestor."
+  RF_ERROR_READ_ONLY -10 "The property is computed by the engine and cannot be set."
+  RF_ERROR_INTERNAL -11 "An internal error (a bug was caught at the API boundary)."
+end
+
+enum RfStructureType int32_t "Identifies extensible structs (sType)."
+  RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO 1 ""
+  RF_STRUCTURE_TYPE_TYPE_INFO 2 ""
+  RF_STRUCTURE_TYPE_PROPERTY_INFO 3 ""
+  RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4 ""
+end
+
+enum RfValueType int32_t "Kind of an RfValue."
+  RF_VALUE_TYPE_NULL 0 "No value / reset to default."
+  RF_VALUE_TYPE_BOOL 1 "integer: 0 or 1"
+  RF_VALUE_TYPE_INT 2 "integer"
+  RF_VALUE_TYPE_FLOAT 3 "number[0]"
+  RF_VALUE_TYPE_STRING 4 "string + stringLength (UTF-8)"
+  RF_VALUE_TYPE_COLOR 5 "integer: straight alpha 0xAARRGGBB"
+  RF_VALUE_TYPE_LENGTH 6 "number[0] with unit"
+  RF_VALUE_TYPE_EDGES 7 "number[0..4]: top, right, bottom, left (pixels)"
+  RF_VALUE_TYPE_ATOM 8 "integer: an RfAtom (enumerated keywords like 'column')"
+  RF_VALUE_TYPE_NODE 9 "integer: an RfNode handle"
+end
+
+enum RfLengthUnit int32_t "Unit of a RF_VALUE_TYPE_LENGTH value."
+  RF_LENGTH_UNIT_PX 0 "Logical pixels."
+  RF_LENGTH_UNIT_PERCENT 1 "Percent of the containing block (50 = 50%)."
+  RF_LENGTH_UNIT_AUTO 2 "Automatic (number ignored)."
+end
+
+flags RfPropertyFlags uint32_t "What a property affects and how it behaves."
+  RF_PROPERTY_LAYOUT_BIT 1 "Changing it invalidates layout."
+  RF_PROPERTY_PAINT_BIT 2 "Changing it invalidates painting only."
+  RF_PROPERTY_INHERITED_BIT 4 "Unset values inherit from the parent (like CSS color)."
+  RF_PROPERTY_ANIMATABLE_BIT 8 "Can be animated and keyframed."
+  RF_PROPERTY_READ_ONLY_BIT 16 "Computed by the engine; cannot be set."
+end
+
+struct RfValue "A tagged value. Deliberately not a union so every FFI can bind it."
+  RfValueType type "Which fields are meaningful."
+  RfLengthUnit unit "RF_VALUE_TYPE_LENGTH only."
+  int64_t integer "BOOL, INT, COLOR, ATOM, NODE."
+  double number[4] "FLOAT, LENGTH (number[0]), EDGES (all four)."
+  const char* string "STRING: UTF-8, not necessarily NUL terminated."
+  size_t stringLength "STRING: length in bytes."
+end
+
+struct RfRect "Axis aligned rectangle in logical pixels."
+  float x ""
+  float y ""
+  float width ""
+  float height ""
+end
+
+struct RfContextCreateInfo stype=RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO "Parameters for rfCreateContext."
+  RfStructureType sType ""
+  const void* pNext "Extension chain, NULL for now."
+  uint32_t apiVersion "RF_MAKE_API_VERSION of the API the caller was written against."
+  uint32_t workerThreads "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."
+  RfBool32 loadDefaultFonts "Load the bundled Noto Sans fonts."
+end
+
+struct RfTypeInfo stype=RF_STRUCTURE_TYPE_TYPE_INFO "Reflection data of a node type."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfAtom name "e.g. 'box'"
+  RfTypeId base "Base type or 0."
+  uint32_t propertyCount "Properties including inherited ones (index them with rfGetPropertyInfo)."
+  const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
+end
+
+struct RfPropertyInfo stype=RF_STRUCTURE_TYPE_PROPERTY_INFO "Reflection data of a property."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfAtom name "e.g. 'flex-direction'"
+  RfValueType valueType ""
+  RfPropertyFlags flags ""
+  RfValue defaultValue "String data valid for the context's lifetime."
+  const RfAtom* pEnumValues "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."
+  uint32_t enumValueCount ""
+  const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
+end
+
+struct RfRenderToPngInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO "Headless rendering into a PNG file."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* path "UTF-8 file path."
+  size_t pathLength ""
+  uint32_t width "Logical width."
+  uint32_t height "Logical height."
+  float scale "Device pixels per logical pixel (e.g. 2.0 for HiDPI)."
+end
+
+fn rfGetApiVersion -> uint32_t thread=free "Version of the implementation, as RF_MAKE_API_VERSION."
+end
+
+fn rfCreateContext -> RfResult thread=free "Create a context. The calling thread becomes its owner."
+  in const RfContextCreateInfo* pCreateInfo ""
+  out RfContext* pContext ""
+end
+
+fn rfDestroyContext -> void thread=owner "Destroy a context and everything it owns."
+  in RfContext context ""
+end
+
+fn rfGetSchemaJson -> RfResult thread=free "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."
+  in RfContext context ""
+  out const char** pJson ""
+  out size_t* pLength ""
+end
+
+fn rfIntern -> RfAtom thread=free "Intern a UTF-8 string. Returns 0 on invalid arguments."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+end
+
+fn rfGetAtomName -> RfResult thread=free "The string of an atom; the pointer is valid for the context's lifetime."
+  in RfContext context ""
+  in RfAtom atom ""
+  out const char** pName ""
+  out size_t* pLength ""
+end
+
+fn rfEnumerateTypes -> RfResult thread=free "Two-call idiom: pass NULL to get the count, then an array."
+  in RfContext context ""
+  inout uint32_t* pCount ""
+  out RfTypeId* pTypes len=pCount optional ""
+end
+
+fn rfFindType -> RfResult thread=free "Look a type up by name."
+  in RfContext context ""
+  in RfAtom name ""
+  out RfTypeId* pType ""
+end
+
+fn rfGetTypeInfo -> RfResult thread=free ""
+  in RfContext context ""
+  in RfTypeId type ""
+  out RfTypeInfo* pInfo ""
+end
+
+fn rfGetPropertyInfo -> RfResult thread=free "Property `index` (0..propertyCount) of a type, base type properties first."
+  in RfContext context ""
+  in RfTypeId type ""
+  in uint32_t index ""
+  out RfPropertyInfo* pInfo ""
+end
+
+fn rfBeginTransaction -> RfResult thread=any "Group this thread's following changes; they apply together at rfCommitTransaction."
+  in RfContext context ""
+end
+
+fn rfCommitTransaction -> RfResult thread=any "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction."
+  in RfContext context ""
+end
+
+fn rfCreateNode -> RfResult thread=any "Create a detached node of a registered type. The handle is valid immediately, even when queued."
+  in RfContext context ""
+  in RfAtom typeName ""
+  out RfNode* pNode ""
+end
+
+fn rfDestroyNode -> RfResult thread=any "Destroy a node and its subtree."
+  in RfContext context ""
+  in RfNode node ""
+end
+
+fn rfAppendChild -> RfResult thread=any "Move `child` to the end of `parent`'s children."
+  in RfContext context ""
+  in RfNode parent ""
+  in RfNode child ""
+end
+
+fn rfDetachNode -> RfResult thread=any "Remove a node from its parent (it stays alive)."
+  in RfContext context ""
+  in RfNode node ""
+end
+
+fn rfSetRoot -> RfResult thread=any "The node laid out and rendered as the window content."
+  in RfContext context ""
+  in RfNode node ""
+end
+
+fn rfSetProperty -> RfResult thread=any "Set a property. A NULL-typed value resets it to the default."
+  in RfContext context ""
+  in RfNode node ""
+  in RfAtom property ""
+  in const RfValue* pValue ""
+end
+
+fn rfGetProperty -> RfResult thread=owner "Read a property (the default when unset). String data is valid until the node changes."
+  in RfContext context ""
+  in RfNode node ""
+  in RfAtom property ""
+  out RfValue* pValue ""
+end
+
+fn rfUpdate -> RfResult thread=owner "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."
+  in RfContext context ""
+  in float width ""
+  in float height ""
+end
+
+fn rfGetLayout -> RfResult thread=owner "Border box of a node in viewport coordinates, from the last rfUpdate."
+  in RfContext context ""
+  in RfNode node ""
+  out RfRect* pRect ""
+end
+
+fn rfRenderToPng -> RfResult thread=owner "Update and render the root headlessly (CPU backend) into a PNG."
+  in RfContext context ""
+  in const RfRenderToPngInfo* pInfo ""
+end
+
+# ---------------------------------------------------------------------------
+# Built-in node types (runtime reflection). Property kinds:
+#   bool int float string color length edges enum(a|b|c)
+# Defaults: lengths are 'auto', '12px' or '50%'; colors '#rrggbb[aa]'.
+# Names follow CSS so markup, scripts and AI share one vocabulary.
+# ---------------------------------------------------------------------------
+
+type node "Base of every UI node: CSS box model + flexbox."
+  prop display enum(flex|none) flex flags=layout "none removes the node from layout and painting."
+  prop position enum(relative|absolute) relative flags=layout ""
+  prop left length auto flags=layout,animatable "Inset for absolute positioning."
+  prop top length auto flags=layout,animatable ""
+  prop right length auto flags=layout,animatable ""
+  prop bottom length auto flags=layout,animatable ""
+  prop width length auto flags=layout,animatable ""
+  prop height length auto flags=layout,animatable ""
+  prop min-width length auto flags=layout,animatable ""
+  prop min-height length auto flags=layout,animatable ""
+  prop max-width length auto flags=layout,animatable ""
+  prop max-height length auto flags=layout,animatable ""
+  prop margin edges 0 flags=layout,animatable "top right bottom left"
+  prop padding edges 0 flags=layout,animatable "top right bottom left"
+  prop flex-direction enum(row|column|row-reverse|column-reverse) row flags=layout ""
+  prop flex-wrap enum(nowrap|wrap) nowrap flags=layout ""
+  prop justify-content enum(flex-start|flex-end|center|space-between|space-around|space-evenly) flex-start flags=layout ""
+  prop align-items enum(stretch|flex-start|flex-end|center) stretch flags=layout ""
+  prop align-self enum(auto|stretch|flex-start|flex-end|center) auto flags=layout ""
+  prop align-content enum(stretch|flex-start|flex-end|center|space-between|space-around) stretch flags=layout ""
+  prop flex-grow float 0 flags=layout,animatable ""
+  prop flex-shrink float 1 flags=layout,animatable ""
+  prop flex-basis length auto flags=layout,animatable ""
+  prop gap float 0 flags=layout,animatable "Space between children."
+  prop overflow enum(visible|hidden|scroll) visible flags=layout,paint "hidden and scroll clip the children."
+  prop background-color color #00000000 flags=paint,animatable ""
+  prop background-gradient-to color #00000000 flags=paint,animatable "When set, background is a vertical gradient from background-color."
+  prop border-width float 0 flags=layout,animatable ""
+  prop border-color color #00000000 flags=paint,animatable ""
+  prop border-radius float 0 flags=paint,animatable ""
+  prop opacity float 1 flags=paint,animatable ""
+  prop color color #e6e6e6 flags=paint,inherited,animatable "Text color."
+  prop font-size float 13 flags=layout,inherited,animatable "Pixels."
+  prop font-weight enum(normal|bold) normal flags=layout,inherited ""
+  prop font-family enum(sans|mono) sans flags=layout,inherited ""
+  prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
+  prop text-align enum(start|center|end) start flags=layout,inherited ""
+  prop id string "" flags= "Name used by markup, scripts and tests to find the node."
+end
+
+type box : node "A rectangle that lays out its children (like an HTML div)."
+end
+
+type text : node "A run of text (wraps to its width)."
+  prop text string "" flags=layout "UTF-8 content."
+end

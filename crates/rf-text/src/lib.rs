@@ -1,0 +1,316 @@
+//! rf-text: fonts and text layout with zero dependencies.
+//!
+//! - [`Font`]: OpenType/TrueType parsing (cmap, hmtx, glyf outlines, kerning).
+//! - [`FontCollection`]: loaded fonts plus a fallback chain.
+//! - [`layout`]: rich text (styled spans) -> lines of positioned glyphs, with
+//!   line breaking, alignment, hit testing and caret positions.
+//!
+//! Rasterization is NOT done here: the renderer turns outlines from
+//! [`Font::outline`] into paths (fatmap on the CPU, atlases for GPUs).
+//!
+//! Units: font methods return font units (y up). Layout output is in pixels,
+//! y down, origin at the top-left of the layout box.
+
+use std::sync::Arc;
+
+mod font;
+mod glyf;
+mod kern;
+mod layout;
+mod reader;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct GlyphId(pub u16);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct FontId(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontError {
+    /// Not a font file, or a required table is missing or truncated.
+    Malformed(&'static str),
+    /// Valid font, but a feature this crate does not handle yet (e.g. CFF outlines).
+    Unsupported(&'static str),
+    /// Collection index out of range.
+    BadIndex,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct FontMetrics {
+    pub units_per_em: u16,
+    /// Font units, positive up.
+    pub ascender: f32,
+    /// Font units, negative below the baseline.
+    pub descender: f32,
+    pub line_gap: f32,
+}
+
+/// Receives glyph outlines in font units, y up. Contours are closed with `close`.
+pub trait OutlineSink {
+    fn move_to(&mut self, x: f32, y: f32);
+    fn line_to(&mut self, x: f32, y: f32);
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32);
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32);
+    fn close(&mut self);
+}
+
+/// A parsed font face. Cheap to clone (shares the data).
+///
+/// All tables are located and validated once in [`Font::from_collection`]; the
+/// GPOS kerning lookups are resolved at load time as well. Every later read is
+/// bounds-checked, so malformed fonts yield empty results instead of panics.
+///
+/// Known limitations: CFF ('OTTO') fonts parse (metrics, cmap, advances,
+/// kerning) but [`Font::outline`] returns `false` for them; composite glyphs
+/// positioned by point matching (rather than x/y offsets) are drawn without
+/// their offset.
+#[derive(Clone)]
+pub struct Font {
+    data: Arc<Vec<u8>>,
+    info: Arc<font::FontInfo>,
+}
+
+impl std::fmt::Debug for Font {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Font")
+            .field("bytes", &self.data.len())
+            .field("glyphs", &self.info.num_glyphs)
+            .field("metrics", &self.info.metrics)
+            .finish()
+    }
+}
+
+impl Font {
+    /// Parse a .ttf/.otf, or face 0 of a .ttc.
+    pub fn from_bytes(data: Vec<u8>) -> Result<Font, FontError> {
+        Self::from_collection(data, 0)
+    }
+    /// Parse face `index` of a .ttc (index 0 for plain fonts).
+    pub fn from_collection(data: Vec<u8>, index: u32) -> Result<Font, FontError> {
+        let info = font::parse(&data, index)?;
+        Ok(Font { data: Arc::new(data), info: Arc::new(info) })
+    }
+    pub fn metrics(&self) -> FontMetrics {
+        self.info.metrics
+    }
+    pub fn family_name(&self) -> Option<String> {
+        font::family_name(self.info.name?.get(&self.data))
+    }
+    pub fn glyph_count(&self) -> u16 {
+        self.info.num_glyphs
+    }
+    /// True for CFF-flavoured OpenType ('OTTO'), whose outlines are not supported.
+    pub fn is_cff(&self) -> bool {
+        self.info.cff
+    }
+    /// `None` when the font has no glyph for `ch`.
+    pub fn glyph_id(&self, ch: char) -> Option<GlyphId> {
+        let cmap = self.info.cmap.as_ref()?;
+        let g = font::cmap_lookup(&self.data, cmap, ch)?;
+        if g < self.info.num_glyphs { Some(GlyphId(g)) } else { None }
+    }
+    /// Horizontal advance in font units.
+    pub fn advance(&self, glyph: GlyphId) -> f32 {
+        let info = &*self.info;
+        if glyph.0 >= info.num_glyphs || info.num_hmetrics == 0 {
+            return 0.0;
+        }
+        let i = glyph.0.min(info.num_hmetrics - 1) as usize;
+        reader::u16_at(info.hmtx.get(&self.data), 4 * i).unwrap_or(0) as f32
+    }
+    /// Pair kerning adjustment in font units (0 when none).
+    ///
+    /// Uses GPOS PairPos lookups of the 'kern' feature when present, else the
+    /// 'kern' table (format 0).
+    pub fn kerning(&self, left: GlyphId, right: GlyphId) -> f32 {
+        let info = &*self.info;
+        if let Some(gpos) = info.gpos
+            && !info.gpos_lookups.is_empty() {
+                return kern::pair_adjust(gpos.get(&self.data), &info.gpos_lookups, left.0, right.0) as f32;
+            }
+        if let Some((pairs, n)) = info.kern_pairs {
+            return font::kern_lookup(&self.data, pairs, n, left.0, right.0).unwrap_or(0) as f32;
+        }
+        0.0
+    }
+    /// Whether the font has any pair kerning data.
+    pub fn has_kerning(&self) -> bool {
+        !self.info.gpos_lookups.is_empty() || self.info.kern_pairs.is_some_and(|(_, n)| n > 0)
+    }
+    /// Emit the outline. Returns false for empty glyphs (space) or unsupported outlines.
+    pub fn outline(&self, glyph: GlyphId, sink: &mut dyn OutlineSink) -> bool {
+        if self.info.cff {
+            return false;
+        }
+        glyf::outline(&self.data, &self.info, glyph.0, sink)
+    }
+    /// Number of components of a composite TrueType glyph (0 for simple or empty glyphs).
+    pub fn component_count(&self, glyph: GlyphId) -> usize {
+        if self.info.cff {
+            return 0;
+        }
+        glyf::component_count(&self.data, &self.info, glyph.0)
+    }
+}
+
+/// Fonts by id plus the fallback chain used for characters the primary font lacks.
+#[derive(Clone, Default)]
+pub struct FontCollection {
+    fonts: Vec<Font>,
+    fallbacks: Vec<FontId>,
+}
+
+impl FontCollection {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn add(&mut self, font: Font) -> FontId {
+        self.fonts.push(font);
+        FontId(self.fonts.len() as u32 - 1)
+    }
+    pub fn get(&self, id: FontId) -> Option<&Font> {
+        self.fonts.get(id.0 as usize)
+    }
+    pub fn len(&self) -> usize {
+        self.fonts.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.fonts.is_empty()
+    }
+    /// Fonts tried, in order, when a span's font has no glyph for a character.
+    pub fn set_fallbacks(&mut self, chain: Vec<FontId>) {
+        self.fallbacks = chain;
+    }
+    pub fn fallbacks(&self) -> &[FontId] {
+        &self.fallbacks
+    }
+    /// Glyph for `ch`: `preferred` first, then the fallback chain, else the
+    /// notdef glyph (0) of `preferred`.
+    pub fn glyph_for(&self, ch: char, preferred: FontId) -> (FontId, GlyphId) {
+        if let Some(g) = self.get(preferred).and_then(|f| f.glyph_id(ch)) {
+            return (preferred, g);
+        }
+        for &id in &self.fallbacks {
+            if id == preferred {
+                continue;
+            }
+            if let Some(g) = self.get(id).and_then(|f| f.glyph_id(ch)) {
+                return (id, g);
+            }
+        }
+        (preferred, GlyphId(0))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub font: FontId,
+    /// Pixels per em.
+    pub size: f32,
+    /// Multiplier of the font size (CSS unitless line-height). Default 1.2.
+    pub line_height: f32,
+    /// Extra pixels after every character.
+    pub letter_spacing: f32,
+    /// Passed through to glyphs untouched (straight 0xAARRGGBB).
+    pub color: u32,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        TextStyle { font: FontId(0), size: 14.0, line_height: 1.2, letter_spacing: 0.0, color: 0xFF00_0000 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span<'a> {
+    pub text: &'a str,
+    pub style: TextStyle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct LayoutOptions {
+    /// Wrap width in pixels; `None` = a single line per paragraph.
+    pub max_width: Option<f32>,
+    pub align: TextAlign,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PositionedGlyph {
+    /// Font actually used (may be a fallback).
+    pub font: FontId,
+    pub glyph: GlyphId,
+    /// Pen position in pixels; `y` is the baseline (y down).
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub color: u32,
+    /// Byte offset of the source character in the concatenated span text.
+    pub cluster: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineInfo {
+    pub top: f32,
+    pub baseline: f32,
+    pub height: f32,
+    /// Width without trailing whitespace.
+    pub width: f32,
+    /// Byte range [start, end) in the concatenated text.
+    pub start: usize,
+    pub end: usize,
+    /// Glyph index range [glyph_start, glyph_end).
+    pub glyph_start: usize,
+    pub glyph_end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TextLayout {
+    pub glyphs: Vec<PositionedGlyph>,
+    pub lines: Vec<LineInfo>,
+    /// Widest line (pixels).
+    pub width: f32,
+    /// Sum of line heights (pixels).
+    pub height: f32,
+    /// Byte length of the concatenated text.
+    pub text_len: usize,
+}
+
+impl TextLayout {
+    /// Byte offset of the caret position closest to (x, y).
+    ///
+    /// The line is chosen by `y` (clamped to the first/last line), then the caret
+    /// boundary (glyph pen position) nearest to `x`, which is equivalent to
+    /// splitting each glyph at the midpoint of its advance. Hard-broken and final
+    /// lines can return their `end` (the offset of the line break, never past it);
+    /// soft-wrapped lines return at most the start of their last unit, because
+    /// their `end` offset belongs to the next line.
+    pub fn hit_test(&self, x: f32, y: f32) -> usize {
+        layout::hit_test(self, x, y)
+    }
+    /// Caret for byte offset `offset`: (x, line top, line height).
+    ///
+    /// Offsets inside a character or a base + combining-mark unit snap to the
+    /// unit start; offsets past the text clamp to `text_len`. An offset equal to
+    /// a soft-wrap boundary is placed at the start of the next line.
+    pub fn caret(&self, offset: usize) -> (f32, f32, f32) {
+        layout::caret(self, offset)
+    }
+}
+
+/// Lay out styled spans. Spans are concatenated; `\n` forces a line break.
+///
+/// Each paragraph ends with one invisible zero-advance terminator glyph (the
+/// space glyph) whose cluster is the line-break offset, or `text_len` for the
+/// last paragraph; it marks the end-of-line caret position. Combining marks
+/// share their base character's cluster. See the `layout` module docs.
+pub fn layout(fonts: &FontCollection, spans: &[Span], options: &LayoutOptions) -> TextLayout {
+    layout::layout(fonts, spans, options)
+}

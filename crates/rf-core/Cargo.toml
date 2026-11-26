@@ -1,0 +1,9 @@
+[package]
+name = "rf-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi core: node tree, runtime reflection, values, threading model, style resolution"
+
+[dependencies]
+rf-layout = { path = "../rf-layout" }

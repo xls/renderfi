@@ -1,0 +1,303 @@
+//! Runtime reflection: node types, their properties, and value coercion.
+//!
+//! Built-in types come from the spec (`builtin.rs`); scripts and native code
+//! register more at runtime with [`TypeDesc`]. Both end up as identical
+//! [`TypeInfo`] entries: nothing distinguishes a built-in type from a custom one.
+
+use crate::atom::{Atom, Interner};
+use crate::error::Error;
+use crate::value::{Length, Value, parse_color, parse_edges};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub mod flags {
+    pub const LAYOUT: u32 = 1;
+    pub const PAINT: u32 = 2;
+    pub const INHERITED: u32 = 4;
+    pub const ANIMATABLE: u32 = 8;
+    pub const READ_ONLY: u32 = 16;
+}
+
+/// Property kind as written in the spec (static strings).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PropKind {
+    Bool,
+    Int,
+    Float,
+    String,
+    Color,
+    Length,
+    Edges,
+    Enum(&'static [&'static str]),
+}
+
+pub struct BuiltinType {
+    pub name: &'static str,
+    pub base: Option<&'static str>,
+    pub doc: &'static str,
+    pub props: &'static [BuiltinProp],
+}
+
+pub struct BuiltinProp {
+    pub name: &'static str,
+    pub kind: PropKind,
+    pub default: &'static str,
+    pub flags: u32,
+    pub doc: &'static str,
+}
+
+/// Property kind at runtime.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Bool,
+    Int,
+    Float,
+    String,
+    Color,
+    Length,
+    Edges,
+    /// Allowed keywords.
+    Enum(Vec<Atom>),
+}
+
+impl Kind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Bool => "bool",
+            Kind::Int => "int",
+            Kind::Float => "float",
+            Kind::String => "string",
+            Kind::Color => "color",
+            Kind::Length => "length",
+            Kind::Edges => "edges",
+            Kind::Enum(_) => "enum",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TypeId(pub u32);
+
+#[derive(Clone, Debug)]
+pub struct PropertyInfo {
+    pub name: Atom,
+    pub kind: Kind,
+    pub default: Value,
+    pub flags: u32,
+    pub doc: Arc<str>,
+    /// Type that declared it.
+    pub declared_by: TypeId,
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeInfo {
+    pub id: TypeId,
+    pub name: Atom,
+    pub base: Option<TypeId>,
+    pub doc: Arc<str>,
+    /// All properties, base type first (index == C API property index).
+    pub props: Vec<PropertyInfo>,
+    index: HashMap<Atom, usize>,
+}
+
+impl TypeInfo {
+    pub fn property(&self, name: Atom) -> Option<&PropertyInfo> {
+        self.index.get(&name).map(|&i| &self.props[i])
+    }
+}
+
+/// Description of a type to register at runtime.
+#[derive(Clone, Debug)]
+pub struct TypeDesc {
+    pub name: String,
+    pub base: Option<String>,
+    pub doc: String,
+    pub props: Vec<PropDesc>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PropDesc {
+    pub name: String,
+    pub kind: Kind,
+    pub default: Value,
+    pub flags: u32,
+    pub doc: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Registry {
+    types: Vec<Arc<TypeInfo>>,
+    by_name: HashMap<Atom, TypeId>,
+}
+
+impl Registry {
+    pub fn with_builtins(interner: &mut Interner) -> Registry {
+        let mut r = Registry::default();
+        for bt in crate::builtin::TYPES {
+            let props = bt
+                .props
+                .iter()
+                .map(|p| {
+                    let kind = match p.kind {
+                        PropKind::Bool => Kind::Bool,
+                        PropKind::Int => Kind::Int,
+                        PropKind::Float => Kind::Float,
+                        PropKind::String => Kind::String,
+                        PropKind::Color => Kind::Color,
+                        PropKind::Length => Kind::Length,
+                        PropKind::Edges => Kind::Edges,
+                        PropKind::Enum(vals) => Kind::Enum(vals.iter().map(|v| interner.intern(v)).collect()),
+                    };
+                    let default = coerce(&Value::from(p.default), &kind, interner)
+                        .unwrap_or_else(|_| panic!("spec default of {}.{} does not parse", bt.name, p.name));
+                    PropDesc { name: p.name.into(), kind, default, flags: p.flags, doc: p.doc.into() }
+                })
+                .collect();
+            let desc = TypeDesc {
+                name: bt.name.into(),
+                base: bt.base.map(str::to_string),
+                doc: bt.doc.into(),
+                props,
+            };
+            r.register(desc, interner).expect("built-in types are valid");
+        }
+        r
+    }
+
+    /// Register (or, for hot reload, replace) a type. Replacing keeps the id.
+    pub fn register(&mut self, desc: TypeDesc, interner: &mut Interner) -> Result<TypeId, Error> {
+        let name = interner.intern(&desc.name);
+        if name.is_none() {
+            return Err(Error::InvalidArgument("type name is empty"));
+        }
+        let base = match &desc.base {
+            Some(b) => {
+                let a = interner.intern(b);
+                Some(*self.by_name.get(&a).ok_or(Error::UnknownType)?)
+            }
+            None => None,
+        };
+        let id = match self.by_name.get(&name) {
+            Some(&existing) => existing,
+            None => TypeId(self.types.len() as u32 + 1),
+        };
+        if base == Some(id) {
+            return Err(Error::InvalidArgument("a type cannot derive from itself"));
+        }
+        let mut props: Vec<PropertyInfo> = match base {
+            Some(b) => self.get(b).map(|t| t.props.clone()).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let mut index: HashMap<Atom, usize> = props.iter().enumerate().map(|(i, p)| (p.name, i)).collect();
+        for p in desc.props {
+            let pname = interner.intern(&p.name);
+            if pname.is_none() {
+                return Err(Error::InvalidArgument("property name is empty"));
+            }
+            let default = coerce(&p.default, &p.kind, interner)?;
+            let info = PropertyInfo { name: pname, kind: p.kind, default, flags: p.flags, doc: p.doc.into(), declared_by: id };
+            match index.get(&pname) {
+                Some(&i) => props[i] = info, // override base default/doc
+                None => {
+                    index.insert(pname, props.len());
+                    props.push(info);
+                }
+            }
+        }
+        let info = Arc::new(TypeInfo { id, name, base, doc: desc.doc.into(), props, index });
+        if (id.0 as usize) <= self.types.len() {
+            self.types[id.0 as usize - 1] = info;
+        } else {
+            self.types.push(info);
+            self.by_name.insert(name, id);
+        }
+        Ok(id)
+    }
+
+    pub fn get(&self, id: TypeId) -> Option<&Arc<TypeInfo>> {
+        if id.0 == 0 {
+            return None;
+        }
+        self.types.get(id.0 as usize - 1)
+    }
+
+    pub fn find(&self, name: Atom) -> Option<TypeId> {
+        self.by_name.get(&name).copied()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = TypeId> + '_ {
+        (1..=self.types.len() as u32).map(TypeId)
+    }
+
+    pub fn len(&self) -> usize {
+        self.types.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.types.is_empty()
+    }
+
+    /// True when `ty` is `base` or derives from it.
+    pub fn is_a(&self, mut ty: TypeId, base: TypeId) -> bool {
+        loop {
+            if ty == base {
+                return true;
+            }
+            match self.get(ty).and_then(|t| t.base) {
+                Some(b) => ty = b,
+                None => return false,
+            }
+        }
+    }
+}
+
+/// Convert `v` to a property of `kind`, the way CSS and scripts expect:
+/// numbers become pixel lengths, "4 8" becomes edges, "#fff" a color,
+/// keywords are checked against the allowed values.
+pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, Error> {
+    let mismatch = || Error::TypeMismatch { expected: kind.name(), got: v.kind_name() };
+    Ok(match (kind, v) {
+        (_, Value::Null) => Value::Null,
+        (Kind::Bool, Value::Bool(b)) => Value::Bool(*b),
+        (Kind::Bool, Value::Int(i)) if *i == 0 || *i == 1 => Value::Bool(*i == 1),
+        (Kind::Bool, Value::String(s)) => match &**s {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => return Err(mismatch()),
+        },
+        (Kind::Int, Value::Int(i)) => Value::Int(*i),
+        (Kind::Int, Value::Float(f)) if f.fract() == 0.0 && f.is_finite() => Value::Int(*f as i64),
+        (Kind::Int, Value::String(s)) => Value::Int(s.trim().parse().map_err(|_| mismatch())?),
+        (Kind::Float, Value::Float(f)) if f.is_finite() => Value::Float(*f),
+        (Kind::Float, Value::Int(i)) => Value::Float(*i as f64),
+        (Kind::Float, Value::String(s)) => {
+            let f: f64 = s.trim().strip_suffix("px").unwrap_or(s.trim()).parse().map_err(|_| mismatch())?;
+            if !f.is_finite() {
+                return Err(mismatch());
+            }
+            Value::Float(f)
+        }
+        (Kind::String, Value::String(s)) => Value::String(s.clone()),
+        (Kind::Color, Value::Color(c)) => Value::Color(*c),
+        (Kind::Color, Value::Int(i)) => Value::Color(*i as u32),
+        (Kind::Color, Value::String(s)) => Value::Color(parse_color(s).ok_or_else(mismatch)?),
+        (Kind::Length, Value::Length(l)) if l.value.is_finite() => Value::Length(*l),
+        (Kind::Length, Value::Float(f)) if f.is_finite() => Value::Length(Length::px(*f as f32)),
+        (Kind::Length, Value::Int(i)) => Value::Length(Length::px(*i as f32)),
+        (Kind::Length, Value::String(s)) => Value::Length(Length::parse(s).ok_or_else(mismatch)?),
+        (Kind::Length, Value::Atom(a)) if *a == crate::builtin::atoms::AUTO => Value::Length(Length::AUTO),
+        (Kind::Edges, Value::Edges(e)) if e.iter().all(|x| x.is_finite()) => Value::Edges(*e),
+        (Kind::Edges, Value::Float(f)) if f.is_finite() => Value::Edges([*f as f32; 4]),
+        (Kind::Edges, Value::Int(i)) => Value::Edges([*i as f32; 4]),
+        (Kind::Edges, Value::String(s)) => Value::Edges(parse_edges(s).ok_or_else(mismatch)?),
+        (Kind::Enum(allowed), Value::Atom(a)) if allowed.contains(a) => Value::Atom(*a),
+        (Kind::Enum(allowed), Value::String(s)) => {
+            let a = interner.lookup(s.trim()).ok_or_else(mismatch)?;
+            if !allowed.contains(&a) {
+                return Err(mismatch());
+            }
+            Value::Atom(a)
+        }
+        _ => return Err(mismatch()),
+    })
+}

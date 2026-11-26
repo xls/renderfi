@@ -1,0 +1,100 @@
+/* renderfi from C: reflection, building a tree, a worker thread, headless PNG.
+ * Build: scripts/build_c_example.sh */
+#include <renderfi/renderfi.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(x) do { RfResult r_ = (x); if (r_ < 0) { fprintf(stderr, "%s:%d %s -> %d\n", __FILE__, __LINE__, #x, r_); return 1; } } while (0)
+
+static RfAtom atom(RfContext ctx, const char* s) { return rfIntern(ctx, s, strlen(s)); }
+
+static RfValue str(const char* s) {
+    RfValue v; memset(&v, 0, sizeof v);
+    v.type = RF_VALUE_TYPE_STRING; v.string = s; v.stringLength = strlen(s);
+    return v;
+}
+
+static RfResult set(RfContext ctx, RfNode n, const char* prop, const char* value) {
+    RfValue v = str(value);
+    return rfSetProperty(ctx, n, atom(ctx, prop), &v);
+}
+
+typedef struct { RfContext ctx; RfNode parent; } Job;
+
+/* Runs on another thread: changes are queued and applied at the next rfUpdate. */
+static void* worker(void* p) {
+    Job* job = (Job*)p;
+    RfNode n;
+    rfBeginTransaction(job->ctx);
+    rfCreateNode(job->ctx, atom(job->ctx, "text"), &n);
+    set(job->ctx, n, "text", "Added from a worker thread (queued, applied atomically)");
+    set(job->ctx, n, "color", "#ffa040");
+    rfAppendChild(job->ctx, job->parent, n);
+    RfResult r = rfCommitTransaction(job->ctx);
+    printf("worker commit: %s\n", r == RF_QUEUED ? "RF_QUEUED" : "unexpected");
+    return NULL;
+}
+
+int main(void) {
+    RfContextCreateInfo ci = { RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, NULL, RF_API_VERSION_0_1, 0, 1 };
+    RfContext ctx;
+    CHECK(rfCreateContext(&ci, &ctx));
+    uint32_t v = rfGetApiVersion();
+    printf("renderfi %u.%u.%u\n", RF_API_VERSION_MAJOR(v), RF_API_VERSION_MINOR(v), RF_API_VERSION_PATCH(v));
+
+    /* runtime reflection: list every type and its own property count */
+    uint32_t count = 0;
+    CHECK(rfEnumerateTypes(ctx, &count, NULL));
+    RfTypeId types[16];
+    if (count > 16) count = 16;
+    CHECK(rfEnumerateTypes(ctx, &count, types));
+    for (uint32_t i = 0; i < count; i++) {
+        RfTypeInfo ti; memset(&ti, 0, sizeof ti); ti.sType = RF_STRUCTURE_TYPE_TYPE_INFO;
+        CHECK(rfGetTypeInfo(ctx, types[i], &ti));
+        const char* name; size_t len;
+        CHECK(rfGetAtomName(ctx, ti.name, &name, &len));
+        printf("type %.*s: %u properties - %s\n", (int)len, name, ti.propertyCount, ti.doc);
+    }
+
+    RfNode root, title, body;
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &root));
+    CHECK(set(ctx, root, "flex-direction", "column"));
+    CHECK(set(ctx, root, "padding", "24"));
+    CHECK(set(ctx, root, "gap", "12"));
+    CHECK(set(ctx, root, "background-color", "#1d1f23"));
+    CHECK(rfCreateNode(ctx, atom(ctx, "text"), &title));
+    CHECK(set(ctx, title, "text", "Hello from C"));
+    CHECK(set(ctx, title, "font-size", "28"));
+    CHECK(set(ctx, title, "font-weight", "bold"));
+    CHECK(rfAppendChild(ctx, root, title));
+    CHECK(rfCreateNode(ctx, atom(ctx, "text"), &body));
+    CHECK(set(ctx, body, "text", "Every declaration this program uses was generated from spec/renderfi.rfspec."));
+    CHECK(rfAppendChild(ctx, root, body));
+    CHECK(rfSetRoot(ctx, root));
+
+    /* errors are values, not crashes */
+    RfResult bad = set(ctx, root, "flex-direction", "diagonal");
+    printf("bad value -> %d (RF_ERROR_TYPE_MISMATCH = %d)\n", bad, RF_ERROR_TYPE_MISMATCH);
+
+    pthread_t th;
+    Job job = { ctx, root };
+    pthread_create(&th, NULL, worker, &job);
+    pthread_join(th, NULL);
+
+    CHECK(rfUpdate(ctx, 640, 240));
+    RfRect r;
+    CHECK(rfGetLayout(ctx, body, &r));
+    printf("body text at %.0f,%.0f size %.0fx%.0f\n", r.x, r.y, r.width, r.height);
+
+    RfValue got;
+    CHECK(rfGetProperty(ctx, title, atom(ctx, "font-size"), &got));
+    printf("title font-size = %.0f\n", got.number[0]);
+
+    const char* out = "out/hello_c.png";
+    RfRenderToPngInfo ri = { RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, NULL, out, strlen(out), 640, 240, 1.0f };
+    CHECK(rfRenderToPng(ctx, &ri));
+    printf("wrote %s\n", out);
+    rfDestroyContext(ctx);
+    return 0;
+}

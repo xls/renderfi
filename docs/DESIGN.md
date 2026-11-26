@@ -1,0 +1,312 @@
+# renderfi design
+
+renderfi is a fast, GPU-first UI engine written in Rust with a stable, Vulkan-style C ABI.
+It must be able to build anything from an Electron-style app to a Blender-class
+editor, on Windows, macOS, Linux, iOS and Android, and be easy for both people and
+AI to use.
+
+This document is the reference for decisions. When code and this file disagree,
+one of them is a bug.
+
+## 1. Goals
+
+- **Any UI.** Docking with animation, virtualized lists and trees, drop-downs,
+  rich text with a cursor and selection, drag and drop, an SVG-style canvas,
+  custom widgets, custom renderers, and embedded 3D views. A user must be able to
+  build a scene graph editor, a timeline or Blender's whole UI.
+- **Fast.** Under 1 ms of UI CPU time per frame for a full editor, 0% CPU when
+  idle, and 100k-row lists that scroll at the display's refresh rate.
+- **Stable ABI.** A C API in the Vulkan style (sType/pNext, create infos,
+  handles, result codes, versioning). Bindings for any language are generated
+  from one spec.
+- **AI friendly.** CSS/HTML vocabulary, one obvious way to do each thing, strict
+  errors, a machine-readable schema, and headless rendering plus a tree dump so
+  an agent can check its own UI.
+- **Minimal dependencies.** The core is std plus raw OS/GPU bindings.
+
+## 2. Architecture
+
+```
+app / scripts / plugins
+───────────────────────────────────────────────────────────────────────────
+rf-app (optional framework)  commands · undo · documents · keymaps · plugin host
+───────────────────────────────────────────────────────────────────────────
+renderfi        frame loop: styles → layout → text → display list → backend
+  rf-core       node tree · reflection · values · threading · style resolution
+  rf-layout     flexbox (grid later)
+  rf-text       fonts · shaping · line breaking · hit testing
+  rf-markup     HTML/CSS subset (milestone 2)
+  rf-widgets    dock, tree, list, timeline… built on the public API only
+───────────────────────────────────────────────────────────────────────────
+rf-render       display list → backend
+  fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
+  vulkan/metal/d3d12   GPU backends (later milestones)
+───────────────────────────────────────────────────────────────────────────
+rf-platform (optional)  windows, input, IME, accessibility, per OS
+rf-capi         the C ABI (generated signatures, checked at compile time)
+rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
+```
+
+### 2.1 Retained engine, immediate-style API on top
+
+- The core is a **retained tree**. Nodes keep style, layout cache, animation
+  state and accessibility data. Animation, text selection, docking, idle
+  frames and accessibility all need state that lives across frames.
+- An **immediate-style builder** (`begin`/`end` with keys) will rebuild a
+  subtree and diff it into the tree by key (milestone 3). This is how Blender
+  works: the areas persist, and each panel's `draw()` rebuilds its contents.
+- **Markup** (an HTML/CSS subset) compiles to the same tree. It is the
+  recommended way to write app UI, because AI models know the vocabulary.
+- Logic stays in the host language. The markup has no scripting.
+
+### 2.2 Runtime reflection is the backbone
+
+Every node type, property, event and command is described at runtime.
+Built-in types come from the spec (`spec/renderfi.rfspec` → `rf-core/src/builtin.rs`).
+Native code or scripts register more with `register_type` (`rfRegisterType`
+later). A registered type is indistinguishable from a built-in one.
+
+The C ABI is **generic**: `rfSetProperty(node, atom, value)` rather than one
+function per property. As a result:
+
+- new widgets and properties are new reflection entries, not new functions,
+  so the ABI barely changes between versions;
+- the markup parser, the inspector, serialization, undo/redo, animation
+  keyframing and the dev tools are all generic code over reflection;
+- markup is the first "script binding": anything markup can do, every
+  language can do;
+- generated typed bindings call the generic API with constant atoms, so
+  there are no lookups at run time.
+
+Atoms (interned strings) are stable for built-in names (`builtin::atoms`).
+
+### 2.3 Threading: one writer, any thread can submit
+
+Creating and modifying widgets at runtime does not mean every widget is locked.
+
+- **The owner thread** (the thread that created the context) mutates the tree
+  directly.
+- **Any other thread** calls the same API. Its changes are queued and applied,
+  in order and one transaction at a time, at the next frame boundary
+  (`apply_pending`, called from `update`). A node's handle is valid as soon as
+  it is created, even when the creation is queued.
+- **Transactions** group changes. In C, `rfBeginTransaction` and
+  `rfCommitTransaction` group the calling thread's changes, so no frame ever
+  shows a half-built panel.
+- **Reads** run on the owner thread. Later, a snapshot of the last frame will
+  be readable from other threads.
+- **Resources** (fonts, images, paths) are immutable and reference counted, so
+  any thread can share them.
+- **The type registry** is copy-on-write. Hot reload replaces a type at a frame
+  boundary and keeps its id.
+- **Inside a frame** the work is parallel: after changes are applied the tree is
+  read-only, so styles, text, layout and paint recording can run on workers
+  without locks. fatmap already renders deterministically on all cores.
+
+Every C function has a thread annotation in the spec (`free`, `any` or
+`owner`). A call on the wrong thread returns `RF_ERROR_WRONG_THREAD`, never
+undefined behaviour.
+
+### 2.4 Scripts and plugins
+
+A scriptable editor is one use case, not the product. The core supports it with:
+
+- **First-class runtime types.** Widgets, commands (operators), panels and
+  property groups registered by scripts.
+- **Scripts describe, the core executes.** Paint is recorded once into a
+  display list and replayed until a reflected property changes. Animations run
+  natively. Layout callbacks are cached by constraint. Scripts never run every
+  frame.
+- **Isolation.** Script errors become reported errors, never crashes. A watchdog
+  catches runaway scripts. Hot reload keeps state. Optional capabilities limit
+  what a plugin can access.
+- **A script host interface.** Any runtime plugs into it. The scripting
+  language is undecided (not Lua). WebAssembly is the strongest candidate for
+  plugins: it is sandboxed, any language can target it, and WAMR's interpreter
+  and ahead-of-time compiler work on iOS.
+
+### 2.5 Layout conventions
+
+- Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing
+  everywhere**: `width`, `min-*`, `max-*` and `flex-basis` include padding and
+  border, as if every stylesheet began with `* { box-sizing: border-box }`.
+  Yoga and Taffy do the same.
+- The window root fills the viewport unless it is sized explicitly (like
+  `html, body { height: 100% }`).
+- Not supported yet: `wrap-reverse`, baseline alignment, `order`, grid.
+  `crates/rf-layout/src/lib.rs` (`compute_layout`) lists every deviation.
+
+## 3. The C ABI and the spec
+
+`spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
+regenerates:
+
+| output | purpose |
+|---|---|
+| `include/renderfi/renderfi.h` | C header (also usable from Swift, Zig, …) |
+| `crates/rf-capi/src/generated.rs` | `repr(C)` types, `PFN_*` types, and the `rf_check_signatures!` compile-time check |
+| `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
+| `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
+
+`cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
+
+**Binding rules**, enforced by the generator so that every language can bind the API:
+
+- no unions, no varargs, no bitfields, no structs passed by value;
+- fixed-width integers; enums are `int32_t` and flags are `uint32_t` (Vulkan
+  style: `FlagBits` enum plus a `Flags` typedef);
+- strings are UTF-8 pointer plus length;
+- every parameter is marked in/out/inout and optional, with `len=` links for
+  arrays and a documented lifetime for returned pointers;
+- extensible structs start with `sType` and `pNext`;
+- errors are only result codes (panics are caught at the boundary and return
+  `RF_ERROR_INTERNAL`);
+- handles: dispatchable ones are opaque pointers; nodes are 64-bit
+  generational ids, safe to store in any language.
+
+Bindings are generated (C now, Rust next, then one garbage-collected language
+such as C# in CI to test the callback and lifetime rules). Dynamic languages can
+also bind at runtime from `rfGetSchemaJson` plus reflection.
+
+Versioning follows Vulkan: `RF_MAKE_API_VERSION(major, minor, patch)`. A context
+accepts callers written against any version with the same major version and an
+older or equal minor version.
+
+## 4. Rendering
+
+- **Display list.** Plain data in logical pixels: rects (solid or gradient,
+  rounded), borders, glyph runs and clips. Shadows, images, paths and layers
+  come next. Every backend consumes the same list.
+- **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
+  the system C compiler (no `cc` crate). It renders deterministically on every
+  thread count and SIMD level, which makes it the reference for golden tests,
+  headless CI and the AI self-check loop, and the fallback when no GPU is
+  available.
+- **GPU backends.** Vulkan (Windows, Linux, Android) and Metal (macOS, iOS) first,
+  then D3D12, with GLES 3 as a possible Android fallback. There is no wgpu: a thin
+  rendering layer of our own. UI shaders (fewer than 10) are written once in GLSL,
+  compiled to SPIR-V, translated offline to MSL and DXIL, and compiled to C for
+  fatmap with `fm-spirvc`.
+- **Hybrid.** On GPU backends, fatmap rasterizes glyphs, icons and complex paths
+  into atlases on worker threads and the GPU composites them. That removes the
+  need for a GPU path renderer early on.
+- **Blending convention.** Blending happens on sRGB-encoded values, like CSS and
+  browsers, on every backend, so CPU and GPU screenshots match.
+- **Android.** The GPU surface is lost whenever the app goes to the background,
+  so every GPU resource must be rebuildable from CPU-side data.
+
+### 4.1 fatmap API v2 (planned)
+
+fatmap's engine (span rasterizer, fused pipeline, strip and tile parallelism,
+SPIR-V ahead-of-time compilation) stays. Its public API is replaced with a
+Vulkan-style one, borrowing the conventions but not the full model:
+
+- `FmDevice` (SIMD level, executor, allocator callbacks, debug callback);
+  no process-wide global state.
+- `FmImage` (more formats: RGBA8/BGRA8, sRGB, RGBA16F, R8, A8, depth; updated
+  by copy commands, which glyph atlases need), `FmBuffer`, `FmSampler`.
+- `FmPipeline`: immutable SPIR-V or ahead-of-time program plus raster, depth and
+  blend state.
+- `FmPath` (pre-flattened, cached) and `FmPaint`.
+- `FmCommandList` is always recorded, with no immediate/deferred split. It mixes
+  3D draws, 2D path fills, `fmCmdDrawRoundRects` (batched UI rectangles),
+  `fmCmdDrawGlyphs`, layers (opacity, clip, blur, filters) and copies.
+- `FmQueue` with asynchronous submit and fences; `FmSwapchain` presentation
+  extensions per OS.
+- The canvas API (`fm2d`) becomes a thin layer on top; fatgl moves to the new API.
+
+Before committing to the batched UI path, benchmark a mock modeler frame at 4K
+(see §8).
+
+## 5. Text
+
+`rf-text` has zero dependencies:
+
+- OpenType/TrueType parsing: cmap, metrics, glyf outlines including composites,
+  GPOS and `kern` kerning, and collections;
+- rich text spans, font fallback, simplified UAX #14 line breaking, alignment,
+  hit testing and caret positions.
+
+Gaps:
+
+- CFF outlines;
+- GSUB (ligatures);
+- mark positioning;
+- bidi and right-to-left text;
+- full grapheme clusters.
+
+Complex scripts (Arabic, Indic) will use `harfrust` behind an optional
+`complex-shaping` feature rather than a shaper of our own. Unicode tables will be
+generated offline from Unicode data and checked in. Fonts are parsed and laid out
+in Rust; fatmap only rasterizes outlines.
+
+Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
+`assets/fonts/OFL.txt`), behind the `default-fonts` feature.
+
+## 6. Dependencies and platforms
+
+| tier | allowed |
+|---|---|
+| core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
+| optional features | small pure-Rust crates such as `harfrust` and AccessKit; image decoders |
+| never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
+
+**Platforms**: Windows, macOS, Linux, iOS and Android.
+
+- `rf-platform` is optional. The core supports **embedding mode**: the host
+  passes in a native surface and input events. This lets mobile apps put
+  renderfi inside existing Swift or Kotlin apps.
+- Text input (IME) needs small native shims: `InputConnection` in Java/Kotlin on
+  Android, `UITextInput` in Objective-C on iOS, TSF on Windows,
+  `NSTextInputClient` on macOS, and text-input-v3 on Wayland.
+- Mobile also needs touch gestures, safe areas, the on-screen keyboard,
+  app lifecycle events, and VoiceOver and TalkBack support.
+- Docked layouts must collapse into tabs on small screens (CSS `@media`).
+
+**Images**: the core accepts decoded pixels and a decoder interface registered at
+runtime. Pandite's SIMD codecs (`github.com/xls/pandite`) can plug in as an
+optional decoder provider. They are not in the core because they depend on about
+20 crates.
+
+## 7. Acceptance apps
+
+1. **Modeler**: tools on the left, a toolbar, four 3D views, an inspector with
+   collapsible panels on the right, and an animator at the bottom. If it is
+   pleasant to build and use, the design fits.
+   Milestone 1 renders its static layout: `cargo run --release -p renderfi --example modeler`.
+2. **Pandite port**: tests huge textures, a virtualized thumbnail strip, HDR,
+   and decoding without blocking the UI.
+
+## 8. Performance targets (checked by benches)
+
+- UI CPU time under 1 ms per frame with the four views and all panels at 120 fps;
+  no work at all on idle frames.
+- Outliner with 100k nodes scrolls at full frame rate (virtualized).
+- Cold start under 150 ms.
+- Deterministic full-editor screenshot on fatmap in CI on every platform.
+
+## 9. Milestones
+
+1. **Foundation**: spec and generator, C ABI, reflection, threading, flexbox,
+   text, the fatmap backend, headless PNG, the modeler mock-up. (Done; see the
+   README for status and numbers.)
+2. **Markup and hot reload**: the HTML/CSS subset parser built on reflection, a
+   static modeler written in markup, golden screenshot tests.
+3. **Interaction**: input, the keyed builder, docking and splitters, collapsible
+   panels with animation, text fields with cursor and selection.
+4. **3D**: the `viewport-3d` node with a custom renderer on fatmap (fm3d), then
+   the Vulkan backend.
+5. **Data-heavy widgets**: virtualized tree and list, the reflection-generated
+   inspector, timeline and curve editor.
+6. **Platforms**: Metal (macOS, iOS), Android, D3D12, IME and accessibility.
+7. **Scripting**: the script host interface, a first runtime, and part of the
+   modeler rebuilt from scripts.
+
+## 10. Build notes
+
+- `git submodule update --init` (fatmap).
+- `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
+  `$AR`. MSVC is not supported yet (planned: invoke `cl.exe` and `lib.exe`
+  directly).
+- `scripts/build_c_example.sh` builds and runs `examples/c/hello.c` against
+  `librenderfi_c.a`.

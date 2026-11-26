@@ -1,0 +1,13 @@
+[package]
+name = "rf-capi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "renderfi C ABI (header: include/renderfi/renderfi.h, generated from spec/)"
+
+[lib]
+name = "renderfi_c"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+renderfi = { path = "../renderfi" }

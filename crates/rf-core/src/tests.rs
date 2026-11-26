@@ -1,0 +1,205 @@
+use crate::types::{Kind, PropDesc, TypeDesc, flags};
+use crate::*;
+
+#[test]
+fn builtin_types_are_reflected() {
+    let ctx = Context::new();
+    let r = ctx.registry();
+    let node = r.find(atoms::NODE).unwrap();
+    let boxt = r.find(atoms::BOX).unwrap();
+    let text = r.find(atoms::TEXT).unwrap();
+    assert!(r.is_a(boxt, node));
+    assert!(r.is_a(text, node));
+    assert!(!r.is_a(node, text));
+    let ti = r.get(text).unwrap();
+    // inherited properties first, then own
+    assert_eq!(ti.props.first().unwrap().name, atoms::DISPLAY);
+    assert_eq!(ti.props.last().unwrap().name, atoms::TEXT);
+    let w = ti.property(atoms::WIDTH).unwrap();
+    assert_eq!(w.default, Value::Length(Length::AUTO));
+    assert!(w.flags & flags::LAYOUT != 0);
+    let fd = ti.property(atoms::FLEX_DIRECTION).unwrap();
+    assert!(matches!(&fd.kind, Kind::Enum(v) if v.contains(&atoms::COLUMN)));
+    assert_eq!(ctx.atom_name(atoms::FLEX_DIRECTION).as_deref(), Some("flex-direction"));
+    assert_eq!(ctx.intern("flex-direction"), atoms::FLEX_DIRECTION);
+}
+
+#[test]
+fn set_get_with_coercion() {
+    let mut ctx = Context::new();
+    let n = ctx.create("box").unwrap();
+    ctx.set(n, "width", 120.0).unwrap();
+    assert_eq!(ctx.get(n, "width").unwrap(), Value::Length(Length::px(120.0)));
+    ctx.set(n, "width", "50%").unwrap();
+    assert_eq!(ctx.get(n, atoms::WIDTH).unwrap(), Value::Length(Length::percent(50.0)));
+    ctx.set(n, "padding", "4 8").unwrap();
+    assert_eq!(ctx.get(n, "padding").unwrap(), Value::Edges([4.0, 8.0, 4.0, 8.0]));
+    ctx.set(n, "background-color", "#336699").unwrap();
+    assert_eq!(ctx.get(n, "background-color").unwrap(), Value::Color(0xFF33_6699));
+    ctx.set(n, "flex-direction", "column").unwrap();
+    assert_eq!(ctx.get(n, "flex-direction").unwrap(), Value::Atom(atoms::COLUMN));
+    // errors
+    assert_eq!(ctx.set(n, "flex-direction", "diagonal").unwrap_err(), Error::TypeMismatch { expected: "enum", got: "string" });
+    assert_eq!(ctx.set(n, "no-such-prop", 1).unwrap_err(), Error::UnknownProperty);
+    assert!(matches!(ctx.set(n, "width", true), Err(Error::TypeMismatch { .. })));
+    // reset to default
+    ctx.set(n, "width", Value::Null).unwrap();
+    assert_eq!(ctx.get(n, "width").unwrap(), Value::Length(Length::AUTO));
+    // text only exists on text nodes
+    assert_eq!(ctx.set(n, "text", "hi").unwrap_err(), Error::UnknownProperty);
+    assert_eq!(ctx.create("nope").unwrap_err(), Error::UnknownType);
+}
+
+#[test]
+fn generational_handles() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    let b = ctx.create("box").unwrap();
+    ctx.append_child(a, b).unwrap();
+    ctx.destroy(a).unwrap();
+    assert!(ctx.node(a).is_none());
+    assert!(ctx.node(b).is_none(), "subtree destroyed");
+    let c = ctx.create("box").unwrap();
+    // c may reuse a slot but never an old id
+    assert_ne!(c, a);
+    assert_ne!(c, b);
+    assert_eq!(ctx.set(a, "width", 1).unwrap_err(), Error::InvalidHandle);
+    assert!(ctx.node(c).is_some());
+}
+
+#[test]
+fn cycles_are_rejected() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    let b = ctx.create("box").unwrap();
+    ctx.append_child(a, b).unwrap();
+    assert_eq!(ctx.append_child(b, a).unwrap_err(), Error::Cycle);
+    assert_eq!(ctx.append_child(a, a).unwrap_err(), Error::Cycle);
+    // re-parenting moves
+    let c = ctx.create("box").unwrap();
+    ctx.append_child(c, b).unwrap();
+    assert!(ctx.node(a).unwrap().children.is_empty());
+    assert_eq!(ctx.node(b).unwrap().parent, Some(c));
+}
+
+#[test]
+fn remote_transactions_from_threads() {
+    let mut ctx = Context::new();
+    let root = ctx.create("box").unwrap();
+    ctx.set_root(root).unwrap();
+    let remote = ctx.remote();
+
+    let handles: Vec<_> = (0..8)
+        .map(|t| {
+            let remote = remote.clone();
+            std::thread::spawn(move || {
+                for i in 0..50 {
+                    let mut tx = remote.transaction();
+                    let n = tx.create("text");
+                    tx.set(n, "text", format!("t{t} i{i}"));
+                    tx.set(n, "font-size", 12.0);
+                    tx.append_child(root, n);
+                    tx.commit();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    // nothing visible before the frame boundary
+    assert_eq!(ctx.node(root).unwrap().children.len(), 0);
+    assert_eq!(ctx.apply_pending(), 400);
+    assert!(ctx.take_errors().is_empty());
+    let kids = &ctx.node(root).unwrap().children;
+    assert_eq!(kids.len(), 400);
+    for &k in kids {
+        assert!(ctx.get(k, "text").unwrap().as_str().unwrap().starts_with('t'));
+        assert_eq!(ctx.get(k, "font-size").unwrap(), Value::Float(12.0));
+    }
+}
+
+#[test]
+fn queued_errors_are_reported_not_fatal() {
+    let mut ctx = Context::new();
+    let remote = ctx.remote();
+    let mut tx = remote.transaction();
+    let n = tx.create("box");
+    tx.set(n, "width", "not a length");
+    tx.set(n, "height", 10);
+    tx.commit();
+    ctx.apply_pending();
+    let errs = ctx.take_errors();
+    assert_eq!(errs.len(), 1);
+    assert!(matches!(errs[0].error, Error::TypeMismatch { .. }));
+    // the rest of the transaction still applied
+    assert_eq!(ctx.get(n, "height").unwrap(), Value::Length(Length::px(10.0)));
+}
+
+#[test]
+fn runtime_registered_types_are_first_class() {
+    let mut ctx = Context::new();
+    let id = ctx
+        .register_type(TypeDesc {
+            name: "color-wheel".into(),
+            base: Some("box".into()),
+            doc: "A script-defined widget".into(),
+            props: vec![PropDesc {
+                name: "hue".into(),
+                kind: Kind::Float,
+                default: Value::Float(0.0),
+                flags: flags::PAINT | flags::ANIMATABLE,
+                doc: "Degrees".into(),
+            }],
+        })
+        .unwrap();
+    let w = ctx.create("color-wheel").unwrap();
+    ctx.set(w, "hue", 120).unwrap();
+    ctx.set(w, "width", 64).unwrap(); // inherited from node
+    assert_eq!(ctx.get(w, "hue").unwrap(), Value::Float(120.0));
+    let boxt = ctx.registry().find(atoms::BOX).unwrap();
+    assert!(ctx.registry().is_a(id, boxt));
+    // hot reload: re-register keeps the id and live nodes
+    let id2 = ctx
+        .register_type(TypeDesc { name: "color-wheel".into(), base: Some("box".into()), doc: "v2".into(), props: vec![] })
+        .unwrap();
+    assert_eq!(id, id2);
+    assert_eq!(ctx.set(w, "hue", 1).unwrap_err(), Error::UnknownProperty);
+}
+
+#[test]
+fn style_inheritance() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    let t = ctx.create("text").unwrap();
+    ctx.append_child(a, t).unwrap();
+    ctx.set(a, "color", "#ff0000").unwrap();
+    ctx.set(a, "font-size", 20).unwrap();
+    ctx.set(a, "flex-direction", "column").unwrap();
+    let sa = style::compute(&ctx, a, &style::TextStyle::ROOT);
+    let st = style::compute(&ctx, t, &sa.text);
+    assert_eq!(st.text.color, 0xFFFF_0000);
+    assert_eq!(st.text.font_size, 20.0);
+    assert_eq!(sa.layout.flex_direction, rf_layout::FlexDirection::Column);
+    // not inherited: flex-direction
+    assert_eq!(st.layout.flex_direction, rf_layout::FlexDirection::Row);
+}
+
+#[test]
+fn find_by_id() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    ctx.set(a, "id", "viewport-top").unwrap();
+    assert_eq!(ctx.find_by_id("viewport-top"), Some(a));
+    assert_eq!(ctx.find_by_id("nope"), None);
+}
+
+#[test]
+fn context_is_send_remote_is_send_sync() {
+    fn send<T: Send>() {}
+    fn sync<T: Sync>() {}
+    send::<Context>();
+    send::<Remote>();
+    sync::<Remote>();
+    send::<Transaction>();
+}

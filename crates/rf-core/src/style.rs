@@ -1,0 +1,197 @@
+//! Style resolution: reflected properties -> computed layout + paint style.
+//! Inherited properties (color, font-*) fall back to the parent's computed value.
+
+use crate::builtin::atoms as a;
+use crate::context::Context;
+use crate::tree::NodeId;
+use crate::value::{Length, LengthUnit, Value};
+use rf_layout as L;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FontFamily {
+    #[default]
+    Sans,
+    Mono,
+}
+
+/// Inherited text properties.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub color: u32,
+    pub font_size: f32,
+    pub bold: bool,
+    pub family: FontFamily,
+    pub line_height: f32,
+    pub align: TextAlign,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintStyle {
+    pub background: u32,
+    /// Bottom color of a vertical gradient (0 alpha = none).
+    pub gradient_to: u32,
+    pub border_width: f32,
+    pub border_color: u32,
+    pub border_radius: f32,
+    pub opacity: f32,
+    pub clip: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComputedStyle {
+    pub layout: L::Style,
+    pub paint: PaintStyle,
+    pub text: TextStyle,
+}
+
+fn len(v: Value) -> L::Dimension {
+    match v {
+        Value::Length(Length { value, unit: LengthUnit::Px }) => L::Dimension::Px(value),
+        Value::Length(Length { value, unit: LengthUnit::Percent }) => L::Dimension::Percent(value),
+        _ => L::Dimension::Auto,
+    }
+}
+
+fn f(v: Value, d: f32) -> f32 {
+    v.as_f32().unwrap_or(d)
+}
+
+fn color(v: Value) -> u32 {
+    match v {
+        Value::Color(c) => c,
+        _ => 0,
+    }
+}
+
+fn edges(v: Value) -> [f32; 4] {
+    match v {
+        Value::Edges(e) => e,
+        _ => [0.0; 4],
+    }
+}
+
+fn atom(v: Value) -> crate::atom::Atom {
+    match v {
+        Value::Atom(x) => x,
+        _ => crate::atom::Atom::NONE,
+    }
+}
+
+impl TextStyle {
+    pub const ROOT: TextStyle = TextStyle {
+        color: 0xFFE6_E6E6,
+        font_size: 13.0,
+        bold: false,
+        family: FontFamily::Sans,
+        line_height: 1.25,
+        align: TextAlign::Start,
+    };
+}
+
+/// Compute the style of `node` given its parent's text style.
+pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> ComputedStyle {
+    let g = |p| ctx.get(node, p).unwrap_or(Value::Null);
+    // inherited: explicitly set on this node, else parent's value
+    let set = |p| ctx.get_set(node, p).cloned();
+
+    let mut s = L::Style {
+        display: if atom(g(a::DISPLAY)) == a::NONE { L::Display::None } else { L::Display::Flex },
+        position: if atom(g(a::POSITION)) == a::ABSOLUTE { L::Position::Absolute } else { L::Position::Relative },
+        inset: L::Edges { top: len(g(a::TOP)), right: len(g(a::RIGHT)), bottom: len(g(a::BOTTOM)), left: len(g(a::LEFT)) },
+        size: L::Size { width: len(g(a::WIDTH)), height: len(g(a::HEIGHT)) },
+        min_size: L::Size { width: len(g(a::MIN_WIDTH)), height: len(g(a::MIN_HEIGHT)) },
+        max_size: L::Size { width: len(g(a::MAX_WIDTH)), height: len(g(a::MAX_HEIGHT)) },
+        flex_grow: f(g(a::FLEX_GROW), 0.0),
+        flex_shrink: f(g(a::FLEX_SHRINK), 1.0),
+        flex_basis: len(g(a::FLEX_BASIS)),
+        ..L::Style::default()
+    };
+    let m = edges(g(a::MARGIN));
+    s.margin = L::Edges { top: L::Dimension::Px(m[0]), right: L::Dimension::Px(m[1]), bottom: L::Dimension::Px(m[2]), left: L::Dimension::Px(m[3]) };
+    let p = edges(g(a::PADDING));
+    s.padding = L::Edges { top: L::Dimension::Px(p[0]), right: L::Dimension::Px(p[1]), bottom: L::Dimension::Px(p[2]), left: L::Dimension::Px(p[3]) };
+    let bw = f(g(a::BORDER_WIDTH), 0.0).max(0.0);
+    s.border = L::Edges::all(bw);
+    let gap = f(g(a::GAP), 0.0).max(0.0);
+    s.gap = L::Size { width: gap, height: gap };
+
+    s.flex_direction = match atom(g(a::FLEX_DIRECTION)) {
+        x if x == a::COLUMN => L::FlexDirection::Column,
+        x if x == a::ROW_REVERSE => L::FlexDirection::RowReverse,
+        x if x == a::COLUMN_REVERSE => L::FlexDirection::ColumnReverse,
+        _ => L::FlexDirection::Row,
+    };
+    s.flex_wrap = if atom(g(a::FLEX_WRAP)) == a::WRAP { L::FlexWrap::Wrap } else { L::FlexWrap::NoWrap };
+    s.justify_content = match atom(g(a::JUSTIFY_CONTENT)) {
+        x if x == a::FLEX_END => L::JustifyContent::FlexEnd,
+        x if x == a::CENTER => L::JustifyContent::Center,
+        x if x == a::SPACE_BETWEEN => L::JustifyContent::SpaceBetween,
+        x if x == a::SPACE_AROUND => L::JustifyContent::SpaceAround,
+        x if x == a::SPACE_EVENLY => L::JustifyContent::SpaceEvenly,
+        _ => L::JustifyContent::FlexStart,
+    };
+    s.align_items = match atom(g(a::ALIGN_ITEMS)) {
+        x if x == a::FLEX_START => L::AlignItems::FlexStart,
+        x if x == a::FLEX_END => L::AlignItems::FlexEnd,
+        x if x == a::CENTER => L::AlignItems::Center,
+        _ => L::AlignItems::Stretch,
+    };
+    s.align_self = match atom(g(a::ALIGN_SELF)) {
+        x if x == a::FLEX_START => L::AlignSelf::FlexStart,
+        x if x == a::FLEX_END => L::AlignSelf::FlexEnd,
+        x if x == a::CENTER => L::AlignSelf::Center,
+        x if x == a::STRETCH => L::AlignSelf::Stretch,
+        _ => L::AlignSelf::Auto,
+    };
+    s.align_content = match atom(g(a::ALIGN_CONTENT)) {
+        x if x == a::FLEX_START => L::AlignContent::FlexStart,
+        x if x == a::FLEX_END => L::AlignContent::FlexEnd,
+        x if x == a::CENTER => L::AlignContent::Center,
+        x if x == a::SPACE_BETWEEN => L::AlignContent::SpaceBetween,
+        x if x == a::SPACE_AROUND => L::AlignContent::SpaceAround,
+        _ => L::AlignContent::Stretch,
+    };
+    let overflow = atom(g(a::OVERFLOW));
+    s.overflow = match overflow {
+        x if x == a::HIDDEN => L::Overflow::Hidden,
+        x if x == a::SCROLL => L::Overflow::Scroll,
+        _ => L::Overflow::Visible,
+    };
+
+    let paint = PaintStyle {
+        background: color(g(a::BACKGROUND_COLOR)),
+        gradient_to: color(g(a::BACKGROUND_GRADIENT_TO)),
+        border_width: bw,
+        border_color: color(g(a::BORDER_COLOR)),
+        border_radius: f(g(a::BORDER_RADIUS), 0.0).max(0.0),
+        opacity: f(g(a::OPACITY), 1.0).clamp(0.0, 1.0),
+        clip: s.overflow != L::Overflow::Visible,
+    };
+
+    let text = TextStyle {
+        color: set(a::COLOR).map(color).unwrap_or(parent_text.color),
+        font_size: set(a::FONT_SIZE).and_then(|v| v.as_f32()).map(|v| v.max(1.0)).unwrap_or(parent_text.font_size),
+        bold: set(a::FONT_WEIGHT).map(|v| atom(v) == a::BOLD).unwrap_or(parent_text.bold),
+        family: set(a::FONT_FAMILY)
+            .map(|v| if atom(v) == a::MONO { FontFamily::Mono } else { FontFamily::Sans })
+            .unwrap_or(parent_text.family),
+        line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
+        align: set(a::TEXT_ALIGN)
+            .map(|v| match atom(v) {
+                x if x == a::CENTER => TextAlign::Center,
+                x if x == a::END => TextAlign::End,
+                _ => TextAlign::Start,
+            })
+            .unwrap_or(parent_text.align),
+    };
+
+    ComputedStyle { layout: s, paint, text }
+}

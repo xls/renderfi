@@ -1,0 +1,6 @@
+/target
+/out
+*.png
+!assets/**/*.png
+!tests/golden/*.png
+!docs/*.png
