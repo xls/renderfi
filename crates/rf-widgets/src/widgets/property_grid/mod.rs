@@ -923,25 +923,25 @@ impl PropertyGrid {
 }
 
 impl Widgets {
-    pub(crate) fn grid_index(&self, node: NodeId) -> Option<usize> {
-        self.grids.iter().position(|g| g.node == node)
+    pub(crate) fn prop_index(&self, node: NodeId) -> Option<usize> {
+        self.prop_grids.iter().position(|g| g.node == node)
     }
 
     /// The property grid of a `property-grid` node: read values and state.
     pub fn property_grid(&self, grid: NodeId) -> Option<&PropertyGrid> {
-        self.grids.iter().find(|g| g.node == grid)
+        self.prop_grids.iter().find(|g| g.node == grid)
     }
 
     /// The property grid of a node, to set values or another schema. The
     /// nodes follow at the next [`Widgets::frame`].
     pub fn property_grid_mut(&mut self, grid: NodeId) -> Option<&mut PropertyGrid> {
-        self.grids.iter_mut().find(|g| g.node == grid)
+        self.prop_grids.iter_mut().find(|g| g.node == grid)
     }
 
     /// Show `schema` in a property grid and make its rows now.
     pub fn set_property_schema(&mut self, ui: &mut Ui, grid: NodeId, schema: PropertySchema) -> Result<(), Error> {
-        let i = self.grid_slot(ui, grid)?;
-        let g = &mut self.grids[i];
+        let i = self.prop_slot(ui, grid)?;
+        let g = &mut self.prop_grids[i];
         g.targets.clear();
         g.named = None;
         ui.set(grid, self.n.grid.schema, "")?;
@@ -953,10 +953,10 @@ impl Widgets {
     /// their category. The grid reads the values from the nodes, and sets
     /// them itself when the user edits; it still sends the events.
     pub fn inspect(&mut self, ui: &mut Ui, grid: NodeId, nodes: &[NodeId]) -> Result<(), Error> {
-        let i = self.grid_slot(ui, grid)?;
+        let i = self.prop_slot(ui, grid)?;
         let ty = nodes.first().and_then(|&t| crate::tree::type_of(ui, t));
         let schema = ty.map(|ty| PropertySchema::of_type(ui.context(), ty)).unwrap_or_default();
-        let g = &mut self.grids[i];
+        let g = &mut self.prop_grids[i];
         g.named = None;
         g.set_schema(schema);
         g.targets = nodes.to_vec();
@@ -972,21 +972,21 @@ impl Widgets {
 
     /// The index of the grid of `node`; a grid added to the tree after
     /// the last frame is taken up now.
-    fn grid_slot(&mut self, ui: &mut Ui, node: NodeId) -> Result<usize, Error> {
+    fn prop_slot(&mut self, ui: &mut Ui, node: NodeId) -> Result<usize, Error> {
         if !crate::tree::is(ui, node, self.n.grid.grid) {
             return Err(Error::InvalidArgument("not a property-grid node"));
         }
-        self.find_grids(ui, &[node]);
-        self.grid_index(node).ok_or(Error::InvalidHandle)
+        self.find_prop_grids(ui, &[node]);
+        self.prop_index(node).ok_or(Error::InvalidHandle)
     }
 
     /// Make a PropertyGrid for every new property-grid node; drop those of dead nodes.
-    pub(crate) fn find_grids(&mut self, ui: &mut Ui, nodes: &[NodeId]) {
-        self.grids.retain(|g| ui.context().node(g.node).is_some());
+    pub(crate) fn find_prop_grids(&mut self, ui: &mut Ui, nodes: &[NodeId]) {
+        self.prop_grids.retain(|g| ui.context().node(g.node).is_some());
         for &node in nodes {
-            if self.grid_index(node).is_none() {
+            if self.prop_index(node).is_none() {
                 match PropertyGrid::new(ui, node) {
-                    Ok(g) => self.grids.push(g),
+                    Ok(g) => self.prop_grids.push(g),
                     Err(e) => debug_assert!(false, "property-grid: {e}"),
                 }
             }
@@ -994,16 +994,16 @@ impl Widgets {
     }
 
     /// Per frame: every grid follows its properties, values and the view.
-    pub(crate) fn grids_frame(&mut self, ui: &mut Ui) -> bool {
+    pub(crate) fn prop_grids_frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
-        for i in 0..self.grids.len() {
-            let r = self.grids[i].sync(ui, &self.n);
+        for i in 0..self.prop_grids.len() {
+            let r = self.prop_grids[i].sync(ui, &self.n);
             debug_assert!(r.is_ok(), "property-grid: {r:?}");
             changed |= r.unwrap_or(false);
         }
-        self.grid_route(ui);
-        self.grid_gesture_check(ui);
-        self.grid_announce(ui);
+        self.prop_route(ui);
+        self.prop_gesture_check(ui);
+        self.prop_announce(ui);
         changed
     }
 }

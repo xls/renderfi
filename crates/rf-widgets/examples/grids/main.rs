@@ -5,9 +5,12 @@
 
 #[path = "../../../renderfi/tests/common/guide.rs"]
 mod guide;
+
+mod data;
 mod props;
 
 fn main() {
     std::fs::create_dir_all("out").unwrap();
+    data::run();
     props::run();
 }

@@ -471,6 +471,16 @@ pub fn tree_action(ui: &mut Ui, widgets: &mut Widgets, tree: NodeId, a: &Action)
 }
 ```
 
+## data-grid
+
+A table for a lot of data, in the class of a spreadsheet: virtual in both directions, with a sticky header, frozen columns, cell selection, editing in place, sorting, and copy and paste. It has its own page: [data-grid.md](data-grid.md).
+
+```html
+<box style="flex-direction: column; height: 200">
+  <data-grid id="table" frozen-columns="1" footer on-change="table.edit" style="flex-grow: 1"/>
+</box>
+```
+
 ## Your own widget types
 
 A widget is a node type: new properties, plus new defaults for the base type's properties (size, look, cursor, role, **handlers**). Register it with `ctx.add_type(name, base, doc, defaults, props)`. After that markup can use it by name, CSS can still change every default, and its events come back as actions like those of any node. The engine reads type defaults everywhere, so you set a handler once and not on every node. From C the same is `rfRegisterType`.

@@ -263,7 +263,8 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
     property_grid::register(ctx)?; // property-grid
-    tree_view::register(ctx)
+    tree_view::register(ctx)?;
+    crate::datagrid::register(ui).map(|_| ()) // data-grid
 }
 
 /// The widget types that take part in input and syncing.
@@ -449,9 +450,11 @@ pub struct Widgets {
     /// The tree-view whose row is being renamed.
     pub(crate) rename: Option<NodeId>,
     /// The property grids: their rows and values.
-    pub(crate) grids: Vec<property_grid::PropertyGrid>,
+    pub(crate) prop_grids: Vec<property_grid::PropertyGrid>,
     /// The change a user is making in a property grid (a drag, typing).
     pub(crate) gesture: property_grid::Gesture,
+    /// The open cell editor of a data-grid.
+    pub(crate) grid_edit: Option<crate::datagrid::GridEditor>, // data-grid
 }
 
 impl Widgets {
@@ -470,8 +473,9 @@ impl Widgets {
             rulers: Vec::new(),
             trees: Vec::new(),
             rename: None,
-            grids: Vec::new(),
+            prop_grids: Vec::new(),
             gesture: Default::default(),
+            grid_edit: None, // data-grid
         };
         w.sync_all(ui);
         Ok(w)
@@ -484,6 +488,10 @@ impl Widgets {
     /// the actions for the app: the ones no widget took, and the widgets'
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        // data-grid: Escape and Tab in a cell editor
+        if let Some(out) = self.grid_pre_input(ui, &event) {
+            return out;
+        }
         match &event {
             Input::PointerDown { .. } => {
                 self.suppress = None;
@@ -491,8 +499,8 @@ impl Widgets {
                 self.gesture.pointer_down = true;
             }
             // Up and Down while typing in a property grid: the row above or below
-            Input::Key { key, pressed: true, mods } if self.grid_edit_key(ui, key, *mods) => {
-                self.grid_after_input(ui);
+            Input::Key { key, pressed: true, mods } if self.prop_edit_key(ui, key, *mods) => {
+                self.prop_after_input(ui);
                 return std::mem::take(&mut self.out);
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.edit.is_some() || self.rename.is_some() => {
@@ -515,7 +523,7 @@ impl Widgets {
             Input::PointerUp { .. } => (true, None),
             Input::PointerDown { x, y, button: renderfi::PointerButton::Secondary, .. } => (false, Some((x, y))),
             Input::Key { key: Key::Escape, pressed: true, .. } => {
-                self.grid_escape(ui);
+                self.prop_escape(ui);
                 (false, None)
             }
             _ => (false, None),
@@ -525,11 +533,12 @@ impl Widgets {
         self.edit_ended(ui);
         self.rename_ended(ui);
         if let Some((x, y)) = menu_at {
-            let r = self.grid_context_menu(ui, x, y);
+            let r = self.prop_context_menu(ui, x, y);
             debug_assert!(r.is_ok(), "property-grid menu: {r:?}");
         }
         self.gesture.pointer_down &= !up;
-        self.grid_after_input(ui);
+        self.prop_after_input(ui);
+        self.grid_after_input(ui, &mut rest); // data-grid
         rest.append(&mut self.out);
         rest
     }
@@ -539,7 +548,9 @@ impl Widgets {
     /// letters while a tree-view has the focus (type-ahead).
     pub fn wants_key(&self, ui: &Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
         let letter = matches!(key, Key::Char(c) if !c.is_control() && *c != ' ') && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
-        ui.editing().is_some() || (letter && self.tree_focused(ui))
+        // data-grid: letters start an edit, Ctrl+C/X/V/A are the grid's
+        let grid = (letter || (mods.ctrl && matches!(key, Key::Char('c' | 'x' | 'v' | 'a')))) && self.grid_focused(ui);
+        ui.editing().is_some() || (letter && self.tree_focused(ui)) || grid
     }
 
     /// The actions the widgets made since the last call (only needed when
@@ -589,7 +600,8 @@ impl Widgets {
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
-            (name, _) if name.starts_with(action::PROP) => self.grid_action(ui, a),
+            (name, _) if name.starts_with(action::PROP) => self.prop_action(ui, a),
+            (crate::datagrid::INTERNAL_ACTION | crate::datagrid::EDITOR_SUBMIT, _) => self.grid_action(ui, a), // data-grid
             _ => Ok(()),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
@@ -621,7 +633,7 @@ impl Widgets {
             return self.popup_key(ui, key);
         }
         // property-grid: Up and Down go from row to row, also from inside an editor
-        if let Some(used) = self.grid_key(ui, ui.focused().unwrap_or(node), key, mods) {
+        if let Some(used) = self.prop_key(ui, ui.focused().unwrap_or(node), key, mods) {
             return used;
         }
         let Some((node, kind)) = self.n.widget_of(ui, node) else { return false };
@@ -669,9 +681,10 @@ impl Widgets {
         self.place_popup(ui);
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
-        changed |= self.grids_frame(ui);
+        changed |= self.prop_grids_frame(ui);
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
+        changed |= self.grid_frame(ui); // data-grid
         self.tooltip_frame(ui);
         self.seen = ui.context().paint_version();
         changed || self.seen != before
@@ -712,7 +725,7 @@ impl Widgets {
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
         let grids: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
-        self.find_grids(ui, &grids);
+        self.find_prop_grids(ui, &grids);
         for (node, kind) in widgets {
             let r = parts::sync(ui, &self.n, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");

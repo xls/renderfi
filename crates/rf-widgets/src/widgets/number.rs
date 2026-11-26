@@ -76,7 +76,7 @@ fn limit(ui: &Ui, n: &Names, field: NodeId, v: f64) -> f64 {
 }
 
 /// Read typed text: the unit and spaces are optional, a comma works as a point.
-fn parse(text: &str, unit: &str) -> Option<f64> {
+pub(crate) fn parse(text: &str, unit: &str) -> Option<f64> {
     let t = text.trim();
     let t = t.strip_suffix(unit.trim()).unwrap_or(t).trim().replace(',', ".");
     t.parse::<f64>().ok().filter(|v| v.is_finite())

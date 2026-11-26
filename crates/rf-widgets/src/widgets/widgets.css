@@ -138,3 +138,10 @@ prop-row.read-only > prop-cells { opacity: 0.55 }
 slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
 color-picker.mixed color-swatch { opacity: 0.25 }
 checkbox.mixed check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }
+/* data-grid: the editor over the cell being edited */
+.grid-editor { border-radius: 0; border-width: 2; border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
+input.grid-editor { padding: 0 6; justify-content: center; overflow: hidden; cursor: text }
+input.grid-editor.end { text-align: end }
+select.grid-editor { padding: 0 2 0 6 }
+select.grid-editor:hover, select.grid-editor.open { background-color: var(--field, #1b1d21) }
+color-picker.grid-editor { padding: 3 }

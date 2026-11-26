@@ -141,30 +141,30 @@ impl PropertyGrid {
 
 impl Widgets {
     /// The grid `node` is inside.
-    fn grid_of(&self, ui: &Ui, node: NodeId) -> Option<usize> {
-        if self.grids.is_empty() {
+    fn prop_of(&self, ui: &Ui, node: NodeId) -> Option<usize> {
+        if self.prop_grids.is_empty() {
             return None;
         }
-        ancestors(ui, node).find(|&x| is(ui, x, self.n.grid.grid)).and_then(|g| self.grid_index(g))
+        ancestors(ui, node).find(|&x| is(ui, x, self.n.grid.grid)).and_then(|g| self.prop_index(g))
     }
 
     /// Handle the queued actions of editors and menu items.
-    pub(crate) fn grid_route(&mut self, ui: &mut Ui) {
+    pub(crate) fn prop_route(&mut self, ui: &mut Ui) {
         for a in std::mem::take(&mut self.gesture.inbox) {
-            let r = self.grid_action(ui, &a);
+            let r = self.prop_action(ui, &a);
             debug_assert!(r.is_ok(), "property-grid action {}/{}: {r:?}", a.name, a.event);
         }
     }
 
     /// An action from inside a property grid: a header or group click, an
     /// editor's change, the search box, a menu item, the browse button.
-    pub(crate) fn grid_action(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
-        let Some(gi) = self.grid_of(ui, a.node) else { return Ok(()) };
-        let grid = self.grids[gi].node;
+    pub(crate) fn prop_action(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
+        let Some(gi) = self.prop_of(ui, a.node) else { return Ok(()) };
+        let grid = self.prop_grids[gi].node;
         match &*a.name {
             action::PROP_SEARCH => return ui.set(grid, self.n.grid.filter, string(ui, a.node, atoms::TEXT)),
             action::PROP_COPY | action::PROP_PASTE | action::PROP_RESET => {
-                let g = &mut self.grids[gi];
+                let g = &mut self.prop_grids[gi];
                 let Some(r) = g.menu_row.map(|r| r as usize).filter(|&r| r < g.rows.len()) else { return Ok(()) };
                 let field = g.rows[r].field.id.clone();
                 match &*a.name {
@@ -187,11 +187,11 @@ impl Widgets {
         }
         if is(ui, a.node, self.n.grid.category) {
             if a.event == "click" {
-                self.grid_toggle_category(gi, a.node);
+                self.prop_toggle_category(gi, a.node);
             }
             return Ok(());
         }
-        let g = &mut self.grids[gi];
+        let g = &mut self.prop_grids[gi];
         let Some(r) = g.row_of(ui, a.node) else { return Ok(()) };
         if &*a.name == action::PROP_BROWSE {
             let field = g.rows[r].field.id.clone();
@@ -207,12 +207,12 @@ impl Widgets {
             return Ok(());
         }
         let Some(cell) = g.rows[r].cells.iter().position(|&c| c == a.node) else { return Ok(()) };
-        self.grid_edited(ui, gi, r, cell, a.event == "submit");
+        self.prop_edited(ui, gi, r, cell, a.event == "submit");
         Ok(())
     }
 
-    fn grid_toggle_category(&mut self, gi: usize, header: NodeId) {
-        let g = &mut self.grids[gi];
+    fn prop_toggle_category(&mut self, gi: usize, header: NodeId) {
+        let g = &mut self.prop_grids[gi];
         // while a filter is set every category shows open
         if g.filter.1.is_empty()
             && let Some(c) = g.cats.iter_mut().find(|c| c.header == header)
@@ -223,8 +223,8 @@ impl Widgets {
     }
 
     /// The user changed the editor `cell` of row `r`.
-    fn grid_edited(&mut self, ui: &mut Ui, gi: usize, r: usize, cell: usize, submit: bool) {
-        let g = &mut self.grids[gi];
+    fn prop_edited(&mut self, ui: &mut Ui, gi: usize, r: usize, cell: usize, submit: bool) {
+        let g = &mut self.prop_grids[gi];
         let grid = g.node;
         let before = (g.rows[r].value.clone(), g.rows[r].mixed);
         let Some(&editor) = g.rows[r].cells.get(cell) else { return };
@@ -234,15 +234,15 @@ impl Widgets {
         if submit {
             // Enter in a text field: the typing is done
             if self.gesture.pending.as_ref().is_some_and(same) {
-                self.grid_finish(ui, false);
+                self.prop_finish(ui, false);
             }
             return;
         }
         let Some(component) = changed else { return };
         if self.gesture.pending.as_ref().is_some_and(|p| !same(p)) {
-            self.grid_finish(ui, false);
+            self.prop_finish(ui, false);
         }
-        let g = &mut self.grids[gi];
+        let g = &mut self.prop_grids[gi];
         if let Some(v) = g.reported(r, component) {
             set_targets(ui, &g.targets, &g.rows[r].field, component, &v);
         }
@@ -257,10 +257,10 @@ impl Widgets {
 
     /// End the change in progress: send its commit. With `cancel` the
     /// value from before the change comes back (Escape while typing).
-    pub(crate) fn grid_finish(&mut self, ui: &mut Ui, cancel: bool) {
+    pub(crate) fn prop_finish(&mut self, ui: &mut Ui, cancel: bool) {
         let Some(p) = self.gesture.pending.take() else { return };
-        let Some(gi) = self.grid_index(p.grid) else { return };
-        let g = &mut self.grids[gi];
+        let Some(gi) = self.prop_index(p.grid) else { return };
+        let g = &mut self.prop_grids[gi];
         let r = p.row as usize;
         if r >= g.rows.len() {
             return;
@@ -281,20 +281,20 @@ impl Widgets {
 
     /// Is the change in progress over? A pointer gesture ends when the
     /// button is up, typing when the text field lost the keyboard.
-    pub(crate) fn grid_gesture_check(&mut self, ui: &mut Ui) {
+    pub(crate) fn prop_gesture_check(&mut self, ui: &mut Ui) {
         let done = match &self.gesture.pending {
             Some(p) if p.typing => ui.editing() != Some(p.editor),
             Some(_) => !self.gesture.pointer_down,
             None => false,
         };
         if done {
-            self.grid_finish(ui, false);
+            self.prop_finish(ui, false);
         }
     }
 
     /// Send an action for every event not announced yet.
-    pub(crate) fn grid_announce(&mut self, ui: &Ui) {
-        for g in &mut self.grids {
+    pub(crate) fn prop_announce(&mut self, ui: &Ui) {
+        for g in &mut self.prop_grids {
             for e in &g.events[g.announced.min(g.events.len())..] {
                 self.out.extend(action_for(ui, g.node, atoms::ON_CHANGE, e.name()));
             }
@@ -304,20 +304,20 @@ impl Widgets {
 
     /// After every input event: handle the editors' actions, end a
     /// finished gesture, and announce the events.
-    pub(crate) fn grid_after_input(&mut self, ui: &mut Ui) {
-        if self.grids.is_empty() {
+    pub(crate) fn prop_after_input(&mut self, ui: &mut Ui) {
+        if self.prop_grids.is_empty() {
             self.gesture.inbox.clear();
             return;
         }
-        self.grid_route(ui);
-        self.grid_gesture_check(ui);
-        self.grid_announce(ui);
+        self.prop_route(ui);
+        self.prop_gesture_check(ui);
+        self.prop_announce(ui);
     }
 
     /// Escape while typing in a text field of a grid: the old text comes back.
-    pub(crate) fn grid_escape(&mut self, ui: &mut Ui) {
+    pub(crate) fn prop_escape(&mut self, ui: &mut Ui) {
         if self.gesture.pending.as_ref().is_some_and(|p| p.typing) {
-            self.grid_finish(ui, true);
+            self.prop_finish(ui, true);
         }
     }
 
@@ -325,32 +325,32 @@ impl Widgets {
     /// [`PropertyEvent::Paste`]. False if the text does not fit the field.
     /// Sends a change event like an edit by the user.
     pub fn paste_property(&mut self, ui: &mut Ui, grid: NodeId, field: &str, text: &str) -> bool {
-        let Some(gi) = self.grid_index(grid) else { return false };
-        let g = &mut self.grids[gi];
+        let Some(gi) = self.prop_index(grid) else { return false };
+        let g = &mut self.prop_grids[gi];
         let Some(&r) = g.index.get(field) else { return false };
         let Some(value) = g.rows[r as usize].field.parse(text) else { return false };
         let done = g.set_from_user(ui, r as usize, value);
-        self.grid_announce(ui);
+        self.prop_announce(ui);
         done
     }
 
     /// Set a field back to its default ("Reset to default"). False if it
     /// has none. Sends a change event like an edit by the user.
     pub fn reset_property(&mut self, ui: &mut Ui, grid: NodeId, field: &str) -> bool {
-        let Some(gi) = self.grid_index(grid) else { return false };
-        let g = &mut self.grids[gi];
+        let Some(gi) = self.prop_index(grid) else { return false };
+        let g = &mut self.prop_grids[gi];
         let Some(&r) = g.index.get(field) else { return false };
         let Some(value) = g.rows[r as usize].field.default.clone() else { return false };
         let done = g.set_from_user(ui, r as usize, value);
-        self.grid_announce(ui);
+        self.prop_announce(ui);
         done
     }
 
     /// A right-click at (x, y): the menu of the row there.
-    pub(crate) fn grid_context_menu(&mut self, ui: &mut Ui, x: f32, y: f32) -> Result<(), Error> {
+    pub(crate) fn prop_context_menu(&mut self, ui: &mut Ui, x: f32, y: f32) -> Result<(), Error> {
         let Some(hit) = ui.hit_test(x, y) else { return Ok(()) };
-        let Some(gi) = self.grid_of(ui, hit) else { return Ok(()) };
-        let g = &mut self.grids[gi];
+        let Some(gi) = self.prop_of(ui, hit) else { return Ok(()) };
+        let g = &mut self.prop_grids[gi];
         let Some(r) = g.row_of(ui, hit).filter(|&r| g.rows[r].field.kind != FieldKind::Group) else { return Ok(()) };
         let menu = match g.menu {
             Some(m) => m,
@@ -377,22 +377,22 @@ impl Widgets {
 
     /// A key while the focus is at `focus`, inside a property grid.
     /// None: not in a grid, or not a key of the grid.
-    pub(crate) fn grid_key(&mut self, ui: &mut Ui, focus: NodeId, key: &Key, mods: renderfi::Modifiers) -> Option<bool> {
+    pub(crate) fn prop_key(&mut self, ui: &mut Ui, focus: NodeId, key: &Key, mods: renderfi::Modifiers) -> Option<bool> {
         if mods.ctrl || mods.alt || mods.logo {
             return None;
         }
-        let gi = self.grid_of(ui, focus)?;
-        let g = &mut self.grids[gi];
+        let gi = self.prop_of(ui, focus)?;
+        let g = &mut self.prop_grids[gi];
         let enter = matches!(key, Key::Enter | Key::Char(' '));
         // a category header: Enter and Space open and close it
         if let Some(c) = g.cats.iter().position(|c| c.header == focus) {
             match key {
-                _ if enter => self.grid_toggle_category(gi, focus),
+                _ if enter => self.prop_toggle_category(gi, focus),
                 Key::Down | Key::Up => {
                     let rows = g.reachable_rows();
                     let next = if *key == Key::Down { rows.iter().find(|&&r| g.rows[r].cat as usize >= c) } else { rows.iter().rev().find(|&&r| (g.rows[r].cat as usize) < c) };
                     if let Some(&r) = next {
-                        self.grid_focus_row(ui, gi, r, 0);
+                        self.prop_focus_row(ui, gi, r, 0);
                     }
                 }
                 _ => return None,
@@ -407,7 +407,7 @@ impl Widgets {
                 _ if enter => !row.closed,
                 Key::Left => true,
                 Key::Right => false,
-                Key::Up | Key::Down => return self.grid_step(ui, gi, r, 0, *key == Key::Down),
+                Key::Up | Key::Down => return self.prop_step(ui, gi, r, 0, *key == Key::Down),
                 _ => return None,
             };
             if row.closed != close {
@@ -419,28 +419,28 @@ impl Widgets {
         match key {
             Key::Up | Key::Down => {
                 let cell = row.cells.iter().position(|&c| crate::tree::inside(ui, focus, c)).unwrap_or(0);
-                self.grid_step(ui, gi, r, cell, *key == Key::Down)
+                self.prop_step(ui, gi, r, cell, *key == Key::Down)
             }
             _ => None,
         }
     }
 
     /// Up or Down from row `r`: the focus goes to the row below or above.
-    fn grid_step(&mut self, ui: &mut Ui, gi: usize, r: usize, cell: usize, down: bool) -> Option<bool> {
-        let rows = self.grids[gi].reachable_rows();
+    fn prop_step(&mut self, ui: &mut Ui, gi: usize, r: usize, cell: usize, down: bool) -> Option<bool> {
+        let rows = self.prop_grids[gi].reachable_rows();
         let at = rows.iter().position(|&x| x == r)?;
         let to = if down { at + 1 } else { at.checked_sub(1)? };
         if let Some(&next) = rows.get(to) {
-            self.grid_focus_row(ui, gi, next, cell);
+            self.prop_focus_row(ui, gi, next, cell);
         }
         Some(true)
     }
 
     /// Give the keyboard to an editor of row `r` (the row itself for a
     /// group) and scroll the row into view.
-    fn grid_focus_row(&mut self, ui: &mut Ui, gi: usize, r: usize, cell: usize) {
+    fn prop_focus_row(&mut self, ui: &mut Ui, gi: usize, r: usize, cell: usize) {
         let n = self.n;
-        let g = &mut self.grids[gi];
+        let g = &mut self.prop_grids[gi];
         let built = g.build_row(ui, &n, r);
         debug_assert!(built.is_ok(), "property-grid row: {built:?}");
         let row = &g.rows[r];
@@ -461,8 +461,8 @@ impl Widgets {
     /// Up or Down while the user types in a text field of a grid (the
     /// engine gives those keys to the text field, which does not use
     /// them in a single line). True if the focus moved.
-    pub(crate) fn grid_edit_key(&mut self, ui: &mut Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
-        if self.grids.is_empty() || !matches!(key, Key::Up | Key::Down) || mods.shift {
+    pub(crate) fn prop_edit_key(&mut self, ui: &mut Ui, key: &Key, mods: renderfi::Modifiers) -> bool {
+        if self.prop_grids.is_empty() || !matches!(key, Key::Up | Key::Down) || mods.shift {
             return false;
         }
         let Some(focus) = ui.editing() else { return false };
@@ -471,6 +471,6 @@ impl Widgets {
             let r = self.commit_edit(ui);
             debug_assert!(r.is_ok(), "commit edit: {r:?}");
         }
-        self.grid_key(ui, ui.focused().unwrap_or(focus), key, mods).unwrap_or(false)
+        self.prop_key(ui, ui.focused().unwrap_or(focus), key, mods).unwrap_or(false)
     }
 }

@@ -851,6 +851,8 @@ later, for example by porting more of pandite.
 5. **Data-heavy widgets**: the reflection-generated inspector, timeline
    and curve editor. The virtualized tree (`tree-view`, the modeler's
    outliner) is done.
+   The data grid (`data-grid`, a native widget that paints its cells; see
+   docs/guide/data-grid.md) is done too.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
