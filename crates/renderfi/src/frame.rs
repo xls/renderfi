@@ -1314,6 +1314,7 @@ impl FrameState {
 
     /// The display list of `node` and its subtree, with the node's top left
     /// corner at 0,0 (for render targets). The frame's own list is kept.
+    #[allow(clippy::too_many_arguments)]
     pub fn subtree_list(
         &mut self,
         node: NodeId,

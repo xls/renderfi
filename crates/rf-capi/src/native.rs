@@ -124,7 +124,7 @@ impl NativeWidget for CWidget {
 
     fn paint(&mut self, cx: &mut WidgetCx, painter: &mut Painter) {
         let Some(f) = self.table.0.paint else { return };
-        let mut p = PainterHandle { magic: PAINTER_MAGIC, painter: painter as *mut Painter as *mut Painter<'static>, text: cx.text_style() };
+        let mut p = PainterHandle { magic: PAINTER_MAGIC, painter: std::ptr::from_mut(painter).cast::<Painter<'static>>(), text: cx.text_style() };
         self.with_handle(cx, true, |handle| unsafe { f(self.instance, handle, &mut p as *mut PainterHandle as RfPainter) });
     }
 

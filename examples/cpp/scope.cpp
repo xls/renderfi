@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+// region: class
 // <scope frequency="3" gain="0.8"/>
 class Scope : public rf::NativeWidget {
 public:
@@ -19,6 +20,7 @@ public:
         height = width * 0.5f;
         return true;
     }
+    // endregion
 
     void paint(rf::Widget w, rf::Painter p) override {
         RfWidgetState s = w.getState();
@@ -69,6 +71,7 @@ public:
         p.border(&frame, 6, 1, s.focused ? 0xFF7DFFB0 : 0xFF2E5A40);
     }
 
+    // region: event
     bool event(rf::Widget w, const RfWidgetEvent& e) override {
         switch (e.type) {
         case RF_WIDGET_EVENT_POINTER_MOVE:
@@ -94,6 +97,7 @@ public:
             return false;
         }
     }
+    // endregion
 
     void propsChanged(rf::Widget w, const RfAtom*, uint32_t) override { read(w); }
 
@@ -129,6 +133,7 @@ static RfPropertyDesc number_property(const char* name, double value) {
 }
 
 int main() {
+    // region: register
     rf::Context ui;
     rf::registerNativeWidget<Scope>(ui, "scope", "box", {number_property("frequency", 2.0), number_property("gain", 1.0)});
 
@@ -143,6 +148,7 @@ int main() {
         </box>)");
     ui.setRoot(root);
     ui.update(720, 300);
+    // endregion
 
     // the pointer over the first scope, then the wheel: an event and an action
     RfInputEvent e{};

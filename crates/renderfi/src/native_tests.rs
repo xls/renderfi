@@ -503,3 +503,26 @@ fn painter_transforms_map_rects_and_use_list_transforms_when_turned() {
     assert!(matches!(&dl.cmds[at + 7], Cmd::Path { stroke: Some(_), .. }));
     assert_eq!(&dl.cmds[at + 8..at + 10], [Cmd::PopClip, Cmd::PopClip]);
 }
+
+#[test]
+fn events_are_local_under_css_transforms() {
+    let mut s = Setup::new(false);
+    s.load(
+        r#"
+<box style="padding: 10; align-items: flex-start">
+  <box style="transform: scale(2); transform-origin: 0 0">
+    <probe id="p" style="width: 100; height: 40; transform: translate(30px, 5px)"/>
+  </box>
+</box>"#,
+    );
+    // the probe's box starts at (10, 10); moved by (30, 5), then all of it
+    // doubled about (10, 10): its corner is at (70, 20) on screen
+    let p = s.ui.find("p").unwrap();
+    assert_eq!(s.ui.hit_test(71.0, 21.0), Some(p));
+    s.take();
+    s.ui.input(Input::PointerMove { x: 90.0, y: 40.0 });
+    assert_eq!(s.take(), ["enter", "move 10 10 b0"]);
+    // a render target of the node: its box at the origin, its own transform kept
+    let list = s.ui.node_display_list(p).unwrap();
+    assert!(list.cmds.contains(&Cmd::Rect { rect: Rect::new(30.0, 5.0, 100.0, 40.0), radius: 0.0, fill: Fill::Solid(0xFF20_3040) }), "{:?}", list.cmds);
+}
