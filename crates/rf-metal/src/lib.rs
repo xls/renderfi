@@ -167,7 +167,18 @@ impl MetalRenderer {
     /// Take the system's default Metal device. Needs no window.
     pub fn new(options: &MetalOptions) -> Result<MetalRenderer, Error> {
         let _pool = Pool::new();
-        let gpu = Gpu::new()?;
+        Self::with_gpu(Gpu::new()?, options)
+    }
+
+    /// Another renderer on the same device, for another window: it has its
+    /// own glyph atlas, frames and render targets, and shares the device,
+    /// its command queue and the compiled shaders. Use it from the same thread.
+    pub fn share_device(&self, options: &MetalOptions) -> Result<MetalRenderer, Error> {
+        let _pool = Pool::new();
+        Self::with_gpu(self.gpu.clone(), options)
+    }
+
+    fn with_gpu(gpu: Gpu, options: &MetalOptions) -> Result<MetalRenderer, Error> {
         let mut dummies = Vec::new();
         for format in [FORMAT_R8, FORMAT_BGRA8] {
             // never read, but a bound texture needs defined contents

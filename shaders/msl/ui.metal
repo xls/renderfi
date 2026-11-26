@@ -113,7 +113,7 @@ vertex Varyings ui_vertex(uint vertex_id [[vertex_id]],
     out.clip_radius = clip.rest.z;
     uint kind = in.kind;
     out.kind = clip.rest.w != 0.0 ? kind | KIND_TRANSFORMED | (in.clip << CLIP_SHIFT) : kind;
-    out.texel = int2(uint2(in.uv)) - int2(rect.xy);
+    out.texel = int2(ushort2(in.uv)) - int2(rect.xy);
 
     float2 corner = float2(vertex_id & 1u, vertex_id >> 1u);
     float2 pos;

@@ -136,6 +136,8 @@ impl Buffer {
     }
 }
 
+/// The device and its command queue. A clone names the same two objects.
+#[derive(Clone)]
 pub struct Gpu {
     /// `id<MTLDevice>`
     pub device: Obj,

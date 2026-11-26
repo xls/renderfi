@@ -1,6 +1,9 @@
 #version 450
 // The UI fragment shader: rectangles from analytic coverage (no geometry for
 // corners or borders), sprites from the atlas, all cut by the clip. The output is premultiplied alpha.
+//
+// Translated by hand to MSL in shaders/msl/ui.metal: keep the functions there in
+// sync with this file (the list is at its head).
 
 layout(set = 1, binding = 0) uniform sampler2D u_mask;  // R8: coverage
 layout(set = 2, binding = 0) uniform sampler2D u_color; // BGRA8: premultiplied color
