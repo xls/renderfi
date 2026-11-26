@@ -42,6 +42,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
   rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
   rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
+  rf-syntax     regex engine, grammar files, incremental highlighter (code-editor, markdown)
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -1037,6 +1038,74 @@ Playwright (guide: docs/guide/testing.md):
   image; `RF_BLESS=1` stores new ones. The modeler golden tests use them.
 - A `Recorder` writes a live app's input as a script for `replay`
   (`RF_RECORD=file` in the modeler).
+
+### 2.10 The code editor (`rf_widgets::code`, `rf-syntax`)
+
+`code-editor` is a native widget in rf-widgets. It is not a built-in text
+field. A code editor needs many carets, its own rows (for folding), a
+gutter and popups. The text field has one caret and lays out every
+paragraph. The editor uses the public API only. Guide:
+`docs/guide/code-editor.md`.
+
+- **Text.** The text is an `rf_text::TextBuffer`. Every change goes
+  through one function (`Doc::replace_many`). It replaces the ranges from
+  the last to the first. After each range, the anchored data moves with
+  the text: line states, folds, diagnostics, markers, semantic tokens,
+  inlay hints and find matches. Only the changed lines are searched
+  again. The edits of all carets are one undo step. Typing runs merge.
+- **Highlighting** (`rf-syntax`, no dependencies). A grammar is a data
+  file. It has states with regex rules, word lists and trailing context.
+  The longest match wins. One NFA per state holds all its rules. A lazy
+  DFA runs it with one table lookup per ASCII byte.
+- **Line states.** The tokenizer keeps the state stack at each line end.
+  Each stack is interned to a `u32` and kept in a gap vector. After an
+  edit, the changed lines are tokenized again. The lines after them are
+  tokenized until one ends in its old state. From there, the stored states
+  are correct. A sorted list of edited lines handles edits far apart.
+- **Big files.** On open, only the lines in view are tokenized (at most
+  20,000 before a paint). Idle frames do the rest, 4 ms each. A line past
+  that point uses the stored state of the line before as a guess. The
+  same grammars color Markdown code blocks.
+- **Regex** (`rf_syntax::regex`). A parser makes a Thompson NFA. A lazy
+  DFA finds the lines with a match. A Pike VM finds the leftmost match
+  and its groups. The DFA keeps at most 4096 states, then starts again.
+  Nothing backtracks, so a search is linear in the text.
+- **Rows.** Each row is one line. Folded lines take no row. The folds
+  become merged hidden runs with prefix counts. Row to line, and back, is
+  a binary search. All rows have the same height. The view lays out and
+  draws only the rows in view, with one glyph run per color
+  (`Painter::draw_text_runs`).
+- **Minimap.** The minimap is made of tiles of 64 rows. Each tile is a
+  small image (`Painter::draw_image`). `Image::next` keeps the image id,
+  so backends upload only the changed tiles. An edit draws its rows
+  again. When lines come or go, the tiles after the edit are drawn again.
+- **Editor services.** The editor asks with events: completion, hover,
+  signature help and definition. The app answers through the API. A
+  language server client needs no editor changes. Change events have byte
+  offsets, line and byte column, and UTF-16 columns (for LSP).
+- **New engine hooks.** `Painter::draw_text_runs` and
+  `Painter::draw_image` are new. When no field is edited, pasted text
+  goes to a focused native widget (`Ui::insert_text`). rf-app sends typed
+  text to a focused native widget and turns on the input method for it.
+  `Ui::load_file` loads a document on a thread, so it never blocks.
+
+Measured on a Ryzen in release mode with the minimap on (`cargo run
+--release -p rf-widgets --example code_bench -- --all`). Each step is the
+input and one frame: styles, layout, the paint and the display list.
+
+| lines (size) | open + first frame | background tokenizing | typing | Enter | caret down | wheel step | Ctrl+D (next match) | typing at 200 carets | find a regex |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 (0.2 MB) | 0.8 ms | 7 ms | 0.075 ms | 0.15 ms | 0.07 ms | 0.07 ms | 0.09 ms | 0.92 ms | 1.6 ms |
+| 100,000 (2.2 MB) | 3.1 ms | 74 ms (16 idle frames) | 0.070 ms | 0.14 ms | 0.07 ms | 0.07 ms | 0.11 ms | 0.92 ms | 14 ms |
+| 1,000,000 (22 MB) | 33 ms | 723 ms (166 idle frames) | 0.076 ms | 0.16 ms | 0.06 ms | 0.07 ms | 0.10 ms | 0.97 ms | 134 ms |
+
+Typing, scrolling and Ctrl+D do not grow with the text. Before two fixes,
+typing cost 0.29 ms. The minimap made a 270 KB picture again for each key,
+and the paint tokenized each line twice. Now the minimap is in tiles and
+the paint keeps the tokens of each line.
+
+Not done yet: wrapped lines, tab stops, drawing inlay hints, embedded
+languages and find across line breaks.
 
 ## 3. The C ABI and the spec
 
