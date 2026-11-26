@@ -23,6 +23,7 @@ mod block;
 mod cff;
 mod font;
 mod glyf;
+pub mod grapheme;
 mod gsub;
 mod hint;
 mod kern;
