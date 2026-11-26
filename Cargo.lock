@@ -109,6 +109,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-term"
 version = "0.1.0"
+dependencies = [
+ "rf-image",
+]
 
 [[package]]
 name = "rf-text"
