@@ -8,7 +8,7 @@
 //! `color`) transition with no extra code.
 
 use rf_core::NodeId;
-use rf_core::style::ComputedStyle;
+use rf_core::style::{ComputedStyle, TransformList};
 use rf_layout::{Dimension, Edges};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -178,6 +178,7 @@ enum Val {
     C(u32),
     D(Dimension),
     E([f32; 4]),
+    T(TransformList),
 }
 
 fn lerp(a: Val, b: Val, t: f32) -> Val {
@@ -191,6 +192,8 @@ fn lerp(a: Val, b: Val, t: f32) -> Val {
             Val::D(Dimension::from_linear(l(p0, p1), l(v0, v1)))
         }
         (Val::E(x), Val::E(y)) => Val::E([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])]),
+        // lists with different functions switch at the end too
+        (Val::T(x), Val::T(y)) => x.mix(&y, t).map_or(if t < 1.0 { a } else { b }, Val::T),
         // different units or auto: switch at the end (CSS: discrete)
         _ => if t < 1.0 { a } else { b },
     }
@@ -239,6 +242,9 @@ macro_rules! field {
     ($name:literal, D, $($path:tt)+) => {
         Field { name: $name, get: |s| Val::D(s.$($path)+), set: |s, v| if let Val::D(x) = v { s.$($path)+ = x } }
     };
+    ($name:literal, T, $($path:tt)+) => {
+        Field { name: $name, get: |s| Val::T(s.$($path)+), set: |s, v| if let Val::T(x) = v { s.$($path)+ = x } }
+    };
 }
 
 /// Every animatable property and where it lives in the computed style.
@@ -249,6 +255,7 @@ static FIELDS: &[Field] = &[
     field!("color", C, text.color),
     field!("opacity", F, paint.opacity),
     field!("border-radius", F, paint.border_radius),
+    field!("transform", T, paint.transform),
     field!("font-size", F, text.font_size),
     field!("flex-grow", F, layout.flex_grow),
     field!("flex-shrink", F, layout.flex_shrink),
@@ -280,7 +287,11 @@ static FIELDS: &[Field] = &[
 
 /// Is this field part of layout (so animating it needs a relayout)?
 fn is_layout(field: usize) -> bool {
-    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius")
+    !matches!(FIELDS[field].name, "background-color" | "background-gradient-to" | "border-color" | "color" | "opacity" | "border-radius" | "transform")
+}
+
+fn is_transform(field: usize) -> bool {
+    FIELDS[field].name == "transform"
 }
 
 // ---- running transitions ------------------------------------------------------
@@ -380,6 +391,7 @@ fn parse_val(like: Val, text: &str) -> Option<Val> {
         Val::C(_) => Val::C(rf_core::value::parse_color(t)?),
         Val::D(_) => Val::D(rf_core::style::dimension(rf_core::Length::parse(t)?)),
         Val::E(_) => Val::E(rf_core::value::parse_edges(t)?),
+        Val::T(_) => Val::T(TransformList::parse(t).ok()?),
     })
 }
 
@@ -401,6 +413,8 @@ pub(crate) struct Animator {
 pub(crate) struct Running {
     pub any: bool,
     pub layout: bool,
+    /// The `transform` is moving in this frame.
+    pub transform: bool,
 }
 
 /// `width` and `height`: sizes that can animate to and from `auto`.
@@ -463,6 +477,7 @@ impl Animator {
                 if !done {
                     running.any = true;
                     running.layout |= is_layout(t.field);
+                    running.transform |= is_transform(t.field);
                 }
                 !done
             });
@@ -543,7 +558,10 @@ impl Animator {
                 p = 1.0 - p;
             }
             running.any |= !finished;
-            apply_keyframes(cs, &base, kf, p as f32, a.easing, &mut running);
+            let mut fields = Running::default();
+            apply_keyframes(cs, &base, kf, p as f32, a.easing, &mut fields);
+            running.layout |= fields.layout;
+            running.transform |= fields.transform && !finished;
         }
         running
     }
@@ -604,6 +622,7 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
             let t = if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 };
             (FIELDS[f].set)(cs, lerp(v0, v1, easing.apply(t)));
             running.layout |= is_layout(f);
+            running.transform |= is_transform(f);
         }
     }
 }

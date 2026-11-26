@@ -15,6 +15,9 @@
 .button { padding: 4 10; border-radius: 4; background-color: var(--button); border-width: 1; border-color: #00000030; align-items: center; cursor: pointer }
 .button:hover { background-color: var(--button-hover) }
 .button.active { background-color: var(--accent); color: var(--accent-fg) }
+/* a pressed button gets a little smaller */
+.button, .tool { transition: transform 80ms ease-out }
+.button:active, .tool:active { transform: scale(0.94) }
 
 /* dock (rf-widgets): the work area between the toolbar and the status bar.
    Areas hold panels as tabs; handles between areas resize them. */
@@ -59,6 +62,9 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .properties { padding: 6; gap: 4; overflow: scroll }
 .section { height: 24; flex-shrink: 0; flex-direction: row; align-items: center; padding: 0 8; gap: 6;
            background-color: var(--header); border-radius: 3; font-weight: bold; cursor: pointer }
+/* the arrow of a section (its first text) points down; it turns to the side while the section is closed */
+.section > text:first-child { transition: transform 220ms ease-in-out }
+.section.closed > text:first-child { transform: rotate(-90deg) }
 /* sections slide open and shut: height animates to and from auto */
 .section-body { flex-direction: column; flex-shrink: 0; padding: 6 8; gap: 4; overflow: hidden;
                 transition: height 220ms ease-in-out, padding 220ms ease-in-out, opacity 180ms ease-out }

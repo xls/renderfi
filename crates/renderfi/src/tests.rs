@@ -1514,3 +1514,197 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
     assert_eq!(s.pixel(60, 35), 0xFF00_00FF);
     assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
 }
+
+// ---- transform ---------------------------------------------------------------
+
+/// The `PushTransform` commands of the display list: (matrix, animating).
+fn transforms(ui: &mut Ui) -> Vec<(rf_render::Transform, bool)> {
+    let cmds = &ui.display_list().cmds;
+    cmds.iter().filter_map(|c| if let rf_render::Cmd::PushTransform { transform, animating } = c { Some((*transform, *animating)) } else { None }).collect()
+}
+
+#[test]
+fn transform_paints_and_hits_but_keeps_the_layout() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 200; height: 200; background-color: #000000").unwrap();
+    // 100 x 20 at (50, 90); turned a quarter around its center (100, 100) it covers x 90..110, y 50..150
+    let bar = ui.add(Some(root), "box", "position: absolute; left: 50; top: 90; width: 100; height: 20; background-color: #ff0000; on-click: bar").unwrap();
+    let tip = ui.add(Some(bar), "box", "width: 10; height: 20; background-color: #00ff00; on-click: tip").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let plain = ui.display_list().clone();
+    assert!(transforms(&mut ui).is_empty(), "no transform: no command");
+
+    ui.set(bar, "transform", "rotate(90deg)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert!(!ui.stats().relayout, "a transform is paint only");
+    assert_eq!(ui.layout(bar).unwrap().rect, Rect::new(50.0, 90.0, 100.0, 20.0), "the layout box stays");
+    assert_eq!(s.pixel(100, 140), 0xFFFF_0000, "turned: the bar is upright now");
+    assert_eq!(s.pixel(60, 100), 0xFF00_0000, "its old left end is empty");
+    assert_eq!(s.pixel(100, 55), 0xFF00_FF00, "the child turned with it: the left tip is on top");
+    assert_eq!(ui.display_list().len(), plain.len() + 2, "one push and one pop");
+
+    // hit by the shape on screen; action coordinates stay screen coordinates
+    assert_eq!(ui.hit_test(100.0, 140.0), Some(bar));
+    assert_eq!(ui.hit_test(100.0, 55.0), Some(tip));
+    assert_eq!(ui.hit_test(60.0, 100.0), Some(root));
+    let acts = click(&mut ui, 100.0, 55.0);
+    let c = acts.iter().find(|a| a.event == "click").unwrap();
+    assert_eq!((&*c.name, c.x, c.y), ("tip", 100.0, 55.0));
+
+    // scale around a corner, then nested: the child's own transform comes on top
+    ui.set_style(bar, "transform: scale(0.5); transform-origin: top left").unwrap();
+    ui.set(tip, "transform", "translate(100%, 0) scale(2)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert_eq!(s.pixel(90, 95), 0xFFFF_0000, "half the size from the top left: x 50..100, y 90..100");
+    assert_eq!(s.pixel(120, 95), 0xFF00_0000);
+    // tip: 10 x 20 at (50, 90), twice the size around its center and one width right, then halved with the bar
+    assert_eq!(s.pixel(57, 95), 0xFF00_FF00);
+    assert_eq!(ui.hit_test(57.0, 91.0), Some(tip));
+    assert_eq!(ui.hit_test(51.0, 95.0), Some(bar));
+    assert_eq!(transforms(&mut ui).len(), 2);
+
+    // only moved: no transform command, the boxes are simply somewhere else (and still on whole pixels)
+    ui.set(tip, "transform", "none").unwrap();
+    ui.set_style(bar, "transform: translate(10.4px, -50%)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert!(transforms(&mut ui).is_empty());
+    assert_eq!(ui.display_list().len(), plain.len());
+    assert_eq!(s.pixel(155, 85), 0xFFFF_0000);
+    assert_eq!(s.pixel(159, 85), 0xFFFF_0000, "snapped: x 60..160");
+    assert_eq!(s.pixel(160, 85), 0xFF00_0000);
+    assert_eq!(ui.hit_test(155.0, 85.0), Some(bar));
+    assert_eq!(ui.hit_test(62.0, 85.0), Some(tip));
+    assert_eq!(ui.hit_test(55.0, 95.0), Some(root));
+
+    // gone again: exactly the first display list
+    ui.set(bar, "transform", "").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.display_list(), &plain);
+
+    // scale(0): nothing to see or hit
+    ui.set(bar, "transform", "scale(0)").unwrap();
+    let s = ui.render(200, 200, 1.0);
+    assert_eq!(s.pixel(100, 100), 0xFF00_0000);
+    assert_eq!(ui.hit_test(100.0, 100.0), Some(root));
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn transform_does_not_snap_inside_and_clips_turn() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "width: 200; height: 200; background-color: #000000").unwrap();
+    let frame = ui.add(Some(root), "box", "position: absolute; left: 50; top: 50; width: 100; height: 100; overflow: hidden; transform: rotate(45deg)").unwrap();
+    let fill = ui.add(Some(frame), "box", "position: absolute; left: -50.3; top: -50.3; width: 200.6; height: 200.6; background-color: #ffffff").unwrap();
+    ui.set_root(root).unwrap();
+    let s = ui.render(200, 200, 1.0);
+    // the clip is a diamond now: its corners reach 71 pixels from the center
+    assert_eq!(s.pixel(100, 35), 0xFFFF_FFFF, "above the old top edge, inside the diamond");
+    assert_eq!(s.pixel(55, 55), 0xFF00_0000, "the old corner is cut off");
+    assert_eq!(ui.hit_test(100.0, 35.0), Some(fill));
+    assert_eq!(ui.hit_test(55.0, 55.0), Some(root), "outside the turned clip");
+    let rects: Vec<Rect> = ui.display_list().cmds.iter().filter_map(|c| if let rf_render::Cmd::Rect { rect, .. } = c { Some(*rect) } else { None }).collect();
+    assert!((rects[1].x + 0.3).abs() < 1e-3 && (rects[1].width - 200.6).abs() < 1e-3, "not snapped inside a turn: {:?}", rects[1]);
+}
+
+#[test]
+fn transform_transitions_and_keyframes() {
+    use rf_core::style::TransformFn;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "t",
+        "@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+         @keyframes pop { from { transform: scale(0.5) } }
+         .arrow { width: 20; height: 20; transform: rotate(-90deg); transition: transform 100ms linear }
+         .arrow.open { transform: none }
+         .button { width: 60; height: 20; transition: transform 100ms linear }
+         .button:active { transform: scale(0.9) }
+         .spinner { width: 20; height: 20; animation: spin 1s linear infinite; transform-origin: top left }
+         .popup { width: 20; height: 20; animation: pop 100ms linear }
+         .jump { width: 20; height: 20; transform: rotate(10deg); transition: transform 100ms linear }
+         .jump.open { transform: scale(2) }",
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let mut make = |class: &str| {
+        let n = ui.add(Some(root), "box", "").unwrap();
+        ui.set(n, "class", class).unwrap();
+        n
+    };
+    let (arrow, button, spinner, popup, jump) = (make("arrow"), make("button"), make("spinner"), make("popup"), make("jump"));
+    ui.set_root(root).unwrap();
+    let first = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().style.paint.transform.0[0];
+    let at = |ui: &mut Ui, t: f64| {
+        ui.set_time(t);
+        ui.update(400.0, 300.0);
+    };
+    at(&mut ui, 0.0);
+    assert_eq!(first(&ui, arrow), TransformFn::Rotate(-90.0));
+    assert_eq!(first(&ui, popup), TransformFn::Scale(0.5, 0.5), "the from frame");
+    at(&mut ui, 0.05);
+    assert_eq!(first(&ui, popup), TransformFn::Scale(0.75, 0.75), "half way to the node's own value: no transform");
+    assert_eq!(first(&ui, spinner), TransformFn::Rotate(18.0));
+    assert!(ui.layout(spinner).unwrap().transform_animating && ui.layout(popup).unwrap().transform_animating);
+    assert!(!ui.layout(arrow).unwrap().transform_animating, "the arrow is turned but still");
+    // the spinner has no transform of its own, but its origin counts for the animated one
+    let corner = ui.layout(spinner).unwrap().rect;
+    let spin = transforms(&mut ui).into_iter().find(|t| t.1 && t.0[1] > 0.0).unwrap().0;
+    let moved = rf_render::map_point(&spin, corner.x, corner.y);
+    assert!((moved.0 - corner.x).abs() < 1e-3 && (moved.1 - corner.y).abs() < 1e-3, "turns around its top left corner: {moved:?}");
+    at(&mut ui, 0.2);
+    assert!(ui.layout(popup).unwrap().style.paint.transform.is_none(), "popped in: no transform left");
+    assert!(!ui.layout(popup).unwrap().transform_animating);
+
+    // open the section: the arrow turns from -90 degrees to none
+    ui.set(arrow, "class", "arrow open").unwrap();
+    ui.set(jump, "class", "jump open").unwrap();
+    at(&mut ui, 1.0);
+    at(&mut ui, 1.05);
+    assert_eq!(first(&ui, arrow), TransformFn::Rotate(-45.0));
+    assert!(ui.layout(arrow).unwrap().transform_animating);
+    assert!(!ui.stats().relayout, "animating a transform never lays out");
+    assert_eq!(first(&ui, jump), TransformFn::Rotate(10.0), "different functions: no blend, the old value until the end");
+    let moving = transforms(&mut ui);
+    assert!(moving.iter().filter(|t| t.1).count() >= 2, "the arrow and the spinner are marked as animating: {moving:?}");
+    at(&mut ui, 1.2);
+    assert!(ui.layout(arrow).unwrap().style.paint.transform.is_none());
+    assert!(!ui.layout(arrow).unwrap().transform_animating);
+    assert_eq!(first(&ui, jump), TransformFn::Scale(2.0, 2.0));
+
+    // press the button: it shrinks a little, and grows back on release
+    let (x, y) = (30.0, ui.layout(button).unwrap().rect.y + 10.0);
+    ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    at(&mut ui, 2.0);
+    at(&mut ui, 2.05);
+    assert!(matches!(first(&ui, button), TransformFn::Scale(s, _) if (s - 0.95).abs() < 1e-4));
+    at(&mut ui, 2.2);
+    assert_eq!(first(&ui, button), TransformFn::Scale(0.9, 0.9));
+    assert_eq!(transforms(&mut ui).iter().filter(|t| !t.1).count(), 2, "held: a still transform, drawn sharp (and the jump box)");
+    ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
+    at(&mut ui, 3.0);
+    at(&mut ui, 3.2);
+    assert!(ui.layout(button).unwrap().style.paint.transform.is_none());
+    assert!(ui.is_animating(), "the spinner goes on");
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+}
+
+#[test]
+fn unsupported_transforms_warn() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".a { transform: matrix(1, 0, 0, 1, 0, 0) } .b { transform: rotateX(45deg) } .c { transform-origin: 1px 2px 3px; transform: scale(2) }").unwrap();
+    let root = ui.add(None, "box", "").unwrap();
+    for class in ["a", "b", "c"] {
+        let n = ui.add(Some(root), "box", "width: 10; height: 10").unwrap();
+        ui.set(n, "class", class).unwrap();
+    }
+    let skew = ui.add(Some(root), "box", "transform: skew(10deg)").unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    let w = ui.take_warnings();
+    assert_eq!(w.len(), 4, "{w:?}");
+    for name in ["matrix", "rotateX", "skew", "transform-origin"] {
+        assert!(w.iter().any(|w| w.contains(name)), "{name}: {w:?}");
+    }
+    assert!(ui.layout(skew).unwrap().style.paint.transform.is_none(), "an unsupported transform is no transform");
+    assert!(transforms(&mut ui).len() == 1, "only .c, with the default origin");
+}

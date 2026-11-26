@@ -21,6 +21,7 @@ use std::hash::{Hash, Hasher};
 pub const SUBPIXEL_STEPS: i32 = 4;
 
 /// Split a device coordinate into a whole pixel and a subpixel step.
+#[inline]
 pub fn split_subpixel(v: f32) -> (i32, u8) {
     let q = (v * SUBPIXEL_STEPS as f32).round() as i32;
     (q.div_euclid(SUBPIXEL_STEPS), q.rem_euclid(SUBPIXEL_STEPS) as u8)
@@ -318,6 +319,7 @@ impl Sprites {
     }
 
     /// The sprite of a glyph. The origin is the pen position, snapped.
+    #[inline]
     pub fn glyph(&mut self, key: GlyphKey, fonts: &FontCollection) -> Sprite {
         if let Some(s) = self.glyphs.get(&key) {
             return *s;

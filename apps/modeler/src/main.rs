@@ -365,10 +365,8 @@ impl App {
         if let Some(section) = name.strip_prefix("toggle.") {
             if let Some(body) = ui.find(section) {
                 let closed = ui.toggle_class(body, "closed").unwrap_or(false);
-                // the arrow is the header's first child
-                if let Some(arrow) = ui.context().node(a.node).and_then(|n| n.children.first().copied()) {
-                    let _ = ui.set(arrow, atoms::TEXT, if closed { "▸" } else { "▾" });
-                }
+                // the header too: the stylesheet turns its arrow
+                let _ = ui.set_class(a.node, "closed", closed);
             }
         } else if name.starts_with("tool.") {
             // the same tool can be active in the toolbar and the tool column

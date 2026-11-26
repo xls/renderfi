@@ -212,7 +212,8 @@ impl VulkanRenderer {
             };
             check("vkCreateSampler", (f.vkCreateSampler)(device, &info, null(), &mut self.sampler))?;
 
-            // set 0: the clip table (vertex shader). sets 1 and 2: mask and color page (fragment shader).
+            // set 0: the clip table (vertex shader; the fragment shader reads it for
+            // transformed instances). sets 1 and 2: mask and color page (fragment shader).
             let layout = |descriptor_type, stage, out: &mut VkDescriptorSetLayout| {
                 let binding = VkDescriptorSetLayoutBinding {
                     binding: 0,
@@ -224,7 +225,7 @@ impl VulkanRenderer {
                 let info = VkDescriptorSetLayoutCreateInfo { bindingCount: 1, pBindings: &binding, ..Default::default() };
                 check("vkCreateDescriptorSetLayout", (f.vkCreateDescriptorSetLayout)(device, &info, null(), out))
             };
-            layout(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT, &mut self.clip_layout)?;
+            layout(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, &mut self.clip_layout)?;
             layout(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT, &mut self.page_layout)?;
 
             let set_layouts = [self.clip_layout, self.page_layout, self.page_layout];

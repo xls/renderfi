@@ -206,3 +206,79 @@ fn context_is_send_remote_is_send_sync() {
     sync::<Remote>();
     send::<Transaction>();
 }
+
+#[test]
+fn transform_lists_parse_and_make_matrices() {
+    use style::{TransformFn, TransformList, TransformOrigin};
+    let t = TransformList::parse("translate(10px, 50%) rotate(90deg) scale(2) scale(1, 3)").unwrap();
+    assert_eq!(
+        t.0,
+        [
+            TransformFn::Translate { x: 10.0, y: 0.0, x_percent: 0.0, y_percent: 50.0 },
+            TransformFn::Rotate(90.0),
+            TransformFn::Scale(2.0, 2.0),
+            TransformFn::Scale(1.0, 3.0)
+        ]
+    );
+    assert!(TransformList::parse("none").unwrap().is_none());
+    assert!(TransformList::parse("").unwrap().is_none());
+    // the single-axis forms and the angle units
+    let t = TransformList::parse("translateY(-4) scaleX(0.5) rotate(0.25turn)").unwrap();
+    assert_eq!(t.0[0], TransformFn::Translate { x: 0.0, y: -4.0, x_percent: 0.0, y_percent: 0.0 });
+    assert_eq!((t.0[1], t.0[2], t.0[3]), (TransformFn::Scale(0.5, 1.0), TransformFn::Rotate(90.0), TransformFn::None));
+    assert!(matches!(TransformList::parse("rotate(3.14159265rad)").unwrap().0[0], TransformFn::Rotate(d) if (d - 180.0).abs() < 0.001));
+    // what is not supported says so
+    for bad in ["matrix(1, 0, 0, 1, 0, 0)", "skewX(10deg)", "rotate3d(1, 0, 0, 45deg)", "translateZ(4px)", "perspective(100px)"] {
+        let e = TransformList::parse(bad).unwrap_err();
+        assert!(e.contains("not supported"), "{e}");
+    }
+    for bad in ["rotate(10deg, 2)", "scale()", "translate(auto)", "rotate", "scale(a)", "rotate(1) rotate(2) rotate(3) rotate(4) rotate(5)"] {
+        assert!(TransformList::parse(bad).is_err(), "{bad}");
+    }
+
+    // matrices: a 100 x 40 box at (10, 20); the default origin is its center (60, 40)
+    let rect = [10.0, 20.0, 100.0, 40.0];
+    let at = |list: &str, origin: &str, x: f32, y: f32| {
+        let m = TransformList::parse(list).unwrap().matrix(&TransformOrigin::parse(origin).unwrap(), rect);
+        ((m[0] * x + m[2] * y + m[4]).round(), (m[1] * x + m[3] * y + m[5]).round())
+    };
+    assert_eq!(at("rotate(90deg)", "", 110.0, 40.0), (60.0, 90.0), "the right edge's middle turns to below the center");
+    assert_eq!(at("scale(2)", "", 10.0, 20.0), (-40.0, 0.0));
+    assert_eq!(at("scale(2)", "top left", 110.0, 60.0), (210.0, 100.0));
+    assert_eq!(at("scale(2)", "left", 10.0, 40.0), (10.0, 40.0), "a lone keyword: the other axis is the center");
+    assert_eq!(at("scale(2)", "bottom", 60.0, 60.0), (60.0, 60.0));
+    assert_eq!(at("scale(2)", "100% 10px", 110.0, 30.0), (110.0, 30.0));
+    assert_eq!(at("translate(50%, -100%)", "", 10.0, 20.0), (60.0, -20.0), "percent of the node's own size");
+    // as in CSS: the last function applies to the node first
+    assert_eq!(at("translate(100px, 0) rotate(90deg)", "", 110.0, 40.0), (160.0, 90.0));
+    assert_eq!(at("rotate(90deg) translate(100px, 0)", "", 110.0, 40.0), (60.0, 190.0));
+    assert!(TransformOrigin::parse("left top 4px").is_err(), "no z");
+    assert!(TransformOrigin::parse("left right").is_err());
+    assert_eq!(TransformOrigin::parse("top right").unwrap(), TransformOrigin { x: 0.0, y: 0.0, x_percent: 100.0, y_percent: 0.0 });
+
+    // mixing: same functions blend one by one, `none` counts as "nothing yet"
+    let a = TransformList::parse("rotate(-90deg)").unwrap();
+    assert_eq!(a.mix(&TransformList::default(), 0.5).unwrap().0[0], TransformFn::Rotate(-45.0));
+    let b = TransformList::parse("translate(10px, 0) scale(2)").unwrap();
+    let half = TransformList::default().mix(&b, 0.5).unwrap();
+    assert_eq!((half.0[0], half.0[1]), (TransformFn::Translate { x: 5.0, y: 0.0, x_percent: 0.0, y_percent: 0.0 }, TransformFn::Scale(1.5, 1.5)));
+    assert_eq!(a.mix(&b, 0.5), None, "different functions do not blend");
+}
+
+#[test]
+fn transform_is_part_of_the_computed_style() {
+    let mut ctx = Context::new();
+    let a = ctx.create("box").unwrap();
+    assert!(style::compute(&ctx, a, &style::TextStyle::ROOT).paint.transform.is_none());
+    ctx.set(a, "transform", "rotate(45deg)").unwrap();
+    ctx.set(a, "transform-origin", "top left").unwrap();
+    let paint = style::compute(&ctx, a, &style::TextStyle::ROOT).paint;
+    assert_eq!(paint.transform.0[0], style::TransformFn::Rotate(45.0));
+    assert_eq!(paint.transform_origin.x_percent, 0.0);
+    // a value that cannot be used is skipped with a warning
+    ctx.set(a, "transform", "skew(10deg)").unwrap();
+    let mut warnings = Vec::new();
+    let cs = style::compute_layered(&ctx, a, &style::TextStyle::ROOT, &|_| None, &mut warnings);
+    assert!(cs.paint.transform.is_none());
+    assert!(warnings.len() == 1 && warnings[0].contains("skew"), "{warnings:?}");
+}

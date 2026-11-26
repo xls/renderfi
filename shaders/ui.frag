@@ -15,10 +15,18 @@ layout(location = 6) flat in vec4 v_clip_round;
 layout(location = 7) flat in float v_clip_radius;
 layout(location = 8) flat in uint v_kind;
 layout(location = 9) flat in ivec2 v_texel;
-// only used with a transform:
-layout(location = 10) flat in vec4 v_clip_local;
-layout(location = 11) flat in vec4 v_inverse;        // device to local pixels: a b c d
-layout(location = 12) flat in vec2 v_inverse_offset; // e f
+
+// The clip table (see ui.vert). Only read for instances with a transform.
+struct Clip {
+    vec4 bounds;
+    vec4 round;
+    vec4 local;
+    vec4 transform;
+    vec4 rest;
+};
+layout(std430, set = 0, binding = 0) readonly buffer Clips {
+    Clip clips[];
+};
 
 layout(location = 0) out vec4 out_color;
 
@@ -28,6 +36,7 @@ const uint KIND_COLOR = 2u;
 const uint KIND_SHADOW = 3u;
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform
+const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
 
 
 
@@ -107,11 +116,14 @@ float shadow_alpha(vec2 p, vec4 r, float radius, float sigma) {
 // mapped back to local pixels, and each edge of the shape is seen from the
 // pixel as a half plane, so edges are as sharp as without a transform.
 
+// Device to local pixels (a b c d), set by `transformed`.
+vec4 inverse;
+
 // Part of the pixel inside a half plane given in local pixels: `n` is its
 // unit normal there and `inside` the distance to the edge, positive inside.
 float local_half_plane(vec2 n, float inside) {
     // the same half plane in device pixels
-    vec2 g = vec2(dot(v_inverse.xy, n), dot(v_inverse.zw, n));
+    vec2 g = vec2(dot(inverse.xy, n), dot(inverse.zw, n));
     float len = length(g);
     return half_plane_coverage(abs(g) / len, inside / len);
 }
@@ -158,7 +170,12 @@ vec4 filtered(sampler2D page, vec2 q) {
 
 vec4 transformed(vec2 p) {
     uint kind = v_kind & 0xFFu;
-    vec2 q = v_inverse.xy * p.x + v_inverse.zw * p.y + v_inverse_offset; // the pixel center in local pixels
+    Clip clip = clips[v_kind >> CLIP_SHIFT];
+    vec2 ax = clip.transform.xy; // where the local x and y axes go
+    vec2 ay = clip.transform.zw;
+    inverse = vec4(ay.y, -ax.y, -ay.x, ax.x) / (ax.x * ay.y - ax.y * ay.x);
+    vec2 d = p - clip.rest.xy;
+    vec2 q = inverse.xy * d.x + inverse.zw * d.y; // the pixel center in local pixels
     vec4 color;
     if ((v_kind & KIND_LOCAL) == 0u) {
         // a sprite drawn for this transform: device pixels, as without one
@@ -185,8 +202,8 @@ vec4 transformed(vec2 p) {
     } else {
         color = filtered(u_color, q);
     }
-    float clip = min(local_round_coverage(q, v_clip_local, 0.0), local_round_coverage(q, v_clip_round, v_clip_radius));
-    return color * min(clip, box_coverage(p, v_clip_bounds));
+    float inside = min(local_round_coverage(q, clip.local, 0.0), local_round_coverage(q, v_clip_round, v_clip_radius));
+    return color * min(inside, box_coverage(p, v_clip_bounds));
 }
 
 void main() {

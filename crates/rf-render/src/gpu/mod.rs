@@ -60,6 +60,8 @@
 //!   keeps its corners only through transforms that scale and move, and a
 //!   clip that is itself rotated acts as its bounding box inside a further
 //!   nested transform.
+//! - Only the first 65536 clip entries can have a transform; what is drawn
+//!   through a later one does not show.
 //! - An image inside a rotation is filtered from its untransformed pixels, and
 //!   the tiles of an image larger than an atlas page show a seam there.
 //! - Glyphs sit at 4 positions per pixel along x, so text edges can differ
@@ -317,8 +319,12 @@ impl Builder {
                     let parent = self.clips[group];
                     let r = device_rect(rect, scale);
                     let mut clip = Clip { bounds: intersect(&parent.bounds, &device_box(&r, &parent)), ..parent };
+                    let mut space = space;
                     if space != Space::Device {
                         clip.local = intersect(&parent.local, &r);
+                        if self.clips.len() >= 1 << 16 {
+                            space = Space::Hidden; // see `push_transform`
+                        }
                     }
                     if *radius > 0.0 {
                         (clip.round, clip.radius) = (r, clamp_radius(rect, *radius) * scale);
@@ -326,45 +332,7 @@ impl Builder {
                     self.clip_stack.push((self.clips.len() as u32, space));
                     self.clips.push(clip);
                 }
-                Cmd::PushTransform { transform: t, animating } => {
-                    let parent = self.clips[group];
-                    let t = [t[0], t[1], t[2], t[3], t[4] * scale, t[5] * scale];
-                    let matrix = mul(&parent.matrix(), &t);
-                    let space = match space {
-                        Space::Hidden => Space::Hidden,
-                        _ if invert(&matrix).is_none() || !matrix.iter().all(|v| v.is_finite()) => Space::Hidden,
-                        Space::Device if t == IDENTITY => Space::Device,
-                        Space::Animating => Space::Animating,
-                        _ if *animating => Space::Animating,
-                        _ => Space::Fixed,
-                    };
-                    if matches!(space, Space::Device | Space::Hidden) {
-                        // nothing new to tell the shaders
-                        self.clip_stack.push((group as u32, space));
-                        continue;
-                    }
-                    // The clips so far are rectangles in the parent's pixels. A
-                    // transform that only scales and moves keeps them rectangles.
-                    let (mut round, mut inner, mut radius) = (EVERYTHING, EVERYTHING, 0.0);
-                    if let Some(back) = invert(&t).filter(|_| is_axis_aligned(&t)) {
-                        let into = |r: &[f32; 4]| bounding_box(r, &back);
-                        round = into(&parent.round);
-                        radius = parent.radius * (back[0] * back[3]).abs().sqrt();
-                        if parent.transformed != 0.0 {
-                            inner = into(&parent.local);
-                        }
-                    }
-                    self.clip_stack.push((self.clips.len() as u32, space));
-                    self.clips.push(Clip {
-                        bounds: parent.bounds,
-                        round,
-                        local: inner,
-                        transform: [matrix[0], matrix[1], matrix[2], matrix[3]],
-                        offset: [matrix[4], matrix[5]],
-                        radius,
-                        transformed: 1.0,
-                    });
-                }
+                Cmd::PushTransform { transform, animating } => self.push_transform(transform, *animating, scale),
                 Cmd::PopClip | Cmd::PopTransform => {
                     if self.clip_stack.len() > 1 {
                         self.clip_stack.pop();
@@ -404,22 +372,7 @@ impl Builder {
                         }
                     }
                 }
-                Cmd::Glyphs { color, glyphs } if space == Space::Fixed => {
-                    // sharp glyphs, drawn for this transform
-                    let m = self.clips[group].matrix();
-                    let aligned = is_axis_aligned(&m);
-                    for g in glyphs {
-                        let size = g.size * scale;
-                        let (ox, oy) = map_point(&m, g.x * scale, g.y * scale);
-                        let (x, sub_x) = split_subpixel(ox);
-                        // an upright baseline is snapped to the pixel grid, like fatmap does
-                        let (y, sub_y) = if aligned { (oy.round() as i32, 0) } else { split_subpixel(oy) };
-                        let linear = [m[0] * size, m[1] * size, m[2] * size, m[3] * size].map(f32::to_bits);
-                        let key = TransformedGlyphKey { font: g.font, glyph: g.glyph, linear, sub: [sub_x, sub_y] };
-                        let s = self.sprites.transformed_glyph(key, fonts);
-                        self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, *color);
-                    }
-                }
+                Cmd::Glyphs { color, glyphs } if space == Space::Fixed => self.push_fixed_glyphs(*color, glyphs, fonts, scale),
                 Cmd::Glyphs { color, glyphs } => {
                     for g in glyphs {
                         let (x, sub_x) = split_subpixel(g.x * scale);
@@ -522,8 +475,76 @@ impl Builder {
         (clip as usize, space)
     }
 
+    /// Open a transform group: a new clip entry that carries the matrix.
+    /// Kept out of `build`, like everything only transforms need, so that
+    /// loop stays small and fast.
+    #[inline(never)]
+    fn push_transform(&mut self, t: &Transform, animating: bool, scale: f32) {
+        let (group, space) = self.top();
+        let parent = self.clips[group];
+        let t = [t[0], t[1], t[2], t[3], t[4] * scale, t[5] * scale];
+        let matrix = mul(&parent.matrix(), &t);
+        let space = match space {
+            Space::Hidden => Space::Hidden,
+            _ if invert(&matrix).is_none() || !matrix.iter().all(|v| v.is_finite()) => Space::Hidden,
+            // the shaders pack the index of an entry with a transform into 16 bits
+            _ if self.clips.len() >= 1 << 16 => Space::Hidden,
+            Space::Device if t == IDENTITY => Space::Device,
+            Space::Animating => Space::Animating,
+            _ if animating => Space::Animating,
+            _ => Space::Fixed,
+        };
+        if matches!(space, Space::Device | Space::Hidden) {
+            // nothing new to tell the shaders
+            self.clip_stack.push((group as u32, space));
+            return;
+        }
+        // The clips so far are rectangles in the parent's pixels. A
+        // transform that only scales and moves keeps them rectangles.
+        let (mut round, mut inner, mut radius) = (EVERYTHING, EVERYTHING, 0.0);
+        if let Some(back) = invert(&t).filter(|_| is_axis_aligned(&t)) {
+            let into = |r: &[f32; 4]| bounding_box(r, &back);
+            round = into(&parent.round);
+            radius = parent.radius * (back[0] * back[3]).abs().sqrt();
+            if parent.transformed != 0.0 {
+                inner = into(&parent.local);
+            }
+        }
+        self.clip_stack.push((self.clips.len() as u32, space));
+        self.clips.push(Clip {
+            bounds: parent.bounds,
+            round,
+            local: inner,
+            transform: [matrix[0], matrix[1], matrix[2], matrix[3]],
+            offset: [matrix[4], matrix[5]],
+            radius,
+            transformed: 1.0,
+        });
+    }
+
+    /// Glyphs inside a transform that stays: sharp sprites drawn for it.
+    #[inline(never)]
+    fn push_fixed_glyphs(&mut self, color: u32, glyphs: &[crate::GlyphInstance], fonts: &FontCollection, scale: f32) {
+        let m = self.clips[self.top().0].matrix();
+        let aligned = is_axis_aligned(&m);
+        for g in glyphs {
+            let size = g.size * scale;
+            let (ox, oy) = map_point(&m, g.x * scale, g.y * scale);
+            let (x, sub_x) = split_subpixel(ox);
+            // an upright baseline is snapped to the pixel grid, like fatmap does
+            let (y, sub_y) = if aligned { (oy.round() as i32, 0) } else { split_subpixel(oy) };
+            let linear = [m[0] * size, m[1] * size, m[2] * size, m[3] * size].map(f32::to_bits);
+            let key = TransformedGlyphKey { font: g.font, glyph: g.glyph, linear, sub: [sub_x, sub_y] };
+            let s = self.sprites.transformed_glyph(key, fonts);
+            self.push_sprite(s.region, [x + s.offset[0], y + s.offset[1]], KIND_MASK, color);
+        }
+    }
+
     /// Add an instance to the current batch unless the clip hides it. `page`
     /// is the atlas page it samples. Returns false when it was culled.
+    /// (Always inlined, with `push_sprite`: a call per glyph costs a quarter
+    /// of the whole build.)
+    #[inline(always)]
     fn push(&mut self, mut instance: Instance, page: Option<(PageFormat, u32)>) -> bool {
         let (clip, _) = self.top();
         let b = &self.clips[clip].bounds;
@@ -560,6 +581,7 @@ impl Builder {
         true
     }
 
+    #[inline(always)]
     fn push_sprite(&mut self, region: Region, at: [i32; 2], kind: u32, color: u32) {
         if region.width == 0 {
             return;

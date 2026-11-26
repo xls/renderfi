@@ -454,6 +454,8 @@
       {"name": "border-radius", "kind": "float", "values": [], "default": "0", "flags": ["paint", "animatable"], "doc": ""},
       {"name": "box-shadow", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "Shadow: 'x y blur spread color', e.g. '0 4px 12px rgba(0,0,0,0.4)'. Blur and spread are optional. 'none' removes it."},
       {"name": "opacity", "kind": "float", "values": [], "default": "1", "flags": ["paint", "animatable"], "doc": ""},
+      {"name": "transform", "kind": "string", "values": [], "default": "", "flags": ["paint", "animatable"], "doc": "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."},
+      {"name": "transform-origin", "kind": "string", "values": [], "default": "", "flags": ["paint"], "doc": "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."},
       {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "doc": "Text color."},
       {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "doc": ""},

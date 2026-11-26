@@ -263,8 +263,25 @@ without old quirks such as floats or table layout.
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
 - **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
-- **Planned:** CSS Nesting; `calc()`; units `em`, `rem`, `%`,
-  `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
+- **Also now:** `transform` and `transform-origin`:
+  - Functions: `translate`, `translateX`, `translateY` (px or % of the
+    node's own size), `rotate` (deg, rad, turn, grad), `scale`, `scaleX`,
+    `scaleY`; up to four in a list, applied as in CSS. `matrix`, `skew` and
+    3D functions give a warning and no transform.
+  - It changes painting and hit testing, never layout. A press hits a node
+    by its transformed shape; action coordinates stay screen coordinates.
+  - It animates with `transition` and `@keyframes`. Lists with the same
+    functions blend function by function, and `none` blends with any list.
+    Lists with different functions switch at the end (CSS would blend the
+    matrices).
+  - A transform that only moves is an offset, like scrolling: boxes still
+    snap to the pixel grid. Inside a rotation or a scale nothing snaps.
+  - Cost: a node without a transform pays one property lookup when it is
+    styled, and nothing when it is painted (§4).
+  - Not handled: `transform-origin` does not animate; code that reads a
+    node's box (debug overlay, accessibility bounds, widgets that place
+    popups or follow the pointer) sees the box before the transform.
+- **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
 
 ## 3. The C ABI and the spec
@@ -308,8 +325,22 @@ older or equal minor version.
 ## 4. Rendering
 
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
-  rounded), borders, glyph runs and clips. Shadows, images, paths and layers
-  come next. Every backend consumes the same list.
+  rounded), borders, glyph runs, paths, images, shadows, clips and
+  transforms. Layers come next. Every backend consumes the same list.
+- **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
+  in an affine transform; groups nest. A list without them is drawn exactly
+  as before, at the same speed.
+  - fatmap applies the transform to its canvas.
+  - On the GPU the group's entry in the clip table carries the matrix.
+    Rectangles, borders, shadows and images stay in their own pixels: the
+    vertex shader moves the corners, the fragment shader maps each pixel
+    back and evaluates the shape there, so edges are sharp at any angle.
+  - Glyphs and paths: for a transform that stays, fatmap draws them for
+    that exact transform (sharp, cached). The display list marks a transform
+    that is animating; its glyphs and paths reuse the untransformed sprites
+    with bilinear filtering, so an animation draws no new sprites.
+  - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
+    nested transforms).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
   the system C compiler (no `cc` crate). It renders deterministically on every
   thread count and SIMD level, which makes it the reference for golden tests,

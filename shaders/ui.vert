@@ -38,14 +38,11 @@ layout(location = 6) flat out vec4 v_clip_round;
 layout(location = 7) flat out float v_clip_radius;
 layout(location = 8) flat out uint v_kind;
 layout(location = 9) flat out ivec2 v_texel; // add the pixel position to get the texel
-// only used with a transform:
-layout(location = 10) flat out vec4 v_clip_local;
-layout(location = 11) flat out vec4 v_inverse;        // device to local pixels: a b c d
-layout(location = 12) flat out vec2 v_inverse_offset; // e f
 
 const uint KIND_RECT = 0u;
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
 const uint KIND_TRANSFORMED = 0x200u; // the group has a transform (set here for the fragment shader)
+const uint CLIP_SHIFT = 16u;          // with a transform, the clip index sits above the kind
 
 vec4 premultiply(vec4 c) {
     return vec4(c.rgb * c.a, c.a);
@@ -62,14 +59,10 @@ void main() {
     v_clip_round = clip.round;
     v_clip_radius = clip.rest.z;
     uint kind = in_clip_kind.y;
-    v_kind = clip.rest.w != 0.0 ? kind | KIND_TRANSFORMED : kind;
+    // Without a transform the fragment shader gets what it always got. With
+    // one it reads the rest from the clip table itself.
+    v_kind = clip.rest.w != 0.0 ? kind | KIND_TRANSFORMED | (in_clip_kind.x << CLIP_SHIFT) : kind;
     v_texel = ivec2(in_uv) - ivec2(in_rect.xy);
-    v_clip_local = clip.local;
-    vec2 ax = clip.transform.xy; // where the local x and y axes go
-    vec2 ay = clip.transform.zw;
-    float det = ax.x * ay.y - ax.y * ay.x;
-    v_inverse = vec4(ay.y, -ax.y, -ay.x, ax.x) / det;
-    v_inverse_offset = -(v_inverse.xy * clip.rest.x + v_inverse.zw * clip.rest.y);
 
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
     vec2 pos;
@@ -82,6 +75,8 @@ void main() {
         // Move the corner with the transform, then push every edge out by one
         // pixel: soft edges and filtered sprites reach past the shape.
         vec2 local = mix(in_rect.xy, in_rect.zw, corner);
+        vec2 ax = clip.transform.xy; // where the local x and y axes go
+        vec2 ay = clip.transform.zw;
         vec2 ux = normalize(ax);
         vec2 uy = normalize(ay);
         float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1); // more when the axes lean together
