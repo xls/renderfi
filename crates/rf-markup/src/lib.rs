@@ -166,6 +166,10 @@ pub enum PseudoClass {
     Focus,
     Disabled,
     Checked,
+    /// `:valid`, `:invalid`, `:user-invalid`: the `validity` property (form validation).
+    Valid,
+    Invalid,
+    UserInvalid,
     FirstChild,
     LastChild,
     /// `:root`: an element with no parent.
@@ -268,6 +272,10 @@ pub mod state {
     pub const FOCUS: u32 = 4;
     pub const DISABLED: u32 = 8;
     pub const CHECKED: u32 = 16;
+    pub const VALID: u32 = 32;
+    /// Set for both `invalid` and `user-invalid` validity.
+    pub const INVALID: u32 = 64;
+    pub const USER_INVALID: u32 = 128;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

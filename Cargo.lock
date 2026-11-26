@@ -33,6 +33,7 @@ name = "renderfi"
 version = "0.1.0"
 dependencies = [
  "rf-app",
+ "rf-app-kit",
  "rf-core",
  "rf-image",
  "rf-layout",
@@ -54,6 +55,14 @@ dependencies = [
  "renderfi",
  "rf-platform",
  "rf-vulkan",
+]
+
+[[package]]
+name = "rf-app-kit"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-widgets",
 ]
 
 [[package]]

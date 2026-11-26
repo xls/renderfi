@@ -103,3 +103,20 @@ timeline.tip.comp = Kompositionseinstellungen
 timeline.tip.toggle = Spalten Modus und Bewegte Maske ein- oder ausblenden
 timeline.tip.fit = Alle Kurven einpassen
 timeline.tip.zoom = Zoom
+
+# Zahlen und Daten (renderfi::locale)
+locale.decimal = ,
+locale.group = .
+locale.currency = €
+locale.currency-format = # ¤
+locale.percent-format = # %
+locale.date = dd.MM.yyyy
+locale.time = HH:mm
+locale.datetime = dd.MM.yyyy HH:mm
+locale.first-day = 0
+locale.months = Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember
+locale.months-short = Jan., Feb., März, Apr., Mai, Juni, Juli, Aug., Sept., Okt., Nov., Dez.
+locale.days = Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag, Sonntag
+locale.days-short = Mo., Di., Mi., Do., Fr., Sa., So.
+locale.am = AM
+locale.pm = PM

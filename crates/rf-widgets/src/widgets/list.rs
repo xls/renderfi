@@ -60,7 +60,7 @@ impl Widgets {
             if let Some(Value::String(s)) = ui.context().get_set(src, self.n.shortcut).cloned() {
                 ui.add(Some(row), "box", "flex-grow: 1")?;
                 let key = ui.add(Some(row), "popup-text", "")?;
-                ui.set(key, atoms::TEXT, Value::String(s))?;
+                ui.set(key, atoms::TEXT, super::shortcut::shown(&s))?;
                 ui.set(key, atoms::CLASS, "popup-shortcut")?;
             }
             rows.push((row, src));

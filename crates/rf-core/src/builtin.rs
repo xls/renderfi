@@ -166,6 +166,11 @@ pub const ATOMS: &[&str] = &[
     "on-hover",
     "on-dismiss",
     "on-drag",
+    "validity",
+    "valid",
+    "invalid",
+    "user-invalid",
+    "described-by",
     "box",
     "text-key",
     "text-args",
@@ -176,6 +181,13 @@ pub const ATOMS: &[&str] = &[
     "placeholder-key",
     "on-change",
     "on-submit",
+    "required",
+    "min-length",
+    "max-length",
+    "pattern",
+    "min",
+    "max",
+    "validate",
     "textarea",
     "tab-inserts",
     "resizes",
@@ -357,33 +369,45 @@ pub mod atoms {
     pub const ON_HOVER: Atom = Atom(157);
     pub const ON_DISMISS: Atom = Atom(158);
     pub const ON_DRAG: Atom = Atom(159);
-    pub const BOX: Atom = Atom(160);
-    pub const TEXT_KEY: Atom = Atom(161);
-    pub const TEXT_ARGS: Atom = Atom(162);
-    pub const SVG: Atom = Atom(163);
-    pub const SRC: Atom = Atom(164);
-    pub const INPUT: Atom = Atom(165);
-    pub const PLACEHOLDER: Atom = Atom(166);
-    pub const PLACEHOLDER_KEY: Atom = Atom(167);
-    pub const ON_CHANGE: Atom = Atom(168);
-    pub const ON_SUBMIT: Atom = Atom(169);
-    pub const TEXTAREA: Atom = Atom(170);
-    pub const TAB_INSERTS: Atom = Atom(171);
-    pub const RESIZES: Atom = Atom(172);
-    pub const AXIS: Atom = Atom(173);
-    pub const HORIZONTAL: Atom = Atom(174);
-    pub const VERTICAL: Atom = Atom(175);
-    pub const INVERT: Atom = Atom(176);
-    pub const SPAN: Atom = Atom(177);
-    pub const B: Atom = Atom(178);
-    pub const CODE: Atom = Atom(179);
-    pub const REPEAT: Atom = Atom(180);
-    pub const ROW_HEIGHT: Atom = Atom(181);
-    pub const FIT: Atom = Atom(182);
-    pub const CONTAIN: Atom = Atom(183);
-    pub const COVER: Atom = Atom(184);
-    pub const FILL: Atom = Atom(185);
-    pub const CANVAS: Atom = Atom(186);
+    pub const VALIDITY: Atom = Atom(160);
+    pub const VALID: Atom = Atom(161);
+    pub const INVALID: Atom = Atom(162);
+    pub const USER_INVALID: Atom = Atom(163);
+    pub const DESCRIBED_BY: Atom = Atom(164);
+    pub const BOX: Atom = Atom(165);
+    pub const TEXT_KEY: Atom = Atom(166);
+    pub const TEXT_ARGS: Atom = Atom(167);
+    pub const SVG: Atom = Atom(168);
+    pub const SRC: Atom = Atom(169);
+    pub const INPUT: Atom = Atom(170);
+    pub const PLACEHOLDER: Atom = Atom(171);
+    pub const PLACEHOLDER_KEY: Atom = Atom(172);
+    pub const ON_CHANGE: Atom = Atom(173);
+    pub const ON_SUBMIT: Atom = Atom(174);
+    pub const REQUIRED: Atom = Atom(175);
+    pub const MIN_LENGTH: Atom = Atom(176);
+    pub const MAX_LENGTH: Atom = Atom(177);
+    pub const PATTERN: Atom = Atom(178);
+    pub const MIN: Atom = Atom(179);
+    pub const MAX: Atom = Atom(180);
+    pub const VALIDATE: Atom = Atom(181);
+    pub const TEXTAREA: Atom = Atom(182);
+    pub const TAB_INSERTS: Atom = Atom(183);
+    pub const RESIZES: Atom = Atom(184);
+    pub const AXIS: Atom = Atom(185);
+    pub const HORIZONTAL: Atom = Atom(186);
+    pub const VERTICAL: Atom = Atom(187);
+    pub const INVERT: Atom = Atom(188);
+    pub const SPAN: Atom = Atom(189);
+    pub const B: Atom = Atom(190);
+    pub const CODE: Atom = Atom(191);
+    pub const REPEAT: Atom = Atom(192);
+    pub const ROW_HEIGHT: Atom = Atom(193);
+    pub const FIT: Atom = Atom(194);
+    pub const CONTAIN: Atom = Atom(195);
+    pub const COVER: Atom = Atom(196);
+    pub const FILL: Atom = Atom(197);
+    pub const CANVAS: Atom = Atom(198);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -469,6 +493,8 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "on-hover", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as enter and leave when the pointer enters or leaves the node." },
             BuiltinProp { name: "on-dismiss", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node." },
             BuiltinProp { name: "on-drag", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click." },
+            BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid"]), default: "none", flags: flags::PAINT, doc: "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
+            BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
         ],
     },
     BuiltinType {
@@ -505,6 +531,13 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "placeholder-key", kind: PropKind::String, default: "", flags: flags::LAYOUT, doc: "Like placeholder, from the active language table." },
             BuiltinProp { name: "on-change", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent after each edit." },
             BuiltinProp { name: "on-submit", kind: PropKind::String, default: "", flags: 0, doc: "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)." },
+            BuiltinProp { name: "required", kind: PropKind::Bool, default: "false", flags: 0, doc: "Form validation: the text must not be empty." },
+            BuiltinProp { name: "min-length", kind: PropKind::Int, default: "0", flags: 0, doc: "Form validation: at least this many characters (when not empty)." },
+            BuiltinProp { name: "max-length", kind: PropKind::Int, default: "0", flags: 0, doc: "Form validation: at most this many characters. 0: no limit. Typing more is not blocked." },
+            BuiltinProp { name: "pattern", kind: PropKind::String, default: "", flags: 0, doc: "Form validation: the whole text must match this pattern (a small regex subset, see the guide)." },
+            BuiltinProp { name: "min", kind: PropKind::String, default: "", flags: 0, doc: "Form validation: the text must be a number, at least this one. Empty: no limit." },
+            BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
+            BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, doc: "Form validation: names of validators the app registered, separated by spaces." },
         ],
     },
     BuiltinType {

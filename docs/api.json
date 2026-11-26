@@ -807,7 +807,9 @@
       {"name": "on-key", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent for key presses while the node (or a child) has the focus."},
       {"name": "on-hover", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as enter and leave when the pointer enters or leaves the node."},
       {"name": "on-dismiss", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when the pointer goes down outside the node, or Escape is pressed (popups, menus). Escape dismisses only the most recent such node."},
-      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."}
+      {"name": "on-drag", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent as drag-start, drag and drag-end when the node (or a child without its own handler) is dragged. A drag that started does not also click."},
+      {"name": "validity", "kind": "enum", "values": ["none", "valid", "invalid", "user-invalid"], "default": "none", "flags": ["paint"], "doc": "Set by form validation (rf-app-kit). valid matches :valid; invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid."},
+      {"name": "described-by", "kind": "string", "values": [], "default": "", "flags": [], "doc": "id of a node whose text describes this one, such as an error message; screen readers read it after the name."}
     ]},
     {"kind": "nodeType", "name": "box", "base": "node", "doc": "A rectangle that lays out its children (like an HTML div).", "properties": []},
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [
@@ -822,7 +824,14 @@
       {"name": "placeholder", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Shown, faded, while the text is empty."},
       {"name": "placeholder-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "doc": "Like placeholder, from the active language table."},
       {"name": "on-change", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent after each edit."},
-      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."}
+      {"name": "on-submit", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."},
+      {"name": "required", "kind": "bool", "values": [], "default": "false", "flags": [], "doc": "Form validation: the text must not be empty."},
+      {"name": "min-length", "kind": "int", "values": [], "default": "0", "flags": [], "doc": "Form validation: at least this many characters (when not empty)."},
+      {"name": "max-length", "kind": "int", "values": [], "default": "0", "flags": [], "doc": "Form validation: at most this many characters. 0: no limit. Typing more is not blocked."},
+      {"name": "pattern", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."},
+      {"name": "min", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: the text must be a number, at least this one. Empty: no limit."},
+      {"name": "max", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: the text must be a number, at most this one. Empty: no limit."},
+      {"name": "validate", "kind": "string", "values": [], "default": "", "flags": [], "doc": "Form validation: names of validators the app registered, separated by spaces."}
     ]},
     {"kind": "nodeType", "name": "textarea", "base": "input", "doc": "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.", "properties": [
       {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll"], "default": "scroll", "flags": ["layout", "paint"], "doc": "Scrolls by default."},

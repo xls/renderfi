@@ -445,7 +445,7 @@ fn pieces<'a>(
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
-/// else `text`. `{name}` placeholders are filled from `text-args`.
+/// else `text`. `{name}` placeholders are filled from `text-args` (see `locale::fill`).
 pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<&'a HashMap<String, String>>) -> Cow<'a, str> {
     let Some(n) = ctx.node(node) else { return Cow::Borrowed("") };
     let plain = n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("");
@@ -458,13 +458,9 @@ pub(crate) fn resolve_text<'a>(ctx: &'a Context, node: NodeId, language: Option<
     if args.is_empty() || !template.contains('{') {
         return Cow::Borrowed(template);
     }
-    let mut out = template.to_string();
-    for pair in args.split(';') {
-        if let Some((k, v)) = pair.split_once('=') {
-            out = out.replace(&format!("{{{}}}", k.trim()), v.trim());
-        }
-    }
-    Cow::Owned(out)
+    // `{n:number:2}` writes the value the language's way
+    let locale = language.map(crate::locale::Locale::from_table).unwrap_or_default();
+    crate::locale::fill(template, args, &locale)
 }
 
 /// Text to lay out for a text or input node, and whether it is a placeholder.
@@ -557,6 +553,15 @@ impl Element for El<'_> {
         }
         if self.node().get_set(atoms::CHECKED) == Some(&Value::Bool(true)) {
             s |= rf_markup::state::CHECKED;
+        }
+        if let Some(Value::Atom(v)) = self.node().get_set(atoms::VALIDITY) {
+            use rf_markup::state::{INVALID, USER_INVALID, VALID};
+            s |= match *v {
+                atoms::VALID => VALID,
+                atoms::INVALID => INVALID,
+                atoms::USER_INVALID => INVALID | USER_INVALID,
+                _ => 0,
+            };
         }
         s
     }

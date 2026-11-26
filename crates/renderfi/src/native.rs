@@ -713,6 +713,7 @@ impl AccessBuilder {
             virtual_id: id,
             role: role.to_string(),
             name: name.to_string(),
+            description: String::new(),
             value: None,
             multiline: false,
             bounds: Rect::new(bounds.x + self.origin.0, bounds.y + self.origin.1, bounds.width, bounds.height),

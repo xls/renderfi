@@ -28,4 +28,6 @@ rf-timeline = { path = "../rf-timeline" }
 # The guide examples: a window (guide_hello, guide_app).
 rf-platform = { path = "../rf-platform" }
 rf-app = { path = "../rf-app" }
+# The guide: undo, form validation (rf-app-kit).
+rf-app-kit = { path = "../rf-app-kit" }
 rf-vulkan = { path = "../rf-vulkan" }

@@ -103,3 +103,20 @@ timeline.tip.comp = Composition settings
 timeline.tip.toggle = Show or hide the Mode and Track Matte columns
 timeline.tip.fit = Fit all curves to the view
 timeline.tip.zoom = Zoom
+
+# how numbers and dates are written (renderfi::locale)
+locale.decimal = .
+locale.group = ,
+locale.currency = $
+locale.currency-format = ¤#
+locale.percent-format = #%
+locale.date = MM/dd/yyyy
+locale.time = h:mm a
+locale.datetime = MM/dd/yyyy h:mm a
+locale.first-day = 6
+locale.months = January, February, March, April, May, June, July, August, September, October, November, December
+locale.months-short = Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
+locale.days = Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday
+locale.days-short = Mon, Tue, Wed, Thu, Fri, Sat, Sun
+locale.am = AM
+locale.pm = PM

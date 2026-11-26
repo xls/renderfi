@@ -45,6 +45,9 @@ fn state_bit(p: &PseudoClass) -> u32 {
         PseudoClass::Focus => state::FOCUS,
         PseudoClass::Disabled => state::DISABLED,
         PseudoClass::Checked => state::CHECKED,
+        PseudoClass::Valid => state::VALID,
+        PseudoClass::Invalid => state::INVALID,
+        PseudoClass::UserInvalid => state::USER_INVALID,
         PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Root => 0,
     }
 }

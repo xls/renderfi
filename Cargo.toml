@@ -19,6 +19,7 @@ members = [
     "crates/rf-vulkan",
     "crates/rf-term",
     "crates/rf-app",
+    "crates/rf-app-kit",
     "apps/modeler",
     "apps/vterm",
     "apps/nodegraph",
