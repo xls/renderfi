@@ -170,8 +170,27 @@ impl Graphics {
     pub fn placements(&self) -> &[Placement] {
         &self.placements
     }
-    pub(crate) fn placements_mut(&mut self) -> &mut Vec<Placement> {
-        &mut self.placements
+    /// Change placements with `f`; those it returns false for are removed.
+    pub(crate) fn update_placements(&mut self, f: impl FnMut(&mut Placement) -> bool) {
+        let n = self.placements.len();
+        self.placements.retain_mut(f);
+        if self.placements.len() != n {
+            self.free_anonymous();
+        }
+    }
+
+    pub(crate) fn clear_placements(&mut self) {
+        self.update_placements(|_| false);
+    }
+
+    /// Free images without an id that have no placement left (sixel,
+    /// iTerm2 and kitty images sent without `i` or `I`), as kitty does:
+    /// nothing can show them again.
+    fn free_anonymous(&mut self) {
+        let gone: Vec<u64> = self.images.iter().filter(|i| i.id == 0 && !self.placements.iter().any(|p| p.uid == i.uid)).map(|i| i.uid).collect();
+        for uid in gone {
+            self.remove_image(uid);
+        }
     }
     /// New and removed images since the last call.
     pub fn take_events(&mut self) -> Vec<Event> {
@@ -254,6 +273,9 @@ impl Graphics {
                     self.remove_image(uid);
                 }
             }
+        }
+        if !gone.is_empty() {
+            self.free_anonymous();
         }
         !gone.is_empty()
     }

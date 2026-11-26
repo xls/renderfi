@@ -147,14 +147,13 @@ impl Screen {
     /// Placements of the screen in use: `f` changes them; those it cuts
     /// away completely are removed.
     fn move_placements(&mut self, mut f: impl FnMut(&mut Placement)) {
-        let ps = self.graphics.placements_mut();
-        if ps.is_empty() {
+        if self.graphics.placements().is_empty() {
             return;
         }
-        for p in ps.iter_mut() {
+        self.graphics.update_placements(|p| {
             f(p);
-        }
-        ps.retain(|p| p.cut_top + p.cut_bottom < p.rows);
+            p.cut_top + p.cut_bottom < p.rows
+        });
         self.version += 1;
     }
 
@@ -189,12 +188,11 @@ impl Screen {
 
     /// Shift every placement of a store by `n` rows (resize).
     pub(super) fn shift_images(g: &mut Graphics, n: i64, first: i64) {
-        let ps = g.placements_mut();
-        for p in ps.iter_mut() {
+        g.update_placements(|p| {
             p.row += n;
             p.cut_top = p.cut_top.max((first - p.row).max(0) as usize);
-        }
-        ps.retain(|p| p.cut_top + p.cut_bottom < p.rows);
+            p.cut_top + p.cut_bottom < p.rows
+        });
     }
 
     /// Erase in display (`CSI n J`) at cursor `(x, y)`.
@@ -213,9 +211,10 @@ impl Screen {
             // the scrollback: images in it, cut where they reach the screen
             3 => {
                 let r = self.graphics.remove_placements(|p, _| p.visible_rows().1 <= 0, false);
-                for p in self.graphics.placements_mut() {
+                self.graphics.update_placements(|p| {
                     p.cut_top = p.cut_top.max((-p.row).max(0) as usize);
-                }
+                    true
+                });
                 r
             }
             _ => false,

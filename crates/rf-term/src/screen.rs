@@ -684,7 +684,7 @@ impl Screen {
             for r in &mut self.grid {
                 r.reset(self.cols, blank);
             }
-            self.graphics.placements_mut().clear();
+            self.graphics.clear_placements();
         }
         self.view_offset = 0;
         self.top = 0;
@@ -789,7 +789,7 @@ impl Screen {
                     for r in &mut self.grid {
                         r.reset(self.cols, blank);
                     }
-                    self.graphics.placements_mut().clear();
+                    self.graphics.clear_placements();
                 }
                 self.set_alt_screen(on, false);
             }

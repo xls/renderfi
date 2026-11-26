@@ -371,6 +371,12 @@ impl Ui {
         }
     }
 
+    /// The size of the image `name` (set, or loaded and applied), if there
+    /// is one. An app can wait for an async load with it.
+    pub fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        self.images.get(name).map(|i| (i.width, i.height))
+    }
+
     pub fn remove_image(&mut self, name: &str) {
         self.loader.forget(name);
         if self.images.remove(name).is_some() {

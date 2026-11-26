@@ -5,12 +5,16 @@
 //! ```text
 //! box.term                      padding, background (theme.css)
 //!   box.grid                    the cells
+//!     box.images                absolute: images under the cell backgrounds
+//!     box.bgs                   absolute
+//!       box.bgrow  x rows       backgrounds of a row: one box per run of cells with a color
+//!     box.images                images between the backgrounds and the text
 //!     box.row  x rows           one per visible line, height = cell height
-//!       box.layer               backgrounds: one box per run of cells with a color
 //!       text                    the characters: one span per run of one color;
 //!                               a character the mono font lacks, or a wide one,
 //!                               goes in an inline box exactly 1 or 2 cells wide
 //!       box.layer               underline and strikethrough lines
+//!     box.images                images over the text
 //!     box.cursor                absolute; a block shows the character under it
 //!     text.probe                invisible "MMMMMMMMMM": the cell size comes from its layout
 //! ```
@@ -22,9 +26,10 @@
 //!
 //! Colors: the palette comes from CSS variables (`--term-fg`, `--ansi-0` ..
 //! `--ansi-15`, ...) read with `Ui::css_var`; 256-color and truecolor values
-//! are computed. Bold makes the 8 basic colors bright (no bold mono face is
+//! are computed. Images are in [`crate::images`]. Bold makes the 8 basic colors bright (no bold mono face is
 //! bundled); faint mixes the color halfway to the background.
 
+use crate::images::ImageView;
 use renderfi::{Length, NodeId, Ui, Value, atoms};
 use rf_term::selection::Selection;
 use rf_term::{Cell, Color, CursorShape, Screen, flags};
@@ -165,6 +170,9 @@ pub struct TermView {
     cursor: NodeId,
     cursor_text: NodeId,
     probe: NodeId,
+    /// Holds the background rows.
+    bgs: NodeId,
+    pub images: ImageView,
     rows: Vec<RowView>,
     palette: Option<Palette>,
     metrics: Option<Metrics>,
@@ -178,6 +186,9 @@ pub struct TermView {
 
 /// What the cursor shows: column, row, cells wide, shape, focused, character.
 type CursorKey = (usize, usize, usize, CursorShape, bool, char);
+
+/// Index of the first row among the grid's children (after the layers under them).
+const ROWS_AT: usize = 3;
 
 /// Characters of the probe; its width / this is the cell width.
 const PROBE: &str = "MMMMMMMMMMMMMMMMMMMM";
@@ -195,13 +206,21 @@ impl TermView {
         };
         let root = add(ui, None, "box", "term");
         let grid = add(ui, Some(root), "box", "grid");
+        // first the layers under the rows (see ROWS_AT), then the rows go between
+        let under_bg = add(ui, Some(grid), "box", "images");
+        let bgs = add(ui, Some(grid), "box", "bgs");
+        let under_text = add(ui, Some(grid), "box", "images");
+        let over_text = add(ui, Some(grid), "box", "images");
         let probe = add(ui, Some(grid), "text", "probe");
         ui.set(probe, atoms::TEXT, PROBE).expect("text");
         let cursor = add(ui, Some(grid), "box", "cursor");
         let cursor_text = add(ui, Some(cursor), "text", "");
         ui.set(cursor, atoms::OPACITY, 0.0f32).expect("opacity");
         ui.set_root(root).expect("root");
-        TermView { root, grid, cursor, cursor_text, probe, rows: Vec::new(), palette: None, metrics: None, in_mono: HashMap::new(), plan: RowPlan::default(), cursor_shown: None, blink_on: true }
+        // decoders for the terminal's raw image data (kitty RGB, RGBA, zlib)
+        ui.decoders_mut().add_decoder_first(std::sync::Arc::new(rf_term::graphics::RawDecoder));
+        let images = ImageView::new([under_bg, under_text, over_text]);
+        TermView { root, grid, cursor, cursor_text, probe, bgs, images, rows: Vec::new(), palette: None, metrics: None, in_mono: HashMap::new(), plan: RowPlan::default(), cursor_shown: None, blink_on: true }
     }
 
     /// Lay out for a window of `width x height` logical pixels and return
@@ -230,9 +249,11 @@ impl TermView {
         ui.set(self.grid, atoms::LINE_HEIGHT, cell_h / font_size).expect("line-height");
         self.metrics = Some(m);
         self.in_mono.clear();
-        for r in &mut self.rows {
+        for (y, r) in self.rows.iter_mut().enumerate() {
             r.valid = false;
             let _ = ui.set(r.row, atoms::HEIGHT, Length::px(cell_h));
+            let _ = ui.set(r.bg_layer, atoms::TOP, Length::px(y as f32 * cell_h));
+            let _ = ui.set(r.bg_layer, atoms::HEIGHT, Length::px(cell_h));
         }
         self.cursor_shown = None;
     }
@@ -301,6 +322,7 @@ impl TermView {
             rv.valid = true;
         }
         self.sync_cursor(ui, screen, focused, m);
+        self.images.sync(ui, screen, m);
         stats
     }
 
@@ -308,21 +330,22 @@ impl TermView {
         while self.rows.len() > n {
             let r = self.rows.pop().unwrap();
             let _ = ui.destroy(r.row);
+            let _ = ui.destroy(r.bg_layer);
         }
         while self.rows.len() < n {
             let row = ui.add(None, "box", "").expect("row");
             let _ = ui.set(row, atoms::CLASS, "row");
             let _ = ui.set(row, atoms::HEIGHT, Length::px(m.cell_h));
-            // rows go before the cursor and the probe
-            let _ = ui.insert_child(self.grid, self.rows.len(), row);
-            let layer = |ui: &mut Ui| {
-                let l = ui.add(Some(row), "box", "").expect("layer");
-                let _ = ui.set(l, atoms::CLASS, "layer");
-                l
-            };
-            let bg_layer = layer(ui);
+            // rows go after the layers under them, before the images over them
+            let _ = ui.insert_child(self.grid, ROWS_AT + self.rows.len(), row);
+            // the row's backgrounds are in a layer of their own, under images with z < 0
+            let bg_layer = ui.add(Some(self.bgs), "box", "").expect("bgrow");
+            let _ = ui.set(bg_layer, atoms::CLASS, "bgrow");
+            let _ = ui.set(bg_layer, atoms::TOP, Length::px(self.rows.len() as f32 * m.cell_h));
+            let _ = ui.set(bg_layer, atoms::HEIGHT, Length::px(m.cell_h));
             let text = ui.add(Some(row), "text", "").expect("text");
-            let line_layer = layer(ui);
+            let line_layer = ui.add(Some(row), "box", "").expect("layer");
+            let _ = ui.set(line_layer, atoms::CLASS, "layer");
             self.rows.push(RowView { row, bg_layer, text, line_layer, pieces: Vec::new(), bgs: Vec::new(), lines: Vec::new(), cells: Vec::new(), sel: None, valid: false });
         }
     }
