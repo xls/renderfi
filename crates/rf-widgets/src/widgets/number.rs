@@ -104,6 +104,13 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     ui.set(field, atoms::VALUE_TEXT, text)
 }
 
+/// Show `text` in place of the number (a property grid shows "—" for a
+/// value that differs between objects). The next change shows the number again.
+pub(crate) fn show_text(ui: &mut Ui, field: NodeId, text: &str) -> Result<(), Error> {
+    ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text)?;
+    ui.set(field, atoms::VALUE_TEXT, text)
+}
+
 impl Widgets {
     /// Change the value from the user: round, show, send `on-change` if it changed.
     fn set_number(&mut self, ui: &mut Ui, field: NodeId, v: f64) -> Result<(), Error> {

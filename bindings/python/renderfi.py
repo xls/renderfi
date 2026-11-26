@@ -231,6 +231,8 @@ class RfPropertyDesc(ctypes.Structure):
         ("keywordsLength", ctypes.c_size_t),
         ("doc", ctypes.POINTER(ctypes.c_char)),
         ("docLength", ctypes.c_size_t),
+        ("category", ctypes.POINTER(ctypes.c_char)),
+        ("categoryLength", ctypes.c_size_t),
     ]
 
 
@@ -385,6 +387,7 @@ class RfPropertyInfo(ctypes.Structure):
         ("pEnumValues", ctypes.POINTER(RfAtom)),
         ("enumValueCount", ctypes.c_uint32),
         ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("category", RfAtom),
     ]
 
 

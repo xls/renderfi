@@ -288,6 +288,8 @@ typedef struct RfPropertyDesc {
     size_t keywordsLength;
     const char* doc; /* Shown in docs and tools. */
     size_t docLength;
+    const char* category; /* Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none. */
+    size_t categoryLength;
 } RfPropertyDesc;
 
 /* A new node type for markup (a widget): new properties plus new defaults for the base type's properties. */
@@ -443,6 +445,7 @@ typedef struct RfPropertyInfo {
     const RfAtom* pEnumValues; /* Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL. */
     uint32_t enumValueCount;
     const char* doc; /* NUL terminated UTF-8, valid for the context's lifetime. */
+    RfAtom category; /* The group the property belongs to in tools ('Layout', 'Text'...), or 0. */
 } RfPropertyInfo;
 
 /* Headless rendering into a PNG file. */

@@ -18,6 +18,8 @@
 #   callback <Name> -> <c-type> "doc" / in|out|inout <c-type> <name> [len=<p>] [optional] "doc" / end
 #       a function pointer type the app implements; usable as a struct field after it
 #   type <name> [: <base>] "doc" / prop <name> <kind> <default> [flags=a,b] "doc" / end
+#       a line `category <Name>` puts the props after it in that group (tools such as a
+#       property grid show one section per category)
 #
 # Thread annotations:
 #   free   callable from any thread at any time, never queued
@@ -241,6 +243,8 @@ struct RfPropertyDesc "A new property of a type made with rfRegisterType."
   size_t keywordsLength ""
   const char* doc "Shown in docs and tools."
   size_t docLength ""
+  const char* category "Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none."
+  size_t categoryLength ""
 end
 
 struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node type for markup (a widget): new properties plus new defaults for the base type's properties."
@@ -413,6 +417,7 @@ struct RfPropertyInfo stype=RF_STRUCTURE_TYPE_PROPERTY_INFO "Reflection data of 
   const RfAtom* pEnumValues "Allowed atoms for RF_VALUE_TYPE_ATOM properties, else NULL."
   uint32_t enumValueCount ""
   const char* doc "NUL terminated UTF-8, valid for the context's lifetime."
+  RfAtom category "The group the property belongs to in tools ('Layout', 'Text'...), or 0."
 end
 
 struct RfRenderToPngInfo stype=RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO "Headless rendering into a PNG file."
@@ -882,6 +887,7 @@ end
 # ---------------------------------------------------------------------------
 
 type node "Base of every UI node: CSS box model + flexbox."
+  category Layout
   prop display enum(flex|block|grid|none|inline|inline-block|inline-flex) flex flags=layout "How the node lays out its children: flex (default), block (HTML normal flow), grid (CSS grid), none (removed from layout and painting). inline-block and inline lay out like block, inline-flex like flex. Inline flow exists only inside a text node: every child of a text node that is not a span flows in the text like a word, whatever its display is."
   prop position enum(relative|absolute) relative flags=layout ""
   prop left length auto flags=layout,animatable "Inset for absolute positioning."
@@ -896,6 +902,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop max-height length auto flags=layout,animatable ""
   prop margin edges 0 flags=layout,animatable "top right bottom left"
   prop padding edges 0 flags=layout,animatable "top right bottom left"
+  category Flex
   prop flex-direction enum(row|column|row-reverse|column-reverse) row flags=layout ""
   prop flex-wrap enum(nowrap|wrap) nowrap flags=layout ""
   prop justify-content enum(flex-start|flex-end|center|space-between|space-around|space-evenly) flex-start flags=layout ""
@@ -906,6 +913,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop flex-shrink float 1 flags=layout,animatable ""
   prop flex-basis length auto flags=layout,animatable ""
   prop gap float 0 flags=layout,animatable "Space between children (flex items, grid tracks)."
+  category Grid
   prop grid-template-columns string "" flags=layout "Grid columns, e.g. '200px 1fr', 'repeat(3, 1fr)', 'minmax(100px, 1fr) auto'."
   prop grid-template-rows string "" flags=layout "Grid rows, same syntax as grid-template-columns."
   prop grid-auto-columns string "auto" flags=layout "Size of implicit columns."
@@ -915,7 +923,9 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop grid-row string "auto" flags=layout "Grid lines of an item, like grid-column."
   prop justify-items enum(stretch|flex-start|flex-end|center) stretch flags=layout "Inline-axis alignment of grid items."
   prop justify-self enum(auto|stretch|flex-start|flex-end|center) auto flags=layout "Inline-axis alignment of one grid item."
+  category Layout
   prop overflow enum(visible|hidden|scroll) visible flags=layout,paint "hidden and scroll clip the children."
+  category Appearance
   prop background-color color #00000000 flags=paint,animatable ""
   prop background-gradient-to color #00000000 flags=paint,animatable "When set, background is a vertical gradient from background-color."
   prop border-width float 0 flags=layout,animatable ""
@@ -925,6 +935,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop opacity float 1 flags=paint,animatable ""
   prop transform string "" flags=paint,animatable "CSS transform: up to four of translate(x[, y]), translateX, translateY (px or % of the node's own size), rotate(angle) (deg, rad, turn), scale(s[, sy]), scaleX, scaleY, e.g. 'translate(0, -4px) rotate(45deg) scale(1.1)'. Changes painting and hit testing, never layout. 'none' removes it. matrix, skew and 3D functions are not supported."
   prop transform-origin string "" flags=paint "The point a transform turns and scales around: one or two of left, center, right, top, bottom, a length or a percentage of the node's size, e.g. 'top left' or '0 50%'. Default: the center."
+  category Text
   prop color color #e6e6e6 flags=paint,inherited,animatable "Text color."
   prop font-size float 13 flags=layout,inherited,animatable "Pixels."
   prop font-weight enum(normal|bold) normal flags=layout,inherited ""
@@ -935,14 +946,18 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop font-smooth enum(auto|subpixel|grayscale|none) auto flags=paint,inherited "How text edges are smoothed. auto: subpixel (LCD) when the screen's stripe order is known, the scale is below 2 and the text is opaque, else grayscale. subpixel: LCD at any scale. none: on/off pixels. LCD text always falls back to grayscale on a target that is not opaque."
   prop text-rendering enum(auto|optimizeLegibility|geometricPrecision|optimizeSpeed) auto flags=paint,inherited "auto, optimizeLegibility: glyphs are fitted to the pixel rows (light hinting), which is crisp. geometricPrecision: no hinting, for text that is animated or zoomed. optimizeSpeed: hinting, never LCD."
   prop vertical-align enum(baseline|middle|top|bottom) baseline flags=layout "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."
+  category Identity
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
+  category Behavior
   prop cursor enum(default|pointer|text|move|ew-resize|ns-resize|grab|grabbing|not-allowed|crosshair) default flags=inherited "Mouse cursor shown over the node."
   prop pointer-events enum(auto|none) auto flags= "none: the node and its children ignore the pointer."
   prop disabled bool false flags=paint "Disabled nodes get no input and match :disabled."
   prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."
+  category Animation
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
+  category Accessibility
   prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
@@ -950,7 +965,9 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop level int 0 flags= "Accessible level of a tree item: 1 for a top-level item. 0: not set."
   prop expanded enum(none|true|false) none flags= "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."
   prop selected bool false flags= "Accessible state: the item is selected (tree items, list options)."
+  category Behavior
   prop focusable bool false flags= "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."
+  category Events
   prop on-click string "" flags= "Action name sent when the node (or a child without its own handler) is clicked."
   prop on-press string "" flags= "Action name sent when a pointer button goes down on the node."
   prop on-release string "" flags= "Action name sent when a pointer button goes up on the node."

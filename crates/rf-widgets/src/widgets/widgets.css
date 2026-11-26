@@ -106,3 +106,35 @@ tree-toggle:hover { color: var(--fg, #d8dbe0); opacity: 1 }
 tree-drop-line { border-radius: 1; background-color: var(--accent, #4a8cff) }
 tree-rename { height: 18; padding: 0 4; justify-content: center; overflow: hidden; border-radius: 3; border-width: 1;
               border-color: var(--accent, #4a8cff); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0) }
+
+/* property-grid */
+property-grid { padding: 6; gap: 4 }
+prop-search { height: 22; padding: 0 6; border-radius: 3; background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44);
+              justify-content: center; overflow: hidden }
+prop-search:hover, prop-search:focus { border-color: var(--accent, #4a8cff) }
+prop-category { height: 24; padding: 0 8 0 4; gap: 4; border-radius: 3; background-color: var(--header, #2f3238); font-weight: bold }
+prop-category:focus { background-color: var(--button-hover, #454953) }
+.prop-twirl { width: 14; height: 14; flex-shrink: 0; color: var(--muted, #9aa0aa); transition: transform 180ms ease-in-out }
+.closed > .prop-twirl { transform: rotate(-90deg) }
+/* categories and groups slide open and shut: height animates to and from auto */
+prop-body { padding: 4 6 4 8; gap: 4; transition: height 200ms ease-in-out, padding 200ms ease-in-out, opacity 160ms ease-out }
+prop-body.closed { height: 0; padding: 0 6 0 8; opacity: 0; pointer-events: none }
+prop-body.nested { padding: 0 0 0 14 }
+prop-row { gap: 4 }
+prop-row.group { gap: 2; border-radius: 3; cursor: pointer }
+prop-row.group:hover, prop-row.group:focus { background-color: var(--button, #383b42) }
+prop-label { width: 36%; max-width: 150; color: var(--muted, #9aa0aa) }
+prop-row.group > prop-label { width: auto; max-width: 100%; flex-grow: 1; color: var(--fg, #d8dbe0) }
+prop-row.mixed > prop-label { font-style: normal }
+prop-cells { gap: 4 }
+prop-cells > number-field, prop-cells > slider, prop-cells > select, prop-cells > color-picker, prop-cells > .prop-input { flex-grow: 1; flex-basis: 0; min-width: 0 }
+.prop-input { height: 20; padding: 0 6; border-radius: 4; background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44);
+              justify-content: center; cursor: text; overflow: hidden }
+.prop-input:hover, .prop-input:focus { border-color: var(--accent, #4a8cff) }
+.prop-browse { width: 22; height: 20; flex-shrink: 0; justify-content: center; border-radius: 4; background-color: var(--button, #383b42) }
+.prop-browse:hover { background-color: var(--button-hover, #454953) }
+prop-row.read-only > prop-cells { opacity: 0.55 }
+/* a value that differs between the objects */
+slider.mixed slider-fill, slider.mixed slider-thumb { opacity: 0.35 }
+color-picker.mixed color-swatch { opacity: 0.25 }
+checkbox.mixed check-box { background-color: var(--muted, #9aa0aa); border-color: var(--muted, #9aa0aa) }

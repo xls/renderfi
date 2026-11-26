@@ -368,6 +368,9 @@ pub struct RfPropertyDesc {
     /// Shown in docs and tools.
     pub doc: *const c_char,
     pub docLength: usize,
+    /// Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none.
+    pub category: *const c_char,
+    pub categoryLength: usize,
 }
 
 /// A new node type for markup (a widget): new properties plus new defaults for the base type's properties.
@@ -583,6 +586,8 @@ pub struct RfPropertyInfo {
     pub enumValueCount: u32,
     /// NUL terminated UTF-8, valid for the context's lifetime.
     pub doc: *const c_char,
+    /// The group the property belongs to in tools ('Layout', 'Text'...), or 0.
+    pub category: RfAtom,
 }
 
 /// Headless rendering into a PNG file.

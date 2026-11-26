@@ -241,6 +241,7 @@ impl Context {
                 default: value.clone(),
                 flags: p.flags,
                 doc: p.doc.to_string(),
+                category: self.atom_name(p.category).map(|s| s.to_string()).unwrap_or_default(),
             });
         }
         self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })

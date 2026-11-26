@@ -68,6 +68,7 @@ pub mod check;
 pub mod color;
 pub mod menu;
 pub mod number;
+pub mod property_grid;
 pub mod select;
 pub mod ruler;
 pub mod shortcut;
@@ -100,6 +101,14 @@ pub(crate) mod action {
     pub const KEY: &str = "widget:key";
     /// `on-hover` of the widgets with a tooltip.
     pub const TIP: &str = "widget:tip";
+    // property-grid: its headers and group rows (click), and the `on-change` of its editors.
+    // Every name of the grid starts with this one.
+    pub const PROP: &str = "widget:prop";
+    pub const PROP_SEARCH: &str = "widget:prop-search";
+    pub const PROP_BROWSE: &str = "widget:prop-browse";
+    pub const PROP_COPY: &str = "widget:prop-copy";
+    pub const PROP_PASTE: &str = "widget:prop-paste";
+    pub const PROP_RESET: &str = "widget:prop-reset";
 }
 
 /// Every action with this prefix belongs to [`Widgets::handle`].
@@ -253,6 +262,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
+    property_grid::register(ctx)?; // property-grid
     tree_view::register(ctx)
 }
 
@@ -267,6 +277,8 @@ pub(crate) enum WidgetKind {
     Color,
     Ruler,
     Tree,
+    /// A property-grid: its rows follow its schema (see property_grid).
+    Grid,
 }
 
 /// Type ids and property atoms, looked up once.
@@ -313,6 +325,7 @@ pub(crate) struct Names {
     pub tooltip_key: Atom,
     pub shortcut: Atom,
     pub tree: tree_view::TreeNames,
+    pub grid: property_grid::GridNames,
 }
 
 impl Names {
@@ -361,6 +374,7 @@ impl Names {
             tooltip_key: a("tooltip-key"),
             shortcut: a("shortcut"),
             tree: tree_view::TreeNames::new(ui)?,
+            grid: property_grid::GridNames::new(ui)?,
         })
     }
 
@@ -375,6 +389,7 @@ impl Names {
             t if t == self.color => WidgetKind::Color,
             t if t == self.ruler => WidgetKind::Ruler,
             t if t == self.tree.view => WidgetKind::Tree,
+            t if t == self.grid.grid => WidgetKind::Grid,
             _ => return None,
         })
     }
@@ -433,6 +448,10 @@ pub struct Widgets {
     pub(crate) trees: Vec<tree_view::TreeView>,
     /// The tree-view whose row is being renamed.
     pub(crate) rename: Option<NodeId>,
+    /// The property grids: their rows and values.
+    pub(crate) grids: Vec<property_grid::PropertyGrid>,
+    /// The change a user is making in a property grid (a drag, typing).
+    pub(crate) gesture: property_grid::Gesture,
 }
 
 impl Widgets {
@@ -451,6 +470,8 @@ impl Widgets {
             rulers: Vec::new(),
             trees: Vec::new(),
             rename: None,
+            grids: Vec::new(),
+            gesture: Default::default(),
         };
         w.sync_all(ui);
         Ok(w)
@@ -467,6 +488,12 @@ impl Widgets {
             Input::PointerDown { .. } => {
                 self.suppress = None;
                 self.tooltip_block(ui);
+                self.gesture.pointer_down = true;
+            }
+            // Up and Down while typing in a property grid: the row above or below
+            Input::Key { key, pressed: true, mods } if self.grid_edit_key(ui, key, *mods) => {
+                self.grid_after_input(ui);
+                return std::mem::take(&mut self.out);
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.edit.is_some() || self.rename.is_some() => {
                 // the core would only stop editing: throw the typed text away
@@ -483,10 +510,26 @@ impl Widgets {
             }
             _ => {}
         }
+        // what the property grids need to know about the event
+        let (up, menu_at) = match event {
+            Input::PointerUp { .. } => (true, None),
+            Input::PointerDown { x, y, button: renderfi::PointerButton::Secondary, .. } => (false, Some((x, y))),
+            Input::Key { key: Key::Escape, pressed: true, .. } => {
+                self.grid_escape(ui);
+                (false, None)
+            }
+            _ => (false, None),
+        };
         let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
         // a click elsewhere or Tab ends typing in a number-field or a rename
         self.edit_ended(ui);
         self.rename_ended(ui);
+        if let Some((x, y)) = menu_at {
+            let r = self.grid_context_menu(ui, x, y);
+            debug_assert!(r.is_ok(), "property-grid menu: {r:?}");
+        }
+        self.gesture.pointer_down &= !up;
+        self.grid_after_input(ui);
         rest.append(&mut self.out);
         rest
     }
@@ -546,6 +589,7 @@ impl Widgets {
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
             (action::TREE, _) => self.tree_pointer(ui, a),
             (action::TREE_RENAME, "submit") => self.commit_rename(ui),
+            (name, _) if name.starts_with(action::PROP) => self.grid_action(ui, a),
             _ => Ok(()),
         };
         debug_assert!(r.is_ok(), "widget action {}/{}: {r:?}", a.name, a.event);
@@ -576,6 +620,10 @@ impl Widgets {
         if self.popup.as_ref().is_some_and(|p| inside(ui, node, p.node)) {
             return self.popup_key(ui, key);
         }
+        // property-grid: Up and Down go from row to row, also from inside an editor
+        if let Some(used) = self.grid_key(ui, ui.focused().unwrap_or(node), key, mods) {
+            return used;
+        }
         let Some((node, kind)) = self.n.widget_of(ui, node) else { return false };
         let enter = matches!(key, Key::Enter | Key::Char(' '));
         let r = match kind {
@@ -587,7 +635,7 @@ impl Widgets {
             WidgetKind::Number => self.number_key(ui, node, key),
             WidgetKind::Ruler => self.ruler_key(ui, node, key),
             WidgetKind::Tree => self.tree_key(ui, node, key, mods),
-            WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color => Ok(false),
+            WidgetKind::Menu | WidgetKind::Check | WidgetKind::Color | WidgetKind::Grid => Ok(false),
         };
         r.unwrap_or(false)
     }
@@ -599,7 +647,11 @@ impl Widgets {
 
     /// Queue an action named by the handler property `prop` of `node`.
     pub(crate) fn emit(&mut self, ui: &Ui, node: NodeId, prop: Atom, event: &'static str) {
-        self.out.extend(action_for(ui, node, prop, event));
+        match action_for(ui, node, prop, event) {
+            // an editor or a menu item of a property grid: the grid turns it into its own event
+            Some(a) if a.name.starts_with(action::PROP) => self.gesture.inbox.push(a),
+            a => self.out.extend(a),
+        }
     }
 
     // ---- frames -----------------------------------------------------------
@@ -617,6 +669,7 @@ impl Widgets {
         self.place_popup(ui);
         changed |= self.rulers_frame(ui);
         changed |= self.trees_frame(ui);
+        changed |= self.grids_frame(ui);
         changed |= self.edit_ended(ui);
         changed |= self.rename_ended(ui);
         self.tooltip_frame(ui);
@@ -658,6 +711,8 @@ impl Widgets {
         self.rulers = widgets.iter().filter(|w| w.1 == WidgetKind::Ruler).map(|w| w.0).collect();
         let trees: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Tree).map(|w| w.0).collect();
         self.find_trees(ui, &trees);
+        let grids: Vec<NodeId> = widgets.iter().filter(|w| w.1 == WidgetKind::Grid).map(|w| w.0).collect();
+        self.find_grids(ui, &grids);
         for (node, kind) in widgets {
             let r = parts::sync(ui, &self.n, node, kind);
             debug_assert!(r.is_ok(), "sync {kind:?}: {r:?}");

@@ -27,6 +27,7 @@ mod input;
 mod images;
 mod markup;
 pub mod native;
+pub mod schema;
 mod targets;
 mod vectors;
 
@@ -93,6 +94,8 @@ pub struct Ui {
     rendered: Option<(u64, u64, u64, u32, u32)>,
     /// Native widget types and instances (native.rs).
     native: std::cell::RefCell<native::NativeStore>,
+    /// Property schemas by name (schema.rs).
+    schemas: schema::Schemas,
 }
 
 impl Ui {
@@ -127,6 +130,7 @@ impl Ui {
             started: std::time::Instant::now(),
             rendered: None,
             native: Default::default(),
+            schemas: Default::default(),
         };
         #[cfg(feature = "default-fonts")]
         ui.load_default_fonts();

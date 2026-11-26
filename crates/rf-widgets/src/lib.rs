@@ -10,7 +10,8 @@
 //! - [`Widgets`]: form and editor widgets: [`select`], [`menu`]s and
 //!   context menus, [`check`]box and toggle, [`slider`], [`number`] field
 //!   (Blender style), [`color`] picker, tooltips and `button`, and the
-//!   [`tree_view`] outliner (100,000 items stay fast).
+//!   [`tree_view`] outliner (100,000 items stay fast), and the
+//!   [`property_grid`] inspector.
 //!   See the [`widgets`] module for how to use them.
 //! - [`nodegraph`]: a node editor written as a native widget (it draws and
 //!   handles input itself; see `renderfi::native`).
@@ -20,4 +21,4 @@ pub mod nodegraph;
 pub mod tree;
 pub mod widgets;
 
-pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, ruler, select, shortcut, slider, snap, tree_view};
+pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, property_grid, register, ruler, select, shortcut, slider, snap, tree_view};
