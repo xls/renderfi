@@ -24,9 +24,13 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | group | functions |
 |---|---|
 | context | `rfCreateContext`, `rfDestroyContext`, `rfGetApiVersion`, `rfGetSchemaJson` |
+| loaders | `rfGetProcAddress` (any function by name), `rfEnumerateExtensions` (none yet) |
 | names | `rfIntern`, `rfGetAtomName` (atoms are interned strings: types and properties are named by atoms) |
-| reflection | `rfEnumerateTypes`, `rfFindType`, `rfGetTypeInfo`, `rfGetPropertyInfo` |
+| reflection | `rfEnumerateTypes`, `rfFindType`, `rfGetTypeInfo`, `rfGetPropertyInfo`, `rfGetEventInfo` (the events a type sends, with their handler property and payload) |
 | tree | `rfCreateNode`, `rfDestroyNode`, `rfAppendChild`, `rfInsertChild`, `rfDetachNode`, `rfSetRoot` |
+| tree reads | `rfGetRoot`, `rfGetParent`, `rfGetFirstChild`, `rfGetLastChild`, `rfGetNextSibling`, `rfGetPreviousSibling`, `rfGetChildCount`, `rfGetChildren`, `rfGetNodeType`, `rfGetNodeById`, `rfQuerySelector`, `rfQuerySelectorAll`, `rfHitTest`, `rfGetNodeBox`, `rfGetComputedValue`, `rfGetText`, `rfGetTextContent` |
+| batches | `rfApplyCommands`: many creates, moves and property changes in one call |
+| node life-cycle | `rfSetNodeUserData`, `rfGetNodeUserData`, `rfSetNodesDestroyedCallback` (for script hosts) |
 | properties | `rfSetProperty` (a null-typed value resets it), `rfGetProperty` |
 | markup and style | `rfLoadMarkup`, `rfSetStylesheet`, `rfSetLanguageText`, `rfAddSvg` |
 | files ([assets](assets.md#c-and-c)) | `rfSetAssetBundle` (an archive from `rf-bundle pack`, also as a C array), `rfSetAssetDirectory`, `rfLoadMarkupFile`, `rfSetStylesheetFile`, `rfLoadLanguageFile`, `rfAssetsPending`; `RF_ACTION_LOAD` / `RF_ACTION_ERROR` actions |
@@ -44,7 +48,6 @@ What it does **not** have yet:
 
 - The widgets and docking (`select`, `slider`, `dock`...) are Rust crates. They are not registered in a C context. You can register **your own** widget types with `rfRegisterType`.
 - A window and a GPU renderer. From C you render to a PNG, or you take over drawing in your host. A native window comes from the host app.
-- A way to find a node by `id`. Markup gives you only the root handle. Keep the handles of nodes you create with `rfCreateNode`, or use `RfAction.node` and `RfAction.target`, which name the nodes that were hit.
 - Classes have no function of their own: `rfSetProperty(ctx, node, atom("class"), "a b")`.
 
 Everything else is generic. Any node type and property in [markup](markup.md) and [CSS](css.md) works from C.
@@ -61,7 +64,19 @@ Every function says which thread may call it:
 
 `rfBeginTransaction` and `rfCommitTransaction` group a thread's changes. They apply together, so no frame shows half a panel. A node handle is valid at once, even if its creation is queued.
 
-Result codes: `RF_SUCCESS` 0, `RF_INCOMPLETE` 1, `RF_QUEUED` 2, `RF_EMPTY` 3 (no more actions) are not errors. Negative values are errors:
+Functions marked `read` in the spec (the header says `[thread: owner, read]`) change nothing: the tree reads, reflection, `rfGetProperty`, the dumps. Inspectors and test drivers can call them at any time on their thread.
+
+**Re-entrancy.** While a callback of the engine runs (a native widget's callbacks, the destroy callback), the engine is in use:
+
+| what the callback calls | result |
+|---|---|
+| functions marked `free` (`rfIntern`, reflection, tracing) | work |
+| `rfSetNodeUserData`, `rfGetNodeUserData` | work |
+| the `rfWidget*`, `rfPaint*`, `rfAccess*`, `rfChildren*`, `rfTextLayout*` functions of the callback's handles | work |
+| functions marked `any` (`rfSetProperty`, `rfCreateNode`, `rfApplyCommands`...) | queued for the next frame (`RF_QUEUED`) |
+| other `owner` functions (`rfUpdate`, `rfInput`, tree reads...) | `RF_ERROR_BUSY` |
+
+Result codes: `RF_SUCCESS` 0, `RF_INCOMPLETE` 1, `RF_QUEUED` 2, `RF_EMPTY` 3 (no more actions, or no such node) are not errors. Negative values are errors:
 
 | code | meaning |
 |---|---|
@@ -90,7 +105,7 @@ Result codes: `RF_SUCCESS` 0, `RF_INCOMPLETE` 1, `RF_QUEUED` 2, `RF_EMPTY` 3 (no
 
 A string value is converted like CSS text. So the easy way to set any property is a string: `"12"`, `"#ffa040"`, `"column"`, `"calc(100% - 8px)"`. Typed values are for speed.
 
-**Input and actions.** `rfInput` takes an `RfInputEvent` (`type`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `text`, `data`). Call `rfUpdate` first, so there is a layout to hit.
+**Input and actions.** `rfInput` takes an `RfInputEvent` (`sType`, `type`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `text`, `data`). Call `rfUpdate` first, so there is a layout to hit. The fields `pointerKind` (mouse, pen, touch), `pointerId`, `pressure`, `tiltX`, `tiltY` and `timestampNs` (nanoseconds on a monotonic clock) are there for touch, pen and latency work; fill them when you know them, the engine does not use them yet.
 Drags from other apps are input too: `RF_INPUT_DROP_ENTER` (`text`: the offered MIME types, one per line), `RF_INPUT_DROP_MOVE`, `RF_INPUT_DROP_LEAVE` and `RF_INPUT_DROP` (`text`: the MIME type, `data` + `dataLength`: the bytes). After each enter and move, `rfAcceptDrop` gives the MIME type the node under the pointer takes: accept the window's drag in it, or refuse on `RF_EMPTY`. `RF_INPUT_POINTER_CANCEL` tells the UI that the system took the pointer (a drag out of the window started).
 Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfAction`: `event`, `name` + `nameLength`, `node`, `target`, `x`, `y`, `dx`, `dy`, `button`, `key`, `character`, `modifiers`, `payload` (what a native widget sent, or for `RF_ACTION_DROP` the file paths, the text or a dropped image's name). See [the actions model](markup.md#events-and-actions).
 
@@ -102,10 +117,19 @@ Actions come out of `rfNextAction` one by one (`RF_EMPTY` when done) as `RfActio
 | the MIME type from `rfAcceptDrop` | the next `rfAcceptDrop` call |
 | text from `rfDumpTree` and `rfDumpAccessibility` | the next dump call |
 | text from `rfGetLastError` | the next failing call |
-| `rfGetAtomName`, `RfTypeInfo.doc`, `RfPropertyInfo.doc`, `rfGetSchemaJson` | the context (or process) lifetime |
+| text from `rfGetText` and `rfGetTextContent` | the next call of either |
+| `rfGetComputedValue` string data | the next `rfGetComputedValue` call |
+| `RfDestroyedNode` array of the destroy callback | the end of the callback |
+| `rfGetAtomName`, `RfTypeInfo.doc`, `RfPropertyInfo.doc`, `RfEventInfo.doc`, `rfGetSchemaJson` | the context (or process) lifetime |
 | `rfGetProperty` string data | the node changes |
 
-**Versioning** follows Vulkan: `RF_MAKE_API_VERSION(major, minor, patch)`. A context accepts callers written for the same major version and an older or equal minor version.
+**Structs that can grow** start with `sType` and `pNext` (Vulkan style). Zero a struct you give to the library and set its `sType`: the library refuses one with a wrong `sType` (`RF_ERROR_INVALID_ARGUMENT`). Structs the library fills come back with `sType` set and `pNext` NULL. In C++ `rf::init<RfInputEvent>()` makes a zeroed struct with its `sType`; in Python the constructor sets it (but the elements of a ctypes array are not constructed: set their `sType` yourself).
+
+**Enums.** Values from `RF_EXTENSION_ENUM_BASE` (1000000000) up are kept for extensions. A newer library may return enum values (an action event, an `sType`) that your code does not know: skip them, never fail.
+
+**Versioning** follows Vulkan: `RF_MAKE_VERSION(major, minor, patch)`; `RF_HEADER_VERSION` is the version of the header you compile against, `rfGetApiVersion()` the version of the library. A context accepts callers written for the same major version and an older or equal minor version. While the major version is 0, the minor version must be the same: 0.2 breaks callers of 0.1. `spec/renderfi.abi` records every struct size and offset, enum value and function signature; `spec/ABI-CHANGES.md` says what each version changed. CI fails when the ABI changes without a new version and a note.
+
+**Loaders.** `rfGetProcAddress("rfCreateContext", 15)` returns any function of the library by name (cast it to its `PFN_rfCreateContext` type), for bindings that open the library at run time. `rfEnumerateExtensions` lists the extensions (none yet).
 
 ## C
 
@@ -177,6 +201,7 @@ static int click(RfContext ctx, RfNode node, const char* expect, int* found) {
     CHECK(rfGetLayout(ctx, node, &r));
 
     RfInputEvent e; memset(&e, 0, sizeof e);
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT; /* every struct with an sType must have it set */
     e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
     e.type = RF_INPUT_POINTER_MOVE; CHECK(rfInput(ctx, &e));
     e.type = RF_INPUT_POINTER_DOWN; e.button = 0; CHECK(rfInput(ctx, &e));
@@ -209,6 +234,7 @@ static int drop_files(RfContext ctx, RfNode root, int* dropped) {
     CHECK(rfGetLayout(ctx, zone, &r));
 
     RfInputEvent e; memset(&e, 0, sizeof e);
+    e.sType = RF_STRUCTURE_TYPE_INPUT_EVENT;
     e.x = r.x + r.width / 2; e.y = r.y + r.height / 2;
     const char* offered = "text/uri-list\ntext/plain"; /* the offered MIME types, one per line */
     e.type = RF_INPUT_DROP_ENTER; e.text = offered; e.textLength = strlen(offered);
@@ -296,6 +322,7 @@ static int load_image_file(RfContext ctx, const char* name, const char* path) {
    base type (size, look, a drag handler) and a role. Its events come back as actions. */
 static int register_knob(RfContext ctx) {
     RfPropertyDesc props[1]; memset(props, 0, sizeof props);
+    props[0].sType = RF_STRUCTURE_TYPE_PROPERTY_DESC;
     props[0].name = "value"; props[0].nameLength = 5;
     props[0].valueType = RF_VALUE_TYPE_FLOAT;
     props[0].flags = RF_PROPERTY_PAINT_BIT;
@@ -368,6 +395,116 @@ static int traced_frames(RfContext ctx, const char* path) {
 - `rfTraceSave` writes what was recorded in the last 30 seconds. A name ending in `.json` gives Chrome trace events: open the file in [ui.perfetto.dev](https://ui.perfetto.dev). Any other name gives a capture that the renderfi profiler viewer loads (Load in its toolbar).
 - In an app built on the Rust crates, the viewer (Ctrl+Shift+P) shows the zones of C code live, on the lane of the thread that made them.
 
+### Reading the tree
+
+Markup gives you only the root, but the whole tree can be read back: walk it (`rfGetParent`, `rfGetFirstChild`, `rfGetNextSibling`, `rfGetChildren`...), find nodes (`rfGetNodeById`, `rfQuerySelector`, `rfQuerySelectorAll` with CSS selectors, `rfHitTest` at a point), and ask about them (`rfGetNodeType`, `rfGetNodeBox`, `rfGetComputedValue`, `rfGetText`, `rfGetTextContent`). These are owner-thread reads. A node that is not there (no parent, no next sibling, no match) comes back as node 0 with `RF_EMPTY`.
+
+```c
+// from: examples/c/guide.c#c-tree
+/* Read the tree back: walk it, find nodes by id or CSS selector, hit test, and read boxes,
+   computed values and text. A node that is not there is node 0 with RF_EMPTY. */
+static int print_tree(RfContext ctx, RfNode node, int depth) {
+    RfTypeId type;
+    RfTypeInfo info;
+    const char* name; size_t nameLength;
+    CHECK(rfGetNodeType(ctx, node, &type));
+    CHECK(rfGetTypeInfo(ctx, type, &info));
+    CHECK(rfGetAtomName(ctx, info.name, &name, &nameLength));
+    printf("%*s%.*s\n", depth * 2, "", (int)nameLength, name);
+    RfNode child;
+    for (RfResult r = rfGetFirstChild(ctx, node, &child); r == RF_SUCCESS; r = rfGetNextSibling(ctx, child, &child))
+        if (print_tree(ctx, child, depth + 1)) return 1;
+    return 0;
+}
+
+static int read_tree(RfContext ctx, RfNode root, uint32_t* rowCount) {
+    CHECK(rfUpdate(ctx, 480, 300)); /* boxes, hits and computed values come from the last update */
+    if (print_tree(ctx, root, 0)) return 1;
+
+    RfNode rows[8]; uint32_t count = 8;
+    const char* selector = "repeat > text";
+    CHECK(rfQuerySelectorAll(ctx, 0, selector, strlen(selector), &count, rows)); /* RF_INCOMPLETE: the array was too small */
+    for (uint32_t i = 0; i < count; i++) {
+        const char* text; size_t length;
+        CHECK(rfGetText(ctx, rows[i], &text, &length)); /* valid until the next rfGetText */
+        printf("row %u: %.*s\n", (unsigned)i, (int)length, text);
+    }
+    *rowCount = count;
+    if (count == 0) return 1;
+
+    RfNodeBox box; /* output structs come back with sType set */
+    CHECK(rfGetNodeBox(ctx, rows[0], &box));
+    RfNode hit;
+    CHECK(rfHitTest(ctx, box.borderBox.x + 1, box.borderBox.y + 1, &hit));
+    RfValue color;
+    CHECK(rfGetComputedValue(ctx, rows[0], atom(ctx, "color"), &color)); /* inherited from the root's style */
+    printf("row 0 at %.0f,%.0f: hit %s, color %08x\n", box.borderBox.x, box.borderBox.y, hit == rows[0] ? "the row" : "another node", (unsigned)color.integer);
+    return 0;
+}
+```
+
+`RfNodeBox` has the border box and the content box in layout coordinates, and `screenBox` and `toScreen`: where the node is drawn after scrolling and CSS transforms. `rfGetComputedValue` gives the value after the stylesheets, inheritance and running transitions.
+
+### Script hosts: user data and the destroy callback
+
+A host for a scripting language keeps one object per node. `rfSetNodeUserData` stores a pointer-sized value with a node; `rfSetNodesDestroyedCallback` sets the one callback of the context that gets every destroyed node with its user data, in a batch at the end of `rfUpdate` (and in `rfDestroyContext` for the nodes that still have user data). A garbage-collected host drops its wrapper there. The user data is cleared when the node goes, and the handle stays invalid forever.
+
+```c
+// from: examples/c/guide.c#c-life
+/* A script host keeps one object per node: it stores a pointer as the node's user data and frees it in
+   the destroy callback, which gets the destroyed nodes in a batch at the end of rfUpdate. */
+static void RF_CALL nodes_destroyed(void* userData, const RfDestroyedNode* nodes, uint32_t count) {
+    int* freed = (int*)userData;
+    for (uint32_t i = 0; i < count; i++) {
+        if (nodes[i].userData) { free(nodes[i].userData); (*freed)++; }
+    }
+    /* here thread=free functions and the user data functions work; owner calls return RF_ERROR_BUSY */
+}
+
+static int life_cycle(RfContext ctx, RfNode parent, int* freed) {
+    CHECK(rfSetNodesDestroyedCallback(ctx, nodes_destroyed, freed)); /* one per context */
+    RfNode node;
+    CHECK(rfCreateNode(ctx, atom(ctx, "box"), &node));
+    CHECK(rfAppendChild(ctx, parent, node));
+    CHECK(rfSetNodeUserData(ctx, node, malloc(64))); /* your wrapper object */
+    void* wrapper;
+    CHECK(rfGetNodeUserData(ctx, node, &wrapper));
+    CHECK(rfDestroyNode(ctx, parent)); /* the subtree goes, our node with it */
+    CHECK(rfUpdate(ctx, 480, 300)); /* the callback runs here */
+    return wrapper ? 0 : 1;
+}
+```
+
+### Batches
+
+Every call across the boundary costs: a few nanoseconds from C, about a microsecond from Python's ctypes. `rfApplyCommands` takes an array of `RfCommand` (create, destroy, append, insert, detach, set root, set property) and applies it as one transaction. A command names a node made earlier in the same batch with `nodeRef` or `otherRef` (its index + 1), so a whole subtree is one call. Bad commands are refused before anything changes; on the owner thread, a command that fails stops the batch and `rfGetLastError` names it.
+
+```c
+// from: examples/c/guide.c#c-batch
+/* Many changes in one call: an array of commands, applied as one transaction. A command can name a
+   node made by an earlier CREATE_NODE command of the batch: nodeRef or otherRef = its index + 1. */
+static int add_label(RfContext ctx, RfNode parent, RfNode* label) {
+    RfCommand cmds[3]; memset(cmds, 0, sizeof cmds);
+    for (int i = 0; i < 3; i++) cmds[i].sType = RF_STRUCTURE_TYPE_COMMAND;
+    cmds[0].type = RF_COMMAND_CREATE_NODE; cmds[0].name = atom(ctx, "text");
+    cmds[1].type = RF_COMMAND_SET_PROPERTY; cmds[1].nodeRef = 1; cmds[1].name = atom(ctx, "text");
+    cmds[1].value = string_value("added in a batch");
+    cmds[2].type = RF_COMMAND_APPEND_CHILD; cmds[2].node = parent; cmds[2].otherRef = 1;
+    RfNode made[3];
+    CHECK(rfApplyCommands(ctx, cmds, 3, made)); /* made[0] is the new text node */
+    *label = made[0];
+    return 0;
+}
+```
+
+What it saves (`cargo run --release -p rf-capi --example call_overhead`, 20000 changes, nanoseconds per change on one desktop machine):
+
+| | one call each | one `rfApplyCommands` |
+|---|---|---|
+| set a property, from Rust through `rfGetProcAddress` pointers | 53 | 35 |
+| create a node and append it, same | 115 | 62 |
+| set a property, from Python ctypes | 820 | 45 for the call (plus the time Python takes to fill the array) |
+
 ## C++
 
 `renderfi.hpp` is generated by rules, so it is always complete:
@@ -380,7 +517,8 @@ static int traced_frames(RfContext ctx, const char* path) {
 - A single out pointer becomes the return value.
 - A negative `RfResult` throws `rf::Error` (with `code` and the message of `rfGetLastError`).
 - `rf::value(...)` makes an `RfValue` from a `std::string_view`, a `double` or a `bool`. `ui.atom("name")` interns a name.
-- `ui.nextAction()` leaves the struct empty (`name == nullptr`) when there are no more actions: `RF_EMPTY` is not an error, so it does not throw.
+- `ui.nextAction()` leaves the struct empty (`name == nullptr`) when there are no more actions: `RF_EMPTY` is not an error, so it does not throw. The same holds for the tree reads: "no such node" is node 0.
+- `rf::init<T>()` makes a zeroed extensible struct with its `sType` set.
 
 ```cpp
 // from: examples/cpp/guide.cpp#cpp-setup
@@ -428,7 +566,7 @@ static void setup(rf::Context& ui, RfNode& root, RfNode& button) {
 static int click(rf::Context& ui, RfNode node, std::string_view expect) {
     ui.update(480, 300);  // input needs a layout
     RfRect r = ui.getLayout(node);  // out parameters became return values
-    RfInputEvent e{};
+    RfInputEvent e = rf::init<RfInputEvent>();
     e.x = r.x + r.width / 2;
     e.y = r.y + r.height / 2;
     e.type = RF_INPUT_POINTER_MOVE; ui.input(&e);
@@ -458,6 +596,24 @@ static void draw(rf::Context& ui) {
     ui.setDrawing("plot", cmds, 3);
     uint32_t pixels[4] = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF};
     ui.setImage("dots", 2, 2, pixels, 4);
+}
+```
+
+```cpp
+// from: examples/cpp/guide.cpp#cpp-tree
+// Read the tree back. Lists come back as std::vector, text as std::string_view
+// (valid until the next text call), and "not there" as node 0.
+static size_t read_tree(rf::Context& ui) {
+    ui.update(480, 300);  // boxes and computed values come from the last update
+    std::vector<RfNode> rows = ui.querySelectorAll(0, "repeat > text");  // 0: the whole tree
+    for (RfNode row : rows) {
+        std::string_view text = ui.getText(row);
+        RfNodeBox box = ui.getNodeBox(row);
+        std::printf("%.*s at %.0f,%.0f\n", (int)text.size(), text.data(), box.borderBox.x, box.borderBox.y);
+    }
+    RfNode list = ui.getParent(rows.at(0));
+    std::printf("the list has %u children\n", ui.getChildCount(list));
+    return rows.size();
 }
 ```
 
@@ -621,6 +777,62 @@ def draw(ctx):
     check(lib.rfSetImage(ctx, dots[0], dots[1], 2, 2, pixels, 4))
 ```
 
+Reading the tree: the two-call idiom, and text copied out at once.
+
+```python
+# from: examples/python/guide.py#py-tree
+def query_all(ctx, selector, scope=0):
+    """The nodes that match a CSS selector, with the two-call idiom: count, then fill."""
+    p, n = rf.utf8(selector)
+    count = ctypes.c_uint32()
+    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), None))
+    nodes = (rf.RfNode * count.value)()
+    check(lib.rfQuerySelectorAll(ctx, scope, p, n, ctypes.byref(count), nodes))
+    return list(nodes[:count.value])
+
+def text_of(ctx, node):
+    p, n = ctypes.POINTER(ctypes.c_char)(), ctypes.c_size_t()
+    check(lib.rfGetText(ctx, node, ctypes.byref(p), ctypes.byref(n)))
+    return ctypes.string_at(p, n.value).decode()  # copy: valid until the next text call
+
+def read_tree(ctx):
+    check(lib.rfUpdate(ctx, 480.0, 300.0))  # boxes and computed values come from the last update
+    rows = query_all(ctx, "repeat > text")
+    box = rf.RfNodeBox()  # extensible structs are made with their sType set
+    check(lib.rfGetNodeBox(ctx, rows[0], ctypes.byref(box)))
+    parent = rf.RfNode()
+    check(lib.rfGetParent(ctx, rows[0], ctypes.byref(parent)))
+    return [text_of(ctx, r) for r in rows], box.borderBox.y, parent.value
+```
+
+A wrapper object per node, dropped when its node is destroyed. Keep the ctypes callback object alive as long as the context.
+
+```python
+# from: examples/python/guide.py#py-life
+class Wrapper:
+    """The object a script host keeps for a node."""
+    def __init__(self, node):
+        self.node = node
+
+wrappers = {}  # user data id -> Wrapper: keeps them alive until their node is destroyed
+
+@rf.RfNodesDestroyedFn  # keep the ctypes callback object alive as long as the context
+def nodes_destroyed(user_data, nodes, count):
+    for i in range(count):
+        wrappers.pop(nodes[i].userData or 0, None)  # the node is gone: drop its wrapper
+
+def wrap(ctx, node):
+    w = Wrapper(node)
+    wrappers[id(w)] = w
+    check(lib.rfSetNodeUserData(ctx, node, id(w)))  # a pointer-sized value: here the object's id
+    return w
+
+def wrapper_of(ctx, node):
+    data = ctypes.c_void_p()
+    check(lib.rfGetNodeUserData(ctx, node, ctypes.byref(data)))
+    return wrappers.get(data.value or 0)
+```
+
 ```python
 # from: examples/python/guide.py#py-thread
 def add_from_thread(ctx, parent):
@@ -648,10 +860,10 @@ The generator (`rf-gen`) enforces these rules, so that **every** language can bi
 - Fixed-width integers. Enums are `int32_t`. Flags are `uint32_t` (Vulkan style: a `FlagBits` enum plus a `Flags` typedef).
 - Strings are UTF-8 pointer plus length, never NUL-terminated by contract.
 - Every parameter is marked in, out or inout, and optional where it can be null. Arrays say which parameter holds their length (`len=`). Returned pointers have a documented lifetime.
-- Extensible structs start with `sType` and `pNext`.
+- Every struct that can grow starts with `sType` and `pNext`. Enum values from `RF_EXTENSION_ENUM_BASE` up are kept for extensions.
 - Errors are only result codes. Panics are caught at the boundary and become `RF_ERROR_INTERNAL`.
 - Handles: contexts are opaque pointers. Nodes are 64-bit generational ids: safe to store in any language, and a destroyed node's handle stays invalid forever.
-- No callbacks. Input goes in, actions come out. This keeps garbage-collected languages simple: there are no lifetimes to manage across the boundary.
+- Few callbacks, all with `void* userData`: native widgets (the engine calls them during layout and paint) and the destroy callback (batched, at the end of `rfUpdate`). Everything else is input in, actions out, so a script never runs in the middle of a frame.
 - Properties are generic (`rfSetProperty` with an atom), not one function per property. New widgets and properties are new reflection entries, so the ABI barely changes between versions.
 
 **Binding another language.** Three ways, from least to most work:
@@ -660,4 +872,4 @@ The generator (`rf-gen`) enforces these rules, so that **every** language can bi
 2. Use the C header with the language's FFI.
 3. Add an emitter to `crates/rf-gen` (see `emit_python.rs`, about 100 lines, for an example). The spec is the input, so the new binding is complete from the first run.
 
-At run time, any language can discover the node types and properties: `rfEnumerateTypes`, `rfGetTypeInfo`, `rfGetPropertyInfo` (base-type properties first). This is how tools, inspectors and AI find out what exists.
+At run time, any language can discover the node types, their properties and the events they send: `rfEnumerateTypes`, `rfGetTypeInfo`, `rfGetPropertyInfo`, `rfGetEventInfo` (base-type entries first). This is how tools, inspectors and AI find out what exists.

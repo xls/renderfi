@@ -63,7 +63,10 @@ public:
             p.rect(&mark, 0, 0xFFFFD060);
         }
         // the readout, in the node's CSS font
-        RfTextStyle text{0xFF7DFFB0, s.fontSize, 0, 1};
+        RfTextStyle text = rf::init<RfTextStyle>();
+        text.color = 0xFF7DFFB0;
+        text.fontSize = s.fontSize;
+        text.monospace = 1;
         char label[64];
         std::snprintf(label, sizeof label, "%.1f Hz  gain %.2f", frequency_, gain_);
         p.text(label, &text, 8, 6);
@@ -123,7 +126,7 @@ private:
 };
 
 static RfPropertyDesc number_property(const char* name, double value) {
-    RfPropertyDesc p{};
+    RfPropertyDesc p = rf::init<RfPropertyDesc>();
     p.name = name;
     p.nameLength = std::char_traits<char>::length(name);
     p.valueType = RF_VALUE_TYPE_FLOAT;
@@ -151,7 +154,7 @@ int main() {
     // endregion
 
     // the pointer over the first scope, then the wheel: an event and an action
-    RfInputEvent e{};
+    RfInputEvent e = rf::init<RfInputEvent>();
     e.type = RF_INPUT_POINTER_MOVE;
     e.x = 150;
     e.y = 120;
