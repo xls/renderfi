@@ -167,14 +167,14 @@ fn widgets_have_roles_states_and_values() {
     let t = Test::new(FORM);
     let want = "\
 group [0 0 800x600]
-  menubar \"File Edit\" [10 10 79x22]
+  menubar [10 10 79x22]
     menuitem \"File\" [10 10 37x22] (click)
     menuitem \"Edit\" [49 10 40x22] (click)
   combobox \"Beta\" [10 40 120x22] (click)
   checkbox \"Check me\" [10 70 80x20] unchecked (click)
   switch [10 98 26x20] checked (click)
   slider value=\"50\" [10 126 214x14] (drag)
-  spinbutton \"1.00\" value=\"1.00\" [10 148 120x20] (click, drag)
+  spinbutton value=\"1.00\" [10 148 120x20] (click, drag)
   button value=\"#ff0000\" [10 176 40x20] (click)
   button [10 204 50x20] (click)
 ";
@@ -233,6 +233,11 @@ fn tab_moves_through_the_widgets_and_keys_follow() {
     let sel = t.node("sel");
     assert!(t.w.key(&mut t.ui, &Key::Up));
     assert_eq!(select::value(&t.ui, sel), "b");
+    // Tab does not stop on the arrows of a number-field
+    tab(&mut t, 4);
+    assert_eq!(t.ui.focused(), Some(t.node("nf")));
+    tab(&mut t, 1);
+    assert_eq!(t.ui.focused(), Some(t.node("cp")));
 }
 
 #[test]
@@ -525,6 +530,14 @@ fn number_drag_changes_value() {
     // Shift: ten times finer
     t.drag((x, y), (x - 40.0, y), Modifiers { shift: true, ..Modifiers::default() });
     assert_eq!(number::value(&t.ui, nf), 1.9);
+    // Shift pressed during the drag counts from then on
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    t.press((x, y));
+    t.input(Input::PointerMove { x: x + 20.0, y });
+    t.ui.set_modifiers(shift);
+    t.input(Input::PointerMove { x: x + 40.0, y });
+    t.release((x + 40.0, y));
+    assert_eq!(number::value(&t.ui, nf), 2.45);
     // clamped to min
     t.drag((x, y), (x - 400.0, y), Modifiers::default());
     assert_eq!(number::value(&t.ui, nf), 0.0);
@@ -722,3 +735,13 @@ fn widgets_from_the_builder() {
     assert!(dump.contains("text=\"2.000\\u{a0}m\"") && dump.contains("text=\"On\""), "{dump}");
 }
 
+
+#[test]
+fn menu_item_shortcuts_send_their_action() {
+    let mut t = Test::new(FORM);
+    let ctrl = Modifiers { ctrl: true, ..Default::default() };
+    // Ctrl+N is file.new, with no menu open
+    assert_eq!(Test::names(&t.key_with(Key::Char('n'), ctrl)), ["file.new/click"]);
+    // a disabled item does nothing; a key without the modifier does nothing
+    assert!(Test::names(&t.key(Key::Char('n'))).iter().all(|n| n != "file.new/click"));
+}

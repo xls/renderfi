@@ -960,8 +960,14 @@ impl FrameState {
                 } else {
                     Fill::Solid(with_opacity(ps.background, op))
                 };
-                dl.rect(r, ps.border_radius, fill);
-                dl.border(r, ps.border_radius, ps.border_width, with_opacity(ps.border_color, op));
+                let border = with_opacity(ps.border_color, op);
+                // Under an opaque border, end the background in the middle of
+                // the border: else its soft (antialiased) edge shows through
+                // the border's soft edge as a light rim around round shapes.
+                let inset = if ps.border_width > 0.0 && border >> 24 == 0xFF { ps.border_width * 0.5 } else { 0.0 };
+                let bg = Rect::new(r.x + inset, r.y + inset, r.width - 2.0 * inset, r.height - 2.0 * inset);
+                dl.rect(bg, (ps.border_radius - inset).max(0.0), fill);
+                dl.border(r, ps.border_radius, ps.border_width, border);
                 let editing = edit.filter(|e| e.node == id);
                 if let Some(t) = &l.text {
                     let (mut cx, cy) = (l.content.x - off.0, l.content.y - off.1);

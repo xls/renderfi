@@ -159,7 +159,7 @@ impl Widgets {
             s if s > 0.0 => s,
             _ => self.step_of(ui, field) / 4.0,
         };
-        let fine = if self.mods.shift { 0.1 } else { 1.0 };
+        let fine = if a.mods.shift { 0.1 } else { 1.0 };
         // add up the movement since the last event, so Shift can change mid-drag
         d.exact += (a.dx - d.last_dx) as f64 * speed * fine;
         d.last_dx = a.dx;

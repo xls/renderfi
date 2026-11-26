@@ -69,10 +69,11 @@ pub mod color;
 pub mod menu;
 pub mod number;
 pub mod select;
+pub mod shortcut;
 pub mod slider;
 
 use crate::tree::{add_type, ancestors, inside, is, prop, root_rect, type_id};
-use renderfi::{Action, Atom, Error, Input, Key, Kind, Modifiers, NodeId, Rect, TypeId, Ui, Value, atoms};
+use renderfi::{Action, Atom, Error, Input, Key, Kind, NodeId, Rect, TypeId, Ui, Value, atoms};
 
 /// Action names the widgets put on their nodes. All start with [`ACTION_PREFIX`].
 pub(crate) mod action {
@@ -148,7 +149,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         &both(&widget("combobox", "pointer"), &[("on-click", action::SELECT), row[0], row[1]]),
         with(vec![s("value", "The value of the chosen option."), s("placeholder", "Shown when no option has the value."), change()], tip()))?;
     add_type(ctx, "option", "text", "One choice of a select. Its text is shown; `value` is what the select stores.", &hidden, vec![s("value", "Stored in the select when chosen. Default: the text.")])?;
-    add_type(ctx, "select-text", "text", "The chosen option's text inside a select. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("role", "none")], vec![])?;
+    add_type(ctx, "select-text", "text", "The chosen option's text inside a select. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1")], vec![])?;
 
     // menus
     add_type(ctx, "menu-bar", "box", "A row of menus (File, Edit, ...).", &[("role", "menubar"), row[0], row[1]], vec![])?;
@@ -168,7 +169,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "check-box", "box", "The box of a checkbox. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;
     add_type(ctx, "toggle-track", "box", "The track of a toggle. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("width", "26"), ("height", "14")], vec![])?;
     add_type(ctx, "toggle-knob", "box", "The knob of a toggle; move it with `toggle:checked toggle-knob { left: ... }`. Made by the widget.", &[("position", "absolute"), ("top", "0"), ("left", "0"), ("width", "14"), ("height", "14")], vec![])?;
-    add_type(ctx, "check-label", "text", "The text of a checkbox or toggle. Made by the widget.", &[("role", "none")], vec![])?;
+    add_type(ctx, "check-label", "text", "The text of a checkbox or toggle. Made by the widget.", &[], vec![])?;
 
     // slider
     add_type(ctx, "slider", "box", "A horizontal slider: drag the thumb or click the track.",
@@ -194,10 +195,10 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
         ], label()), tip()))?;
     // the field itself is the spin button; the arrows repeat what the keys do
     add_type(ctx, "number-arrow", "box", "An arrow at one end of a number-field, over the number (it takes no room). Made by the widget.",
-        &[("on-click", action::NUMBER_STEP), ("cursor", "pointer"), ("role", "none"), ("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
-    add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0"), ("role", "none")], vec![])?;
+        &[("on-click", action::NUMBER_STEP), ("focusable", "false"), ("cursor", "pointer"), ("role", "none"), ("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14"), ("justify-content", "center"), ("align-items", "center")], vec![])?;
+    add_type(ctx, "number-label", "text", "The text of a number-field. Made by the widget.", &[("pointer-events", "none"), ("flex-shrink", "0")], vec![])?;
     add_type(ctx, "number-value", "text", "The shown number. Made by the widget.",
-        &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center"), ("role", "none")], vec![])?;
+        &[("pointer-events", "none"), ("flex-grow", "1"), ("text-align", "center")], vec![])?;
     add_type(ctx, "number-editor", "input", "The text field for typing a number. Made by the widget.", &[("on-submit", action::NUMBER_SUBMIT), ("display", "none"), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
 
     // color picker
@@ -214,7 +215,7 @@ pub fn register(ui: &mut Ui) -> Result<(), Error> {
     add_type(ctx, "popup", "box", "A list or panel on top of everything (select lists, menus, the color picker). Made by the widgets.",
         &[("position", "absolute"), ("flex-direction", "column"), ("on-dismiss", action::DISMISS), ("on-key", action::KEY)], vec![])?;
     add_type(ctx, "popup-item", "box", "One row of a popup list. Made by the widgets.", &[("on-click", action::ITEM), ("cursor", "pointer"), row[0], row[1]], vec![])?;
-    add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[("role", "none")], vec![])?;
+    add_type(ctx, "popup-text", "text", "Text in a row of a popup list (the row is named by it). Made by the widgets.", &[], vec![])?;
     add_type(ctx, "popup-separator", "box", "A line between rows of a popup list. Made by the widgets.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tooltip", "box", "A tooltip. Made by the widgets.", &[("position", "absolute"), ("pointer-events", "none"), ("role", "tooltip")], vec![])?;
     Ok(())
@@ -363,7 +364,6 @@ pub struct Widgets {
     pub(crate) tip: tooltip::Tip,
     /// A press that closed the popup of this node: its click must not open it again.
     pub(crate) suppress: Option<NodeId>,
-    pub(crate) mods: Modifiers,
     /// Actions for the app (changes, menu items).
     pub(crate) out: Vec<Action>,
     /// `paint_version` after the last sync: no change, no work.
@@ -381,7 +381,6 @@ impl Widgets {
             edit: None,
             tip: tooltip::Tip::default(),
             suppress: None,
-            mods: Modifiers::default(),
             out: Vec::new(),
             seen: u64::MAX,
         };
@@ -397,8 +396,7 @@ impl Widgets {
     /// own (value changes, chosen menu items).
     pub fn input(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
         match &event {
-            Input::PointerDown { mods, .. } => {
-                self.mods = *mods;
+            Input::PointerDown { .. } => {
                 self.suppress = None;
                 self.tooltip_block(ui);
             }
@@ -407,7 +405,12 @@ impl Widgets {
                 self.cancel_edit(ui);
                 return std::mem::take(&mut self.out);
             }
-            Input::Key { mods, .. } => self.mods = *mods,
+            // menu-item shortcuts, while no text is typed and no popup is open
+            Input::Key { key, pressed: true, mods }
+                if self.popup.is_none() && self.edit.is_none() && ui.editing().is_none() && self.shortcut(ui, key, *mods) =>
+            {
+                return std::mem::take(&mut self.out);
+            }
             _ => {}
         }
         let mut rest: Vec<Action> = ui.input(event).into_iter().filter(|a| !self.handle(ui, a)).collect();
@@ -415,13 +418,6 @@ impl Widgets {
         self.edit_ended(ui);
         rest.append(&mut self.out);
         rest
-    }
-
-    /// Tell the widgets which modifier keys are down (Shift makes number
-    /// dragging fine). [`Widgets::input`] does this for pointer and key
-    /// events; call it when the platform reports a lone modifier key.
-    pub fn set_modifiers(&mut self, mods: Modifiers) {
-        self.mods = mods;
     }
 
     /// The actions the widgets made since the last call (only needed when

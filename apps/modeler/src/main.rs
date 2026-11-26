@@ -2,7 +2,8 @@
 //!
 //!   cargo run --release -p modeler
 //!
-//! Keys: T = switch theme, L = switch language, Esc = quit,
+//! Keys: menu shortcuts (Ctrl+N/O/S/Q, Ctrl+Z, X in a view...) as shown in
+//! the menus; T = switch theme, L = switch language, Esc = quit,
 //! Ctrl+Space = maximize the panel under the pointer (again: back),
 //! R = back to the first panel layout.
 //! Click tools, buttons, views, outliner rows and keyframes; click section
@@ -102,7 +103,7 @@ fn main() {
                     if key == pf::Key::Shift {
                         m.shift = pressed;
                     }
-                    widgets.set_modifiers(m);
+                    ui.set_modifiers(m);
                     // app shortcuts only while no text field is being edited
                     // and no popup is open (Escape closes the popup then)
                     if pressed && ui.editing().is_none() && !widgets.popup_open() {

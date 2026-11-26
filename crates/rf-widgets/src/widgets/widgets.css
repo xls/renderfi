@@ -41,10 +41,12 @@ toggle:checked toggle-track { background-color: var(--accent, #4a8cff); border-c
 toggle:checked toggle-knob { left: 12; background-color: var(--accent-fg, #ffffff) }
 
 /* slider */
-slider-track { border-radius: 2; background-color: var(--field, #1b1d21) }
+slider-track { border-radius: 2; background-color: var(--slider-track, var(--line, #3a3d44)) }
 slider-fill { border-radius: 2; background-color: var(--accent, #4a8cff) }
-slider-thumb { border-radius: 7; background-color: var(--accent-fg, #ffffff); border-width: 2; border-color: var(--accent, #4a8cff) }
-slider:hover slider-thumb, slider:focus slider-thumb { border-width: 3 }
+slider-thumb { border-radius: 7; background-color: var(--slider-thumb, #eef1f6); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55) }
+/* hover and focus: a soft accent halo around the knob */
+slider:hover slider-thumb, slider:focus slider-thumb { background-color: #ffffff; box-shadow: 0 0 0 4px rgba(74, 140, 255, 0.28) }
+slider:active slider-thumb { box-shadow: 0 0 0 5px rgba(74, 140, 255, 0.4) }
 
 /* number field */
 number-field { height: 20; border-radius: 4; background-color: var(--field, #1b1d21); border-width: 1; border-color: var(--line, #3a3d44);

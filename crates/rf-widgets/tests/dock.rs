@@ -148,7 +148,7 @@ fn tabs_handles_and_buttons_have_roles() {
     let t = Test::new(TWO_AREAS);
     let dump = t.ui.dump_accessibility();
     for want in [
-        "  tablist \"A B\" [0 0 200x20]\n    tab \"A\" [0 0 60x20] (click, drag)\n    tab \"B\" [60 0 60x20] (click, drag)\n    button \"Maximize\" [184 0 16x20] (click)\n",
+        "  tablist [0 0 200x20]\n    tab \"A\" [0 0 60x20] (click, drag)\n    tab \"B\" [60 0 60x20] (click, drag)\n    button \"Maximize\" [184 0 16x20] (click)\n",
         "  splitter [200 0 4x600] (drag)\n",
     ] {
         assert!(dump.contains(want), "missing {want:?} in\n{dump}");

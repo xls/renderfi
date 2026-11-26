@@ -15,7 +15,8 @@ pub struct AccessNode {
     pub node: NodeId,
     /// "button", "textbox", "list", ... (the `role` keywords).
     pub role: String,
-    /// Accessible name: `label`, else the text inside.
+    /// Accessible name: `label`, a label next to it, or (leaf-like roles
+    /// only) the text inside.
     pub name: String,
     /// For text fields: the current text.
     pub value: Option<String>,
@@ -34,8 +35,9 @@ impl Ui {
     /// The accessibility tree of the last update (call `update` first).
     pub fn accessibility_tree(&self) -> Option<AccessNode> {
         let root = self.ctx.root()?;
-        let mut kids = self.access_children(root);
-        match self.access_node(root) {
+        let node = self.access_role(root).and_then(|r| self.access_node(root, r));
+        let mut kids = self.access_children(root, node.as_ref().is_some_and(|n| is_leaf(&n.role)));
+        match node {
             Some(mut n) => {
                 n.children = kids;
                 Some(n)
@@ -92,7 +94,9 @@ impl Ui {
         out
     }
 
-    fn access_children(&self, node: NodeId) -> Vec<AccessNode> {
+    /// The accessible nodes below `node`. Inside a leaf (`in_leaf`), plain
+    /// text is left out: it is already the leaf's name or value.
+    fn access_children(&self, node: NodeId, in_leaf: bool) -> Vec<AccessNode> {
         let mut out = Vec::new();
         let Some(n) = self.ctx.node(node) else { return out };
         for &c in &n.children {
@@ -100,15 +104,16 @@ impl Ui {
             if !visible {
                 continue;
             }
-            match self.access_node(c) {
-                Some(mut a) => {
-                    // a node with a name of its own reads as one thing (a button's label text is its name)
-                    if !matches!(a.role.as_str(), "button" | "menuitem" | "tab" | "listitem" | "checkbox") || a.name.is_empty() {
-                        a.children = self.access_children(c);
+            match self.access_role(c) {
+                Some(role) if in_leaf && role == "text" => {}
+                Some(role) => {
+                    let leaf = is_leaf(&role);
+                    if let Some(mut a) = self.access_node(c, role) {
+                        a.children = self.access_children(c, leaf);
+                        out.push(a);
                     }
-                    out.push(a);
                 }
-                None => out.extend(self.access_children(c)),
+                None => out.extend(self.access_children(c, in_leaf)),
             }
         }
         out
@@ -118,13 +123,43 @@ impl Ui {
         self.handler_of(node, prop).is_some()
     }
 
-    /// The accessible node for `node`, or None if it means nothing on its own.
-    fn access_node(&self, node: NodeId) -> Option<AccessNode> {
-        let l = self.layout(node)?;
-        let explicit = match self.ctx.get_set(node, atoms::ROLE).cloned().or_else(|| self.ctx.type_default(node, atoms::ROLE)).as_ref() {
-            Some(Value::Atom(a)) if *a != atoms::AUTO => self.ctx.atom_name(*a).map(|s| s.to_string()),
+    /// The role of `node`, or None if it means nothing on its own.
+    fn access_role(&self, node: NodeId) -> Option<String> {
+        let explicit = match self.ctx.get_set(node, atoms::ROLE).cloned().or_else(|| self.ctx.type_default(node, atoms::ROLE)) {
+            Some(Value::Atom(a)) if a != atoms::AUTO => self.ctx.atom_name(a).map(|s| s.to_string()),
             _ => None,
         };
+        match explicit {
+            Some(r) if r == "none" => None,
+            Some(r) => Some(r),
+            None if self.is_type(node, atoms::INPUT) => Some("textbox".into()),
+            None if self.is_type(node, atoms::SPLITTER) => Some("splitter".into()),
+            None if self.is_type(node, atoms::REPEAT) => Some("list".into()),
+            None if self.is_type(node, atoms::SVG) => None, // decorative unless labelled
+            None if self.has_handler(node, atoms::ON_CLICK) => Some("button".into()),
+            None if self.is_type(node, atoms::TEXT) => Some("text".into()),
+            None => None,
+        }
+    }
+
+    /// A string property, set on the node or a default of its type.
+    fn own_string(&self, node: NodeId, p: Atom) -> Option<String> {
+        match self.ctx.get_set(node, p).cloned().or_else(|| self.ctx.type_default(node, p)) {
+            Some(Value::String(s)) if !s.is_empty() => Some(s.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The translation of the `key` property in the active language, else the `plain` property.
+    fn translated(&self, node: NodeId, key: Atom, plain: Atom) -> Option<String> {
+        self.own_string(node, key)
+            .and_then(|k| self.language.as_ref().and_then(|(_, t)| t.get(&k).cloned()))
+            .or_else(|| self.own_string(node, plain))
+    }
+
+    /// The accessible node for `node` with its `role` (from `access_role`).
+    fn access_node(&self, node: NodeId, role: String) -> Option<AccessNode> {
+        let l = self.layout(node)?;
         let mut actions = Vec::new();
         if self.has_handler(node, atoms::ON_CLICK) {
             actions.push("click");
@@ -139,25 +174,19 @@ impl Ui {
         if is_input {
             actions.push("edit");
         }
-        let role = match explicit {
-            Some(r) if r == "none" => return None,
-            Some(r) => r,
-            None if is_input => "textbox".into(),
-            None if self.is_type(node, atoms::SPLITTER) => "splitter".into(),
-            None if self.is_type(node, atoms::REPEAT) => "list".into(),
-            None if self.is_type(node, atoms::SVG) => return None, // decorative unless labelled
-            None if self.has_handler(node, atoms::ON_CLICK) => "button".into(),
-            None if self.is_type(node, atoms::TEXT) => "text".into(),
-            None => return None,
-        };
-        let own = |p: Atom| match self.ctx.get_set(node, p).cloned().or_else(|| self.ctx.type_default(node, p)) {
-            Some(Value::String(s)) if !s.is_empty() => Some(s.to_string()),
-            _ => None,
-        };
-        // label-key (translated), else label, else the text inside
-        let translated = own(atoms::LABEL_KEY).and_then(|k| self.language.as_ref().and_then(|(_, t)| t.get(&k).cloned()));
-        let label = translated.or_else(|| own(atoms::LABEL)).unwrap_or_else(|| self.text_inside(node));
-        let value = if is_input { Some(self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string()) } else { own(atoms::VALUE_TEXT) };
+        let value = if is_input { Some(self.ctx.get_set(node, atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string()) } else { self.own_string(node, atoms::VALUE_TEXT) };
+        // label-key (translated) or label first. A node with a value is not
+        // named by the text inside (that is the value): a label next to it
+        // names it, else an input's placeholder. Containers are not named
+        // by their contents, only leaf-like roles are.
+        let name = self
+            .translated(node, atoms::LABEL_KEY, atoms::LABEL)
+            .or_else(|| match value {
+                Some(_) => self.labelling_sibling(node).or_else(|| if is_input { self.translated(node, atoms::PLACEHOLDER_KEY, atoms::PLACEHOLDER) } else { None }),
+                None if named_by_content(&role) => Some(self.text_inside(node)),
+                None => None,
+            })
+            .unwrap_or_default();
         let checked = match self.ctx.get_set(node, atoms::CHECKED).cloned().or_else(|| self.ctx.type_default(node, atoms::CHECKED)) {
             Some(Value::Bool(b)) => Some(b),
             _ if matches!(role.as_str(), "checkbox" | "switch") => Some(false),
@@ -166,7 +195,7 @@ impl Ui {
         Some(AccessNode {
             node,
             role,
-            name: if is_input { self.ctx.get_set(node, atoms::PLACEHOLDER).and_then(Value::as_str).unwrap_or("").to_string() } else { label },
+            name,
             value,
             bounds: l.rect,
             focused: self.focused() == Some(node) || self.editing() == Some(node),
@@ -175,6 +204,22 @@ impl Ui {
             actions,
             children: Vec::new(),
         })
+    }
+
+    /// The text that labels `node`: the plain text node just before it in a
+    /// row, like "Roughness" in `<text>Roughness</text><slider/>`.
+    fn labelling_sibling(&self, node: NodeId) -> Option<String> {
+        let parent = self.ctx.node(node)?.parent?;
+        let row = self.layout(parent).is_some_and(|l| matches!(l.style.layout.flex_direction, rf_layout::FlexDirection::Row | rf_layout::FlexDirection::RowReverse));
+        if !row {
+            return None;
+        }
+        let kids = &self.ctx.node(parent)?.children;
+        let at = kids.iter().position(|&c| c == node)?;
+        let prev = kids[..at].iter().rev().copied().find(|&c| self.layout(c).is_some_and(|l| l.style.layout.display != rf_layout::Display::None))?;
+        let is_text = self.is_type(prev, atoms::TEXT) && !self.is_type(prev, atoms::INPUT) && !self.has_handler(prev, atoms::ON_CLICK);
+        let t = if is_text { self.text_inside(prev) } else { String::new() };
+        (!t.is_empty()).then_some(t)
     }
 
     /// The text shown inside a node (its own and its descendants', in order).
@@ -202,4 +247,16 @@ impl Ui {
         }
         parts.join(" ")
     }
+}
+
+/// Roles named by the text inside them when they have no label.
+/// Containers (lists, menus, toolbars, groups) are not.
+fn named_by_content(role: &str) -> bool {
+    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "combobox" | "listitem" | "heading" | "text" | "tooltip" | "link" | "cell")
+}
+
+/// Roles read as one item: the text inside is their name or value, so it
+/// is not listed again as children.
+fn is_leaf(role: &str) -> bool {
+    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "checkbox" | "option" | "switch" | "combobox" | "spinbutton")
 }

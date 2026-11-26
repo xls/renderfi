@@ -161,7 +161,8 @@ A scriptable editor is one use case, not the product. The core supports it with:
 - `splitter`: drag to resize the node named in `resizes`, clamped by that
   node's `min-*` and `max-*`. This is the first piece of docking.
 - Focus and keys: Tab and Shift+Tab move the focus through focusable nodes
-  (inputs, nodes with `on-click` or `on-key`, or `focusable`). `on-key`
+  (inputs, nodes with `on-click` or `on-key`, or `focusable`;
+  `focusable=false` opts a node out). `on-key`
   sends key actions from the focused node. `on-hover` sends enter and leave.
   `Ui::focus`, `start_edit`, `stop_edit` and `pointer` are for widgets and
   apps.
@@ -179,7 +180,15 @@ A scriptable editor is one use case, not the product. The core supports it with:
 OS:
 - **Roles** come from `role`, or are inferred: `input` is a textbox, a node
   with `on-click` is a button, `repeat` is a list, and text is text.
-- **Names** come from `label` or from the text inside the node.
+- **Names** come from `label` (or `label-key`). Without one, a node with a
+  value (sliders, spin buttons, text fields) is named by the text just
+  before it in a row, else by an input's placeholder; never by its own
+  text, which is its value. Leaf-like roles (button, menuitem, tab,
+  option, checkbox, switch, combobox, text...) are named by the text inside;
+  containers (menubar, list, toolbar, group...) are not.
+- **Leaf-like roles** (button, menuitem, tab, listitem, checkbox, option,
+  switch, combobox, spinbutton) read as one item: the plain text inside is
+  not listed again as children.
 - **Each entry also has** the text field value, bounds, focus and disabled
   state, and the actions the node supports.
 

@@ -516,6 +516,61 @@ fn drag_events_and_drop_target() {
 }
 
 #[test]
+fn drag_actions_carry_the_modifier_keys() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box><box id="h" style="width: 200; height: 30" on-drag="d"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    let (none, ctrl, shift) = (Modifiers::default(), Modifiers { ctrl: true, ..Modifiers::default() }, Modifiers { shift: true, ..Modifiers::default() });
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: ctrl });
+    let a = ui.input(Input::PointerMove { x: 20.0, y: 10.0 });
+    assert_eq!((a[0].event, a[0].mods), ("drag-start", ctrl));
+    // a key event tells the new modifiers
+    ui.input(Input::Key { key: Key::Other(0), pressed: true, mods: shift });
+    assert_eq!(ui.input(Input::PointerMove { x: 30.0, y: 10.0 })[0].mods, shift);
+    // so does set_modifiers (a lone modifier key)
+    ui.set_modifiers(none);
+    let a = ui.input(Input::PointerUp { x: 40.0, y: 10.0, button: PointerButton::Primary });
+    assert_eq!((a[0].event, a[0].mods), ("drag-end", none));
+    // drag-cancel too
+    ui.input(Input::PointerDown { x: 10.0, y: 10.0, button: PointerButton::Primary, mods: none });
+    ui.input(Input::PointerMove { x: 30.0, y: 10.0 });
+    ui.set_modifiers(ctrl);
+    let a = ui.input(Input::Key { key: Key::Escape, pressed: true, mods: shift });
+    assert_eq!((a[0].event, a[0].mods), ("drag-cancel", shift));
+}
+
+#[test]
+fn focusable_false_opts_out_of_tab_and_click_focus() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: row">
+                 <box id="a" on-click="a" style="width: 20; height: 20"/>
+                 <box id="b" on-click="b" on-key="k" style="width: 20; height: 20">
+                   <box id="arrow" on-click="step" focusable="false" style="width: 10; height: 10"/>
+                 </box>
+                 <box id="c" on-click="c" style="width: 20; height: 20"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    let (a, b, c) = (ui.find("a").unwrap(), ui.find("b").unwrap(), ui.find("c").unwrap());
+    let none = Modifiers::default();
+    let mut order = Vec::new();
+    for _ in 0..4 {
+        ui.input(Input::Key { key: Key::Tab, pressed: true, mods: none });
+        order.push(ui.focused());
+    }
+    assert_eq!(order, [Some(a), Some(b), Some(c), Some(a)], "Tab skips the arrow");
+    // a click on the arrow still clicks it, and focuses the node around it
+    let acts = click(&mut ui, 22.0, 2.0);
+    assert!(acts.iter().any(|x| &*x.name == "step"));
+    assert_eq!(ui.focused(), Some(b));
+}
+
+#[test]
 fn rich_text_spans() {
     let mut ui = Ui::with_threads(1);
     ui.set_stylesheet("t", ".warn { color: #ff0000 } .warn:hover { color: #00ff00 } text { font-size: 20 }").unwrap();
@@ -867,6 +922,54 @@ fn accessibility_tree() {
     assert!(lines[4].starts_with("text \"Hello world\""), "rich text read as one: {d}");
     assert!(lines[5].starts_with("textbox \"Search\" value=\"abc\""), "{d}");
     assert_eq!(lines.len(), 6, "plain boxes and decorative svg are left out: {d}");
+}
+
+#[test]
+fn accessible_names_of_values_containers_and_leaves() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: column">
+                 <box role="menubar" style="flex-direction: row">
+                   <box role="menuitem" on-click="m"><text>File</text></box>
+                   <box role="menuitem" on-click="m"><text>Edit</text></box>
+                 </box>
+                 <box style="flex-direction: row">
+                   <text>Location</text>
+                   <box role="spinbutton" value-text="0.00 m" focusable><text>0.00 m</text></box>
+                   <box role="spinbutton" value-text="1.00 m" focusable><text>1.00 m</text></box>
+                 </box>
+                 <box role="spinbutton" value-text="5" label="Frame" focusable><text>5</text></box>
+                 <box role="option" on-click="o"><text>Alpha</text><text>Ctrl+A</text></box>
+                 <box role="switch" on-click="s"><text>Snap</text></box>
+                 <box role="combobox" on-click="c"><text>Beta</text></box>
+                 <input placeholder="Search…" placeholder-key="search"/>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_language_text("de", "search = Suchen…");
+    ui.update(400.0, 300.0);
+    let d = ui.dump_accessibility();
+    let lines: Vec<&str> = d.lines().map(str::trim).map(|l| l.split(" [").next().unwrap()).collect();
+    assert_eq!(
+        lines,
+        [
+            "group",
+            "menubar",
+            "menuitem \"File\"",
+            "menuitem \"Edit\"",
+            "text \"Location\"",
+            "spinbutton \"Location\" value=\"0.00 m\"",
+            "spinbutton value=\"1.00 m\"",
+            "spinbutton \"Frame\" value=\"5\"",
+            "option \"Alpha Ctrl+A\"",
+            "switch \"Snap\"",
+            "combobox \"Beta\"",
+            "textbox \"Suchen…\" value=\"\"",
+        ],
+        "a menubar is not named by its items, a value not by its own text, leaves have no text children:\n{d}"
+    );
 }
 
 #[test]

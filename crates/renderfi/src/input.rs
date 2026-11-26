@@ -86,7 +86,7 @@ pub struct Action {
     pub button: u32,
     /// The key of a "key" action.
     pub key: Option<Key>,
-    /// Modifier keys held when it happened.
+    /// Modifier keys held when it happened (key events and drags).
     pub mods: Modifiers,
 }
 
@@ -123,6 +123,8 @@ pub(crate) struct InputState {
     pub last_click: Option<(NodeId, f64, (f32, f32))>,
     /// Actions made outside `input` (hover enter/leave), sent with the next result.
     pub pending: Vec<Action>,
+    /// The modifier keys down now (from the last key or press event, or `set_modifiers`).
+    pub mods: Modifiers,
 }
 
 /// Distance the pointer must move while pressed before a drag starts.
@@ -146,6 +148,9 @@ impl Ui {
     /// Call [`Ui::update`] (or render) at least once before, so there is a layout to hit.
     pub fn input(&mut self, event: Input) -> Vec<Action> {
         let mut actions = Vec::new();
+        if let Input::Key { mods, .. } = event {
+            self.input.mods = mods;
+        }
         match event {
             Input::PointerMove { x, y } => {
                 self.input.pointer = Some((x, y));
@@ -160,6 +165,7 @@ impl Ui {
                 self.set_hovered(None);
             }
             Input::PointerDown { x, y, button, mods } => {
+                self.input.mods = mods;
                 self.input.pointer = Some((x, y));
                 let hit = self.hit_test(x, y);
                 self.dismiss_outside(hit, (x, y), &mut actions);
@@ -197,7 +203,7 @@ impl Ui {
                     if let Some((node, name)) = self.input.drag.take() {
                         // a drag ends instead of clicking
                         let (dx, dy) = start.map_or((0.0, 0.0), |(sx, sy)| (x - sx, y - sy));
-                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: Modifiers::default() });
+                        actions.push(Action { name, event: "drag-end", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods });
                     } else if let (Some(p), Some(t)) = (pressed, hit)
                         && self.ctx.tree().is_ancestor(p, t)
                     {
@@ -227,7 +233,7 @@ impl Ui {
                 let (node, name) = self.input.drag.take().unwrap();
                 let (x, y) = self.input.pointer.unwrap_or((0.0, 0.0));
                 self.input.press_pos = None;
-                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: Modifiers::default() });
+                actions.push(Action { name, event: "drag-cancel", node, target: node, x, y, dx: 0.0, dy: 0.0, button: 0, key: None, mods: self.input.mods });
             }
             Input::Key { key: Key::Escape, pressed: true, .. } if self.input.edit.is_none() && self.dismiss_last(&mut actions) => {}
             Input::Key { key: Key::Tab, pressed: true, mods } => self.focus_step(!mods.shift),
@@ -332,6 +338,13 @@ impl Ui {
         self.input.hovered = hit;
     }
 
+    /// Tell the UI which modifier keys are down. Key and press events do this
+    /// already; call it when the platform reports a lone modifier key (like
+    /// Shift alone), so a running drag sees it in `Action::mods`.
+    pub fn set_modifiers(&mut self, mods: Modifiers) {
+        self.input.mods = mods;
+    }
+
     /// Where the pointer is (logical px), if over the window.
     pub fn pointer(&self) -> Option<(f32, f32)> {
         self.input.pointer
@@ -356,11 +369,12 @@ impl Ui {
     /// Can Tab or a click give `n` the focus?
     fn is_focusable(&self, n: NodeId) -> bool {
         let visible = self.frame.layout(n).is_some_and(|l| l.style.layout.display != rf_layout::Display::None && !l.ignores_pointer && !l.is_span);
+        // `focusable` set on the node or by its type wins (false opts out)
         visible
-            && (self.is_input(n)
-                || self.handler_of(n, atoms::ON_CLICK).is_some()
-                || self.handler_of(n, atoms::ON_KEY).is_some()
-                || matches!(self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)), Some(Value::Bool(true))))
+            && match self.ctx.get_set(n, atoms::FOCUSABLE).cloned().or_else(|| self.ctx.type_default(n, atoms::FOCUSABLE)) {
+                Some(Value::Bool(b)) => b,
+                _ => self.is_input(n) || self.handler_of(n, atoms::ON_CLICK).is_some() || self.handler_of(n, atoms::ON_KEY).is_some(),
+            }
     }
 
     /// The nearest focusable node at or above `n`.
@@ -523,7 +537,7 @@ impl Ui {
         let Some((sx, sy)) = self.input.press_pos else { return };
         let (dx, dy) = (x - sx, y - sy);
         if let Some((node, name)) = self.input.drag.clone() {
-            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: Modifiers::default() });
+            out.push(Action { name, event: "drag", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods });
             return;
         }
         // text selection and splitters own their drags
@@ -533,7 +547,7 @@ impl Ui {
         }
         if let Some((node, name)) = self.input.pressed.and_then(|p| self.find_handler(p, atoms::ON_DRAG)) {
             self.input.drag = Some((node, name.clone()));
-            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: Modifiers::default() });
+            out.push(Action { name, event: "drag-start", node, target: hit.unwrap_or(node), x, y, dx, dy, button: 0, key: None, mods: self.input.mods });
         }
     }
 
