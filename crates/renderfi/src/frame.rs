@@ -559,6 +559,9 @@ impl FrameState {
         self.layout_key = key;
         self.styled_paint = ctx.paint_version();
         self.paint_key = (0, 0, 0);
+        // Styles may change the picture (a :hover color) even when no
+        // version above moved: make `paint_state` differ so the app redraws.
+        self.visual_version += 1;
         self.order.clear();
         let Some(root) = ctx.root() else {
             self.stats = FrameStats { relayout: true, ..Default::default() };

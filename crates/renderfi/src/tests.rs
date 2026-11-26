@@ -1143,3 +1143,23 @@ fn calc_and_negative_offsets() {
     ui.update(200.0, 100.0);
     assert!(ui.take_warnings().is_empty());
 }
+
+#[test]
+fn hover_style_change_needs_a_render() {
+    // A :hover color without a transition: the app must still be told to redraw.
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("a", ".r { height: 20; background-color: #000000 } .r:hover { background-color: #ff0000 }").unwrap();
+    let root = ui.load_markup(r#"<box style="flex-direction: column"><box class="r"/><box class="r"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    assert!(ui.needs_render(100.0, 100.0));
+    ui.render(100, 100, 1.0);
+    assert!(!ui.needs_render(100.0, 100.0), "idle: nothing to draw");
+    ui.input(Input::PointerMove { x: 5.0, y: 5.0 });
+    assert!(ui.needs_render(100.0, 100.0), "hover on the first row");
+    assert_eq!(ui.render(100, 100, 1.0).pixel(5, 5), 0xFFFF_0000);
+    ui.input(Input::PointerMove { x: 5.0, y: 25.0 });
+    assert!(ui.needs_render(100.0, 100.0), "hover moved to the second row");
+    let s = ui.render(100, 100, 1.0);
+    assert_eq!((s.pixel(5, 5), s.pixel(5, 25)), (0xFF00_0000, 0xFFFF_0000));
+    assert!(!ui.needs_render(100.0, 100.0), "idle again");
+}
