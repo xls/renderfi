@@ -42,11 +42,16 @@ impl Find {
     pub(crate) fn edit(&mut self, m: &EditMap) {
         let (a, b) = (m.start.line, m.old_end.line);
         let delta = m.new_end.line as isize - b as isize;
-        // matches on the edited lines are found again; the rest move
-        self.matches.retain(|(s, e)| e.line < a || s.line > b);
-        for (s, e) in &mut self.matches {
-            *s = m.map(*s, false);
-            *e = m.map(*e, true);
+        // matches on the edited lines are found again (a match is on one
+        // line); the ones after move down or up when lines came or went
+        let k0 = self.matches.partition_point(|x| x.0.line < a);
+        let k1 = self.matches.partition_point(|x| x.0.line <= b);
+        self.matches.drain(k0..k1);
+        if delta != 0 {
+            for (s, e) in &mut self.matches[k0..] {
+                s.line = (s.line as isize + delta) as usize;
+                e.line = s.line;
+            }
         }
         for d in &mut self.dirty {
             let shift = |l: usize| if l > b { (l as isize + delta) as usize } else { l.min(m.new_end.line.max(a)) };
