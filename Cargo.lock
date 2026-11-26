@@ -84,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-access",
+ "rf-d3d12",
  "rf-metal",
  "rf-platform",
  "rf-profiler",
@@ -131,6 +132,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-d3d12"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-render",
+ "rf-syslib",
+ "rf-text",
+ "rf-timeline",
+ "rf-trace",
+ "rf-widgets",
+]
+
+[[package]]
 name = "rf-dbus"
 version = "0.1.0"
 
@@ -142,6 +156,7 @@ version = "0.1.0"
 name = "rf-http"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-syslib",
 ]
 
@@ -175,6 +190,7 @@ name = "rf-metal"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-objc",
  "rf-render",
  "rf-text",
  "rf-timeline",
@@ -183,9 +199,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-objc"
+version = "0.1.0"
+
+[[package]]
 name = "rf-platform"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-util",
 ]
 
@@ -205,6 +226,8 @@ name = "rf-render"
 version = "0.1.0"
 dependencies = [
  "fatmap-sys",
+ "rf-image",
+ "rf-svg",
  "rf-text",
  "rf-trace",
  "rf-util",
@@ -215,6 +238,7 @@ name = "rf-services"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-objc",
 ]
 
 [[package]]
@@ -230,6 +254,7 @@ name = "rf-term"
 version = "0.1.0"
 dependencies = [
  "rf-image",
+ "rf-text",
  "rf-trace",
 ]
 

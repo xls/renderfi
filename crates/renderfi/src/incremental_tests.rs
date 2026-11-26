@@ -32,7 +32,8 @@ const CSS: &str = "
 ";
 
 const CLASSES: &[&str] = &["row", "col", "grid", "block", "fixed", "grow", "wide", "abs", "hide", "big", "theme", "var", "em"];
-const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123"];
+// with emoji (a colour glyph, a family joined into one cluster, a flag) and a combining mark
+const WORDS: &[&str] = &["", "a", "render", "two words", "a longer line of text that wraps in a narrow box", "x y z", "fi ffl 0123", "ok \u{1F600} done", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} family \u{1F1E9}\u{1F1EA}", "e\u{301}te\u{301} cafe\u{301}"];
 const PROPS: &[(&str, &[&str])] = &[
     ("width", &["auto", "30", "120", "50%"]),
     ("height", &["auto", "20", "75"]),
@@ -50,6 +51,10 @@ const PROPS: &[(&str, &[&str])] = &[
     ("color", &["#ff0000", "#00ff00", "#8080ff"]),
     ("background-color", &["#202020", "#404060"]),
     ("font-size", &["11", "16"]),
+    ("font-family", &["sans", "mono", "\"Noto Serif\", serif", "monospace", "no-such-font, sans-serif"]),
+    ("font-style", &["normal", "italic", "oblique"]),
+    ("font-weight", &["normal", "bold"]),
+    ("letter-spacing", &["0", "1.5", "-0.5"]),
     ("white-space", &["normal", "nowrap"]),
     ("text-align", &["start", "center", "end"]),
     ("opacity", &["1", "0.5"]),
@@ -149,8 +154,8 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
         // a new node: what can go where follows the types
         0..=3 => {
             let kinds: &[&str] = match ty.as_str() {
-                "text" => &["span", "span", "box", "meter", "text"],
-                "span" | "input" | "textarea" => &["box"],
+                "text" => &["span", "span", "i", "b", "box", "meter", "text"],
+                "span" | "i" | "b" | "input" | "textarea" => &["box"],
                 _ => &["box", "box", "tagged", "text", "text", "input", "textarea", "meter", "pile"],
             };
             let (kind, class, word) = (*r.pick(kinds), *r.pick(CLASSES), *r.pick(WORDS));
@@ -158,7 +163,7 @@ fn change(r: &mut Rng, uis: &mut [&mut Ui], size: &mut (f32, f32)) {
             all(&|ui| {
                 let c = ui.context_mut().create(kind).unwrap();
                 ui.set(c, "class", class).unwrap();
-                if matches!(kind, "text" | "span" | "input" | "textarea") {
+                if matches!(kind, "text" | "span" | "i" | "b" | "input" | "textarea") {
                     ui.set(c, "text", word).unwrap();
                 }
                 ui.insert_child(n, at, c).unwrap();

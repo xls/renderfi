@@ -17,7 +17,7 @@
 
 use crate::mesh3d::Mesh3d;
 use crate::mtl::{Error, STORAGE_PRIVATE, USAGE_RENDER_TARGET, USAGE_SHADER_READ};
-use crate::objc::{Id, Obj, Pool};
+use rf_objc::{Id, Obj, Pool};
 use crate::{Attachment, Destination, FRAMES_IN_FLIGHT, MetalRenderer, TARGET_FORMAT};
 use rf_render::DisplayList;
 use rf_render::gpu::{RenderTargets, TargetFill, TargetTable};
@@ -230,7 +230,7 @@ impl RenderTargets for MetalRenderer {
 mod tests {
     use super::*;
     use crate::mtl::color_pass;
-    use crate::objc::msg;
+    use rf_objc::msg;
     use crate::{MetalOptions, mtl};
     use rf_render::{Image, Rect};
     use std::sync::Arc;

@@ -10,3 +10,5 @@ rf-util = { path = "../rf-util" }
 rf-trace = { path = "../rf-trace" }
 fatmap-sys = { path = "../fatmap-sys" }
 rf-text = { path = "../rf-text" }
+rf-svg = { path = "../rf-svg" }
+rf-image = { path = "../rf-image" }

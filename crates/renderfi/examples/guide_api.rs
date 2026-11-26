@@ -10,6 +10,7 @@ pub fn main() {
     classes_and_stylesheets();
     frames_and_layout();
     input_and_focus();
+    fonts_and_emoji();
 }
 
 // region: api-tree
@@ -192,5 +193,50 @@ pub fn input_and_focus() {
     let list = ui.find("list").unwrap();
     ui.set_scroll_offset(list, 0.0, 30.0); // clamped to the content
     assert_eq!(ui.scroll_offset(list), (0.0, 30.0));
+}
+// endregion
+
+// region: api-fonts
+/// System fonts: emoji in colour, other scripts, families by name.
+pub fn fonts_and_emoji() {
+    let mut ui = Ui::new();
+    // Off by default: with only the built-in fonts a UI looks the same on every machine.
+    // Turning it on costs nothing until a character or a family needs an installed font.
+    ui.enable_system_fonts();
+    let root = ui
+        .load_markup(
+            r##"<box style="flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0">
+                  <text style="font-size: 20">Saved 🎉 <b>3 files</b>, <i>1 skipped</i> ⚠️</text>
+                  <text>A family 👨‍👩‍👧‍👦, a flag 🇯🇵 and a thumb 👍🏽 are one character each. 日本語 works too.</text>
+                  <text style='font-family: "Noto Serif", serif'>A serif family, when one is installed.</text>
+                  <input id="name" text="Zoë 👩‍💻" style="width: 160; padding: 4 6; background-color: #15171b"/>
+                </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(480.0, 170.0);
+
+    // The caret steps over whole characters (grapheme clusters), however many bytes they are.
+    let field = ui.find("name").unwrap();
+    ui.focus(Some(field));
+    ui.input(Input::Key { key: renderfi::Key::End, pressed: true, mods: Default::default() });
+    ui.input(Input::Key { key: renderfi::Key::Backspace, pressed: true, mods: Default::default() }); // the whole "woman at a computer"
+    ui.input(Input::Key { key: renderfi::Key::Backspace, pressed: true, mods: Default::default() }); // the space
+    ui.input(Input::Key { key: renderfi::Key::Backspace, pressed: true, mods: Default::default() }); // "ë"
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("Zo"));
+
+    // The same rules are there for your own text code.
+    use renderfi::rf_text::grapheme;
+    let flags = "🇩🇪🇯🇵";
+    assert_eq!(grapheme::graphemes(flags).count(), 2);
+    assert_eq!(grapheme::next_boundary(flags, 0), 8);
+
+    let picture = ui.render(480, 170, 1.0); // or `ui.render_to_png(path, 480, 170, 1.0)`
+    assert_eq!(picture.width(), 480);
+    // What was found. The list is read on first use and kept in a cache file.
+    if let Some(index) = ui.fonts().system_index() {
+        println!("{} installed font faces", index.faces().len());
+    }
+    assert!(ui.take_warnings().is_empty());
 }
 // endregion

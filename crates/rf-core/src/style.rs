@@ -5,7 +5,7 @@ use crate::atom::Atom;
 use crate::builtin::atoms as a;
 use crate::context::Context;
 use crate::tree::NodeId;
-use crate::types::{TypeId, TypeInfo};
+use crate::types::TypeInfo;
 use crate::value::{Length, LengthUnit, Value};
 use rf_layout as L;
 
@@ -17,11 +17,22 @@ pub enum TextAlign {
     End,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum FontFamily {
-    #[default]
-    Sans,
-    Mono,
+/// `font-family`: the property's text, interned. [`FontFamily::SANS`] and
+/// [`FontFamily::MONO`] are the two built-in families; for any other value
+/// (a family name, a list) the UI layer finds the font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontFamily(pub crate::atom::Atom);
+
+impl FontFamily {
+    // (two values no interned string has)
+    pub const SANS: FontFamily = FontFamily(crate::atom::Atom::NONE);
+    pub const MONO: FontFamily = FontFamily(crate::atom::Atom(u32::MAX));
+}
+
+impl Default for FontFamily {
+    fn default() -> Self {
+        FontFamily::SANS
+    }
 }
 
 /// `vertical-align`: where a box inside a text node sits on its line.
@@ -65,6 +76,7 @@ pub struct TextStyle {
     pub color: u32,
     pub font_size: f32,
     pub bold: bool,
+    /// font-style: italic or oblique
     pub italic: bool,
     pub family: FontFamily,
     pub line_height: f32,
@@ -475,7 +487,7 @@ impl TextStyle {
         font_size: 13.0,
         bold: false,
         italic: false,
-        family: FontFamily::Sans,
+        family: FontFamily::SANS,
         line_height: 1.25,
         letter_spacing: 0.0,
         align: TextAlign::Start,
@@ -501,7 +513,7 @@ pub fn compute(ctx: &Context, node: NodeId, parent_text: &TextStyle) -> Computed
 /// defaults (made once per type, see [`StyleBase`]) and only the values of
 /// the sheet and of the node are applied on top.
 pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], warnings: &mut Vec<String>) -> ComputedStyle {
-    let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(t, ctx.registry().node_type())));
+    let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
         Some(base) => {
@@ -517,7 +529,7 @@ pub fn compute_layered(ctx: &Context, node: NodeId, parent_text: &TextStyle, she
     let own = ctx.node(node).map_or(&[][..], |n| &n.props);
     // later values win: type defaults, then the sheet, then the node
     for (name, value) in inherited.iter().chain(sheet).chain(own) {
-        apply(&mut cs, &mut late, *name, value);
+        apply(ctx, &mut cs, &mut late, *name, value);
     }
     finish(&mut cs, late, warnings);
     cs
@@ -536,7 +548,8 @@ pub struct StyleBase {
 }
 
 impl StyleBase {
-    fn new(ty: &TypeInfo, node_type: Option<TypeId>) -> StyleBase {
+    fn new(ctx: &Context, ty: &TypeInfo) -> StyleBase {
+        let node_type = ctx.registry().node_type();
         let mut style = blank(TextStyle::ROOT);
         let mut late = Late::default();
         let mut text = Vec::new();
@@ -552,7 +565,7 @@ impl StyleBase {
                 // a transform also when a derived type declares one
                 a::GRID_COLUMN | a::GRID_ROW => {}
                 a::TRANSFORM | a::TRANSFORM_ORIGIN if !declared => {}
-                _ => apply(&mut style, &mut late, p.name, &p.default),
+                _ => apply(ctx, &mut style, &mut late, p.name, &p.default),
             }
         }
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned() }
@@ -575,7 +588,7 @@ fn blank(text: TextStyle) -> ComputedStyle {
 
 /// Apply one declared value (already of the property's kind) to a style.
 /// Properties that are not style properties do nothing.
-fn apply<'v>(cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v Value) {
+fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v Value) {
     let s = &mut cs.layout;
     let v = || value.clone();
     let px = |e: [f32; 4]| L::Edges { top: L::Dimension::Px(e[0]), right: L::Dimension::Px(e[1]), bottom: L::Dimension::Px(e[2]), left: L::Dimension::Px(e[3]) };
@@ -701,13 +714,19 @@ fn apply<'v>(cs: &mut ComputedStyle, late: &mut Late<'v>, name: Atom, value: &'v
             }
         }
         a::FONT_WEIGHT => cs.text.bold = atom(v()) == a::BOLD,
-        a::FONT_STYLE => cs.text.italic = atom(v()) == a::ITALIC,
+        a::FONT_STYLE => cs.text.italic = atom(v()) != a::NORMAL,
         a::LETTER_SPACING => {
             if let Some(space) = value.as_f32().filter(|v| v.is_finite()) {
                 cs.text.letter_spacing = space;
             }
         }
-        a::FONT_FAMILY => cs.text.family = if atom(v()) == a::MONO { FontFamily::Mono } else { FontFamily::Sans },
+        a::FONT_FAMILY => {
+            cs.text.family = match value.as_str().map(str::trim) {
+                Some("mono") => FontFamily::MONO,
+                Some("sans") | Some("") | None => FontFamily::SANS,
+                Some(list) => FontFamily(ctx.intern(list)),
+            }
+        }
         a::LINE_HEIGHT => {
             if let Some(h) = value.as_f32() {
                 cs.text.line_height = h.max(0.1);

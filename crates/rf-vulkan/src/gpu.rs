@@ -90,6 +90,16 @@ impl HostBuffer {
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(offset), data.len()) }
     }
 
+    /// The whole mapping, to write into.
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        if self.ptr.is_null() {
+            return &mut [];
+        }
+        // SAFETY: the mapping is `size` bytes, lives as long as the buffer,
+        // and `&mut self` makes this the only view of it.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) }
+    }
+
     pub fn bytes(&self) -> &[u8] {
         if self.ptr.is_null() {
             return &[];

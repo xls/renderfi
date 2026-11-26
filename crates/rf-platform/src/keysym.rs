@@ -62,11 +62,7 @@ pub fn key_from_keysyms(effective: u32, base: u32, more: impl Fn(u32) -> Option<
         return k;
     }
     let to_char = |sym: u32| keysym_char(sym).or_else(|| more(sym)).filter(|c| !c.is_control());
-    match to_char(base).or_else(|| to_char(effective)) {
-        Some(' ') => Key::Space,
-        Some(c) => Key::Char(c.to_lowercase().next().unwrap_or(c)),
-        None => Key::Unknown(effective),
-    }
+    to_char(base).or_else(|| to_char(effective)).and_then(crate::keycode::char_key).unwrap_or(Key::Unknown(effective))
 }
 
 /// True for text that `Event::Text` should carry: not empty, no control codes.

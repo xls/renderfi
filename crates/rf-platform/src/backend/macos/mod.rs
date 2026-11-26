@@ -1,0 +1,815 @@
+//! macOS backend: AppKit through the Objective-C runtime (`rf-objc`), with
+//! no crates and no Objective-C source files.
+//!
+//! # How it is put together
+//!
+//! - `app.rs`: `NSApplication` set-up (activation policy, the main menu,
+//!   the app delegate), the wake event, the system appearance, and what
+//!   the OS asks of the app (open these URLs, the Dock icon was clicked).
+//! - `view.rs`: `RfView`, one `NSView` subclass per window. It is the
+//!   window's content view, its delegate, its `NSTextInputClient` (input
+//!   methods), its `NSDraggingDestination` and its `NSDraggingSource`.
+//!   Every AppKit callback ends up there and becomes [`Event`]s.
+//! - `pasteboard.rs`: `NSPasteboard` formats to and from MIME types, for
+//!   the clipboard and for drag and drop.
+//! - `ffi.rs`: framework links and constants.
+//! - this file: the backend and window objects, the event loop, redraw
+//!   pacing and the CPU present path.
+//!
+//! # Pixels
+//!
+//! The view hosts one layer. For CPU frames it is a plain `CALayer` whose
+//! contents are a `CGImage` of the frame. The Metal renderer (`rf-metal`)
+//! gets the view from `RawHandle::AppKit` and puts its own `CAMetalLayer`
+//! in that place. Either way the backend only keeps the layer's scale and
+//! gravity right.
+//!
+//! # The event loop
+//!
+//! renderfi apps own their loop and call `wait_events`. AppKit wants to own
+//! the loop (`[NSApp run]`). We run `[NSApp run]` only once, to finish
+//! launching (the delegate stops it again right away), and then pump by
+//! hand: `nextEventMatchingMask:untilDate:inMode:dequeue:` blocks until an
+//! event, a deadline or a wake-up, and `sendEvent:` hands the event to
+//! AppKit, which calls `RfView`. While nothing happens the thread sleeps in
+//! the kernel: no timers, no polling.
+//!
+//! A [`Waker`](crate::Waker) posts an `NSEventTypeApplicationDefined` event
+//! from any thread, which makes the blocked call return.
+//!
+//! One known limit of pumping by hand: while the user drags a window edge
+//! or holds a menu open, AppKit runs its own inner loop inside `sendEvent:`
+//! and `wait_events` does not return until the mouse is released. The
+//! window content is anchored top-left meanwhile (not stretched) and is
+//! redrawn at the new size right after.
+//!
+//! # State and re-entrancy
+//!
+//! AppKit calls back into `RfView` from inside `sendEvent:`, and sometimes
+//! from inside our own calls (`setTitle:`, `makeKeyAndOrderFront:`). So all
+//! shared state is in `Cell`s and short-lived `RefCell` borrows; no borrow
+//! is held across a message send.
+//!
+//! Everything here must run on the main thread (AppKit's rule). Only the
+//! waker may be used from other threads.
+//!
+//! # Public API only
+//!
+//! App Store rules forbid private API. This backend uses only classes,
+//! methods, notifications and constants from Apple's public SDK headers: no
+//! selector or class with a leading underscore, no CGS/SkyLight calls, no
+//! private defaults keys. It sends no Apple events and writes no files, so
+//! it runs inside the App Sandbox with no extra entitlements.
+//!
+//! Frameworks: AppKit, Foundation, QuartzCore, CoreGraphics,
+//! CoreFoundation, Metal (linked for `CAMetalLayer`), libobjc.
+//!
+//! The less common calls, all documented by Apple:
+//!
+//! - event loop: `-[NSApplication nextEventMatchingMask:untilDate:inMode:dequeue:]`,
+//!   `sendEvent:`, `postEvent:atStart:`,
+//!   `+[NSEvent otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:]`,
+//!   `-[NSRunningApplication isFinishedLaunching]`, `-[NSApplication stop:]`;
+//! - keys: `-[NSEvent charactersByApplyingModifiers:]` (macOS 10.15),
+//!   `-[NSResponder interpretKeyEvents:]`, the `NSTextInputClient` protocol,
+//!   `-[NSTextInputContext discardMarkedText]` and
+//!   `invalidateCharacterCoordinates`;
+//! - scrolling and gestures: `scrollingDeltaX/Y`, `hasPreciseScrollingDeltas`,
+//!   `phase`, `momentumPhase`, `magnification`;
+//! - cursors: the `NSCursor` class cursors, and
+//!   `+[NSCursor frameResizeCursorFromPosition:inDirections:]` (macOS 15;
+//!   older systems have no public diagonal resize cursor and get the arrow);
+//! - appearance: `-[NSApplication effectiveAppearance]`,
+//!   `-[NSAppearance bestMatchFromAppearancesWithNames:]`,
+//!   `+[NSColor controlAccentColor]`, `-[NSView viewDidChangeEffectiveAppearance]`,
+//!   `NSSystemColorsDidChangeNotification`,
+//!   `-[NSWorkspace accessibilityDisplayShouldReduceMotion]`,
+//!   `accessibilityDisplayShouldIncreaseContrast`,
+//!   `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification`;
+//! - drag and drop: `NSDraggingDestination`, `NSDraggingSource`,
+//!   `-[NSView beginDraggingSessionWithItems:event:source:]`, `NSDraggingItem`,
+//!   `NSPasteboardItem`;
+//! - screens: `-[NSWindow backingScaleFactor]`, `-[NSScreen visibleFrame]`,
+//!   `-[NSScreen maximumFramesPerSecond]` (macOS 12);
+//! - CPU frames: `CGImageCreate`, `CGDataProviderCreateWithCFData`,
+//!   `-[CALayer setContents:]`.
+//!
+//! The oldest supported system is macOS 11.
+
+mod app;
+mod ffi;
+mod pasteboard;
+mod view;
+
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use rf_objc::{Bool, CGFloat, Id, NIL, NO, NSPoint, NSRect, NSUInteger, Pool, YES, class, msg, msg_stret, nsstring};
+
+use super::clipboard::{Answer, Want};
+use super::ime::Preedit;
+use super::popup::place_popup;
+use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use crate::{
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, RawHandle, Selection, Subpixel,
+    WindowDesc, WindowId,
+};
+use ffi::*;
+
+/// The gap between two `RedrawRequested` of a window when the screen does
+/// not tell its refresh rate.
+const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
+
+/// Wakes the event loop. `woken` is the request; `posted` says that a wake
+/// event is (probably) in the AppKit queue, so a burst of wake-ups posts
+/// one event. The loop clears `posted` before every blocking wait: a wake
+/// event can get lost inside an AppKit inner loop, and a stale flag would
+/// make later wake-ups post nothing.
+#[derive(Default)]
+pub(super) struct Wake {
+    woken: AtomicBool,
+    posted: AtomicBool,
+}
+
+impl WakeImpl for Wake {
+    fn wake(&self) {
+        // The order matters; see `MacosBackend::wait_events`.
+        self.woken.store(true, Ordering::SeqCst);
+        if !self.posted.swap(true, Ordering::SeqCst) {
+            app::post_wake_event();
+        }
+    }
+}
+
+type AppHandler = Rc<dyn Fn(AppEvent)>;
+
+/// State shared by the backend, its windows and the AppKit callbacks. One
+/// per process (AppKit has one app object), kept in a thread-local of the
+/// main thread, so windows stay usable after the backend is dropped.
+pub(super) struct Shared {
+    events: RefCell<Vec<Event>>,
+    /// Open windows, oldest first.
+    windows: RefCell<Vec<Rc<WindowState>>>,
+    /// True while `wait_events` blocks in AppKit. An event queued then (by
+    /// a notification or a drag callback, not an `NSEvent`) must wake it.
+    waiting: Cell<bool>,
+    wake: Arc<Wake>,
+    pub appearance: Cell<Appearance>,
+    /// Where requests to the app go (`Platform::set_app_handler`).
+    app_handler: RefCell<Option<AppHandler>>,
+    /// Requests that came before a handler was set: macOS sends the files
+    /// to open while the app finishes launching.
+    app_events: RefCell<Vec<AppEvent>>,
+}
+
+thread_local! {
+    static SHARED: Rc<Shared> = Rc::new(Shared {
+        events: RefCell::new(Vec::new()),
+        windows: RefCell::new(Vec::new()),
+        waiting: Cell::new(false),
+        wake: Arc::default(),
+        appearance: Cell::new(Appearance::default()),
+        app_handler: RefCell::new(None),
+        app_events: RefCell::new(Vec::new()),
+    });
+}
+
+pub(super) fn shared() -> Rc<Shared> {
+    SHARED.with(Rc::clone)
+}
+
+impl Shared {
+    pub fn push(&self, event: Event) {
+        self.events.borrow_mut().push(event);
+        self.wake_if_waiting();
+    }
+
+    fn wake_if_waiting(&self) {
+        if self.waiting.get() {
+            self.wake.wake();
+        }
+    }
+
+    /// Queues a `Resized`. A drag on the window edge sends many; only the
+    /// last one of a window is kept.
+    fn push_resized(&self, window: WindowId, width: u32, height: u32, scale: f32) {
+        let event = Event::Resized { window, width, height, scale };
+        let mut events = self.events.borrow_mut();
+        match events.iter_mut().find(|e| matches!(e, Event::Resized { window: w, .. } if *w == window)) {
+            Some(old) => *old = event,
+            None => events.push(event),
+        }
+        drop(events);
+        self.wake_if_waiting();
+    }
+
+    /// A copy of the window list, so callers can send messages while
+    /// walking it.
+    pub fn windows(&self) -> Vec<Rc<WindowState>> {
+        self.windows.borrow().clone()
+    }
+
+    fn by_id(&self, id: WindowId) -> Option<Rc<WindowState>> {
+        self.windows.borrow().iter().find(|w| w.id == id).cloned()
+    }
+
+    /// A request to the app from the OS: to the handler, or kept until
+    /// there is one.
+    pub fn app_event(&self, event: AppEvent) {
+        // The handler is called with no borrow held: it may set a new one.
+        let handler = self.app_handler.borrow().clone();
+        match handler {
+            Some(f) => f(event),
+            None => self.app_events.borrow_mut().push(event),
+        }
+    }
+
+    /// Every window draws again (the appearance changed).
+    pub fn redraw_all(&self) {
+        for w in self.windows() {
+            w.want_redraw();
+        }
+    }
+
+    /// Cmd+Q, or Quit from the menu or the Dock: ask every normal window to
+    /// close. False when there is none (then the app may just quit).
+    pub fn close_all(&self) -> bool {
+        let windows = self.windows();
+        for w in windows.iter().filter(|w| w.popup.is_none()) {
+            self.push(Event::CloseRequested { window: w.id });
+        }
+        windows.iter().any(|w| w.popup.is_none())
+    }
+
+    /// Popups with a grab close when the user clicks elsewhere. `clicked`
+    /// is the `NSWindow` of the click, nil for "outside the app".
+    pub fn close_popups_outside(&self, clicked: Id) {
+        for w in self.windows() {
+            if w.grab() && w.window != clicked {
+                self.push(Event::CloseRequested { window: w.id });
+            }
+        }
+    }
+
+    /// The top popup that holds a grab: it gets the keys.
+    fn grab_popup(&self) -> Option<Rc<WindowState>> {
+        self.windows.borrow().iter().rev().find(|w| w.grab()).cloned()
+    }
+
+    /// Queues the `RedrawRequested` events that are due. Returns how long
+    /// to wait for the next one that is not due yet.
+    fn collect_redraws(&self, now: Instant) -> Option<Duration> {
+        let mut next: Option<Duration> = None;
+        for w in self.windows.borrow().iter() {
+            if !w.redraw.get() {
+                continue;
+            }
+            let due = w.last_redraw.get().map_or(now, |t| t + w.frame_interval.get());
+            if due <= now {
+                w.redraw.set(false);
+                w.last_redraw.set(Some(now));
+                self.events.borrow_mut().push(Event::RedrawRequested { window: w.id });
+            } else {
+                let wait = due - now;
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
+        }
+        next
+    }
+}
+
+/// One window: the AppKit objects and what the callbacks need. The view
+/// holds a pointer to it (see `view::state`).
+pub(super) struct WindowState {
+    pub id: WindowId,
+    /// `NSWindow`, owned.
+    pub window: Id,
+    /// `RfView`, owned. Its layer shows the frames: a plain `CALayer` for
+    /// CPU frames at first; the Metal renderer puts its `CAMetalLayer` in
+    /// its place (`-[NSView setLayer:]`). So the layer is always asked from
+    /// the view, never kept.
+    pub view: Id,
+    /// The parent window and whether the popup holds a grab.
+    pub popup: Option<(WindowId, bool)>,
+    /// Logical width, logical height, scale.
+    size: Cell<(u32, u32, f32)>,
+    /// A `RedrawRequested` is owed.
+    redraw: Cell<bool>,
+    last_redraw: Cell<Option<Instant>>,
+    frame_interval: Cell<Duration>,
+    pub shared: Rc<Shared>,
+
+    // input (used by view.rs)
+    pub mods: Cell<Modifiers>,
+    /// Which modifier keys are down, one bit per key (see `view::flags_changed`).
+    pub mod_keys: Cell<u8>,
+    pub cursor: Cell<CursorIcon>,
+    pub pointer_inside: Cell<bool>,
+    /// The last mouse-down or drag `NSEvent`, retained: a drag out of the
+    /// window must name the event that started it.
+    pub last_mouse: Cell<Id>,
+    pub ime_allowed: Cell<bool>,
+    pub ime_area: Cell<(f32, f32, f32, f32)>,
+    pub preedit: RefCell<Preedit>,
+    /// True while a key press is inside `interpretKeyEvents:`. Text events
+    /// made then wait in `key_events`, so they come after the `Key` event.
+    pub in_key: Cell<bool>,
+    pub key_events: RefCell<Vec<Event>>,
+
+    // drag and drop (used by view.rs)
+    /// The app's answer to the drag over this window.
+    pub drop_accept: RefCell<Option<(String, DragAction)>>,
+    pub drag_pos: Cell<(f32, f32)>,
+    /// `NSDragOperation` bits that our own drag out allows.
+    pub drag_out_mask: Cell<NSUInteger>,
+}
+
+impl WindowState {
+    pub fn grab(&self) -> bool {
+        self.popup.is_some_and(|(_, grab)| grab)
+    }
+
+    /// Asks for a `RedrawRequested` (paced by `collect_redraws`).
+    pub fn want_redraw(&self) {
+        self.redraw.set(true);
+        self.shared.wake_if_waiting();
+    }
+
+    /// Reads the view size and the screen scale. When they changed: the
+    /// layers follow, and the app gets `Resized` and a redraw.
+    pub fn refresh_size(&self) {
+        // SAFETY: live view, window and layers; main thread.
+        unsafe {
+            let bounds = msg_stret![NSRect; self.view, "bounds"];
+            let scale = msg![CGFloat; self.window, "backingScaleFactor"];
+            let scale = if scale > 0.0 { scale } else { 1.0 };
+            let size = ((bounds.size.width.round() as u32).max(1), (bounds.size.height.round() as u32).max(1), scale as f32);
+            self.refresh_frame_interval();
+            if size == self.size.get() {
+                return;
+            }
+            self.size.set(size);
+            let (pw, ph) = crate::physical_size(size.0, size.1, size.2);
+            trace!("macos: window {} is {}x{} at scale {} ({pw}x{ph} px)", self.id.0, size.0, size.1, size.2);
+            // One pixel of a frame is one pixel of the screen. While the
+            // window is resized, the last frame stays at the top-left
+            // corner and is not stretched. (The Metal renderer sets the
+            // same scale on its layer, and the size of its drawables.)
+            let layer = msg![Id; self.view, "layer"];
+            without_animation(|| {
+                msg![(); layer, "setContentsScale:", scale];
+                msg![(); layer, "setContentsGravity:", kCAGravityTopLeft];
+            });
+            self.shared.push_resized(self.id, size.0, size.1, size.2);
+            self.want_redraw();
+        }
+    }
+
+    /// Redraws are paced by the refresh rate of the window's screen.
+    fn refresh_frame_interval(&self) {
+        // SAFETY: live window; `maximumFramesPerSecond` is checked first
+        // (macOS 12 and later).
+        unsafe {
+            let screen = msg![Id; self.window, "screen"];
+            let fps = if !screen.is_null() && rf_objc::responds_to(screen, rf_objc::sel!("maximumFramesPerSecond")) {
+                msg![isize; screen, "maximumFramesPerSecond"]
+            } else {
+                0
+            };
+            self.frame_interval.set(if fps > 0 { Duration::from_secs_f64(1.0 / fps as f64) } else { DEFAULT_FRAME_INTERVAL });
+        }
+    }
+
+}
+
+impl Drop for WindowState {
+    fn drop(&mut self) {
+        // SAFETY: we own one reference of each (nil is fine).
+        unsafe {
+            rf_objc::release(self.last_mouse.get());
+            rf_objc::release(self.view);
+            rf_objc::release(self.window);
+        }
+    }
+}
+
+/// Runs layer changes without Core Animation's implicit animations (a
+/// resized layer would fade and slide otherwise).
+unsafe fn without_animation(f: impl FnOnce()) {
+    // SAFETY: CATransaction class methods; begin and commit pair up.
+    unsafe {
+        msg![(); class!("CATransaction"), "begin"];
+        msg![(); class!("CATransaction"), "setDisableActions:", YES];
+        f();
+        msg![(); class!("CATransaction"), "commit"];
+    }
+}
+
+/// A `CGImage` (owned; release with `CGImageRelease`) of tightly packed
+/// 0xAARRGGBB pixels. The pixels are copied. `bitmap_info` says how alpha
+/// is read.
+pub(super) unsafe fn cg_image(pixels: &[u32], width: u32, height: u32, bitmap_info: u32) -> *const c_void {
+    debug_assert!(pixels.len() >= width as usize * height as usize);
+    let bytes = width as usize * height as usize * 4;
+    // SAFETY: `pixels` holds `bytes` bytes; CoreFoundation copies them. The
+    // image retains the provider, the provider retains the data.
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), pixels.as_ptr().cast(), bytes as isize);
+        let provider = CGDataProviderCreateWithCFData(data);
+        let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        let image = CGImageCreate(width as usize, height as usize, 8, 32, width as usize * 4, space, bitmap_info, provider, std::ptr::null(), false, 0);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        CFRelease(data);
+        image
+    }
+}
+
+pub struct MacosBackend {
+    shared: Rc<Shared>,
+}
+
+impl MacosBackend {
+    pub fn connect() -> Result<Self, Error> {
+        let shared = shared();
+        app::setup(&shared)?;
+        Ok(MacosBackend { shared })
+    }
+
+    /// Hands every queued `NSEvent` to AppKit without waiting.
+    fn pump(&self) {
+        // SAFETY: main thread (checked in `connect`); class objects.
+        unsafe {
+            let past = msg![Id; class!("NSDate"), "distantPast"];
+            loop {
+                let event = next_event(past);
+                if event.is_null() {
+                    break;
+                }
+                self.dispatch(event);
+            }
+        }
+    }
+
+    /// One `NSEvent`: ours (a wake-up), a special case, or AppKit's.
+    unsafe fn dispatch(&self, event: Id) {
+        // SAFETY: a live event from the queue; main thread.
+        unsafe {
+            let app = app::app();
+            let kind = msg![NSUInteger; event, "type"];
+            match kind {
+                // A wake-up. The loop reads the flag itself.
+                EVENT_APPLICATION_DEFINED => return,
+                EVENT_LEFT_MOUSE_DOWN | EVENT_RIGHT_MOUSE_DOWN | EVENT_OTHER_MOUSE_DOWN => {
+                    self.shared.close_popups_outside(msg![Id; event, "window"]);
+                }
+                EVENT_KEY_DOWN | EVENT_KEY_UP | EVENT_FLAGS_CHANGED => {
+                    // A menu popup takes the keys, but its parent stays the
+                    // key window (it keeps its active look, like under a
+                    // native menu).
+                    if let Some(popup) = self.shared.grab_popup() {
+                        msg![(); popup.window, "sendEvent:", event];
+                        return;
+                    }
+                    // AppKit does not send key-up to the window while
+                    // Command is held. Send it ourselves, so every press
+                    // gets its release.
+                    if kind == EVENT_KEY_UP && msg![NSUInteger; event, "modifierFlags"] & MOD_COMMAND != 0 {
+                        msg![(); msg![Id; app, "keyWindow"], "sendEvent:", event];
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            msg![(); app, "sendEvent:", event];
+        }
+    }
+}
+
+/// `nextEventMatchingMask:untilDate:inMode:dequeue:`: the next event, or
+/// nil when `until` (an `NSDate`) passes first.
+unsafe fn next_event(until: Id) -> Id {
+    // SAFETY: main thread; `until` is a live NSDate.
+    unsafe {
+        msg![Id; app::app(), "nextEventMatchingMask:untilDate:inMode:dequeue:", EVENT_MASK_ANY, until, NSDefaultRunLoopMode, YES]
+    }
+}
+
+impl BackendImpl for MacosBackend {
+    fn kind(&self) -> Backend {
+        Backend::Macos
+    }
+
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
+        let _pool = Pool::new();
+        let parent = match &desc.popup {
+            Some(p) => Some(
+                self.shared.by_id(p.parent).ok_or_else(|| Error(format!("popup: the parent window {} is closed", p.parent.0)))?,
+            ),
+            None => None,
+        };
+        let (width, height) = (desc.width.max(1) as CGFloat, desc.height.max(1) as CGFloat);
+        let rect = NSRect::new(0.0, 0.0, width, height);
+        let style = match (&desc.popup, desc.resizable) {
+            (Some(_), _) => STYLE_BORDERLESS,
+            (None, true) => STYLE_TITLED | STYLE_CLOSABLE | STYLE_MINIATURIZABLE | STYLE_RESIZABLE,
+            (None, false) => STYLE_TITLED | STYLE_CLOSABLE | STYLE_MINIATURIZABLE,
+        };
+        // SAFETY: main thread (checked in `connect`). Every message goes to
+        // an object made a few lines above; argument types follow the SDK
+        // headers.
+        let st = unsafe {
+            let window = msg![Id; msg![Id; class!("NSWindow"), "alloc"], "initWithContentRect:styleMask:backing:defer:", rect, style, BACKING_BUFFERED, NO];
+            if window.is_null() {
+                return Err(Error("NSWindow could not be made".into()));
+            }
+            // We release the window ourselves when the `Window` is dropped.
+            msg![(); window, "setReleasedWhenClosed:", NO];
+            msg![(); window, "setRestorable:", NO];
+            msg![(); window, "setTitle:", nsstring(&desc.title).id()];
+
+            let view = msg![Id; msg![Id; view::class(), "alloc"], "initWithFrame:", rect];
+            // A layer-hosting view (set the layer first, then wantsLayer):
+            // we own what the layer shows, AppKit never draws into it.
+            let layer = rf_objc::new(class!("CALayer"));
+            msg![(); layer, "setOpaque:", YES];
+            msg![(); view, "setLayer:", layer];
+            msg![(); view, "setWantsLayer:", YES];
+            rf_objc::release(layer);
+
+            let st = Rc::new(WindowState {
+                id,
+                window,
+                view,
+                popup: desc.popup.map(|p| (p.parent, p.grab)),
+                size: Cell::new((0, 0, 0.0)),
+                redraw: Cell::new(false),
+                last_redraw: Cell::new(None),
+                frame_interval: Cell::new(DEFAULT_FRAME_INTERVAL),
+                shared: self.shared.clone(),
+                mods: Cell::default(),
+                mod_keys: Cell::new(0),
+                cursor: Cell::new(CursorIcon::Default),
+                pointer_inside: Cell::new(false),
+                last_mouse: Cell::new(NIL),
+                ime_allowed: Cell::new(false),
+                ime_area: Cell::new((0.0, 0.0, 0.0, 0.0)),
+                preedit: RefCell::default(),
+                in_key: Cell::new(false),
+                key_events: RefCell::default(),
+                drop_accept: RefCell::new(None),
+                drag_pos: Cell::new((-1.0, -1.0)),
+                drag_out_mask: Cell::new(DRAG_NONE),
+            });
+            view::attach(&st);
+            view::configure(view);
+            self.shared.windows.borrow_mut().push(st.clone());
+
+            msg![(); window, "setContentView:", view];
+            msg![Bool; window, "makeFirstResponder:", view];
+            msg![(); window, "setDelegate:", view];
+
+            match (&desc.popup, &parent) {
+                (Some(popup), Some(parent)) => {
+                    msg![(); window, "setHasShadow:", YES];
+                    msg![(); window, "setLevel:", LEVEL_POP_UP_MENU];
+                    let origin = popup_origin(parent, popup.anchor, (width, height));
+                    msg![(); window, "setFrameOrigin:", origin];
+                    // A child window moves with its parent and is shown
+                    // above it. It never becomes the key window; see
+                    // `dispatch` for its keys.
+                    msg![(); parent.window, "addChildWindow:ordered:", window, WINDOW_ABOVE];
+                }
+                _ => {
+                    if desc.resizable {
+                        msg![(); window, "setCollectionBehavior:", BEHAVIOR_FULL_SCREEN_PRIMARY];
+                    }
+                    msg![(); window, "center"];
+                    msg![(); window, "makeKeyAndOrderFront:", NIL];
+                    app::activate();
+                }
+            }
+            st
+        };
+        // The first `Resized` and `RedrawRequested`, like every backend.
+        st.refresh_size();
+        Ok(Box::new(MacWindow { st }))
+    }
+
+    fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event> {
+        // Objects that AppKit autoreleases while we pump die with this pool.
+        let _pool = Pool::new();
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let wake = &self.shared.wake;
+        let mut woken = false;
+        loop {
+            self.pump();
+            let now = Instant::now();
+            let next_redraw = self.shared.collect_redraws(now);
+            // First forget the posted wake event, then read the request.
+            // A `wake()` that comes after this read sees `posted == false`
+            // and posts an event, which ends the wait below. The other
+            // order could lose a wake-up.
+            wake.posted.store(false, Ordering::SeqCst);
+            woken |= wake.woken.swap(false, Ordering::SeqCst);
+            if woken || !self.shared.events.borrow().is_empty() || deadline.is_some_and(|d| d <= now) {
+                break;
+            }
+            let until = match (deadline, next_redraw.map(|d| now + d)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            // SAFETY: main thread; NSDate class methods give live dates.
+            unsafe {
+                let date = match until {
+                    Some(t) => msg![Id; class!("NSDate"), "dateWithTimeIntervalSinceNow:", t.saturating_duration_since(now).as_secs_f64()],
+                    None => msg![Id; class!("NSDate"), "distantFuture"],
+                };
+                self.shared.waiting.set(true);
+                let event = next_event(date);
+                self.shared.waiting.set(false);
+                if !event.is_null() {
+                    self.dispatch(event);
+                }
+            }
+        }
+        std::mem::take(&mut *self.shared.events.borrow_mut())
+    }
+
+    fn inject(&mut self, event: Event) {
+        self.shared.push(event);
+    }
+
+    fn waker(&self) -> Arc<dyn WakeImpl> {
+        self.shared.wake.clone()
+    }
+
+    fn appearance(&self) -> Appearance {
+        self.shared.appearance.get()
+    }
+
+    fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
+        let handler: AppHandler = Rc::from(handler);
+        *self.shared.app_handler.borrow_mut() = Some(handler.clone());
+        for event in std::mem::take(&mut *self.shared.app_events.borrow_mut()) {
+            handler(event);
+        }
+    }
+}
+
+/// Where a popup goes: the bottom-left corner of its frame in screen
+/// coordinates (AppKit's: y grows upwards). `anchor` is a rectangle in the
+/// parent's view, `size` the popup's size, all in points.
+unsafe fn popup_origin(parent: &WindowState, anchor: (i32, i32, u32, u32), size: (CGFloat, CGFloat)) -> NSPoint {
+    // SAFETY: live parent view and window; main thread.
+    unsafe {
+        let rect = NSRect::new(anchor.0 as CGFloat, anchor.1 as CGFloat, anchor.2 as CGFloat, anchor.3 as CGFloat);
+        let in_window = msg_stret![NSRect; parent.view, "convertRect:toView:", rect, NIL];
+        let on_screen = msg_stret![NSRect; parent.window, "convertRectToScreen:", in_window];
+        let screen = msg![Id; parent.window, "screen"];
+        if screen.is_null() {
+            return NSPoint { x: on_screen.origin.x, y: on_screen.origin.y - size.1 };
+        }
+        // The part of the screen without the menu bar and the Dock.
+        let area = msg_stret![NSRect; screen, "visibleFrame"];
+        let top = area.origin.y + area.size.height;
+        // `place_popup` counts from the top-left corner of the area.
+        let anchor = (
+            (on_screen.origin.x - area.origin.x).round() as i32,
+            (top - (on_screen.origin.y + on_screen.size.height)).round() as i32,
+            on_screen.size.width.round() as i32,
+            on_screen.size.height.round() as i32,
+        );
+        let (x, y) = place_popup(anchor, (size.0.round() as i32, size.1.round() as i32), (area.size.width as i32, area.size.height as i32));
+        NSPoint { x: area.origin.x + x as CGFloat, y: top - y as CGFloat - size.1 }
+    }
+}
+
+struct MacWindow {
+    st: Rc<WindowState>,
+}
+
+impl WindowImpl for MacWindow {
+    fn id(&self) -> WindowId {
+        self.st.id
+    }
+
+    fn size(&self) -> (u32, u32, f32) {
+        self.st.size.get()
+    }
+
+    /// macOS draws text in gray levels only (no LCD text since 10.14).
+    fn subpixel(&self) -> Subpixel {
+        Subpixel::None
+    }
+
+    fn set_title(&mut self, title: &str) {
+        // SAFETY: live window; main thread.
+        unsafe { msg![(); self.st.window, "setTitle:", nsstring(title).id()] }
+    }
+
+    fn set_cursor(&mut self, cursor: CursorIcon) {
+        if self.st.cursor.replace(cursor) != cursor {
+            view::apply_cursor(&self.st);
+        }
+    }
+
+    fn request_redraw(&mut self) {
+        self.st.want_redraw();
+    }
+
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        let _pool = Pool::new();
+        // CoreGraphics wants rows without padding.
+        let packed: Vec<u32>;
+        let tight = if stride == width {
+            &pixels[..width as usize * height as usize]
+        } else {
+            packed = pixels.chunks(stride as usize).take(height as usize).flat_map(|row| &row[..width as usize]).copied().collect();
+            &packed
+        };
+        // SAFETY: `tight` holds width * height pixels; live layers; main
+        // thread. The layer retains the image.
+        unsafe {
+            let image = cg_image(tight, width, height, BITMAP_BGRX);
+            if image.is_null() {
+                return Err(Error(format!("present: no CGImage for {width}x{height}")));
+            }
+            let layer = msg![Id; self.st.view, "layer"];
+            without_animation(|| msg![(); layer, "setContents:", image as Id]);
+            CGImageRelease(image);
+        }
+        Ok(())
+    }
+
+    fn raw_handle(&self) -> RawHandle {
+        RawHandle::AppKit { ns_view: self.st.view, ns_window: self.st.window }
+    }
+
+    fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        // macOS has no primary selection.
+        if selection == Selection::Clipboard {
+            let _pool = Pool::new();
+            // SAFETY: main thread.
+            unsafe { pasteboard::write(pasteboard::general(), &data) };
+        }
+    }
+
+    fn request_selection(&mut self, selection: Selection, want: Want) {
+        let _pool = Pool::new();
+        let event = match selection {
+            // The pasteboard answers at once; the app still gets the answer
+            // as an event, like on every OS.
+            // SAFETY: main thread.
+            Selection::Clipboard => unsafe { pasteboard::answer(pasteboard::general(), self.st.id, selection, &want) },
+            Selection::Primary => Answer::for_want(self.st.id, selection, &want).event(None),
+        };
+        self.st.shared.push(event);
+    }
+
+    fn accept_drop(&mut self, mime: Option<&str>, action: DragAction) {
+        *self.st.drop_accept.borrow_mut() = mime.map(|m| (m.to_string(), action));
+    }
+
+    fn start_drag(&mut self, data: MimeData, actions: &[DragAction], icon: Option<&DragIcon>) {
+        let _pool = Pool::new();
+        view::start_drag(&self.st, &data, actions, icon);
+    }
+
+    fn set_ime_allowed(&mut self, allowed: bool) {
+        if self.st.ime_allowed.replace(allowed) != allowed && !allowed {
+            view::discard_preedit(&self.st);
+        }
+    }
+
+    fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        let area = (x, y, width, height);
+        if self.st.ime_area.replace(area) != area {
+            // SAFETY: live view; main thread. The input method asks for the
+            // new place (`firstRectForCharacterRange:`) when it needs it.
+            unsafe { msg![(); msg![Id; self.st.view, "inputContext"], "invalidateCharacterCoordinates"] }
+        }
+    }
+}
+
+impl Drop for MacWindow {
+    fn drop(&mut self) {
+        let _pool = Pool::new();
+        let st = &self.st;
+        st.shared.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, st));
+        // SAFETY: live objects; main thread. After `detach` no callback
+        // reaches the state any more.
+        unsafe {
+            view::detach(st);
+            msg![(); st.window, "setDelegate:", NIL];
+            let parent = msg![Id; st.window, "parentWindow"];
+            msg![(); parent, "removeChildWindow:", st.window];
+            msg![(); st.window, "close"];
+        }
+    }
+}
+
