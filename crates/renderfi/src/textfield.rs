@@ -66,7 +66,7 @@ impl FieldCache {
         }
         let st = &piece.style;
         let key = (
-            crate::frame::font_for(set, st).0,
+            crate::frame::font_for(fonts, set, st).0,
             st.font_size.to_bits(),
             st.line_height.to_bits(),
             w.wrap.map_or(u32::MAX, f32::to_bits),

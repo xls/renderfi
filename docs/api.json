@@ -777,7 +777,8 @@
       {"name": "color", "kind": "color", "values": [], "default": "#e6e6e6", "flags": ["paint", "inherited", "animatable"], "doc": "Text color."},
       {"name": "font-size", "kind": "float", "values": [], "default": "13", "flags": ["layout", "inherited", "animatable"], "doc": "Pixels."},
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "normal", "flags": ["layout", "inherited"], "doc": ""},
-      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "sans", "flags": ["layout", "inherited"], "doc": ""},
+      {"name": "font-family", "kind": "string", "values": [], "default": "sans", "flags": ["layout", "inherited"], "doc": "A list of font families, the first that exists is used: 'sans' and 'mono' (the built-in fonts; also sans-serif, monospace, system-ui), the family of a font the app added, and with system fonts on (Ui::enable_system_fonts) any installed family or CSS generic family (serif, cursive, emoji, ...), e.g. '\"Noto Serif\", serif'. Characters the font lacks come from the fallback fonts either way."},
+      {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "normal", "flags": ["layout", "inherited"], "doc": "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."},
       {"name": "line-height", "kind": "float", "values": [], "default": "1.25", "flags": ["layout", "inherited"], "doc": "Multiple of font-size."},
       {"name": "text-align", "kind": "enum", "values": ["start", "center", "end"], "default": "start", "flags": ["layout", "inherited"], "doc": ""},
       {"name": "white-space", "kind": "enum", "values": ["normal", "nowrap", "pre"], "default": "normal", "flags": ["layout", "inherited"], "doc": "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."},
@@ -840,7 +841,10 @@
       {"name": "font-weight", "kind": "enum", "values": ["normal", "bold"], "default": "bold", "flags": ["layout", "inherited"], "doc": "Bold by default."}
     ]},
     {"kind": "nodeType", "name": "code", "base": "span", "doc": "Monospace rich text.", "properties": [
-      {"name": "font-family", "kind": "enum", "values": ["sans", "mono"], "default": "mono", "flags": ["layout", "inherited"], "doc": "Mono by default."}
+      {"name": "font-family", "kind": "string", "values": [], "default": "mono", "flags": ["layout", "inherited"], "doc": "Mono by default."}
+    ]},
+    {"kind": "nodeType", "name": "i", "base": "span", "doc": "Italic rich text.", "properties": [
+      {"name": "font-style", "kind": "enum", "values": ["normal", "italic", "oblique"], "default": "italic", "flags": ["layout", "inherited"], "doc": "Italic by default."}
     ]},
     {"kind": "nodeType", "name": "repeat", "base": "box", "doc": "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed.", "properties": [
       {"name": "row-height", "kind": "float", "values": [], "default": "0", "flags": ["layout"], "doc": "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."}

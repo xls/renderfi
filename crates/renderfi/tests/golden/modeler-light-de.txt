@@ -881,4 +881,4 @@ box #root [0 0 1600x1000]
   box .statusbar [0 978 1600x22]
     text [10 981.5 176x15] text="Cube selected · 8 vertices" text-args="name=Cube; verts=8" text-key="status.selection" shown="Cube ausgewählt · 8 Eckpunkte"
     box .spacer [202 989 1220x0]
-    text [1438 981.5 152x15] font-family=mono text="backend: fatmap (CPU)"
+    text [1438 981.5 152x15] font-family="mono" text="backend: fatmap (CPU)"

@@ -183,11 +183,33 @@ pub(crate) struct DebugOverlay {
     pub fonts: Option<FontCollection>,
 }
 
-pub(crate) fn font_for(set: &FontSet, t: &TextStyle) -> FontId {
-    match (t.family, t.bold) {
-        (FontFamily::Mono, _) => set.mono,
-        (_, true) => set.sans_bold,
-        _ => set.sans,
+/// The font of a text style. Plain sans and mono text (nearly all text)
+/// is answered right here; other faces and families are looked up once and
+/// then remembered by the font collection.
+#[inline]
+pub(crate) fn font_for(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
+    match (t.family, t.bold, t.italic) {
+        (FontFamily::Sans, false, false) => set.sans,
+        (FontFamily::Sans, true, false) => set.sans_bold,
+        (FontFamily::Mono, false, false) => set.mono,
+        _ => styled_font(fonts, set, t),
+    }
+}
+
+fn styled_font(fonts: &FontCollection, set: &FontSet, t: &TextStyle) -> FontId {
+    match t.family {
+        FontFamily::Mono => fonts.styled(set.mono, t.bold, t.italic),
+        // found when the node's style was computed (`remember_family`)
+        FontFamily::Named(list) => fonts.family(list.0, t.bold, t.italic, || None).unwrap_or(set.sans),
+        FontFamily::Sans => fonts.styled(if t.bold { set.sans_bold } else { set.sans }, false, t.italic),
+    }
+}
+
+/// Find the font of a `font-family` that is not one of the built-in two,
+/// so that `font_for` knows it.
+fn remember_family(ctx: &Context, fonts: &FontCollection, set: &FontSet, t: &TextStyle) {
+    if let FontFamily::Named(list) = t.family {
+        fonts.family(list.0, t.bold, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
     }
 }
 
@@ -276,7 +298,7 @@ pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece
         .map(|p| Span {
             text: &p.text,
             style: rf_text::TextStyle {
-                font: font_for(set, &p.style),
+                font: font_for(fonts, set, &p.style),
                 size: p.style.font_size,
                 line_height: p.style.line_height,
                 letter_spacing: 0.0,
@@ -324,7 +346,7 @@ impl TextCache {
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         for p in pieces {
             let st = &p.style;
-            sig.extend_from_slice(&font_for(set, st).0.to_le_bytes());
+            sig.extend_from_slice(&font_for(fonts, set, st).0.to_le_bytes());
             sig.extend_from_slice(&st.font_size.to_bits().to_le_bytes());
             sig.extend_from_slice(&st.line_height.to_bits().to_le_bytes());
             sig.extend_from_slice(&(p.text.len() as u32).to_le_bytes());
@@ -976,6 +998,9 @@ impl FrameState {
             };
             let lookup = |a: Atom| sheet_values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
             let mut cs = style::compute_layered(ctx, id, &parent_text, &lookup, &mut new_warnings);
+            if let Some(set) = &font_set {
+                remember_family(ctx, fonts, set, &cs.text);
+            }
             if id == root {
                 // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
                 if cs.layout.size.width == L::Dimension::Auto {

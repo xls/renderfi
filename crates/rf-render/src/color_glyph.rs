@@ -9,7 +9,7 @@
 //! - layers (`COLR` version 0 and 1): fatmap fills the layer outlines with
 //!   solid colours and gradients, with clips, transforms and blend modes;
 //! - pictures (`CBDT`, `sbix`): the PNG of the nearest strike is decoded
-//!   and scaled to the size with a tent filter (smooth when made smaller);
+//!   and scaled to the size (the mean of the area when made smaller);
 //! - SVG documents: drawn with `rf_svg` and fatmap. A document that holds
 //!   more than one glyph is drawn whole (a known gap).
 //!
@@ -432,23 +432,27 @@ fn layers(font: &Font, glyph: GlyphId, ppem: f32, color: u32, max_size: u32) -> 
 // ---------------------------------------------------------------------------
 // pictures (CBDT, sbix)
 
-/// For each of `n` output pixels: the first source pixel and the weights
-/// of a tent filter. `scale`: output pixels per source pixel. `offset`:
-/// where the source's left edge is in output pixels.
-fn tent_weights(n: usize, scale: f32, offset: f32) -> Vec<(i32, Vec<f32>)> {
-    // made smaller: the tent covers all source pixels under an output pixel
-    let radius = (1.0 / scale).max(1.0);
+/// For each of `n` output pixels: the first source pixel and the weight of
+/// it and the ones after it. `scale`: output pixels per source pixel.
+/// `offset`: where the source's left edge is in output pixels.
+///
+/// Made smaller: each output pixel is the mean of the source area under it
+/// (no detail is skipped, flat areas stay flat). Made larger: a blend of
+/// the two nearest source pixels.
+fn filter_weights(n: usize, scale: f32, offset: f32) -> Vec<(i32, Vec<f32>)> {
     (0..n)
         .map(|i| {
-            let center = (i as f32 + 0.5 - offset) / scale;
-            let first = (center - radius).floor() as i32;
-            let last = (center + radius).ceil() as i32;
-            let mut w: Vec<f32> = (first..last).map(|s| (1.0 - (s as f32 + 0.5 - center).abs() / radius).max(0.0)).collect();
-            let sum: f32 = w.iter().sum();
-            if sum > 0.0 {
-                w.iter_mut().for_each(|v| *v /= sum);
+            if scale < 1.0 {
+                let (from, to) = ((i as f32 - offset) / scale, (i as f32 + 1.0 - offset) / scale);
+                let first = from.floor() as i32;
+                let w = (first..to.ceil() as i32).map(|s| ((s as f32 + 1.0).min(to) - (s as f32).max(from)).max(0.0) * scale).collect();
+                (first, w)
+            } else {
+                let center = (i as f32 + 0.5 - offset) / scale - 0.5;
+                let first = center.floor() as i32;
+                let t = center - first as f32;
+                (first, vec![1.0 - t, t])
             }
-            (first, w)
         })
         .collect()
 }
@@ -457,7 +461,7 @@ fn tent_weights(n: usize, scale: f32, offset: f32) -> Vec<(i32, Vec<f32>)> {
 /// source are transparent.
 fn resample(src: &[u32], (sw, sh): (usize, usize), (w, h): (usize, usize), scale: f32, offset: (f32, f32)) -> Vec<u32> {
     // across first, as rows of four channels
-    let wx = tent_weights(w, scale, offset.0);
+    let wx = filter_weights(w, scale, offset.0);
     let mut rows = vec![[0f32; 4]; w * sh];
     for y in 0..sh {
         let row = &src[y * sw..][..sw];
@@ -476,7 +480,7 @@ fn resample(src: &[u32], (sw, sh): (usize, usize), (w, h): (usize, usize), scale
         }
     }
     // then down
-    let wy = tent_weights(h, scale, offset.1);
+    let wy = filter_weights(h, scale, offset.1);
     let mut out = Vec::with_capacity(w * h);
     for (first, weights) in &wy {
         for x in 0..w {

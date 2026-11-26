@@ -15,11 +15,15 @@ pub enum TextAlign {
     End,
 }
 
+/// `font-family`. The two built-in families, or any other value of the
+/// property (a family name, a list): the UI layer finds its font.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FontFamily {
     #[default]
     Sans,
     Mono,
+    /// The property's text, interned.
+    Named(crate::atom::Atom),
 }
 
 /// `vertical-align`: where a box inside a text node sits on its line.
@@ -63,6 +67,8 @@ pub struct TextStyle {
     pub color: u32,
     pub font_size: f32,
     pub bold: bool,
+    /// font-style: italic or oblique
+    pub italic: bool,
     pub family: FontFamily,
     pub line_height: f32,
     pub align: TextAlign,
@@ -469,6 +475,7 @@ impl TextStyle {
         color: 0xFFE6_E6E6,
         font_size: 13.0,
         bold: false,
+        italic: false,
         family: FontFamily::Sans,
         line_height: 1.25,
         align: TextAlign::Start,
@@ -628,8 +635,13 @@ pub fn compute_layered(
         color: set(a::COLOR).map(color).unwrap_or(parent_text.color),
         font_size: set(a::FONT_SIZE).and_then(|v| v.as_f32()).map(|v| v.max(1.0)).unwrap_or(parent_text.font_size),
         bold: set(a::FONT_WEIGHT).map(|v| atom(v) == a::BOLD).unwrap_or(parent_text.bold),
+        italic: set(a::FONT_STYLE).map(|v| atom(v) != a::NORMAL).unwrap_or(parent_text.italic),
         family: set(a::FONT_FAMILY)
-            .map(|v| if atom(v) == a::MONO { FontFamily::Mono } else { FontFamily::Sans })
+            .map(|v| match v.as_str().map(str::trim) {
+                Some("mono") => FontFamily::Mono,
+                Some("sans") | Some("") | None => FontFamily::Sans,
+                Some(list) => FontFamily::Named(ctx.intern(list)),
+            })
             .unwrap_or(parent_text.family),
         line_height: set(a::LINE_HEIGHT).and_then(|v| v.as_f32()).map(|v| v.max(0.1)).unwrap_or(parent_text.line_height),
         align: set(a::TEXT_ALIGN)

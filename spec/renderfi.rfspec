@@ -928,7 +928,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop color color #e6e6e6 flags=paint,inherited,animatable "Text color."
   prop font-size float 13 flags=layout,inherited,animatable "Pixels."
   prop font-weight enum(normal|bold) normal flags=layout,inherited ""
-  prop font-family enum(sans|mono) sans flags=layout,inherited ""
+  prop font-family string "sans" flags=layout,inherited "A list of font families, the first that exists is used: 'sans' and 'mono' (the built-in fonts; also sans-serif, monospace, system-ui), the family of a font the app added, and with system fonts on (Ui::enable_system_fonts) any installed family or CSS generic family (serif, cursive, emoji, ...), e.g. '\"Noto Serif\", serif'. Characters the font lacks come from the fallback fonts either way."
+  prop font-style enum(normal|italic|oblique) normal flags=layout,inherited "italic and oblique use an italic face of the family when there is one (an added font, or an installed one with system fonts on), else the upright face is slanted. A bold face that is missing is made the same way (font-weight: bold)."
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop text-align enum(start|center|end) start flags=layout,inherited ""
   prop white-space enum(normal|nowrap|pre) normal flags=layout,inherited "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."
@@ -1001,7 +1002,11 @@ type b : span "Bold rich text."
 end
 
 type code : span "Monospace rich text."
-  prop font-family enum(sans|mono) mono flags=layout,inherited "Mono by default."
+  prop font-family string "mono" flags=layout,inherited "Mono by default."
+end
+
+type i : span "Italic rich text."
+  prop font-style enum(normal|italic|oblique) italic flags=layout,inherited "Italic by default."
 end
 
 type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed."

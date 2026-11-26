@@ -77,6 +77,15 @@ pub struct FontCollection {
     names: Vec<String>,
     fallbacks: Vec<FontId>,
     system: Option<Arc<System>>,
+    /// Answers of `styled` and `family` so far.
+    memo: Arc<RwLock<Memo>>,
+}
+
+/// (base font or family key, bold, italic) -> the font to use.
+#[derive(Default)]
+struct Memo {
+    styled: HashMap<(u32, bool, bool), FontId>,
+    families: HashMap<(u32, bool, bool), FontId>,
 }
 
 impl FontCollection {
@@ -86,6 +95,7 @@ impl FontCollection {
     pub fn add(&mut self, font: Font) -> FontId {
         self.names.push(font.family_name().unwrap_or_default().to_lowercase());
         self.fonts.push(font);
+        self.forget();
         FontId(self.fonts.len() as u32 - 1)
     }
     /// The font of `id` (its drawing flags are ignored). A system font is
@@ -119,13 +129,90 @@ impl FontCollection {
     pub fn enable_system_fonts(&mut self) {
         if self.system.is_none() {
             self.system = Some(Arc::new(System::new(None)));
+            self.forget();
         }
     }
     /// Like [`FontCollection::enable_system_fonts`] with a given index (a
     /// scan of chosen folders: tests, or fonts an app ships as files).
     pub fn set_system_fonts(&mut self, index: FontIndex) {
         self.system = Some(Arc::new(System::new(Some(index))));
+        self.forget();
     }
+    /// True after [`FontCollection::enable_system_fonts`].
+    pub fn has_system_fonts(&self) -> bool {
+        self.system.is_some()
+    }
+    /// Drop the remembered answers (the fonts changed). Clones made before
+    /// keep theirs.
+    fn forget(&mut self) {
+        self.memo = Arc::default();
+    }
+
+    /// The bold and/or italic face that goes with `base`: a real face of the
+    /// same family (an added font, else an installed one), else `base` with
+    /// the drawing flags that make it. Remembered, so cheap to call often.
+    pub fn styled(&self, base: FontId, bold: bool, italic: bool) -> FontId {
+        if !bold && !italic {
+            return base;
+        }
+        let key = (base.0, bold, italic);
+        if let Some(id) = self.memo.read().ok().and_then(|m| m.styled.get(&key).copied()) {
+            return id;
+        }
+        let traits = self.traits(base);
+        let weight = if bold { traits.weight.max(700) } else { traits.weight };
+        let flags = if bold && traits.weight < 600 { FontId::BOLD } else { 0 } | if italic && !traits.italic { FontId::OBLIQUE } else { 0 };
+        let made = base.with(flags);
+        let id = match self.names.get(base.face().0 as usize).filter(|n| !n.is_empty() && base.0 & FontId::SYSTEM == 0) {
+            // a real face of the family, when that needs less making up
+            Some(name) => self.match_family(name, weight, italic || traits.italic).filter(|id| (id.0 & SYNTH).count_ones() < flags.count_ones()).unwrap_or(made),
+            None => made,
+        };
+        if let Ok(mut m) = self.memo.write() {
+            m.styled.insert(key, id);
+        }
+        id
+    }
+
+    /// The font for a CSS `font-family` list (`"Noto Sans", sans-serif`),
+    /// bold and/or italic. The first family that exists wins: an added
+    /// font, an installed family or a CSS generic family. `sans` and `mono`
+    /// are the app's own fonts for the generic names `sans-serif` and
+    /// `monospace` (also `sans`, `mono`, `system-ui`, `ui-sans-serif`,
+    /// `ui-monospace`); nothing found: `sans`.
+    pub fn match_css(&self, list: &str, bold: bool, italic: bool, sans: FontId, mono: FontId) -> FontId {
+        let weight = if bold { 700 } else { 400 };
+        for name in list.split(',') {
+            let name = name.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+            match name.to_ascii_lowercase().as_str() {
+                "" => {}
+                "sans" | "sans-serif" | "system-ui" | "ui-sans-serif" => return self.styled(sans, bold, italic),
+                "mono" | "monospace" | "ui-monospace" => return self.styled(mono, bold, italic),
+                _ => {
+                    if let Some(id) = self.match_family(name, weight, italic) {
+                        return id;
+                    }
+                }
+            }
+        }
+        self.styled(sans, bold, italic)
+    }
+
+    /// [`FontCollection::match_css`], remembered under `key` (a number the
+    /// caller picks for the list, like the id of an interned string).
+    pub fn family(&self, key: u32, bold: bool, italic: bool, list: impl FnOnce() -> Option<(String, FontId, FontId)>) -> Option<FontId> {
+        let k = (key, bold, italic);
+        if let Some(id) = self.memo.read().ok().and_then(|m| m.families.get(&k).copied()) {
+            return Some(id);
+        }
+        let (list, sans, mono) = list()?;
+        let id = self.match_css(&list, bold, italic, sans, mono);
+        if let Ok(mut m) = self.memo.write() {
+            m.families.insert(k, id);
+        }
+        Some(id)
+    }
+
     /// The index of installed fonts, when system fonts are on. The first
     /// call reads it (from its cache file when that is up to date).
     pub fn system_index(&self) -> Option<&FontIndex> {

@@ -152,6 +152,19 @@ impl Ui {
         &mut self.fonts
     }
 
+    /// Use the fonts installed on this system, next to the app's own:
+    /// characters the app's fonts lack (other scripts, emoji in colour) come
+    /// from the best installed font, `font-family` can name any installed
+    /// family, and bold and italic text use real faces when the system has
+    /// them. Off by default, so that a UI looks the same on every machine.
+    ///
+    /// Cheap to turn on: the list of installed fonts is read (from a cache
+    /// file) the first time it is needed, and a font file is opened the
+    /// first time one of its glyphs is used.
+    pub fn enable_system_fonts(&mut self) {
+        self.fonts_mut().enable_system_fonts();
+    }
+
     pub fn set_font_set(&mut self, set: FontSet) {
         self.font_set = Some(set);
         self.frame.invalidate();
