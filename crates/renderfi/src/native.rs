@@ -859,11 +859,12 @@ impl AccessBuilder {
         }
     }
 
-    /// The node begun last is a row (`col`: None) or a cell of a table, at
-    /// this row and column (from 0, counting the rows not in view).
-    pub fn cell(&mut self, row: u32, col: Option<u32>) {
+    /// The node begun last is a row (only `row`), a column header (only
+    /// `col`) or a cell of a table, at this row and column (from 0,
+    /// counting the rows and columns not in view).
+    pub fn cell(&mut self, row: Option<u32>, col: Option<u32>) {
         if let Some(n) = self.top() {
-            n.table.row = Some(row);
+            n.table.row = row;
             n.table.col = col;
         }
     }

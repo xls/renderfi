@@ -376,6 +376,12 @@ impl Snapshot {
         for row in self.walk(id, |i| i.is_row() || i.is_table() || i.is_cell()) {
             if row.is_cell() {
                 // a cell straight in the table (no row object)
+                if row.role == "columnheader" {
+                    let c = row.table.col.unwrap_or(t.headers.len() as u32);
+                    t.headers.push((c, row.id));
+                    max_col = max_col.max(Some(c));
+                    continue;
+                }
                 let (r, c) = (row.table.row.unwrap_or(0), row.table.col.unwrap_or(t.cells.len() as u32));
                 t.cells.push((r, c, row.id));
                 (max_row, max_col) = (max_row.max(Some(r)), max_col.max(Some(c)));

@@ -173,6 +173,9 @@ pub(crate) struct TreeNames {
     pub level: Atom,
     pub expanded: Atom,
     pub selected: Atom,
+    pub row_index: Atom,
+    pub row_count: Atom,
+    pub col_count: Atom,
     pub yes: Atom,
     pub no: Atom,
 }
@@ -207,6 +210,9 @@ impl TreeNames {
             level: a("level"),
             expanded: a("expanded"),
             selected: a("selected"),
+            row_index: a("row-index"),
+            row_count: a("row-count"),
+            col_count: a("col-count"),
             yes: a("true"),
             no: a("false"),
         })
@@ -232,9 +238,9 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-sort", "Action name sent when the user clicked a tree-column with a sort key (event 'sort'; the payload is the key); the app sorts the model."),
         ])?;
     add_type(ctx, "tree-columns", "box", "Inside a tree-view: the header of a tree table, a row of tree-column. It stays at the top while the rows scroll.",
-        &[("position", "absolute"), ("left", "0"), ("right", "0"), ("top", "0"), ("height", "22"), ("flex-direction", "row"), ("align-items", "center")], vec![])?;
+        &[("role", "row"), ("position", "absolute"), ("left", "0"), ("right", "0"), ("top", "0"), ("height", "22"), ("flex-direction", "row"), ("align-items", "center")], vec![])?;
     add_type(ctx, "tree-column", "box", "A column of a tree table: the k-th tree-cell of every row is as wide as the k-th column (a column without a width takes the room left). Drag its right edge to resize it; a click sorts when `sort` is set.",
-        &[("on-click", action::TREE_COLUMN), ("focusable", "false"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")],
+        &[("on-click", action::TREE_COLUMN), ("role", "columnheader"), ("focusable", "false"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")],
         vec![
             s("sort", "The key sent with on-sort when the user clicks the column. Empty: a click does nothing."),
             s("order", "'asc' or 'desc' while the rows are sorted by this column (shows an arrow). The view sets it on a click."),
@@ -243,7 +249,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         &[("on-drag", action::TREE_GRIP), ("on-click", action::TREE_GRIP), ("focusable", "false"), ("position", "absolute"), ("right", "0"), ("top", "0"), ("bottom", "0"), ("width", "6"), ("cursor", "ew-resize")], vec![])?;
     add_type(ctx, "tree-template", "box", "Inside a tree-view: the markup of one row, with {item.field} bindings. Not shown itself.", &[("display", "none")], vec![])?;
     add_type(ctx, "tree-cell", "box", "A cell of a template row: the k-th cell is as wide as the k-th tree-column.",
-        &[("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")], vec![])?;
+        &[("role", "cell"), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0"), ("overflow", "hidden")], vec![])?;
     add_type(ctx, "tree-body", "box", "Holds the rows of a tree-view; as tall as all visible rows. Made by the widget.", &[("flex-shrink", "0")], vec![])?;
     add_type(ctx, "tree-row", "box", "A row of a tree-view. Rows are reused while scrolling. Made by the widget.",
         &[("on-press", action::TREE), ("on-click", action::TREE), ("on-double-click", action::TREE), ("on-drag", action::TREE), ("focusable", "false"),
@@ -430,6 +436,9 @@ pub(crate) struct TreeView {
     /// The `tree-columns` child, if markup gave one, and its columns.
     header: Option<NodeId>,
     columns: Vec<Column>,
+    /// The rows and columns told to screen readers (a tree with columns
+    /// is a table for them).
+    table_size: (usize, usize),
     /// How far the rows start below the top of the content box: the part
     /// of the header that covers it.
     header_height: f32,
@@ -502,6 +511,7 @@ impl TreeView {
             template,
             header: children(ui, node).iter().copied().find(|&c| crate::tree::is(ui, c, tn.columns)),
             columns: Vec::new(),
+            table_size: (0, 0),
             header_height: 0.0,
             header_inset: (0.0, 0.0),
             header_at: std::cell::Cell::new(0.0),
@@ -697,6 +707,12 @@ impl TreeView {
             self.scrolled = true;
         }
         let columns_changed = self.sync_columns(ui, tn)?;
+        // with columns: all its rows and columns, for screen readers
+        if !self.columns.is_empty() && self.table_size != (count, self.columns.len()) {
+            self.table_size = (count, self.columns.len());
+            ui.set(self.node, tn.row_count, count as i64)?;
+            ui.set(self.node, tn.col_count, self.columns.len() as i64)?;
+        }
         let (first, last, want_slots) = self.wanted_window(ui, rh);
         if !self.stale && (first, last) == self.window && want_slots.min(count) <= self.slots.len() {
             return Ok(columns_changed);
@@ -816,6 +832,7 @@ impl TreeView {
         }
         // what screen readers hear
         ui.set(row, tn.level, depth as i64 + 1)?;
+        ui.set(row, tn.row_index, index as i64)?;
         ui.set(row, tn.expanded, if leaf { atoms::NONE } else if open { tn.yes } else { tn.no })?;
         ui.set(row, tn.selected, item.selected())?;
         slot.shown = Some(Shown { index, id, depth, state, flags: item.flags, icon: item.icon.clone(), label: item.label.clone(), renaming });

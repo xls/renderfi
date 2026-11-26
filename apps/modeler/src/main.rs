@@ -265,7 +265,8 @@ fn main() {
             f.events(&mut ui, &mut dock);
         }
         // what a screen reader asked for, as if the user did it
-        let asked = access.actions(&mut ui);
+        let mut asked = access.actions(&mut ui);
+        asked.retain(|a| !rf_app::clipboard_action(&mut window, &mut ui, a)); // copy, cut, paste: the app owns the clipboard
         for a in widgets.handle_all(&mut ui, asked) {
             if !timeline.handle(&mut ui, &mut widgets, &mut scene, &a) && !dock.handle(&mut ui, &a) {
                 app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
@@ -289,7 +290,7 @@ fn main() {
         // waveforms, film strips and curves are made for the zoom and the size
         let timeline_changed = timeline.frame(&mut ui, &scene);
         dirty = dock.frame(&mut ui) || widgets_changed || timeline_changed || changed || views_changed || profiler_changed || force;
-        access.update(&ui, dirty);
+        rf_app::update_access(&mut access, &window, &ui, dirty);
         if !dirty {
             continue;
         }

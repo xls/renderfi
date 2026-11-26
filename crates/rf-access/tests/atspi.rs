@@ -8,162 +8,14 @@
 
 #![cfg(target_os = "linux")]
 
+mod common;
+
+use common::*;
 use renderfi::Ui;
 use rf_access::{AccessId, Bridge, Options};
-use rf_dbus::{Call, Connection, Fault, Interface, Kind, Message, Method, Object, PrivateBus, Property, Value, dispatch};
+use rf_dbus::{Connection, Message, PrivateBus, Value};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
-
-const T: Duration = Duration::from_secs(5);
-const ATSPI: &str = "org.a11y.atspi.";
-const ROOT: &str = "/org/a11y/atspi/accessible/root";
-
-static BUS: Interface = Interface { name: "org.a11y.Bus", methods: &[Method { name: "GetAddress", args: "", reply: "s" }], properties: &[], signals: &[] };
-static STATUS: Interface = Interface {
-    name: "org.a11y.Status",
-    methods: &[],
-    properties: &[Property { name: "IsEnabled", sig: "b", writable: false }, Property { name: "ScreenReaderEnabled", sig: "b", writable: false }],
-    signals: &[],
-};
-static SOCKET: Interface = Interface { name: "org.a11y.atspi.Socket", methods: &[Method { name: "Embed", args: "(so)", reply: "(so)" }], properties: &[], signals: &[] };
-
-/// The bus launcher and the registry, as far as an app sees them.
-struct Fake {
-    address: String,
-    screen_reader: Arc<Mutex<bool>>,
-    embedded: mpsc::Sender<String>,
-    own_name: String,
-}
-
-impl Object for Fake {
-    fn interfaces(&self, path: &str) -> Option<Vec<&'static Interface>> {
-        match path {
-            "/org/a11y/bus" => Some(vec![&BUS, &STATUS]),
-            ROOT => Some(vec![&SOCKET]),
-            _ => None,
-        }
-    }
-    fn call(&mut self, c: &Call) -> Result<Vec<Value>, Fault> {
-        match c.member {
-            "GetAddress" => Ok(vec![Value::str(&self.address)]),
-            _ => {
-                let app = c.args[0].items()[0].as_str().unwrap_or_default().to_string();
-                let _ = self.embedded.send(app);
-                Ok(vec![Value::Struct(vec![Value::str(&self.own_name), Value::Path(ROOT.into())])])
-            }
-        }
-    }
-    fn get(&self, _: &str, _: &str, name: &str) -> Option<Value> {
-        Some(Value::Bool(name == "ScreenReaderEnabled" && *self.screen_reader.lock().unwrap()))
-    }
-}
-
-fn start_fake(bus: &PrivateBus, screen_reader: Arc<Mutex<bool>>) -> mpsc::Receiver<String> {
-    let mut c = Connection::open(bus.address()).unwrap();
-    assert!(c.request_name("org.a11y.Bus").unwrap());
-    assert!(c.request_name("org.a11y.atspi.Registry").unwrap());
-    let (tx, rx) = mpsc::channel();
-    let mut fake = Fake { address: bus.address().to_string(), screen_reader, embedded: tx, own_name: c.unique_name().to_string() };
-    std::thread::spawn(move || {
-        while let Ok(m) = c.read() {
-            if let Some(r) = dispatch(&mut fake, &m) {
-                let _ = c.send(&r);
-            }
-        }
-    });
-    rx
-}
-
-/// A screen reader's view: calls to the app, and its events.
-struct Reader {
-    c: Connection,
-    app: String,
-    /// Events read but not checked yet.
-    events: Vec<Message>,
-}
-
-impl Reader {
-    fn call(&mut self, path: &str, iface: &str, member: &str, args: &[Value]) -> Vec<Value> {
-        let m = Message::call(Some(&self.app), path, &format!("{ATSPI}{iface}"), member).with_args(args);
-        self.c.call(m, T).unwrap_or_else(|e| panic!("{iface}.{member} on {path}: {e}")).args().unwrap()
-    }
-
-    fn prop(&mut self, path: &str, iface: &str, name: &str) -> Value {
-        self.c.get_property(&self.app, path, &format!("{ATSPI}{iface}"), name, T).unwrap()
-    }
-
-    fn children(&mut self, path: &str) -> Vec<String> {
-        let r = self.call(path, "Accessible", "GetChildren", &[]);
-        r[0].items().iter().map(|s| s.items()[1].as_str().unwrap().to_string()).collect()
-    }
-
-    fn role(&mut self, path: &str) -> u32 {
-        self.call(path, "Accessible", "GetRole", &[])[0].as_i64().unwrap() as u32
-    }
-
-    fn name(&mut self, path: &str) -> String {
-        self.prop(path, "Accessible", "Name").as_str().unwrap().to_string()
-    }
-
-    fn states(&mut self, path: &str) -> u64 {
-        let r = self.call(path, "Accessible", "GetState", &[]);
-        let w = r[0].items();
-        w[0].as_i64().unwrap() as u64 | (w[1].as_i64().unwrap() as u64) << 32
-    }
-
-    /// Walks the tree from the application root: (path, role, name) of every object.
-    fn walk(&mut self) -> Vec<(String, u32, String)> {
-        let mut out = Vec::new();
-        let mut stack = vec![ROOT.to_string()];
-        while let Some(p) = stack.pop() {
-            let (role, name) = (self.role(&p), self.name(&p));
-            let kids = self.children(&p);
-            stack.extend(kids.into_iter().rev());
-            out.push((p, role, name));
-        }
-        out
-    }
-
-    fn find(&mut self, role: u32, name: &str) -> String {
-        let all = self.walk();
-        all.iter().find(|(_, r, n)| *r == role && n == name).unwrap_or_else(|| panic!("no role {role} named {name:?} in {all:#?}")).0.clone()
-    }
-
-    /// Waits for an event (an `org.a11y.atspi.Event.Object` signal).
-    /// Other events are kept for later calls, so the order of the checks
-    /// does not matter.
-    fn event(&mut self, path: &str, member: &str, detail: &str) -> Vec<Value> {
-        let matches = |m: &Message| {
-            let args = m.args().unwrap();
-            m.path.as_deref() == Some(path) && m.member.as_deref() == Some(member) && args[0].as_str() == Some(detail)
-        };
-        if let Some(i) = self.events.iter().position(matches) {
-            return self.events.remove(i).args().unwrap();
-        }
-        self.c.receiver.set_timeout(Some(T)).unwrap();
-        loop {
-            let m = self.c.read().unwrap_or_else(|e| {
-                let seen: Vec<_> = self.events.iter().map(|m| (m.path.clone(), m.member.clone(), m.args().unwrap()[0].clone())).collect();
-                panic!("no {member}:{detail} on {path} ({e}); saw {seen:#?}")
-            });
-            if m.kind != Kind::Signal || m.interface.as_deref() != Some("org.a11y.atspi.Event.Object") {
-                continue;
-            }
-            if matches(&m) {
-                return m.args().unwrap();
-            }
-            self.events.push(m);
-        }
-    }
-}
-
-fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
-    let end = Instant::now() + T;
-    while !f() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
+use std::time::Duration;
 
 const MARKUP: &str = r#"<box style="flex-direction: column; width: 300">
   <box id="tools" role="toolbar" label="Tools" style="flex-direction: row">
@@ -505,15 +357,8 @@ fn parts_of_native_widgets_are_objects_too() {
     let root = ui.load_markup(r#"<box style="width: 200"><cells id="c" label="Sheet" style="height: 20"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.update(200.0, 100.0);
-    let opts = Options { force: true, a11y_address: Some(bus.address().into()), ..Options::new("Test App") };
-    let mut bridge = Bridge::start(opts, || {});
-    wait_for("the bridge to start", || bridge.is_active());
+    let (mut bridge, mut sr) = connect(&bus, Options::new("Test App"));
     bridge.update(&ui, false);
-    // no registry on this bus: the Embed call fails, the objects still answer
-    let mut names = Connection::open(bus.address()).unwrap();
-    let r = names.call(Message::call(Some(rf_dbus::BUS_NAME), rf_dbus::BUS_PATH, rf_dbus::BUS_NAME, "ListNames"), T).unwrap();
-    let app = r.args().unwrap()[0].items().iter().filter_map(Value::as_str).find(|n| n.starts_with(':') && *n != names.unique_name()).unwrap().to_string();
-    let mut sr = Reader { c: names, app, events: Vec::new() };
     let cell = sr.find(56, "A2");
     assert!(cell.ends_with("pb"), "{cell}");
     assert_eq!(sr.call(&cell, "Action", "GetName", &[Value::I32(0)]), [Value::str("select")]);

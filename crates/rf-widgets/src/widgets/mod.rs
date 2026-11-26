@@ -760,6 +760,8 @@ impl Widgets {
                 }
                 Ok(())
             }
+            // a screen reader sets a value (rf-access sends it to the on-key handler)
+            (action::KEY, "set-value") => self.set_value_for_access(ui, a),
             (action::TIP, _) => {
                 self.tooltip_hover(ui);
                 Ok(())
@@ -846,6 +848,17 @@ impl Widgets {
         match self.dialog_of(ui, node) {
             Some(dialog) if !used && kind != WidgetKind::Dialog => self.dialog_key(ui, dialog, key).unwrap_or(false),
             _ => used,
+        }
+    }
+
+    /// A new value from a screen reader for a slider or number field:
+    /// snapped, shown, and `on-change` sent, as when the user drags.
+    fn set_value_for_access(&mut self, ui: &mut Ui, a: &Action) -> Result<(), Error> {
+        let renderfi::Value::Float(v) = a.payload else { return Ok(()) };
+        match self.widget_of(ui, a.node) {
+            Some((node, WidgetKind::Slider)) => self.set_slider(ui, node, v),
+            Some((node, WidgetKind::Number)) => self.set_number(ui, node, v),
+            _ => Ok(()),
         }
     }
 

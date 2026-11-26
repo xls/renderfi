@@ -399,11 +399,11 @@ impl Ui {
 /// Roles named by the text inside them when they have no label.
 /// Containers (lists, menus, toolbars, groups) are not.
 fn named_by_content(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "radio" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell")
+    matches!(role, "button" | "menuitem" | "tab" | "option" | "checkbox" | "switch" | "radio" | "combobox" | "listitem" | "treeitem" | "heading" | "text" | "tooltip" | "link" | "cell" | "gridcell" | "columnheader" | "rowheader")
 }
 
 /// Roles read as one item: the text inside is their name or value, so it
 /// is not listed again as children.
 fn is_leaf(role: &str) -> bool {
-    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "radio" | "link" | "combobox" | "spinbutton" | "terminal")
+    matches!(role, "button" | "menuitem" | "tab" | "listitem" | "treeitem" | "checkbox" | "option" | "switch" | "radio" | "link" | "combobox" | "spinbutton" | "terminal" | "cell" | "gridcell" | "columnheader" | "rowheader")
 }

@@ -546,6 +546,13 @@ impl Window {
     pub fn set_title(&mut self, title: &str) {
         self.imp.set_title(title);
     }
+    /// Where the window's top left corner is on the screen, in device
+    /// pixels: X11 only (a round trip to the server). Wayland does not
+    /// tell a window where it is, and the headless backend has no screen:
+    /// both give `None`. Screen readers use it (rf-access).
+    pub fn screen_position(&self) -> Option<(i32, i32)> {
+        self.imp.screen_position()
+    }
     pub fn set_cursor(&mut self, cursor: CursorIcon) {
         self.imp.set_cursor(cursor);
     }

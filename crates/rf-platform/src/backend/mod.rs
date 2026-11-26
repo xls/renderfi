@@ -110,6 +110,11 @@ pub trait WindowImpl {
         Subpixel::Unknown
     }
     fn set_title(&mut self, title: &str);
+    /// The top left corner on the screen in device pixels, when the
+    /// window system tells (X11). Wayland does not.
+    fn screen_position(&self) -> Option<(i32, i32)> {
+        None
+    }
     fn set_cursor(&mut self, cursor: CursorIcon);
     fn request_redraw(&mut self);
     /// The arguments were checked by `Window::present`: `width`, `height` > 0,

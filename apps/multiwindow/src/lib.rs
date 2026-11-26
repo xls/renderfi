@@ -9,6 +9,9 @@
 //! - the tools window shows how many cards the canvas holds;
 //! - right-click the canvas: a popup menu (a popup window).
 //!
+//! Screen readers see one app with a frame per window: one
+//! `rf_access::Bridge` for the app, each `AppWindow` gives it its tree.
+//!
 //! The logic is here so the tests can run it on the headless backend;
 //! `main.rs` runs it in real windows.
 
@@ -103,6 +106,8 @@ pub struct App {
     pub cards: Vec<Card>,
     /// Index in `COLORS`.
     pub brush: usize,
+    /// The screen reader bridge of the whole app (off on the headless backend).
+    pub access: rf_app::rf_access::Bridge,
 }
 
 impl App {
@@ -110,7 +115,8 @@ impl App {
     pub fn open(platform: &mut pf::Platform) -> Result<App, pf::Error> {
         let desc = pf::WindowDesc { title: "Canvas".into(), width: 640, height: 420, app_id: "renderfi.multiwindow".into(), ..Default::default() };
         let main = AppWindow::open(platform, &desc, new_ui(MAIN), None)?;
-        let mut app = App { main, tools: None, menu: None, cards: Vec::new(), brush: 5 };
+        let access = rf_app::accessibility(platform, "Multiwindow");
+        let mut app = App { main, tools: None, menu: None, cards: Vec::new(), brush: 5, access };
         app.toggle_tools(platform)?;
         app.show();
         Ok(app)
@@ -118,12 +124,25 @@ impl App {
 
     /// Opens the tools window, or closes it.
     pub fn toggle_tools(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        if self.tools.take().is_none() {
+        if !self.close_tools() {
             let desc = pf::WindowDesc { title: "Tools".into(), width: 220, height: 200, resizable: false, app_id: "renderfi.multiwindow".into(), ..Default::default() };
             self.tools = Some(AppWindow::open(platform, &desc, new_ui(&tools_markup()), Some(&self.main.renderer))?);
             self.show();
         }
         Ok(())
+    }
+
+    /// Closes the tools window; false if it was not open.
+    fn close_tools(&mut self) -> bool {
+        let Some(t) = self.tools.take() else { return false };
+        t.close_access(&mut self.access);
+        true
+    }
+
+    fn close_menu(&mut self) {
+        if let Some(m) = self.menu.take() {
+            m.close_access(&mut self.access);
+        }
     }
 
     /// Both windows show the app's data.
@@ -158,10 +177,10 @@ impl App {
                 return false;
             }
             if is(&self.tools) {
-                self.tools = None;
+                self.close_tools();
             }
             if is(&self.menu) {
-                self.menu = None;
+                self.close_menu();
             }
             return true;
         }
@@ -180,34 +199,54 @@ impl App {
             rf_app::start_drag_out(&mut t.ui, &mut t.window, pf::MimeData::from_text(color), &[pf::DragAction::Copy], Some(&icon));
             return true;
         }
+        let actions = self.windows_mut().find(|w| w.id() == id).map(|w| w.event(&event)).unwrap_or_default();
+        self.actions(platform, id, actions)
+    }
+
+    /// What a screen reader asked of any window, handled like input.
+    /// Returns false to quit.
+    pub fn screen_reader(&mut self, platform: &mut pf::Platform) -> bool {
+        let ids: Vec<pf::WindowId> = self.windows_mut().map(|w| w.id()).collect();
+        for id in ids {
+            let access = &mut self.access;
+            let Some(w) = [Some(&mut self.main), self.tools.as_mut(), self.menu.as_mut()].into_iter().flatten().find(|w| w.id() == id) else { continue };
+            let actions = w.access_actions(access);
+            if !self.actions(platform, id, actions) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn windows_mut(&mut self) -> impl Iterator<Item = &mut AppWindow> {
+        [Some(&mut self.main), self.tools.as_mut(), self.menu.as_mut()].into_iter().flatten()
+    }
+
+    /// The actions of window `id`. Returns false to quit.
+    fn actions(&mut self, platform: &mut pf::Platform, id: pf::WindowId, actions: Vec<Action>) -> bool {
         if id == self.main.id() {
-            let actions = self.main.event(&event);
             return actions.iter().all(|a| self.canvas_action(platform, a));
         }
-        if let Some(t) = self.tools.as_mut().filter(|t| t.id() == id) {
-            let actions = t.event(&event);
+        if self.tools.as_ref().is_some_and(|t| t.id() == id) {
             for a in actions.iter().filter(|a| a.name.as_ref() == "swatch.pick" && a.event == "click") {
                 let i = swatch_index(&self.tools.as_ref().unwrap().ui, a.node);
                 self.pick(i);
             }
             return true;
         }
-        if let Some(m) = self.menu.as_mut().filter(|m| m.id() == id) {
-            let actions = m.event(&event);
-            for a in actions.iter().filter(|a| a.event == "click") {
-                match a.name.as_ref() {
-                    "menu.clear" => {
-                        self.cards.clear();
-                        self.show();
-                    }
-                    "menu.tools" if self.tools.is_none() => {
-                        let _ = self.toggle_tools(platform);
-                    }
-                    _ => {}
+        for a in actions.iter().filter(|a| a.event == "click") {
+            match a.name.as_ref() {
+                "menu.clear" => {
+                    self.cards.clear();
+                    self.show();
                 }
-                // a chosen item closes the menu
-                self.menu = None;
+                "menu.tools" if self.tools.is_none() => {
+                    let _ = self.toggle_tools(platform);
+                }
+                _ => {}
             }
+            // a chosen item closes the menu
+            self.close_menu();
         }
         true
     }
@@ -248,7 +287,7 @@ impl App {
     /// the canvas window. `grab`: a click elsewhere closes it (open it right
     /// after the click).
     pub fn open_menu(&mut self, platform: &mut pf::Platform, x: f32, y: f32, grab: bool) {
-        self.menu = None;
+        self.close_menu();
         let popup = pf::Popup { parent: self.main.id(), anchor: (x as i32, y as i32, 1, 1), grab };
         let desc = pf::WindowDesc { width: 170, height: 64, popup: Some(popup), ..Default::default() };
         match AppWindow::open(platform, &desc, new_ui(MENU), Some(&self.main.renderer)) {
@@ -257,11 +296,12 @@ impl App {
         }
     }
 
-    /// Draws the windows whose picture changed.
+    /// Draws the windows whose picture changed, and gives each window's
+    /// tree to the screen reader (nothing while none runs).
     pub fn draw(&mut self) {
-        self.main.draw();
-        for w in self.tools.iter_mut().chain(self.menu.iter_mut()) {
-            w.draw();
+        for w in [Some(&mut self.main), self.tools.as_mut(), self.menu.as_mut()].into_iter().flatten() {
+            let drew = w.draw();
+            w.update_access(&mut self.access, drew);
         }
     }
 

@@ -138,6 +138,9 @@ pub struct Vterm {
     preedit: String,
     /// Since when synchronized output holds the picture.
     held_since: Option<Instant>,
+    /// What screen readers were last given: screen version, view offset
+    /// and cursor (None while no screen reader listens).
+    access_seen: Option<(u64, usize, Option<(usize, usize)>)>,
 }
 
 impl Vterm {
@@ -165,6 +168,7 @@ impl Vterm {
             swallow_text: false,
             preedit: String::new(),
             held_since: None,
+            access_seen: None,
         };
         vt.update_cell_px();
         vt.update_theme_colors();
@@ -298,6 +302,29 @@ impl Vterm {
         stats
     }
 
+    /// Screen readers: the screen becomes the text of the terminal node
+    /// (`value-text`, one line per row) and the cursor its caret
+    /// (`caret-offset`). Call after [`Vterm::sync`] with `on` true while a
+    /// screen reader listens (`Bridge::is_active`); nothing is done while
+    /// it is off, or while the screen and the cursor did not change. The
+    /// bridge announces new output as text inserted (at most a few times
+    /// a second while output streams).
+    pub fn update_access(&mut self, ui: &mut Ui, on: bool) {
+        if !on {
+            self.access_seen = None;
+            return;
+        }
+        let s = &self.term.screen;
+        let seen = Some((s.version(), s.view_offset(), s.view_cursor()));
+        if self.access_seen == seen {
+            return;
+        }
+        self.access_seen = seen;
+        let (text, caret) = screen_text(s);
+        let _ = ui.set(self.view.root, renderfi::atoms::VALUE_TEXT, text);
+        let _ = ui.set(self.view.root, renderfi::atoms::CARET_OFFSET, caret.map_or(-1, |c| c as i64));
+    }
+
     /// When the loop must wake up for the terminal: a frame held by
     /// synchronized output is shown at this time at the latest.
     pub fn wake_at(&self) -> Option<Instant> {
@@ -399,4 +426,31 @@ impl Vterm {
     pub fn selected_text(&self) -> Option<String> {
         self.selection.filter(|s| !s.is_empty()).map(|s| s.text(&self.term.screen))
     }
+}
+
+/// The rows in view as text, one line per row (trailing spaces cut, but
+/// not those before the cursor), and
+/// the cursor as a character offset in it (None when hidden or scrolled
+/// away).
+pub fn screen_text(s: &rf_term::screen::Screen) -> (String, Option<usize>) {
+    let (mut text, mut caret, mut chars) = (String::new(), None, 0);
+    let cursor = s.view_cursor();
+    for y in 0..s.rows() {
+        let row = s.view_line(y);
+        let line = match cursor.filter(|c| c.1 == y) {
+            // the cursor's row keeps the spaces before the cursor
+            Some((x, _)) => {
+                let head = row.text(0, x, false);
+                caret = Some(chars + head.chars().count());
+                head + &row.text(x, row.cells.len(), true)
+            }
+            None => row.text(0, row.cells.len(), true),
+        };
+        if y > 0 {
+            text.push('\n');
+        }
+        text.push_str(&line);
+        chars += line.chars().count() + 1;
+    }
+    (text, caret)
 }

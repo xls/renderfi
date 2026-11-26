@@ -18,7 +18,9 @@
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
 //! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
 //!   hot reload), with loads and file changes waking the event loop.
-//! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
+//! - [`accessibility`], [`update_access`], [`clipboard_action`]: the screen
+//!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
+//!   gives it each window of an app with several.
 //! - [`services`], [`wake_services`], [`parent_window`]: desktop services
 //!   (rf-services: file dialogs, notifications, single instance, opening
 //!   URLs) whose answers wake the event loop.
@@ -61,6 +63,10 @@ pub struct AppWindow {
     pub ui: Ui,
     /// Draw at the next `draw` even if the UI did not change.
     pub force: bool,
+    /// The title screen readers say (set it when you change the window's).
+    pub title: String,
+    /// The window has the keyboard focus (from `Event::Focused`).
+    pub focused: bool,
     last_cursor: pf::CursorIcon,
 }
 
@@ -73,7 +79,7 @@ impl AppWindow {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
-        Ok(AppWindow { renderer, window, ui, force: true, last_cursor: pf::CursorIcon::Default })
+        Ok(AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, last_cursor: pf::CursorIcon::Default })
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -93,6 +99,10 @@ impl AppWindow {
         match event {
             pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => {
                 self.force = true;
+                Vec::new()
+            }
+            pf::Event::Focused { focused, .. } => {
+                self.focused = *focused;
                 Vec::new()
             }
             pf::Event::Key { key, pressed, mods, .. } => {
@@ -150,6 +160,36 @@ impl AppWindow {
     /// animation runs, else `None` (until an event).
     pub fn timeout(&self) -> Option<std::time::Duration> {
         self.ui.is_animating().then(|| std::time::Duration::from_millis(8))
+    }
+
+    /// This window's key in the app's screen reader bridge.
+    pub fn access_key(&self) -> rf_access::WindowKey {
+        self.id().0
+    }
+
+    /// What a screen reader asked of this window (press, set a value...),
+    /// as actions: handle them like those of [`AppWindow::event`].
+    pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
+        access.window(self.access_key()).actions(&mut self.ui)
+    }
+
+    /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
+    /// title, focus, place and tree for the app's one screen reader
+    /// bridge, where it is one frame. Costs nothing while no screen reader
+    /// runs.
+    pub fn update_access(&self, access: &mut rf_access::Bridge, drew: bool) {
+        let active = access.is_active();
+        let mut w = access.window(self.access_key());
+        w.set_window(&self.title, self.focused);
+        if active {
+            w.set_geometry(self.window.screen_position(), self.window.scale());
+            w.update(&self.ui, drew);
+        }
+    }
+
+    /// The window closes: its frame leaves the bridge.
+    pub fn close_access(&self, access: &mut rf_access::Bridge) {
+        access.window(self.access_key()).close();
     }
 }
 
@@ -454,6 +494,39 @@ pub fn accessibility(platform: &pf::Platform, app_name: &str) -> rf_access::Brid
     }
     let waker = platform.waker();
     rf_access::Bridge::start(rf_access::Options::new(app_name), move || waker.wake())
+}
+
+/// `Bridge::update` for an app with one window, plus the window's place
+/// on the screen (X11), so screen readers get screen coordinates. Call it
+/// after each turn of the loop; it costs nothing while no screen reader
+/// runs.
+pub fn update_access(access: &mut rf_access::Bridge, window: &pf::Window, ui: &Ui, drew: bool) {
+    if access.is_active() {
+        access.set_geometry(window.screen_position(), window.scale());
+        access.update(ui, drew);
+    }
+}
+
+/// Carries out a screen reader's copy, cut or paste (an action named
+/// `rf_access::CLIPBOARD`) as the keys do: copy and cut put the selected
+/// text on the clipboard, paste asks for the clipboard (the text comes as
+/// `Event::Clipboard`). Returns false for other actions.
+pub fn clipboard_action(window: &mut pf::Window, ui: &mut Ui, action: &Action) -> bool {
+    if &*action.name != rf_access::CLIPBOARD {
+        return false;
+    }
+    match action.event {
+        "paste" => window.request_clipboard(),
+        cut_or_copy => {
+            if let Some(text) = ui.selected_text() {
+                window.set_clipboard(&text);
+                if cut_or_copy == "cut" {
+                    ui.insert_text("");
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Desktop services (see `rf_services`) whose answers wake
