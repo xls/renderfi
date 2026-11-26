@@ -42,6 +42,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-timeline   timeline editor (layers, keys, curves, clips) on rf-widgets
   rf-charts     <chart>: line/area/bar/scatter/pie/sparkline, M4 downsampling
   rf-markdown   <markdown>: CommonMark subset parser, block-diff rendering
+  rf-math       <math>: MathML Core and a TeX subset, OpenType MATH layout
   rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
@@ -1228,9 +1229,109 @@ transformed text should use `geometricPrecision` and gray smoothing.
   slanted by 0.2. Advances do not change, so a terminal grid holds.
 
 Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
-`assets/fonts/OFL.txt`), behind the `default-fonts` feature. The small emoji
+`assets/fonts/OFL.txt`), behind the `default-fonts` feature. `rf-math`
+has its own: Latin Modern Math (§5.4). The small emoji
 fonts under `crates/rf-text/tests/fonts` are test data only
 (`scripts/make_test_emoji_fonts.py`).
+
+### 5.4 Math (`rf-math`)
+
+Formulas are an extension on the public API: a crate with one native
+widget, `<math>` (guide: `docs/guide/math.md`). It takes MathML Core as the
+element's content, or a TeX subset in `tex="..."`.
+
+- **One tree.** MathML (`mathml.rs`, a small XML reader of its own) and TeX
+  (`tex.rs`) parse into the same tree (`tree.rs`: rows, identifiers,
+  numbers, operators, fractions, roots, scripts, limits, tables, spaces,
+  styles, enclosures, errors). The layout, the MathML writer and the spoken
+  text read only the tree. TeX spaces atoms by class and MathML by the
+  operator dictionary and the place in the row; where the two differ (a
+  sign after an operator, the thin space of a function name) the TeX
+  parser writes the answer into the tree (`form`, `lspace`, `rspace`).
+- **The font decides the numbers.** `rf-text` reads the OpenType `MATH`
+  table (`Font::math()`, `math.rs`): the constants, per-glyph italic
+  correction, accent position, extended shapes and cut-in kerning, and
+  the bigger variants and part assemblies of a glyph. Nothing is copied:
+  each value is read from the table bytes with bounds checks.
+- **Layout** (`layout.rs`) follows MathML Core, which is appendix G of the
+  TeXbook with the font's numbers: display and inline style, three script
+  sizes (`scriptPercentScaleDown`), cramped style, the shifts and gaps of
+  scripts, fractions, stacks, limits and radicals, accents at the glyph's
+  attachment point. A row lays out its fixed children first and then
+  grows its stretchy operators to cover them: the smallest variant that
+  is long enough, else an assembly whose extenders are repeated and whose
+  overlaps take up the rest. A delimiter may be a little shorter than
+  its content (TeX's `\delimiterfactor`). Every node becomes a box; its
+  glyphs and rules are items in one list that the parent moves into place,
+  so nothing is laid out twice and a formula is one allocation that grows.
+- **Alphabets are characters.** `mathvariant` and `\mathbb` map a letter
+  to its code point in the Mathematical Alphanumeric Symbols block
+  (`alphabet.rs`); a single-letter `mi` is italic this way. There is no
+  bold or italic font.
+- **The operator dictionary** is kept by category, not by entry
+  (`opdict.rs`): about ten categories with code point ranges give the
+  form's spaces and the stretchy, symmetric, large and movable-limits
+  flags.
+- **Caching.** The widget keeps the tree (parsed when `tex` or the
+  content changes) and the layout (made again when the tree, the font,
+  the font size or the style changes; the colour is not part of it).
+  Painting writes glyph runs and rules into the engine's per-node display
+  list, which frames share with `Cmd::List` (§2.4.4). A redraw makes no
+  commands, a new colour paints without a layout, an edit touches one
+  formula. Glyph ink boxes are kept per `Ui` (reading an outline is the
+  costly part of a first layout).
+- **In text.** A `math` child of a `text` is a box in the line. Its
+  baseline is the formula's (a hook, below), rounded to a whole pixel
+  like hinted text; the axis (fraction bars, minus signs) follows from it.
+- **The font is an optional asset.** Latin Modern Math (GUST Font
+  License, 734 KB, not subsetted, `crates/rf-math/fonts`) is built into
+  the crate behind the feature `bundled-font`. `rf_math::register` adds it
+  with `FontBytes::from_static`: no copy, only the table directory is
+  read (5 µs), and pages are loaded when glyphs are. An app that does not
+  register the type has no math font, and `rf-markdown` registers it with
+  the first formula of a document. Another math font is chosen with
+  `register_with_font`, `math-font`, `--math-font` or `font-family`.
+- **Selection and copy.** A press selects the formula as a whole (focus
+  and a highlight). `rf_math::copy_selection` returns the source as text
+  and MathML as HTML; the app owns the clipboard.
+- **Accessibility.** The role `math` (AT-SPI `ROLE_MATH`) and a spoken
+  form made from the tree (`speech.rs`) as the name: "fraction a over b
+  end fraction".
+
+What the engine got for this, each small and useful to other widgets:
+
+- `NativeWidget::baseline`: a widget inside text names its baseline
+  (before, only boxes with text inside had one);
+- `Painter::glyphs`: glyphs placed by the widget, one draw command (a
+  text layout cannot give the parts of a stretched bracket);
+- `WidgetCx::fonts` and `WidgetCx::font`: the font collection and the font
+  of a text style;
+- `FontBytes::from_static`: a font from bytes of the program, not copied;
+- markup: the content of `<math>` is kept as written (MathML is another
+  language inside the markup, as in HTML; `<textarea>` has the same kind
+  of rule);
+- the role keyword `math`.
+
+Stylesheets cannot set a native widget's own properties (the widget does
+not see sheet values), so `math-style` and `math-font` are properties of
+the node, and sheets use the inherited variables `--math-style` and
+`--math-font`.
+
+Measured (11 display formulas at 18 px, release, Ryzen,
+`cargo run --release -p rf-math --example math`):
+
+| Step | Time |
+|---|---|
+| Register the type and the font | 5 µs |
+| Parse TeX, per formula | 3 µs |
+| Layout, per formula: first / again | 11 µs / 4 µs |
+| First frame of the sheet (19 formulas): update, display list | 0.7 ms, 0.03 ms |
+| Redraw (new display list, no formula changed) | 6 µs, no formula painted |
+| One formula edited: update and display list | 17 µs, one formula painted |
+
+Gaps: no caret or partial selection inside a formula; the font's script
+forms (`ssty`) are not used; no line breaking of formulas; tables are
+basic; `\newcommand` and equation numbers are missing.
 
 ## 6. Dependencies and platforms
 

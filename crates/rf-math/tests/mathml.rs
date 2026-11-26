@@ -19,8 +19,8 @@ fn elements() {
     assert_eq!(parse("<mn>3.5</mn>"), Node::number("3.5"));
     assert_eq!(parse("<mtext> some  text </mtext>"), Node::text("some text"));
     assert_eq!(parse("<mfrac><mi>a</mi><mi>b</mi></mfrac>"), Node::frac(Node::ident("a"), Node::ident("b")));
-    assert_eq!(parse("<msup><mi>x</mi><mn>2</mn></msup>"), Node::sup(Node::ident("x"), Node::number("2")));
-    assert_eq!(parse("<msub><mi>x</mi><mi>i</mi></msub>"), Node::sub(Node::ident("x"), Node::ident("i")));
+    assert_eq!(parse("<msup><mi>x</mi><mn>2</mn></msup>"), Node::superscript(Node::ident("x"), Node::number("2")));
+    assert_eq!(parse("<msub><mi>x</mi><mi>i</mi></msub>"), Node::subscript(Node::ident("x"), Node::ident("i")));
     assert_eq!(parse("<msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt>"), Node::Sqrt(Box::new(Node::Row(vec![Node::ident("x"), Node::op("+"), Node::number("1")]))));
     assert_eq!(parse("<mroot><mi>x</mi><mn>3</mn></mroot>"), Node::Root { base: Box::new(Node::ident("x")), index: Box::new(Node::number("3")) });
     assert_eq!(parse("<mspace width=\"2em\" height=\"1ex\"/>"), Node::Space { width: Len::em(2.0), height: Len::em(0.45), depth: Len::default() });

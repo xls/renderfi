@@ -77,9 +77,9 @@ pub fn parse_color(s: &str) -> Option<u32> {
     let hex = s.strip_prefix('#')?;
     let v = u32::from_str_radix(hex, 16).ok()?;
     match hex.len() {
-        3 => Some(0xFF00_0000 | (v & 0xF00) * 0x1100 | (v & 0xF0) * 0x110 | (v & 0xF) * 0x11),
+        3 => Some(0xFF00_0000 | ((v & 0xF00) * 0x1100) | ((v & 0xF0) * 0x110) | ((v & 0xF) * 0x11)),
         6 => Some(0xFF00_0000 | v),
-        8 => Some(v >> 8 | v << 24),
+        8 => Some(v.rotate_right(8)),
         _ => None,
     }
 }
@@ -312,11 +312,11 @@ impl Node {
         Node::Frac { num: Box::new(num), den: Box::new(den), thickness: None }
     }
 
-    pub fn sup(base: Node, sup: Node) -> Node {
+    pub fn superscript(base: Node, sup: Node) -> Node {
         Node::Scripts { base: Box::new(base), sub: None, sup: Some(Box::new(sup)) }
     }
 
-    pub fn sub(base: Node, sub: Node) -> Node {
+    pub fn subscript(base: Node, sub: Node) -> Node {
         Node::Scripts { base: Box::new(base), sub: Some(Box::new(sub)), sup: None }
     }
 

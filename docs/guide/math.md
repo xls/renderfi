@@ -1,0 +1,216 @@
+# Math
+
+`rf-math` shows formulas: a `<math>` element that takes MathML Core or TeX. The layout uses the font's OpenType `MATH` table, as TeX and browsers do, so fractions, roots, limits and big brackets have the right sizes and gaps.
+
+```toml
+[dependencies]
+rf-math = { path = "path/to/renderfi/crates/rf-math" }
+```
+
+Register the type once per `Ui`. This also adds the math font (Latin Modern Math, built into the crate). An app that never calls it has no math font in memory. The call is cheap: the font's bytes are not copied and its tables are only located.
+
+```rust
+// from: crates/rf-math/examples/math.rs#register
+/// A UI that can show formulas. `register` adds the `math` type and the
+/// bundled math font (Latin Modern Math). Call it once per `Ui`.
+pub fn ui() -> Ui {
+    let mut ui = Ui::with_threads(1);
+    rf_math::register(&mut ui).expect("the math type");
+    ui
+}
+```
+
+## In markup
+
+Write TeX in the `tex` attribute, or MathML as the content of the element. A `math` inside a `text` flows in the line like a word, on the baseline of the text.
+
+```rust
+// from: crates/rf-math/examples/math.rs#page
+/// TeX in an attribute, MathML as content, and formulas in a line of text.
+pub const PAGE: &str = r##"
+<box class="page">
+  <style>
+    .page { flex-direction: column; gap: 10; padding: 16; background-color: #ffffff; color: #1a1a1a; font-size: 18 }
+    .note { font-size: 14 }
+    .note math { font-size: 15; color: #0b57d0 }
+  </style>
+  <math id="quadratic" display="block" tex="x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"/>
+  <math id="series" display="block">
+    <munderover><mo>&#x2211;</mo><mrow><mi>n</mi><mo>=</mo><mn>0</mn></mrow><mi>&#x221E;</mi></munderover>
+    <mfrac><msup><mi>x</mi><mi>n</mi></msup><mrow><mi>n</mi><mo>!</mo></mrow></mfrac>
+    <mo>=</mo>
+    <msup><mi>e</mi><mi>x</mi></msup>
+  </math>
+  <text class="note">Inline: the area is <math id="area" tex="A = \pi r^2"/> and the sum
+    <math tex="\sum_{i=1}^n i = \tfrac{n(n+1)}{2}"/> stays in the line.</text>
+</box>"##;
+```
+
+Run it: `cargo run --release -p rf-math --example math` (writes this page to `out/guide/math.png` and a sheet of formulas to `out/math-dark.png` and `out/math-light.png`).
+
+| attribute | meaning |
+|---|---|
+| `tex` | the formula as TeX math (what is between the dollar signs). When it is set, the content is not used |
+| content | the formula as MathML: the elements inside `<math>`. It is kept as written in the `text` property |
+| `display="block"` | a formula on its own line: display style, centred in the width of its parent |
+| `math-style` | `normal` (display style: big operators, limits above and below, roomy fractions) or `compact` (inline style). Default `auto`: `normal` for a block, `compact` in a line |
+| `math-font` | the family name of another math font (see [Fonts](#fonts)) |
+| `alttext` | the text for screen readers, instead of the spoken form made from the formula |
+
+In an attribute, markup rules apply: write `&amp;` for the `&` of a matrix, or set `tex` from code. Inside the element MathML is read by `rf-math`, with its entities (`&alpha;`, `&#x2211;`, `&InvisibleTimes;`).
+
+A mistake does not hide the formula. Bad TeX shows the message in red in place of the formula. A wrong MathML element shows an error box at its place and the rest of the formula around it. The message is also the node's name for screen readers.
+
+## Looks
+
+The formula takes `color` and `font-size` from CSS, like text. A math font looks smaller than a text font of the same size (its letters are lower), so text with formulas often gives them a slightly bigger size:
+
+```css
+.doc { font-size: 14 }
+.doc math { font-size: 16; color: #0b57d0 }
+/* every formula under .report in display style, in another math font */
+.report { --math-style: normal; --math-font: "STIX Two Math" }
+```
+
+`math-style` and `math-font` are properties of the node: set them as attributes, in `style="..."` or from code. A stylesheet reaches them through the variables `--math-style` and `--math-font`, which are inherited, as `math-style` is in CSS. The property on the node wins over the variable.
+
+Colours inside a formula come from the source: `\color{red}`, `\textcolor{#0b57d0}{x}` and `mathcolor`.
+
+### Fonts
+
+The font a formula uses, first match:
+
+1. `math-font` on the node, else `--math-font`: a family name. The font must be in `ui.fonts()` (or installed, with `ui.enable_system_fonts()`) and have a `MATH` table.
+2. The node's `font-family`, when it names a font with a `MATH` table.
+3. The font the type was registered with.
+
+To use your own font instead of the bundled one:
+
+```rust
+// from: crates/rf-math/examples/math.rs#own-font
+/// Use the app's own math font (any OpenType font with a MATH table, for
+/// example STIX Two Math) instead of the bundled one. With the Cargo
+/// feature `bundled-font` turned off, no font is built into the program.
+pub fn ui_with_font(font_file: Vec<u8>) -> Result<Ui, String> {
+    let font = Font::from_bytes(font_file).map_err(|e| format!("{e:?}"))?;
+    if font.math().is_none() {
+        return Err("the font has no MATH table".into());
+    }
+    let mut ui = Ui::with_threads(1);
+    let id = ui.fonts_mut().add(font);
+    rf_math::register_with_font(&mut ui, id).map_err(|e| e.to_string())?;
+    Ok(ui)
+}
+```
+
+The bundled font is Latin Modern Math (734 KB, GUST Font License; see `crates/rf-math/fonts/README.md`). `rf-math = { ..., default-features = false }` leaves it out of the program. Characters the math font lacks (text in another script inside `\text{}`) come from the UI's fallback fonts.
+
+## What is supported
+
+**MathML Core:** `mrow`, `mi` (one letter is italic, a word upright), `mn`, `mo`, `mtext`, `mspace`, `mfrac` (`linethickness`), `msqrt`, `mroot`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `munderover` (`accent`, `accentunder`), `mmultiscripts`, `mtable` / `mtr` / `mtd` (`columnalign`, `columnspacing`, `rowspacing`), `mpadded`, `mphantom`, `mstyle`, `menclose` (`box`, `roundedbox`, `top`, `bottom`, `left`, `right`, and the four strikes), `merror`, `semantics`. On any element: `displaystyle`, `scriptlevel`, `mathvariant`, `mathcolor`, `mathsize`. On `mo`: `form`, `lspace`, `rspace`, `stretchy`, `symmetric`, `largeop`, `movablelimits`, `minsize`, `maxsize`.
+
+Operators follow the operator dictionary: the form (prefix, infix, postfix) comes from the place in the row, and with it the space around the operator and whether it stretches, is big in display style or takes limits. Fences stretch to cover their row. Letters in an alphabet (`mathvariant`, `\mathbb`) are the characters of the Mathematical Alphanumeric Symbols block.
+
+**TeX:**
+
+| | |
+|---|---|
+| structure | `^`, `_`, `'`, `{}`, `\frac`, `\dfrac`, `\tfrac`, `\binom`, `\sqrt`, `\sqrt[n]{}`, `\overset`, `\underset`, `\stackrel`, `\xrightarrow[below]{above}`, `\xleftarrow` |
+| delimiters | `\left ... \middle ... \right` with `( ) [ ] \{ \} | \| \langle \rangle \lceil \rceil \lfloor \rfloor .`, and `\big`, `\Big`, `\bigg`, `\Bigg` (also with `l`, `r`, `m`) |
+| big operators | `\sum`, `\prod`, `\coprod`, `\int`, `\iint`, `\iiint`, `\oint`, `\bigcup`, `\bigcap`, `\bigvee`, `\bigwedge`, `\bigoplus`, `\bigotimes`, with `\limits` and `\nolimits` |
+| functions | `\sin`, `\cos`, `\tan`, `\log`, `\ln`, `\exp`, `\lim`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\gcd` and more, `\operatorname{name}`, `\bmod`, `\pmod` |
+| letters and signs | Greek (`\alpha` ... `\Omega`, `\varepsilon`, `\varphi` ...), `\infty`, `\partial`, `\nabla`, `\hbar`, `\ell`, `\forall`, `\exists`, `\emptyset`, dots, and the usual relations, binary operators and arrows (`\leq`, `\neq`, `\approx`, `\in`, `\subset`, `\times`, `\cdot`, `\pm`, `\to`, `\Rightarrow`, `\mapsto` ...), `\not` |
+| alphabets and text | `\mathbf`, `\mathit`, `\mathrm`, `\mathbb`, `\mathcal`, `\mathscr`, `\mathfrak`, `\mathsf`, `\mathtt`, `\boldsymbol`, `\text`, `\textbf`, `\textit` |
+| accents | `\hat`, `\bar`, `\vec`, `\tilde`, `\dot`, `\ddot`, `\acute`, `\grave`, `\breve`, `\check`, `\mathring`, `\widehat`, `\widetilde`, `\overline`, `\underline`, `\overrightarrow`, `\overleftarrow`, `\overbrace`, `\underbrace` |
+| environments | `matrix`, `pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `array`, `cases`, `aligned` (`align`, `split`), `gathered` |
+| spaces and styles | `\,` `\:` `\;` `\!` `\quad` `\qquad` `\hspace{1em}`, `\displaystyle`, `\textstyle`, `\scriptstyle`, `\color`, `\textcolor`, `\phantom`, `\hphantom`, `\vphantom`, `\boxed`, `\cancel` |
+
+TeX and MathML parse into the same tree (`rf_math::Node`), so both look the same.
+
+## In Markdown
+
+`rf-markdown` shows `$...$` as a formula in the line and `$$...$$` as one in display style; `$$` on a line of its own starts a block that ends at the next `$$`. The rules of pandoc keep prices as text: a formula does not start or end at a space, and no digit follows its end, so `It costs $5 and $6` has no formula. Write `\$` for a dollar sign. The viewer registers `math` with the first formula it meets, so a document without math loads no math font. The feature `math` of `rf-markdown` (on by default) can be turned off: formulas then show as their TeX source.
+
+## From code
+
+`tex` and the MathML content (`text`) are properties: set or bind them. Only the changed formula is parsed and laid out again.
+
+```rust
+// from: crates/rf-math/examples/math.rs#edit
+/// Change a formula from code: only this formula is parsed and laid out
+/// again. Returns its spoken text (what a screen reader says).
+pub fn set_radius_formula(ui: &mut Ui, tex: &str) -> String {
+    let area = ui.find("area").expect("the node");
+    ui.set(area, "tex", tex).expect("tex is a property of math");
+    ui.update(640.0, 240.0);
+    ui.accessible_name(area)
+}
+```
+
+### Selection and copy
+
+A press on a formula selects it as a whole (it gets the focus and a highlight in the colour of `--selection`); Escape or a press elsewhere drops it. The app owns the clipboard, as for text fields:
+
+```rust
+// from: crates/rf-math/examples/math.rs#copy
+/// Ctrl+C in the app: a formula the user pressed on is selected as a whole
+/// and comes first, then the selection of a text field. The app puts the
+/// text (the TeX source) and the HTML (MathML) on its clipboard.
+pub fn copy(ui: &mut Ui) -> Option<Clip> {
+    rf_math::copy_selection(ui).or_else(|| ui.copy_selection())
+}
+```
+
+The text is the source as written (TeX, or the MathML of the element) and the HTML is a `<math>` element that browsers and office programs take. A selected formula also sends the action `math.copy` (event `emit`, payload: the source) on Ctrl+C, for apps that handle keys through actions. Formulas are not Tab stops.
+
+### Screen readers
+
+The node has the role `math` and a spoken form of the formula as its name: "fraction a over b end fraction", "sum from i equals 1 to n of i squared", "square root of x end root". The words name where a part starts and ends, so nested formulas can be followed. Set `alttext` for your own text. The text is English.
+
+### The layout engine alone
+
+The parsers and the layout need no `Ui`: an app that draws by itself gets the glyphs and rules of a formula.
+
+```rust
+// from: crates/rf-math/examples/math.rs#engine
+/// The layout engine without a UI: TeX (or MathML) to a tree, the tree to
+/// glyphs and rules. Returns (width, height above the baseline, depth
+/// below it, glyphs) at a font size.
+pub fn measure(tex: &str, font_size: f32) -> Result<(f32, f32, f32, usize), rf_math::ParseError> {
+    let tree = rf_math::tex::parse(tex)?;
+    let mut fonts = renderfi::FontCollection::new();
+    let font = fonts.add(rf_math::bundled_font());
+    let layout = rf_math::layout(&tree, &fonts, font, font_size, true, &mut Metrics::default());
+    let glyphs = layout.items.iter().filter(|i| matches!(i, Item::Glyph { .. })).count();
+    Ok((layout.width, layout.ascent, layout.descent, glyphs))
+}
+```
+
+Also: `rf_math::mathml::parse` and `rf_math::mathml::write` (a tree as MathML text), `rf_math::speak` (the spoken form), and `Font::math()` in `rf-text` (the `MATH` table: constants, italic corrections, accent positions, glyph variants and assemblies).
+
+## How fast
+
+Each formula is one node. It is parsed when its source changes and laid out when the source, the font, the font size or the style changes. Its drawing is kept by the engine: a frame that shows it again shares the kept commands and makes none. A new colour paints it again without a new layout.
+
+Measured with `cargo run --release -p rf-math --example math` (11 display formulas of the sheet at 18 px, release, Ryzen):
+
+| step | time |
+|---|---|
+| `rf_math::register` (the type and the font) | 5 µs |
+| parse TeX, per formula | 3 µs |
+| layout, per formula: the first time / again (glyph boxes kept) | 11 µs / 4 µs |
+| first frame of the sheet (19 formulas and 13 lines of text): update, display list | 0.7 ms, 0.03 ms |
+| a frame with nothing new | 0.1 µs |
+| redraw: a new display list, no formula changed | 6 µs (no formula is painted) |
+| one formula edited: update and display list | 17 µs (one formula is painted) |
+
+## Limits
+
+- Selection is per formula: there is no caret inside a formula, and the core has no selection for plain text yet, so a formula is not part of a text selection. Text fields cannot hold a formula.
+- A stylesheet sets `math-style` and `math-font` through the variables `--math-style` and `--math-font`, not as properties (native widgets do not see sheet values of their own properties).
+- The font's script forms (`ssty`) are not used; scripts are the normal glyphs made smaller. Primes are drawn at full size instead.
+- A formula does not break across lines. `\\` works only inside environments.
+- `mtable` is basic: no row or column lines, no spans, no per-cell alignment. `menclose` has no `circle`, `longdiv` or `radical`.
+- No `\newcommand`, no `\tag` or equation numbers, no `\substack`.
+- Right-to-left math is not supported.
+- A font without a `MATH` table can be forced with `register_with_font`: it uses the numbers of Latin Modern Math and nothing stretches.

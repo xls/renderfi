@@ -294,9 +294,9 @@ impl<'a> Parser<'a> {
             // primes join the base; other scripts go on the primed base
             let mark = Node::op(["′", "″", "‴", "⁗"][primes.min(4) - 1]);
             if sup.is_none() && sub.is_none() {
-                return Ok(Node::sup(node, mark));
+                return Ok(Node::superscript(node, mark));
             }
-            node = Node::sup(node, mark);
+            node = Node::superscript(node, mark);
         }
         if sub.is_none() && sup.is_none() {
             return Ok(node);
@@ -419,9 +419,10 @@ impl<'a> Parser<'a> {
         match c {
             '0'..='9' => {
                 let mut text = String::from(c);
-                while !single {
+                loop {
                     let mut it = self.rest().chars();
                     match (it.next(), it.next()) {
+                        _ if single => break,
                         (Some(d @ '0'..='9'), _) => text.push(d),
                         (Some('.'), Some('0'..='9')) => text.push('.'),
                         _ => break,

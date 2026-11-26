@@ -217,6 +217,7 @@ fn app_ui() -> Ui {
     rf_widgets::nodegraph::register(&mut ui).unwrap();
     rf_charts::register(&mut ui).unwrap();
     rf_markdown::Markdown::register(&mut ui).unwrap();
+    rf_math::register(&mut ui).unwrap();
     guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();

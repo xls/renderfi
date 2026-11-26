@@ -35,6 +35,7 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Crisp text: hinting, gamma, LCD subpixel, `font-smooth`, `text-rendering` | done |
 | Colour emoji, grapheme clusters, system font index and fallback | in progress |
 | Right-to-left and bidirectional text (UAX #9), Arabic/Hebrew shaping | planned |
+| Math typesetting (`rf-math`): MathML Core and a TeX subset, OpenType MATH layout, inline and display, in Markdown | done |
 | Complex shaping for Indic scripts (GSUB/GPOS beyond Latin) | later |
 | Variable fonts (fvar/gvar), font features in CSS (`font-feature-settings`) | later |
 | CSS filters (`blur`, `backdrop-filter`), masks, blend modes | planned |

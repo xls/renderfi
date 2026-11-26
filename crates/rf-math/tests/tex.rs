@@ -30,7 +30,7 @@ fn scripts_fractions_and_roots() {
     assert_eq!(ml("f'"), "<msup><mi>f</mi><mo>′</mo></msup>");
     assert_eq!(ml("f''^2"), "<msup><msup><mi>f</mi><mo>″</mo></msup><mn>2</mn></msup>");
     // the tree itself
-    assert_eq!(tex::parse("x^2").unwrap(), Node::sup(Node::ident("x"), Node::number("2")));
+    assert_eq!(tex::parse("x^2").unwrap(), Node::superscript(Node::ident("x"), Node::number("2")));
 }
 
 #[test]

@@ -57,6 +57,7 @@ dependencies = [
  "rf-layout",
  "rf-markdown",
  "rf-markup",
+ "rf-math",
  "rf-platform",
  "rf-render",
  "rf-svg",
