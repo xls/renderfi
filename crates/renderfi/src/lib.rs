@@ -39,7 +39,7 @@ pub use rf_core::{
 pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
 pub use rf_text::{Font, FontCollection, FontId};
-pub use targets::TargetJob;
+pub use rf_render::gpu::TargetJob;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;

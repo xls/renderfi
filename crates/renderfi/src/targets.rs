@@ -9,23 +9,12 @@
 //! - `render_to_target` and `render_node_to_target` queue a display list for
 //!   a target (UI to texture). The CPU renderer draws the queue in
 //!   `render_into`; a GPU app takes it with `take_target_jobs` and gives each
-//!   job to its backend's `render_to_target`.
+//!   job to its backend's `run_target_job`.
 
 use crate::{DisplayList, Error, NodeId, Ui};
+use rf_render::gpu::TargetJob;
 use rf_render::{FatmapRenderer, Image, Surface};
 use std::sync::Arc;
-
-/// A display list waiting to be drawn into a render target.
-#[derive(Clone, Debug)]
-pub struct TargetJob {
-    /// Name of the target.
-    pub name: String,
-    pub list: DisplayList,
-    /// Device pixels per logical pixel.
-    pub scale: f32,
-    /// Background, straight alpha 0xAARRGGBB.
-    pub clear: u32,
-}
 
 impl Ui {
     /// Make `<image src="name"/>` show the render target `name`, a texture of
@@ -60,11 +49,11 @@ impl Ui {
     /// `scale` = device pixels per logical pixel; `clear` is straight alpha
     /// 0xAARRGGBB. A newer list for the same target replaces a waiting one.
     pub fn render_to_target(&mut self, name: &str, list: DisplayList, scale: f32, clear: u32) -> Result<(), Error> {
-        if self.target_size(name).is_none() {
+        let Some((width, height)) = self.target_size(name) else {
             return Err(Error::InvalidArgument("no render target with this name (create_target makes one)"));
-        }
+        };
         self.target_jobs.retain(|j| j.name != name);
-        self.target_jobs.push(TargetJob { name: name.to_string(), list, scale, clear });
+        self.target_jobs.push(TargetJob { name: name.to_string(), width, height, list, scale, clear });
         self.frame.invalidate_paint(); // a new frame is needed
         Ok(())
     }
@@ -89,7 +78,7 @@ impl Ui {
 
     /// The display lists waiting for their targets. A GPU app calls this
     /// before each frame and gives every job to its backend
-    /// (`RenderTargets::render_to_target`).
+    /// (`RenderTargets::run_target_job`).
     pub fn take_target_jobs(&mut self) -> Vec<TargetJob> {
         std::mem::take(&mut self.target_jobs)
     }

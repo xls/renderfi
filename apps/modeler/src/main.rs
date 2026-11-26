@@ -18,7 +18,9 @@
 //! printed at exit when `RF_VERBOSE` is set.
 //!
 //! Rendering: Vulkan when available, else the CPU reference renderer
-//! (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//! (fatmap). `RF_RENDERER=cpu` forces the CPU path. With Vulkan the four 3D
+//! views are render targets the GPU draws (4x MSAA); on the CPU path
+//! soft3d draws the same scenes (see views.rs).
 //!
 //! This file is the app. renderfi itself has no OS code: the app maps
 //! rf-platform events to renderfi input and hands frames to a renderer.
@@ -158,13 +160,13 @@ fn main() {
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
-        // 3D views that changed (size, frame, camera) get new pixels
-        app.views.update(&mut ui, scale);
+        // 3D views that changed (size, frame, camera) are drawn again
+        let views_changed = app.views.update(&mut ui, scale, renderer.gpu());
         let changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // after the update: new dock areas start to grow in, popups and
         // tooltips find their place
         let widgets_changed = widgets.frame(&mut ui);
-        dirty = dock.frame(&mut ui) || widgets_changed || changed || force;
+        dirty = dock.frame(&mut ui) || widgets_changed || changed || views_changed || force;
         if !dirty {
             continue;
         }
@@ -227,6 +229,14 @@ impl Renderer {
                 eprintln!("no Vulkan surface ({e}); using the CPU renderer");
                 Renderer::Cpu { surface: None }
             }
+        }
+    }
+
+    /// The GPU renderer, for the render targets of the 3D views.
+    fn gpu(&mut self) -> Option<&mut VulkanRenderer> {
+        match self {
+            Renderer::Gpu { gpu, .. } => Some(gpu),
+            Renderer::Cpu { .. } => None,
         }
     }
 

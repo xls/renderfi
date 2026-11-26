@@ -827,8 +827,7 @@ pub unsafe extern "C" fn rfRenderNodeToTarget(
             Ok(v) => v,
             Err(r) => return r,
         };
-        // not NaN, not zero, not negative
-        if !(scale > 0.0) {
+        if scale.is_nan() || scale <= 0.0 {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfRenderNodeToTarget: scale must be above 0");
         }
         if ui.layout(NodeId(node)).is_none() {

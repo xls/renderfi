@@ -49,6 +49,27 @@ impl Builder {
     }
 }
 
+/// App code that fills a render target. `P` is the backend's pass type: its
+/// native handles (see [`RenderTargets::Pass`]).
+pub type TargetRenderer<P> = Box<dyn FnMut(&P) + Send>;
+
+/// A display list waiting to be drawn into a render target. The UI makes
+/// these (`Ui::render_node_to_target`); a GPU app gives each one to
+/// [`RenderTargets::run_target_job`].
+#[derive(Clone, Debug)]
+pub struct TargetJob {
+    /// Name of the target.
+    pub name: String,
+    /// Size of the target in device pixels.
+    pub width: u32,
+    pub height: u32,
+    pub list: DisplayList,
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+    /// Background, straight alpha 0xAARRGGBB.
+    pub clear: u32,
+}
+
 /// Render targets of a GPU backend. A target is a named texture, sized in
 /// device pixels, that `Cmd::Image` shows (see the module text).
 ///
@@ -88,11 +109,18 @@ pub trait RenderTargets {
     /// pixel; `clear` is straight alpha 0xAARRGGBB. The target must exist.
     fn render_to_target(&mut self, name: &str, list: &DisplayList, fonts: &FontCollection, scale: f32, clear: u32) -> Result<(), Self::Error>;
 
+    /// Make the job's target if it is missing or has another size, and draw
+    /// the job's list into it now.
+    fn run_target_job(&mut self, job: &TargetJob, fonts: &FontCollection) -> Result<(), Self::Error> {
+        self.create_target(&job.name, job.width, job.height)?;
+        self.render_to_target(&job.name, &job.list, fonts, job.scale, job.clear)
+    }
+
     /// Fill the target with a 3D scene (antialiased, depth tested). Marks the
     /// target dirty. The target may be made later.
     fn set_target_scene(&mut self, name: &str, scene: Scene3d);
 
     /// Fill the target with app code. `renderer` is called in each frame that
     /// shows the target while it is dirty. `None` removes it.
-    fn set_target_renderer(&mut self, name: &str, renderer: Option<Box<dyn FnMut(&Self::Pass) + Send>>);
+    fn set_target_renderer(&mut self, name: &str, renderer: Option<TargetRenderer<Self::Pass>>);
 }

@@ -339,6 +339,57 @@ older or equal minor version.
 - **Android.** The GPU surface is lost whenever the app goes to the background,
   so every GPU resource must be rebuildable from CPU-side data.
 
+### 4.0 Render targets, custom renderers and 3D
+
+A **render target** is a named texture the GPU backend owns. `<image
+src="name"/>` shows it exactly like app pixels (fit, clip, corner radius),
+so the UI does not care where the pixels come from.
+
+- **UI side** (`renderfi/src/targets.rs`): `Ui::create_target(name, w, h)`
+  (device pixels) makes the image of the target. In the display list it is
+  a normal `Cmd::Image` whose image is `Image::target(name, w, h)`: no new
+  command, no new paint code.
+- **Backend side** (`rf_render::gpu::RenderTargets`, the same trait for
+  Vulkan, D3D12 and Metal): the backend makes the texture when a frame
+  shows the target, and makes it again when the size changes. The shared
+  builder emits one `KIND_TARGET` quad; its batch names the target where a
+  color page would be, so the UI shader gets one more branch and no new
+  pipeline.
+- **Ways to fill a target:**
+  1. *A display list* (UI to texture: thumbnails, cached panels, effects):
+     `render_to_target(name, list, ...)`. From the UI:
+     `Ui::render_node_to_target(name, node, ...)` paints one subtree. The
+     CPU renderer draws such waiting lists itself in `render_into`; a GPU
+     app takes them with `Ui::take_target_jobs` and calls
+     `run_target_job` for each.
+  2. *A 3D scene* with the built-in pipeline: `set_target_scene(name,
+     Scene3d)`. `Scene3d` (`rf_render::scene3d`) is a camera and a list of
+     draw calls (mesh, model matrix, color, lit or unlit). The CPU
+     (`Soft3d::render`) and the GPU (`rf-vulkan/src/mesh3d.rs`: 4x MSAA,
+     depth, one light) draw the same scene to the same picture, so an app
+     writes its view code once (`apps/modeler/src/views.rs`).
+  3. *App code* (bring your own engine): `set_target_renderer(name,
+     callback)`. The callback gets the backend's native handles. On Vulkan
+     that is `rf_vulkan::TargetPass`: instance, physical device, device,
+     queue family, the frame's command buffer, the target's image, view,
+     format and size, and the frame index. Each backend has its own pass
+     type (the trait's `Pass`); the rest of the API is the same everywhere.
+- **Dirty targets.** A scene or a callback runs only in a frame that shows
+  its target while the target is dirty (`mark_target_dirty`, a new scene,
+  a new size). It runs inside the frame's command buffer, before the UI
+  pass. A frame without dirty targets does no target work, and a UI
+  without targets pays nothing.
+- **Vulkan details.** The texture is a color attachment while it is filled
+  and is moved to the shader-read layout before the UI pass, with barriers
+  that pass the validation layer's synchronization checks. The 3D pipeline
+  shares one multisampled color and depth image between all targets and
+  resolves into the target's texture.
+- **C API:** `rfCreateTarget`, `rfResizeTarget`, `rfDestroyTarget` and
+  `rfRenderNodeToTarget`. The native callback is **Rust-only for now**: the
+  C API has no GPU backend yet, so there is nothing that could call it.
+  When it gets one, the callback will be a function pointer plus user
+  data, with one pass struct per backend.
+
 ### 4.1 fatmap API v2 (planned)
 
 fatmap's engine (span rasterizer, fused pipeline, strip and tile parallelism,
@@ -470,8 +521,9 @@ optional decoder provider. They are not in the core because they depend on about
 
 **Next:**
 
-4. **3D**: the `viewport-3d` node. An app renderer draws into a texture the
-   UI composites: Vulkan first, fatmap's fm3d for the CPU path.
+4. **3D**: render targets, the built-in 3D pipeline and custom renderers
+   are done on Vulkan (§4.0), with fatmap's fm3d as the CPU path. Open:
+   the native callback in the C API, and D3D12 and Metal.
 5. **Data-heavy widgets**: a virtualized tree (outliner), the
    reflection-generated inspector, timeline and curve editor.
 6. **Platforms**:
@@ -490,6 +542,8 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 | Hover move | about 0.01 ms |
 | Dock tab drag | about 0.1 ms per move |
 | GPU frame | about 0.1 ms (one draw call) |
+| GPU frame with the four 3D views drawn again (4x MSAA) | about 0.22 ms at 1600 x 1000, 0.6 ms at 3200 x 2000 |
+| The four 3D views on the CPU (soft3d, 4x MSAA) | about 5.6 ms at 1600 x 1000, 19 ms at 3200 x 2000 |
 | Scrolling a 100k-row virtual list | about 0.14 ms per step |
 | Idle | zero work |
 
@@ -504,3 +558,8 @@ Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
   uses the generated Python binding.
 - `scripts/compile_shaders.sh` rebuilds the SPIR-V after a shader change (the
   `.spv` files are checked in).
+- Vulkan tests with the validation layer and its synchronization checks:
+  `RF_VULKAN_VALIDATION=1 VK_LAYER_VALIDATE_SYNC=1
+  VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1 cargo test --release -p rf-vulkan`.
+  The last variable makes the layer also check what shaders read (render
+  targets are read by the UI shader); it is off by default.

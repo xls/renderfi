@@ -70,7 +70,7 @@ pub struct TargetPass {
 }
 
 /// App code that fills a target. See [`TargetPass`].
-pub type TargetRenderer = Box<dyn FnMut(&TargetPass) + Send>;
+pub type TargetRenderer = rf_render::gpu::TargetRenderer<TargetPass>;
 
 /// How a target gets its content when it is dirty.
 #[derive(Default)]

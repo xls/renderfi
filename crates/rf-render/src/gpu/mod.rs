@@ -33,6 +33,9 @@
 //!
 //! In a steady frame nothing in the atlas changes and only step 3 uploads data.
 //!
+//! Render targets (textures the backend fills and an image shows) are the
+//! one more thing a backend does: see `target.rs` and [`RenderTargets`].
+//!
 //! # Limits
 //!
 //! - Nested clips: the rectangles are intersected exactly. Only the innermost
@@ -47,7 +50,7 @@ mod sprites;
 mod target;
 
 pub use atlas::{Atlas, Page, PageFormat, Region};
-pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE};
+pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
 
 use crate::fatmap::clamp_radius;
 use crate::{Cmd, DisplayList, Fill, Paint, Rect, Surface};

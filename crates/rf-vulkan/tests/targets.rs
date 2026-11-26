@@ -55,6 +55,44 @@ fn cpu(list: &DisplayList, width: u32, height: u32) -> Surface {
     s
 }
 
+/// A UI that draws one of its own nodes into a target and shows it.
+fn ui_with_thumb() -> renderfi::Ui {
+    let mut ui = renderfi::Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<box style="flex-direction: column; align-items: flex-start; padding: 10; gap: 10; background-color: #181a1e">
+              <box id="card" style="width: 120; height: 40; padding: 8; border-radius: 6; background-color: #3d7be0"><text style="color: #ffffff">A card</text></box>
+              <image id="thumb" src="copy" style="width: 120; height: 40"/>
+            </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.create_target("copy", 120, 40);
+    ui.update(200.0, 120.0);
+    let card = ui.find("card").unwrap();
+    ui.render_node_to_target("copy", card, 1.0, 0xFF18_1A1E).unwrap();
+    ui
+}
+
+#[test]
+fn a_ui_subtree_in_a_target_matches_the_cpu() {
+    use rf_render::gpu::RenderTargets;
+    let Some(mut gpu) = renderer() else { return };
+    // the CPU renderer draws the waiting list itself
+    let want = ui_with_thumb().render(200, 120, 1.0);
+    // a GPU app hands the waiting lists to its backend, then draws the frame
+    let mut ui = ui_with_thumb();
+    let jobs = ui.take_target_jobs();
+    assert_eq!(jobs.len(), 1);
+    for job in &jobs {
+        gpu.run_target_job(job, ui.fonts()).unwrap();
+    }
+    let (list, fonts) = ui.prepare_frame(200.0, 120.0);
+    let got = gpu.render_to_surface(list, fonts, 200, 120, 1.0, 0xFF00_0000).unwrap();
+    // text and round corners differ a little, as in the other tests
+    compare_surfaces("target-ui-subtree", &want, &got, Limits { exact: 2, edge_fraction: 0.03, worst: 40 });
+}
+
 /// 3D edges: the GPU and fatmap place their 4 samples differently, so some
 /// pixels on edges (and on the thin grid lines) differ. Flat areas match.
 const EDGES_3D: Limits = Limits { exact: 3, edge_fraction: 0.015, worst: 90 };
