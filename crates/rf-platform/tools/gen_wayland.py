@@ -12,7 +12,8 @@ WP = "/usr/share/wayland-protocols/"
 # (file, interfaces we use). Core interfaces come from libwayland-client's own
 # exported tables (dlsym), so only opcodes are emitted for them.
 CORE = (WL, ["wl_display", "wl_registry", "wl_callback", "wl_compositor", "wl_shm_pool", "wl_shm",
-             "wl_buffer", "wl_surface", "wl_seat", "wl_pointer", "wl_keyboard", "wl_output"])
+             "wl_buffer", "wl_surface", "wl_seat", "wl_pointer", "wl_keyboard", "wl_output",
+             "wl_data_offer", "wl_data_source", "wl_data_device", "wl_data_device_manager"])
 EXT = [
     (WP + "stable/xdg-shell/xdg-shell.xml", ["xdg_wm_base", "xdg_surface", "xdg_toplevel"]),
     (WP + "stable/viewporter/viewporter.xml", ["wp_viewporter", "wp_viewport"]),
@@ -22,6 +23,8 @@ EXT = [
      ["zxdg_decoration_manager_v1", "zxdg_toplevel_decoration_v1"]),
     (WP + "staging/cursor-shape/cursor-shape-v1.xml",
      ["wp_cursor_shape_manager_v1", "wp_cursor_shape_device_v1"]),
+    (WP + "unstable/text-input/text-input-unstable-v3.xml",
+     ["zwp_text_input_manager_v3", "zwp_text_input_v3"]),
 ]
 TYPES = {"int": "i", "uint": "u", "fixed": "f", "string": "s", "object": "o", "array": "a", "fd": "h"}
 

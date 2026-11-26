@@ -99,12 +99,29 @@ fn main() {
                             _ => {}
                         }
                     }
+                    // clipboard in text fields
+                    if pressed && mods.ctrl && ui.editing().is_some() {
+                        match key {
+                            pf::Key::Char('c') | pf::Key::Char('x') => {
+                                if let Some(t) = ui.selected_text() {
+                                    window.set_clipboard(&t);
+                                    if key == pf::Key::Char('x') {
+                                        ui.insert_text("");
+                                    }
+                                }
+                            }
+                            pf::Key::Char('v') => window.request_clipboard(),
+                            _ => {}
+                        }
+                    }
                     match map_key(&key) {
                         Some(k) => ui.input(Input::Key { key: k, pressed, mods: map_mods(mods) }),
                         None => Vec::new(),
                     }
                 }
                 pf::Event::Text { text, .. } if ui.editing().is_some() => ui.input(Input::Text(text)),
+                pf::Event::ImePreedit { text, .. } => ui.input(Input::ImePreedit(text)),
+                pf::Event::Clipboard { text: Some(text), .. } => ui.insert_text(&text),
                 _ => Vec::new(),
             };
             for a in actions {
@@ -134,6 +151,12 @@ fn main() {
         if std::env::var("RF_VERBOSE").is_ok() {
             let st = ui.stats();
             println!("frame {pw}x{ph} @{scale} ({}): layout {} us (relayout {}), frame total {} us", renderer.name(), st.layout_micros, st.relayout, t.elapsed().as_micros());
+        }
+        // the input method is on only while a text field is edited, and its
+        // candidate window sits at the caret
+        window.set_ime_allowed(ui.editing().is_some());
+        if let Some(r) = ui.ime_area() {
+            window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
         }
         let cursor = cursor_icon(&ui);
         if cursor != last_cursor {

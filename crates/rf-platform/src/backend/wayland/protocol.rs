@@ -87,6 +87,51 @@ pub mod wl_buffer {
     pub const EV_RELEASE: u32 = 0;
 }
 
+/// `wl_data_offer` version 4.
+pub mod wl_data_offer {
+    pub const REQ_ACCEPT: u32 = 0;
+    pub const REQ_RECEIVE: u32 = 1;
+    pub const REQ_DESTROY: u32 = 2;
+    pub const REQ_FINISH: u32 = 3; // since 3
+    pub const REQ_SET_ACTIONS: u32 = 4; // since 3
+    pub const EV_OFFER: u32 = 0;
+    pub const EV_SOURCE_ACTIONS: u32 = 1; // since 3
+    pub const EV_ACTION: u32 = 2; // since 3
+}
+
+/// `wl_data_source` version 4.
+pub mod wl_data_source {
+    pub const REQ_OFFER: u32 = 0;
+    pub const REQ_DESTROY: u32 = 1;
+    pub const REQ_SET_ACTIONS: u32 = 2; // since 3
+    pub const EV_TARGET: u32 = 0;
+    pub const EV_SEND: u32 = 1;
+    pub const EV_CANCELLED: u32 = 2;
+    pub const EV_DND_DROP_PERFORMED: u32 = 3; // since 3
+    pub const EV_DND_FINISHED: u32 = 4; // since 3
+    pub const EV_ACTION: u32 = 5; // since 3
+}
+
+/// `wl_data_device` version 4.
+pub mod wl_data_device {
+    pub const REQ_START_DRAG: u32 = 0;
+    pub const REQ_SET_SELECTION: u32 = 1;
+    pub const REQ_RELEASE: u32 = 2; // since 2
+    pub const EV_DATA_OFFER: u32 = 0;
+    pub const EV_ENTER: u32 = 1;
+    pub const EV_LEAVE: u32 = 2;
+    pub const EV_MOTION: u32 = 3;
+    pub const EV_DROP: u32 = 4;
+    pub const EV_SELECTION: u32 = 5;
+}
+
+/// `wl_data_device_manager` version 4.
+pub mod wl_data_device_manager {
+    pub const REQ_CREATE_DATA_SOURCE: u32 = 0;
+    pub const REQ_GET_DATA_DEVICE: u32 = 1;
+    pub const REQ_RELEASE: u32 = 2; // since 4
+}
+
 /// `wl_surface` version 7.
 pub mod wl_surface {
     pub const REQ_DESTROY: u32 = 0;
@@ -280,5 +325,41 @@ pub mod wp_cursor_shape_device_v1 {
     pub const REQ_SET_SHAPE: u32 = 1;
     super::interface!(c"wp_cursor_shape_device_v1", 2,
         [(c"destroy", c""), (c"set_shape", c"uu")],
+        []);
+}
+
+/// `zwp_text_input_v3` version 2.
+pub mod zwp_text_input_v3 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_ENABLE: u32 = 1;
+    pub const REQ_DISABLE: u32 = 2;
+    pub const REQ_SET_SURROUNDING_TEXT: u32 = 3;
+    pub const REQ_SET_TEXT_CHANGE_CAUSE: u32 = 4;
+    pub const REQ_SET_CONTENT_TYPE: u32 = 5;
+    pub const REQ_SET_CURSOR_RECTANGLE: u32 = 6;
+    pub const REQ_COMMIT: u32 = 7;
+    pub const REQ_SET_AVAILABLE_ACTIONS: u32 = 8; // since 2
+    pub const REQ_SHOW_INPUT_PANEL: u32 = 9; // since 2
+    pub const REQ_HIDE_INPUT_PANEL: u32 = 10; // since 2
+    pub const EV_ENTER: u32 = 0;
+    pub const EV_LEAVE: u32 = 1;
+    pub const EV_PREEDIT_STRING: u32 = 2;
+    pub const EV_COMMIT_STRING: u32 = 3;
+    pub const EV_DELETE_SURROUNDING_TEXT: u32 = 4;
+    pub const EV_DONE: u32 = 5;
+    pub const EV_ACTION: u32 = 6; // since 2
+    pub const EV_LANGUAGE: u32 = 7; // since 2
+    pub const EV_PREEDIT_HINT: u32 = 8; // since 2
+    super::interface!(c"zwp_text_input_v3", 2,
+        [(c"destroy", c""), (c"enable", c""), (c"disable", c""), (c"set_surrounding_text", c"sii"), (c"set_text_change_cause", c"u"), (c"set_content_type", c"uu"), (c"set_cursor_rectangle", c"iiii"), (c"commit", c""), (c"set_available_actions", c"2a"), (c"show_input_panel", c"2"), (c"hide_input_panel", c"2")],
+        [(c"enter", c"o"), (c"leave", c"o"), (c"preedit_string", c"?sii"), (c"commit_string", c"?s"), (c"delete_surrounding_text", c"uu"), (c"done", c"u"), (c"action", c"2uu"), (c"language", c"2s"), (c"preedit_hint", c"2uuu")]);
+}
+
+/// `zwp_text_input_manager_v3` version 2.
+pub mod zwp_text_input_manager_v3 {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_GET_TEXT_INPUT: u32 = 1;
+    super::interface!(c"zwp_text_input_manager_v3", 2,
+        [(c"destroy", c""), (c"get_text_input", c"no")],
         []);
 }

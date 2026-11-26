@@ -1,7 +1,11 @@
 //! Headless backend: invisible windows for tests. Works on every OS.
 //!
 //! The only events are the ones the windows queue themselves (first
-//! `Resized` + `RedrawRequested`, and `request_redraw`) and injected ones.
+//! `Resized` + `RedrawRequested`, `request_redraw` and `request_clipboard`)
+//! and injected ones.
+//!
+//! The clipboard is a string inside the backend, shared by its windows.
+//! IME calls are only recorded (see `Window::ime_state`).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -10,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{BackendImpl, WakeImpl, WindowImpl};
-use crate::{Backend, CursorIcon, Error, Event, RawHandle, WindowDesc, WindowId};
+use crate::{Backend, CursorIcon, Error, Event, ImeState, RawHandle, WindowDesc, WindowId};
 
 struct WindowState {
     width: u32,
@@ -19,12 +23,14 @@ struct WindowState {
     /// A `RedrawRequested` for this window is already in the queue.
     redraw_queued: bool,
     last_frame: Option<(Vec<u32>, u32, u32)>,
+    ime: ImeState,
 }
 
 #[derive(Default)]
 struct State {
     events: VecDeque<Event>,
     windows: HashMap<u64, WindowState>,
+    clipboard: Option<String>,
 }
 
 /// Shared by the backend and its windows (same thread).
@@ -72,7 +78,14 @@ impl BackendImpl for HeadlessBackend {
     fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
         let (width, height) = (desc.width.max(1), desc.height.max(1));
         let mut st = self.state.borrow_mut();
-        st.windows.insert(id.0, WindowState { width, height, scale: 1.0, redraw_queued: true, last_frame: None });
+        st.windows.insert(id.0, WindowState {
+            width,
+            height,
+            scale: 1.0,
+            redraw_queued: true,
+            last_frame: None,
+            ime: ImeState::default(),
+        });
         // Same first events as a real backend, so app loops behave the same.
         st.events.push_back(Event::Resized { window: id, width, height, scale: 1.0 });
         st.events.push_back(Event::RedrawRequested { window: id });
@@ -165,6 +178,32 @@ impl WindowImpl for HeadlessWindow {
     fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
         self.state.borrow().windows.get(&self.id.0).and_then(|w| w.last_frame.clone())
     }
+
+    fn set_clipboard(&mut self, text: &str) {
+        self.state.borrow_mut().clipboard = Some(text.to_string());
+    }
+
+    fn request_clipboard(&mut self) {
+        let mut st = self.state.borrow_mut();
+        let text = st.clipboard.clone();
+        st.events.push_back(Event::Clipboard { window: self.id, text });
+    }
+
+    fn set_ime_allowed(&mut self, allowed: bool) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.ime.allowed = allowed;
+        }
+    }
+
+    fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.ime.cursor_area = Some((x, y, width, height));
+        }
+    }
+
+    fn ime_state(&self) -> Option<ImeState> {
+        self.state.borrow().windows.get(&self.id.0).map(|w| w.ime)
+    }
 }
 
 impl Drop for HeadlessWindow {
@@ -188,7 +227,9 @@ fn event_window(e: &Event) -> WindowId {
         | Event::PointerButton { window, .. }
         | Event::Wheel { window, .. }
         | Event::Key { window, .. }
-        | Event::Text { window, .. } => *window,
+        | Event::Text { window, .. }
+        | Event::ImePreedit { window, .. }
+        | Event::Clipboard { window, .. } => *window,
     }
 }
 
@@ -305,6 +346,63 @@ mod tests {
         // A wake before the wait is not lost.
         p.waker().wake();
         assert!(p.wait_events(Some(Duration::from_secs(60))).is_empty());
+    }
+
+    #[test]
+    fn clipboard_round_trip() {
+        let mut p = Platform::headless();
+        let mut a = open(&mut p, 10, 10);
+        let mut b = open(&mut p, 10, 10);
+        p.wait_events(None);
+        // Empty at first.
+        a.request_clipboard();
+        assert_eq!(p.wait_events(None), vec![Event::Clipboard { window: a.id(), text: None }]);
+        // Shared by all windows of the backend; the last copy wins.
+        a.set_clipboard("first");
+        a.set_clipboard("héllo ✓");
+        b.request_clipboard();
+        a.request_clipboard();
+        assert_eq!(
+            p.wait_events(None),
+            vec![
+                Event::Clipboard { window: b.id(), text: Some("héllo ✓".into()) },
+                Event::Clipboard { window: a.id(), text: Some("héllo ✓".into()) }
+            ]
+        );
+        // A pending answer goes away with its window.
+        b.request_clipboard();
+        drop(b);
+        assert!(p.wait_events(None).is_empty());
+        // Another platform has its own clipboard.
+        let mut q = Platform::headless();
+        let mut c = open(&mut q, 10, 10);
+        q.wait_events(None);
+        c.request_clipboard();
+        assert_eq!(q.wait_events(None), vec![Event::Clipboard { window: c.id(), text: None }]);
+    }
+
+    #[test]
+    fn ime_calls_are_recorded() {
+        let mut p = Platform::headless();
+        let mut w = open(&mut p, 10, 10);
+        assert_eq!(w.ime_state(), Some(ImeState::default()));
+        w.set_ime_allowed(true);
+        w.set_ime_cursor_area(10.0, 20.0, 1.0, 16.0);
+        assert_eq!(w.ime_state(), Some(ImeState { allowed: true, cursor_area: Some((10.0, 20.0, 1.0, 16.0)) }));
+        w.set_ime_allowed(false);
+        assert!(!w.ime_state().unwrap().allowed);
+        // IME events can be injected like any other event.
+        let id = w.id();
+        p.wait_events(None);
+        let ev = [
+            Event::ImePreedit { window: id, text: "ka".into(), cursor: Some((2, 2)) },
+            Event::ImePreedit { window: id, text: String::new(), cursor: None },
+            Event::Text { window: id, text: "か".into() },
+        ];
+        for e in &ev {
+            p.inject(e.clone());
+        }
+        assert_eq!(p.wait_events(None), ev);
     }
 
     #[test]

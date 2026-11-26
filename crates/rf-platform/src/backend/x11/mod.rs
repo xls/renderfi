@@ -1,7 +1,9 @@
 //! X11 backend (fallback). Simpler than the Wayland one.
 //!
 //! libX11 is loaded at run time. Frames are sent with `XPutImage` (no
-//! shared memory, no vsync). Text input uses XIM with `Xutf8LookupString`.
+//! shared memory, no vsync). Text input uses XIM with `Xutf8LookupString`
+//! (see `xim.rs` for pre-edit and input styles). The clipboard is in
+//! `selection.rs`.
 //!
 //! # Limits
 //!
@@ -10,18 +12,24 @@
 //! - `request_redraw` is paced by a 60 Hz timer, not by the display.
 //! - Xlib ends the process when the X server goes away. We do not
 //!   replace its error handlers (they are global to the process).
-//! - No XShm, no clipboard, no drag and drop.
+//! - No XShm, no primary selection (middle click paste), no drag and drop.
 
 mod ffi;
+mod selection;
+mod xim;
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use self::ffi::*;
+use self::selection::{Atoms, Paste};
+use self::xim::{SharedPreedit, query_styles};
+use super::clipboard::TextFormat;
+use super::ime::Preedit;
 use super::linux_sys::{LC_CTYPE, POLLIN, PollFd, WakeFd, poll_fds, setlocale};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::keysym::{is_text, key_from_keysyms};
@@ -115,6 +123,16 @@ struct XWin {
     gc: GC,
     /// Input context for text, or null.
     ic: XIC,
+    /// Input style of `ic`.
+    ic_style: c_ulong,
+    /// Changed by the IC's pre-edit callbacks. Must outlive `ic`.
+    xim: SharedPreedit,
+    /// The pre-edit the app was told about.
+    preedit: Preedit,
+    ime_allowed: bool,
+    /// Caret position for the input method, in device pixels.
+    spot: (i16, i16),
+    focused: bool,
     /// Size in device pixels.
     px: (u32, u32),
     /// A `RedrawRequested` is owed.
@@ -136,6 +154,18 @@ struct Conn {
     utf8_string: Atom,
     /// Input method, or null.
     im: XIM,
+    /// Input styles `im` supports.
+    im_styles: Vec<c_ulong>,
+    /// Hidden window that owns the clipboard and receives pastes.
+    helper: XID,
+    atoms: Atoms,
+    /// Our clipboard text while we own the clipboard.
+    clip_text: Option<String>,
+    paste: Option<Paste>,
+    /// Largest property we can write in one request, in bytes.
+    max_property_bytes: usize,
+    /// Server time of the last input event (0 = CurrentTime).
+    last_time: c_ulong,
     scale: f32,
     windows: Vec<XWin>,
     events: Vec<Event>,
@@ -170,11 +200,23 @@ impl Conn {
             while (self.x.XPending)(self.display) > 0 {
                 let mut ev: XEvent = std::mem::zeroed();
                 (self.x.XNextEvent)(self.display, &mut ev);
-                // The input method may use the event (compose, IME).
-                if (self.x.XFilterEvent)(&mut ev, 0) != 0 {
-                    continue;
+                // The input method may use the event (compose, IME). Its
+                // pre-edit callbacks run in here.
+                let filtered = (self.x.XFilterEvent)(&mut ev, 0) != 0;
+                self.sync_preedits();
+                if !filtered {
+                    self.handle(&mut ev);
                 }
-                self.handle(&mut ev);
+            }
+        }
+    }
+
+    /// Sends `ImePreedit` for windows whose pre-edit callbacks ran.
+    fn sync_preedits(&mut self) {
+        for w in &mut self.windows {
+            let change = w.xim.borrow_mut().take_change();
+            if let Some((text, cursor)) = change {
+                w.preedit.update(w.id, None, text, cursor, &mut self.events);
             }
         }
     }
@@ -190,6 +232,19 @@ impl Conn {
             }
             // ConfigureNotify has the window in another field.
             let xid = if kind == CONFIGURE_NOTIFY { ev.configure.window } else { ev.any.window };
+            if matches!(kind, KEY_PRESS | KEY_RELEASE | BUTTON_PRESS | BUTTON_RELEASE) {
+                self.last_time = ev.key.time;
+            }
+            if xid == self.helper {
+                match kind {
+                    SELECTION_REQUEST => self.on_selection_request(&ev.selection_request),
+                    SELECTION_NOTIFY => self.on_selection_notify(&ev.selection),
+                    SELECTION_CLEAR => self.on_selection_clear(&ev.selection_clear),
+                    PROPERTY_NOTIFY => self.on_property_notify(&ev.property),
+                    _ => {}
+                }
+                return;
+            }
             let Some(i) = self.windows.iter().position(|w| w.window == xid) else { return };
             let window = self.windows[i].id;
             let s = self.scale;
@@ -226,12 +281,14 @@ impl Conn {
                 LEAVE_NOTIFY => self.events.push(Event::PointerLeft { window }),
                 FOCUS_IN | FOCUS_OUT => {
                     let focused = kind == FOCUS_IN;
-                    let ic = self.windows[i].ic;
-                    if !ic.is_null() {
-                        if focused { (self.x.XSetICFocus)(ic) } else { (self.x.XUnsetICFocus)(ic) }
+                    let w = &mut self.windows[i];
+                    w.focused = focused;
+                    if !w.ic.is_null() {
+                        if focused { (self.x.XSetICFocus)(w.ic) } else { (self.x.XUnsetICFocus)(w.ic) }
                     }
                     if !focused {
                         self.down = [false; 256];
+                        w.preedit.clear(window, &mut self.events);
                     }
                     self.events.push(Event::Focused { window, focused });
                 }
@@ -303,7 +360,53 @@ impl Conn {
             && is_text(&text)
             && !(mods.ctrl || mods.alt || mods.logo)
         {
-            self.events.push(Event::Text { window, text });
+            // Through the pre-edit, so a shown pre-edit is cleared before
+            // the commit and shown again after it if the IM still has one.
+            let w = &mut self.windows[i];
+            let (preedit, cursor) = w.xim.borrow().current();
+            w.preedit.update(window, Some(text), preedit, cursor, &mut self.events);
+        }
+    }
+
+    /// Makes a new input context for window `i` (after `ime_allowed`
+    /// changed) and keeps its focus.
+    fn recreate_ic(&mut self, i: usize) {
+        let w = &self.windows[i];
+        let (ic, style) = self.create_ic(w.window, w.ime_allowed, &w.xim, w.spot);
+        let w = &mut self.windows[i];
+        // SAFETY: the old IC belongs to this window and is not used again.
+        // The new one is live (or null).
+        unsafe {
+            if !w.ic.is_null() {
+                (self.x.XDestroyIC)(w.ic);
+            }
+            if !ic.is_null() && w.focused {
+                (self.x.XSetICFocus)(ic);
+            }
+        }
+        (w.ic, w.ic_style) = (ic, style);
+        w.xim.borrow_mut().reset();
+        self.sync_preedits();
+    }
+
+    fn set_ime_allowed(&mut self, id: WindowId, allowed: bool) {
+        let Some(i) = self.win_index(id) else { return };
+        if self.windows[i].ime_allowed != allowed {
+            self.windows[i].ime_allowed = allowed;
+            self.recreate_ic(i);
+            self.flush();
+        }
+    }
+
+    fn set_ime_cursor_area(&mut self, id: WindowId, x: f32, y: f32, height: f32) {
+        let Some(i) = self.win_index(id) else { return };
+        // The spot is where the text baseline starts: below the caret.
+        let px = |v: f32| (v * self.scale).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let spot = (px(x), px(y + height));
+        if self.windows[i].spot != spot {
+            self.windows[i].spot = spot;
+            self.set_spot(self.windows[i].ic, self.windows[i].ic_style, spot);
+            self.flush();
         }
     }
 
@@ -387,25 +490,26 @@ impl Conn {
                 (self.x.XSetWMNormalHints)(self.display, window, &mut hints);
             }
             let gc = (self.x.XCreateGC)(self.display, window, 0, ptr::null_mut());
-            let ic = if self.im.is_null() {
-                ptr::null_mut()
-            } else {
-                // A null pointer ends the name/value list.
-                (self.x.XCreateIC)(
-                    self.im,
-                    c"inputStyle".as_ptr(),
-                    XIM_PREEDIT_NOTHING | XIM_STATUS_NOTHING,
-                    c"clientWindow".as_ptr(),
-                    window,
-                    c"focusWindow".as_ptr(),
-                    window,
-                    ptr::null_mut::<c_void>(),
-                )
-            };
+            let xim = SharedPreedit::default();
+            let (ic, ic_style) = self.create_ic(window, false, &xim, (0, 0));
             (self.x.XMapWindow)(self.display, window);
             (self.x.XFlush)(self.display);
-            trace!("x11: window {} created, {}x{} px, scale {}, text input: {}", id.0, px.0, px.1, self.scale, !ic.is_null());
-            self.windows.push(XWin { id, window, gc, ic, px, redraw: true, presented: None });
+            trace!("x11: window {} created, {}x{} px, scale {}, input style: {ic_style:#x}", id.0, px.0, px.1, self.scale);
+            self.windows.push(XWin {
+                id,
+                window,
+                gc,
+                ic,
+                ic_style,
+                xim,
+                preedit: Preedit::default(),
+                ime_allowed: false,
+                spot: (0, 0),
+                focused: false,
+                px,
+                redraw: true,
+                presented: None,
+            });
         }
         let (width, height) = (logical_size(px.0, self.scale), logical_size(px.1, self.scale));
         self.events.push(Event::Resized { window: id, width, height, scale: self.scale });
@@ -512,6 +616,7 @@ impl Drop for Conn {
             if !self.im.is_null() {
                 (self.x.XCloseIM)(self.im);
             }
+            (self.x.XDestroyWindow)(self.display, self.helper);
             if self.colormap != 0 {
                 (self.x.XFreeColormap)(self.display, self.colormap);
             }
@@ -569,7 +674,30 @@ impl X11Backend {
             let mut supported: c_int = 0;
             (x.XkbSetDetectableAutoRepeat)(display, 1, &mut supported);
             let im = (x.XOpenIM)(display, ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-            trace!("x11: connected (depth {depth}, scale {scale}, input method: {})", !im.is_null());
+            let im_styles = query_styles(&x, im);
+            trace!("x11: connected (depth {depth}, scale {scale}, input method: {}, styles {im_styles:x?})", !im.is_null());
+            // An invisible window for the clipboard. It only needs
+            // PropertyNotify (for INCR); selection events always arrive.
+            let mut attrs: XSetWindowAttributes = std::mem::zeroed();
+            attrs.event_mask = PROPERTY_CHANGE_MASK;
+            let helper =
+                (x.XCreateWindow)(display, root, 0, 0, 1, 1, 0, 0, INPUT_ONLY, ptr::null_mut(), CW_EVENT_MASK, &mut attrs);
+            let atoms = Atoms {
+                clipboard: atom(c"CLIPBOARD"),
+                targets: atom(c"TARGETS"),
+                incr: atom(c"INCR"),
+                property: atom(c"RF_PLATFORM_CLIPBOARD"),
+                formats: TextFormat::ALL.map(|f| {
+                    let name = CString::new(f.name()).unwrap_or_default();
+                    atom(&name)
+                }),
+            };
+            // In 4-byte units. Leave room for the request header.
+            let max_request = match (x.XExtendedMaxRequestSize)(display) {
+                0 => (x.XMaxRequestSize)(display),
+                n => n,
+            };
+            let max_property_bytes = (max_request.max(0) as usize * 4).saturating_sub(64);
             let conn = Conn {
                 display,
                 root,
@@ -581,6 +709,13 @@ impl X11Backend {
                 net_wm_name: atom(c"_NET_WM_NAME"),
                 utf8_string: atom(c"UTF8_STRING"),
                 im,
+                im_styles,
+                helper,
+                atoms,
+                clip_text: None,
+                paste: None,
+                max_property_bytes,
+                last_time: 0,
                 scale,
                 windows: Vec::new(),
                 events: Vec::new(),
@@ -611,6 +746,7 @@ impl BackendImpl for X11Backend {
         loop {
             conn.pump();
             let now = Instant::now();
+            conn.expire_paste(now);
             let next_redraw = conn.collect_redraws(now);
             if !conn.events.is_empty() || woken {
                 break;
@@ -620,7 +756,8 @@ impl BackendImpl for X11Backend {
             if wait.is_some_and(|w| w.is_zero()) {
                 break;
             }
-            if let Some(r) = next_redraw {
+            let paste = conn.paste_deadline().map(|d| d.saturating_duration_since(now));
+            for r in [next_redraw, paste].into_iter().flatten() {
                 wait = Some(wait.map_or(r, |w| w.min(r)));
             }
             conn.flush();
@@ -694,6 +831,22 @@ impl WindowImpl for X11Window {
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
+    }
+
+    fn set_clipboard(&mut self, text: &str) {
+        self.conn.borrow_mut().set_clipboard(text);
+    }
+
+    fn request_clipboard(&mut self) {
+        self.conn.borrow_mut().request_clipboard(self.id);
+    }
+
+    fn set_ime_allowed(&mut self, allowed: bool) {
+        self.conn.borrow_mut().set_ime_allowed(self.id, allowed);
+    }
+
+    fn set_ime_cursor_area(&mut self, x: f32, y: f32, _width: f32, height: f32) {
+        self.conn.borrow_mut().set_ime_cursor_area(self.id, x, y, height);
     }
 
     fn raw_handle(&self) -> RawHandle {

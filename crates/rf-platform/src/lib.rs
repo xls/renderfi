@@ -22,6 +22,21 @@
 //!
 //! - `RF_PLATFORM`: `wayland`, `x11` or `headless`. Forces a backend.
 //! - `RF_SCALE`: scale factor for X11 (overrides `Xft.dpi`).
+//!
+//! # Clipboard and input methods
+//!
+//! [`Window::set_clipboard`] copies text, [`Window::request_clipboard`]
+//! pastes: the text arrives later as [`Event::Clipboard`], because on
+//! Wayland and X11 another app has to send it. Waiting never blocks the
+//! event loop.
+//!
+//! Input methods (for Chinese, Japanese, Korean and more) are off until a
+//! text field has focus: call [`Window::set_ime_allowed`] then, and
+//! [`Window::set_ime_cursor_area`] whenever the caret moves, so the
+//! candidate list appears next to it. The input method then sends
+//! [`Event::ImePreedit`] (text being composed) and [`Event::Text`]
+//! (committed text).
+//!
 //! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
 //!   callbacks) to stderr.
 
@@ -133,6 +148,25 @@ pub enum Event {
     Key { window: WindowId, key: Key, pressed: bool, repeat: bool, mods: Modifiers },
     /// Committed text (typed characters, compose results, IME commits).
     Text { window: WindowId, text: String },
+    /// The input method's not yet committed text (pre-edit). Show it at
+    /// the caret. Each event replaces the one before; empty `text` means
+    /// the pre-edit is gone. `cursor` is a byte range in `text` (start, end)
+    /// to show as caret or selection, `None` to show none. When the input
+    /// method commits, `ImePreedit` with empty text comes first, then
+    /// `Text`. Only sent while [`Window::set_ime_allowed`] is on.
+    ImePreedit { window: WindowId, text: String, cursor: Option<(usize, usize)> },
+    /// The answer to [`Window::request_clipboard`]. `None` when the
+    /// clipboard is empty, holds no text, or the other app did not answer.
+    Clipboard { window: WindowId, text: Option<String> },
+}
+
+/// What a window asked of the input method. See [`Window::ime_state`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ImeState {
+    /// Set by [`Window::set_ime_allowed`].
+    pub allowed: bool,
+    /// Set by [`Window::set_ime_cursor_area`]: x, y, width, height.
+    pub cursor_area: Option<(f32, f32, f32, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,6 +326,38 @@ impl Window {
     /// real backends.
     pub fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
         self.imp.last_frame()
+    }
+    /// Puts `text` on the clipboard (the window becomes the owner of the
+    /// clipboard; other apps can paste it as UTF-8 or Latin-1 text).
+    ///
+    /// Wayland only accepts this right after user input (a key press or a
+    /// click on one of our windows); otherwise the compositor ignores it.
+    pub fn set_clipboard(&mut self, text: &str) {
+        self.imp.set_clipboard(text);
+    }
+    /// Asks for the clipboard text. The answer comes later from
+    /// [`Platform::wait_events`] as [`Event::Clipboard`] for this window.
+    /// Each call gets exactly one answer.
+    pub fn request_clipboard(&mut self) {
+        self.imp.request_clipboard();
+    }
+    /// Turns the input method on or off for this window. Turn it on while
+    /// a text field has focus, off otherwise (then keys are plain keys,
+    /// which shortcuts and games want). Off at first.
+    pub fn set_ime_allowed(&mut self, allowed: bool) {
+        self.imp.set_ime_allowed(allowed);
+    }
+    /// Where the caret (or the text being edited) is, in logical pixels
+    /// relative to the window. The input method shows its candidate list
+    /// next to this area. Cheap to call every frame: nothing is sent when
+    /// the area did not change.
+    pub fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.imp.set_ime_cursor_area(x, y, width, height);
+    }
+    /// Headless only: what the window asked of the input method so far.
+    /// `None` on real backends.
+    pub fn ime_state(&self) -> Option<ImeState> {
+        self.imp.ime_state()
     }
 }
 

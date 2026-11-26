@@ -1,6 +1,11 @@
 //! Opens a window, draws a moving gradient and a rectangle that follows the
 //! pointer, and prints every input event. Escape or the close button quits.
 //!
+//! The input method is on, with its candidate list at the pointer, so
+//! `ImePreedit` events show up when you type with one. Ctrl+C copies a
+//! sample text; Ctrl+V pastes and prints how long the text is (not the text
+//! itself, which may be private).
+//!
 //! Environment:
 //! - `RF_AUTOCLOSE_MS=3000`: quit after that many milliseconds.
 //! - `RF_PLATFORM=x11|wayland|headless`: force a backend.
@@ -10,7 +15,7 @@
 
 use std::time::{Duration, Instant};
 
-use rf_platform::{CursorIcon, Event, Key, MouseButton, Platform, WindowDesc, physical_size};
+use rf_platform::{CursorIcon, Event, Key, Modifiers, MouseButton, Platform, WindowDesc, physical_size};
 
 fn main() {
     if let Err(e) = run() {
@@ -32,6 +37,7 @@ fn run() -> Result<(), rf_platform::Error> {
     let desc = WindowDesc { title: "rf-platform window example".into(), width: 800, height: 500, ..WindowDesc::default() };
     let mut window = platform.create_window(&desc)?;
     println!("window {:?}: size {:?}, handle {:?}", window.id(), window.size(), window.raw_handle());
+    window.set_ime_allowed(true);
 
     let start = Instant::now();
     let mut pixels: Vec<u32> = Vec::new();
@@ -60,12 +66,25 @@ fn run() -> Result<(), rf_platform::Error> {
                         println!("{event:?}");
                     }
                 }
+                Event::Clipboard { text, .. } => {
+                    println!("Clipboard: {:?} chars", text.as_ref().map(|t| t.chars().count()));
+                }
                 _ => println!("{event:?}"),
             }
             match event {
                 Event::CloseRequested { .. } => break 'main,
                 Event::Key { key: Key::Escape, pressed: true, .. } => break 'main,
-                Event::PointerMoved { x, y, .. } => pointer = Some((x, y)),
+                Event::Key { key: Key::Char('c'), pressed: true, mods: Modifiers { ctrl: true, .. }, .. } => {
+                    window.set_clipboard("Hello from rf-platform ✓");
+                    println!("copied a sample text");
+                }
+                Event::Key { key: Key::Char('v'), pressed: true, mods: Modifiers { ctrl: true, .. }, .. } => {
+                    window.request_clipboard();
+                }
+                Event::PointerMoved { x, y, .. } => {
+                    pointer = Some((x, y));
+                    window.set_ime_cursor_area(x, y, 1.0, 20.0);
+                }
                 Event::PointerLeft { .. } => pointer = None,
                 Event::PointerButton { button: MouseButton::Left, pressed: down, .. } => {
                     pressed = down;

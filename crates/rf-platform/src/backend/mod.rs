@@ -20,8 +20,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{Backend, CursorIcon, Error, Event, RawHandle, WindowDesc, WindowId};
+use crate::{Backend, CursorIcon, Error, Event, ImeState, RawHandle, WindowDesc, WindowId};
 
+// Shared by the native backends (pure Rust, no OS calls).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod clipboard;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod ime;
 pub mod headless;
 
 #[cfg(target_os = "linux")]
@@ -89,6 +94,17 @@ pub trait WindowImpl {
     fn raw_handle(&self) -> RawHandle;
     /// Only the headless backend keeps frames.
     fn last_frame(&self) -> Option<(Vec<u32>, u32, u32)> {
+        None
+    }
+    fn set_clipboard(&mut self, text: &str);
+    /// Must lead to exactly one `Event::Clipboard` for this window, also
+    /// when there is no clipboard or the transfer fails.
+    fn request_clipboard(&mut self);
+    fn set_ime_allowed(&mut self, allowed: bool);
+    /// Logical pixels.
+    fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32);
+    /// Only the headless backend records this.
+    fn ime_state(&self) -> Option<ImeState> {
         None
     }
 }

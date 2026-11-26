@@ -3,7 +3,7 @@
 
 #![allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
 
-use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_ushort, c_void};
 
 use crate::backend::linux_sys::dylib;
 
@@ -28,6 +28,10 @@ pub const FOCUS_IN: c_int = 9;
 pub const FOCUS_OUT: c_int = 10;
 pub const EXPOSE: c_int = 12;
 pub const CONFIGURE_NOTIFY: c_int = 22;
+pub const PROPERTY_NOTIFY: c_int = 28;
+pub const SELECTION_CLEAR: c_int = 29;
+pub const SELECTION_REQUEST: c_int = 30;
+pub const SELECTION_NOTIFY: c_int = 31;
 pub const CLIENT_MESSAGE: c_int = 33;
 pub const MAPPING_NOTIFY: c_int = 34;
 
@@ -42,6 +46,7 @@ pub const POINTER_MOTION_MASK: c_long = 1 << 6;
 pub const EXPOSURE_MASK: c_long = 1 << 15;
 pub const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 pub const FOCUS_CHANGE_MASK: c_long = 1 << 21;
+pub const PROPERTY_CHANGE_MASK: c_long = 1 << 22;
 
 // Window attribute flags.
 pub const CW_BORDER_PIXEL: c_ulong = 1 << 3;
@@ -51,15 +56,32 @@ pub const CW_COLORMAP: c_ulong = 1 << 13;
 
 pub const NORTH_WEST_GRAVITY: c_int = 1;
 pub const INPUT_OUTPUT: c_uint = 1;
+pub const INPUT_ONLY: c_uint = 2;
 pub const TRUE_COLOR: c_int = 4;
 pub const ALLOC_NONE: c_int = 0;
 pub const Z_PIXMAP: c_int = 2;
 pub const PROP_MODE_REPLACE: c_int = 0;
+/// `PropertyNotify` state: the property has a new value.
+pub const PROPERTY_NEW_VALUE: c_int = 0;
+/// Predefined atoms.
+pub const XA_ATOM: Atom = 4;
+pub const ANY_PROPERTY_TYPE: Atom = 0;
 /// Size hint flags: program-set minimum and maximum size.
 pub const P_MIN_SIZE: c_long = 1 << 4;
 pub const P_MAX_SIZE: c_long = 1 << 5;
-pub const XIM_PREEDIT_NOTHING: c_long = 0x8;
-pub const XIM_STATUS_NOTHING: c_long = 0x400;
+// Input styles (`XIMStyle` bits).
+pub const XIM_PREEDIT_CALLBACKS: c_ulong = 0x2;
+pub const XIM_PREEDIT_POSITION: c_ulong = 0x4;
+pub const XIM_PREEDIT_NOTHING: c_ulong = 0x8;
+pub const XIM_PREEDIT_NONE: c_ulong = 0x10;
+pub const XIM_STATUS_NOTHING: c_ulong = 0x400;
+pub const XIM_STATUS_NONE: c_ulong = 0x800;
+// `XIMCaretDirection` values we handle.
+pub const XIM_FORWARD_CHAR: c_int = 0;
+pub const XIM_BACKWARD_CHAR: c_int = 1;
+pub const XIM_LINE_START: c_int = 8;
+pub const XIM_LINE_END: c_int = 9;
+pub const XIM_ABSOLUTE_POSITION: c_int = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -154,6 +176,46 @@ pub struct XClientMessageEvent {
     pub data: [c_long; 5],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct XPropertyEvent {
+    pub any: XAnyEvent,
+    pub atom: Atom,
+    pub time: c_ulong,
+    pub state: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct XSelectionClearEvent {
+    pub any: XAnyEvent,
+    pub selection: Atom,
+    pub time: c_ulong,
+}
+
+/// `any.window` is the owner.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct XSelectionRequestEvent {
+    pub any: XAnyEvent,
+    pub requestor: XID,
+    pub selection: Atom,
+    pub target: Atom,
+    pub property: Atom,
+    pub time: c_ulong,
+}
+
+/// `any.window` is the requestor.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct XSelectionEvent {
+    pub any: XAnyEvent,
+    pub selection: Atom,
+    pub target: Atom,
+    pub property: Atom,
+    pub time: c_ulong,
+}
+
 /// `XEvent`: a union of all event structs, padded to 24 longs.
 #[repr(C)]
 pub union XEvent {
@@ -164,7 +226,55 @@ pub union XEvent {
     pub expose: XExposeEvent,
     pub configure: XConfigureEvent,
     pub client: XClientMessageEvent,
+    pub property: XPropertyEvent,
+    pub selection_clear: XSelectionClearEvent,
+    pub selection_request: XSelectionRequestEvent,
+    pub selection: XSelectionEvent,
     pub pad: [c_long; 24],
+}
+
+#[repr(C)]
+pub struct XPoint {
+    pub x: i16,
+    pub y: i16,
+}
+
+#[repr(C)]
+pub struct XIMStyles {
+    pub count_styles: c_ushort,
+    pub supported_styles: *mut c_ulong,
+}
+
+#[repr(C)]
+pub struct XIMCallback {
+    pub client_data: *mut c_void,
+    pub callback: *const c_void,
+}
+
+#[repr(C)]
+pub struct XIMText {
+    /// In characters.
+    pub length: c_ushort,
+    pub feedback: *mut c_ulong,
+    pub encoding_is_wchar: c_int,
+    /// `char *` (locale encoding) or `wchar_t *`, see `encoding_is_wchar`.
+    pub string: *const c_void,
+}
+
+#[repr(C)]
+pub struct XIMPreeditDrawCallbackStruct {
+    pub caret: c_int,
+    pub chg_first: c_int,
+    pub chg_length: c_int,
+    /// Null: delete `chg_length` characters.
+    pub text: *const XIMText,
+}
+
+#[repr(C)]
+pub struct XIMPreeditCaretCallbackStruct {
+    pub position: c_int,
+    pub direction: c_int,
+    pub style: c_int,
 }
 
 #[repr(C)]
@@ -295,5 +405,18 @@ dylib! {
         fn XUnsetICFocus(XIC);
         fn XResourceManagerString(*mut Display) -> *mut c_char;
         fn XkbSetDetectableAutoRepeat(*mut Display, c_int, *mut c_int) -> c_int;
+        fn XGetIMValues(XIM, ...) -> *mut c_char;
+        fn XSetICValues(XIC, ...) -> *mut c_char;
+        fn XVaCreateNestedList(c_int, ...) -> *mut c_void;
+        fn XFree(*mut c_void) -> c_int;
+        fn XSelectInput(*mut Display, XID, c_long) -> c_int;
+        fn XSetSelectionOwner(*mut Display, Atom, XID, c_ulong) -> c_int;
+        fn XGetSelectionOwner(*mut Display, Atom) -> XID;
+        fn XConvertSelection(*mut Display, Atom, Atom, Atom, XID, c_ulong) -> c_int;
+        fn XSendEvent(*mut Display, XID, c_int, c_long, *mut XEvent) -> c_int;
+        fn XGetWindowProperty(*mut Display, XID, Atom, c_long, c_long, c_int, Atom, *mut Atom, *mut c_int,
+            *mut c_ulong, *mut c_ulong, *mut *mut c_uchar) -> c_int;
+        fn XMaxRequestSize(*mut Display) -> c_long;
+        fn XExtendedMaxRequestSize(*mut Display) -> c_long;
     }
 }

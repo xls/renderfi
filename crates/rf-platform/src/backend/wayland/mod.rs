@@ -18,16 +18,34 @@
 //! or, without it, from the integer scale. Without a viewporter we use
 //! `wl_surface.set_buffer_scale` with the integer scale.
 //!
+//! # Clipboard
+//!
+//! `wl_data_device` of the first seat. Copy: a `wl_data_source` that offers
+//! the formats of [`TextFormat::ALL`]; when another app pastes, we write the
+//! text into its pipe ([`Transfer`]). Paste: the current selection offer
+//! gets a pipe, and `wait_events` reads it as data arrives. A paste while we
+//! own the clipboard is answered from memory. Writing relies on SIGPIPE
+//! being ignored, as Rust programs do by default (a C host must do the same).
+//!
+//! # Input method
+//!
+//! `zwp_text_input_v3`. It is enabled while the focused window allows IME.
+//! `preedit_string` and `commit_string` are kept until `done`, then
+//! [`Preedit::update`] turns them into events. We never send surrounding
+//! text, so `delete_surrounding_text` is ignored. The serial of `done` is
+//! not checked: the protocol says to apply the text anyway.
+//!
 //! # Not done yet
 //!
 //! - No client-side decorations. We ask for server-side ones
 //!   (xdg-decoration). A compositor without that protocol shows no title bar.
 //! - Without `wp_cursor_shape_v1` the cursor is left as it is.
-//! - No IME (text-input-v3), clipboard, drag and drop or touch.
+//! - No primary selection (middle click paste), drag and drop or touch.
 
 mod ffi;
 mod keyboard;
 mod protocol;
+mod transfer;
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_int, c_void};
@@ -41,6 +59,9 @@ use std::time::{Duration, Instant};
 use self::ffi::*;
 use self::keyboard::Keyboard;
 use self::protocol as p;
+use self::transfer::{Step, Transfer};
+use super::clipboard::{TextFormat, best_offer};
+use super::ime::Preedit;
 use super::linux_sys::{POLLERR, POLLHUP, POLLIN, POLLOUT, PollFd, ShmMap, WakeFd, poll_fds, read_mapped};
 use super::{BackendImpl, WakeImpl, WindowImpl, trace};
 use crate::{Backend, CursorIcon, Error, Event, Modifiers, MouseButton, RawHandle, WindowDesc, WindowId};
@@ -72,8 +93,12 @@ enum Kind {
     Buffer,
     FrameCallback,
     FractionalScale,
+    DataDevice,
+    DataOffer,
+    DataSource,
+    TextInput,
 }
-const KINDS: [Kind; 12] = [
+const KINDS: [Kind; 16] = [
     Kind::Registry,
     Kind::WmBase,
     Kind::Seat,
@@ -86,7 +111,22 @@ const KINDS: [Kind; 12] = [
     Kind::Buffer,
     Kind::FrameCallback,
     Kind::FractionalScale,
+    Kind::DataDevice,
+    Kind::DataOffer,
+    Kind::DataSource,
+    Kind::TextInput,
 ];
+
+impl Kind {
+    /// The kind of the objects that events of this kind create (`new_id`
+    /// arguments), if any.
+    fn child(self) -> Option<Kind> {
+        match self {
+            Kind::DataDevice => Some(Kind::DataOffer),
+            _ => None,
+        }
+    }
+}
 
 /// One decoded event argument. Owns its data.
 enum Arg {
@@ -112,10 +152,18 @@ struct Raw {
 
 type RawQueue = RefCell<Vec<Raw>>;
 
+/// `wl_proxy_add_dispatcher`.
+type AddDispatcher = unsafe extern "C" fn(*mut wl_proxy, Dispatcher, *const c_void, *mut c_void) -> c_int;
+
 /// What a proxy's dispatcher gets as its `implementation` pointer.
 struct Tag {
     kind: Kind,
     queue: *const RawQueue,
+    /// Tag for objects that this kind's events create, or null. They need a
+    /// dispatcher at once: their first events follow in the same batch, and
+    /// libwayland drops events of objects without one.
+    child: *const Tag,
+    add_dispatcher: AddDispatcher,
 }
 
 /// The queue and one tag per kind. Both are boxed, so their addresses stay
@@ -126,9 +174,18 @@ struct Capture {
 }
 
 impl Capture {
-    fn new() -> Capture {
+    fn new(add_dispatcher: AddDispatcher) -> Capture {
         let queue: Box<RawQueue> = Box::default();
-        let tags = KINDS.iter().map(|&kind| Tag { kind, queue: &*queue }).collect();
+        let mut tags: Box<[Tag]> =
+            KINDS.iter().map(|&kind| Tag { kind, queue: &*queue, child: ptr::null(), add_dispatcher }).collect();
+        let base = tags.as_mut_ptr();
+        for (i, kind) in KINDS.iter().enumerate() {
+            if let Some(child) = kind.child() {
+                // SAFETY: both indexes are inside `tags` (KINDS has one entry
+                // per kind, in order).
+                unsafe { (*base.add(i)).child = base.add(child as usize) };
+            }
+        }
         Capture { queue, tags }
     }
 }
@@ -165,7 +222,14 @@ unsafe extern "C" fn dispatch(
                         let s = (*args.add(i)).s;
                         Arg::Str(if s.is_null() { String::new() } else { CStr::from_ptr(s).to_string_lossy().into_owned() })
                     }
-                    b'o' | b'n' => Arg::Obj((*args.add(i)).o),
+                    b'o' => Arg::Obj((*args.add(i)).o),
+                    b'n' => {
+                        let o = (*args.add(i)).o;
+                        if !o.is_null() && !tag.child.is_null() {
+                            (tag.add_dispatcher)(o, dispatch, tag.child.cast(), ptr::null_mut());
+                        }
+                        Arg::Obj(o)
+                    }
                     b'a' => {
                         let arr = (*args.add(i)).a;
                         Arg::Array(if arr.is_null() || (*arr).data.is_null() {
@@ -301,6 +365,9 @@ struct CoreInterfaces {
     keyboard: *const wl_interface,
     output: *const wl_interface,
     callback: *const wl_interface,
+    data_device_manager: *const wl_interface,
+    data_device: *const wl_interface,
+    data_source: *const wl_interface,
 }
 
 struct Output {
@@ -350,6 +417,36 @@ struct Win {
     /// A `RedrawRequested` is owed.
     redraw: bool,
     cursor: CursorIcon,
+    ime_allowed: bool,
+    /// Caret area for the input method (logical px): x, y, width, height.
+    ime_area: Option<[i32; 4]>,
+}
+
+/// A `wl_data_offer` and the MIME types it offers.
+struct Offer {
+    proxy: *mut wl_proxy,
+    mimes: Vec<String>,
+}
+
+/// Our clipboard content while we own the clipboard.
+struct Source {
+    proxy: *mut wl_proxy,
+    text: String,
+}
+
+/// State of `zwp_text_input_v3`.
+#[derive(Default)]
+struct TextInput {
+    /// Window that has text input focus (`enter` .. `leave`).
+    focus: Option<WindowId>,
+    /// We sent `enable` since the last `enter`.
+    enabled: bool,
+    /// The caret area we sent since `enable`.
+    sent_area: Option<[i32; 4]>,
+    /// Pre-edit and commit received since the last `done`.
+    pending_preedit: Option<(String, i32, i32)>,
+    pending_commit: Option<String>,
+    preedit: Preedit,
 }
 
 struct Repeat {
@@ -375,6 +472,10 @@ struct Conn {
     pointer: *mut wl_proxy,
     keyboard: *mut wl_proxy,
     cursor_device: *mut wl_proxy,
+    data_manager: *mut wl_proxy,
+    data_device: *mut wl_proxy,
+    text_input_manager: *mut wl_proxy,
+    text_input: *mut wl_proxy,
     outputs: Vec<Output>,
     windows: Vec<Win>,
     /// Events ready for `wait_events`.
@@ -391,6 +492,18 @@ struct Conn {
     repeat_rate: i32,
     /// Milliseconds before the first repeat.
     repeat_delay: i32,
+    /// Serial of the last key press, click or keyboard enter. Setting the
+    /// clipboard needs it.
+    input_serial: u32,
+    /// Offers announced by the data device that are not the clipboard yet.
+    offers: Vec<Offer>,
+    /// What the clipboard holds now (another app's or our own offer).
+    selection: Option<Offer>,
+    source: Option<Source>,
+    transfers: Vec<Transfer>,
+    /// Reused for every `poll`.
+    poll_set: Vec<PollFd>,
+    ime: TextInput,
     /// The connection broke. Nothing works any more, but nothing crashes.
     dead: bool,
     wake: Arc<WakeFd>,
@@ -543,13 +656,12 @@ impl Conn {
         }
     }
 
-    /// Waits for the display socket or the waker, at most `wait`, and reads
-    /// what arrived. Returns true when the waker fired.
+    /// Waits for the display socket, the waker or a clipboard pipe, at most
+    /// `wait`, and reads what arrived. Returns true when the waker fired.
     fn poll(&mut self, wait: Option<Duration>) -> bool {
-        let mut fds = [
-            PollFd { fd: -1, events: POLLIN, revents: 0 },
-            PollFd { fd: self.wake.raw(), events: POLLIN, revents: 0 },
-        ];
+        // [display, waker, transfers...]. The display fd stays -1 (ignored
+        // by poll) when the connection is dead.
+        let mut display = PollFd { fd: -1, events: POLLIN, revents: 0 };
         let mut reading = false;
         if !self.dead {
             // SAFETY: valid display. prepare_read fails while events wait in
@@ -576,7 +688,7 @@ impl Conn {
             if flushed < 0 {
                 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock {
                     // The socket is full. Wait until it can take more.
-                    fds[0].events |= POLLOUT;
+                    display.events |= POLLOUT;
                 } else {
                     // SAFETY: matches the prepare_read above.
                     unsafe { (self.wl.wl_display_cancel_read)(self.display) };
@@ -585,30 +697,55 @@ impl Conn {
                 }
             }
             // SAFETY: valid display.
-            fds[0].fd = unsafe { (self.wl.wl_display_get_fd)(self.display) };
+            display.fd = unsafe { (self.wl.wl_display_get_fd)(self.display) };
             reading = true;
         }
+        let mut fds = std::mem::take(&mut self.poll_set);
+        fds.clear();
+        fds.push(display);
+        fds.push(PollFd { fd: self.wake.raw(), events: POLLIN, revents: 0 });
+        fds.extend(self.transfers.iter().map(Transfer::poll_fd));
         poll_fds(&mut fds, wait);
+        let (display, woken) = (fds[0].revents, fds[1].revents & POLLIN != 0);
+        self.poll_set = fds;
         if reading {
             // SAFETY: each branch ends the prepare_read above exactly once.
             unsafe {
-                if fds[0].revents & POLLIN != 0 {
+                if display & POLLIN != 0 {
                     if (self.wl.wl_display_read_events)(self.display) < 0 {
                         self.connection_lost();
                     }
                 } else {
                     (self.wl.wl_display_cancel_read)(self.display);
-                    if fds[0].revents & (POLLERR | POLLHUP) != 0 {
+                    if display & (POLLERR | POLLHUP) != 0 {
                         self.connection_lost();
                     }
                 }
             }
         }
-        let woken = fds[1].revents & POLLIN != 0;
         if woken {
             self.wake.drain();
         }
+        self.step_transfers(Instant::now());
         woken
+    }
+
+    /// Moves clipboard data that is ready and ends finished or timed out
+    /// transfers. Never waits.
+    fn step_transfers(&mut self, now: Instant) {
+        let events = &mut self.events;
+        self.transfers.retain_mut(|t| match t.step(now) {
+            Step::Busy => true,
+            Step::Done(ev) => {
+                events.extend(ev);
+                false
+            }
+        });
+    }
+
+    /// When the next transfer gives up, if any.
+    fn transfer_deadline(&self) -> Option<Instant> {
+        self.transfers.iter().map(Transfer::deadline).min()
     }
 
     /// Queues `RedrawRequested` for windows that asked and are not waiting
@@ -754,6 +891,16 @@ impl Conn {
                     self.announce(i);
                 }
             }
+            Kind::DataDevice => self.on_data_device(raw),
+            Kind::DataOffer => {
+                if let (p::wl_data_offer::EV_OFFER, [Arg::Str(mime)]) = (raw.opcode, raw.args.as_slice())
+                    && let Some(o) = self.offers.iter_mut().chain(&mut self.selection).find(|o| o.proxy == raw.proxy)
+                {
+                    o.mimes.push(mime.clone());
+                }
+            }
+            Kind::DataSource => self.on_data_source(raw),
+            Kind::TextInput => self.on_text_input(raw),
         }
     }
 
@@ -783,6 +930,7 @@ impl Conn {
                         // versions add events we do not need.
                         self.seat = bind(self.core.seat, 8);
                         self.listen(self.seat, Kind::Seat);
+                        self.init_seat_objects();
                     }
                     "wl_output" => {
                         let proxy = bind(self.core.output, 4);
@@ -803,6 +951,14 @@ impl Conn {
                     "wp_cursor_shape_manager_v1" if self.cursor_manager.is_null() => {
                         self.cursor_manager = bind(&p::wp_cursor_shape_manager_v1::INTERFACE.0, 1);
                     }
+                    "wl_data_device_manager" if self.data_manager.is_null() => {
+                        self.data_manager = bind(self.core.data_device_manager, 3);
+                        self.init_seat_objects();
+                    }
+                    "zwp_text_input_manager_v3" if self.text_input_manager.is_null() => {
+                        self.text_input_manager = bind(&p::zwp_text_input_manager_v3::INTERFACE.0, 1);
+                        self.init_seat_objects();
+                    }
                     _ => {}
                 }
             }
@@ -817,6 +973,32 @@ impl Conn {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Makes the per-seat clipboard and text input objects once the seat
+    /// and their managers are bound (globals come in any order).
+    fn init_seat_objects(&mut self) {
+        if self.seat.is_null() {
+            return;
+        }
+        if self.data_device.is_null() && !self.data_manager.is_null() {
+            // wl_data_device_manager.get_data_device(id: new_id, seat: object)
+            let args = &mut [new_id(), obj(self.seat)];
+            self.data_device =
+                self.send_new(self.data_manager, p::wl_data_device_manager::REQ_GET_DATA_DEVICE, self.core.data_device, None, args);
+            self.listen(self.data_device, Kind::DataDevice);
+        }
+        if self.text_input.is_null() && !self.text_input_manager.is_null() {
+            // zwp_text_input_manager_v3.get_text_input(id: new_id, seat: object)
+            self.text_input = self.send_new(
+                self.text_input_manager,
+                p::zwp_text_input_manager_v3::REQ_GET_TEXT_INPUT,
+                &p::zwp_text_input_v3::INTERFACE.0,
+                None,
+                &mut [new_id(), obj(self.seat)],
+            );
+            self.listen(self.text_input, Kind::TextInput);
         }
     }
 
@@ -897,7 +1079,8 @@ impl Conn {
                     self.events.push(Event::PointerMoved { window, x: *x, y: *y });
                 }
             }
-            (ev::EV_BUTTON, [Arg::Uint(_serial), Arg::Uint(_time), Arg::Uint(button), Arg::Uint(state)]) => {
+            (ev::EV_BUTTON, [Arg::Uint(serial), Arg::Uint(_time), Arg::Uint(button), Arg::Uint(state)]) => {
+                self.input_serial = *serial;
                 if let Some(window) = self.pointer_focus {
                     let (x, y) = self.pointer_pos;
                     self.events.push(Event::PointerButton {
@@ -950,7 +1133,8 @@ impl Conn {
                     trace!("wayland: keymap loaded ({} bytes)", text.len());
                 }
             }
-            (ev::EV_ENTER, [Arg::Uint(_serial), Arg::Obj(surface), Arg::Array(_keys)]) => {
+            (ev::EV_ENTER, [Arg::Uint(serial), Arg::Obj(surface), Arg::Array(_keys)]) => {
+                self.input_serial = *serial;
                 self.keyboard_focus = self.win_by(|w| w.surface, *surface).map(|i| self.windows[i].id);
                 if let Some(window) = self.keyboard_focus {
                     self.events.push(Event::Focused { window, focused: true });
@@ -963,8 +1147,9 @@ impl Conn {
                     self.events.push(Event::Focused { window, focused: false });
                 }
             }
-            (ev::EV_KEY, [Arg::Uint(_serial), Arg::Uint(_time), Arg::Uint(key), Arg::Uint(state)]) => {
+            (ev::EV_KEY, [Arg::Uint(serial), Arg::Uint(_time), Arg::Uint(key), Arg::Uint(state)]) => {
                 let Some(window) = self.keyboard_focus else { return };
+                self.input_serial = *serial;
                 // Wayland sends evdev codes. xkb keycodes are 8 higher.
                 let keycode = *key + 8;
                 if *state == 1 {
@@ -1051,6 +1236,199 @@ impl Conn {
                 }
                 return;
             }
+        }
+    }
+
+    // -- clipboard ----------------------------------------------------------
+
+    fn on_data_device(&mut self, raw: Raw) {
+        use p::wl_data_device as ev;
+        match (raw.opcode, raw.args.as_slice()) {
+            // `dispatch` already listens to the new offer.
+            (ev::EV_DATA_OFFER, [Arg::Obj(offer)]) => self.offers.push(Offer { proxy: *offer, mimes: Vec::new() }),
+            // A drag enters. We take no drops: drop the offer at once.
+            (ev::EV_ENTER, [_, _, _, _, Arg::Obj(offer)]) => {
+                if let Some(i) = self.offers.iter().position(|o| o.proxy == *offer) {
+                    let o = self.offers.swap_remove(i);
+                    self.send_destroy(o.proxy, p::wl_data_offer::REQ_DESTROY);
+                }
+            }
+            (ev::EV_SELECTION, [Arg::Obj(offer)]) => {
+                let new = self.offers.iter().position(|o| o.proxy == *offer).map(|i| self.offers.swap_remove(i));
+                if let Some(old) = std::mem::replace(&mut self.selection, new) {
+                    self.send_destroy(old.proxy, p::wl_data_offer::REQ_DESTROY);
+                }
+                trace!("wayland: clipboard offers {:?}", self.selection.as_ref().map(|o| &o.mimes));
+            }
+            _ => {}
+        }
+    }
+
+    fn on_data_source(&mut self, raw: Raw) {
+        let Some(src) = self.source.as_ref().filter(|s| s.proxy == raw.proxy) else { return };
+        match (raw.opcode, raw.args) {
+            (p::wl_data_source::EV_SEND, mut args) => {
+                let (Some(Arg::Fd(fd)), Some(Arg::Str(mime))) = (args.pop(), args.pop()) else { return };
+                // An unknown format: dropping the fd closes it, the other
+                // app reads nothing.
+                let Some(format) = TextFormat::from_name(&mime) else { return };
+                match Transfer::write(fd, format.encode(&src.text).into_owned()) {
+                    // Small texts fit in the pipe at once.
+                    Ok(mut t) => {
+                        if t.step(Instant::now()) == Step::Busy {
+                            self.transfers.push(t);
+                        }
+                    }
+                    Err(e) => trace!("wayland: clipboard send failed: {e}"),
+                }
+            }
+            (p::wl_data_source::EV_CANCELLED, _) => {
+                // Another app owns the clipboard now.
+                self.send_destroy(raw.proxy, p::wl_data_source::REQ_DESTROY);
+                self.source = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn set_clipboard(&mut self, text: &str) {
+        if self.dead || self.data_device.is_null() {
+            trace!("wayland: no data device, clipboard not set");
+            return;
+        }
+        let source = self.send_new(self.data_manager, p::wl_data_device_manager::REQ_CREATE_DATA_SOURCE, self.core.data_source, None, &mut [new_id()]);
+        if source.is_null() {
+            return;
+        }
+        self.listen(source, Kind::DataSource);
+        for format in TextFormat::ALL {
+            let mime = cstring(format.name());
+            self.send(source, p::wl_data_source::REQ_OFFER, &mut [wl_argument { s: mime.as_ptr() }]);
+        }
+        // wl_data_device.set_selection(source: ?object, serial: uint)
+        self.send(self.data_device, p::wl_data_device::REQ_SET_SELECTION, &mut [obj(source), uint(self.input_serial)]);
+        if let Some(old) = self.source.replace(Source { proxy: source, text: text.to_string() }) {
+            self.send_destroy(old.proxy, p::wl_data_source::REQ_DESTROY);
+        }
+        self.flush();
+    }
+
+    fn request_clipboard(&mut self, window: WindowId) {
+        if let Some(src) = &self.source {
+            let text = Some(src.text.clone());
+            self.events.push(Event::Clipboard { window, text });
+            return;
+        }
+        let offer = self.selection.as_ref().and_then(|o| {
+            best_offer(o.mimes.iter(), |m| TextFormat::from_name(m)).map(|(mime, format)| (o.proxy, cstring(mime), format))
+        });
+        let started = offer.and_then(|(proxy, mime, format)| {
+            let (reader, writer) = std::io::pipe().ok()?;
+            let t = Transfer::read(reader.into(), format, window).ok()?;
+            // wl_data_offer.receive(mime_type: string, fd: fd). libwayland
+            // sends a copy of the fd, so ours is closed right after.
+            self.send(proxy, p::wl_data_offer::REQ_RECEIVE, &mut [wl_argument { s: mime.as_ptr() }, wl_argument { h: writer.as_raw_fd() }]);
+            self.flush();
+            Some(t)
+        });
+        match started {
+            Some(t) if !self.dead => self.transfers.push(t),
+            _ => self.events.push(Event::Clipboard { window, text: None }),
+        }
+    }
+
+    // -- input method -------------------------------------------------------
+
+    fn on_text_input(&mut self, raw: Raw) {
+        use p::zwp_text_input_v3 as ev;
+        let ime = &mut self.ime;
+        match (raw.opcode, raw.args) {
+            (ev::EV_ENTER, args) => {
+                let [Arg::Obj(surface)] = args.as_slice() else { return };
+                ime.focus = self.windows.iter().find(|w| w.surface == *surface).map(|w| w.id);
+                // The compositor reset the state with `enter`.
+                (ime.enabled, ime.sent_area) = (false, None);
+                self.update_text_input();
+            }
+            (ev::EV_LEAVE, _) => {
+                if let Some(window) = ime.focus.take() {
+                    ime.preedit.clear(window, &mut self.events);
+                }
+                (ime.enabled, ime.sent_area) = (false, None);
+            }
+            (ev::EV_PREEDIT_STRING, mut args) => {
+                if let (Some(Arg::Int(end)), Some(Arg::Int(begin)), Some(Arg::Str(text))) = (args.pop(), args.pop(), args.pop()) {
+                    ime.pending_preedit = Some((text, begin, end));
+                }
+            }
+            (ev::EV_COMMIT_STRING, mut args) => {
+                if let Some(Arg::Str(text)) = args.pop() {
+                    ime.pending_commit = Some(text);
+                }
+            }
+            (ev::EV_DONE, _) => {
+                let (text, begin, end) = ime.pending_preedit.take().unwrap_or_default();
+                let commit = ime.pending_commit.take();
+                // -1 means "no cursor".
+                let cursor = (begin >= 0 && end >= 0).then_some((begin as usize, end as usize));
+                if let Some(window) = ime.focus {
+                    ime.preedit.update(window, commit, text, cursor, &mut self.events);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Sends what changed in the wanted text input state: enabled while the
+    /// focused window allows IME, and its caret area.
+    fn update_text_input(&mut self) {
+        let want = self.ime.focus.and_then(|id| self.windows.iter().find(|w| w.id == id && w.ime_allowed)).map(|w| w.ime_area);
+        let ti = self.text_input;
+        let mut changed = false;
+        match want {
+            Some(area) => {
+                if !self.ime.enabled {
+                    // `enable` resets all state, including the area.
+                    self.send(ti, p::zwp_text_input_v3::REQ_ENABLE, &mut []);
+                    (self.ime.enabled, self.ime.sent_area, changed) = (true, None, true);
+                }
+                if let Some([x, y, w, h]) = area
+                    && area != self.ime.sent_area
+                {
+                    let args = &mut [int(x), int(y), int(w), int(h)];
+                    self.send(ti, p::zwp_text_input_v3::REQ_SET_CURSOR_RECTANGLE, args);
+                    (self.ime.sent_area, changed) = (area, true);
+                }
+            }
+            None if self.ime.enabled && self.ime.focus.is_some() => {
+                self.send(ti, p::zwp_text_input_v3::REQ_DISABLE, &mut []);
+                (self.ime.enabled, changed) = (false, true);
+            }
+            None => {}
+        }
+        if changed {
+            self.send(ti, p::zwp_text_input_v3::REQ_COMMIT, &mut []);
+            self.flush();
+        }
+    }
+
+    fn set_ime_allowed(&mut self, id: WindowId, allowed: bool) {
+        let Some(i) = self.win_index(id) else { return };
+        if self.windows[i].ime_allowed == allowed {
+            return;
+        }
+        self.windows[i].ime_allowed = allowed;
+        if !allowed && self.ime.focus == Some(id) {
+            self.ime.preedit.clear(id, &mut self.events);
+        }
+        self.update_text_input();
+    }
+
+    fn set_ime_cursor_area(&mut self, id: WindowId, area: [i32; 4]) {
+        let Some(i) = self.win_index(id) else { return };
+        if self.windows[i].ime_area != Some(area) {
+            self.windows[i].ime_area = Some(area);
+            self.update_text_input();
         }
     }
 
@@ -1165,6 +1543,8 @@ impl Conn {
             frame_callback: ptr::null_mut(),
             redraw: false,
             cursor: CursorIcon::Default,
+            ime_allowed: false,
+            ime_area: None,
         };
         if surface.is_null() || xdg_surface.is_null() || toplevel.is_null() {
             self.destroy_window_objects(&mut win);
@@ -1273,6 +1653,10 @@ impl Conn {
         if self.repeat.as_ref().is_some_and(|r| r.window == id) {
             self.repeat = None;
         }
+        if self.ime.focus == Some(id) {
+            // The surface is gone, so is its text input state.
+            self.ime = TextInput::default();
+        }
         self.flush();
         trace!("wayland: window {} destroyed", id.0);
     }
@@ -1356,7 +1740,16 @@ impl Drop for Conn {
         }
         // Free our side of every remaining object. The server frees its
         // side when the connection closes.
+        let selection = self.selection.take().map(|o| o.proxy);
+        let source = self.source.take().map(|s| s.proxy);
+        for proxy in self.offers.drain(..).map(|o| o.proxy).chain(selection).chain(source).collect::<Vec<_>>() {
+            self.free_proxy(proxy);
+        }
         let proxies = [
+            self.text_input,
+            self.text_input_manager,
+            self.data_device,
+            self.data_manager,
             self.cursor_device,
             self.pointer,
             self.keyboard,
@@ -1410,6 +1803,9 @@ impl WaylandBackend {
             keyboard: table(c"wl_keyboard_interface")?,
             output: table(c"wl_output_interface")?,
             callback: table(c"wl_callback_interface")?,
+            data_device_manager: table(c"wl_data_device_manager_interface")?,
+            data_device: table(c"wl_data_device_interface")?,
+            data_source: table(c"wl_data_source_interface")?,
         };
         let wake = WakeFd::new()?;
         // SAFETY: null means "use WAYLAND_DISPLAY / WAYLAND_SOCKET".
@@ -1437,6 +1833,10 @@ impl WaylandBackend {
             pointer: ptr::null_mut(),
             keyboard: ptr::null_mut(),
             cursor_device: ptr::null_mut(),
+            data_manager: ptr::null_mut(),
+            data_device: ptr::null_mut(),
+            text_input_manager: ptr::null_mut(),
+            text_input: ptr::null_mut(),
             outputs: Vec::new(),
             windows: Vec::new(),
             events: Vec::new(),
@@ -1449,10 +1849,17 @@ impl WaylandBackend {
             repeat: None,
             repeat_rate: 25,
             repeat_delay: 600,
+            input_serial: 0,
+            offers: Vec::new(),
+            selection: None,
+            source: None,
+            transfers: Vec::new(),
+            poll_set: Vec::new(),
+            ime: TextInput::default(),
             dead: false,
             wake: wake.clone(),
             xkb,
-            capture: Capture::new(),
+            capture: Capture::new(wl.wl_proxy_add_dispatcher),
             wl,
         };
         // wl_display.get_registry(registry: new_id)
@@ -1472,11 +1879,14 @@ impl WaylandBackend {
             }
         }
         trace!(
-            "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {})",
+            "wayland: connected (viewporter: {}, fractional scale: {}, server decorations: {}, cursor shapes: {}, \
+             clipboard: {}, text input: {})",
             !conn.viewporter.is_null(),
             !conn.fractional_manager.is_null(),
             !conn.decoration_manager.is_null(),
-            !conn.cursor_manager.is_null()
+            !conn.cursor_manager.is_null(),
+            !conn.data_device.is_null(),
+            !conn.text_input.is_null()
         );
         Ok(WaylandBackend { conn: Rc::new(RefCell::new(conn)), wake })
     }
@@ -1510,8 +1920,9 @@ impl BackendImpl for WaylandBackend {
             if polled && wait.is_some_and(|w| w.is_zero()) {
                 break;
             }
-            if let Some(r) = &conn.repeat {
-                let until = r.next.saturating_duration_since(now);
+            let timers = [conn.repeat.as_ref().map(|r| r.next), conn.transfer_deadline()];
+            for until in timers.into_iter().flatten() {
+                let until = until.saturating_duration_since(now);
                 wait = Some(wait.map_or(until, |w| w.min(until)));
             }
             woken = conn.poll(wait);
@@ -1579,6 +1990,25 @@ impl WindowImpl for WaylandWindow {
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         self.conn.borrow_mut().present(self.id, pixels, width, height, stride)
+    }
+
+    fn set_clipboard(&mut self, text: &str) {
+        self.conn.borrow_mut().set_clipboard(text);
+    }
+
+    fn request_clipboard(&mut self) {
+        self.conn.borrow_mut().request_clipboard(self.id);
+    }
+
+    fn set_ime_allowed(&mut self, allowed: bool) {
+        self.conn.borrow_mut().set_ime_allowed(self.id, allowed);
+    }
+
+    fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        // Whole pixels that cover the area.
+        let (x0, y0) = (x.floor(), y.floor());
+        let area = [x0 as i32, y0 as i32, (x + width - x0).ceil() as i32, (y + height - y0).ceil() as i32];
+        self.conn.borrow_mut().set_ime_cursor_area(self.id, area);
     }
 
     fn raw_handle(&self) -> RawHandle {

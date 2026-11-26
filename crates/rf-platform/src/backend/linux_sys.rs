@@ -1,5 +1,5 @@
 //! Small pieces of libc that the Linux backends share: dlopen, poll,
-//! eventfd and shared memory. Declared by hand because the crate has no
+//! eventfd, non-blocking fds and shared memory. Declared by hand because the crate has no
 //! dependencies. glibc and musl both export all of these.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
@@ -31,6 +31,9 @@ const PROT_WRITE: c_int = 2;
 const MAP_SHARED: c_int = 1;
 const MAP_PRIVATE: c_int = 2;
 const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const O_NONBLOCK: c_int = 0o4000;
 pub const LC_CTYPE: c_int = 0;
 
 unsafe extern "C" {
@@ -46,6 +49,7 @@ unsafe extern "C" {
     fn ftruncate(fd: c_int, length: c_long) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: c_long) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     pub fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
 }
 
@@ -138,6 +142,17 @@ pub fn poll_fds(fds: &mut [PollFd], timeout: Option<Duration>) -> bool {
     };
     // SAFETY: `fds` is a valid array of `fds.len()` entries for the whole call.
     unsafe { poll(fds.as_mut_ptr(), fds.len() as _, ms) > 0 }
+}
+
+/// Makes reads and writes on `fd` return at once instead of waiting.
+pub fn set_nonblocking(fd: &impl AsRawFd) -> Result<(), Error> {
+    let fd = fd.as_raw_fd();
+    // SAFETY: plain syscalls on an fd the caller owns.
+    let ok = unsafe {
+        let flags = fcntl(fd, F_GETFL);
+        flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0
+    };
+    if ok { Ok(()) } else { Err(Error(format!("fcntl failed: {}", std::io::Error::last_os_error()))) }
 }
 
 /// An eventfd that wakes a `poll` from any thread.
