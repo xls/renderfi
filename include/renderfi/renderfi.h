@@ -74,6 +74,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_TYPE_INFO = 2,
     RF_STRUCTURE_TYPE_PROPERTY_INFO = 3,
     RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4,
+    RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -108,7 +109,7 @@ typedef enum RfKey {
     RF_KEY_END = 12,
     RF_KEY_PAGE_UP = 13,
     RF_KEY_PAGE_DOWN = 14,
-    RF_KEY_F1 = 15, /* F1. The other function keys follow: F2 is 16, ... F24 is 38. */
+    RF_KEY_FUNCTION = 15, /* A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1. */
     RF_KEY_MAX_ENUM = 0x7FFFFFFF
 } RfKey;
 
@@ -128,7 +129,7 @@ typedef enum RfActionEvent {
     RF_ACTION_PRESS = 1, /* on-press */
     RF_ACTION_RELEASE = 2, /* on-release */
     RF_ACTION_CHANGE = 3, /* on-change (input edited) */
-    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input) */
+    RF_ACTION_SUBMIT = 4, /* on-submit (Enter in an input, Ctrl+Enter in a textarea) */
     RF_ACTION_DRAG_START = 5, /* on-drag: the pointer moved 4 px while pressed */
     RF_ACTION_DRAG = 6, /* on-drag: the pointer moved during a drag */
     RF_ACTION_DRAG_END = 7, /* on-drag: the button was released; target is the drop target */
@@ -252,6 +253,35 @@ typedef struct RfField {
     RfValue value;
 } RfField;
 
+/* A new property of a type made with rfRegisterType. */
+typedef struct RfPropertyDesc {
+    const char* name; /* e.g. 'value'. */
+    size_t nameLength;
+    RfValueType valueType; /* BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords). */
+    RfPropertyFlags flags; /* What it affects (layout, paint, inherited...). */
+    RfValue defaultValue; /* The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small'). */
+    const char* keywords; /* ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL. */
+    size_t keywordsLength;
+    const char* doc; /* Shown in docs and tools. */
+    size_t docLength;
+} RfPropertyDesc;
+
+/* A new node type for markup (a widget): new properties plus new defaults for the base type's properties. */
+typedef struct RfTypeCreateInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* name; /* Its markup name, e.g. 'knob'. */
+    size_t nameLength;
+    const char* base; /* The type it derives from, e.g. 'box' (empty: 'node'). */
+    size_t baseLength;
+    const char* doc;
+    size_t docLength;
+    const RfPropertyDesc* pProperties; /* New properties. */
+    uint32_t propertyCount;
+    const RfField* pDefaults; /* New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles. */
+    uint32_t defaultCount;
+} RfTypeCreateInfo;
+
 /* One row of a data list: a key unique in the list, and its fields. */
 typedef struct RfRow {
     const char* key;
@@ -312,6 +342,7 @@ typedef RfResult (RF_CALL *PFN_rfGetSchemaJson)(RfContext context, const char** 
 typedef RfAtom (RF_CALL *PFN_rfIntern)(RfContext context, const char* name, size_t nameLength);
 typedef RfResult (RF_CALL *PFN_rfGetAtomName)(RfContext context, RfAtom atom, const char** pName, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfEnumerateTypes)(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
+typedef RfResult (RF_CALL *PFN_rfRegisterType)(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfFindType)(RfContext context, RfAtom name, RfTypeId* pType);
 typedef RfResult (RF_CALL *PFN_rfGetTypeInfo)(RfContext context, RfTypeId type, RfTypeInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetPropertyInfo)(RfContext context, RfTypeId type, uint32_t index, RfPropertyInfo* pInfo);
@@ -333,6 +364,11 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheet)(RfContext context, const char* n
 typedef RfResult (RF_CALL *PFN_rfSetLanguageText)(RfContext context, const char* code, size_t codeLength, const char* table, size_t tableLength);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+typedef RfResult (RF_CALL *PFN_rfCreateTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+typedef RfResult (RF_CALL *PFN_rfResizeTarget)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+typedef RfResult (RF_CALL *PFN_rfDestroyTarget)(RfContext context, const char* name, size_t nameLength);
+typedef RfResult (RF_CALL *PFN_rfRenderNodeToTarget)(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
+typedef RfResult (RF_CALL *PFN_rfLoadImage)(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 typedef RfResult (RF_CALL *PFN_rfSetDrawing)(RfContext context, const char* name, size_t nameLength, const RfDrawCommand* pCommands, size_t commandCount);
 typedef RfResult (RF_CALL *PFN_rfSetData)(RfContext context, const char* path, size_t pathLength, const RfValue* pValue);
 typedef RfResult (RF_CALL *PFN_rfSetList)(RfContext context, const char* path, size_t pathLength, const RfRow* pRows, uint32_t rowCount);
@@ -379,6 +415,11 @@ RF_API RfResult RF_CALL rfGetAtomName(RfContext context, RfAtom atom, const char
  * pTypes (out, len=pCount, optional)
  */
 RF_API RfResult RF_CALL rfEnumerateTypes(RfContext context, uint32_t* pCount, RfTypeId* pTypes);
+
+/* Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults. [thread: owner]
+ * pType (out)
+ */
+RF_API RfResult RF_CALL rfRegisterType(RfContext context, const RfTypeCreateInfo* pCreateInfo, RfTypeId* pType);
 
 /* Look a type up by name. [thread: free]
  * pType (out)
@@ -473,6 +514,36 @@ RF_API RfResult RF_CALL rfAddSvg(RfContext context, const char* name, size_t nam
  * pixelCount (in): Must be width * height.
  */
 RF_API RfResult RF_CALL rfSetImage(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
+
+/* Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content. [thread: owner]
+ * name (in, len=nameLength)
+ * width (in): Device pixels, at least 1.
+ * height (in): Device pixels, at least 1.
+ */
+RF_API RfResult RF_CALL rfCreateTarget(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+
+/* Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfResizeTarget(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height);
+
+/* Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target. [thread: owner]
+ * name (in, len=nameLength)
+ */
+RF_API RfResult RF_CALL rfDestroyTarget(RfContext context, const char* name, size_t nameLength);
+
+/* Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate. [thread: owner]
+ * name (in, len=nameLength)
+ * scale (in): Device pixels per logical pixel.
+ * clearColor (in): Background of the target, straight alpha 0xAARRGGBB.
+ */
+RF_API RfResult RF_CALL rfRenderNodeToTarget(RfContext context, const char* name, size_t nameLength, RfNode node, float scale, uint32_t clearColor);
+
+/* Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. [thread: owner]
+ * name (in, len=nameLength)
+ * pBytes (in, len=byteCount): The whole file.
+ */
+RF_API RfResult RF_CALL rfLoadImage(RfContext context, const char* name, size_t nameLength, const uint8_t* pBytes, size_t byteCount);
 
 /* Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. [thread: owner]
  * name (in, len=nameLength)

@@ -1,0 +1,147 @@
+"""The Python code of docs/guide/c-and-bindings.md.
+
+    cargo build --release -p rf-capi
+    python3 examples/python/guide.py
+"""
+import ctypes
+import os
+import sys
+import threading
+
+root_dir = os.path.join(os.path.dirname(__file__), "..", "..")
+sys.path.insert(0, os.path.join(root_dir, "bindings", "python"))
+
+# region: py-helpers
+import renderfi as rf
+
+lib = rf.load(os.path.join(root_dir, "target", "release", "librenderfi_c.so"))  # every function has its types
+
+def check(result):
+    """Negative results are errors. rfGetLastError has the details of a parse error."""
+    if result < 0:
+        raise RuntimeError(f"renderfi call failed: {result}")
+    return result
+
+keep = []  # ctypes does not keep the bytes of a string value alive: hold them here
+
+def value(text):
+    v = rf.string_value(text)
+    keep.append(v)
+    return v
+
+def field(name, text):
+    p, n = rf.utf8(name)
+    keep.append(p)
+    return rf.RfField(ctypes.cast(p, ctypes.POINTER(ctypes.c_char)), n, value(text))
+
+def set_property(ctx, node, prop, text):
+    check(lib.rfSetProperty(ctx, node, rf.atom(lib, ctx, prop), ctypes.byref(value(text))))
+# endregion
+
+# region: py-setup
+MARKUP = """
+<box style='flex-direction: column; gap: 8; padding: 16; background-color: #1d1f23; color: #d8dbe0'>
+  <style> .btn { align-self: flex-start; padding: 6 14; border-radius: 4; background-color: #383b42 } </style>
+  <text text={title}>Title</text>
+  <repeat each={files} style='flex-direction: column'><text text={item.name}/></repeat>
+  <canvas src='plot' style='height: 60; background-color: #111317'/>
+</box>
+"""
+
+def setup(ctx):
+    """Load markup, style it, fill its data, and add a button made in code."""
+    root = rf.RfNode()
+    p, n = rf.utf8(MARKUP)
+    if lib.rfLoadMarkup(ctx, p, n, ctypes.byref(root)) != rf.RF_SUCCESS:
+        raise RuntimeError("markup: " + rf.last_error(lib, ctx))
+    check(lib.rfSetRoot(ctx, root))
+
+    name, css = rf.utf8("theme"), rf.utf8(".btn:hover { background-color: #454953 }")
+    check(lib.rfSetStylesheet(ctx, name[0], name[1], css[0], css[1]))
+
+    path = rf.utf8("title")
+    check(lib.rfSetData(ctx, path[0], path[1], ctypes.byref(value("Hello from Python"))))
+    fields = (rf.RfField * 2)(field("name", "main.py"), field("name", "renderfi.py"))
+    rows = (rf.RfRow * 2)()
+    for i, key in enumerate([b"a", b"b"]):
+        keep.append(key)
+        rows[i] = rf.RfRow(ctypes.cast(ctypes.c_char_p(key), ctypes.POINTER(ctypes.c_char)), 1, ctypes.pointer(fields[i]), 1)
+    files = rf.utf8("files")
+    check(lib.rfSetList(ctx, files[0], files[1], rows, 2))
+
+    # markup gives no handles to its nodes: keep the handles of nodes you make yourself
+    button, label = rf.RfNode(), rf.RfNode()
+    check(lib.rfCreateNode(ctx, rf.atom(lib, ctx, "box"), ctypes.byref(button)))
+    set_property(ctx, button, "class", "btn")
+    set_property(ctx, button, "on-click", "go")
+    check(lib.rfCreateNode(ctx, rf.atom(lib, ctx, "text"), ctypes.byref(label)))
+    set_property(ctx, label, "text", "Go")
+    check(lib.rfAppendChild(ctx, button, label))
+    check(lib.rfAppendChild(ctx, root, button))
+    return root, button
+# endregion
+
+# region: py-input
+def click(ctx, node):
+    """Click a node like a user. Returns the names of the actions it caused."""
+    check(lib.rfUpdate(ctx, 480.0, 300.0))  # input needs a layout
+    r = rf.RfRect()
+    check(lib.rfGetLayout(ctx, node, ctypes.byref(r)))
+    e = rf.RfInputEvent()
+    e.x, e.y = r.x + r.width / 2, r.y + r.height / 2
+    for kind in (rf.RF_INPUT_POINTER_MOVE, rf.RF_INPUT_POINTER_DOWN, rf.RF_INPUT_POINTER_UP):
+        e.type = kind
+        check(lib.rfInput(ctx, ctypes.byref(e)))
+    names = []
+    a = rf.RfAction()
+    while lib.rfNextAction(ctx, ctypes.byref(a)) == rf.RF_SUCCESS:  # RF_EMPTY when done
+        names.append(ctypes.string_at(a.name, a.nameLength).decode())  # copy: valid until the next input or update
+    return names
+# endregion
+
+# region: py-draw
+def draw(ctx):
+    """A canvas takes draw commands. An image takes premultiplied 0xAARRGGBB pixels."""
+    cmds = (rf.RfDrawCommand * 3)()
+    cmds[0].verb, cmds[0].v[0], cmds[0].v[1] = rf.RF_DRAW_VERB_MOVE_TO, 0, 50
+    cmds[1].verb = rf.RF_DRAW_VERB_CUBIC_TO
+    for i, v in enumerate([80, 50, 120, 5, 300, 10]):
+        cmds[1].v[i] = v
+    cmds[2].verb, cmds[2].color, cmds[2].v[0] = rf.RF_DRAW_VERB_STROKE, 0xFF4A8CFF, 2
+    name = rf.utf8("plot")
+    check(lib.rfSetDrawing(ctx, name[0], name[1], cmds, 3))
+    pixels = (ctypes.c_uint32 * 4)(0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF)
+    dots = rf.utf8("dots")
+    check(lib.rfSetImage(ctx, dots[0], dots[1], 2, 2, pixels, 4))
+# endregion
+
+# region: py-thread
+def add_from_thread(ctx, parent):
+    """Another thread may call the functions marked `any` in the spec. Its changes are
+    queued, and applied together at the next rfUpdate on the owner thread."""
+    def work():
+        text = rf.RfNode()
+        check(lib.rfBeginTransaction(ctx))
+        check(lib.rfCreateNode(ctx, rf.atom(lib, ctx, "text"), ctypes.byref(text)))
+        set_property(ctx, text, "text", "added from a worker thread")
+        check(lib.rfAppendChild(ctx, parent, text))
+        assert lib.rfCommitTransaction(ctx) == rf.RF_QUEUED
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+# endregion
+
+info = rf.RfContextCreateInfo(rf.RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, None, rf.RF_MAKE_API_VERSION(0, 1, 0), 1, 1)
+ctx = rf.RfContext()
+check(lib.rfCreateContext(ctypes.byref(info), ctypes.byref(ctx)))
+root, button = setup(ctx)
+draw(ctx)
+assert click(ctx, button) == ["go"], "the click made no action"
+add_from_thread(ctx, root)
+
+os.makedirs(os.path.join(root_dir, "out"), exist_ok=True)
+out = os.path.join(root_dir, "out", "guide_python.png").encode()
+png = rf.RfRenderToPngInfo(rf.RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO, None, ctypes.cast(ctypes.c_char_p(out), ctypes.POINTER(ctypes.c_char)), len(out), 480, 300, 1.0)
+check(lib.rfRenderToPng(ctx, ctypes.byref(png)))
+print("wrote", out.decode())
+lib.rfDestroyContext(ctx)

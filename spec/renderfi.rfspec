@@ -59,6 +59,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_TYPE_INFO 2 ""
   RF_STRUCTURE_TYPE_PROPERTY_INFO 3 ""
   RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO 4 ""
+  RF_STRUCTURE_TYPE_TYPE_CREATE_INFO 5 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -89,7 +90,7 @@ enum RfKey int32_t "Named keys. Printable keys use RF_KEY_CHARACTER with the Uni
   RF_KEY_END 12 ""
   RF_KEY_PAGE_UP 13 ""
   RF_KEY_PAGE_DOWN 14 ""
-  RF_KEY_F1 15 "F1. The other function keys follow: F2 is 16, ... F24 is 38."
+  RF_KEY_FUNCTION 15 "A function key: RfInputEvent.character (or RfAction.character) is its number, 1 for F1."
 end
 
 flags RfModifierFlags uint32_t "Modifier keys held during an input event."
@@ -104,7 +105,7 @@ enum RfActionEvent int32_t "What triggered an RfAction."
   RF_ACTION_PRESS 1 "on-press"
   RF_ACTION_RELEASE 2 "on-release"
   RF_ACTION_CHANGE 3 "on-change (input edited)"
-  RF_ACTION_SUBMIT 4 "on-submit (Enter in an input)"
+  RF_ACTION_SUBMIT 4 "on-submit (Enter in an input, Ctrl+Enter in a textarea)"
   RF_ACTION_DRAG_START 5 "on-drag: the pointer moved 4 px while pressed"
   RF_ACTION_DRAG 6 "on-drag: the pointer moved during a drag"
   RF_ACTION_DRAG_END 7 "on-drag: the button was released; target is the drop target"
@@ -212,6 +213,33 @@ struct RfField "One named value of a data list row."
   RfValue value ""
 end
 
+struct RfPropertyDesc "A new property of a type made with rfRegisterType."
+  const char* name "e.g. 'value'."
+  size_t nameLength ""
+  RfValueType valueType "BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords)."
+  RfPropertyFlags flags "What it affects (layout, paint, inherited...)."
+  RfValue defaultValue "The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small')."
+  const char* keywords "ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL."
+  size_t keywordsLength ""
+  const char* doc "Shown in docs and tools."
+  size_t docLength ""
+end
+
+struct RfTypeCreateInfo stype=RF_STRUCTURE_TYPE_TYPE_CREATE_INFO "A new node type for markup (a widget): new properties plus new defaults for the base type's properties."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* name "Its markup name, e.g. 'knob'."
+  size_t nameLength ""
+  const char* base "The type it derives from, e.g. 'box' (empty: 'node')."
+  size_t baseLength ""
+  const char* doc ""
+  size_t docLength ""
+  const RfPropertyDesc* pProperties len=propertyCount "New properties."
+  uint32_t propertyCount ""
+  const RfField* pDefaults len=defaultCount "New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles."
+  uint32_t defaultCount ""
+end
+
 struct RfRow "One row of a data list: a key unique in the list, and its fields."
   const char* key ""
   size_t keyLength ""
@@ -293,6 +321,12 @@ fn rfEnumerateTypes -> RfResult thread=free "Two-call idiom: pass NULL to get th
   in RfContext context ""
   inout uint32_t* pCount ""
   out RfTypeId* pTypes len=pCount optional ""
+end
+
+fn rfRegisterType -> RfResult thread=owner "Register a node type that markup can use by name (a widget). Its events come back as actions from rfInput, named by its on-* defaults."
+  in RfContext context ""
+  in const RfTypeCreateInfo* pCreateInfo ""
+  out RfTypeId* pType ""
 end
 
 fn rfFindType -> RfResult thread=free "Look a type up by name."
@@ -429,6 +463,47 @@ fn rfSetImage -> RfResult thread=owner "Set or update the pixels of <image src='
   in size_t pixelCount "Must be width * height."
 end
 
+# Render targets. Native custom renderers (a callback with the GPU's device,
+# command buffer and image) are Rust-only for now: rf_render::gpu::RenderTargets.
+fn rfCreateTarget -> RfResult thread=owner "Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in uint32_t width "Device pixels, at least 1."
+  in uint32_t height "Device pixels, at least 1."
+end
+
+fn rfResizeTarget -> RfResult thread=owner "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in uint32_t width ""
+  in uint32_t height ""
+end
+
+fn rfDestroyTarget -> RfResult thread=owner "Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+end
+
+fn rfRenderNodeToTarget -> RfResult thread=owner "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in RfNode node ""
+  in float scale "Device pixels per logical pixel."
+  in uint32_t clearColor "Background of the target, straight alpha 0xAARRGGBB."
+end
+
+fn rfLoadImage -> RfResult thread=owner "Decode an image file in memory (PNG, JPEG, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason."
+  in RfContext context ""
+  in const char* name len=nameLength ""
+  in size_t nameLength ""
+  in const uint8_t* pBytes len=byteCount "The whole file."
+  in size_t byteCount ""
+end
+
 fn rfSetDrawing -> RfResult thread=owner "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."
   in RfContext context ""
   in const char* name len=nameLength ""
@@ -557,7 +632,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop font-family enum(sans|mono) sans flags=layout,inherited ""
   prop line-height float 1.25 flags=layout,inherited "Multiple of font-size."
   prop text-align enum(start|center|end) start flags=layout,inherited ""
-  prop white-space enum(normal|nowrap) normal flags=layout,inherited "nowrap keeps text on one line."
+  prop white-space enum(normal|nowrap|pre) normal flags=layout,inherited "normal wraps lines to the width. nowrap keeps text on one line. pre breaks lines only at line breaks in the text (spaces and line breaks are always kept, so for text nodes pre is the same as nowrap)."
   prop vertical-align enum(baseline|middle|top|bottom) baseline flags=layout "For a box inside a text node. baseline: the first text line in the box sits on the line's baseline (a box without text stands on it). middle: centered on the small letters. top, bottom: at that edge of the line."
   prop id string "" flags= "Name used by markup, scripts and tests to find the node."
   prop class string "" flags=layout "Space-separated class names for CSS selectors."
@@ -567,10 +642,13 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop checked bool false flags=paint "On/off state of checkboxes, toggles and menu items; matches :checked."
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|tooltip|image|group|toolbar|statusbar|splitter) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
   prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."
+  prop level int 0 flags= "Accessible level of a tree item: 1 for a top-level item. 0: not set."
+  prop expanded enum(none|true|false) none flags= "Accessible state of an item that can open (tree items, menus): true when its children show. none: it cannot open."
+  prop selected bool false flags= "Accessible state: the item is selected (tree items, list options)."
   prop focusable bool false flags= "Tab can move the focus here. Inputs and nodes with on-click or on-key are focusable unless this is set to false."
   prop on-click string "" flags= "Action name sent when the node (or a child without its own handler) is clicked."
   prop on-press string "" flags= "Action name sent when a pointer button goes down on the node."
@@ -599,7 +677,12 @@ type input : text "A single-line text field. The typed text is its text property
   prop placeholder string "" flags=layout "Shown, faded, while the text is empty."
   prop placeholder-key string "" flags=layout "Like placeholder, from the active language table."
   prop on-change string "" flags= "Action name sent after each edit."
-  prop on-submit string "" flags= "Action name sent when Enter is pressed."
+  prop on-submit string "" flags= "Action name sent when Enter is pressed (Ctrl+Enter in a textarea)."
+end
+
+type textarea : input "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS."
+  prop overflow enum(visible|hidden|scroll) scroll flags=layout,paint "Scrolls by default."
+  prop tab-inserts bool false flags= "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."
 end
 
 type splitter : box "A bar you drag to resize another node (panels, docks)."
@@ -624,8 +707,8 @@ type repeat : box "Builds its children once per row of a data list (each={list.p
   prop row-height float 0 flags=layout "When > 0 the list is virtual: only rows inside the nearest scroll container's view are built. Every row must be this tall."
 end
 
-type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame). It takes the image's size unless width or height is set."
-  prop src string "" flags=layout "Name given to Ui::set_image."
+type image : node "Pixels the app provides with Ui::set_image (a 3D view, a photo, a video frame), or a render target (Ui::create_target) the renderer fills. It takes the image's size unless width or height is set."
+  prop src string "" flags=layout "Name given to Ui::set_image or Ui::create_target."
   prop fit enum(contain|cover|fill|none) contain flags=paint "How the image fills the box: contain (whole image, kept aspect), cover (fills, cut), fill (stretched), none (natural size, centered)."
 end
 

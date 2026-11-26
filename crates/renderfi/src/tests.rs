@@ -345,9 +345,10 @@ fn text_field_editing() {
     ui.input(Input::Text(" and a much longer tail that does not fit".into()));
     let s = ui.render(300, 100, 1.0);
     let e = ui.input.edit.unwrap();
-    assert!(e.scroll_x > 0.0, "scrolled to the caret");
+    let scroll_x = ui.scroll_offset(field).0;
+    assert!(scroll_x > 0.0, "scrolled to the caret");
     let l = ui.layout(field).unwrap();
-    let caret_x = l.text.as_ref().unwrap().caret(e.caret).0 - e.scroll_x;
+    let caret_x = l.text.as_ref().unwrap().caret(e.caret).0 - scroll_x;
     assert!(caret_x <= l.content.width && caret_x >= 0.0);
     // the caret is drawn: a dark-on-light check is theme dependent, so just make sure something is inside the box
     let _ = s;
@@ -1573,4 +1574,533 @@ fn canvas_draws_the_apps_drawing_clipped_without_relayout() {
     assert!(!ui.stats().relayout);
     assert_eq!(s.pixel(60, 35), 0xFF00_00FF);
     assert_eq!(s.pixel(15, 15), 0xFF00_0000, "the old drawing is gone");
+}
+
+// ---- textarea --------------------------------------------------------------
+
+/// A focused textarea, 200 x 90 (six lines of 15 px), monospace 10 px.
+fn textarea(ui: &mut Ui, text: &str, style: &str) -> NodeId {
+    let root = ui.add(None, "box", "padding: 10; flex-direction: column; align-items: flex-start; background-color: #000000; color: #ffffff").unwrap();
+    let a = ui.add(Some(root), "textarea", &format!("width: 200; height: 90; font-size: 10; line-height: 1.5; font-family: mono; {style}")).unwrap();
+    ui.set(a, "text", text).unwrap();
+    ui.set(a, "on-change", "changed").unwrap();
+    ui.set(a, "on-submit", "sent").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 300.0);
+    ui.focus(Some(a));
+    a
+}
+
+fn caret(ui: &Ui) -> usize {
+    ui.input.edit.unwrap().caret
+}
+
+fn text_of(ui: &Ui, n: NodeId) -> String {
+    ui.get(n, "text").unwrap().as_str().unwrap().to_string()
+}
+
+const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, logo: false };
+const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
+const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
+
+#[test]
+fn textarea_enter_makes_lines_and_ctrl_enter_submits() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "", "");
+    assert_eq!(caret(&ui), 0);
+    ui.input(Input::Text("one".into()));
+    let acts = key(&mut ui, Key::Enter, NONE);
+    assert_eq!(acts.len(), 1);
+    assert_eq!((&*acts[0].name, acts[0].event), ("changed", "change"));
+    ui.input(Input::Text("two".into()));
+    assert_eq!(text_of(&ui, a), "one\ntwo");
+    let acts = key(&mut ui, Key::Enter, CTRL);
+    assert_eq!((&*acts[0].name, acts[0].event), ("sent", "submit"));
+    assert_eq!(text_of(&ui, a), "one\ntwo", "Ctrl+Enter does not type");
+    // a paste keeps line breaks (CR LF and CR become LF) and tabs, drops other controls
+    ui.input(Input::Text("\r\nthree\rfour\tfive\u{7}".into()));
+    assert_eq!(text_of(&ui, a), "one\ntwo\nthree\nfour\tfive");
+    // an input drops them, and Enter submits
+    let root = ui.ctx.root().unwrap();
+    let field = ui.add(Some(root), "input", "width: 100").unwrap();
+    ui.set(field, "on-submit", "go").unwrap();
+    ui.update(400.0, 300.0);
+    ui.focus(Some(field));
+    ui.input(Input::Text("a\nb\tc".into()));
+    assert_eq!(text_of(&ui, field), "abc");
+    assert_eq!(key(&mut ui, Key::Enter, NONE)[0].event, "submit");
+}
+
+#[test]
+fn textarea_wraps_keeps_line_breaks_and_follows_white_space() {
+    let mut ui = Ui::with_threads(1);
+    let long = "word ".repeat(20);
+    let a = textarea(&mut ui, &format!("first\n\n{long}\nlast"), "");
+    let l = ui.layout(a).unwrap();
+    assert!(l.text.is_none(), "a textarea is laid out by paragraph");
+    let b = l.field.clone().unwrap();
+    assert_eq!(b.paragraphs.len(), 4, "one per line break, the empty one too");
+    assert_eq!(b.paragraphs[1].layout.text_len, 0);
+    assert!(b.paragraphs[2].layout.lines.len() >= 3, "the long line wraps to the width");
+    assert!(b.width <= l.content.width + 0.5);
+    assert_eq!(ui.layout(a).unwrap().rect.height, 90.0, "it does not grow with its text");
+    for ws in ["nowrap", "pre"] {
+        ui.set(a, "white-space", ws).unwrap();
+        ui.update(400.0, 300.0);
+        let b = ui.layout(a).unwrap().field.clone().unwrap();
+        assert!(b.paragraphs.iter().all(|p| p.layout.lines.len() == 1), "{ws}: one line per paragraph");
+        assert!(b.width > 200.0, "{ws}: the long line is wider than the field");
+    }
+}
+
+#[test]
+fn textarea_up_down_keep_the_x_and_follow_wrapped_lines() {
+    let mut ui = Ui::with_threads(1);
+    // line starts: 0, 7, 10
+    textarea(&mut ui, "abcdef\nab\nabcdef", "");
+    for _ in 0..5 {
+        key(&mut ui, Key::Right, NONE);
+    }
+    assert_eq!(caret(&ui), 5);
+    key(&mut ui, Key::Down, NONE);
+    assert_eq!(caret(&ui), 9, "a short line: its end");
+    key(&mut ui, Key::Down, NONE);
+    assert_eq!(caret(&ui), 15, "the x is kept from before the short line");
+    key(&mut ui, Key::Up, NONE);
+    key(&mut ui, Key::Up, NONE);
+    assert_eq!(caret(&ui), 5);
+    key(&mut ui, Key::Up, NONE);
+    assert_eq!(caret(&ui), 0, "up on the first line: the start");
+    key(&mut ui, Key::Down, NONE);
+    key(&mut ui, Key::Down, NONE);
+    key(&mut ui, Key::Down, NONE);
+    assert_eq!(caret(&ui), 16, "down on the last line: the end");
+
+    // a wrapped paragraph: down goes to the next visual line of the same paragraph
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, &"abcd ".repeat(30), "");
+    let b = ui.layout(a).unwrap().field.clone().unwrap();
+    let second = b.paragraphs[0].layout.lines[1].start;
+    key(&mut ui, Key::Right, NONE);
+    key(&mut ui, Key::Down, NONE);
+    assert_eq!(caret(&ui), second + 1);
+    key(&mut ui, Key::Up, NONE);
+    assert_eq!(caret(&ui), 1);
+}
+
+#[test]
+fn textarea_home_end_and_ctrl_home_end() {
+    let mut ui = Ui::with_threads(1);
+    let text = format!("{}\nend line", "abcd ".repeat(30));
+    let a = textarea(&mut ui, &text, "");
+    let b = ui.layout(a).unwrap().field.clone().unwrap();
+    let lines = b.paragraphs[0].layout.lines.clone();
+    key(&mut ui, Key::Down, NONE); // second visual line, x = 0
+    assert_eq!(caret(&ui), lines[1].start);
+    key(&mut ui, Key::Right, NONE);
+    key(&mut ui, Key::End, NONE);
+    assert_eq!(caret(&ui), lines[1].end - 1, "End on a wrapped line: before the space it wraps at");
+    key(&mut ui, Key::Home, NONE);
+    assert_eq!(caret(&ui), lines[1].start);
+    key(&mut ui, Key::End, CTRL);
+    assert_eq!(caret(&ui), text.len());
+    key(&mut ui, Key::Home, NONE);
+    assert_eq!(caret(&ui), text.len() - "end line".len(), "Home on a hard line: its start");
+    key(&mut ui, Key::End, NONE);
+    assert_eq!(caret(&ui), text.len());
+    key(&mut ui, Key::Home, CTRL);
+    assert_eq!(caret(&ui), 0);
+    // shift extends every move
+    key(&mut ui, Key::End, Modifiers { ctrl: true, shift: true, ..NONE });
+    assert_eq!(ui.selected_text().as_deref(), Some(text.as_str()));
+    key(&mut ui, Key::Home, SHIFT);
+    assert_eq!(ui.selected_text().as_deref(), Some(&text[..text.len() - "end line".len()]));
+}
+
+#[test]
+fn textarea_page_up_down_and_the_scroll_following_the_caret() {
+    let mut ui = Ui::with_threads(1);
+    let text: Vec<String> = (0..100).map(|i| format!("line {i}")).collect();
+    let text = text.join("\n");
+    let a = textarea(&mut ui, &text, "");
+    let line_of = |ui: &Ui| text[..caret(ui)].matches('\n').count();
+    ui.render(400, 300, 1.0);
+    assert_eq!(ui.scroll_offset(a), (0.0, 0.0));
+    key(&mut ui, Key::PageDown, NONE);
+    let page = line_of(&ui);
+    assert!((4..=6).contains(&page), "a page is about a view (6 lines): {page}");
+    ui.render(400, 300, 1.0);
+    let sy = ui.scroll_offset(a).1;
+    assert!(sy > 0.0, "the view moved with the page");
+    key(&mut ui, Key::PageDown, NONE);
+    assert_eq!(line_of(&ui), 2 * page);
+    key(&mut ui, Key::PageUp, SHIFT);
+    assert_eq!(line_of(&ui), page);
+    assert!(ui.selected_text().unwrap().contains(&format!("line {}", 2 * page - 1)));
+    key(&mut ui, Key::PageUp, NONE);
+    key(&mut ui, Key::PageUp, NONE);
+    assert_eq!(caret(&ui), 0);
+    ui.render(400, 300, 1.0);
+    assert_eq!(ui.scroll_offset(a).1, 0.0);
+
+    // the caret stays in view: at the end, the last line is the bottom line
+    key(&mut ui, Key::End, CTRL);
+    ui.render(400, 300, 1.0);
+    let l = ui.layout(a).unwrap();
+    let b = l.field.clone().unwrap();
+    let sy = ui.scroll_offset(a).1;
+    assert_eq!(sy, b.height - l.content.height, "scrolled to the bottom");
+    let (_, top, h) = b.caret(caret(&ui));
+    assert!(top >= sy && top + h <= sy + l.content.height);
+    // typing a new line keeps it in view (the scroll clamps to the new text)
+    key(&mut ui, Key::Enter, NONE);
+    ui.render(400, 300, 1.0);
+    assert!(ui.scroll_offset(a).1 > sy);
+
+    // the wheel scrolls without moving the caret, and the view does not jump back
+    let r = ui.layout(a).unwrap().rect;
+    ui.input(Input::PointerMove { x: r.x + 10.0, y: r.y + 10.0 });
+    let before = (caret(&ui), ui.scroll_offset(a).1);
+    ui.input(Input::Wheel { dx: 0.0, dy: -300.0 });
+    ui.render(400, 300, 1.0);
+    assert_eq!(caret(&ui), before.0);
+    assert_eq!(ui.scroll_offset(a).1, before.1 - 300.0);
+}
+
+#[test]
+fn textarea_word_moves_and_word_deletes() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "one two\nthree.four", "");
+    key(&mut ui, Key::Right, CTRL);
+    assert_eq!(caret(&ui), 3);
+    key(&mut ui, Key::Right, CTRL);
+    assert_eq!(caret(&ui), 7);
+    key(&mut ui, Key::Right, CTRL);
+    assert_eq!(caret(&ui), 13, "over the line break to the end of 'three'");
+    key(&mut ui, Key::Right, Modifiers { ctrl: true, shift: true, ..NONE });
+    assert_eq!(ui.selected_text().as_deref(), Some("."));
+    key(&mut ui, Key::Left, NONE);
+    assert_eq!(caret(&ui), 13, "Left collapses a selection to its start");
+    key(&mut ui, Key::Left, CTRL);
+    assert_eq!(caret(&ui), 8);
+    key(&mut ui, Key::Delete, CTRL);
+    assert_eq!(text_of(&ui, a), "one two\n.four");
+    key(&mut ui, Key::Backspace, CTRL);
+    assert_eq!(text_of(&ui, a), "one .four", "back over the line break and 'two'");
+    key(&mut ui, Key::Backspace, NONE);
+    key(&mut ui, Key::Delete, NONE);
+    assert_eq!(text_of(&ui, a), "onefour");
+}
+
+/// Press and release the primary button at (x, y) at time `t`.
+fn click_at(ui: &mut Ui, x: f32, y: f32, t: f64, mods: Modifiers) {
+    ui.set_time(t);
+    ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods });
+    ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
+}
+
+#[test]
+fn textarea_clicks_select_words_and_lines_and_drags_extend() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "alpha beta gamma\nsecond line here", "");
+    let c = ui.layout(a).unwrap().content;
+    let b = ui.layout(a).unwrap().field.clone().unwrap();
+    let x_of = |i: usize| c.x + b.caret(i).0;
+    let (y0, y1) = (c.y + 7.0, c.y + 22.0);
+    // one click: a caret; a second click soon after: the word; a third: the line
+    click_at(&mut ui, x_of(8), y0, 1.0, NONE);
+    assert_eq!(ui.selection(), Some((a, 8, 8)));
+    click_at(&mut ui, x_of(8), y0, 1.2, NONE);
+    assert_eq!(ui.selected_text().as_deref(), Some("beta"));
+    click_at(&mut ui, x_of(8), y0, 1.4, NONE);
+    assert_eq!(ui.selected_text().as_deref(), Some("alpha beta gamma"));
+    // too slow: a new single click
+    click_at(&mut ui, x_of(2), y0, 3.0, NONE);
+    assert_eq!(ui.selected_text(), None);
+    // shift+click extends from the caret
+    click_at(&mut ui, x_of(23), y1, 5.0, SHIFT);
+    assert_eq!(ui.selected_text().as_deref(), Some("pha beta gamma\nsecond"));
+
+    // a double click and a drag: whole words
+    click_at(&mut ui, x_of(8), y0, 7.0, NONE);
+    ui.set_time(7.1);
+    ui.input(Input::PointerDown { x: x_of(8), y: y0, button: PointerButton::Primary, mods: NONE });
+    ui.input(Input::PointerMove { x: x_of(19), y: y1 });
+    assert_eq!(ui.selected_text().as_deref(), Some("beta gamma\nsecond"));
+    ui.input(Input::PointerMove { x: x_of(1), y: y0 });
+    assert_eq!(ui.selected_text().as_deref(), Some("alpha beta"), "backwards: the first word stays selected");
+    ui.input(Input::PointerUp { x: x_of(1), y: y0, button: PointerButton::Primary });
+}
+
+#[test]
+fn textarea_drag_selection_scrolls_at_the_edges() {
+    let mut ui = Ui::with_threads(1);
+    let text: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+    let a = textarea(&mut ui, &text.join("\n"), "");
+    let c = ui.layout(a).unwrap().content;
+    ui.input(Input::PointerDown { x: c.x + 2.0, y: c.y + 2.0, button: PointerButton::Primary, mods: NONE });
+    // below the field: the view scrolls while the pointer stays there
+    ui.input(Input::PointerMove { x: c.x + 2.0, y: c.y + c.height + 30.0 });
+    ui.update(400.0, 300.0);
+    assert!(ui.is_animating(), "keeps frames coming while it scrolls");
+    let mut last = ui.scroll_offset(a).1;
+    for i in 1..=5 {
+        ui.set_time(i as f64 * 0.05);
+        ui.update(400.0, 300.0);
+        let sy = ui.scroll_offset(a).1;
+        assert!(sy > last, "step {i}: {sy} > {last}");
+        last = sy;
+    }
+    let (_, s, e) = ui.selection().unwrap();
+    assert_eq!(s, 0);
+    let (_, top, _) = ui.layout(a).unwrap().field.clone().unwrap().caret(e);
+    assert!(top >= last + c.height - 15.0, "the selection follows to the bottom of the view");
+    // back inside: it stops
+    ui.input(Input::PointerMove { x: c.x + 2.0, y: c.y + 20.0 });
+    ui.update(400.0, 300.0);
+    assert!(!ui.is_animating());
+    ui.set_time(1.0);
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.scroll_offset(a).1, last);
+    ui.input(Input::PointerUp { x: c.x + 2.0, y: c.y + 20.0, button: PointerButton::Primary });
+}
+
+#[test]
+fn textarea_tab_inserts_or_moves_the_focus() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "", "");
+    let root = ui.ctx.root().unwrap();
+    let next = ui.add(Some(root), "input", "width: 50").unwrap();
+    ui.update(400.0, 300.0);
+    ui.focus(Some(a));
+    key(&mut ui, Key::Tab, NONE);
+    assert_eq!(ui.focused(), Some(next), "without tab-inserts Tab moves on");
+    key(&mut ui, Key::Tab, SHIFT);
+    assert_eq!(ui.focused(), Some(a));
+    ui.set(a, "tab-inserts", true).unwrap();
+    ui.update(400.0, 300.0);
+    key(&mut ui, Key::Tab, NONE);
+    assert_eq!(text_of(&ui, a), "\t");
+    assert_eq!(ui.focused(), Some(a));
+    key(&mut ui, Key::Tab, SHIFT);
+    assert_eq!(ui.focused(), Some(next), "Shift+Tab still moves the focus");
+    ui.focus(Some(a));
+    key(&mut ui, Key::Escape, NONE);
+    key(&mut ui, Key::Tab, NONE);
+    assert_eq!(ui.focused(), Some(next), "after Escape, Tab leaves");
+}
+
+#[test]
+fn undo_merges_typing_runs_and_has_a_limit() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "", "");
+    let typ = |ui: &mut Ui, s: &str| {
+        for c in s.chars() {
+            ui.input(Input::Text(c.to_string()));
+        }
+    };
+    typ(&mut ui, "hello");
+    typ(&mut ui, " world");
+    key(&mut ui, Key::Enter, NONE);
+    typ(&mut ui, "next");
+    assert_eq!(text_of(&ui, a), "hello world\nnext");
+    let acts = key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(&*acts[0].name, "changed", "undo is an edit");
+    assert_eq!(text_of(&ui, a), "hello world\n");
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), "hello world");
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), "", "one run of typing is one step");
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), "", "nothing more to undo");
+    key(&mut ui, Key::Char('Z'), Modifiers { ctrl: true, shift: true, ..NONE });
+    assert_eq!(text_of(&ui, a), "hello world");
+    key(&mut ui, Key::Char('y'), CTRL);
+    assert_eq!(text_of(&ui, a), "hello world\n");
+    assert_eq!(caret(&ui), 12);
+
+    // a caret move starts a new step; so does a new kind of edit
+    key(&mut ui, Key::Char('y'), CTRL);
+    key(&mut ui, Key::Home, CTRL);
+    typ(&mut ui, ">> ");
+    key(&mut ui, Key::End, CTRL);
+    key(&mut ui, Key::Backspace, NONE);
+    key(&mut ui, Key::Backspace, NONE);
+    assert_eq!(text_of(&ui, a), ">> hello world\nne");
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), ">> hello world\nnext", "backspaces merge");
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), "hello world\nnext");
+    assert_eq!(caret(&ui), 0, "the caret goes back to where it was");
+    // undo restores a replaced selection
+    key(&mut ui, Key::Char('a'), CTRL);
+    typ(&mut ui, "X");
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(ui.selected_text().as_deref(), Some("hello world\nnext"));
+    // a new edit drops the redo steps
+    typ(&mut ui, "Y");
+    key(&mut ui, Key::Char('y'), CTRL);
+    assert_eq!(text_of(&ui, a), "Y");
+
+    // the app sets the text: the old history no longer fits
+    ui.set(a, "text", "from the app").unwrap();
+    key(&mut ui, Key::Char('z'), CTRL);
+    assert_eq!(text_of(&ui, a), "from the app");
+
+    // the limit: separate steps past it are forgotten
+    ui.set(a, "text", "").unwrap();
+    ui.focus(Some(a));
+    for _ in 0..600 {
+        key(&mut ui, Key::Enter, NONE);
+    }
+    for _ in 0..600 {
+        key(&mut ui, Key::Char('z'), CTRL);
+    }
+    assert_eq!(text_of(&ui, a), "\n".repeat(100));
+}
+
+#[test]
+fn textarea_preedit_sits_at_the_caret_on_any_line() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "one\ntwo\nthree", "");
+    key(&mut ui, Key::Down, NONE);
+    key(&mut ui, Key::Down, NONE);
+    key(&mut ui, Key::Right, NONE); // "t|hree"
+    ui.input(Input::ImePreedit("ab".into()));
+    ui.render(400, 300, 1.0);
+    assert_eq!(text_of(&ui, a), "one\ntwo\nthree", "not typed yet");
+    let l = ui.layout(a).unwrap();
+    let b = l.field.clone().unwrap();
+    assert_eq!(b.paragraphs.len(), 3);
+    assert_eq!(b.paragraphs[2].layout.text_len, "tabhree".len(), "shown on the caret's line");
+    let ime = ui.ime_area().unwrap();
+    assert_eq!(ime.y, l.content.y + 30.0, "the candidate window goes to the third line");
+    assert!(ime.x > l.content.x + b.caret(10).0, "after the composition");
+    ui.input(Input::Text("AB".into()));
+    assert_eq!(text_of(&ui, a), "one\ntwo\ntABhree");
+    assert_eq!(caret(&ui), 11);
+}
+
+#[test]
+fn textarea_is_a_multi_line_textbox() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "hi\nthere", "");
+    ui.set(a, "label", "Notes").unwrap();
+    let root = ui.ctx.root().unwrap();
+    ui.add(Some(root), "input", "width: 50").unwrap();
+    ui.update(400.0, 300.0);
+    let d = ui.dump_accessibility();
+    assert!(d.contains("textbox \"Notes\" value=\"hi\\nthere\" multiline"), "{d}");
+    assert_eq!(d.matches("multiline").count(), 1, "an input is one line: {d}");
+}
+
+#[test]
+fn textarea_selection_paints_line_by_line_to_the_edge() {
+    let mut ui = Ui::with_threads(1);
+    let a = textarea(&mut ui, "ab\n\nabcdef\nab", "");
+    key(&mut ui, Key::Right, NONE);
+    key(&mut ui, Key::Down, SHIFT);
+    key(&mut ui, Key::Down, SHIFT);
+    key(&mut ui, Key::Right, SHIFT);
+    assert_eq!(ui.selected_text().as_deref(), Some("b\n\nab"));
+    let s = ui.render(400, 300, 1.0);
+    let c = ui.layout(a).unwrap().content;
+    let px = |x: f32, line: f32| s.pixel((c.x + x) as u32, (c.y + line * 15.0 + 7.0) as u32) & 0xFF;
+    let selected = |v: u32| v > 0x20 && v < 0xA0;
+    assert!(selected(px(c.width - 3.0, 0.0)), "the first line's end reaches the edge: {:x}", px(c.width - 3.0, 0.0));
+    assert!(selected(px(c.width - 3.0, 1.0)), "so does the empty line");
+    assert!(!selected(px(c.width - 3.0, 2.0)), "the last selected line stops at the caret");
+    assert!(!selected(px(c.width - 3.0, 3.0)));
+    assert!(!selected(px(1.0, 0.0)), "before the selection start");
+}
+
+#[test]
+fn textarea_edit_lays_out_only_the_changed_paragraph() {
+    let mut ui = Ui::with_threads(1);
+    let text: Vec<String> = (0..100).map(|i| format!("paragraph {i}")).collect();
+    let a = textarea(&mut ui, &text.join("\n"), "");
+    let before = ui.layout(a).unwrap().field.clone().unwrap();
+    key(&mut ui, Key::Home, CTRL);
+    for _ in 0..50 {
+        key(&mut ui, Key::Down, NONE);
+    }
+    ui.input(Input::Text("new\nlines ".into()));
+    ui.update(400.0, 300.0);
+    let after = ui.layout(a).unwrap().field.clone().unwrap();
+    assert_eq!(after.paragraphs.len(), 101);
+    let same = |i: usize, j: usize| std::sync::Arc::ptr_eq(&before.paragraphs[i].layout, &after.paragraphs[j].layout);
+    assert!((0..50).all(|i| same(i, i)), "before the edit: kept");
+    assert!((51..100).all(|i| same(i, i + 1)), "after the edit: kept, moved down");
+    assert!(!same(50, 50) && !same(50, 51));
+    assert_eq!(after.paragraphs[52].start, before.paragraphs[51].start + "new\nlines ".len());
+    assert_eq!(after.text_len, text_of(&ui, a).len());
+    let full: Vec<String> = text_of(&ui, a).split('\n').map(String::from).collect();
+    assert_eq!(full[50], "new");
+    assert_eq!(full[51], "lines paragraph 50");
+}
+
+#[test]
+fn state_changes_restyle_only_what_rules_can_affect_but_still_apply() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet(
+        "a",
+        ".panel { padding: 0 } .b { height: 20; background-color: #000000 } .b:active { background-color: #ff0000 }
+         .panel:active .label { background-color: #00ff00 } .label { height: 10 }",
+    )
+    .unwrap();
+    let root = ui
+        .load_markup(r#"<box style="flex-direction: column"><box class="panel" style="flex-direction: column"><box class="b" id="b"/><box class="label" id="l"/></box></box>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.render(100, 100, 1.0);
+    ui.input(Input::PointerMove { x: 5.0, y: 5.0 });
+    ui.input(Input::PointerDown { x: 5.0, y: 5.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    let s = ui.render(100, 100, 1.0);
+    // the pressed button and a rule on an ancestor's state both apply
+    assert_eq!(s.pixel(5, 5), 0xFFFF_0000, ".b:active");
+    assert_eq!(s.pixel(5, 25), 0xFF00_FF00, ".panel:active .label");
+    ui.input(Input::PointerUp { x: 5.0, y: 5.0, button: PointerButton::Primary });
+    let s = ui.render(100, 100, 1.0);
+    assert_eq!(s.pixel(5, 5), 0xFF00_0000);
+    assert_ne!(s.pixel(5, 25), 0xFF00_FF00);
+}
+
+#[test]
+fn setting_the_text_of_the_edited_field_keeps_the_caret_inside() {
+    for tag in ["input", "textarea"] {
+        let mut ui = Ui::new();
+        let root = ui.load_markup(&format!(r#"<box><{tag} id="f" style="width: 100; height: 40"/></box>"#)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(200.0, 100.0);
+        let f = ui.find("f").unwrap();
+        ui.focus(Some(f));
+        ui.input(Input::Text("hello".into()));
+        // the app clears the field while the user is typing in it
+        ui.set(f, atoms::TEXT, "").unwrap();
+        ui.input(Input::Text("again".into()));
+        assert_eq!(ui.get(f, atoms::TEXT).unwrap().as_str(), Some("again"), "{tag}");
+        // and shortens it
+        ui.set(f, atoms::TEXT, "ab").unwrap();
+        ui.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+        assert_eq!(ui.get(f, atoms::TEXT).unwrap().as_str(), Some("a"), "{tag}");
+        ui.update(200.0, 100.0);
+        ui.render(200, 100, 1.0);
+    }
+}
+
+#[test]
+fn css_variables_can_be_read_by_code() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let child = ui.add(Some(root), "box", "").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_stylesheet("theme", ":root { --base: #102030; --accent: var(--base) } box box { --local: 4 }").unwrap();
+    assert_eq!(ui.css_var(child, "--accent"), None); // no update yet
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.css_var(root, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--local"), Some("4"));
+    assert_eq!(ui.css_var(root, "--local"), None);
+    assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
 }

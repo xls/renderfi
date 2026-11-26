@@ -220,10 +220,19 @@ impl Context {
     /// Register a type derived from `base` that changes only some property
     /// defaults (kinds, flags and docs are copied from the base).
     pub fn derive_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)]) -> Result<TypeId, Error> {
+        self.add_type(name, base, doc, defaults, Vec::new())
+    }
+
+    /// Register a type derived from `base` with new properties (`props`)
+    /// and new defaults for properties of the base (`defaults`: handlers,
+    /// role, cursor, styles...). This is how widgets are made: markup can
+    /// use the type by name, CSS can still change every default, and the
+    /// engine reads type defaults everywhere.
+    pub fn add_type(&mut self, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], mut props: Vec<crate::types::PropDesc>) -> Result<TypeId, Error> {
         let base_atom = self.intern(base);
         let base_ty = self.registry.find(base_atom).ok_or(Error::UnknownType)?;
         let info = self.registry.get(base_ty).ok_or(Error::UnknownType)?.clone();
-        let mut props = Vec::with_capacity(defaults.len());
+        props.reserve(defaults.len());
         for (prop, value) in defaults {
             let p = info.property(self.intern(prop)).ok_or(Error::UnknownProperty)?;
             props.push(crate::types::PropDesc {

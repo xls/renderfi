@@ -19,7 +19,6 @@ use renderfi::{Action, Atom, Error, Input, Length, NodeId, Rect, Ui, atoms};
 use rf_widgets::Widgets;
 use rf_widgets::tree::{self, find_class, inside, screen_rect};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// What the right side shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,9 +47,6 @@ pub enum Event {
     ViewChanged,
     ModeChanged(Mode),
 }
-
-/// Makes the names of drawings and images different for every view.
-static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 /// The fewest frames the view can show (the deepest zoom).
 const MIN_SPAN: f64 = 10.0;
@@ -140,7 +136,9 @@ impl TimelineView {
     /// Build the timeline inside `node` (a `<timeline>` from markup, or
     /// any empty box) and show `model`. Call [`crate::register`] before.
     pub fn new(ui: &mut Ui, widgets: &Widgets, node: NodeId, model: &Timeline) -> Result<TimelineView, Error> {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        // the node's number makes the names of this view's drawings, images
+        // and ids different from those of other timelines in the same UI
+        let id = node.index().unwrap_or(0) as u32;
         // the splitter finds the left side by id
         let markup = SKELETON.replace("{id}", &id.to_string());
         let inner = ui.load_markup(&markup).map_err(|_| Error::InvalidArgument("the timeline markup does not load: call rf_widgets::register and rf_timeline::register first"))?;

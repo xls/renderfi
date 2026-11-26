@@ -21,9 +21,12 @@ mod animate;
 mod builder;
 mod data;
 mod edit;
+mod textfield;
 mod frame;
 mod input;
+mod images;
 mod markup;
+mod targets;
 mod vectors;
 
 pub use access::AccessNode;
@@ -37,7 +40,10 @@ pub use rf_core::{
 };
 pub use rf_markup::Diagnostic;
 pub use rf_render::{DisplayList, FatmapRenderer, Image, Rect, Surface};
-pub use rf_text::{Font, FontCollection, FontId};
+pub use rf_text::{Font, FontCollection, FontId, TextBlock};
+pub use rf_render::gpu::TargetJob;
+/// Image decoders: implement [`rf_image::DecoderProvider`] to add formats.
+pub use rf_image;
 pub use vectors::VectorImage;
 
 use std::collections::HashMap;
@@ -69,6 +75,10 @@ pub struct Ui {
     vectors: vectors::VectorStore,
     /// App images by name (set_image).
     images: HashMap<String, std::sync::Arc<rf_render::Image>>,
+    /// Display lists waiting to be drawn into render targets (targets.rs).
+    target_jobs: Vec<TargetJob>,
+    /// Image decoders and async loads (load_image).
+    loader: images::Loader,
     /// Canvas drawings by name (set_drawing).
     drawings: HashMap<String, canvas::Prepared>,
     data: data::DataStore,
@@ -103,6 +113,8 @@ impl Ui {
             input: input::InputState::default(),
             vectors: vectors::VectorStore::default(),
             images: HashMap::new(),
+            target_jobs: Vec::new(),
+            loader: images::Loader::default(),
             drawings: HashMap::new(),
             data: data::DataStore::default(),
             built: builder::Built::default(),
@@ -338,6 +350,7 @@ impl Ui {
     /// 0xAARRGGBB, `width * height` values. Updating keeps the image's id,
     /// so backends upload only what changed (a 3D view can update every frame).
     pub fn set_image(&mut self, name: &str, width: u32, height: u32, pixels: Vec<u32>) {
+        self.loader.forget(name);
         let img = match self.images.get(name) {
             Some(old) => old.next(width, height, pixels),
             None => rf_render::Image::new(width, height, pixels),
@@ -367,6 +380,7 @@ impl Ui {
     }
 
     pub fn remove_image(&mut self, name: &str) {
+        self.loader.forget(name);
         if self.images.remove(name).is_some() {
             self.frame.invalidate();
         }
@@ -408,6 +422,7 @@ impl Ui {
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
         self.ctx.apply_pending();
         self.apply_sent_data();
+        self.apply_loaded_images();
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -424,6 +439,7 @@ impl Ui {
         if self.sync_virtual() {
             return self.update(width, height);
         }
+        self.edit_autoscroll();
         stats
     }
 
@@ -449,14 +465,22 @@ impl Ui {
         self.is_animating() || self.rendered != Some(self.frame.paint_state(&self.ctx))
     }
 
-    /// True while a transition runs: draw another frame soon.
+    /// True while a transition runs or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
-        self.frame.is_animating()
+        self.frame.is_animating() || self.input.autoscroll.is_some()
     }
 
     /// Layout of a node from the last update (absolute border box, not scrolled).
     pub fn layout(&self, node: NodeId) -> Option<&NodeLayout> {
         self.frame.layout(node)
+    }
+
+    /// The value of the CSS custom property `name` (like `"--accent"`) in
+    /// effect at `node`, as written in the stylesheet, after the last
+    /// update. For code that draws with theme colors (canvas drawings,
+    /// terminal palettes); `Ui::context().convert` turns it into a typed value.
+    pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
+        self.frame.css_var(node, name)
     }
 
     /// Display list of the last update.
@@ -468,7 +492,7 @@ impl Ui {
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
-        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x, preedit: self.input.preedit.len() })
+        self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len() })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
@@ -500,6 +524,9 @@ impl Ui {
         let threads = self.threads;
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
         self.set_pixel_scale(scale);
+        if !self.target_jobs.is_empty() {
+            self.run_target_jobs(&mut renderer);
+        }
         let (dl, fonts) = self.prepare_frame(w, h);
         renderer.render(dl, fonts, target, scale, 0xFF00_0000);
         self.frame.stats.render_micros = renderer.stats().micros;

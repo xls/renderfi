@@ -40,6 +40,7 @@ RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO = 1
 RF_STRUCTURE_TYPE_TYPE_INFO = 2
 RF_STRUCTURE_TYPE_PROPERTY_INFO = 3
 RF_STRUCTURE_TYPE_RENDER_TO_PNG_INFO = 4
+RF_STRUCTURE_TYPE_TYPE_CREATE_INFO = 5
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -68,7 +69,7 @@ RF_KEY_HOME = 11
 RF_KEY_END = 12
 RF_KEY_PAGE_UP = 13
 RF_KEY_PAGE_DOWN = 14
-RF_KEY_F1 = 15
+RF_KEY_FUNCTION = 15
 
 RfModifierFlags = ctypes.c_uint32
 RF_MODIFIER_SHIFT_BIT = 1
@@ -203,6 +204,39 @@ class RfField(ctypes.Structure):
     ]
 
 
+class RfPropertyDesc(ctypes.Structure):
+    """A new property of a type made with rfRegisterType."""
+    _fields_ = [
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("valueType", RfValueType),
+        ("flags", RfPropertyFlags),
+        ("defaultValue", RfValue),
+        ("keywords", ctypes.POINTER(ctypes.c_char)),
+        ("keywordsLength", ctypes.c_size_t),
+        ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("docLength", ctypes.c_size_t),
+    ]
+
+
+class RfTypeCreateInfo(ctypes.Structure):
+    """A new node type for markup (a widget): new properties plus new defaults for the base type's properties."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("name", ctypes.POINTER(ctypes.c_char)),
+        ("nameLength", ctypes.c_size_t),
+        ("base", ctypes.POINTER(ctypes.c_char)),
+        ("baseLength", ctypes.c_size_t),
+        ("doc", ctypes.POINTER(ctypes.c_char)),
+        ("docLength", ctypes.c_size_t),
+        ("pProperties", ctypes.POINTER(RfPropertyDesc)),
+        ("propertyCount", ctypes.c_uint32),
+        ("pDefaults", ctypes.POINTER(RfField)),
+        ("defaultCount", ctypes.c_uint32),
+    ]
+
+
 class RfRow(ctypes.Structure):
     """One row of a data list: a key unique in the list, and its fields."""
     _fields_ = [
@@ -272,6 +306,7 @@ _SIGNATURES = {
     "rfIntern": (RfAtom, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfGetAtomName": (RfResult, [RfContext, RfAtom, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfEnumerateTypes": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(RfTypeId)]),
+    "rfRegisterType": (RfResult, [RfContext, ctypes.POINTER(RfTypeCreateInfo), ctypes.POINTER(RfTypeId)]),
     "rfFindType": (RfResult, [RfContext, RfAtom, ctypes.POINTER(RfTypeId)]),
     "rfGetTypeInfo": (RfResult, [RfContext, RfTypeId, ctypes.POINTER(RfTypeInfo)]),
     "rfGetPropertyInfo": (RfResult, [RfContext, RfTypeId, ctypes.c_uint32, ctypes.POINTER(RfPropertyInfo)]),
@@ -293,6 +328,11 @@ _SIGNATURES = {
     "rfSetLanguageText": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
+    "rfCreateTarget": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]),
+    "rfResizeTarget": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]),
+    "rfDestroyTarget": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfRenderNodeToTarget": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfNode, ctypes.c_float, ctypes.c_uint32]),
+    "rfLoadImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
     "rfSetDrawing": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfDrawCommand), ctypes.c_size_t]),
     "rfSetData": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfValue)]),
     "rfSetList": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfRow), ctypes.c_uint32]),

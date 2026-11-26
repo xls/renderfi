@@ -16,6 +16,11 @@
 //!   (this crate does not depend on rf-platform), then
 //!   [`VulkanRenderer::present`] draws and shows a frame.
 //!
+//! - Render targets: named textures an image node shows, filled by a display
+//!   list, by the built-in 3D pipeline or by app code with raw Vulkan
+//!   handles (`targets.rs`, `mesh3d.rs`; the API is
+//!   [`rf_render::gpu::RenderTargets`]).
+//!
 //! Set `RF_VULKAN_VALIDATION=1` to turn on `VK_LAYER_KHRONOS_validation` (when
 //! it is installed) and print its messages to stderr.
 //!
@@ -30,9 +35,10 @@ mod vk;
 
 pub use gpu::Error;
 pub use swapchain::SwapchainTarget;
+pub use targets::{TargetPass, TargetRenderer};
 
 use gpu::{COLOR_LAYERS, Gpu, HostBuffer, Image, check};
-use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, as_bytes};
+use rf_render::gpu::{BuildStats, Builder, BuilderOptions, Clip, Instance, NO_PAGE, PageFormat, TARGET_PAGE, as_bytes};
 use rf_render::{DisplayList, Surface};
 use rf_text::FontCollection;
 use std::ffi::c_void;
@@ -58,6 +64,10 @@ macro_rules! include_spirv {
         &WORDS.0
     }};
 }
+// after the macro, which they use
+mod mesh3d;
+mod targets;
+
 static VERTEX_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.vert.spv");
 static FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.frag.spv");
 
@@ -81,6 +91,9 @@ pub struct FrameStats {
     pub buffer_bytes: usize,
     /// Bytes of atlas texels uploaded (0 in a steady frame).
     pub atlas_bytes: usize,
+    /// Render targets filled by a scene or a custom renderer in this frame
+    /// (0 when no shown target was dirty).
+    pub target_fills: usize,
     /// CPU time to upload buffers and atlas regions and to record the draw
     /// calls, without `build.micros`.
     pub record_micros: u128,
@@ -154,6 +167,7 @@ pub struct VulkanRenderer {
     /// Bound for batches that use no page of a format: R8 then BGRA8.
     dummies: Vec<PageTexture>,
     offscreen: Option<Offscreen>,
+    targets: targets::Targets,
     stats: FrameStats,
 }
 
@@ -183,6 +197,7 @@ impl VulkanRenderer {
             pages: Vec::new(),
             dummies: Vec::new(),
             offscreen: None,
+            targets: targets::Targets::default(),
             stats: FrameStats::default(),
         };
         r.init()?;
@@ -238,7 +253,7 @@ impl VulkanRenderer {
             };
             check("vkCreatePipelineLayout", (f.vkCreatePipelineLayout)(device, &info, null(), &mut self.pipeline_layout))?;
 
-            let page_sets = MAX_PAGE_TEXTURES + 2; // pages and the two dummies
+            let page_sets = MAX_PAGE_TEXTURES + 2 + targets::MAX_TARGETS; // pages, the two dummies, render targets
             let sizes = [
                 VkDescriptorPoolSize { r#type: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount: FRAMES_IN_FLIGHT as u32 },
                 VkDescriptorPoolSize { r#type: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount: page_sets },
@@ -419,9 +434,14 @@ impl VulkanRenderer {
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
         let t0 = Instant::now();
+        let shows_targets = !self.builder.targets().is_empty();
+        if shows_targets {
+            self.prepare_targets()?;
+        }
         let begin = VkCommandBufferBeginInfo { flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, ..Default::default() };
         check("vkBeginCommandBuffer", unsafe { (f.vkBeginCommandBuffer)(cmd, &begin) })?;
         let atlas_bytes = self.upload_atlas(slot)?;
+        let target_fills = if shows_targets { self.fill_targets(slot, cmd, target.image)? } else { 0 };
 
         // The frame borrows the builder; it was built above, so this is only a view.
         let frame = self.builder.frame();
@@ -457,7 +477,11 @@ impl VulkanRenderer {
             VkRenderingInfo { renderArea: area, layerCount: 1, colorAttachmentCount: 1, pColorAttachments: &attachment, ..Default::default() };
         let viewport = VkViewport { x: 0.0, y: 0.0, width: target.width as f32, height: target.height as f32, minDepth: 0.0, maxDepth: 1.0 };
         let size = [target.width as f32, target.height as f32];
-        let page_set = |page: u32, dummy: usize| if page == NO_PAGE { self.dummies[dummy].set } else { self.pages[page as usize].set };
+        let page_set = |page: u32, dummy: usize| match page {
+            NO_PAGE => self.dummies[dummy].set,
+            p if p & TARGET_PAGE != 0 => self.targets.frame_sets[(p & !TARGET_PAGE) as usize],
+            p => self.pages[p as usize].set,
+        };
         unsafe {
             gpu.transition(cmd, target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             (f.vkCmdBeginRendering)(cmd, &rendering);
@@ -480,6 +504,7 @@ impl VulkanRenderer {
             draws: frame.batches.iter().filter(|b| b.count > 0).count(),
             buffer_bytes: instances.len() + clips.len(),
             atlas_bytes,
+            target_fills,
             record_micros: t0.elapsed().as_micros(),
             ..FrameStats::default()
         };
@@ -716,6 +741,7 @@ impl Drop for VulkanRenderer {
                 gpu.destroy_image(&o.image);
                 gpu.destroy_host_buffer(&mut o.readback);
             }
+            self.targets.destroy(&gpu);
             for s in &mut self.slots {
                 (f.vkDestroyFence)(device, s.fence, null());
                 for buffer in [&mut s.instances, &mut s.clips, &mut s.staging] {

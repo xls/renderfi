@@ -125,6 +125,10 @@ unsafe extern "C" {
     pub fn fm3d_set_depth_test(ctx: *mut fm3d_ctx, func: c_int, write: c_int);
     pub fn fm3d_clear_color(ctx: *mut fm3d_ctx, c: fm_color);
     pub fn fm3d_clear_depth(ctx: *mut fm3d_ctx, depth: f32);
+    /// 1 (off), 4 or 8 samples per pixel.
+    pub fn fm3d_set_msaa(ctx: *mut fm3d_ctx, samples: c_int);
+    /// Finish drawing; resolves MSAA samples into the color target.
+    pub fn fm3d_flush(ctx: *mut fm3d_ctx);
     pub fn fm3d_draw_indexed(ctx: *mut fm3d_ctx, v: *const fm3d_vertex, vertex_count: c_int, indices: *const u32, index_count: c_int);
 
     pub fn fm2d_create(target: *mut fm_surface) -> *mut fm2d_ctx;

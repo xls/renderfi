@@ -1,0 +1,39 @@
+//! vterm without a window: feed canned program output and write PNGs.
+//!
+//!   cargo run --release -p vterm --example headless
+//!
+//! Writes out/vterm-vim.png (a vim-like program on the alternate screen)
+//! and out/vterm.png (the shell session after leaving it, with a selection).
+
+use renderfi::Ui;
+use rf_term::selection::{Point, Selection};
+use vterm::{Vterm, demo};
+
+fn main() {
+    let (w, h, scale) = (1000u32, 600u32, 1.0f32);
+    let mut ui = Ui::with_threads(0);
+    let fonts = vterm::add_fallback_fonts(&mut ui);
+    println!("fallback fonts: {fonts:?}");
+    let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
+    let (cols, rows) = vt.size();
+    println!("{cols}x{rows} cells, cell {:?}", vt.view.metrics());
+    std::fs::create_dir_all("out").expect("out/");
+
+    vt.feed(&demo::shell_session());
+    vt.feed(&demo::vim_screen(cols, rows));
+    vt.sync(&mut ui);
+    ui.render_to_png("out/vterm-vim.png".as_ref(), w, h, scale).expect("write png");
+
+    vt.feed(&demo::vim_exit());
+    // select from "Cargo.toml" to the end of the next line
+    let n = vt.term.screen.line_number(1);
+    vt.selection = Some(Selection { anchor: Point { line: n, col: 39 }, head: Point { line: n + 1, col: 20 } });
+    let stats = vt.sync(&mut ui);
+    let st = ui.render_to_png("out/vterm.png".as_ref(), w, h, scale).expect("write png");
+    println!("selected: {:?}", vt.selected_text());
+    println!("rows changed {}, layout {} us, display list {} us, render {} us", stats.rows_changed, st.layout_micros, st.display_list_micros, st.render_micros);
+    for warning in ui.take_warnings() {
+        eprintln!("warning: {warning}");
+    }
+    println!("wrote out/vterm.png and out/vterm-vim.png");
+}

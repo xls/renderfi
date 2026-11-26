@@ -75,21 +75,21 @@
           <dock-panel id="viewport" class="views" title="Viewport" title-key="panel.viewport">
             <box class="views-row">
               <box class="view" id="view-top" on-click="view.focus" on-press="view.press">
-                <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+                <image class="view-3d" id="view-top-3d" src="view-top-3d" fit="fill"/>
                 <box class="view-title"><text class="name">Top</text><text class="mode">Orthographic</text></box>
               </box>
               <box class="view" id="view-front" on-click="view.focus" on-press="view.press">
-                <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+                <image class="view-3d" id="view-front-3d" src="view-front-3d" fit="fill"/>
                 <box class="view-title"><text class="name">Front</text><text class="mode">Orthographic</text></box>
               </box>
             </box>
             <box class="views-row">
               <box class="view" id="view-right" on-click="view.focus" on-press="view.press">
-                <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+                <image class="view-3d" id="view-right-3d" src="view-right-3d" fit="fill"/>
                 <box class="view-title"><text class="name">Right</text><text class="mode">Orthographic</text></box>
               </box>
-              <box class="view active" id="view-persp" on-click="view.focus" on-press="view.press">
-                <box class="axis-x"/><box class="axis-y"/><box class="object"/>
+              <box class="view active" id="view-persp" on-click="view.focus" on-press="view.press" on-drag="view.drag">
+                <image class="view-3d" id="view-persp-3d" src="view-persp-3d" fit="fill"/>
                 <box class="view-title"><text class="name">Perspective</text><text class="mode">User Persp · Solid</text></box>
               </box>
             </box>
@@ -100,12 +100,10 @@
           <dock-area size="210">
             <dock-panel id="outliner" class="outliner" title="Outliner" title-key="panel.outliner">
               <input class="search" placeholder="Search…" placeholder-key="outliner.search" on-change="outliner.filter"/>
-              <box class="row" on-click="select"><text>Scene Collection</text></box>
-              <box class="row depth-1" on-click="select"><text>Camera</text></box>
-              <box class="row depth-1" on-click="select"><text>Light</text></box>
-              <box class="row depth-1 selected" on-click="select"><text>Cube</text></box>
-              <box class="row depth-2" on-click="select"><text>Bevel modifier</text></box>
-              <box class="row depth-1" on-click="select"><text>Suzanne</text></box>
+              <!-- the items come from a TreeModel the app sets (rf-widgets tree-view) -->
+              <tree-view id="outliner-tree" class="outliner-tree" row-height="20" indent="14" label-key="panel.outliner"
+                         on-change="outliner.select" on-move="outliner.move" on-rename="outliner.rename"
+                         on-toggle="outliner.toggle" on-context-menu="outliner.menu"/>
             </dock-panel>
           </dock-area>
 
@@ -172,6 +170,15 @@
     <menu-item on-click="add.camera" text-key="add.camera">Camera</menu-item>
     <menu-separator/>
     <menu-item on-click="object.delete" shortcut="X" text-key="object.delete">Delete</menu-item>
+  </context-menu>
+
+  <!-- Right-click in the outliner opens this menu. -->
+  <context-menu id="outliner-menu">
+    <menu-item on-click="outliner.rename-item" shortcut="F2" text-key="outliner.rename">Rename</menu-item>
+    <menu-item on-click="outliner.expand-all" text-key="outliner.expand">Expand All</menu-item>
+    <menu-item on-click="outliner.collapse-all" text-key="outliner.collapse">Collapse All</menu-item>
+    <menu-separator/>
+    <menu-item on-click="outliner.delete" text-key="outliner.delete">Delete</menu-item>
   </context-menu>
 
   <box class="statusbar">

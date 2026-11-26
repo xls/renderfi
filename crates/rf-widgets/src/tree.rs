@@ -3,7 +3,7 @@
 //! positions. They use only the public renderfi API, so widget crates
 //! outside this one (like rf-timeline) use them too.
 
-use renderfi::{Atom, Context, Error, Kind, NodeId, PropDesc, Rect, TypeDesc, TypeId, Ui, Value, atoms};
+use renderfi::{Atom, Context, Error, Kind, NodeId, PropDesc, Rect, TypeId, Ui, Value, atoms};
 
 pub fn parent(ui: &Ui, node: NodeId) -> Option<NodeId> {
     ui.context().node(node)?.parent
@@ -109,13 +109,9 @@ pub fn prop(name: &str, kind: Kind, default: impl Into<Value>, doc: &str) -> Pro
 /// change them. The engine reads type defaults everywhere (cursor, role,
 /// handlers, ...), so a widget sets them once here, not on every node.
 /// `props` are new properties.
-pub fn add_type(ctx: &mut Context, name: &str, base: &str, doc: &str, defaults: &[(&str, &str)], mut props: Vec<PropDesc>) -> Result<TypeId, Error> {
-    let base_info = ctx.registry().find(ctx.intern(base)).and_then(|t| ctx.registry().get(t)).ok_or(Error::UnknownType)?.clone();
-    for &(prop, value) in defaults {
-        let p = base_info.property(ctx.intern(prop)).ok_or(Error::UnknownProperty)?;
-        props.push(PropDesc { name: prop.into(), kind: p.kind.clone(), default: value.into(), flags: p.flags, doc: p.doc.to_string() });
-    }
-    ctx.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
+pub fn add_type(ctx: &mut Context, name: &str, base: &str, doc: &str, defaults: &[(&str, &str)], props: Vec<PropDesc>) -> Result<TypeId, Error> {
+    let defaults: Vec<(&str, Value)> = defaults.iter().map(|&(p, v)| (p, Value::from(v))).collect();
+    ctx.add_type(name, base, doc, &defaults, props)
 }
 
 /// Look up a type id by name.

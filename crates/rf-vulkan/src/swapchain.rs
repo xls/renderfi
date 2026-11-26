@@ -50,7 +50,7 @@ impl VulkanRenderer {
         let info = VkWaylandSurfaceCreateInfoKHR { display, surface, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateWaylandSurfaceKHR", unsafe { (fns.vkCreateWaylandSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
-        self.create_target(handle)
+        self.create_window_target(handle)
     }
 
     /// A target for an X11 window. `display` is the Xlib `Display*` and
@@ -61,11 +61,11 @@ impl VulkanRenderer {
         let info = VkXlibSurfaceCreateInfoKHR { dpy: display, window, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateXlibSurfaceKHR", unsafe { (fns.vkCreateXlibSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
-        self.create_target(handle)
+        self.create_window_target(handle)
     }
 
     /// Shared by all window systems: check the surface and pick its format.
-    fn create_target(&mut self, surface: VkSurfaceKHR) -> Result<SwapchainTarget, Error> {
+    fn create_window_target(&mut self, surface: VkSurfaceKHR) -> Result<SwapchainTarget, Error> {
         let gpu = self.gpu.clone();
         // From here the target owns the surface and frees it on drop.
         let mut target = SwapchainTarget {

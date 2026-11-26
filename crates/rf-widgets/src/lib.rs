@@ -9,11 +9,12 @@
 //!   (Blender / VS Code style).
 //! - [`Widgets`]: form and editor widgets: [`select`], [`menu`]s and
 //!   context menus, [`check`]box and toggle, [`slider`], [`number`] field
-//!   (Blender style), [`color`] picker, tooltips and `button`.
+//!   (Blender style), [`color`] picker, tooltips and `button`, and the
+//!   [`tree_view`] outliner (100,000 items stay fast).
 //!   See the [`widgets`] module for how to use them.
 
 pub mod dock;
 pub mod tree;
 pub mod widgets;
 
-pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, ruler, select, shortcut, slider, snap};
+pub use widgets::{ACTION_PREFIX, STYLE, TOOLTIP_DELAY, Widgets, check, color, menu, number, register, ruler, select, shortcut, slider, snap, tree_view};

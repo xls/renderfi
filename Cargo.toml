@@ -15,8 +15,12 @@ members = [
     "crates/rf-markup",
     "crates/rf-platform",
     "crates/rf-svg",
+    "crates/rf-image",
     "crates/rf-vulkan",
+    "crates/rf-term",
+    "crates/rf-app",
     "apps/modeler",
+    "apps/vterm",
 ]
 
 [workspace.package]

@@ -259,6 +259,8 @@ impl FatmapRenderer {
                         fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
                     }
                     Cmd::PopClip => fm::fm2d_restore(ctx),
+                    // a render target without CPU pixels: only a GPU can show it
+                    Cmd::Image { image, .. } if image.pixels.is_empty() => {}
                     Cmd::Image { rect, image } => {
                         let frame = self.frame;
                         let entry = self.images.entry(image.id()).or_insert_with(|| (0, Surface::new(image.width.max(1), image.height.max(1)), frame));
