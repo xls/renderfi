@@ -832,7 +832,10 @@ impl TreeView {
         }
         // what screen readers hear
         ui.set(row, tn.level, depth as i64 + 1)?;
-        ui.set(row, tn.row_index, index as i64)?;
+        if !self.columns.is_empty() {
+            // a tree table: the row's place among all rows
+            ui.set(row, tn.row_index, index as i64)?;
+        }
         ui.set(row, tn.expanded, if leaf { atoms::NONE } else if open { tn.yes } else { tn.no })?;
         ui.set(row, tn.selected, item.selected())?;
         slot.shown = Some(Shown { index, id, depth, state, flags: item.flags, icon: item.icon.clone(), label: item.label.clone(), renaming });

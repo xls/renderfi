@@ -110,6 +110,10 @@ impl Settings {
     }
 }
 
+/// What screen readers were last given of the screen: its version, the
+/// view offset and the cursor.
+type AccessSeen = (u64, usize, Option<(usize, usize)>);
+
 /// A terminal in a renderfi UI.
 pub struct Vterm {
     pub term: Terminal,
@@ -140,7 +144,7 @@ pub struct Vterm {
     held_since: Option<Instant>,
     /// What screen readers were last given: screen version, view offset
     /// and cursor (None while no screen reader listens).
-    access_seen: Option<(u64, usize, Option<(usize, usize)>)>,
+    access_seen: Option<AccessSeen>,
 }
 
 impl Vterm {

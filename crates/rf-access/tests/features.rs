@@ -217,7 +217,7 @@ fn grids_and_tree_tables_are_tables() {
     let mut t = widgets_ui(TABLES);
     let grid = t.0.find("grid").unwrap();
     let mut source = VecSource::new(vec![Column::text("Name").width(120.0), Column::number("Qty", 0).width(80.0)]);
-    source.extend((0..500).map(|i| vec![format!("part {i}").into(), (i as i32).into()]));
+    source.extend((0..500i32).map(|i| vec![format!("part {i}").into(), i.into()]));
     assert!(datagrid::set_source(&mut t.0, grid, Box::new(source)));
     let tree = t.0.find("tree").unwrap();
     let mut m = TreeModel::new();
@@ -416,7 +416,7 @@ fn libatspi_reads_the_new_interfaces() {
     let markup = FORM.replace(r#"<slider"#, r#"<data-grid id="grid" label="Parts" style="height: 120"/><box role="terminal" label="Terminal" value-text="$ make" caret-offset="6" style="height: 20"/><slider"#);
     let mut t = widgets_ui(&markup);
     let mut source = rf_widgets::datagrid::VecSource::new(vec![rf_widgets::datagrid::Column::text("Name").width(120.0), rf_widgets::datagrid::Column::number("Qty", 0).width(80.0)]);
-    source.extend((0..100).map(|i| vec![format!("part {i}").into(), (i as i32).into()]));
+    source.extend((0..100i32).map(|i| vec![format!("part {i}").into(), i.into()]));
     let grid = t.0.find("grid").unwrap();
     rf_widgets::datagrid::set_source(&mut t.0, grid, Box::new(source));
     frame(&mut t);
