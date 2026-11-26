@@ -6,14 +6,18 @@
 //! Click tools, buttons, views, outliner rows and keyframes; click section
 //! headers to open and close them; scroll the inspector with the wheel.
 //!
-//! This file is the app. renderfi itself has no OS code: the example maps
-//! rf-platform events to renderfi input and shows the rendered pixels.
+//! Rendering: Vulkan when available, else the CPU reference renderer
+//! (fatmap). `RF_RENDERER=cpu` forces the CPU path.
+//!
+//! This file is the app. renderfi itself has no OS code: the app maps
+//! rf-platform events to renderfi input and hands frames to a renderer.
 
 #[path = "../../../crates/renderfi/tests/common/modeler.rs"]
 mod modeler;
 
 use renderfi::{Action, Input, Key, Modifiers, NodeId, PointerButton, Surface, Ui, Value, atoms};
 use rf_platform as pf;
+use rf_vulkan::{SwapchainTarget, VulkanOptions, VulkanRenderer};
 use std::time::Instant;
 
 fn main() {
@@ -26,13 +30,14 @@ fn main() {
     };
     let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), ..Default::default() };
     let mut window = platform.create_window(&desc).expect("create window");
-    println!("backend: {:?}", platform.backend());
+    // declared after the window, so it is dropped (and its surface freed) first
+    let mut renderer = Renderer::new(&window);
+    println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
 
     let mut ui = Ui::new();
     let mut app = App { theme: "dark", lang: "en" };
     modeler::load(&mut ui, app.theme, app.lang);
 
-    let mut surface: Option<Surface> = None;
     let mut dirty = true;
     let mut force = true;
     let mut last_cursor = pf::CursorIcon::Default;
@@ -88,11 +93,10 @@ fn main() {
                 app.handle(&mut ui, &a);
             }
         }
-        if let Some(ms) = auto_close {
-            if started.elapsed().as_millis() as u64 >= ms {
+        if let Some(ms) = auto_close
+            && started.elapsed().as_millis() as u64 >= ms {
                 break;
             }
-        }
         // render only when the picture would change (idle = no work)
         let (pw, ph) = window.physical_size();
         let scale = window.scale();
@@ -101,21 +105,13 @@ fn main() {
             continue;
         }
         force = false;
-        if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
-            surface = Some(Surface::new(pw.max(1), ph.max(1)));
-        }
-        let s = surface.as_mut().unwrap();
         let t = Instant::now();
-        let stats = ui.render_into(s, scale);
-        let (pixels, stride) = s.pixels();
-        if let Err(e) = window.present(pixels, pw, ph, stride) {
-            eprintln!("present failed: {e}");
+        if let Err(e) = renderer.draw(&mut ui, &mut window, pw, ph, scale) {
+            eprintln!("render failed: {e}");
         }
         if std::env::var("RF_VERBOSE").is_ok() {
-            println!(
-                "frame {}x{} @{scale}: layout {} us (relayout {}), render {} us, total {} us",
-                pw, ph, stats.layout_micros, stats.relayout, stats.render_micros, t.elapsed().as_micros()
-            );
+            let st = ui.stats();
+            println!("frame {pw}x{ph} @{scale} ({}): layout {} us (relayout {}), frame total {} us", renderer.name(), st.layout_micros, st.relayout, t.elapsed().as_micros());
         }
         let cursor = cursor_icon(&ui);
         if cursor != last_cursor {
@@ -124,6 +120,65 @@ fn main() {
         }
         for w in ui.take_warnings() {
             eprintln!("warning: {w}");
+        }
+    }
+}
+
+/// The GPU renderer, or the CPU one as a fallback.
+enum Renderer {
+    Gpu { gpu: Box<VulkanRenderer>, target: SwapchainTarget },
+    Cpu { surface: Option<Surface> },
+}
+
+impl Renderer {
+    fn new(window: &pf::Window) -> Renderer {
+        if std::env::var("RF_RENDERER").as_deref() == Ok("cpu") {
+            return Renderer::Cpu { surface: None };
+        }
+        let gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("Vulkan not available ({e}); using the CPU renderer");
+                return Renderer::Cpu { surface: None };
+            }
+        };
+        let mut gpu = Box::new(gpu);
+        let target = match window.raw_handle() {
+            pf::RawHandle::Wayland { display, surface } => gpu.create_wayland_target(display, surface),
+            pf::RawHandle::Xlib { display, window } => gpu.create_xlib_target(display, window as _),
+            pf::RawHandle::Headless => return Renderer::Cpu { surface: None },
+        };
+        match target {
+            Ok(target) => Renderer::Gpu { gpu, target },
+            Err(e) => {
+                eprintln!("no Vulkan surface ({e}); using the CPU renderer");
+                Renderer::Cpu { surface: None }
+            }
+        }
+    }
+
+    fn name(&self) -> String {
+        match self {
+            Renderer::Gpu { gpu, .. } => format!("Vulkan on {}", gpu.device_name()),
+            Renderer::Cpu { .. } => "CPU (fatmap)".into(),
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Ui, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+        match self {
+            Renderer::Gpu { gpu, target } => {
+                let (list, fonts) = ui.prepare_frame(pw as f32 / scale, ph as f32 / scale);
+                gpu.present(target, list, fonts, pw, ph, scale, 0xFF00_0000).map_err(|e| e.to_string())
+            }
+            Renderer::Cpu { surface } => {
+                if surface.as_ref().is_none_or(|s| s.width() != pw || s.height() != ph) {
+                    *surface = Some(Surface::new(pw.max(1), ph.max(1)));
+                }
+                let s = surface.as_mut().unwrap();
+                ui.render_into(s, scale);
+                let (pixels, stride) = s.pixels();
+                window.present(pixels, pw, ph, stride).map_err(|e| e.to_string())
+            }
         }
     }
 }

@@ -220,12 +220,11 @@ impl Ui {
             }
             _ => None,
         };
-        if let Some(s) = new_state {
-            if s != e {
+        if let Some(s) = new_state
+            && s != e {
                 self.input.edit = Some(s);
                 self.frame.invalidate_paint();
             }
-        }
         Vec::new()
     }
 

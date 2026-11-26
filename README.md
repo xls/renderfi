@@ -4,17 +4,19 @@ A fast, retained, reflected UI engine in Rust with a stable Vulkan-style C ABI.
 GPU-first; the CPU backend (fatmap) is the deterministic reference renderer.
 Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 
-**Status: milestone 3 in progress.** Markup, CSS (themes through `var()`),
-languages, SVG icons, input, text fields, splitters, transitions and data
-bindings work. A native window works on Linux (Wayland, X11). Rendering is on
-the CPU (fatmap) until the Vulkan backend lands; GPU backends are next.
+**Status: milestone 3 in progress.** Markup, CSS (themes through `var()`,
+transitions, flex, block flow, grid), languages, SVG icons, input, text
+fields, splitters and data bindings work. Linux has a native window (Wayland,
+X11) rendered with **Vulkan**; fatmap (CPU) is the reference renderer and
+fallback. D3D12 and Metal plug into the same shared GPU code next.
 
 ![modeler mock](docs/modeler-m1.png)
 
 ## Demos
 
 ```sh
-cargo run --release -p modeler                          # the modeler in a window (Linux)
+cargo run --release -p modeler                          # the modeler in a window (Linux, Vulkan)
+RF_RENDERER=cpu cargo run --release -p modeler          # same, CPU reference renderer
 cargo run --release -p renderfi --example modeler_markup # PNGs: dark/English, light/German
 cargo run --release -p rf-platform --example window     # raw window + input test
 ```
@@ -73,7 +75,11 @@ rfCreateNode(ctx, rfIntern(ctx, "box", 3), &box);
 | `crates/rf-core` | node tree, generational handles, reflection, threading, style resolution |
 | `crates/rf-layout` | flexbox |
 | `crates/rf-text` | OpenType parsing, kerning, rich-text layout, hit testing |
-| `crates/rf-render` | display list + fatmap backend |
+| `crates/rf-render` | display list, fatmap backend, shared GPU batching and atlases (`gpu/`) |
+| `crates/rf-vulkan` | Vulkan backend (Linux, Android; loaded at run time) |
+| `crates/rf-platform` | windows and input: Wayland, X11, headless |
+| `crates/rf-markup`, `crates/rf-svg` | markup + CSS cascade, SVG subset |
+| `apps/modeler` | the modeler demo app |
 | `crates/fatmap-sys` | builds vendored fatmap with the system C compiler |
 | `crates/renderfi` | Rust API: frame loop, CSS-style declarations, headless rendering |
 | `crates/rf-capi` | C ABI (`librenderfi_c`), signatures checked against the spec at compile time |

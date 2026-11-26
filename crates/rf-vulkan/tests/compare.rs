@@ -1,0 +1,262 @@
+//! Vulkan against fatmap: the same display list must give the same picture.
+//! Skipped (with a note) on machines without a Vulkan 1.3 GPU.
+
+mod common;
+
+use common::{Limits, compare, renderer};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, LineCap, LineJoin, Paint, Path, PathVerb, Rect, Spread, StrokeStyle};
+use rf_text::{Font, FontCollection, FontId};
+use std::sync::Arc;
+
+/// Flat areas must match almost exactly (rounding only).
+const EXACT: Limits = Limits { exact: 2, edge_fraction: 0.0, worst: 2 };
+
+fn fonts() -> (FontCollection, FontId) {
+    let mut fonts = FontCollection::new();
+    let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSans-Regular.ttf")).unwrap();
+    let id = fonts.add(Font::from_bytes(data).unwrap());
+    (fonts, id)
+}
+
+fn text(fonts: &FontCollection, font: FontId, s: &str, x: f32, y: f32, size: f32) -> Vec<GlyphInstance> {
+    let f = fonts.get(font).unwrap();
+    let k = size / f.metrics().units_per_em as f32;
+    let mut pen = x;
+    s.chars()
+        .map(|ch| {
+            let glyph = f.glyph_id(ch).unwrap();
+            let g = GlyphInstance { font, glyph, x: pen, y, size };
+            pen += f.advance(glyph) * k;
+            g
+        })
+        .collect()
+}
+
+#[test]
+fn solid_rects_match_exactly() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(10.0, 10.0, 100.0, 60.0), 0.0, Fill::Solid(0xFFCC_3311));
+    dl.rect(Rect::new(60.0, 40.0, 100.0, 60.0), 0.0, Fill::Solid(0x8011_AA44)); // blended
+    dl.rect(Rect::new(20.5, 120.25, 80.5, 30.5), 0.0, Fill::Solid(0xFF33_66FF)); // edges inside pixels
+    dl.rect(Rect::new(130.0, 120.0, 0.4, 40.0), 0.0, Fill::Solid(0xFFFF_FFFF)); // thinner than a pixel
+    dl.rect(Rect::new(140.3, 120.0, 0.5, 40.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+    dl.rect(Rect::new(150.0, 130.6, 40.0, 0.7), 0.0, Fill::Solid(0xC0FF_FF00)); // over two rows
+    dl.rect(Rect::new(-20.0, 180.0, 60.0, 40.0), 0.0, Fill::Solid(0xFF00_AAAA)); // partly outside
+    dl.border(Rect::new(100.0, 180.0, 80.0, 30.0), 0.0, 3.0, 0xFFEE_EE22);
+    dl.border(Rect::new(100.5, 215.5, 80.0, 30.0), 0.0, 1.0, 0x80EE_22EE);
+    dl.rect(Rect::new(10.0, 230.0, 60.0, 20.0), 0.0, Fill::Solid(0xFF22_4466));
+    dl.border(Rect::new(10.0, 230.0, 60.0, 20.0), 0.0, 2.0, 0x90FF_FFFF); // joins the rect before it
+    compare(&mut gpu, "solid-rects", &dl, &FontCollection::new(), 200, 260, 1.0, EXACT);
+    assert_eq!(gpu.stats().draws, 1);
+}
+
+#[test]
+fn gradients_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(10.0, 10.0, 80.0, 180.0), 0.0, Fill::VerticalGradient(0xFFFF_0000, 0xFF00_00FF));
+    dl.rect(Rect::new(100.0, 10.0, 80.0, 90.5), 0.0, Fill::VerticalGradient(0xFF10_2030, 0x0010_2030)); // fades out
+    dl.rect(Rect::new(100.0, 110.0, 80.0, 25.0), 0.0, Fill::VerticalGradient(0x80FF_FFFF, 0xFF00_0000));
+    // fatmap reads a 256 step table, so a few levels of difference are normal
+    compare(&mut gpu, "gradients", &dl, &FontCollection::new(), 200, 200, 1.0, Limits { exact: 3, edge_fraction: 0.0, worst: 3 });
+}
+
+#[test]
+fn rounded_rects_and_borders_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    for (i, radius) in [2.0, 4.0, 8.0, 16.0, 100.0].into_iter().enumerate() {
+        let x = 10.0 + i as f32 * 58.0;
+        dl.rect(Rect::new(x, 10.0, 50.0, 40.0), radius, Fill::Solid(0xFF3D_7BE0));
+        dl.border(Rect::new(x, 60.0, 50.0, 40.0), radius, 1.0, 0xFFE0_E0E0);
+        dl.rect(Rect::new(x + 0.5, 110.5, 50.0, 40.0), radius, Fill::VerticalGradient(0xFF50_5560, 0xFF30_3338));
+        dl.border(Rect::new(x + 0.5, 110.5, 50.0, 40.0), radius, 2.5, 0xC0FF_AA00);
+        dl.border(Rect::new(x, 160.0, 50.0, 40.0), radius, 30.0, 0x80FF_FFFF); // wider than half: filled
+    }
+    // Only pixels on the corner arcs differ: fatmap turns an arc into a few
+    // straight lines, the shader uses the true circle (checked against a
+    // supersampled circle: the shader is within 1/255 of it).
+    compare(&mut gpu, "rounded", &dl, &FontCollection::new(), 300, 210, 1.0, Limits { exact: 2, edge_fraction: 0.035, worst: 32 });
+    compare(&mut gpu, "rounded-2x", &dl, &FontCollection::new(), 600, 420, 2.0, Limits { exact: 2, edge_fraction: 0.02, worst: 32 });
+}
+
+#[test]
+fn clips_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    let stripes = |dl: &mut DisplayList, x: f32, y: f32| {
+        for i in 0..8 {
+            dl.rect(Rect::new(x - 20.0, y - 20.0 + i as f32 * 15.0, 140.0, 10.0), 3.0, Fill::Solid(0xFF30_90D0 + i * 0x1000));
+        }
+    };
+    dl.push_clip(Rect::new(10.0, 10.0, 80.0, 80.0), 0.0);
+    stripes(&mut dl, 10.0, 10.0);
+    dl.pop_clip();
+    dl.push_clip(Rect::new(110.5, 10.25, 80.0, 80.5), 0.0); // edges inside pixels
+    stripes(&mut dl, 110.0, 10.0);
+    dl.pop_clip();
+    dl.push_clip(Rect::new(210.0, 10.0, 80.0, 80.0), 20.0); // rounded
+    stripes(&mut dl, 210.0, 10.0);
+    dl.pop_clip();
+    dl.push_clip(Rect::new(10.0, 110.0, 80.0, 80.0), 24.0); // rounded, then cut by a plain clip
+    dl.push_clip(Rect::new(40.0, 100.0, 100.0, 60.0), 0.0);
+    stripes(&mut dl, 10.0, 110.0);
+    dl.pop_clip();
+    dl.rect(Rect::new(0.0, 170.0, 100.0, 10.0), 0.0, Fill::Solid(0xFFFF_FFFF)); // back in the rounded clip
+    dl.pop_clip();
+    dl.rect(Rect::new(110.0, 110.0, 80.0, 80.0), 0.0, Fill::Solid(0xFF80_4020)); // no clip again
+    compare(&mut gpu, "clips", &dl, &FontCollection::new(), 300, 200, 1.0, Limits { exact: 2, edge_fraction: 0.005, worst: 32 });
+}
+
+#[test]
+fn text_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 60.0), 0.0, Fill::Solid(0xFFF4_F4F4));
+    dl.glyphs(0xFF10_1010, text(&fonts, font, "The quick brown fox jumps over the lazy dog", 8.0, 24.0, 14.0));
+    dl.glyphs(0xFF10_60C0, text(&fonts, font, "Sphinx of black quartz, judge my vow 0123456789", 8.3, 46.7, 12.0));
+    dl.glyphs(0xFFE8_E8E8, text(&fonts, font, "Light on dark, size 18: Vulkan & fatmap", 8.0, 90.0, 18.0));
+    dl.glyphs(0x80FF_C040, text(&fonts, font, "half transparent text, 11 px", 8.6, 115.5, 11.0));
+    dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "Big 40", 8.0, 170.0, 40.0));
+    dl.push_clip(Rect::new(200.0, 130.0, 120.0, 30.0), 0.0);
+    dl.glyphs(0xFFFF_8080, text(&fonts, font, "clipped clipped clipped clipped", 190.0, 158.0, 24.0));
+    dl.pop_clip();
+    // Glyphs sit at 1/4 pixel steps on x, fatmap at the exact position: the
+    // edges of glyphs differ a little, never the solid parts.
+    let limits = Limits { exact: 2, edge_fraction: 0.08, worst: 40 };
+    compare(&mut gpu, "text", &dl, &fonts, 400, 190, 1.0, limits);
+    assert_eq!(gpu.stats().draws, 1, "rects and glyphs share one draw call");
+    assert!(gpu.stats().atlas_bytes > 0);
+    compare(&mut gpu, "text-2x", &dl, &fonts, 800, 380, 2.0, limits);
+
+    // a second frame of the same list uploads only instances and clips
+    gpu.render_to_surface(&dl, &fonts, 800, 380, 2.0, 0xFF00_0000).unwrap();
+    let s = gpu.stats();
+    assert_eq!((s.atlas_bytes, s.build.sprites_drawn), (0, 0));
+    assert_eq!(s.buffer_bytes, s.build.instances * 48 + s.build.clips * 48);
+}
+
+#[test]
+fn text_at_whole_pixels_matches_closely() {
+    // At a whole-pixel pen position the sprite is exactly what fatmap draws.
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let mut dl = DisplayList::new();
+    let f = fonts.get(font).unwrap();
+    for (i, ch) in "Hamburgefonstiv".chars().enumerate() {
+        let g = GlyphInstance { font, glyph: f.glyph_id(ch).unwrap(), x: 10.0 + i as f32 * 22.0, y: 40.0, size: 28.0 };
+        dl.glyphs(0xFFFF_FFFF, vec![g]);
+    }
+    compare(&mut gpu, "text-whole-pixels", &dl, &fonts, 350, 60, 1.0, Limits { exact: 2, edge_fraction: 0.0, worst: 2 });
+}
+
+fn star(cx: f32, cy: f32, r: f32) -> Vec<PathVerb> {
+    let mut v = Vec::new();
+    for i in 0..5 {
+        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * 4.0 * std::f32::consts::PI / 5.0;
+        let p = (cx + r * a.cos(), cy + r * a.sin());
+        v.push(if i == 0 { PathVerb::MoveTo(p.0, p.1) } else { PathVerb::LineTo(p.0, p.1) });
+    }
+    v.push(PathVerb::Close);
+    v
+}
+
+#[test]
+fn paths_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let stroke = |width: f32, cap, join, dash: &[f32]| StrokeStyle { width, cap, join, miter_limit: 4.0, dash: dash.into(), dash_offset: 0.0 };
+    let solid = |c| Paint::Solid(c);
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 220.0), 0.0, Fill::Solid(0xFF18_1C22));
+
+    // an SVG-like icon: curves, filled and stroked
+    let icon = Arc::new(Path::new(vec![
+        PathVerb::MoveTo(4.0, 20.0),
+        PathVerb::CubicTo(4.0, 4.0, 28.0, 4.0, 28.0, 20.0),
+        PathVerb::QuadTo(28.0, 34.0, 16.0, 30.0),
+        PathVerb::LineTo(8.0, 36.0),
+        PathVerb::Close,
+    ]));
+    dl.path(
+        icon.clone(),
+        [1.0, 0.0, 0.0, 1.0, 10.0, 10.0],
+        Some((solid(0xFF2E_86DE), FillRule::NonZero)),
+        Some((solid(0xFFFF_FFFF), stroke(1.5, LineCap::Butt, LineJoin::Round, &[]))),
+    );
+    dl.path(
+        icon.clone(),
+        [2.5, 0.0, 0.0, 2.5, 60.3, 8.7],
+        Some((solid(0xC0E0_4040), FillRule::NonZero)),
+        Some((solid(0xFFFF_E080), stroke(2.0, LineCap::Round, LineJoin::Miter, &[]))),
+    );
+    // rotated and only stroked, with dashes
+    let (s, c) = (0.5f32.sin(), 0.5f32.cos());
+    dl.path(
+        icon.clone(),
+        [3.0 * c, 3.0 * s, -3.0 * s, 3.0 * c, 230.0, 5.0],
+        None,
+        Some((solid(0xFF60_E0A0), stroke(1.2, LineCap::Square, LineJoin::Bevel, &[4.0, 3.0]))),
+    );
+
+    // a star: the two fill rules differ in the middle
+    let star_path = Arc::new(Path::new(star(0.0, 0.0, 40.0)));
+    dl.path(star_path.clone(), [1.0, 0.0, 0.0, 1.0, 50.0, 160.0], Some((solid(0xFFF0_C020), FillRule::NonZero)), None);
+    dl.path(star_path.clone(), [1.0, 0.0, 0.0, 1.0, 140.0, 160.0], Some((solid(0xFFF0_C020), FillRule::EvenOdd)), None);
+
+    // gradients: fatmap draws them in color into the atlas
+    let stops: Arc<[(f32, u32)]> = Arc::new([(0.0, 0xFFFF_4060), (0.5, 0xFF40_60FF), (1.0, 0x8040_FFA0)]);
+    let linear = Paint::Linear { x1: -40.0, y1: 0.0, x2: 40.0, y2: 0.0, stops: stops.clone(), spread: Spread::Pad, transform: IDENTITY };
+    let radial = Paint::Radial { cx: 0.0, cy: 0.0, r: 30.0, fx: -8.0, fy: -8.0, stops, spread: Spread::Reflect, transform: IDENTITY };
+    dl.path(
+        star_path.clone(),
+        [1.0, 0.0, 0.0, 1.0, 230.0, 160.0],
+        Some((linear, FillRule::NonZero)),
+        Some((solid(0xFFFF_FFFF), stroke(2.0, LineCap::Butt, LineJoin::Miter, &[]))),
+    );
+    dl.path(
+        star_path,
+        [1.0, 0.0, 0.0, 1.0, 330.0, 160.0],
+        Some((radial.clone(), FillRule::EvenOdd)),
+        Some((radial, stroke(3.0, LineCap::Butt, LineJoin::Round, &[]))),
+    );
+
+    // Paths sit at 1/4 pixel steps; these use whole or quarter positions except
+    // the second icon, so only its edges differ.
+    let limits = Limits { exact: 2, edge_fraction: 0.008, worst: 32 };
+    compare(&mut gpu, "paths", &dl, &FontCollection::new(), 400, 220, 1.0, limits);
+    assert_eq!(gpu.stats().draws, 1, "one mask page and one color page: one draw call");
+    compare(&mut gpu, "paths-1.5x", &dl, &FontCollection::new(), 600, 330, 1.5, limits);
+}
+
+#[test]
+fn a_huge_path_is_tiled_and_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    // a curve across a 2400 pixel wide target: wider than one 2048 atlas page
+    let wave = Arc::new(Path::new(vec![PathVerb::MoveTo(0.0, 150.0), PathVerb::CubicTo(800.0, -150.0, 1600.0, 450.0, 2400.0, 150.0)]));
+    let style = StrokeStyle { width: 6.0, cap: LineCap::Round, join: LineJoin::Round, miter_limit: 4.0, dash: Arc::new([]), dash_offset: 0.0 };
+    let mut dl = DisplayList::new();
+    dl.path(wave, IDENTITY, None, Some((Paint::Solid(0xFFFF_D040), style)));
+    compare(&mut gpu, "huge-path", &dl, &FontCollection::new(), 2400, 300, 1.0, EXACT);
+    assert_eq!(gpu.stats().build.instances, 2, "two tiles");
+}
+
+#[test]
+fn many_frames_and_sizes_reuse_the_renderer() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    for i in 0..12u32 {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(4.0, 4.0, 60.0 + i as f32, 30.0), 6.0, Fill::Solid(0xFF40_80C0));
+        dl.glyphs(0xFFFF_FFFF, text(&fonts, font, &format!("frame {i}"), 8.0, 24.0, 12.0 + i as f32));
+        let (w, h) = (120 + (i % 3) * 40, 60 + (i % 2) * 30);
+        let s = gpu.render_to_surface(&dl, &fonts, w, h, 1.0, 0xFF00_0000).unwrap();
+        assert_eq!((s.width(), s.height()), (w, h));
+        assert_eq!(s.pixel(w - 1, h - 1), 0xFF00_0000, "the clear color");
+        assert_eq!(s.pixel(20, 6), 0xFF40_80C0, "the rect");
+    }
+    // an empty list is fine too
+    let s = gpu.render_to_surface(&DisplayList::new(), &fonts, 16, 16, 1.0, 0x8000_FF00).unwrap();
+    assert_eq!(s.pixel(3, 3), 0x8000_FF00, "a transparent clear color comes back as straight alpha");
+}

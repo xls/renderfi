@@ -6,6 +6,7 @@
 //! glyphs into atlas draws.
 
 mod fatmap;
+pub mod gpu;
 
 pub use fatmap::{FatmapRenderer, Surface};
 

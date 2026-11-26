@@ -1,0 +1,281 @@
+//! Window targets: a Vulkan surface and its swapchain.
+//!
+//! The host gives raw window handles (Wayland or Xlib). The swapchain is made
+//! on the first `present` and made again when the size changes or the window
+//! system says it is out of date. Present mode is FIFO (vsync).
+
+use crate::gpu::{Error, Gpu, check, enumerate};
+use crate::vk::*;
+use crate::{Attachment, VulkanRenderer};
+use rf_render::DisplayList;
+use rf_text::FontCollection;
+use std::ffi::{c_ulong, c_void};
+use std::ptr::null;
+use std::sync::Arc;
+
+/// A window the renderer presents to. Drop it before the window is destroyed.
+pub struct SwapchainTarget {
+    gpu: Arc<Gpu>,
+    surface: VkSurfaceKHR,
+    format: VkSurfaceFormatKHR,
+    swapchain: VkSwapchainKHR,
+    /// Size of the swapchain images.
+    width: u32,
+    height: u32,
+    /// The window size the swapchain was made for.
+    requested: (u32, u32),
+    images: Vec<VkImage>,
+    views: Vec<VkImageView>,
+    /// Signaled when the acquired image is ready. One per frame in flight.
+    acquired: Vec<VkSemaphore>,
+    /// Signaled when the frame is drawn. One per swapchain image.
+    drawn: Vec<VkSemaphore>,
+    /// The swapchain no longer fits the window: make a new one next frame.
+    stale: bool,
+}
+
+// SAFETY: as for the renderer: plain handles, used through `&mut`.
+unsafe impl Send for SwapchainTarget {}
+
+fn missing(what: &str) -> Error {
+    Error::Unsupported(format!("{what} is not available in this Vulkan instance or device"))
+}
+
+impl VulkanRenderer {
+    /// A target for a Wayland window. `display` is the `wl_display*` and
+    /// `surface` the `wl_surface*`. Both must outlive the target.
+    pub fn create_wayland_target(&mut self, display: *mut c_void, surface: *mut c_void) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        let fns = gpu.wayland_fns.as_ref().ok_or_else(|| missing("VK_KHR_wayland_surface"))?;
+        let info = VkWaylandSurfaceCreateInfoKHR { display, surface, ..Default::default() };
+        let mut handle = VK_NULL_HANDLE;
+        check("vkCreateWaylandSurfaceKHR", unsafe { (fns.vkCreateWaylandSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
+        self.create_target(handle)
+    }
+
+    /// A target for an X11 window. `display` is the Xlib `Display*` and
+    /// `window` the `Window` id. Both must outlive the target.
+    pub fn create_xlib_target(&mut self, display: *mut c_void, window: c_ulong) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        let fns = gpu.xlib_fns.as_ref().ok_or_else(|| missing("VK_KHR_xlib_surface"))?;
+        let info = VkXlibSurfaceCreateInfoKHR { dpy: display, window, ..Default::default() };
+        let mut handle = VK_NULL_HANDLE;
+        check("vkCreateXlibSurfaceKHR", unsafe { (fns.vkCreateXlibSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
+        self.create_target(handle)
+    }
+
+    /// Shared by all window systems: check the surface and pick its format.
+    fn create_target(&mut self, surface: VkSurfaceKHR) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        // From here the target owns the surface and frees it on drop.
+        let mut target = SwapchainTarget {
+            gpu: gpu.clone(),
+            surface,
+            format: VkSurfaceFormatKHR::default(),
+            swapchain: VK_NULL_HANDLE,
+            width: 0,
+            height: 0,
+            requested: (0, 0),
+            images: Vec::new(),
+            views: Vec::new(),
+            acquired: Vec::new(),
+            drawn: Vec::new(),
+            stale: true,
+        };
+        let fns = gpu.surface_fns.as_ref().ok_or_else(|| missing("VK_KHR_surface"))?;
+        gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
+        let mut supported = 0;
+        check("vkGetPhysicalDeviceSurfaceSupportKHR", unsafe {
+            (fns.vkGetPhysicalDeviceSurfaceSupportKHR)(gpu.physical_device, gpu.queue_family, surface, &mut supported)
+        })?;
+        if supported == 0 {
+            return Err(Error::Unsupported(format!("{} cannot present to this window", gpu.device_name)));
+        }
+        let formats: Vec<VkSurfaceFormatKHR> = enumerate("vkGetPhysicalDeviceSurfaceFormatsKHR", |n, p| unsafe {
+            (fns.vkGetPhysicalDeviceSurfaceFormatsKHR)(gpu.physical_device, surface, n, p)
+        })?;
+        // A UNORM format: the shader output is already sRGB-encoded and must be
+        // stored and blended as it is (an sRGB format would encode it twice).
+        target.format = [VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM]
+            .iter()
+            .find_map(|want| formats.iter().find(|f| f.format == *want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR).copied())
+            .ok_or_else(|| Error::Unsupported("the window offers no 8 bit UNORM format".into()))?;
+        for _ in 0..self.slots.len() {
+            target.acquired.push(target.semaphore()?);
+        }
+        Ok(target)
+    }
+
+    /// Draw `list` into the window and show it. `width` and `height` are the
+    /// window size in device pixels; a change makes a new swapchain.
+    /// `scale` = device pixels per logical pixel; `clear` is straight alpha
+    /// 0xAARRGGBB. Blocks for vsync when the GPU is more than two frames behind.
+    #[allow(clippy::too_many_arguments)]
+    pub fn present(
+        &mut self,
+        target: &mut SwapchainTarget,
+        list: &DisplayList,
+        fonts: &FontCollection,
+        width: u32,
+        height: u32,
+        scale: f32,
+        clear: u32,
+    ) -> Result<(), Error> {
+        if width == 0 || height == 0 {
+            return Ok(()); // a minimized window: nothing to draw
+        }
+        let gpu = self.gpu.clone();
+        let fns = gpu.swapchain_fns.as_ref().ok_or_else(|| missing("VK_KHR_swapchain"))?;
+        let slot = self.begin_frame()?;
+        let mut index = 0;
+        // Two tries: a swapchain that turns out to be out of date is made again once.
+        for attempt in 0.. {
+            if target.stale || target.requested != (width, height) {
+                target.recreate(width, height)?;
+            }
+            let result =
+                unsafe { (fns.vkAcquireNextImageKHR)(gpu.device, target.swapchain, u64::MAX, target.acquired[slot], VK_NULL_HANDLE, &mut index) };
+            if result == VK_ERROR_OUT_OF_DATE_KHR && attempt == 0 {
+                target.stale = true;
+                continue;
+            }
+            // "suboptimal" still gave an image: draw it, then make a new swapchain
+            target.stale = check("vkAcquireNextImageKHR", result)? == VK_SUBOPTIMAL_KHR;
+            break;
+        }
+        let image = index as usize;
+        let attachment = Attachment {
+            image: target.images[image],
+            view: target.views[image],
+            format: target.format.format,
+            width: target.width,
+            height: target.height,
+            final_layout: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        };
+        self.record(slot, &attachment, list, fonts, scale, clear)?;
+        self.submit(slot, &[target.acquired[slot]], &[target.drawn[image]])?;
+        let info = VkPresentInfoKHR {
+            waitSemaphoreCount: 1,
+            pWaitSemaphores: &target.drawn[image],
+            swapchainCount: 1,
+            pSwapchains: &target.swapchain,
+            pImageIndices: &index,
+            ..Default::default()
+        };
+        let result = unsafe { (fns.vkQueuePresentKHR)(gpu.queue, &info) };
+        if result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR {
+            target.stale = true;
+            return Ok(());
+        }
+        check("vkQueuePresentKHR", result).map(drop)
+    }
+}
+
+impl SwapchainTarget {
+    /// The size of the swapchain images in device pixels (0 before the first frame).
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    fn semaphore(&self) -> Result<VkSemaphore, Error> {
+        let mut semaphore = VK_NULL_HANDLE;
+        let info = VkSemaphoreCreateInfo::default();
+        check("vkCreateSemaphore", unsafe { (self.gpu.fns.vkCreateSemaphore)(self.gpu.device, &info, null(), &mut semaphore) })?;
+        Ok(semaphore)
+    }
+
+    /// Destroy the image views and the per-image semaphores.
+    fn destroy_images(&mut self) {
+        let f = &self.gpu.fns;
+        for view in self.views.drain(..) {
+            unsafe { (f.vkDestroyImageView)(self.gpu.device, view, null()) };
+        }
+        for semaphore in self.drawn.drain(..) {
+            unsafe { (f.vkDestroySemaphore)(self.gpu.device, semaphore, null()) };
+        }
+        self.images.clear();
+    }
+
+    /// Make the swapchain for a new size (or the first one).
+    fn recreate(&mut self, width: u32, height: u32) -> Result<(), Error> {
+        let gpu = self.gpu.clone();
+        let (surface_fns, fns) =
+            (gpu.surface_fns.as_ref().expect("checked in create_target"), gpu.swapchain_fns.as_ref().expect("checked in create_target"));
+        gpu.wait_idle(); // no frame may still use the old images
+        self.destroy_images();
+
+        let mut caps = VkSurfaceCapabilitiesKHR::default();
+        check("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", unsafe {
+            (surface_fns.vkGetPhysicalDeviceSurfaceCapabilitiesKHR)(gpu.physical_device, self.surface, &mut caps)
+        })?;
+        // X11 fixes the size (`currentExtent`); Wayland lets the swapchain choose it.
+        let extent = if caps.currentExtent.width != u32::MAX {
+            caps.currentExtent
+        } else {
+            VkExtent2D {
+                width: width.clamp(caps.minImageExtent.width, caps.maxImageExtent.width),
+                height: height.clamp(caps.minImageExtent.height, caps.maxImageExtent.height),
+            }
+        };
+        let mut image_count = (caps.minImageCount + 1).max(3);
+        if caps.maxImageCount > 0 {
+            image_count = image_count.min(caps.maxImageCount);
+        }
+        // opaque if possible, else the first mode the window system offers
+        let alpha = if caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR != 0 {
+            VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+        } else {
+            1 << caps.supportedCompositeAlpha.trailing_zeros().min(3)
+        };
+        let old = self.swapchain;
+        let info = VkSwapchainCreateInfoKHR {
+            surface: self.surface,
+            minImageCount: image_count,
+            imageFormat: self.format.format,
+            imageColorSpace: self.format.colorSpace,
+            imageExtent: extent,
+            imageArrayLayers: 1,
+            imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
+            preTransform: caps.currentTransform,
+            compositeAlpha: alpha,
+            presentMode: VK_PRESENT_MODE_FIFO_KHR, // always supported
+            clipped: 1,
+            oldSwapchain: old,
+            ..Default::default()
+        };
+        self.swapchain = VK_NULL_HANDLE;
+        let created = unsafe { (fns.vkCreateSwapchainKHR)(gpu.device, &info, null(), &mut self.swapchain) };
+        unsafe { (fns.vkDestroySwapchainKHR)(gpu.device, old, null()) };
+        check("vkCreateSwapchainKHR", created)?;
+
+        self.images = enumerate("vkGetSwapchainImagesKHR", |n, p| unsafe { (fns.vkGetSwapchainImagesKHR)(gpu.device, self.swapchain, n, p) })?;
+        for i in 0..self.images.len() {
+            let view = gpu.create_image_view(self.images[i], self.format.format)?;
+            self.views.push(view);
+            let semaphore = self.semaphore()?;
+            self.drawn.push(semaphore);
+        }
+        (self.width, self.height, self.requested, self.stale) = (extent.width, extent.height, (width, height), false);
+        Ok(())
+    }
+}
+
+impl Drop for SwapchainTarget {
+    fn drop(&mut self) {
+        let gpu = self.gpu.clone();
+        gpu.wait_idle();
+        self.destroy_images();
+        unsafe {
+            for semaphore in self.acquired.drain(..) {
+                (gpu.fns.vkDestroySemaphore)(gpu.device, semaphore, null());
+            }
+            if let Some(fns) = &gpu.swapchain_fns {
+                (fns.vkDestroySwapchainKHR)(gpu.device, self.swapchain, null());
+            }
+            if let Some(fns) = &gpu.surface_fns {
+                (fns.vkDestroySurfaceKHR)(gpu.instance, self.surface, null());
+            }
+        }
+    }
+}

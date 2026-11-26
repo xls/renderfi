@@ -1,0 +1,82 @@
+#version 450
+// The UI fragment shader: rectangles from analytic coverage (no geometry for
+// corners or borders), sprites from the atlas, all cut by the clip. The output is premultiplied alpha.
+
+layout(set = 1, binding = 0) uniform sampler2D u_mask;  // R8: coverage
+layout(set = 2, binding = 0) uniform sampler2D u_color; // BGRA8: premultiplied color
+
+layout(location = 0) flat in vec4 v_rect;
+layout(location = 1) flat in vec2 v_shape; // corner radius, border width
+layout(location = 2) flat in vec4 v_color0;
+layout(location = 3) flat in vec4 v_color1;
+layout(location = 4) flat in vec4 v_border;
+layout(location = 5) flat in vec4 v_clip_bounds;
+layout(location = 6) flat in vec4 v_clip_round;
+layout(location = 7) flat in float v_clip_radius;
+layout(location = 8) flat in uint v_kind;
+layout(location = 9) flat in ivec2 v_texel;
+
+layout(location = 0) out vec4 out_color;
+
+const uint KIND_RECT = 0u;
+const uint KIND_MASK = 1u;
+
+// Part of the pixel at center `p` that is inside the rectangle `r`. Exact.
+float box_coverage(vec2 p, vec4 r) {
+    vec2 c = clamp(min(p + 0.5, r.zw) - max(p - 0.5, r.xy), 0.0, 1.0);
+    return c.x * c.y;
+}
+
+// Part of a pixel that is inside a half plane. `n` is the unit normal of the
+// edge (both parts >= 0) and `inside` the distance from the pixel center to
+// the edge, positive inside. Exact: the area is a triangle near the ends
+// and a trapezoid in between.
+float half_plane_coverage(vec2 n, float inside) {
+    float a = max(n.x, n.y);
+    float b = min(n.x, n.y);
+    float d = abs(inside);
+    if (d <= 0.5 * (a - b)) {
+        return 0.5 + inside / a;
+    }
+    float t = max(0.5 * (a + b) - d, 0.0);
+    float corner = t * t / (2.0 * a * max(b, 1e-6));
+    return inside > 0.0 ? 1.0 - corner : corner;
+}
+
+// The same for a rounded rectangle. Exact on straight edges. In a corner the
+// arc is treated as a straight edge through the pixel, which is very close.
+float round_coverage(vec2 p, vec4 r, float radius) {
+    float box = box_coverage(p, r);
+    // position relative to the center of the nearest corner circle
+    vec2 q = abs(p - (r.xy + r.zw) * 0.5) - (r.zw - r.xy) * 0.5 + radius;
+    if (radius <= 0.0 || q.x <= 0.0 || q.y <= 0.0) {
+        return box;
+    }
+    float dist = length(q);
+    return min(box, half_plane_coverage(q / dist, radius - dist));
+}
+
+void main() {
+    vec2 p = gl_FragCoord.xy; // the pixel center
+    vec4 color;
+    if (v_kind == KIND_RECT) {
+        float radius = v_shape.x;
+        float width = v_shape.y;
+        float outer = round_coverage(p, v_rect, radius);
+        // The border is the outer shape minus the inner shape.
+        float inner = outer;
+        if (width > 0.0) {
+            inner = round_coverage(p, vec4(v_rect.xy + width, v_rect.zw - width), max(radius - width, 0.0));
+        }
+        float t = clamp((p.y - v_rect.y) / (v_rect.w - v_rect.y), 0.0, 1.0);
+        vec4 fill = mix(v_color0, v_color1, t) * outer;
+        vec4 border = v_border * (outer - inner);
+        color = border + fill * (1.0 - border.a); // border over fill
+    } else if (v_kind == KIND_MASK) {
+        color = v_color0 * texelFetch(u_mask, ivec2(p) + v_texel, 0).r;
+    } else {
+        color = texelFetch(u_color, ivec2(p) + v_texel, 0);
+    }
+    float clip = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    out_color = color * clip;
+}

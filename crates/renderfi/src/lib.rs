@@ -390,20 +390,28 @@ impl Ui {
         self.input.edit.map(|e| frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, scroll_x: e.scroll_x })
     }
 
-    /// Update, then render into `target` with the CPU backend. The surface
-    /// size sets the viewport: `surface size / scale`.
-    pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
-        let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
-        self.update(w, h);
-        let threads = self.threads;
+    /// Update, then return what to draw: the display list and the fonts it
+    /// uses. For GPU backends; the frame counts as rendered (see `needs_render`).
+    pub fn prepare_frame(&mut self, width: f32, height: f32) -> (&DisplayList, &FontCollection) {
+        self.update(width, height);
         self.edit_scroll_into_view();
         let edit = self.edit_view();
-        let renderer = self.renderer.get_or_insert_with(|| FatmapRenderer::new(threads));
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit);
-        renderer.render(dl, &self.fonts, target, scale, 0xFF00_0000);
         self.rendered = Some(self.frame.paint_state(&self.ctx));
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit);
+        (dl, &self.fonts)
+    }
+
+    /// Update, then render into `target` with the CPU backend (fatmap).
+    /// The surface size sets the viewport: `surface size / scale`.
+    pub fn render_into(&mut self, target: &mut Surface, scale: f32) -> FrameStats {
+        let (w, h) = (target.width() as f32 / scale, target.height() as f32 / scale);
+        let threads = self.threads;
+        let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
+        let (dl, fonts) = self.prepare_frame(w, h);
+        renderer.render(dl, fonts, target, scale, 0xFF00_0000);
         self.frame.stats.render_micros = renderer.stats().micros;
         self.frame.stats.glyphs = renderer.stats().glyphs;
+        self.renderer = Some(renderer);
         self.frame.stats
     }
 
