@@ -28,7 +28,9 @@ fn main() {
     vt.feed(&demo::vim_exit());
     // select from "Cargo.toml" to the end of the next line
     let n = vt.term.screen.line_number(1);
-    vt.selection = Some(Selection { anchor: Point { line: n, col: 39 }, head: Point { line: n + 1, col: 20 } });
+    let mut sel = Selection::new(Point { line: n, col: 39 });
+    sel.head = Point { line: n + 1, col: 20 };
+    vt.selection = Some(sel);
     let stats = vt.sync(&mut ui);
     let st = ui.render_to_png("out/vterm.png".as_ref(), w, h, scale).expect("write png");
     println!("selected: {:?}", vt.selected_text());

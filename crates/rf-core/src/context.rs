@@ -253,6 +253,7 @@ impl Context {
                 default: value.clone(),
                 flags: p.flags,
                 doc: p.doc.to_string(),
+                category: self.atom_name(p.category).map(|s| s.to_string()).unwrap_or_default(),
             });
         }
         self.register_type(TypeDesc { name: name.into(), base: Some(base.into()), doc: doc.into(), props })
@@ -300,7 +301,7 @@ impl Context {
         let pflags = pinfo.flags;
         // can the change reach the styles of the nodes below?
         let subtree = pflags & flags::INHERITED != 0
-            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS)
+            || matches!(prop, atoms::CLASS | atoms::ID | atoms::CHECKED | atoms::DISABLED | atoms::POINTER_EVENTS | atoms::INERT)
             || self.selector_props.contains(&prop);
         let n = self.tree.get_mut(node).unwrap();
         if n.store(prop, v) {

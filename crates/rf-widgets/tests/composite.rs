@@ -81,7 +81,7 @@ impl Composite for Counter {
             Key::Up => self.set(cx, value(cx.ui, cx.node()) + 1.0)?,
             Key::Down => {
                 let sources: Vec<NodeId> = children(cx.ui, cx.node())[2..].to_vec();
-                cx.open_list(ListSpec { sources: &sources, class: "counter-list", role: "listbox", item_role: "option", current: None })?;
+                cx.open_list(ListSpec { sources: &sources, class: "counter-list", role: "listbox", item_role: "option", current: None, keep_focus: false })?;
             }
             _ => return Ok(false),
         }

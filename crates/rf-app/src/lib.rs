@@ -16,6 +16,8 @@
 //! - [`encode_png`]: pixels to a PNG file in memory (to copy images).
 //! - [`cursor_icon`]: the CSS `cursor` under the pointer as a platform cursor.
 //! - [`auto_close`]: `RF_AUTOCLOSE_MS`, for checking an app without a person.
+//! - [`use_assets`]: the app's asset files (a bundle, or `RF_ASSETS_DIR` with
+//!   hot reload), with loads and file changes waking the event loop.
 //! - [`accessibility`]: the screen reader bridge (rf-access) for the window.
 //!
 //! renderfi itself has no OS code; this crate is where the two meet.
@@ -401,6 +403,22 @@ pub fn cursor_icon(ui: &Ui) -> pf::CursorIcon {
         "crosshair" => pf::CursorIcon::Crosshair,
         _ => pf::CursorIcon::Default,
     }
+}
+
+/// Read asset files from `shipped` (usually the bundle made by
+/// `rf_bundle::embed` in build.rs), or from the `RF_ASSETS_DIR` folder when
+/// it is set (development: edited files reload live). Finished loads, image
+/// decodes and changed files wake `platform.wait_events`.
+pub fn use_assets(ui: &mut Ui, platform: &pf::Platform, shipped: impl renderfi::AssetSource) {
+    ui.set_assets_or_env(shipped);
+    wake_on_assets(ui, platform);
+}
+
+/// Wake `platform.wait_events` when asset files arrive or change, and when
+/// async image decodes end.
+pub fn wake_on_assets(ui: &mut Ui, platform: &pf::Platform) {
+    let waker = platform.waker();
+    ui.set_wake_callback(move || waker.wake());
 }
 
 /// `RF_AUTOCLOSE_MS`: close the app after this long (for checking a

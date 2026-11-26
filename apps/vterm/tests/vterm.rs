@@ -136,7 +136,7 @@ fn drag_selects_and_ctrl_shift_c_copies() {
     let (x, y) = at(6.0, 1.0);
     vt.pointer_move(&ui, x, y, Mods::default());
     vt.pointer_up(&ui, MouseButton::Left, x, y, Mods::default());
-    let ctrl_shift = Mods { ctrl: true, shift: true, alt: false };
+    let ctrl_shift = Mods { ctrl: true, shift: true, ..Mods::default() };
     assert_eq!(vt.key(Key::Char('c'), ctrl_shift), KeyResult::Copy("world\nsecond".into()));
     assert_eq!(vt.key(Key::Char('v'), ctrl_shift), KeyResult::Paste);
     // the selected cells are drawn with the selection color
@@ -206,7 +206,7 @@ fn shell_output_through_a_pty() {
     use rf_term::pty::{Command, Pty, Size};
     use std::io::Read;
     let (mut ui, mut vt) = setup();
-    let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "printf '\\033[32mok\\033[0m %s' \"$TERM\"".into()], env: Command::shell().env, ..Default::default() };
+    let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "printf '\\033[32mok\\033[0m %s' \"$TERM\"".into()], env: Command::shell("vterm", "test").env, ..Default::default() };
     let pty = Pty::spawn(&cmd, Size { cols: 80, rows: 24, ..Default::default() }).expect("spawn");
     let mut r = pty.reader().unwrap();
     let mut buf = [0u8; 1024];
@@ -217,6 +217,6 @@ fn shell_output_through_a_pty() {
         vt.feed(&buf[..n]);
     }
     vt.sync(&mut ui);
-    assert_eq!(vt.term.screen.line(0).text(0, 80, true), "ok xterm-256color");
+    assert_eq!(vt.term.screen.line(0).text(0, 80, true), format!("ok {}", rf_term::terminfo::term()));
     assert_eq!(vt.term.screen.line(0).cells[0].attr.fg, rf_term::Color::Indexed(2));
 }

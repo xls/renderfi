@@ -309,7 +309,8 @@ fn selection_text_follows_lines_into_scrollback() {
     t.feed(b"hello world\r\nnext");
     // "hello " wrapped to "world": select from 'l' on the first line to "ne"
     let n0 = t.screen.line_number(0);
-    let sel = Selection { anchor: Point { line: n0, col: 2 }, head: Point { line: n0 + 2, col: 2 } };
+    let mut sel = Selection::new(Point { line: n0, col: 2 });
+    sel.head = Point { line: n0 + 2, col: 2 };
     assert_eq!(sel.text(&t.screen), "llo world\nne");
     // scroll the text up: the selection still covers the same text
     t.feed(b"\r\n\r\n\r\n");

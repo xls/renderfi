@@ -6,10 +6,10 @@
 mod common;
 
 use common::{Harness, THEME_DARK, THEME_LIGHT, base_ui};
-use renderfi::{Action, Color, Diagnostic, Input, Key, NodeId, PointerButton, Row, Ui};
+use renderfi::{Action, AssetEvent, AssetSource, Color, DirAssets, Diagnostic, Input, Key, NodeId, PointerButton, Row, Ui};
 use rf_widgets::dock::Dock;
 use rf_widgets::{check, color, number, slider};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn main() {
     inspector();
@@ -161,22 +161,22 @@ fn theme_and_language() {
 
 // region: app-files
 /// An app kept as files, like examples/modeler: `app.rfml` (markup), `app.css`, `themes/<name>.css`,
-/// `lang/<code>.lang` and `icons/<name>.svg` (each becomes `<svg src="name"/>`).
-pub fn load_app(ui: &mut Ui, dir: &Path, name: &str, theme: &str, lang: &str) -> Result<NodeId, String> {
-    let read = |rel: String| std::fs::read_to_string(dir.join(&rel)).map_err(|e| format!("{rel}: {e}"));
-    for icon in std::fs::read_dir(dir.join("icons")).into_iter().flatten().flatten() {
-        let path = icon.path();
-        let icon_name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let svg = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        ui.add_svg(&icon_name, &svg).map_err(|e| format!("{}: {e:?}", path.display()))?;
+/// `lang/<code>.lang` and `icons/<name>.svg` (each becomes `<svg src="name"/>`). `files` is a
+/// folder (`DirAssets`) or the bundle in the binary (`BundleAssets`, see assets.md).
+pub fn load_app(ui: &mut Ui, files: impl AssetSource, name: &str, theme: &str, lang: &str) -> Result<NodeId, String> {
+    ui.set_assets(files);
+    for path in ui.asset_list("icons") {
+        let icon_name = path.trim_start_matches("icons/").trim_end_matches(".svg").to_string();
+        let svg = String::from_utf8(ui.read_asset(&path).unwrap_or_default()).map_err(|e| format!("{path}: {e}"))?;
+        ui.add_svg(&icon_name, &svg).map_err(|e| format!("{path}: {e:?}"))?;
     }
     // sheets apply in the order they were added: widgets, then the app, then the theme variables
     // (variables work from any sheet, but a theme is easy to swap when it has its own slot)
     ui.set_stylesheet("widgets", rf_widgets::STYLE).map_err(|e| format!("{e:?}"))?;
-    ui.set_stylesheet("app", &read(format!("{name}.css"))?).map_err(|e| format!("{name}.css: {e:?}"))?;
-    ui.set_stylesheet("theme", &read(format!("themes/{theme}.css"))?).map_err(|e| format!("{theme}.css: {e:?}"))?;
-    ui.set_language_text(lang, &read(format!("lang/{lang}.lang"))?);
-    let root = ui.load_markup(&read(format!("{name}.rfml"))?).map_err(|problems| problems.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))?;
+    ui.set_stylesheet_file("app", &format!("{name}.css"))?;
+    ui.set_stylesheet_file("theme", &format!("themes/{theme}.css"))?;
+    ui.load_language_file(lang, &format!("lang/{lang}.lang"))?;
+    let root = ui.load_markup_file(&format!("{name}.rfml")).map_err(|problems| problems.iter().map(|d| d.to_string()).collect::<Vec<_>>().join("\n"))?;
     ui.set_root(root).map_err(|e| e.to_string())?;
     Ok(root)
 }
@@ -191,7 +191,7 @@ fn app_files() {
         ui.set_image(&format!("view-{view}-3d"), 1, 1, vec![0xFF2A_2D33]); // the modeler's 3D views
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modeler");
-    load_app(&mut ui, &dir, "modeler", "light", "de").unwrap();
+    load_app(&mut ui, DirAssets::new(dir), "modeler", "light", "de").unwrap();
     let mut widgets = rf_widgets::Widgets::new(&mut ui).unwrap();
     let dock_node = ui.find("dock").unwrap();
     Dock::attach(&mut ui, dock_node).unwrap();
@@ -250,61 +250,63 @@ fn worker_thread() {
 }
 
 // region: hot-reload
-/// Watches a markup file. Edit the file, save it, and the UI changes in place.
-pub struct Watch {
-    pub path: PathBuf,
-    pub root: NodeId,
-    seen: Option<std::time::SystemTime>,
+/// Files from a folder (`DirAssets`) reload by themselves when they change:
+/// stylesheets, languages, SVGs and images in place, and markup loaded with
+/// `load_markup_file` is built again and put in place of the old tree.
+pub fn load_watched(ui: &mut Ui, dir: &Path) -> Result<NodeId, Vec<Diagnostic>> {
+    ui.set_assets(DirAssets::new(dir));
+    let root = ui.load_markup_file("main.rfml")?;
+    ui.set_root(root).unwrap();
+    Ok(root)
 }
 
-impl Watch {
-    pub fn load(ui: &mut Ui, path: PathBuf) -> Result<Watch, Vec<Diagnostic>> {
-        let src = std::fs::read_to_string(&path).expect("markup file");
-        let root = ui.load_markup(&src)?;
-        ui.set_root(root).unwrap();
-        let seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-        Ok(Watch { path, root, seen })
-    }
-
-    /// Call it now and then (a timer in the event loop). Returns the
-    /// problems of a bad edit: the old UI stays until the file loads.
-    pub fn poll(&mut self, ui: &mut Ui) -> Result<bool, Vec<Diagnostic>> {
-        let modified = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
-        if modified == self.seen {
-            return Ok(false);
+/// After each `update`: node ids from a rebuilt tree are stale, so find
+/// the nodes you keep again. A bad edit keeps the old tree and warns.
+pub fn after_update(ui: &mut Ui, title: &mut Option<NodeId>) {
+    for event in ui.asset_events() {
+        match event {
+            AssetEvent::MarkupReplaced { .. } => *title = ui.find("title"),
+            AssetEvent::Changed { path } => println!("{path} changed"),
+            _ => {}
         }
-        self.seen = modified;
-        let src = std::fs::read_to_string(&self.path).expect("markup file");
-        self.root = ui.reload_markup(self.root, &src)?;
-        Ok(true)
+    }
+    for w in ui.take_warnings() {
+        eprintln!("{w}"); // "main.rfml:1:18: unknown element <nope>"
     }
 }
 // endregion
 
 fn hot_reload() {
-    let path = std::env::temp_dir().join(format!("renderfi-guide-{}.rfml", std::process::id()));
-    std::fs::write(&path, r#"<box class="app"><text class="title">Version one</text></box>"#).unwrap();
+    let dir = std::env::temp_dir().join(format!("renderfi-guide-reload-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("main.rfml");
+    std::fs::write(&path, r#"<box class="app"><text id="title" class="title">Version one</text></box>"#).unwrap();
     let mut ui = base_ui();
-    let mut watch = Watch::load(&mut ui, path.clone()).unwrap();
+    load_watched(&mut ui, &dir).unwrap();
+    let mut title = ui.find("title");
     let mut h = Harness { widgets: rf_widgets::Widgets::new(&mut ui).unwrap(), ui, size: (520.0, 90.0) };
     h.frame();
-    assert_eq!(watch.poll(&mut h.ui), Ok(false));
     // a bad edit reports problems and keeps the old UI
     std::fs::write(&path, r#"<box class="app"><nope/></box>"#).unwrap();
     bump_mtime(&path);
-    let errors = watch.poll(&mut h.ui).unwrap_err();
-    assert!(errors[0].message.contains("unknown element <nope>"), "{errors:?}");
+    h.ui.check_assets(); // an app's update does this when the watcher sees the change
+    let w = h.ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("main.rfml:1:18: unknown element <nope>")), "{w:?}");
+    assert!(h.ui.find("title").is_some());
     // a good edit replaces it
-    std::fs::write(&path, r#"<box class="app"><text class="title">Version two</text></box>"#).unwrap();
+    std::fs::write(&path, r#"<box class="app"><text id="title" class="title">Version two</text></box>"#).unwrap();
     bump_mtime(&path);
-    assert_eq!(watch.poll(&mut h.ui), Ok(true));
+    h.ui.check_assets();
+    let old = title;
+    after_update(&mut h.ui, &mut title);
+    assert!(title.is_some() && title != old);
     h.frame();
     h.png("hot-reload");
-    std::fs::remove_file(&path).ok();
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// File times can have a coarse step: make sure the edit has a new time.
-fn bump_mtime(path: &PathBuf) {
+fn bump_mtime(path: &Path) {
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
     let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     file.set_modified(later).unwrap();
