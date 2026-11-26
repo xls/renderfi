@@ -47,6 +47,9 @@ mod guide_forms;
 #[path = "../examples/guide_hello.rs"]
 mod guide_hello;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_native.rs"]
+mod guide_native;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_tree.rs"]
 mod guide_tree;
 #[allow(dead_code, unused)]
@@ -89,6 +92,10 @@ fn example_draw() {
 #[test]
 fn example_widgets() {
     guide_widgets::main();
+}
+#[test]
+fn example_native() {
+    guide_native::main();
 }
 #[test]
 fn example_tree() {
@@ -166,6 +173,8 @@ fn app_ui() -> Ui {
     rf_widgets::dock::register(&mut ui).unwrap();
     rf_widgets::register(&mut ui).unwrap();
     rf_timeline::register(&mut ui).unwrap();
+    rf_widgets::nodegraph::register(&mut ui).unwrap();
+    guide_native::register(&mut ui);
     ui.set_stylesheet("widgets", rf_widgets::STYLE).unwrap();
     ui.set_stylesheet("timeline", rf_timeline::STYLE).unwrap();
     ui
@@ -441,7 +450,7 @@ fn headings(page: &str) -> Vec<String> {
 fn links_in_the_guide_point_to_files() {
     let files = guide_files();
     let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
-    for want in ["README.md", "markup.md", "css.md", "widgets.md", "app-loop.md", "themes-and-languages.md", "drawing.md", "c-and-bindings.md", "cookbook.md", "troubleshooting.md"] {
+    for want in ["README.md", "markup.md", "css.md", "widgets.md", "app-loop.md", "themes-and-languages.md", "drawing.md", "c-and-bindings.md", "native-widgets.md", "cookbook.md", "troubleshooting.md"] {
         assert!(names.contains(&want), "docs/guide/{want} is missing");
     }
     for (file, text) in &files {

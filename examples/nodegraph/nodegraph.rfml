@@ -1,0 +1,46 @@
+<!-- A node editor: the <node-graph> is one native widget (rf-widgets::nodegraph)
+     between normal boxes. It takes part in layout, focus and themes. -->
+<box id="root">
+  <style>
+    :root { --bg: #16181c; --panel: #23262c; --text: #d8dbe0; --muted: #8b93a1; --accent: #4a8cff;
+            --graph-bg: #1b1d21; --graph-grid: #24272d; --graph-node: #2e3239; --graph-header: #3d4450;
+            --graph-text: #d8dbe0; --graph-wire: #8a93a3 }
+    :root.light { --bg: #e9ebef; --panel: #f6f7f9; --text: #20242b; --muted: #5d6572; --accent: #1f6feb;
+            --graph-bg: #fbfbfc; --graph-grid: #e6e8ec; --graph-node: #ffffff; --graph-header: #dfe3ea;
+            --graph-text: #20242b; --graph-wire: #7c8696 }
+    #root { flex-direction: column; background-color: var(--bg); color: var(--text); font-size: 13 }
+    .bar { flex-direction: row; align-items: center; gap: 8; padding: 6 10; background-color: var(--panel) }
+    .title { font-weight: bold }
+    .grow { flex-grow: 1 }
+    .button { padding: 4 10; border-radius: 4; background-color: var(--graph-header); cursor: pointer }
+    .button:hover { background-color: var(--accent); color: #ffffff }
+    .muted { color: var(--muted) }
+    node-graph { flex-grow: 1; margin: 8; border-radius: 6; border-width: 1; border-color: var(--graph-header) }
+  </style>
+  <box class="bar">
+    <text class="title">Node graph</text>
+    <text class="muted">drag nodes and ports, middle drag pans, the wheel zooms</text>
+    <box class="grow"/>
+    <text class="muted" text={graph.zoom}>100%</text>
+    <text class="button" on-click="graph.fit">Fit</text>
+    <text class="button" on-click="graph.reset">Reset view</text>
+    <text class="button" on-click="graph.theme">Theme</text>
+  </box>
+  <node-graph id="graph" zoom="1" pan-x="20" pan-y="10"
+      src="node noise 'Noise' 30 30 in: scale detail out: value;
+           node ramp 'Color ramp' 250 20 in: factor out: color alpha;
+           node tex 'Image' 30 170 in: uv out: color;
+           node mix 'Mix' 470 110 in: a b factor out: color;
+           node bump 'Bump' 250 230 in: height strength out: normal;
+           node out 'Material' 700 150 in: color normal alpha;
+           wire noise.value ramp.factor;
+           wire ramp.color mix.a;
+           wire tex.color mix.b;
+           wire noise.value bump.height;
+           wire mix.color out.color;
+           wire bump.normal out.normal"/>
+  <box class="bar">
+    <text class="muted">Last edit:</text>
+    <text text={graph.last}>none</text>
+  </box>
+</box>

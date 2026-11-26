@@ -260,6 +260,67 @@ Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
 tree; the bridges come with the platform work. `dump_accessibility()` gives
 tests and AI agents a semantic view of a UI.
 
+### 2.4.4 Native widgets
+
+Some widgets are too complex for boxes and CSS: a node-graph editor, a
+spreadsheet with a million cells, a code editor, an oscilloscope. A **native
+widget** is one node whose measuring, painting, input and accessibility are
+native code (`renderfi::native`, guide: `docs/guide/native-widgets.md`).
+
+- **Still a normal node.** The type is registered like any other
+  (`Ui::register_native`, or `rfRegisterType` with an `RfNativeWidgetInfo`
+  in `pNext`), so markup, CSS, typed properties, data bindings, layout,
+  z-order, clipping, opacity, transforms, hit testing, focus, Tab order,
+  tooltips and accessibility need no special code. The engine keeps one
+  widget instance per node and drops it with the node.
+- **Callbacks:** measure, paint, event, cursor, properties changed, access.
+  Only paint is required. Coordinates are local to the content box.
+- **Requests, not calls.** A callback gets a context (`WidgetCx`,
+  `RfWidget`) to read from. What it asks for (repaint, layout, a frame,
+  focus, a property change, an action) is applied when it returns. So a
+  widget never sees or makes a half-changed tree, and the C API can refuse
+  re-entrant calls (`RF_ERROR_BUSY`) instead of being undefined.
+- **Actions out.** `cx.emit("graph.connect", payload)` is a normal action
+  (event "emit", `Action::payload`): input still never calls app code.
+- **Caching.** The paint output is a piece of display list kept per node. It
+  is reused until the widget asks for a repaint or its size, scale, opacity,
+  text style, CSS variables or properties change; a widget that only moved
+  is shifted. Measure results are kept per (known size, room). Trees without
+  native widgets pay one branch per hook.
+- **Painting is display-list commands** (`Painter`): the same on fatmap and
+  on every GPU backend, with no per-primitive node overhead. Moves and
+  scales are applied while recording; turned drawing uses the list's
+  transform commands.
+- **Threads.** Instances live on the owner thread; all callbacks run there.
+  Other threads reach a widget through properties (`Remote`, `Transaction`,
+  `DataSender`), which land at the frame boundary as "properties changed".
+  Instances are `Send` because a `Ui` can move to another thread.
+- **Children: simple form now.** A native widget may have child nodes. The
+  engine lays them out by the node's `display`, paints them over the
+  widget's drawing and gives them their own input. Letting the widget place
+  its children (a layout callback) comes later, when a widget needs it.
+- **C and C++.** The spec has `callback` blocks (function pointer types).
+  The table of callbacks is a struct chained through `pNext`; the context,
+  painter and access builder are handles valid during one callback. The
+  C++ wrapper makes a base class with virtual methods from the table.
+  Python gets the callback types (ctypes `CFUNCTYPE`) but no helper yet.
+- **Not yet:** a layout callback for children; the caret area of an input
+  method for native text editors; text layout handles in C (C can measure
+  text, not hit test it); a nested display-list command, which would save
+  the copy of a cached drawing into the frame's list (about 12 ns per
+  command; 1.2 ms for 100 000).
+
+Measured (1600 x 1000, release, Ryzen + Radeon 8060S,
+`cargo run --release -p rf-vulkan --example native_stress`):
+
+| Case | Commands | Widget paint | Whole GPU frame |
+|---|---|---|---|
+| Sheet, 1000 x 1000 cells with text, scrolling | 2 000 | 0.2 ms | 0.5 ms |
+| 100 000 rectangles, repainted every frame | 100 000 | 1.6 ms | 4.4 ms |
+| Node graph, 2000 nodes, zoom 1, panning | 1 000 | 0.1 ms | 0.3 ms |
+| Node graph, all 2000 nodes in view, panning | 15 700 | 0.4 ms | 1.2 ms |
+| Idle | | none | none |
+
 ### 2.5 Layout conventions
 
 - Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing
@@ -410,7 +471,7 @@ regenerates:
 | `crates/rf-core/src/builtin.rs` | built-in types, properties and stable atoms |
 | `docs/api.json` | schema for tools, AI and dynamic bindings (`rfGetSchemaJson`) |
 | `bindings/python/renderfi.py` | Python `ctypes` binding (exact C signatures) |
-| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions |
+| `include/renderfi/renderfi.hpp` | C++17 wrapper made by rules: RAII context, `string_view`, return values, `std::vector`, exceptions, a class per handle, `rf::NativeWidget` |
 
 `cargo run -p rf-gen -- --check` fails if any generated file is stale (CI).
 
