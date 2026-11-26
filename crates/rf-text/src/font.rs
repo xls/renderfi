@@ -59,6 +59,8 @@ pub(crate) struct FontInfo {
     /// GSUB table and its resolved ligature / single substitution lookups.
     pub gsub: Option<(Tab, crate::gsub::Gsub)>,
     pub gdef: Option<Tab>,
+    /// The `MATH` table (formula layout).
+    pub math: Option<Tab>,
     /// Hinting zones, measured on first use.
     pub zones: std::sync::OnceLock<crate::Zones>,
     /// Colour glyph tables (COLR, CBDT, sbix, SVG).
@@ -218,6 +220,7 @@ pub(crate) fn parse(data: &[u8], index: u32) -> Result<FontInfo, FontError> {
         gpos_lookups,
         gsub,
         gdef,
+        math: find(b"MATH"),
         zones: Default::default(),
         color,
         has_color,

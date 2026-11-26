@@ -1,0 +1,19 @@
+[package]
+name = "rf-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Math typesetting for renderfi: MathML Core and a TeX subset, laid out with the OpenType MATH table"
+
+[features]
+default = ["bundled-font"]
+# Build Latin Modern Math (734 KB, GUST Font License) into the program.
+# Without it the app gives a math font: `rf_math::register_with_font`.
+bundled-font = []
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-layout = { path = "../rf-layout" }
+
+[dev-dependencies]
+rf-testkit = { path = "../rf-testkit" }

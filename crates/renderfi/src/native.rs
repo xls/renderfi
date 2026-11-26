@@ -60,7 +60,7 @@ use rf_core::{Atom, Context, Error, NodeId, PropDesc, TypeId, Value};
 use rf_layout as L;
 use rf_markup::Vars;
 use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Image, LineCap, LineJoin, Paint, Path, PathVerb, StrokeStyle, Transform, mul, with_opacity};
-use rf_text::FontCollection;
+use rf_text::{FontCollection, FontId, GlyphId};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -173,6 +173,14 @@ pub trait NativeWidget: Any + Send {
     /// on a call per frame.
     fn layout(&mut self, cx: &mut WidgetCx, size: Size, children: &mut Children) {
         let _ = (cx, size, children);
+    }
+
+    /// For a widget inside a `text`: how far below the top of its content
+    /// box the baseline of the text goes (a formula, a chip with a label).
+    /// Asked after `measure`. `None`: the bottom of the box sits on the
+    /// baseline (or what `vertical-align` says).
+    fn baseline(&self) -> Option<f32> {
+        None
     }
 }
 
@@ -445,6 +453,18 @@ impl WidgetCx<'_> {
         self.var(name).and_then(|v| rf_core::value::parse_color(v.trim())).unwrap_or(fallback)
     }
 
+    /// The fonts of the UI: for a widget that places glyphs itself
+    /// ([`Painter::glyphs`]).
+    pub fn fonts(&self) -> &FontCollection {
+        self.text.fonts
+    }
+
+    /// The font the engine draws text of `style` with (its `font-family`,
+    /// weight and slant). `None`: the UI has no fonts.
+    pub fn font(&self, style: &TextStyle) -> Option<FontId> {
+        self.text.set.map(|set| crate::frame::font_for(self.text.fonts, &set, style))
+    }
+
     /// Shape text with the engine's fonts. `max_width`: wrap there.
     pub fn text_layout(&self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
         self.text.layout(text, style, max_width)
@@ -652,6 +672,22 @@ impl Painter<'_> {
         // the display list's transform
         let t = if self.simple { self.cur } else { IDENTITY };
         let glyphs = layout.inner.glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: (x + g.x) * t[0] + t[4], y: (y + g.y) * t[3] + t[5], size: g.size * t[0] }).collect();
+        if self.simple {
+            self.dl.glyphs(color, glyphs);
+        } else {
+            self.turned(|dl| dl.glyphs(color, glyphs));
+        }
+    }
+
+    /// Glyphs the widget placed itself: (font, glyph, x, y, size), with
+    /// the glyph's origin on its baseline at (x, y) and `size` pixels per
+    /// em. One draw command, like a run of text. For glyphs that no text
+    /// layout gives: the parts of a stretched bracket, music, icons of a
+    /// symbol font.
+    pub fn glyphs(&mut self, color: u32, glyphs: impl IntoIterator<Item = (FontId, GlyphId, f32, f32, f32)>) {
+        let color = self.color(color);
+        let t = if self.simple { self.cur } else { IDENTITY };
+        let glyphs = glyphs.into_iter().map(|(font, glyph, x, y, size)| GlyphInstance { font, glyph, x: x * t[0] + t[4], y: y * t[3] + t[5], size: size * t[0] }).collect();
         if self.simple {
             self.dl.glyphs(color, glyphs);
         } else {
@@ -1015,6 +1051,11 @@ impl NativeStore {
 
     pub(crate) fn has(&self, node: NodeId) -> bool {
         self.slot(node).is_some()
+    }
+
+    /// The text baseline the widget of `node` gives (`NativeWidget::baseline`).
+    pub(crate) fn baseline(&self, node: NodeId) -> Option<f32> {
+        self.slot(node)?.widget.baseline()
     }
 
     fn take(&mut self, node: NodeId) -> Option<Box<Slot>> {

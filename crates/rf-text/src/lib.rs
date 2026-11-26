@@ -37,6 +37,7 @@ mod gsub;
 mod hint;
 mod kern;
 mod layout;
+mod math;
 mod reader;
 mod seq;
 pub mod system;
@@ -45,6 +46,7 @@ pub use color::{BitmapGlyph, Brush, ColorPainter, ColorStop, CompositeMode, Exte
 pub use bytes::FontBytes;
 pub use collection::FontCollection;
 pub use hint::{Fit, Zone, Zones};
+pub use math::{Math, MathConstant, MathCorner, MathPart};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct GlyphId(pub u16);
@@ -255,6 +257,10 @@ impl Font {
     /// first use, then kept.
     pub fn zones(&self) -> &Zones {
         self.info.zones.get_or_init(|| hint::find_zones(self))
+    }
+    /// The font's `MATH` table: `None` for a font that is not a math font.
+    pub fn math(&self) -> Option<Math<'_>> {
+        Math::new(self.info.math?.get(&self.data))
     }
     /// Feature bits (`gsub::FEAT_*`) this font has substitution lookups for.
     pub(crate) fn gsub_features(&self) -> u8 {

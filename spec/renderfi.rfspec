@@ -1235,7 +1235,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop animation string "" flags= "CSS animation: 'name duration [easing] [delay] [count|infinite] [alternate] [forwards]', e.g. 'pulse 1s ease-in-out infinite alternate'. name refers to an @keyframes block."
   prop transition string "" flags= "CSS transitions, e.g. 'background-color 150ms ease-out, width 0.2s'. 'all' covers every animatable property."
   category Accessibility
-  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
+  prop role enum(auto|none|button|text|heading|textbox|checkbox|switch|slider|spinbutton|combobox|listbox|option|list|listitem|tab|tablist|tabpanel|menubar|menu|menuitem|dialog|alertdialog|status|alert|tooltip|image|group|toolbar|statusbar|splitter|tree|treeitem|radio|radiogroup|progressbar|separator|link|navigation|region|searchbox|math) auto flags= "What the node is for screen readers and automation. auto: from its type and handlers."
   prop label string "" flags= "Accessible name. Default: a label text just before it in a row (for nodes with a value), or the text inside (buttons, tabs, options and similar, not containers)."
   prop label-key string "" flags= "Like label, from the active language table."
   prop value-text string "" flags= "Accessible value of sliders, spin buttons and similar (e.g. '0.35')."

@@ -186,6 +186,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-math"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-layout",
+ "rf-testkit",
+]
+
+[[package]]
 name = "rf-metal"
 version = "0.1.0"
 dependencies = [

@@ -978,9 +978,16 @@ impl<'a> Adapter<'a> {
             let (top, text) = self.final_text(node)?;
             return Some(top + text.lines.first()?.baseline);
         }
-        // a widget that places its children does so later: no boxes to look at yet
-        if self.native.is_some_and(|n| n.places(node)) {
-            return None;
+        if let Some(native) = self.native {
+            // a native widget may name its baseline (a formula)
+            if let Some(b) = native.store.borrow().baseline(node) {
+                let r = self.rect(node)?;
+                return Some(content_box(Rect::new(r.x, r.y, r.width, r.height), s).y - r.y + b);
+            }
+            // a widget that places its children does so later: no boxes to look at yet
+            if native.places(node) {
+                return None;
+            }
         }
         self.ctx.node(node)?.children.iter().find_map(|&c| {
             let b = self.first_baseline(c)?;
