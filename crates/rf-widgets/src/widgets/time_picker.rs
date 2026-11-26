@@ -35,7 +35,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-change", "Action name sent when the time changes."),
             s("tooltip", "Text shown after the pointer rests on the node."),
             s("tooltip-key", "Language key of the tooltip."),
-        ])?;
+        ].into_iter().chain(crate::tree::rules("Form validation: a time must be set.")).collect())?;
     add_type(ctx, "time-segment", "text", "One field of a time-picker (hour, minute, second or AM/PM). Made by the widget.",
         &[("focusable", "true"), ("role", "spinbutton"), ("text-align", "center"), ("white-space", "nowrap")], vec![])?;
     add_type(ctx, "time-separator", "text", "The ':' between the fields of a time-picker. Made by the widget.", &[("pointer-events", "none"), ("role", "none")], vec![])?;

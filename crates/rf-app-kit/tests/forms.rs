@@ -207,3 +207,119 @@ fn bad_rules_are_reported() {
     assert!(w[0].contains("<input id=\"a\">") && w[0].contains("'(' without ')'"), "{w:#?}");
     assert!(w[1].contains("no validator named 'nope'"), "{w:#?}");
 }
+
+const PICKERS: &str = r#"
+<box style="padding: 10">
+  <form id="f" on-submit="book" style="gap: 4">
+    <combo-box id="city" required style="width: 150"><option>Berlin</option><option>Paris</option></combo-box>
+    <field-error id="city-error" for="city"/>
+    <date-picker id="day" required min="2026-01-01" max="2026-06-30" style="width: 150"/>
+    <field-error id="day-error" for="day"/>
+    <time-picker id="at" required/>
+    <field-error id="at-error" for="at"/>
+    <radio-group id="size" required validate="not-xl"><radio value="m">M</radio><radio value="xl">XL</radio></radio-group>
+    <field-error id="size-error" for="size"/>
+    <button id="go" on-click="form:submit"><text>Go</text></button>
+  </form>
+</box>"#;
+
+const GERMAN: &str = "
+locale.date = dd.MM.yyyy
+validation.required = Bitte ausfüllen.
+validation.date = Bitte ein Datum eingeben.
+validation.date-min = Frühestens am {min:date}.
+validation.date-max = Spätestens am {max:date}.
+size.xl = XL ist ausverkauft.
+";
+
+impl T {
+    fn with(markup: &str) -> T {
+        let mut ui = Ui::with_threads(1);
+        rf_widgets::register(&mut ui).unwrap();
+        rf_app_kit::register(&mut ui).unwrap();
+        let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
+        ui.set_root(root).unwrap();
+        ui.update(600.0, 600.0);
+        let w = Widgets::new(&mut ui).unwrap();
+        let mut forms = Forms::new();
+        forms.add_validator("not-xl", |v| (v.as_str() == Some("xl")).then(|| Message::new("size.xl", "", "XL is sold out.")));
+        let mut t = T { ui, w, forms };
+        t.frame();
+        t
+    }
+
+    fn set(&mut self, id: &str, value: &str) {
+        let n = self.node(id);
+        self.ui.set(n, "value", value).unwrap();
+        self.frame();
+    }
+}
+
+#[test]
+fn pickers_combo_and_radios_are_fields() {
+    let mut t = T::with(PICKERS);
+    for id in ["city", "day", "at", "size"] {
+        assert_eq!(t.validity(id), "invalid", "{id}: required and empty");
+    }
+    // a submit shows the messages; the focus goes into the first wrong widget
+    assert!(t.click("go").is_empty());
+    for id in ["city", "day", "at", "size"] {
+        assert_eq!(t.validity(id), "user-invalid", "{id}");
+        assert_eq!(t.error(&format!("{id}-error")).as_deref(), Some("Fill in this field."), "{id}");
+        assert_eq!(t.ui.get(t.node(id), atoms::DESCRIBED_BY).unwrap().as_str(), Some(format!("{id}-error").as_str()));
+    }
+    let city_input = rf_widgets::tree::children(&t.ui, t.node("city"))[0];
+    assert_eq!(t.ui.focused(), Some(city_input));
+
+    // values make them right; min and max of a date are rules too
+    t.set("city", "Paris");
+    t.set("at", "09:30");
+    t.set("size", "m");
+    t.set("day", "2026-12-24");
+    assert_eq!(t.error("day-error").as_deref(), Some("Choose 2026-06-30 or earlier."));
+    t.set("day", "2025-12-24");
+    assert_eq!(t.error("day-error").as_deref(), Some("Choose 2026-01-01 or later."));
+    t.set("day", "2026-02-30");
+    assert_eq!(t.error("day-error").as_deref(), Some("Enter a date."));
+    t.set("size", "xl");
+    assert_eq!(t.error("size-error").as_deref(), Some("XL is sold out."));
+
+    // in German: the messages, and the date written the language's way
+    t.ui.set_language_text("de", &format!("{}\n{GERMAN}", rf_widgets::LANG_DE));
+    t.frame();
+    assert_eq!(t.error("day-error").as_deref(), Some("Bitte ein Datum eingeben."));
+    t.set("day", "2026-07-01");
+    assert_eq!(t.error("day-error").as_deref(), Some("Spätestens am 30.06.2026."));
+    assert_eq!(t.error("size-error").as_deref(), Some("XL ist ausverkauft."));
+    t.set("city", "");
+    assert_eq!(t.error("city-error").as_deref(), Some("Bitte ausfüllen."));
+
+    // all right: the submit goes through
+    t.set("city", "Berlin");
+    t.set("day", "2026-06-30");
+    t.set("size", "m");
+    for id in ["city", "day", "at", "size"] {
+        assert_eq!(t.validity(id), "valid", "{id}");
+        assert_eq!(t.error(&format!("{id}-error")), None);
+    }
+    let out = t.click("go");
+    assert_eq!(out.iter().map(|a| &*a.name).collect::<Vec<_>>(), ["book"]);
+    assert!(t.forms.take_warnings().is_empty());
+}
+
+#[test]
+fn fields_added_later_are_found() {
+    let mut t = T::new();
+    let v = t.ui.context().structure_version();
+    // a value change is no new structure
+    t.type_into("name", "Alex");
+    assert_eq!(t.ui.context().structure_version(), v);
+    // a new field in the form is found at the next frame
+    let f = t.node("f");
+    let more = t.ui.load_markup(r#"<input id="late" required/>"#).unwrap();
+    t.ui.append_child(f, more).unwrap();
+    t.frame();
+    assert_eq!(t.validity("late"), "invalid");
+    t.type_into("late", "x");
+    assert_eq!(t.validity("late"), "valid");
+}

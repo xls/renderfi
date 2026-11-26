@@ -17,10 +17,13 @@
 //! `max-length`, `pattern` (see [`crate::pattern`]), `min` and `max` (the
 //! text must be a number), `validate` (names of validators the app
 //! registered with [`Forms::add_validator`], separated by spaces).
-//! `select` and `checkbox`/`toggle`: `required` (a value is chosen, the box
-//! is checked) and `validate`. `number-field`: `validate` (its `min` and
-//! `max` already hold, it clamps). An empty, optional field skips the
-//! other rules.
+//! `select`, `combo-box`, `radio-group`, `time-picker` and
+//! `checkbox`/`toggle`: `required` (a value is chosen, the box is checked)
+//! and `validate`. `date-picker`: `required`, `validate`, and its `min`
+//! and `max` (dates: the picker keeps typed and chosen dates inside them,
+//! but code can set any value). `min`/`max` that are dates work on an
+//! `input` too. `number-field`: `validate` (its `min` and `max` already
+//! hold, it clamps). An empty, optional field skips the other rules.
 //!
 //! **State.** Every field in a form gets the `validity` property:
 //! `valid`, `invalid`, or `user-invalid` once the user changed it (or
@@ -32,7 +35,9 @@
 //! otherwise). The text comes from the language table: `validation.required`,
 //! `validation.min-length` (`{min}`), `validation.max-length` (`{max}`),
 //! `validation.pattern`, `validation.number`, `validation.min` (`{min}`),
-//! `validation.max` (`{max}`), with English texts when the key is missing.
+//! `validation.max` (`{max}`), `validation.date`, `validation.date-min`
+//! (`{min:date}`), `validation.date-max` (`{max:date}`), with English
+//! texts when the key is missing.
 //! `message-key` on the `field-error` replaces the key for every rule.
 //! The field's `described-by` names the error, so screen readers read it.
 //!
@@ -44,9 +49,15 @@
 //!
 //! **Use.** [`register`] the types, then pass the actions through
 //! [`Forms::filter`] and call [`Forms::frame`] after each update.
+//!
+//! **Cost.** Forms and fields are found again only when the tree's
+//! structure changed (`Context::structure_version`: nodes added, removed
+//! or moved); a changed value only checks that field. So an `id` or a
+//! `for` changed by code (not by new markup) is seen at the next
+//! structure change or [`Forms::validate`].
 
 use crate::pattern::Pattern;
-use renderfi::locale::fill;
+use renderfi::locale::{Date, fill};
 use renderfi::{Action, Atom, Error, Kind, NodeId, PropDesc, TypeId, Ui, Value, atoms};
 use std::collections::HashMap;
 
@@ -251,7 +262,9 @@ impl Forms {
     pub fn submit(&mut self, ui: &mut Ui, form: NodeId) -> Option<Action> {
         if !self.validate(ui, form) {
             let first = self.forms.iter().find(|s| s.node == form).and_then(|s| s.fields.iter().find(|x| x.error.is_some())).map(|x| x.node);
-            ui.focus(first);
+            // a widget made of parts (a date-picker) gives the focus to its first part
+            let target = first.map(|f| if ui.can_focus(f) { f } else { ui.focus_order(Some(f)).first().copied().unwrap_or(f) });
+            ui.focus(target);
             return None;
         }
         let name = match ui.context().get_set(form, ui.context().intern("on-submit")) {
@@ -427,6 +440,10 @@ impl Forms {
                 }
             }
         }
+        // min and max as dates (date-picker, or an input for dates)
+        if let Some(m) = date_range(value, get("min"), get("max")) {
+            return m;
+        }
         // min and max: numbers given as text (input) or numbers (number-field)
         let bound = |name| match get(name) {
             Some(Value::String(s)) if !s.trim().is_empty() => s.trim().parse::<f64>().ok(),
@@ -520,6 +537,26 @@ impl Forms {
         }
         self.forms[f].fields[i].shown = Some(state);
     }
+}
+
+/// The `min` and `max` rules when they are dates (`YYYY-MM-DD`): None when
+/// neither is a date, Some(None) when the value is a date between them,
+/// Some(message) when it is not. ISO dates compare like their text, but
+/// they are read, so "2026-02-30" is no date.
+fn date_range(value: &Value, min: Option<Value>, max: Option<Value>) -> Option<Option<Message>> {
+    let date = |v: &Option<Value>| v.as_ref().and_then(Value::as_str).and_then(Date::parse);
+    let (min, max) = (date(&min), date(&max));
+    if min.is_none() && max.is_none() {
+        return None;
+    }
+    let Some(d) = value.as_str().and_then(Date::parse) else { return Some(Some(Message::new("validation.date", "", "Enter a date."))) };
+    if let Some(min) = min.filter(|&m| d < m) {
+        return Some(Some(Message::new("validation.date-min", format!("min={min}"), "Choose {min:date} or later.")));
+    }
+    if let Some(max) = max.filter(|&m| d > m) {
+        return Some(Some(Message::new("validation.date-max", format!("max={max}"), "Choose {max:date} or earlier.")));
+    }
+    Some(None)
 }
 
 /// The node for warnings: `<input id="email">` or the type name.

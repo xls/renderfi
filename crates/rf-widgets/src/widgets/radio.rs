@@ -38,7 +38,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     let group = [("on-key", core_action::KEY), ("role", "radiogroup"), ("focusable", "false")];
     let item = |role| [("role", role), ("on-click", action::CHOICE), ("on-hover", core_action::TIP), ("cursor", "pointer"), ("flex-direction", "row"), ("align-items", "center")];
     add_type(ctx, "radio-group", "box", "Radios of which one is chosen.", &[group[0], group[1], group[2], ("flex-direction", "column")],
-        vec![value("The value of the chosen radio."), change()])?;
+        [vec![value("The value of the chosen radio."), change()], crate::tree::rules("Form validation: a radio must be chosen.")].concat())?;
     add_type(ctx, "radio", "box", "One choice of a radio-group: a circle and a label.", &item("radio"),
         [vec![value("Stored in the group when chosen. Default: the text."), s("text", "The label."), s("text-key", "Language key of the label."), change()], tip()].concat())?;
     add_type(ctx, "radio-circle", "box", "The circle of a radio. Made by the widget.",

@@ -225,15 +225,16 @@ Rules go in the markup. A `form` checks its fields, CSS shows their state, `fiel
 
 | rule | on | the field is right when |
 |---|---|---|
-| `required` | `input`, `textarea`, `select`, `checkbox`, `toggle` | it is not empty (a select has a value, a checkbox is checked) |
+| `required` | `input`, `textarea`, `select`, `combo-box`, `radio-group`, `date-picker`, `time-picker`, `checkbox`, `toggle` | it is not empty (a select, combo-box or picker has a value, a radio is chosen, a checkbox is checked) |
 | `min-length`, `max-length` | `input`, `textarea` | it has at least / at most this many characters (`max-length` does not stop typing) |
 | `pattern` | `input`, `textarea` | the whole text matches the pattern (see below) |
 | `min`, `max` | `input`, `textarea` | the text is a number in this range (written the user's way, `2,5` in German, or with a point) |
-| `validate` | `input`, `textarea`, `select`, `checkbox`, `toggle`, `number-field` | every validator named here (separated by spaces) says so |
+| `min`, `max` as dates (`2026-01-01`) | `date-picker`, `input` | the value is a date (`YYYY-MM-DD`) in this range |
+| `validate` | every field above, and `number-field` | every validator named here (separated by spaces) says so |
 
-An empty field that is not `required` is right; the other rules are not checked. A `number-field` keeps its own `min` and `max` (it clamps), so it only has `validate`.
+An empty field that is not `required` is right; the other rules are not checked. A `number-field` keeps its own `min` and `max` (it clamps), so it only has `validate`. A `date-picker` keeps typed and chosen dates inside its `min` and `max` too, but code (or a binding) can set any date; in a form that date is wrong. Widgets made of parts (combo-box, date-picker, time-picker, radio-group) carry the state themselves: style `date-picker:user-invalid date-input`, for example. On a failed submit the focus goes to the widget's first part.
 
-Validators are app code, registered by name with `forms.add_validator("free-name", |value| ...)` (see `make_forms` in [Submit](#submit)). The value is an input's text (`Value::String`), a number-field's number (`Value::Float`), a select's value or a checkbox's `checked` (`Value::Bool`).
+Validators are app code, registered by name with `forms.add_validator("free-name", |value| ...)` (see `make_forms` in [Submit](#submit)). The value is an input's text (`Value::String`), a number-field's number (`Value::Float`), the `value` of a select, combo-box, radio-group or picker (`Value::String`; dates `YYYY-MM-DD`, times `HH:MM`) or a checkbox's `checked` (`Value::Bool`).
 
 ### Patterns
 
@@ -282,6 +283,9 @@ The messages come from the language table. English is built in:
 | `validation.number` | | Enter a number. |
 | `validation.min` | `{min}` | Enter {min:number} or more. |
 | `validation.max` | `{max}` | Enter {max:number} or less. |
+| `validation.date` | | Enter a date. |
+| `validation.date-min` | `{min}` | Choose {min:date} or later. |
+| `validation.date-max` | `{max}` | Choose {max:date} or earlier. |
 
 `message-key` on a `field-error` replaces the key for every rule of its field (a pattern deserves its own words: `signup.zip = Five digits, like 12345.`). A validator's `Message` has its own key, placeholders and English text.
 

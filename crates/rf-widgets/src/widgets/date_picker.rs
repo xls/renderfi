@@ -42,7 +42,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("on-change", "Action name sent when the date changes."),
             s("tooltip", "Text shown after the pointer rests on the node."),
             s("tooltip-key", "Language key of the tooltip."),
-        ])?;
+        ].into_iter().chain(crate::tree::rules("Form validation: a date must be set. In a form, min and max are rules too: a date outside them (set by code) is wrong.")).collect())?;
     add_type(ctx, "date-input", "input", "The text field of a date-picker. Made by the widget.",
         &[("on-submit", action::DATE_INPUT), ("on-change", action::DATE_INPUT), ("flex-grow", "1"), ("cursor", "text")], vec![])?;
     add_type(ctx, "date-button", "svg", "The button of a date-picker that opens the calendar. Made by the widget.",

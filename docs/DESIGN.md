@@ -525,9 +525,12 @@ engine (`renderfi::locale`), because `text-args` placeholders use it.
   While a text field is edited its own undo takes Ctrl+Z.
 - **Forms** (`rf_app_kit::form`): rules are reflected properties
   (`required`, `min-length`, `max-length`, `pattern`, `min`, `max`,
-  `validate`) on `input` (spec) and on select, checkbox and number-field
-  (rf-widgets). `Forms::frame` checks fields whose value changed and sets
-  the core `validity` property; CSS reads it as `:valid`, `:invalid` and
+  `validate`) on `input` (spec) and on select, combo-box, radio-group,
+  date-picker (its `min`/`max` dates are rules too), time-picker,
+  checkbox and number-field (rf-widgets). `Forms::frame` finds forms and
+  fields again only when `Context::structure_version` moved (rf-core:
+  bumped only by tree edits, nodes added, removed or moved, never by
+  values), checks fields whose value changed, and sets the core `validity` property; CSS reads it as `:valid`, `:invalid` and
   `:user-invalid` (state bits, like `:checked`; a change restyles the
   subtree). `field-error` shows the first broken rule's message
   (`validation.*` keys with English built in) and is the field's
@@ -551,9 +554,9 @@ app_kit_bench`): a formatted placeholder text (`{n:number:2} on {d:date}`)
 about 0.44 us with the locale made (0.16 us of it); an email `pattern`
 0.6 us, and `(a+)+$` on 10,001 letters 0.34 ms (linear, no blow-up); an
 undo push 0.17 us when it merges, 0.8 us as a new step, an undo 0.05 us;
-`Forms::frame` 0.006 us when nothing changed, 15 us when one of 50 fields
-changed (a text change counts as a layout change, so the form is scanned
-again).
+`Forms::frame` 0.002 us when nothing changed, 1.7 us when one of 50
+fields changed (it was 10.5 us while a text change, being a layout
+change, made the form be scanned again).
 
 ### 2.5 Layout conventions
 
