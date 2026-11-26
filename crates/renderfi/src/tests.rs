@@ -889,3 +889,42 @@ fn data_from_other_threads() {
     assert_eq!(ui.get(status, "text").unwrap(), Value::from("done"));
     assert_eq!(ui.list_keys("files"), ["a", "b"]);
 }
+
+#[test]
+fn paint_property_set_from_code_shows_next_frame() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "").unwrap();
+    let b = ui.add(Some(root), "box", "width: 50; height: 50; background-color: #000000").unwrap();
+    ui.set_root(root).unwrap();
+    assert_eq!(ui.render(100, 100, 1.0).pixel(10, 10), 0xFF00_0000);
+    // background-color affects paint only: the layout stays, the color changes
+    ui.set(b, "background-color", "#ff0000").unwrap();
+    let s = ui.render(100, 100, 1.0);
+    assert!(!ui.stats().relayout);
+    assert_eq!(s.pixel(10, 10), 0xFFFF_0000);
+}
+
+#[test]
+fn targeted_restyle_matches_full_restyle() {
+    // after many small changes, the styles equal a fresh build's styles
+    let build = |ui: &mut Ui| {
+        ui.set_stylesheet("t", ":root { --c: #112233 } .a { color: var(--c); padding: 4 } .a .b { width: 30 } .a:hover { color: #ff0000 } .x .b { width: 60 }").unwrap();
+        let root = ui.load_markup(r#"<box><box id="p" class="a"><box id="q" class="b"/><text id="t">hi</text></box></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(200.0, 100.0);
+    };
+    let mut a = Ui::with_threads(1);
+    build(&mut a);
+    let p = a.find("p").unwrap();
+    a.set(p, "class", "a x").unwrap(); // descendant selector changes q's width
+    a.update(200.0, 100.0);
+    let mut b = Ui::with_threads(1);
+    build(&mut b);
+    let pb = b.find("p").unwrap();
+    b.set(pb, "class", "a x").unwrap();
+    b.context_mut().set(pb, "class", "a x").unwrap();
+    b.fonts_mut(); // forces a full restyle
+    b.update(200.0, 100.0);
+    assert_eq!(a.layout(a.find("q").unwrap()).unwrap().rect.width, 60.0);
+    assert_eq!(a.dump_tree(), b.dump_tree());
+}

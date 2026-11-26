@@ -107,6 +107,8 @@ pub(crate) struct FrameState {
     animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
     restyle: bool,
+    /// `Context::paint_version` when styles were last computed.
+    styled_paint: u64,
     /// Nodes whose own state changed (hover, focus...): restyle them and
     /// their subtrees only.
     style_dirty: FastSet<NodeId>,
@@ -511,23 +513,26 @@ impl FrameState {
     ) -> FrameStats {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
-        if same_tree && !self.restyle && !self.animating && self.style_dirty.is_empty() {
+        let paint_same = ctx.paint_version() == self.styled_paint;
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() {
             self.stats.relayout = false;
             return self.stats;
         }
         let t0 = Instant::now();
         // same tree and size: try to keep the layout and only update styles
         let restyle_only = same_tree;
-        // a targeted restyle reuses the styles of nodes outside dirty subtrees
-        let targeted = restyle_only && !self.restyle;
+        // A targeted restyle reuses the styles of nodes outside dirty subtrees.
+        // Dirty: nodes changed through the API (their dirty bits), nodes whose
+        // state changed, running animations. A new window size (media
+        // queries), new stylesheets or `invalidate` restyle everything.
+        let same_size = (key.1, key.2) == (self.layout_key.1, self.layout_key.2);
+        let targeted = !self.restyle && !self.force && same_size && !self.layouts.is_empty();
         let dirty = std::mem::take(&mut self.style_dirty);
         self.force = false;
         self.restyle = false;
         self.layout_key = key;
+        self.styled_paint = ctx.paint_version();
         self.paint_key = (0, 0, 0);
-        if !restyle_only {
-            self.layouts.clear();
-        }
         self.order.clear();
         let Some(root) = ctx.root() else {
             self.stats = FrameStats { relayout: true, ..Default::default() };
@@ -556,7 +561,10 @@ impl FrameState {
         }
         while let Some((id, parent_text, parent_vars, parent_cursor, parent_ignores, parent_dirty)) = stack.pop() {
             let i = id.index().unwrap();
-            let is_dirty = parent_dirty || dirty.contains(&id) || self.animator.is_active(id);
+            let is_dirty = parent_dirty
+                || dirty.contains(&id)
+                || ctx.node(id).is_some_and(|n| n.dirty != 0)
+                || self.animator.is_active(id);
             // clean node in a targeted restyle: keep its last style
             if !is_dirty
                 && let (Some(Some(prev)), Some(Some(vars))) = (self.layouts.get(i), self.vars.get(i))
@@ -683,6 +691,7 @@ impl FrameState {
                     l.ignores_pointer = ignores;
                 }
             }
+            ctx.clear_dirty();
             self.stats = FrameStats { nodes: self.order.len(), layout_micros: t0.elapsed().as_micros(), relayout: false, ..Default::default() };
             return self.stats;
         }
