@@ -194,11 +194,12 @@ A scriptable editor is one use case, not the product. The core supports it with:
     the paragraphs in between are laid out again; the others are shared
     (those after the change just move). The last two layouts are kept, so
     undoing a big change is fast too. Only the lines in view are drawn.
-    10,000 lines (500 KB, Ryzen, release): first layout about 35 ms,
+    Many paragraphs to lay out (a new text, a new width) are shared out
+    over threads. 10,000 lines (500 KB, Ryzen, release, `--example notes`):
+    first layout or a width change about 6 ms (35 ms on one thread),
     typing about 0.2 ms per key (edit, layout and display list), a caret
     move or a wheel step about 0.003 ms, select all about 0.03 ms, undo of
-    replacing everything about 0.3 ms. A width change lays out every
-    paragraph again (about 35 ms).
+    replacing everything about 0.25 ms.
   - Not yet: rich text and boxes inside text fields, raw text inside
     `<textarea>` in markup (set `text`), a caret that remembers which side
     of a wrap it is on, bidirectional text.

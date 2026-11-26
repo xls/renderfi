@@ -13,7 +13,7 @@ use crate::FontSet;
 use rf_core::style::TextStyle;
 use rf_core::{Context, NodeId};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, with_opacity};
-use rf_text::{FontCollection, PositionedGlyph, TextBlock};
+use rf_text::{FontCollection, PositionedGlyph, TextBlock, TextLayout};
 use rf_util::FastMap;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -90,7 +90,7 @@ impl FieldCache {
             let one = [Piece { text: Cow::Borrowed(s), style: piece.style, node }];
             Arc::new(text_layout(fonts, set, &one, &[], para, w))
         };
-        let mut parts: Vec<(usize, Arc<rf_text::TextLayout>)> = Vec::new();
+        let mut parts: Vec<(usize, Arc<TextLayout>)> = Vec::new();
         // paragraphs kept from the old layout after the change: (index, shift)
         let mut tail = None;
         let mut from = 0;
@@ -114,10 +114,14 @@ impl FieldCache {
             None => text.len(),
         };
         let mut at = from;
-        for line in text[from..to].split('\n') {
-            parts.push((at, lay(line)));
-            at += line.len() + 1;
-        }
+        let changed: Vec<(usize, &str)> = text[from..to]
+            .split('\n')
+            .map(|line| {
+                at += line.len() + 1;
+                (at - line.len() - 1, line)
+            })
+            .collect();
+        parts.extend(lay_all(&changed, &lay));
         if let Some((i, shift)) = tail {
             parts.extend(old_paras[i..].iter().map(|q| ((q.start as isize + shift) as usize, q.layout.clone())));
         }
@@ -126,6 +130,20 @@ impl FieldCache {
         self.map.insert(node, std::iter::once(newest).chain(gens.into_iter().take(1)).collect());
         block
     }
+}
+
+/// Lay out paragraphs given as (start, text). Many of them (a new text, a
+/// new width) are shared out over threads.
+fn lay_all(paras: &[(usize, &str)], lay: &(dyn Fn(&str) -> Arc<TextLayout> + Sync)) -> Vec<(usize, Arc<TextLayout>)> {
+    const CHUNK: usize = 512;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(paras.len() / CHUNK);
+    if threads <= 1 {
+        return paras.iter().map(|&(at, s)| (at, lay(s))).collect();
+    }
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = paras.chunks(paras.len().div_ceil(threads)).map(|c| scope.spawn(move || c.iter().map(|&(at, s)| (at, lay(s))).collect::<Vec<_>>())).collect();
+        jobs.into_iter().flat_map(|j| j.join().expect("text layout thread")).collect()
+    })
 }
 
 /// The scroll offset of a field's text (the scroll offset of the node).
