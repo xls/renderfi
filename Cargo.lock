@@ -71,6 +71,7 @@ dependencies = [
  "rf-http",
  "rf-image",
  "rf-layout",
+ "rf-lsp",
  "rf-markdown",
  "rf-markup",
  "rf-math",

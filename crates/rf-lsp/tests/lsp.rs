@@ -509,3 +509,22 @@ fn clangd_on_a_c_file() {
     std::fs::write(&path, text).unwrap();
     real_server("clangd", &dir, &path, text, text.find("area(2").unwrap() + 1);
 }
+
+#[test]
+fn a_change_costs_the_same_in_a_big_file() {
+    let mut f = fake("big", "initialize => result {\"capabilities\":{\"textDocumentSync\":2}}");
+    let text: String = (0..100_000).map(|i| format!("let v{i} = \"😀 {i}\";\n")).collect();
+    let ed = f.open(0, "big.rs", &text);
+    f.ready();
+    f.wait_sent("textDocument/didOpen", 1);
+    let at = text.len() / 2;
+    let started = Instant::now();
+    for k in 0..200 {
+        f.type_at(ed, at + k, "x");
+        f.t.app.lsp.update(&mut f.t.ui);
+    }
+    let each = started.elapsed().as_secs_f64() / 200.0;
+    f.wait("the last change", |f| f.sent("textDocument/didChange").len() >= 200);
+    eprintln!("a typed character and its didChange in 100,000 lines: {:.1} us", each * 1e6);
+    assert!(each < 0.002, "{each} s per change");
+}
