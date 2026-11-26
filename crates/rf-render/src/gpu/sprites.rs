@@ -16,7 +16,7 @@ use super::atlas::{Atlas, PageFormat, Region};
 use crate::fatmap::{Path2D, build_path, rasterize_path};
 use crate::glyph::{self, GlyphKey, NO_BOUNDS, Smoothing, device_bounds, grow, split_subpixel, subpixel_offset};
 use crate::{FillRule, Image, Paint, Path, PathVerb, StrokeStyle, Transform};
-use rf_text::FontCollection;
+use rf_text::{FontCollection, FontId, GlyphId};
 use std::hash::{Hash, Hasher};
 
 use rf_util::FastMap;
@@ -27,6 +27,19 @@ use rf_util::FastMap;
 pub struct Sprite {
     pub region: Region,
     pub offset: [i32; 2],
+}
+
+/// A glyph drawn for one transform (rotated or scaled text that stays).
+/// Always gray and not hinted: the pixel rows of the text are not those of
+/// the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TransformedGlyphKey {
+    pub font: FontId,
+    pub glyph: GlyphId,
+    /// Bits of the 2x2 part of the device transform times the size in pixels per em.
+    pub linear: [u32; 4],
+    /// Position within the pixel, x and y.
+    pub sub: [u8; 2],
 }
 
 type FillPaint = (Paint, FillRule);
@@ -127,6 +140,7 @@ type ImageKey = (u64, u64, u32, u32);
 pub struct Sprites {
     atlas: Atlas,
     glyphs: FastMap<GlyphKey, Sprite>,
+    transformed_glyphs: FastMap<TransformedGlyphKey, Sprite>,
     paths: FastMap<PathKey, Sprite>,
     /// Converted vector paths by `Path::id`. Only needed to draw a new sprite.
     shapes: FastMap<u64, Shape>,
@@ -147,6 +161,7 @@ impl Sprites {
         Sprites {
             atlas: Atlas::new(page_size),
             glyphs: FastMap::default(),
+            transformed_glyphs: FastMap::default(),
             paths: FastMap::default(),
             shapes: FastMap::default(),
             drawn: 0,
@@ -185,6 +200,7 @@ impl Sprites {
     /// Forget every sprite and free the atlas.
     pub fn reset(&mut self) {
         self.glyphs.clear();
+        self.transformed_glyphs.clear();
         self.paths.clear();
         self.images.clear();
         self.atlas.reset();
@@ -239,25 +255,40 @@ impl Sprites {
     }
 
     /// The sprite of a glyph. The origin is the pen position, snapped.
+    #[inline]
     pub fn glyph(&mut self, key: GlyphKey, fonts: &FontCollection) -> Sprite {
         if let Some(s) = self.glyphs.get(&key) {
             return *s;
         }
         let t0 = std::time::Instant::now();
-        let sprite = self.draw_glyph(key, fonts).unwrap_or_default();
+        let mask = glyph::rasterize(fonts, &key, self.atlas.page_size());
+        let format = if matches!(key.mode.smoothing(), Smoothing::Lcd(_)) { PageFormat::Bgra8 } else { PageFormat::A8 };
+        let sprite = self.store_glyph(mask, format);
         self.glyphs_drawn.0 += 1;
         self.glyphs_drawn.1 += t0.elapsed();
         self.glyphs.insert(key, sprite);
         sprite
     }
 
-    fn draw_glyph(&mut self, key: GlyphKey, fonts: &FontCollection) -> Option<Sprite> {
-        let mask = glyph::rasterize(fonts, &key, self.atlas.page_size())?;
+    /// The sprite of a glyph seen through a transform. The origin is where
+    /// the pen position lands, snapped.
+    pub fn transformed_glyph(&mut self, key: TransformedGlyphKey, fonts: &FontCollection) -> Sprite {
+        if let Some(s) = self.transformed_glyphs.get(&key) {
+            return *s;
+        }
+        let mask = glyph::rasterize_transformed(fonts, key.font, key.glyph, key.linear.map(f32::from_bits), key.sub, self.atlas.page_size());
+        let sprite = self.store_glyph(mask, PageFormat::A8);
+        self.transformed_glyphs.insert(key, sprite);
+        sprite
+    }
+
+    /// Put the pixels of a glyph into the atlas. No pixels: an empty sprite.
+    fn store_glyph(&mut self, mask: Option<glyph::GlyphMask>, format: PageFormat) -> Sprite {
+        let Some(mask) = mask else { return Sprite::default() };
         self.drawn += 1;
-        let format = if matches!(key.mode.smoothing(), Smoothing::Lcd(_)) { PageFormat::Bgra8 } else { PageFormat::A8 };
         let region = self.atlas.alloc(format, mask.width, mask.height, false);
         self.atlas.write(region, &mask.pixels, mask.width as usize);
-        Some(Sprite { region, offset: mask.offset })
+        Sprite { region, offset: mask.offset }
     }
 
     /// Sprites that draw one part of `path`, added to `out` with the device

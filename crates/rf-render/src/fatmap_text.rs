@@ -5,16 +5,19 @@
 //! text) that fatmap then draws, so clips and the order of the display list
 //! work as for everything else.
 //!
+//! Text inside a transform is not drawn from masks: its outlines are filled
+//! through the transform, exact and gray, with no hinting (`draw_outlines`).
+//!
 //! LCD text blends each color channel with its own coverage:
 //! `target * (1 - alpha * coverage) + color * alpha * coverage`. fatmap has
 //! no such blend, but it is a multiply by the first term followed by an add
 //! of the second, and fatmap has both.
 
-use crate::GlyphInstance;
-use crate::fatmap::Surface;
+use crate::fatmap::{Path2D, PathSink, Surface};
+use crate::{GlyphInstance, Transform};
 use crate::glyph::{self, GlyphKey, GlyphMask, GlyphRun, TextRender, coverage_gamma, gamma_table};
 use fatmap_sys as fm;
-use rf_text::FontCollection;
+use rf_text::{FontCollection, FontId, GlyphId};
 use rf_util::FastMap;
 
 /// A glyph larger than this (pixels) is not drawn.
@@ -34,6 +37,9 @@ pub(crate) struct TextCache {
     bytes: usize,
     /// Scratch: the glyphs of one line.
     line: Vec<Placed>,
+    /// Outlines in font units (y up) for text inside a transform. `None`:
+    /// the glyph has no outline.
+    outlines: FastMap<(FontId, GlyphId), Option<Path2D>>,
 }
 
 fn div255(v: u32) -> u32 {
@@ -56,6 +62,7 @@ impl TextCache {
         self.index.clear();
         self.masks.clear();
         self.bytes = 0;
+        self.outlines.clear();
     }
 
     /// Call once per frame: keeps the cache within its budget.
@@ -140,6 +147,35 @@ impl TextCache {
             }
         }
         self.line = line;
+    }
+
+    /// Fill the outlines of a run through the canvas transform: text inside
+    /// a CSS transform. `device` maps the run's pixels to device pixels. The
+    /// path that is returned must live until the canvas is flushed.
+    ///
+    /// # Safety
+    /// `ctx` must be a live fatmap canvas.
+    pub unsafe fn draw_outlines(&mut self, ctx: *mut fm::fm2d_ctx, fonts: &FontCollection, color: u32, glyphs: &[GlyphInstance], device: &Transform) -> Path2D {
+        let run = Path2D::new();
+        let t = device;
+        for g in glyphs {
+            let Some(font) = fonts.get(g.font) else { continue };
+            let entry = self.outlines.entry((g.font, g.glyph)).or_insert_with(|| {
+                let p = Path2D::new();
+                font.outline(g.glyph, &mut PathSink(&p)).then_some(p)
+            });
+            let Some(outline) = entry else { continue };
+            let k = g.size / font.metrics().units_per_em.max(1) as f32;
+            // an upright baseline sits on a pixel row; a rotated one has none
+            let y = if crate::is_axis_aligned(t) && t[3] != 0.0 { ((t[3] * g.y + t[5]).round() - t[5]) / t[3] } else { g.y };
+            let m = fm::fm_affine { a: k, b: 0.0, c: 0.0, d: -k, e: g.x, f: y };
+            unsafe { fm::fm2d_path_add_path(run.raw(), outline.raw(), &m) };
+        }
+        unsafe {
+            fm::fm2d_set_fill_color(ctx, color);
+            fm::fm2d_fill_path(ctx, run.raw(), fm::FM_FILL_NONZERO);
+        }
+        run
     }
 
     /// Call `pixel(target index, mask pixel)` for every pixel of the line's

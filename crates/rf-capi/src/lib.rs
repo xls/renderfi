@@ -903,6 +903,25 @@ pub unsafe extern "C" fn rfRenderNodeToTarget(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfLoadImage(context: RfContext, name: *const c_char, nameLength: usize, pBytes: *const u8, byteCount: usize) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(n) = (unsafe { str_arg(name, nameLength) }) else { return RF_ERROR_INVALID_ARGUMENT };
+        if pBytes.is_null() && byteCount > 0 {
+            return RF_ERROR_INVALID_ARGUMENT;
+        }
+        let bytes = if byteCount == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(pBytes, byteCount) } };
+        match ui.load_image(n, bytes) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_PARSE, format!("rfLoadImage: {e}")),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetDrawing(context: RfContext, name: *const c_char, nameLength: usize, pCommands: *const RfDrawCommand, commandCount: usize) -> RfResult {
     use renderfi::canvas::{DrawCommand as D, Drawing};
     guard(|| {

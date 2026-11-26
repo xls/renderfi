@@ -3,10 +3,16 @@
 # build never needs glslc. Run this after changing a file in shaders/.
 set -eu
 cd "$(dirname "$0")/../shaders"
-for shader in ui.vert ui.frag mesh3d.vert mesh3d.frag; do
-    glslc -O --target-env=vulkan1.3 "$shader" -o "$shader.spv"
+# source, output, extra options
+compile() {
+    glslc -O --target-env=vulkan1.3 $3 "$1" -o "$2"
     if command -v spirv-val >/dev/null; then
-        spirv-val --target-env vulkan1.3 "$shader.spv"
+        spirv-val --target-env vulkan1.3 "$2"
     fi
+}
+for shader in ui.vert ui.frag mesh3d.vert mesh3d.frag; do
+    compile "$shader" "$shader.spv" ""
 done
+# the UI fragment shader for batches with a transform (see ui.frag)
+compile ui.frag ui.transform.frag.spv -DTRANSFORMS
 ls -l ./*.spv

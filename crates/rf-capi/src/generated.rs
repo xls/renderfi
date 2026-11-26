@@ -474,6 +474,7 @@ pub type PFN_rfCreateTarget = unsafe extern "C" fn(RfContext, *const c_char, usi
 pub type PFN_rfResizeTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32) -> RfResult;
 pub type PFN_rfDestroyTarget = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfRenderNodeToTarget = unsafe extern "C" fn(RfContext, *const c_char, usize, RfNode, f32, u32) -> RfResult;
+pub type PFN_rfLoadImage = unsafe extern "C" fn(RfContext, *const c_char, usize, *const u8, usize) -> RfResult;
 pub type PFN_rfSetDrawing = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfDrawCommand, usize) -> RfResult;
 pub type PFN_rfSetData = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfValue) -> RfResult;
 pub type PFN_rfSetList = unsafe extern "C" fn(RfContext, *const c_char, usize, *const RfRow, u32) -> RfResult;
@@ -527,6 +528,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfResizeTarget = rfResizeTarget;
         const _: $crate::generated::PFN_rfDestroyTarget = rfDestroyTarget;
         const _: $crate::generated::PFN_rfRenderNodeToTarget = rfRenderNodeToTarget;
+        const _: $crate::generated::PFN_rfLoadImage = rfLoadImage;
         const _: $crate::generated::PFN_rfSetDrawing = rfSetDrawing;
         const _: $crate::generated::PFN_rfSetData = rfSetData;
         const _: $crate::generated::PFN_rfSetList = rfSetList;
@@ -579,6 +581,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfResizeTarget", "owner"),
     ("rfDestroyTarget", "owner"),
     ("rfRenderNodeToTarget", "owner"),
+    ("rfLoadImage", "owner"),
     ("rfSetDrawing", "owner"),
     ("rfSetData", "owner"),
     ("rfSetList", "owner"),

@@ -1,0 +1,11 @@
+[package]
+name = "rf-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Glue for renderfi apps in a native window: Vulkan with a CPU fallback, rf-platform input to renderfi input"
+
+[dependencies]
+renderfi = { path = "../renderfi" }
+rf-platform = { path = "../rf-platform" }
+rf-vulkan = { path = "../rf-vulkan" }

@@ -229,6 +229,18 @@ impl GlyphRun {
     }
 }
 
+/// The glyphs of a run inside a transform that only moves them, at their
+/// new places. `None`: the transform turns or scales. `device` maps the
+/// run's pixels to device pixels (so it holds `scale`). Text that is only
+/// moved stays on the pixel grid and is drawn like any other text, hinted.
+pub(crate) fn moved(glyphs: &[GlyphInstance], device: &Transform, scale: f32) -> Option<Vec<GlyphInstance>> {
+    if device[..4] != [scale, 0.0, 0.0, scale] {
+        return None;
+    }
+    let (dx, dy) = (device[4] / scale, device[5] / scale);
+    Some(glyphs.iter().map(|g| GlyphInstance { x: g.x + dx, y: g.y + dy, ..*g }).collect())
+}
+
 /// The pixels of one glyph. Gray and on/off: the coverage is in the top
 /// byte (0xAA000000). LCD: 0xFFRRGGBB, the coverage of each color channel.
 pub struct GlyphMask {
@@ -300,24 +312,47 @@ const LCD_REACH: i32 = 2;
 /// Draw the glyph of `key`. `None`: it has no outline (a space), or it is
 /// larger than `max_size` pixels.
 pub(crate) fn rasterize(fonts: &FontCollection, key: &GlyphKey, max_size: u32) -> Option<GlyphMask> {
-    let font = fonts.get(key.font)?;
     let ppem = f32::from_bits(key.size);
-    let k = ppem / font.metrics().units_per_em.max(1) as f32;
+    let fit = Fit { ppem, hint: key.mode.hint(), embolden: key.mode.embolden() as f32 / 64.0 };
+    rasterize_with(fonts, key.font, key.glyph, &fit, [ppem, 0.0, 0.0, ppem], [key.sub_x, 0], key.mode.smoothing(), max_size)
+}
+
+/// Draw a glyph as it shows through a transform that stays (rotated or
+/// scaled text). `linear` maps a 1 em square (y down) to device pixels and
+/// `sub` is the position within the pixel. Gray, and neither hinted nor
+/// widened: the rows of such text are not the pixel rows of the screen.
+pub(crate) fn rasterize_transformed(fonts: &FontCollection, font: FontId, glyph: GlyphId, linear: [f32; 4], sub: [u8; 2], max_size: u32) -> Option<GlyphMask> {
+    rasterize_with(fonts, font, glyph, &Fit::default(), linear, sub, Smoothing::Gray, max_size)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_with(
+    fonts: &FontCollection,
+    font: FontId,
+    glyph: GlyphId,
+    fit: &Fit,
+    linear: [f32; 4],
+    sub: [u8; 2],
+    smoothing: Smoothing,
+    max_size: u32,
+) -> Option<GlyphMask> {
+    let font = fonts.get(font)?;
+    let em = font.metrics().units_per_em.max(1) as f32;
     let path = Path2D::new();
     let mut sink = ShapeSink { path: PathSink(&path), bounds: NO_BOUNDS };
-    let fit = Fit { ppem, hint: key.mode.hint(), embolden: key.mode.embolden() as f32 / 64.0 };
-    if !font.outline_fitted(key.glyph, &fit, &mut sink) {
+    if !font.outline_fitted(glyph, fit, &mut sink) {
         return None;
     }
     // LCD: three samples per pixel across the stripes, plus the filter's reach
-    let (nx, ny) = match key.mode.smoothing() {
+    let (nx, ny) = match smoothing {
         Smoothing::Lcd(order) if order.vertical() => (1, 3),
         Smoothing::Lcd(_) => (3, 1),
         _ => (1, 1),
     };
     let reach = |n: i32| if n == 3 { LCD_REACH } else { 0 };
     // font units are y up, device pixels are y down
-    let t = [k * nx as f32, 0.0, 0.0, -k * ny as f32, subpixel_offset(key.sub_x) * nx as f32, 0.0];
+    let (kx, ky) = (nx as f32 / em, ny as f32 / em);
+    let t = [linear[0] * kx, linear[1] * ky, -linear[2] * kx, -linear[3] * ky, subpixel_offset(sub[0]) * nx as f32, subpixel_offset(sub[1]) * ny as f32];
     let b = device_bounds(&sink.bounds, &t)?;
     // the whole pixels that the samples touch
     let (x0, x1) = ((b[0] - reach(nx)).div_euclid(nx), (b[2] + reach(nx) + nx - 1).div_euclid(nx));
@@ -329,12 +364,12 @@ pub(crate) fn rasterize(fonts: &FontCollection, key: &GlyphKey, max_size: u32) -
     // the sample grid starts `reach` samples before the first pixel
     let (sx0, sy0) = (x0 * nx - reach(nx), y0 * ny - reach(ny));
     let (sw, sh) = (width * nx as u32 + 2 * reach(nx) as u32, height * ny as u32 + 2 * reach(ny) as u32);
-    let t = [t[0], 0.0, 0.0, t[3], t[4] - sx0 as f32, -(sy0 as f32)];
+    let t = [t[0], t[1], t[2], t[3], t[4] - sx0 as f32, t[5] - sy0 as f32];
     let surface = rasterize_path(sw, sh, &path, &t, Some(&(Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
     let (samples, stride) = surface.pixels();
     let rows = samples.chunks(stride as usize);
     let mut pixels = Vec::with_capacity(width as usize * height as usize);
-    match key.mode.smoothing() {
+    match smoothing {
         Smoothing::Gray => rows.for_each(|row| pixels.extend(row[..width as usize].iter().map(|p| p & 0xFF00_0000))),
         Smoothing::None => rows.for_each(|row| pixels.extend(row[..width as usize].iter().map(|p| if p >> 24 >= 128 { 0xFF00_0000 } else { 0 }))),
         Smoothing::Lcd(order) => {

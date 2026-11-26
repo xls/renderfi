@@ -1,0 +1,93 @@
+/* vterm: the dark theme. The terminal palette is read from these
+   variables by code (TermView reads them with Ui::css_var), so a theme is
+   only this file. */
+:root {
+  --term-bg: #16181d;
+  --term-fg: #d4d7dd;
+  --cursor: #e8c26e;
+  --cursor-text: #16181d;
+  --selection-bg: #34466e;
+  --selection-fg: #ffffff;
+  --term-font-size: 14;
+  --term-line-height: 1.3;
+  /* the 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan, white, then bright */
+  --ansi-0: #1d2026;
+  --ansi-1: #e06c75;
+  --ansi-2: #98c379;
+  --ansi-3: #e5c07b;
+  --ansi-4: #61afef;
+  --ansi-5: #c678dd;
+  --ansi-6: #56b6c2;
+  --ansi-7: #c8ccd4;
+  --ansi-8: #5c6370;
+  --ansi-9: #ff7a85;
+  --ansi-10: #b5e890;
+  --ansi-11: #ffd68a;
+  --ansi-12: #7cc4ff;
+  --ansi-13: #df99f0;
+  --ansi-14: #74d6e2;
+  --ansi-15: #ffffff;
+}
+
+.term {
+  background-color: var(--term-bg);
+  color: var(--term-fg);
+  font-family: mono;
+  font-size: var(--term-font-size);
+  padding: 6 8;
+  flex-direction: column;
+  overflow: hidden;
+  cursor: text;
+}
+
+.grid {
+  flex-direction: column;
+  flex-grow: 1;
+  position: relative;
+}
+
+.row {
+  flex-shrink: 0;
+  position: relative;
+}
+
+.row text {
+  white-space: nowrap;
+}
+
+/* layers in a row: backgrounds under the text, lines over it */
+.layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.layer box {
+  position: absolute;
+}
+
+.cursor {
+  position: absolute;
+  overflow: hidden;
+  background-color: var(--cursor);
+  color: var(--cursor-text);
+}
+
+.cursor text {
+  white-space: nowrap;
+}
+
+/* the window does not have the focus */
+.cursor.hollow {
+  background-color: #00000000;
+  border-width: 1;
+  border-color: var(--cursor);
+}
+
+.probe {
+  position: absolute;
+  opacity: 0;
+  white-space: nowrap;
+}

@@ -37,6 +37,7 @@ renderfi        frame loop: styles → layout → text → display list → back
   rf-text       fonts · shaping · line breaking · hit testing
   rf-markup     HTML/CSS subset (milestone 2)
   rf-widgets    dock, tree, list, timeline… built on the public API only
+  rf-image      image file decoders (PNG, JPEG, ...), pluggable providers
 ───────────────────────────────────────────────────────────────────────────
 rf-render       display list → backend
   fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
@@ -312,8 +313,27 @@ without old quirks such as floats or table layout.
   by scripts); `display: block` and `display: grid`; `box-shadow`;
   `rgb()`/`rgba()`.
 - **Also now:** boxes in text (`inline-block`, `vertical-align`; §2.5).
-- **Planned:** CSS Nesting; `calc()`; units `em`, `rem`, `%`,
-  `vw`, `vh`; per-side borders; `box-shadow`; `transform`.
+- **Also now:** `transform` and `transform-origin`:
+  - Functions: `translate`, `translateX`, `translateY` (px or % of the
+    node's own size), `rotate` (deg, rad, turn, grad), `scale`, `scaleX`,
+    `scaleY`; up to four in a list, applied as in CSS. `matrix`, `skew` and
+    3D functions give a warning and no transform.
+  - It changes painting and hit testing, never layout. A press hits a node
+    by its transformed shape; action coordinates stay screen coordinates.
+  - It animates with `transition` and `@keyframes`. Lists with the same
+    functions blend function by function, and `none` blends with any list.
+    Lists with different functions switch at the end (CSS would blend the
+    matrices).
+  - A transform that only moves is an offset, like scrolling: boxes still
+    snap to the pixel grid. Inside a rotation or a scale nothing snaps.
+  - Cost: a node without a transform pays one property lookup when it is
+    styled, and nothing when it is painted (§4).
+  - Not handled: `transform-origin` does not animate; code that reads a
+    node's box (debug overlay, accessibility bounds, widgets that place
+    popups or follow the pointer) sees the box before the transform.
+- **Also now:** code reads custom properties with `Ui::css_var(node,
+  "--name")`, so palettes for canvas drawings or a terminal live in CSS.
+- **Planned:** CSS Nesting; units `em`, `rem`, `vw`, `vh`; per-side borders.
 - **Deviation:** border-box sizing everywhere (§2.5).
 
 ## 3. The C ABI and the spec
@@ -357,8 +377,26 @@ older or equal minor version.
 ## 4. Rendering
 
 - **Display list.** Plain data in logical pixels: rects (solid or gradient,
-  rounded), borders, glyph runs and clips. Shadows, images, paths and layers
-  come next. Every backend consumes the same list.
+  rounded), borders, glyph runs, paths, images, shadows, clips and
+  transforms. Layers come next. Every backend consumes the same list.
+- **Transforms.** `PushTransform` / `PopTransform` wrap a group of commands
+  in an affine transform; groups nest. A list without them is drawn exactly
+  as before, at the same speed.
+  - fatmap applies the transform to its canvas.
+  - On the GPU the group's entry in the clip table carries the matrix.
+    Rectangles, borders, shadows and images stay in their own pixels: the
+    vertex shader moves the corners, the fragment shader maps each pixel
+    back and evaluates the shape there, so edges are sharp at any angle.
+  - Glyphs and paths: for a transform that stays, fatmap draws them for
+    that exact transform (sharp, cached). The display list marks a transform
+    that is animating; its glyphs and paths reuse the untransformed sprites
+    with bilinear filtering, so an animation draws no new sprites.
+  - The fragment shader is compiled twice from one source. Batches with a
+    transform use the variant with the transform code; all others use the
+    plain one. (The code alone made every pixel about 10% slower, used or
+    not.) A frame with a transform needs no extra draw call.
+  - Limits are listed in `rf-render::gpu` (rounded and rotated clips around
+    nested transforms).
 - **fatmap (CPU).** Vendored at `third_party/fatmap`, built by `build.rs` with
   the system C compiler (no `cc` crate). It renders deterministically on every
   thread count and SIMD level, which makes it the reference for golden tests,
@@ -539,7 +577,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 | tier | allowed |
 |---|---|
 | core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
-| optional features | small pure-Rust crates such as `harfrust` and AccessKit; image decoders |
+| optional features | small pure-Rust crates such as `harfrust` and AccessKit (image decoders are our own: `rf-image`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
 **Platforms**: Windows, macOS, Linux, iOS and Android.
@@ -570,10 +608,54 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
   OS code at all. They take input events and give pixels or GPU commands.
   CPU-specific code (SIMD) is chosen at run time inside fatmap.
 
-**Images**: the core accepts decoded pixels and a decoder interface registered at
-runtime. Pandite's SIMD codecs (`github.com/xls/pandite`) can plug in as an
-optional decoder provider. They are not in the core because they depend on about
-20 crates.
+### 6.2 Image files
+
+`rf-image` decodes image files with no dependencies. Its design follows
+pandite (`github.com/xls/pandite`, same author), and several of its codecs
+are ported from pandite.
+
+- **Providers.** Each format is a `DecoderProvider`: an id, a name, its
+  extensions, `sniff` (the first 64 bytes), `probe` (size without
+  decoding) and `decode` (with a `CancelToken`). `EncoderProvider` is the
+  same for writing (BMP only so far). A new format is a new provider.
+- **Registry.** `Registry::standard()` holds the built-in providers. A file
+  is matched by its signature first and its extension second (TGA has no
+  signature). A provider with the same id replaces the old one;
+  `add_decoder_first` puts an app's decoder before the others. If a
+  provider answers `Unsupported`, the next matching one is tried, so an app
+  decoder can handle only some variants. A panic in a provider becomes an
+  error.
+- **Output.** Premultiplied 0xAARRGGBB, upright (EXIF orientation applied),
+  the `rf_render::Image` layout, so pixels go to `set_image` without a copy.
+  16-bit and float formats are reduced to 8 bits (sRGB).
+- **Safety.** No `unsafe`. Every length and offset is checked, sizes are
+  limited (65535 per side, 2^30 pixels) and checked against the file size
+  before large allocations. A fuzz test mutates valid files of every format
+  with a fixed seed.
+- **Speed.** JPEG: entropy decoding on one thread, then the inverse DCT
+  (f32, skips zero coefficients) and the colour conversion on all cores.
+  PNG: a table-driven inflate, then the filters, then the colour conversion
+  on all cores. 4000 x 3000 JPEG (q90, noisy): about 55 ms baseline,
+  170 ms progressive (libjpeg-turbo with SIMD: 53 ms and 166 ms). A
+  2000 x 1500 RGB PNG: 22 to 28 ms (inflate is about 20 ms of it).
+- **renderfi.** `Ui::load_image`, `load_image_file` (C: `rfLoadImage`)
+  decode on the calling thread. `load_image_async` and
+  `load_image_file_async` decode on up to 4 worker threads; the result is
+  shown at the next `update`, and the latest load or `set_image` of a name
+  wins. `set_image_loaded_callback` lets an event loop wake up. Errors are
+  returned and reported by `take_warnings`.
+
+| id | formats |
+|---|---|
+| `png` | all colour types and depths, palette, tRNS, Adam7, eXIf orientation |
+| `jpeg` | baseline, extended and progressive Huffman, lossless (SOF3); any subsampling; restart markers; gray, YCbCr, RGB, CMYK, YCCK; EXIF orientation |
+| `bmp`, `ico` | 1 to 32 bits, RLE4/8, bit fields, OS/2 headers, PNG or JPEG inside; ICO and CUR |
+| `tga`, `qoi`, `psd`, `hdr`, `dds` | TGA 2.0; QOI; PSD/PSB composite; Radiance RGBE/XYZE; DDS uncompressed and BC1 to BC5 |
+
+Gaps: arithmetic-coded and 12-bit JPEG, animation (APNG, GIF), BC6H, BC7,
+ICC profiles and gamma. Formats that need large external codecs (GIF, WebP,
+TIFF, EXR, AVIF, HEIC, JPEG XL, KTX2, camera RAW) can be added as providers
+later, for example by porting more of pandite.
 
 ## 7. Acceptance apps
 
@@ -583,6 +665,12 @@ optional decoder provider. They are not in the core because they depend on about
    Milestone 1 renders its static layout: `cargo run --release -p renderfi --example modeler`.
 2. **Pandite port**: tests huge textures, a virtualized thumbnail strip, HDR,
    and decoding without blocking the UI.
+3. **Terminal** (`apps/vterm`, on `rf-term`): a real vterm. One `text` node
+   per visible row with a `span` per color run, absolute boxes for cell
+   backgrounds, lines and the cursor; only changed rows are touched.
+   200x60 cells, every row changing: about 0.7 ms of UI CPU per frame
+   (plain lines) to 4 ms (a new color every 4 cells); see
+   `cargo run --release -p vterm --example bench`.
 
 ## 8. Performance targets (checked by benches)
 
@@ -629,6 +717,25 @@ optional decoder provider. They are not in the core because they depend on about
    - more platform layers
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
+8. **Developer tools** (like a browser's devtools, built with renderfi and
+   opened from any app). Real time: the panels follow the running app
+   live — tree changes, property and style changes, animations and
+   :hover/:active states show as they happen, and edits apply at once.
+   They subscribe to the engine's change tracking (node dirty bits,
+   layout and paint versions), so only what changed is refreshed and
+   inspecting a big tree stays cheap.
+   - **Elements:** the live node tree (tree-view), with hover-to-highlight
+     and pick-an-element, and edits to properties in place (reflection).
+   - **Styles:** the matched CSS rules per node in cascade order, with
+     overridden declarations crossed out, computed values, `var()` values,
+     and live editing of rules and of the stylesheet slots.
+   - **Box model:** margin, border, padding and content, with layout
+     sizes.
+   - **Accessibility:** the accessibility tree.
+   - **Other panels:** animations and transitions (scrub and slow down),
+     data bindings and the data store, a console for warnings, and the
+     profiler (rf-profiler) as one tab.
+   - **Remote:** inspecting an app in another process over a socket.
 
 Measured on the modeler (164–196 nodes, release, Ryzen + Radeon 8060S):
 

@@ -1,0 +1,53 @@
+//! rf-term: terminal emulation with no dependencies.
+//!
+//! - [`parser`]: the DEC/ANSI state machine (Paul Williams), UTF-8 text.
+//! - [`screen`]: the cell grid with attributes, cursor, scroll region,
+//!   alternate screen, scrollback, wide characters, tabs and modes.
+//! - [`keys`]: keys, paste and mouse events to bytes for the program.
+//! - [`selection`]: text selection that follows lines into the scrollback.
+//! - [`pty`]: run the shell on a pseudo terminal (Linux).
+//!
+//! The crate knows nothing about drawing: an app shows [`Screen`] however
+//! it likes (apps/vterm does it with renderfi).
+//!
+//! ```
+//! let mut t = rf_term::Terminal::new(80, 24, 1000);
+//! t.feed(b"\x1b[1;31mred\x1b[0m");
+//! assert_eq!(t.screen.line(0).text(0, 80, true), "red");
+//! ```
+//!
+//! Not handled yet: grapheme clusters (combining marks are dropped),
+//! reflow on resize, DCS content (sixel), OSC 52 clipboard, hyperlinks.
+
+pub mod cell;
+pub mod keys;
+pub mod parser;
+pub mod pty;
+pub mod screen;
+pub mod selection;
+mod width;
+mod width_table;
+
+pub use cell::{Attr, Cell, Color, Row, flags};
+pub use screen::{CursorShape, Modes, MouseMode, Screen};
+pub use width::char_width;
+
+/// A parser and a screen: feed it the program's output.
+pub struct Terminal {
+    pub parser: parser::Parser,
+    pub screen: Screen,
+}
+
+impl Terminal {
+    pub fn new(cols: usize, rows: usize, scrollback: usize) -> Terminal {
+        Terminal { parser: parser::Parser::new(), screen: Screen::new(cols, rows, scrollback) }
+    }
+
+    /// Parse output of the program and apply it to the screen.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.advance(&mut self.screen, bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests;

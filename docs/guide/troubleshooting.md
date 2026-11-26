@@ -1,0 +1,310 @@
+# Troubleshooting
+
+Where problems show up, and what to do first:
+
+| where | how you see it |
+|---|---|
+| markup that does not load | `load_markup` returns `Err(Vec<Diagnostic>)`: lines of `line:col: message`. Nothing was created |
+| CSS that does not parse | `set_stylesheet` returns `Err(Vec<Diagnostic>)` and changes nothing. In `<style>` it is a markup error |
+| a bad value or name in a stylesheet, a missing image, a missing `@keyframes` | `ui.take_warnings()` (each message once). **Print them** in your loop |
+| a queued change from another thread that failed | `ui.take_errors()` |
+| in C | `RF_ERROR_PARSE` and `rfGetLastError` |
+
+Three tools to look at a UI without guessing:
+
+- `ui.dump_tree()`: one line per node with type, `#id`, `.classes`, `[x y w h]` and the properties set on it.
+- `ui.dump_accessibility()`: roles, names, values, states and actions, like a screen reader sees it.
+- `ui.set_debug_overlay(true)`: outlines and labels the hovered node in a window.
+
+The blocks marked `bad` on this page really fail. The tests check the messages.
+
+## Markup does not load
+
+### unknown element
+
+Tag names are node type names. `div`, `p`, `img` and `a` do not exist. `button`, `select` and the other widgets exist only after `rf_widgets::register(&mut ui)`.
+
+```html bad
+<box><div>Hello</div></box>
+```
+
+```text
+1:6: unknown element <div>
+```
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#trouble-button
+/// `button`, `select`, `slider`, `checkbox` and the other widgets are types of
+/// rf-widgets. Register them before the markup that uses them.
+pub fn button_needs_widgets() {
+    let mut ui = Ui::new();
+    let problems = ui.load_markup("<box><button/></box>").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:6: unknown element <button>");
+
+    rf_widgets::register(&mut ui).unwrap();
+    assert!(ui.load_markup("<box><button/></box>").is_ok());
+}
+```
+
+### unknown attribute
+
+Attribute names are property names. There is no `data-*`, `hidden`, `tabindex`, `href` or `onclick`. Use `display: none`, `focusable`, and `on-click="action.name"`.
+
+```html bad
+<box data-id="7" hidden onclick="save()"/>
+```
+
+```text
+1:6: unknown attribute 'data-id'
+1:18: unknown attribute 'hidden'
+1:25: unknown attribute 'onclick'; did you mean 'on-click'?
+```
+
+An unknown property **inside** `style="..."` is reported as `unknown attribute 'style'`. Look at the declarations in it:
+
+```html bad
+<box style="width: 20; border: 1px solid red"/>
+```
+
+```text
+1:6: unknown attribute 'style'
+```
+
+### wrong value
+
+```html bad
+<box style="width: 2em; flex-direction: diagonal"/>
+```
+
+```text
+1:6: attribute 'style': expected a length value, got string
+```
+
+### quotes, tags and entities
+
+Attribute values must be quoted. Every tag must be closed. A bare `&` must be `&amp;`.
+
+```html bad
+<box width=100><text>Fish & chips</box>
+```
+
+```text
+1:12: attribute values must be quoted; write width="100"
+1:27: a bare '&' is not allowed; write &amp; for a literal '&'
+1:34: expected </text> (opened at 1:16), found </box>
+```
+
+### two roots
+
+```html bad
+<box/><box/>
+```
+
+```text
+1:7: markup must have exactly one root element, found 2; wrap them in <box>
+```
+
+### scripts and doctypes
+
+There is no scripting. Handle events with `on-*` actions in your host code.
+
+```html bad
+<box><script>run()</script></box>
+```
+
+```text
+1:6: renderfi markup has no scripting; handle events in host code via on-* attributes
+```
+
+### bindings
+
+A binding is `attr={data.path}`. Braces in text content are plain text. `item` works only inside `repeat`.
+
+```html bad
+<box><text text={item.name}/><text text={a b}/><repeat/></box>
+```
+
+```text
+1:12: {item.name}: item.* only works inside <repeat each={...}>
+1:36: text={a b}: a binding is a data path like {scene.selected}
+1:48: <repeat> needs each={list.path} (a data path)
+```
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#trouble-braces
+/// A binding is an attribute value: `text={path}`. In text content, braces are just characters.
+pub fn braces_in_text_are_text() {
+    let mut ui = Ui::new();
+    let root = ui.load_markup(r#"<box><text>{greeting}</text><text text={greeting}/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_data("greeting", "Hello");
+    ui.update(200.0, 100.0);
+    let dump = ui.dump_tree();
+    assert!(dump.contains(r#"text="{greeting}""#) && dump.contains(r#"text="Hello""#), "{dump}");
+}
+```
+
+## Warnings from `take_warnings()`
+
+### unknown or bad CSS values
+
+A bad value is skipped and reported once. The rest of the rule still works.
+
+```css bad
+.card { border: 1px solid #3a3d44; width: 2em; gap: 4 8 }
+```
+
+```text
+CSS: unknown property 'border'
+CSS: width: 2em: expected a length value, got string
+CSS: gap: 4 8: expected a float value, got string
+```
+
+The full list of what is and is not supported is in [CSS](css.md#what-is-not-supported).
+
+### `flex: 1` does nothing, and no warning
+
+`flex` is not a property. Because the name is a known word, a stylesheet drops it without a warning. Write `flex-grow: 1`. The same goes for any unsupported shorthand whose name is also a value (`grid`, `row`, `wrap`...).
+Setting it from code is an error: `ui.set(node, "flex", "1")` returns `Err`.
+
+### `var()` has no effect
+
+- `var()` works in stylesheets only, not in `style="..."`, attributes or `ui.set`.
+- A variable that is not defined and has no fallback drops the whole declaration, silently. Check the name, and give a fallback: `var(--accent, #4a8cff)`.
+- Variables are inherited from ancestors. A variable defined on a sibling or a child is not visible.
+
+### missing pictures
+
+```html bad
+<box><svg src="logo"/><image src="photo"/></box>
+```
+
+```text
+svg: no image named 'logo' (register it with Ui::add_svg)
+image: no image named 'photo' (set it with Ui::set_image)
+```
+
+Register SVGs (`ui.add_svg`) and set images (`ui.set_image`) **before** the first update. Each warning is shown once, so a later fix does not clear it.
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#trouble-image
+/// An `<image>` needs its pixels before the first update. A placeholder is enough.
+pub fn image_without_pixels() {
+    let mut ui = Ui::new();
+    let root = ui.load_markup(r#"<box><image src="photo"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.take_warnings(), ["image: no image named 'photo' (set it with Ui::set_image)"]);
+
+    ui.set_image("photo", 1, 1, vec![0xFF00_0000]); // now it is there
+    ui.update(200.0, 100.0);
+    assert!(ui.take_warnings().is_empty()); // (each warning is reported once)
+}
+```
+
+### animations and transitions
+
+```html bad
+<box style="animation: spin 1s; transition: colour 1s"/>
+```
+
+```text
+transition: 'colour' is not an animatable property or a time/easing
+animation: no @keyframes named 'spin'
+```
+
+### data lists
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#trouble-row-key
+/// Row keys become parts of data paths (`people.p1.name`): letters, digits, `_` and `-` only.
+pub fn row_key_with_a_space() {
+    let mut ui = Ui::new();
+    let root = ui.load_markup("<box><repeat each={people}><text text={item.name}/></repeat></box>").unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_list("people", vec![Row::new("Ada Lovelace").with("name", "Ada")]);
+    ui.update(200.0, 100.0);
+    let warnings = ui.take_warnings();
+    assert_eq!(warnings, ["repeat people: 1:34: attribute 'text': invalid argument: data path must be dotted names, like scene.selected"]);
+}
+```
+
+Row keys become parts of data paths, so they must be letters, digits, `_` and `-`. Use ids (`p1`, `42`), not names.
+
+### a stylesheet with errors
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#trouble-stylesheet
+/// `set_stylesheet` returns the problems of a bad stylesheet and changes nothing.
+pub fn stylesheet_errors_change_nothing() {
+    let mut ui = Ui::new();
+    ui.set_stylesheet("theme", ".a { color: #ff0000 }").unwrap();
+    let problems = ui.set_stylesheet("theme", ".a:not(.b) { color: blue }").unwrap_err();
+    assert_eq!(problems[0].to_string(), "1:3: the pseudo-class ':not()' is not supported; supported: :hover, :active, :focus, :disabled, :checked, :first-child, :last-child, :root; the rule was skipped");
+    assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme"]); // the old sheet is still in place
+}
+```
+
+## Nothing shows, or it looks wrong
+
+| symptom | cause and fix |
+|---|---|
+| a black window | no `set_root`, or no `update` before drawing. `render`, `render_into`, `needs_render` and `prepare_frame` all update |
+| text is invisible | the default text color is `#e6e6e6` on a transparent background, and the window clears to black. Set a `background-color` on the root and a `color` that contrasts |
+| the root is the size of the window, a child is 0 px | a `box` takes the size of its content. A child with only floating or absolute children has no content. Give it a size or `flex-grow: 1` |
+| a text fills the whole height of its row | `align-items` defaults to `stretch`. Use `align-items: center` on the row, or `align-self: flex-start` on the text |
+| a box shrinks below its `width` | `flex-shrink` defaults to 1. Set `flex-shrink: 0`, or `min-width` |
+| a `%` height does nothing | the parent has no definite height. Give the parent a height, or use `flex-grow` |
+| the first child is not at the top | the default direction is `row`. Use `flex-direction: column` |
+| `gap` does nothing | `gap` works in flex and grid containers (and takes one number) |
+| a node is hidden behind another | later nodes paint on top (there is no `z-index`). Absolute nodes and popups go last in the tree |
+| a hidden panel still takes space | use `display: none`, not `opacity: 0` or `height: 0` |
+| a transition does not play | it starts at the first `update` that sees the change, and plays only if time moves. With a fixed clock (`set_time`) advance it. In an app, keep drawing while `ui.is_animating()` |
+| the UI does not update after a thread sent data | the loop is asleep. Call `platform.waker().wake()` after sending |
+| a blurry picture on a HiDPI screen | draw at the physical size: `ui.render_into(&mut surface, scale)` with `surface` of `ceil(logical * scale)` pixels, and `set_pixel_scale` for the GPU path. For an `image`, make pixels at the physical size too |
+| an image looks wrong or empty | pixels are premultiplied `0xAARRGGBB` with `width * height` values, rows from the top |
+| a `canvas` is empty | it has no size of its own: give it a `width` and `height`. Coordinates start at the top left of its content box |
+
+## Clicks and keys do nothing
+
+| symptom | cause and fix |
+|---|---|
+| a click does nothing | there was no layout yet: call `update` before the first `input`. Or the node (or a parent) has `pointer-events: none` or `disabled`. Or the handler is on a sibling. Use `ui.hit_test(x, y)` and `dump_tree()` |
+| a widget does not react | use `widgets.input(&mut ui, event)`, not `ui.input`. Check `widgets.frame(&mut ui)` runs after each update |
+| actions named `widget:...` or `dock:...` show up in my code | `Widgets::input` and `Dock::handle` take those. Route every action to them first, and look at the rest |
+| a widget has no thumb, arrows or label | its parts are built by `Widgets::new` and `widgets.frame`. Make `Widgets` after loading the markup, and call `frame` |
+| the popup or tooltip does not appear | `widgets.frame` must run every frame. For tooltips the loop must wake up at `widgets.wake_at()` |
+| a dock tab cannot be dragged | `Dock::attach` was not called, or actions do not reach `dock.handle` |
+| `dock.save` has empty names | give every panel an `id` |
+| letters are typed twice, or shortcuts type text | send `Text` only to a text field (`ui.editing().is_some()`), and shortcuts as `Key` only when no field is edited |
+| a click does not focus | only nodes with `on-click`, `on-key`, `focusable`, or inputs take focus |
+| a hidden dialog closes things | a node with `on-dismiss` gets an action for every outside press even when hidden. Create it when it opens, destroy it when it closes |
+
+## Errors in code
+
+In code, a wrong name or value is an `Err`, never a silent no-op:
+
+```rust
+// from: crates/renderfi/examples/guide_trouble.rs#trouble-names
+/// In code, a wrong type or property name is an `Err`, never a silent no-op.
+pub fn unknown_names_in_code() {
+    let mut ui = Ui::new();
+    assert_eq!(ui.add(None, "div", "").unwrap_err().to_string(), "unknown type");
+    let node = ui.add(None, "box", "").unwrap();
+    assert_eq!(ui.set(node, "colour", "red").unwrap_err().to_string(), "the node's type has no such property");
+    assert_eq!(ui.set(node, "flex-direction", "diagonal").unwrap_err().to_string(), "expected a enum value, got string");
+    assert_eq!(ui.set_style(node, "width").unwrap_err().to_string(), "invalid argument: expected `name: value`");
+}
+```
+
+- A destroyed node's handle is invalid forever. Setting a property on it is an `Err`.
+- From another thread, changes are queued. If one fails when applied, you find out from `ui.take_errors()`.
+- In C, check every `RfResult`. `RF_ERROR_WRONG_THREAD` means an `owner` function was called from a thread that did not make the context.
+
+## Still stuck
+
+1. Print `ui.take_warnings()` and `ui.take_errors()` every frame while you build.
+2. `println!("{}", ui.dump_tree())` and look at the rects. A node of `0x0` or `Nx0` explains most "it is not there" problems.
+3. `println!("{}", ui.dump_accessibility())` shows which nodes take input and what they are called.
+4. Make the smallest markup that shows the problem and load it with `Ui::new()` and `render_to_png`.
+5. Compare with a recipe in [the cookbook](cookbook.md). They are tested and render without warnings.
