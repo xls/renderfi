@@ -87,6 +87,7 @@ pub fn open(ui: &mut Ui, theme: &str, lang: &str) -> Modeler {
     // build the widgets' parts (arrows, thumbs, ...)
     let mut widgets = widgets::Widgets::new(ui).unwrap_or_else(|e| panic!("widgets: {e}"));
     fill_outliner(ui, &mut widgets);
+    fill_properties(ui, &mut widgets);
     // the timeline panel shows a demo animation
     let scene = timeline::demo::timeline();
     let node = ui.find("timeline").expect("modeler.rfml has a #timeline");
@@ -133,6 +134,55 @@ pub fn outliner_model() -> widgets::tree_view::TreeModel {
     }
     m.select_only(cube);
     m
+}
+
+/// The Properties panel's property-grid.
+pub fn properties_node(ui: &Ui) -> NodeId {
+    ui.find("props").expect("modeler.rfml has a #props")
+}
+
+/// Give the Properties panel its schema and the values of the selected
+/// object. Each `Widgets` keeps its own grids, so an app that makes its
+/// own `Widgets` calls this again.
+pub fn fill_properties(ui: &mut Ui, w: &mut widgets::Widgets) {
+    let grid = properties_node(ui);
+    w.set_property_schema(ui, grid, properties_schema()).unwrap_or_else(|e| panic!("properties: {e}"));
+    let g = w.property_grid_mut(grid).expect("the grid was just made");
+    g.set_value("location", [0.0, 1.25, 0.0]);
+    g.set_value("rotation", [0.0, 45.0, 0.0]);
+    g.set_value("scale", [1.0, 1.0, 1.0]);
+    g.set_value("color", 0xFFB8_7333u32);
+    g.set_value("metallic", 1.0);
+    g.set_value("roughness", 0.35);
+    g.set_value("bevel", true);
+    g.set_value("subdivision", false);
+}
+
+/// What the Properties panel shows for a mesh object: Transform, Material
+/// and Modifiers. The labels come from the language tables.
+pub fn properties_schema() -> widgets::property_grid::PropertySchema {
+    use widgets::property_grid::{Category, Field, PropertySchema};
+    PropertySchema::new()
+        .category(
+            Category::new("transform", "Transform")
+                .title_key("panel.transform")
+                .field(Field::vec3("location", "Location").label_key("field.location").unit(" m").step(0.1).precision(2).default([0.0, 0.0, 0.0]))
+                .field(Field::vec3("rotation", "Rotation").label_key("field.rotation").unit("°").step(5.0).precision(0).default([0.0, 0.0, 0.0]))
+                .field(Field::vec3("scale", "Scale").label_key("field.scale").step(0.1).default([1.0, 1.0, 1.0])),
+        )
+        .category(
+            Category::new("material", "Material")
+                .title_key("panel.material")
+                .field(Field::color("color", "Base Color").label_key("field.color").default(0xFF80_8080u32).doc("Base color"))
+                .field(Field::number("metallic", "Metallic").label_key("field.metallic").range(0.0, 1.0).step(0.05).slider().default(0.0))
+                .field(Field::number("roughness", "Roughness").label_key("field.roughness").range(0.0, 1.0).step(0.05).slider().default(0.5)),
+        )
+        .category(
+            Category::new("modifiers", "Modifiers")
+                .title_key("panel.modifiers")
+                .field(Field::bool("bevel", "Bevel").label_key("mod.bevel").inline().default(false))
+                .field(Field::bool("subdivision", "Subdivision").label_key("mod.subdivision").inline().default(false)),
+        )
 }
 
 /// The `<dock>` of the work area.
