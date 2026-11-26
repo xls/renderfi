@@ -31,14 +31,13 @@ pub struct Command {
 }
 
 impl Command {
-    /// The user's shell (`$SHELL`, else `/bin/sh`) with `TERM=xterm-256color`.
-    pub fn shell() -> Command {
+    /// The user's shell (`$SHELL`, else `/bin/sh`) with the variables of
+    /// [`crate::terminfo::env`]: `TERM=rf-term` when its terminfo entry is
+    /// installed (else `xterm-256color`), `COLORTERM=truecolor`, and
+    /// `TERM_PROGRAM=app`, `TERM_PROGRAM_VERSION=version`.
+    pub fn shell(app: &str, version: &str) -> Command {
         let program = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-        Command {
-            program,
-            env: vec![("TERM".into(), "xterm-256color".into()), ("COLORTERM".into(), "truecolor".into())],
-            ..Default::default()
-        }
+        Command { program, env: crate::terminfo::env(app, version), ..Default::default() }
     }
 }
 
@@ -64,7 +63,14 @@ impl Pty {
         self.master.try_clone()
     }
 
-    /// Send bytes to the program (keys, paste).
+    /// A second handle to write to the program from (for a writer thread:
+    /// a big paste then does not block the caller).
+    pub fn writer(&self) -> io::Result<File> {
+        self.master.try_clone()
+    }
+
+    /// Send bytes to the program (keys, paste). Blocks while the program
+    /// does not read.
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         use io::Write as _;
         (&self.master).write_all(bytes)

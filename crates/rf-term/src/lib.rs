@@ -7,6 +7,7 @@
 //!   and mouse events to bytes for the program.
 //! - [`selection`]: text selection that follows lines into the scrollback.
 //! - [`pty`]: run the shell on a pseudo terminal (Linux).
+//! - [`terminfo`]: the `rf-term` terminfo entry and the shell's `TERM`.
 //! - [`graphics`]: images: the kitty graphics protocol, iTerm2 inline
 //!   images and sixel. The screen keeps placements; the app decodes and
 //!   draws the images.
@@ -30,11 +31,12 @@ pub mod parser;
 pub mod pty;
 pub mod screen;
 pub mod selection;
+pub mod terminfo;
 mod width;
 mod width_table;
 
 pub use cell::{Attr, Cell, Color, Extra, Row, UnderlineStyle, flags};
-pub use screen::{ClipboardPolicy, ClipboardRequest, CursorShape, Modes, MouseMode, PLACEHOLDER, Screen};
+pub use screen::{ClipboardPolicy, ClipboardRequest, CursorShape, MAX_URI, Modes, MouseMode, PLACEHOLDER, Screen};
 pub use width::char_width;
 
 /// A parser and a screen: feed it the program's output.

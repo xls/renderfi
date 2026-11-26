@@ -1,8 +1,52 @@
 //! Tests of reflow, the clipboard, hyperlinks, styled underlines, the
-//! kitty keyboard flags, queries, synchronized output and placeholders.
+//! kitty keyboard flags, queries, synchronized output, placeholders and
+//! selections by word, line and rectangle.
 
 use crate::graphics::base64::encode;
+use crate::selection::{Mode, Point, Selection, WORD_CHARS, url_at};
 use crate::*;
+
+#[test]
+fn word_line_and_block_selections() {
+    let mut t = term(12, 4);
+    t.feed(b"cd ~/src/a.rs:12 x\r\nnext line\r\nabc");
+    let s = &t.screen;
+    let n = s.line_number(0);
+    let at = |line: u64, col: usize| Point { line, col };
+    // a double click: the path with ':' and '/' is one word, across the wrap
+    let w = Selection::start(s, at(n, 5), Mode::Words, WORD_CHARS);
+    assert_eq!(w.text(s), "~/src/a.rs:12");
+    // a click on a space selects the space
+    assert_eq!(Selection::start(s, at(n, 2), Mode::Words, WORD_CHARS).ordered(), (at(n, 2), at(n, 3)));
+    // dragging by words
+    let mut w = Selection::start(s, at(n + 3, 1), Mode::Words, WORD_CHARS);
+    w.extend(s, at(n + 2, 1), WORD_CHARS);
+    assert_eq!(w.text(s), "next line\nabc");
+    // a triple click: the wrapped line is one line
+    let l = Selection::start(s, at(n + 2, 0), Mode::Lines, WORD_CHARS);
+    assert_eq!(l.text(s), "next line");
+    let l = Selection::start(s, at(n, 3), Mode::Lines, WORD_CHARS);
+    assert_eq!(l.text(s), "cd ~/src/a.rs:12 x");
+    // a rectangle
+    let mut b = Selection::start(s, at(n + 2, 1), Mode::Block, WORD_CHARS);
+    b.extend(s, at(n + 3, 4), WORD_CHARS);
+    assert_eq!(b.cols_on(n + 3, 12), Some((1, 4)));
+    assert_eq!(b.text(s), "ext\nbc");
+}
+
+#[test]
+fn urls_in_plain_text() {
+    let mut t = term(40, 3);
+    t.feed(b"see (https://example.com/a?b=1). or mailto:x@y.z");
+    let s = &t.screen;
+    let n = s.line_number(0);
+    let (a, b, url) = url_at(s, Point { line: n, col: 12 }).unwrap();
+    assert_eq!(url, "https://example.com/a?b=1");
+    assert_eq!((a.col, b.col), (5, 30));
+    // across the wrap
+    assert_eq!(url_at(s, Point { line: n + 1, col: 2 }).unwrap().2, "mailto:x@y.z");
+    assert_eq!(url_at(s, Point { line: n, col: 1 }), None);
+}
 
 fn term(cols: usize, rows: usize) -> Terminal {
     Terminal::new(cols, rows, 100)

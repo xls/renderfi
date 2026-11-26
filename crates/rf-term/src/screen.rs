@@ -13,7 +13,7 @@ mod images;
 mod io;
 mod reflow;
 
-pub use extras::PLACEHOLDER;
+pub use extras::{MAX_URI, PLACEHOLDER};
 pub use io::{ClipboardPolicy, ClipboardRequest};
 
 /// How mouse events are reported to the program (DECSET 9/1000/1002/1003).

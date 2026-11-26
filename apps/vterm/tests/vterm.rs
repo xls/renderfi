@@ -184,7 +184,7 @@ fn shell_output_through_a_pty() {
     use rf_term::pty::{Command, Pty, Size};
     use std::io::Read;
     let (mut ui, mut vt) = setup();
-    let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "printf '\\033[32mok\\033[0m %s' \"$TERM\"".into()], env: Command::shell().env, ..Default::default() };
+    let cmd = Command { program: "sh".into(), args: vec!["-c".into(), "printf '\\033[32mok\\033[0m %s' \"$TERM\"".into()], env: Command::shell("vterm", "test").env, ..Default::default() };
     let pty = Pty::spawn(&cmd, Size { cols: 80, rows: 24, ..Default::default() }).expect("spawn");
     let mut r = pty.reader().unwrap();
     let mut buf = [0u8; 1024];
@@ -195,6 +195,6 @@ fn shell_output_through_a_pty() {
         vt.feed(&buf[..n]);
     }
     vt.sync(&mut ui);
-    assert_eq!(vt.term.screen.line(0).text(0, 80, true), "ok xterm-256color");
+    assert_eq!(vt.term.screen.line(0).text(0, 80, true), format!("ok {}", rf_term::terminfo::term()));
     assert_eq!(vt.term.screen.line(0).cells[0].attr.fg, rf_term::Color::Indexed(2));
 }
