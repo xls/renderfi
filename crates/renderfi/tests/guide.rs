@@ -43,6 +43,9 @@ mod guide_composite;
 #[path = "../examples/guide_data.rs"]
 mod guide_data;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_code.rs"]
+mod guide_code;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_datagrid.rs"]
 mod guide_datagrid;
 #[allow(dead_code, unused)]
@@ -103,6 +106,10 @@ fn example_forms() {
 #[test]
 fn example_datagrid() {
     guide_datagrid::main();
+}
+#[test]
+fn example_code() {
+    guide_code::main();
 }
 #[test]
 fn example_dialogs() {
