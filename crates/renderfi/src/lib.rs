@@ -454,10 +454,13 @@ impl Ui {
 
     /// Frame boundary: apply queued changes, cascade, style and lay out.
     pub fn update(&mut self, width: f32, height: f32) -> FrameStats {
+        rf_trace::zone!("ui.update");
+        rf_trace::zone!(apply = "ui.apply");
         self.ctx.apply_pending();
         self.apply_sent_data();
         self.apply_loaded_images();
         self.native_sync(); // native widgets (native.rs): new nodes, changed properties, frames
+        drop(apply);
         self.viewport = (width, height);
         let inputs = frame::StyleInputs {
             index: self.style_index.as_ref(),
@@ -472,6 +475,9 @@ impl Ui {
             focused: self.input.focused,
         };
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        rf_trace::counter!("nodes", stats.nodes);
+        rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
+        rf_trace::counter!("relayout", stats.relayout as u8);
         // virtual lists follow the scroll position: build what came into view
         if self.sync_virtual() {
             return self.update(width, height);
@@ -588,6 +594,7 @@ impl Ui {
         let mut renderer = self.renderer.take().unwrap_or_else(|| FatmapRenderer::new(threads));
         self.set_pixel_scale(scale);
         if !self.target_jobs.is_empty() {
+            rf_trace::zone!("targets.fill");
             self.run_target_jobs(&mut renderer);
         }
         let (dl, fonts) = self.prepare_frame(w, h);

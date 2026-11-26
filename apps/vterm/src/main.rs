@@ -3,6 +3,8 @@
 //!   cargo run --release -p vterm
 //!
 //! - Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes.
+//! - Ctrl+Shift+P opens the profiler over the terminal (`RF_PROFILE=1`
+//!   records from the start).
 //! - Drag with the left button to select (hold Shift when the program
 //!   uses the mouse). The wheel and Shift+PageUp/PageDown scroll the history.
 //! - `RF_RENDERER=cpu` uses the CPU renderer; `RF_AUTOCLOSE_MS=n` closes
@@ -50,6 +52,10 @@ fn main() {
     window.set_ime_allowed(true);
     let verbose = std::env::var("RF_VERBOSE").is_ok();
     println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
+    // screen readers (Orca): off until one runs; they read the rows as text
+    let mut access = rf_app::accessibility(&platform, &desc.title);
+    let mut title = desc.title.clone();
+    let mut window_focused = true;
 
     let mut ui = Ui::new();
     for f in vterm::add_fallback_fonts(&mut ui) {
@@ -59,6 +65,15 @@ fn main() {
     }
     let (w, h, _) = window.size();
     let mut vt = Vterm::new(&mut ui, w as f32, h as f32);
+    // the user's own terminal colors (ghostty's config), so vterm matches it
+    if let Some(css) = vterm::termtheme::import_css() {
+        if ui.set_stylesheet("vterm-user-theme", &css).is_ok() {
+            vt.view.read_theme(&mut ui);
+        }
+        if verbose {
+            println!("terminal colors from the user's ghostty config");
+        }
+    }
     vt.set_scale(&mut ui, window.scale());
     let _ = vt.resize(&mut ui, w as f32, h as f32);
     let (cols, rows) = vt.size();
@@ -104,6 +119,8 @@ fn main() {
             let _ = pty.write(bytes);
         }
     };
+    // the profiler: Ctrl+Shift+P opens it over the terminal
+    let mut profiler = rf_profiler::Profiler::new(&mut ui).expect("profiler");
     let auto_close = rf_app::auto_close();
     let started = Instant::now();
     let mut force = true;
@@ -118,12 +135,20 @@ fn main() {
         let blinking = vt.term.screen.modes.cursor_blink;
         let timeout = if pending { Some(Duration::ZERO) } else { [blinking.then(|| blink_at.saturating_duration_since(Instant::now())), auto_close.map(|_| Duration::from_millis(50))].into_iter().flatten().min() };
         for event in platform.wait_events(timeout) {
+            if rf_app::profiler_event(&mut profiler, &mut ui, &event) {
+                force = true;
+                continue;
+            }
             // any input shows the cursor again
             let input = matches!(event, pf::Event::Key { pressed: true, .. } | pf::Event::Text { .. });
             match event {
                 pf::Event::CloseRequested { .. } => break 'run,
                 pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. } => force = true,
-                pf::Event::Focused { focused, .. } => send(vt.set_focused(focused)),
+                pf::Event::Focused { focused, .. } => {
+                    window_focused = focused;
+                    access.set_window(&title, focused);
+                    send(vt.set_focused(focused));
+                }
                 pf::Event::PointerMoved { x, y, .. } => {
                     pointer = (x, y);
                     send(&vt.pointer_move(&ui, x, y, mods));
@@ -181,10 +206,13 @@ fn main() {
         if auto_close.is_some_and(|d| started.elapsed() >= d) {
             break;
         }
-        if let Some(title) = vt.term.screen.take_title() {
-            let title = if title.is_empty() { "vterm".to_string() } else { title.to_string() };
+        if let Some(t) = vt.term.screen.take_title() {
+            title = if t.is_empty() { "vterm".to_string() } else { t.to_string() };
             window.set_title(&title);
+            access.set_window(&title, window_focused);
         }
+        // the terminal has no actions; a focus request needs nothing more
+        access.actions(&mut ui);
         if blinking && Instant::now() >= blink_at {
             blink_on = !blink_on;
             blink_at = Instant::now() + BLINK;
@@ -202,7 +230,10 @@ fn main() {
         let t_sync = Instant::now();
         let synced = vt.sync(&mut ui);
         let sync_us = t_sync.elapsed().as_micros();
-        if !ui.needs_render(lw, lh) && !force {
+        let profiler_changed = profiler.frame(&mut ui);
+        let drew = ui.needs_render(lw, lh) || profiler_changed || force;
+        access.update(&ui, drew);
+        if !drew {
             continue;
         }
         let layout = ui.stats();

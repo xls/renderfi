@@ -259,6 +259,7 @@ impl Soft3d {
 
     /// Clear, then draw every mesh of `scene`.
     pub fn render(&mut self, scene: &Scene3d) {
+        rf_trace::zone!("soft3d.render");
         self.begin(scene.clear, &scene.view, &scene.projection);
         for d in &scene.draws {
             if d.lit {

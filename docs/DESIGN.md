@@ -44,7 +44,8 @@ rf-render       display list → backend
   fatmap        CPU (vendored C11, SIMD, multithreaded, deterministic)
   vulkan/metal/d3d12   GPU backends (later milestones)
 ───────────────────────────────────────────────────────────────────────────
-rf-platform (optional)  windows, input, IME, accessibility, per OS
+rf-platform (optional)  windows, input, IME, per OS
+rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -257,8 +258,54 @@ OS:
 Plain layout boxes and unlabelled icons are left out.
 
 Each OS bridge (AT-SPI, UIA, NSAccessibility, Android) only translates this
-tree; the bridges come with the platform work. `dump_accessibility()` gives
-tests and AI agents a semantic view of a UI.
+tree. `dump_accessibility()` gives tests and AI agents a semantic view of a
+UI.
+
+### 2.4.4 Screen reader bridges (`rf-access`)
+
+- **Shape.** `rf_access::Bridge` is the same on every OS. Each OS is one
+  backend module behind one `#[cfg]` with one function, `start`, that runs
+  the backend's own threads (`rf-access/src/backend/`). Linux has AT-SPI2;
+  on other OSes the bridge stays off. UIA and NSAccessibility will be new
+  backends of the same shape.
+- **Snapshots and diffs.** While a screen reader listens, the UI thread
+  builds a flat `Snapshot` of the tree after each drawn frame (one walk;
+  the strings move, nothing is copied) and moves it to the bridge thread.
+  That thread compares it with the last one (`rf_access::diff`) and
+  announces only the changes: children added and removed, names, values,
+  states, focus, text edits and caret moves. Queries are answered from the
+  last snapshot, so the UI thread is never asked anything.
+- **Requests.** What the screen reader asks for (press, toggle, focus,
+  set a field's text) comes back as `Request`s; `rf_access::apply` turns
+  them into normal actions (`Ui::activate` is a click without a pointer),
+  so apps handle them like input.
+- **Opt-in and free.** The Linux backend reads `org.a11y.Status`
+  (`IsEnabled`, `ScreenReaderEnabled`) and watches it; it connects to the
+  accessibility bus only when one of them is on (or when forced with
+  `Options::force` or `RF_ACCESSIBILITY=1`). Until then `Bridge::update` is
+  one atomic load and no tree is built.
+- **Threads.** One worker owns the state and writes to the buses; one
+  reader thread per connection blocks on its socket. The worker waits on
+  one queue that carries both bus messages and UI updates, so nothing
+  polls. It wakes the UI thread (rf-platform `Waker`) for requests.
+- **D-Bus.** `rf-dbus` is our own client, std only: the wire format, SASL
+  EXTERNAL over unix sockets, calls, signals, match rules, and exported
+  objects whose dispatch and introspection come from one interface
+  description.
+- **AT-SPI objects.** The application root (`Application`), a frame for
+  the window, and one object per node with `Accessible`, `Component`, and
+  where they fit `Action`, `Value`, `Text`, `EditableText` and
+  `Selection`. The parts a native widget describes (`AccessBuilder`) are
+  objects too (`n<node>p<part>`); their actions go back to the widget
+  (`Ui::access_action`). rf-app's `accessibility()` starts the bridge for
+  apps (off on the headless backend); the modeler, vterm, the node graph
+  and the guide app use it.
+- **Limits.** Extents are window coordinates (Wayland does not tell a
+  window its place on the screen). Character extents are the node's
+  extents, lines are split at `\n`, and the relation set is empty.
+  Setting a slider's value or the caret from the screen reader is not
+  done yet (keys work). Tests run on a private `dbus-daemon`, never on the
+  user's session bus.
 
 ### 2.4.4 Native widgets
 
@@ -700,7 +747,7 @@ Bundled fonts: Noto Sans, Noto Sans Bold and Noto Sans Mono (OFL 1.1,
 | tier | allowed |
 |---|---|
 | core | std, raw bindings to OS and GPU APIs (Vulkan bindings will be generated from `vk.xml` by `rf-gen`) |
-| optional features | small pure-Rust crates such as `harfrust` and AccessKit (image decoders are our own: `rf-image`) |
+| optional features | small pure-Rust crates such as `harfrust` (image decoders, D-Bus and the screen reader bridges are our own: `rf-image`, `rf-dbus`, `rf-access`) |
 | never | wgpu, winit, lyon, vello, usvg, tokio, serde in the core |
 
 **Platforms**: Windows, macOS, Linux, iOS and Android.
@@ -821,6 +868,96 @@ later, for example by porting more of pandite.
 - Cold start under 150 ms.
 - Deterministic full-editor screenshot on fatmap in CI on every platform.
 
+### 8.1 Profiling (rf-trace, rf-profiler)
+
+The engine measures itself, and the viewer is made with renderfi.
+
+**rf-trace** (no dependencies) records; it is one switch for the process.
+
+- `zone!("name")` times the rest of its scope. The call site has a static
+  id; the record (start, end, id, depth) goes into a ring buffer that
+  belongs to the thread (65 536 records, the oldest are overwritten).
+  `zone!(z = "a")` and `zone!(z => "b")` time the phases of one long
+  function without new scopes.
+- `counter!("nodes", n)`, `event!("message", n)`, `frame_mark()`,
+  `set_thread_name`. Counters and events do not compute their value while
+  tracing is off.
+- **Cost** (Ryzen, release, `cargo run --release -p rf-trace --example
+  overhead`): off, a zone is one relaxed atomic load and a branch, about
+  0.3 ns; on, about 15 ns (a counter 7 ns). The feature `disable` compiles
+  all of it out. A test keeps the off cost under a (generous) bound.
+- **Clock**: the CPU's tick counter when it is invariant (measured once
+  against `Instant`, 5 ms when tracing is first turned on), else `Instant`.
+- A `Collector` reads the buffers of all threads without stopping them and
+  keeps the last N seconds as a `Capture`: zones per lane and depth,
+  frames (from one frame mark to the next), counter tracks, events.
+  Collectors only read, so there can be several.
+- A `Lane` is a lane that is not a thread: GPU work, or a tool's own work.
+- A `Capture` is plain data: `to_chrome_json` (Chrome trace events, for
+  Perfetto and `chrome://tracing`), and `save` / `load` (a compact binary
+  file; a broken file is an error, never a panic).
+- **C API**: `rfTraceSetEnabled`, `rfTraceName` (once per name),
+  `rfTraceBegin` / `rfTraceEnd`, `rfTraceCounter`, `rfTraceFrameMark`,
+  `rfTraceSave` (`.json`: Chrome trace events, else the binary capture).
+
+**What the engine records** (one line each, so they are easy to keep):
+
+| where | zones | counters |
+|---|---|---|
+| `Ui::update` | `ui.update`, `ui.apply`, `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `ui.accessibility` | `nodes`, `restyled nodes`, `relayout` |
+| input, widgets | `ui.input`, `native.event`, `widgets.input`, `widgets.frame`, `dock.frame` | |
+| native widgets | `native.measure`, `native.paint` | `native commands` |
+| text fields, images | `textarea.layout`, `image.decode` (worker threads) | `images decoded` |
+| GPU builder | `gpu.build` | `instances`, `glyphs`, `sprites drawn` |
+| Vulkan (CPU side) | `vk.record`, `vk.submit`, `vk.acquire`, `vk.present`, `vk.wait_gpu` | `draw calls`, `upload bytes`, `atlas bytes`, `target fills` |
+| CPU renderer | `cpu.render`, `soft3d.render`, `targets.fill` | `glyphs` |
+| rf-app | `app.draw`, and the frame mark after each present | |
+| rf-term, vterm | `term.parse`, `vterm.sync` | `term bytes` |
+
+**GPU time** (`rf-vulkan/src/timing.rs`). While tracing is on, a frame's
+command buffer writes timestamps around its parts: `gpu.frame`, and inside
+it `gpu.upload`, `gpu.mesh3d` / `gpu.target` per filled render target, and
+`gpu.ui_pass`. Each frame in flight has its own queries. The results are
+read without waiting when a later frame begins (a slot's results are ready
+before the slot is used again). GPU ticks are mapped to the CPU clock with
+`VK_EXT_calibrated_timestamps`, once per traced frame (a few microseconds;
+the GPU's tick rate is only known to about 0.01 %). Without the extension
+a frame's first timestamp is put at its submit. The zones go to a lane
+called "GPU". While tracing is off no query is written or read. The
+validation layer with synchronization checks stays quiet.
+
+**rf-profiler** is the viewer: `Profiler::new(&mut ui)`, then
+`profiler.event(&mut ui, &input)` before the app uses an input event and
+`profiler.frame(&mut ui)` once per loop turn (`rf_app::profiler_event`
+takes a window event). Ctrl+Shift+P opens it over the app;
+`Profiler::mount(ui, node)` makes it a panel instead. The modeler and
+vterm have it. `RF_PROFILE=1` records from the start, `RF_PROFILE=open`
+also opens the viewer.
+
+- Four native widgets (§2.4.4) paint from one model: **frame bars** (CPU
+  time colored by the 120 and 60 fps budgets, GPU time, click and drag to
+  select), the **flame chart** (lanes per thread, the GPU and the viewer;
+  Ctrl+wheel zooms at the pointer, a drag pans; hover shows name,
+  duration, self time and thread), the **zone table** (count, total,
+  average, max, self; sort by a click on a title; a filter box; a click
+  marks the zones of a name in the flame chart) and **counter graphs**.
+- Pause, Capture, Save, Load and Export JSON.
+- `rf_profiler::flame` draws and hit-tests a flame chart over any
+  `FlameSource` and an `rf_timeline::TimeAxis` (the one time-axis type);
+  the ruler above it is the rf-widgets `time-ruler` in its `time` format
+  (`250 µs`, `1.5 ms`), and the grid lines follow the ruler's steps.
+- **The viewer does not count as the app.** Its work (gathering records,
+  its input, the paint of its widgets) runs on a lane of kind
+  `LaneKind::Tool` called "profiler". The frame bars take that time out of
+  the app's CPU time. Closed, it costs one branch per call. Open and live
+  it gathers every frame (about 5 us) and refreshes ten times a second
+  (about 0.35 ms for 10 000 zones, plus 20 to 130 us of paint per widget);
+  an idle app stays idle. What is left in the app's numbers is the layout
+  and the GPU cost of the viewer's nodes.
+- `cargo run --release -p rf-profiler --example demo` runs a made-up
+  workload and writes pictures of the viewer, a Chrome JSON and a capture
+  to `out/profiler/`.
+
 ## 9. Milestones
 
 **Done:**
@@ -838,7 +975,8 @@ later, for example by porting more of pandite.
    - input: hover, focus, Tab, keys, drag, double-click, dismiss
    - text fields, rich text, `box-shadow`
    - block flow and Grid, pixel snapping
-   - accessibility tree, debug overlay
+   - accessibility tree, debug overlay, the AT-SPI2 screen reader bridge
+     (Linux, `rf-access` on our own D-Bus client `rf-dbus`)
    - docking, the widget pack (select, menus, checkbox, toggle, slider,
      number field, colour picker, tooltip, time ruler, tree-view)
    - C, Rust, Python and C++ bindings generated from the spec
@@ -856,7 +994,7 @@ later, for example by porting more of pandite.
 6. **Platforms**:
    - D3D12 (Windows) and Metal (macOS, iOS) on the shared `rf-render::gpu`
      code; Android with Vulkan
-   - accessibility bridges (AT-SPI, UIA, NSAccessibility)
+   - accessibility bridges (UIA, NSAccessibility; AT-SPI is done)
    - more platform layers
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.

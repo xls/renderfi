@@ -983,6 +983,7 @@ impl LayoutHook<'_> {
                 let mut out = Outbox::default();
                 let vars = self.vars.get(node.index()?).and_then(|v| v.as_deref());
                 let mut cx = WidgetCx { node, ctx, text, style, vars, size: Size::default(), scale: self.scale, now: self.now, focused: self.focused == Some(node), out: &mut out };
+                rf_trace::zone!("native.measure");
                 let s = slot.widget.measure(&mut cx, avail);
                 slot.stats.measures += 1;
                 if slot.measured.len() >= 8 {
@@ -1087,7 +1088,9 @@ impl<'a> PaintHook<'a> {
             slot.fragment.push_clip(r, radius);
             let cur = [1.0, 0.0, 0.0, 1.0, origin.0, origin.1];
             let mut painter = Painter { dl: &mut slot.fragment, text, images: a.images, cur, stack: Vec::new(), simple: true, opacity: a.opacity, scale: a.scale, clips: 0 };
+            rf_trace::zone!("native.paint");
             slot.widget.paint(&mut cx, &mut painter);
+            rf_trace::counter!("native commands", painter.len());
             while painter.clips > 0 {
                 painter.pop_clip();
             }
@@ -1213,6 +1216,7 @@ impl Ui {
     }
 
     fn native_event(&mut self, node: NodeId, event: &Event) -> Option<Handled> {
+        rf_trace::zone!("native.event");
         self.native_call(node, |w, cx| w.event(cx, event))
     }
 
