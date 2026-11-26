@@ -161,7 +161,8 @@ pub struct VulkanRenderer {
     descriptor_pool: VkDescriptorPool,
     shaders: [VkShaderModule; 2],
     /// One pipeline per target format (dynamic rendering fixes the format).
-    pipelines: Vec<(VkFormat, VkPipeline)>,
+    /// The bool: blends per color channel (for batches with LCD text).
+    pipelines: Vec<(VkFormat, bool, VkPipeline)>,
     slots: Vec<FrameSlot>,
     /// The slot the next frame uses.
     next_slot: usize,
@@ -435,7 +436,7 @@ impl VulkanRenderer {
         scale: f32,
         clear: u32,
     ) -> Result<VkCommandBuffer, Error> {
-        let pipeline = self.pipeline(target.format)?;
+        let pipeline = self.pipeline(target.format, false)?;
         let gpu = self.gpu.clone();
         let f = &gpu.fns;
         let cmd = self.slots[slot].cmd;
@@ -444,6 +445,8 @@ impl VulkanRenderer {
         self.builder.set_lcd(gpu.dual_source && clear >> 24 == 0xFF);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
+        // made on first use: most frames have no LCD text
+        let lcd_pipeline = if self.builder.frame().batches.iter().any(|b| b.lcd) { self.pipeline(target.format, true)? } else { pipeline };
         let t0 = Instant::now();
         let shows_targets = !self.builder.targets().is_empty();
         if shows_targets {
@@ -501,7 +504,13 @@ impl VulkanRenderer {
             (f.vkCmdSetScissor)(cmd, 0, 1, &area);
             (f.vkCmdPushConstants)(cmd, self.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, size.as_ptr() as *const c_void);
             (f.vkCmdBindVertexBuffers)(cmd, 0, 1, &s.instances.buffer, &0);
+            let mut bound = pipeline;
             for batch in frame.batches.iter().filter(|b| b.count > 0) {
+                let wanted = if batch.lcd { lcd_pipeline } else { pipeline };
+                if wanted != bound {
+                    (f.vkCmdBindPipeline)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wanted);
+                    bound = wanted;
+                }
                 // set 0: clips, set 1: mask page, set 2: color page
                 let sets = [s.clip_set, page_set(batch.mask_page, 0), page_set(batch.color_page, 1)];
                 (f.vkCmdBindDescriptorSets)(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline_layout, 0, 3, sets.as_ptr(), 0, null());
@@ -659,9 +668,10 @@ impl VulkanRenderer {
         Ok(PageTexture { image, format, set, ready: false })
     }
 
-    /// The pipeline that draws into a target of `format`.
-    fn pipeline(&mut self, format: VkFormat) -> Result<VkPipeline, Error> {
-        if let Some((_, p)) = self.pipelines.iter().find(|(f, _)| *f == format) {
+    /// The pipeline that draws into a target of `format`. `lcd`: with the
+    /// blend per color channel that LCD text needs.
+    fn pipeline(&mut self, format: VkFormat, lcd: bool) -> Result<VkPipeline, Error> {
+        if let Some((_, _, p)) = self.pipelines.iter().find(|(f, l, _)| (*f, *l) == (format, lcd)) {
             return Ok(*p);
         }
         let stage = |stage, module| VkPipelineShaderStageCreateInfo { stage, module, pName: c"main".as_ptr(), ..Default::default() };
@@ -695,7 +705,7 @@ impl VulkanRenderer {
             ..Default::default()
         };
         let multisample = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: VK_SAMPLE_COUNT_1_BIT, ..Default::default() };
-        let blend_attachment = self.blend_state();
+        let blend_attachment = blend_state(lcd);
         let blend = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: &blend_attachment, ..Default::default() };
         let dynamic_states = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR];
         let dynamic = VkPipelineDynamicStateCreateInfo { dynamicStateCount: 2, pDynamicStates: dynamic_states.as_ptr(), ..Default::default() };
@@ -718,32 +728,31 @@ impl VulkanRenderer {
         check("vkCreateGraphicsPipelines", unsafe {
             (self.gpu.fns.vkCreateGraphicsPipelines)(self.gpu.device, VK_NULL_HANDLE, 1, &info, null(), &mut pipeline)
         })?;
-        self.pipelines.push((format, pipeline));
+        self.pipelines.push((format, lcd, pipeline));
         Ok(pipeline)
     }
 }
 
-impl VulkanRenderer {
-    /// Premultiplied source-over, for color and alpha. With dual-source
-    /// blending the shader's second output says how much of the target each
-    /// channel loses (LCD text has one coverage per channel); for all else
-    /// it is the alpha, so both states blend the same.
-    fn blend_state(&self) -> VkPipelineColorBlendAttachmentState {
-        let (color, alpha) = if self.gpu.dual_source {
-            (VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA)
-        } else {
-            (VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
-        };
-        VkPipelineColorBlendAttachmentState {
-            blendEnable: 1,
-            srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
-            dstColorBlendFactor: color,
-            colorBlendOp: VK_BLEND_OP_ADD,
-            srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
-            dstAlphaBlendFactor: alpha,
-            alphaBlendOp: VK_BLEND_OP_ADD,
-            colorWriteMask: VK_COLOR_COMPONENT_RGBA,
-        }
+/// Premultiplied source-over, for color and alpha. `lcd`: dual-source
+/// blending, where the shader's second output says how much of the target
+/// each channel loses (LCD text has one coverage per channel). For all else
+/// that output is the alpha, so both states blend the same; the plain one
+/// is faster on some GPUs.
+fn blend_state(lcd: bool) -> VkPipelineColorBlendAttachmentState {
+    let (color, alpha) = if lcd {
+        (VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA)
+    } else {
+        (VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+    };
+    VkPipelineColorBlendAttachmentState {
+        blendEnable: 1,
+        srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
+        dstColorBlendFactor: color,
+        colorBlendOp: VK_BLEND_OP_ADD,
+        srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
+        dstAlphaBlendFactor: alpha,
+        alphaBlendOp: VK_BLEND_OP_ADD,
+        colorWriteMask: VK_COLOR_COMPONENT_RGBA,
     }
 }
 
@@ -756,7 +765,7 @@ impl Drop for VulkanRenderer {
         gpu.wait_idle();
         // destroying a null handle is allowed, so a half-made renderer is fine
         unsafe {
-            for (_, pipeline) in &self.pipelines {
+            for (_, _, pipeline) in &self.pipelines {
                 (f.vkDestroyPipeline)(device, *pipeline, null());
             }
             for texture in self.pages.iter().chain(&self.dummies) {

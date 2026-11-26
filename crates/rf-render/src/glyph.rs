@@ -110,27 +110,66 @@ const EMBOLDEN_END: f32 = 28.0;
 /// Positions within a pixel that get their own sprite (per axis).
 pub const SUBPIXEL_STEPS: i32 = 4;
 
-/// Split a device coordinate into a whole pixel and a subpixel step.
-pub fn split_subpixel(v: f32) -> (i32, u8) {
-    let q = (v * SUBPIXEL_STEPS as f32).round() as i32;
-    (q.div_euclid(SUBPIXEL_STEPS), q.rem_euclid(SUBPIXEL_STEPS) as u8)
+/// `v` rounded to the nearest whole number (half goes up). Without a call
+/// into the math library, which `f32::round` is on plain x86-64: this runs
+/// for every glyph of every frame.
+#[inline]
+pub(crate) fn round_i32(v: f32) -> i32 {
+    let v = v + 0.5;
+    let whole = v as i32; // cuts toward zero
+    whole - (v < whole as f32) as i32
 }
+
+/// Split a device coordinate into a whole pixel and a subpixel step.
+#[inline]
+pub fn split_subpixel(v: f32) -> (i32, u8) {
+    let q = round_i32(v * SUBPIXEL_STEPS as f32);
+    (q >> 2, (q & 3) as u8)
+}
+const _: () = assert!(SUBPIXEL_STEPS == 4, "split_subpixel shifts by 2");
 
 pub(crate) fn subpixel_offset(step: u8) -> f32 {
     step as f32 / SUBPIXEL_STEPS as f32
 }
 
-/// What changes the pixels of a glyph besides its outline, size and position.
+/// What changes the pixels of a glyph besides its outline, size and
+/// position: smoothing, hinting and stem widening, packed into one number
+/// so that glyph keys are cheap to hash and compare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct GlyphMode {
-    pub smoothing: Smoothing,
-    pub hint: bool,
+pub struct GlyphMode(u16);
+
+impl GlyphMode {
+    const HINT: u16 = 1 << 8;
+    const SMOOTHING: u16 = 9;
+
+    /// `embolden`: extra stem width in 1/64 device pixel.
+    pub fn new(smoothing: Smoothing, hint: bool, embolden: u8) -> GlyphMode {
+        let s = match smoothing {
+            Smoothing::None => 0,
+            Smoothing::Gray => 1,
+            Smoothing::Lcd(order) => 2 + order as u16,
+        };
+        GlyphMode(embolden as u16 | if hint { Self::HINT } else { 0 } | s << Self::SMOOTHING)
+    }
+    pub fn smoothing(self) -> Smoothing {
+        const ORDERS: [SubpixelOrder; 4] = [SubpixelOrder::Rgb, SubpixelOrder::Bgr, SubpixelOrder::VRgb, SubpixelOrder::VBgr];
+        match self.0 >> Self::SMOOTHING {
+            0 => Smoothing::None,
+            1 => Smoothing::Gray,
+            n => Smoothing::Lcd(ORDERS[(n as usize - 2) % 4]),
+        }
+    }
+    pub fn hint(self) -> bool {
+        self.0 & Self::HINT != 0
+    }
     /// Extra stem width in 1/64 device pixel.
-    pub embolden: u8,
+    pub fn embolden(self) -> u8 {
+        self.0 as u8
+    }
 }
 
 /// Names the pixels of one glyph: the key of every glyph cache.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
     pub font: FontId,
     pub glyph: GlyphId,
@@ -140,25 +179,13 @@ pub struct GlyphKey {
     pub mode: GlyphMode,
 }
 
-impl std::hash::Hash for GlyphKey {
-    /// Two words instead of one per field: glyph lookups are the hot part
-    /// of building a frame.
-    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        let smoothing = match self.mode.smoothing {
-            Smoothing::None => 0,
-            Smoothing::Gray => 1,
-            Smoothing::Lcd(order) => 2 + order as u64,
-        };
-        h.write_u64(self.font.0 as u64 | (self.size as u64) << 32);
-        h.write_u64(self.glyph.0 as u64 | (self.sub_x as u64) << 16 | (self.mode.embolden as u64) << 24 | (self.mode.hint as u64) << 32 | smoothing << 33);
-    }
-}
-
 /// Makes the cache keys and pixel positions of the glyphs of one run.
 pub struct GlyphRun {
     scale: f32,
     contrast: f32,
-    /// The size (logical pixels) that `device_size` and `mode.embolden` are for.
+    smoothing: Smoothing,
+    hint: bool,
+    /// The size (logical pixels) that `device_size` and `mode` are for.
     size: f32,
     device_size: u32,
     mode: GlyphMode,
@@ -172,12 +199,12 @@ impl GlyphRun {
             Smoothing::Lcd(_) if !lcd => Smoothing::Gray,
             s => s,
         };
-        GlyphRun { scale, contrast: render.contrast, size: f32::NAN, device_size: 0, mode: GlyphMode { smoothing, hint: render.hint, embolden: 0 } }
+        GlyphRun { scale, contrast: render.contrast, smoothing, hint: render.hint, size: f32::NAN, device_size: 0, mode: GlyphMode::new(smoothing, render.hint, 0) }
     }
 
     /// The run is drawn with a coverage per color channel.
     pub fn is_lcd(&self) -> bool {
-        matches!(self.mode.smoothing, Smoothing::Lcd(_))
+        matches!(self.smoothing, Smoothing::Lcd(_))
     }
 
     /// The key of `g`, and the whole device pixel its origin (the pen
@@ -190,15 +217,15 @@ impl GlyphRun {
             let size = g.size * self.scale;
             self.size = g.size;
             self.device_size = size.to_bits();
-            self.mode.embolden = (embolden(size, self.contrast) * 64.0).round() as u8;
+            self.mode = GlyphMode::new(self.smoothing, self.hint, (embolden(size, self.contrast) * 64.0).round() as u8);
         }
-        let (x, sub_x) = match self.mode.smoothing {
+        let (x, sub_x) = match self.smoothing {
             // on/off pixels gain nothing from positions within a pixel
-            Smoothing::None => ((g.x * self.scale).round() as i32, 0),
+            Smoothing::None => (round_i32(g.x * self.scale), 0),
             _ => split_subpixel(g.x * self.scale),
         };
         let key = GlyphKey { font: g.font, glyph: g.glyph, size: self.device_size, sub_x, mode: self.mode };
-        (key, [x, (g.y * self.scale).round() as i32])
+        (key, [x, round_i32(g.y * self.scale)])
     }
 }
 
@@ -278,12 +305,12 @@ pub(crate) fn rasterize(fonts: &FontCollection, key: &GlyphKey, max_size: u32) -
     let k = ppem / font.metrics().units_per_em.max(1) as f32;
     let path = Path2D::new();
     let mut sink = ShapeSink { path: PathSink(&path), bounds: NO_BOUNDS };
-    let fit = Fit { ppem, hint: key.mode.hint, embolden: key.mode.embolden as f32 / 64.0 };
+    let fit = Fit { ppem, hint: key.mode.hint(), embolden: key.mode.embolden() as f32 / 64.0 };
     if !font.outline_fitted(key.glyph, &fit, &mut sink) {
         return None;
     }
     // LCD: three samples per pixel across the stripes, plus the filter's reach
-    let (nx, ny) = match key.mode.smoothing {
+    let (nx, ny) = match key.mode.smoothing() {
         Smoothing::Lcd(order) if order.vertical() => (1, 3),
         Smoothing::Lcd(_) => (3, 1),
         _ => (1, 1),
@@ -307,7 +334,7 @@ pub(crate) fn rasterize(fonts: &FontCollection, key: &GlyphKey, max_size: u32) -
     let (samples, stride) = surface.pixels();
     let rows = samples.chunks(stride as usize);
     let mut pixels = Vec::with_capacity(width as usize * height as usize);
-    match key.mode.smoothing {
+    match key.mode.smoothing() {
         Smoothing::Gray => rows.for_each(|row| pixels.extend(row[..width as usize].iter().map(|p| p & 0xFF00_0000))),
         Smoothing::None => rows.for_each(|row| pixels.extend(row[..width as usize].iter().map(|p| if p >> 24 >= 128 { 0xFF00_0000 } else { 0 }))),
         Smoothing::Lcd(order) => {
@@ -392,7 +419,9 @@ mod tests {
         let (small, large, again) = (run.place(&g).0, run.place(&big).0, run.place(&g).0);
         assert_eq!((f32::from_bits(small.size), f32::from_bits(large.size)), (24.0, 80.0));
         assert_eq!(small, again);
-        assert!(small.mode.embolden > large.mode.embolden);
+        assert!(small.mode.embolden() > large.mode.embolden());
+        let mode = GlyphMode::new(Smoothing::Lcd(SubpixelOrder::VRgb), true, 23);
+        assert_eq!((mode.smoothing(), mode.hint(), mode.embolden()), (Smoothing::Lcd(SubpixelOrder::VRgb), true, 23));
     }
 
     #[test]

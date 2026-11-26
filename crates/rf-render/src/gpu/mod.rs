@@ -25,7 +25,8 @@
 //!    instance and `as_bytes(frame.clips)` into a buffer the vertex shader reads.
 //! 4. For each batch: bind its mask page and its color page (or any dummy
 //!    texture for [`NO_PAGE`]) and draw 4 vertices (triangle strip) times
-//!    `batch.count` instances, starting at instance `batch.first`.
+//!    `batch.count` instances, starting at instance `batch.first`. A batch
+//!    with `lcd` set is drawn with the blend per color channel (see below).
 //!
 //! The shaders in `shaders/ui.vert` and `shaders/ui.frag` define how the fields
 //! are used. Blending is premultiplied source-over on a UNORM target (not an
@@ -35,6 +36,9 @@
 //! that can blend that way (dual-source blending: the shader's second
 //! output is what each channel of the target loses) calls
 //! [`Builder::set_lcd`] for opaque targets. Without it LCD text is gray.
+//! Such batches are marked ([`Batch::lcd`]): the blend can cost more per
+//! pixel (on a Radeon 8060S a frame took 60% longer with it everywhere), so
+//! a frame without LCD text never uses it and large shapes stay out of it.
 //!
 //! In a steady frame nothing in the atlas changes and only step 3 uploads data.
 //!
@@ -128,7 +132,15 @@ pub struct Batch {
     pub mask_page: u32,
     /// Page index of the color texture, or `NO_PAGE`.
     pub color_page: u32,
+    /// The batch holds LCD text (`KIND_LCD`): draw it with the blend per
+    /// color channel. That blend is right for every kind but can cost more
+    /// per pixel, so only small instances share a batch with LCD text.
+    pub lcd: bool,
 }
+
+/// An instance up to this many pixels may join a batch of LCD text. Larger
+/// ones (panel backgrounds) get their own batch with the plain blend.
+const LCD_BATCH_AREA: f32 = 64.0 * 64.0;
 
 /// Everything a backend draws for one frame.
 #[derive(Clone, Copy, Debug)]
@@ -261,7 +273,7 @@ impl Builder {
         let viewport = [0.0, 0.0, width as f32, height as f32];
         self.clips.push(Clip { bounds: viewport, round: viewport, radius: 0.0, _pad: [0.0; 3] });
         self.clip_stack.push(0);
-        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE });
+        self.batches.push(Batch { first: 0, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, lcd: false });
 
         // The instance of the `Cmd::Rect` right before the current command.
         let mut last_rect: Option<usize> = None;
@@ -423,6 +435,15 @@ impl Builder {
         instance.clip = clip as u32;
         let first = self.instances.len() as u32;
         let mut batch = self.batches.last_mut().expect("there is always a batch");
+        // LCD text needs its blend; large shapes should not pay for it
+        let lcd = if instance.kind == KIND_LCD { true } else { batch.lcd && (r[2] - r[0]) * (r[3] - r[1]) <= LCD_BATCH_AREA };
+        let new_batch = Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE, lcd };
+        if batch.count == 0 {
+            batch.lcd = lcd;
+        } else if batch.lcd != lcd {
+            self.batches.push(new_batch);
+            batch = self.batches.last_mut().expect("just pushed");
+        }
         if let Some((format, page)) = page {
             let used = |b: &mut Batch| match format {
                 PageFormat::A8 => b.mask_page,
@@ -430,7 +451,7 @@ impl Builder {
             };
             if used(batch) != NO_PAGE && used(batch) != page {
                 // the batch already uses another page of this format: start a new batch
-                self.batches.push(Batch { first, count: 0, mask_page: NO_PAGE, color_page: NO_PAGE });
+                self.batches.push(new_batch);
                 batch = self.batches.last_mut().expect("just pushed");
             }
             match format {

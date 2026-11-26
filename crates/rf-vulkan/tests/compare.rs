@@ -222,8 +222,9 @@ fn lcd_text_matches() {
         let dl = text_modes(&fonts, font, Smoothing::Lcd(order));
         let (_, image) = compare_on(&mut gpu, &format!("text-lcd-{name}"), &dl, &fonts, 300, 140, 1.0, 0xFF20_2428, limits);
         assert!(tinted_pixels(&image, GRAY_ROWS) > 200, "{name}: LCD text has color fringes");
-        // rects, gray masks and LCD glyphs still share one draw call
-        assert_eq!(gpu.stats().draws, 1, "{name}");
+        // the two large panels are drawn with the plain blend; the text and
+        // the small shapes between it share one batch with the LCD blend
+        assert_eq!(gpu.stats().draws, 2, "{name}");
     }
     let dl = text_modes(&fonts, font, Smoothing::Lcd(SubpixelOrder::Rgb));
     compare(&mut gpu, "text-lcd-1.5x", &dl, &fonts, 450, 210, 1.5, limits);

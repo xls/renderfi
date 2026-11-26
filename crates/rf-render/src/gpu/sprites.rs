@@ -254,7 +254,7 @@ impl Sprites {
     fn draw_glyph(&mut self, key: GlyphKey, fonts: &FontCollection) -> Option<Sprite> {
         let mask = glyph::rasterize(fonts, &key, self.atlas.page_size())?;
         self.drawn += 1;
-        let format = if matches!(key.mode.smoothing, Smoothing::Lcd(_)) { PageFormat::Bgra8 } else { PageFormat::A8 };
+        let format = if matches!(key.mode.smoothing(), Smoothing::Lcd(_)) { PageFormat::Bgra8 } else { PageFormat::A8 };
         let region = self.atlas.alloc(format, mask.width, mask.height, false);
         self.atlas.write(region, &mask.pixels, mask.width as usize);
         Some(Sprite { region, offset: mask.offset })
