@@ -2188,6 +2188,7 @@ impl FrameState {
 
     /// The debug overlay and the inspector's highlight: `node` marked
     /// where it is on screen, and a label with its type, id, classes and size.
+    #[allow(clippy::too_many_arguments)]
     fn debug_outline(&self, dl: &mut DisplayList, ctx: &Context, node: NodeId, look: Option<Highlight>, set: FontSet, fonts: &FontCollection, scroll: &HashMap<NodeId, (f32, f32)>) {
         let (Some(l), Some(bm)) = (self.layout(node), self.box_model(ctx, scroll, node)) else { return };
         let r = bm.border;

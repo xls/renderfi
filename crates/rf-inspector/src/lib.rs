@@ -461,6 +461,7 @@ impl Inspector {
             self.view.pick_seen = pick;
             let picked = self.agent.picked();
             self.view.select(app, picked);
+            self.view.picked(picked);
             if !self.place.open {
                 let _ = self.open(app);
             }

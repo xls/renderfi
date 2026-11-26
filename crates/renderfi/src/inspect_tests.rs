@@ -333,3 +333,39 @@ fn pick_box_model_and_highlight() {
     ui.set_highlight(None);
     assert_eq!(ui.display_list().len(), plain);
 }
+
+#[test]
+fn a_property_switched_off_and_on_keeps_its_edited_value() {
+    let mut ui = ui_in(Mode::Debug);
+    ui.set_stylesheet("theme", ".x { width: 10; height: 10 }").unwrap();
+    let root = ui.load_markup(r#"<box id="root"><box id="a" class="x" style="opacity: 0.5"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    let a = ui.find("a").unwrap();
+    let rule = ui.rule_target("theme", 0).unwrap();
+    // a rule: edit, off, on
+    let edit = ui.edit_style(&rule, "width", set("30")).unwrap();
+    assert_eq!(ui.edit_style(&rule, "width", EditChange::Disable).unwrap(), edit);
+    ui.update(100.0, 100.0);
+    assert_ne!(width(&ui, "a"), 30.0);
+    let off = &ui.style_of(&rule).unwrap().declarations[0];
+    assert_eq!((off.value.as_str(), off.original.as_deref(), off.state), ("30", Some("10"), DeclState::Disabled));
+    assert_eq!(ui.edit_style(&rule, "width", EditChange::Enable).unwrap(), edit);
+    ui.update(100.0, 100.0);
+    assert_eq!(width(&ui, "a"), 30.0);
+    // off and on with the sheet's own value: no edit is left
+    ui.edit_style(&rule, "height", EditChange::Disable).unwrap();
+    assert_eq!(ui.style_edits().len(), 2);
+    ui.edit_style(&rule, "height", EditChange::Enable).unwrap();
+    assert_eq!(ui.style_edits().len(), 1);
+    // the node's own value: off takes it away, on brings it back
+    let own = StyleTarget::Node(a);
+    ui.edit_style(&own, "opacity", EditChange::Disable).unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.computed(a, "opacity"), Some(Value::Float(1.0)));
+    assert_eq!(ui.style_of(&own).unwrap().declarations.iter().map(|d| (d.name.as_str(), d.state)).collect::<Vec<_>>(), [("opacity", DeclState::Disabled)]);
+    ui.edit_style(&own, "opacity", EditChange::Enable).unwrap();
+    ui.update(100.0, 100.0);
+    assert_eq!(ui.computed(a, "opacity"), Some(Value::Float(0.5)));
+    assert_eq!(ui.style_edits().len(), 1);
+}

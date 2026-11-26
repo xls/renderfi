@@ -253,3 +253,64 @@ fn the_inspector_docks_beside_the_properties_and_detaches() {
     assert!(!app.inspector.is_open());
     assert!(app.ui.highlight().is_none());
 }
+
+/// In release mode the inspector is off: nothing is made, and its calls
+/// in the app's loop are one branch each.
+#[test]
+fn in_release_mode_the_inspector_costs_a_branch() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_mode(Mode::Release);
+    let mut m = modeler::open(&mut ui, "dark", "en");
+    m.frame(&mut ui, W, H);
+    let mut inspector = Inspector::with_options(rf_app::rf_inspector::Options { enabled: false, ..rf_app::rf_inspector::Options::for_ui(&ui) });
+    assert!(!inspector.is_enabled());
+    let turns = 1_000_000u32;
+    let t = std::time::Instant::now();
+    let mut used = 0;
+    for i in 0..turns {
+        used += inspector.event(&mut ui, &Input::PointerMove { x: (i % 500) as f32, y: 40.0 }) as u32;
+        used += inspector.frame(&mut ui) as u32;
+    }
+    let per_turn = t.elapsed().as_nanos() as f64 / turns as f64;
+    println!("inspector off: {per_turn:.1} ns for an event and a frame");
+    assert_eq!(used, 0);
+    assert!(per_turn < 100.0, "{per_turn} ns");
+    // its shortcut does nothing, and nothing was made
+    assert!(!inspector.event(&mut ui, &key('C')) && !inspector.is_open() && inspector.ui().is_none());
+    assert!(inspector.open(&mut ui).is_err());
+    // no source positions were kept either
+    assert!(ui.node_source(ui.context().root().unwrap()).is_none());
+}
+
+/// What the inspector costs while it is open (printed, with loose limits).
+#[test]
+fn an_open_inspector_refreshes_in_well_under_a_frame() {
+    let mut app = App::new();
+    app.inspector.open(&mut app.ui).unwrap();
+    let button = app.ui.select(".toolbar button").unwrap()[0];
+    app.inspector.select(&app.ui, Some(button));
+    app.turn();
+    let nodes = app.ui.context().tree().len();
+    // the whole tree through the protocol
+    let t = std::time::Instant::now();
+    let doc = app.inspector.agent.call(&mut app.ui, "DOM.getDocument", &rf_app::rf_inspect::Json::obj([("depth", (-1i64).into())])).unwrap();
+    let whole_tree = t.elapsed();
+    assert!(doc.to_string().len() > 10_000);
+    // a refresh of the panel after the app changed (tree rows and the Styles tab)
+    let rounds = 50;
+    let t = std::time::Instant::now();
+    for i in 0..rounds {
+        app.ui.set(button, "label", format!("Select {i}")).unwrap();
+        app.ui.set_time(app.ui.now() + 0.2);
+        app.inspector.frame(&mut app.ui);
+    }
+    let refresh = t.elapsed() / rounds;
+    // a turn with nothing new
+    let t = std::time::Instant::now();
+    for _ in 0..10_000 {
+        app.inspector.frame(&mut app.ui);
+    }
+    let idle = t.elapsed() / 10_000;
+    println!("inspector over the modeler ({nodes} nodes): DOM.getDocument of the whole tree {whole_tree:?}, a refresh {refresh:?}, an idle turn {idle:?}");
+    assert!(refresh < std::time::Duration::from_millis(8) && idle < std::time::Duration::from_micros(200), "{refresh:?} {idle:?}");
+}

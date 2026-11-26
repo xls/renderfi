@@ -321,3 +321,11 @@ fn an_idle_server_costs_one_load_per_turn() {
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The guide's reference names every method and event the agent has.
+#[test]
+fn the_guide_lists_every_method_and_event() {
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/inspecting.md")).expect("docs/guide/inspecting.md");
+    let missing: Vec<&str> = METHODS.iter().map(|m| m.0).chain(rf_inspect::EVENTS.iter().map(|e| e.0)).filter(|name| !guide.contains(&format!("`{name}`"))).collect();
+    assert!(missing.is_empty(), "not in docs/guide/inspecting.md: {missing:?}");
+}

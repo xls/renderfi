@@ -245,8 +245,13 @@ impl View {
 
     /// The panel closes: nothing stays marked in the app.
     pub fn end(&mut self, agent: &mut Agent, app: &mut Ui) {
-        (self.hover, self.keep) = (None, false);
-        self.mark(agent, app);
+        (self.hover, self.keep, self.marked) = (None, false, None);
+        let _ = agent.call(app, "Overlay.hideHighlight", &Json::Null);
+    }
+
+    /// A pick left its mark on `node`: it is the panel's to take away now.
+    pub fn picked(&mut self, node: Option<NodeId>) {
+        self.marked = node.map(|n| n.0);
     }
 
     // ---- what the user did -------------------------------------------------------------

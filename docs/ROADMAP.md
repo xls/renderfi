@@ -74,7 +74,14 @@ Status legend: **done**, **in progress** (an agent or branch is on it),
 | Item | Status |
 |---|---|
 | Profiler (rf-trace, rf-profiler, GPU lane) | done |
-| Real-time inspector / devtools (elements, styles, box model, accessibility) | planned (DESIGN.md milestone 8) |
+| Modes: release, debug, editor (`Ui::mode`, `RF_MODE`, `@media (renderfi-mode)`, `debug-only`, `editor-only`, C API) | done |
+| Source positions in markup and CSS (file, line, byte spans; debug and editor mode only) | done |
+| Inspection and automation protocol (`rf-inspect`: JSON over a local socket, CDP-like names, events) and the `rf-inspect` command-line tool | done (profile start/stop over the protocol: later) |
+| Real-time inspector (pick, elements, styles with live edits and a CSS diff, computed, box model, flex/grid overlay, accessibility, reflection; over the window, docked, own window) | done |
+| Shared tool host for the profiler and the inspector (`rf-tool`, `rf_app::ToolHost`) | done (the profiler's own placement state still to move onto `rf_tool::Placement`) |
+| Layout editor on the inspector: drag and drop, resize, palette, write-back into .rfml and .css through the spans | planned (next) |
+| Inspector: animation and transition panel, data bindings, console; remote inspector window over the socket | later |
+| Test kit for other languages on the protocol; a CDP shim for Playwright | later |
 | UI test driver (query by role/text/selector, click/type/drag, wait-for, screenshots) | planned |
 | App packaging: AppImage/Flatpak, MSI/MSIX, .app/.dmg; code signing notes | later |
 | Crash reporting (minidumps), auto-update | later |

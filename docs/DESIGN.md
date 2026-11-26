@@ -53,6 +53,8 @@ rf-render       display list → backend
 rf-platform (optional)  windows, input, IME, per OS
 rf-access (optional)    screen reader bridges (AT-SPI2 on Linux), on rf-dbus
 rf-testkit (tests)      headless UI test driver: locators, input, waits, goldens
+rf-inspect (tools)      the inspection and automation protocol: agent, socket server, client
+rf-tool, rf-inspector   what tools in an app share; the inspector panel (rf-profiler is the other tool)
 rf-capi         the C ABI (generated signatures, checked at compile time)
 rf-gen          spec → C header, Rust FFI, reflection tables, JSON schema
 ```
@@ -2397,6 +2399,100 @@ its own window (`Options::mode`).
   workload and writes pictures of the viewer, a Chrome JSON and a capture
   to `out/profiler/`.
 
+### 8.2 Modes, inspecting and automation (rf-inspect, rf-inspector, rf-tool)
+
+Guide: docs/guide/inspecting.md. The rule for all of it: **an app that
+does not use it pays nothing**.
+
+**Modes.** An app runs in release, debug or editor mode (`Ui::mode`,
+`rf_util::Mode`; debug includes the editor, as in game engines). It comes
+from `Ui::set_mode`, else `RF_MODE`, else the build profile. Everything
+asks the same value: code (`is_debug`, `is_editor`), CSS (`@media
+(renderfi-mode: debug)`), markup (`debug-only`, `editor-only`), native
+widgets (`WidgetCx::mode`), C (`rfGetMode`, `rfSetMode`,
+`rfWidgetGetMode`). Mode rules are dropped when the style index is made
+(`StyleIndex::for_mode`), and mode-only elements are not built at all, so
+neither costs anything afterwards.
+
+**Source positions.** The markup and CSS parsers can keep byte spans
+(`ParseOptions::spans`): per element the whole node and the start tag,
+per attribute the attribute and its value, per rule the rule, the
+selectors and the block, per declaration the declaration and its value.
+They are kept beside the parsed data, in two flat arrays per document or
+sheet (`DocSpans`, `SheetSpans`; 12 to 20 bytes per item), with the file
+each range of nodes or rules came from. A `Ui` asks for them only in
+debug and editor mode (or `set_source_positions`); in release mode the
+parsers store nothing and the structs are one pointer bigger. A node
+remembers its markup node as (document, index), 16 bytes, in a map that
+is empty in release mode. The inspector shows `theme.css:42` from this,
+and the layout editor will write changes back into exactly these spans.
+
+**Tool questions to the engine** (`renderfi/src/inspect.rs`):
+`matched_styles` (own values, rules in cascade order, inherited; each
+declaration active, overridden or disabled), `computed_style`,
+`box_model`, `node_at` (a hit test that also finds nodes that take no
+pointer), `set_highlight` (the box-model mark, drawn as part of the
+frame; the old debug overlay is the same code with another look).
+
+**Live style edits.** `Ui::edit_style(target, property, change)` keeps a
+list of edits, one per property of a target (a rule or a node). The
+stylesheets stay as loaded: the edits are laid over copies of the sheets
+when the style index is made. So an edit can be listed, taken back and
+written out as a diff, and it survives a hot reload: a rule is named by
+its sheet, selector text, `@media` text and occurrence, not by an index.
+After an edit only the nodes the rule's selectors match are restyled
+(`invalidate_style_of`), and layout does the rest incrementally. Nothing
+is written to files; that is the layout editor's job, with the spans.
+
+**The protocol** (`rf-inspect`) is the one access path of all tools. It
+is JSON, one message per line, over a Unix socket (TCP on 127.0.0.1 on
+Windows or on request), announced by a file with a random token in the
+inspection folder. Names and shapes follow the Chrome DevTools Protocol
+where they fit (DOM, CSS, Overlay, Input, Page, Accessibility), and the
+`Renderfi` domain adds reflection, a text snapshot for AI agents, and
+find / click / type / wait by role and name (the locators and the "a user
+could click this" rules of rf-testkit). It is not CDP and does not claim
+to be.
+
+- The **agent** answers methods on a `Ui` (`Agent::dispatch`). The socket
+  **server** only moves text on its threads; requests are answered on
+  the UI thread in `Server::serve`, once per turn of the loop, in order.
+- Input methods queue input; the host feeds it through the app's own
+  event path (`ToolHost::events` turns it into window events), and the
+  answer is held until the app handled it. `Renderfi.waitFor` is checked
+  again each turn until it holds or times out. Nothing blocks a frame.
+- Change events are per connection and per domain (`DOM.enable`,
+  `CSS.enable`), made by comparing four version numbers per turn.
+- Off unless debug or editor mode or `RF_INSPECT`: then no socket, no
+  thread, no file. On and idle, a turn costs one atomic load (2 ns).
+- `tools/rf-inspect` is the command-line client (it builds without any
+  UI code: the crate's `agent` feature is off).
+
+**The inspector** (`rf-inspector`) is the protocol's first client: it
+only calls `Agent::call` with method names and JSON, in the same process.
+A remote copy needs another transport and nothing else. Its panel is
+described with `Ui::build` from the JSON answers, refreshed when the
+app's versions change (at most ten times a second while an animation
+plays).
+
+**The tool host.** `rf-tool` holds what the profiler and the inspector
+share: the three places (`Mode`: over the window, a panel, an own
+window), the placement state (`Placement`), a tool's own UI with the
+app's fonts and theme, the input routing over the app (`Router`), the
+lane scope for the tool's own work, and the `Tool` trait.
+`rf_app::ToolHost` hosts any `Tool`: events, frames, own windows on the
+app's GPU device, overlays drawn after the app's list on the tool's lane.
+The profiler's own placement fields predate `Placement` and still mirror
+it; moving them over is open work.
+
+Numbers (release, 2026-11-27, the modeler with 906 nodes, a busy
+machine): an idle protocol server 2 ns per loop turn; a disabled
+inspector 4 ns for an event and a frame together; an open inspector with
+nothing new 0.3 us per turn; a refresh of its panel after the app
+changed (the open tree rows and the Styles tab) 0.4 ms, at most ten
+times a second; `DOM.getDocument` of the whole tree 4.6 ms (5 us per
+node: attributes, box and source position; ask for a depth instead).
+
 ## 9. Milestones
 
 **Done:**
@@ -2463,7 +2559,11 @@ its own window (`Options::mode`).
 7. **Scripting**: the script host interface, a first runtime (WebAssembly is
    the strongest candidate), and part of the modeler rebuilt from scripts.
 8. **Developer tools** (like a browser's devtools, built with renderfi and
-   opened from any app). Real time: the panels follow the running app
+   opened from any app). **Done** (section 8.2): modes, source positions,
+   the protocol with `rf-inspect`, and the inspector with elements,
+   styles with live edits, computed values, box model, accessibility and
+   properties. Open: the layout editor on top (drag and drop, write-back
+   into files), animation and data-binding panels, a console. Real time: the panels follow the running app
    live — tree changes, property and style changes, animations and
    :hover/:active states show as they happen, and edits apply at once.
    They subscribe to the engine's change tracking (node dirty bits,
