@@ -134,6 +134,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-services"
+version = "0.1.0"
+dependencies = [
+ "rf-dbus",
+]
+
+[[package]]
 name = "rf-svg"
 version = "0.1.0"
 
