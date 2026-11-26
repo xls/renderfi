@@ -2,6 +2,8 @@
 
 Most widgets are boxes and CSS (see [widgets.md](widgets.md) and "A custom widget type" in the [cookbook](cookbook.md)). Some are too much for that: a node-graph editor, a spreadsheet with a million cells, a code editor with its own text engine, an oscilloscope, a piano roll. Write those as a **native widget**: one node whose measuring, painting, input and accessibility are your code, in Rust, C or C++.
 
+For a control made of a few styled parts (a stepper, a rating), write a composite widget instead: see "Markup, composite or native?" in [widgets.md](widgets.md).
+
 A native widget is still a normal node:
 
 - markup uses it by name, with typed properties: `<node-graph zoom="1.5"/>`;
