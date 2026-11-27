@@ -941,7 +941,7 @@ impl Ui {
         let same = self.frame.highlight.as_ref().is_some_and(|d| d.look == Some(look) && d.label.as_deref() == Some(label));
         if !same {
             self.frame.highlight = Some(crate::frame::DebugOverlay { node: Some(node), font_set: self.font_set, fonts: Some(self.fonts.clone()), look: Some(look), label: Some(label.to_string()) });
-            self.frame.invalidate_paint();
+            self.frame.repaint();
         }
     }
 

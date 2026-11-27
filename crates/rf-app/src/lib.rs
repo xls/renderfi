@@ -707,6 +707,7 @@ impl Renderer {
     /// `RF_RENDERER` picks one). When a GPU renderer cannot start, a note
     /// goes to stderr and the next one is tried.
     pub fn new(window: &pf::Window) -> Renderer {
+        let _start = rf_trace::startup::span("renderer");
         let forced = std::env::var("RF_RENDERER").ok().and_then(|v| RendererKind::parse(&v));
         let mut renderer = RendererKind::order(&window.raw_handle(), forced)
             .iter()
@@ -856,6 +857,8 @@ impl Renderer {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
+        // `RF_STARTUP_TRACE=1`: the first frame ends the start of the app
+        let _start = rf_trace::startup::on().then(|| (rf_trace::startup::span("first frame"), FirstFrame));
         follow_screen(ui, window);
         let mut fps = fps::take(window.id(), ui);
         let drawn = {
@@ -941,6 +944,15 @@ impl Renderer {
                 Ok(())
             }
         }
+    }
+}
+
+/// Prints the startup trace when the first frame is done (`rf_trace::startup`).
+struct FirstFrame;
+
+impl Drop for FirstFrame {
+    fn drop(&mut self) {
+        rf_trace::startup::report();
     }
 }
 
