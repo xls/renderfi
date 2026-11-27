@@ -3578,7 +3578,18 @@ impl FrameState {
                 if !pass && !l.style.text.hidden {
                     if let Some(sh) = ps.shadow {
                         let sr = Rect::new(r.x + sh.dx - sh.spread, r.y + sh.dy - sh.spread, r.width + 2.0 * sh.spread, r.height + 2.0 * sh.spread);
-                        dl.shadow(sr, (ps.border_radius + sh.spread).max(0.0), sh.blur, with_opacity(sh.color, op));
+                        let radius = (ps.border_radius + sh.spread).max(0.0);
+                        if sh.blur <= 0.0 && sh.dx == 0.0 && sh.dy == 0.0 {
+                            // A sharp shadow right under the box (a focus ring)
+                            // shows only outside it, as in CSS: a ring. A filled
+                            // shadow would show through a see-through box and
+                            // hide its text.
+                            if sh.spread > 0.0 {
+                                dl.border(sr, radius, sh.spread, with_opacity(sh.color, op));
+                            }
+                        } else {
+                            dl.shadow(sr, radius, sh.blur, with_opacity(sh.color, op));
+                        }
                     }
                     let fill = if ps.gradient_to >> 24 != 0 {
                         Fill::VerticalGradient(with_opacity(ps.background, op), with_opacity(ps.gradient_to, op))

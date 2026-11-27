@@ -194,7 +194,8 @@ segmented-thumb { top: 2; bottom: 2; border-radius: 3; border-width: 1; border-c
 tab-strip { height: 32; background-color: transparent }
 tab-button { padding: 0 12; border-radius: 4; color: var(--muted) }
 tab-button:hover { background-color: var(--hover) }
-tab-button.active { color: var(--fg) }
+/* the chosen tab: a soft fill with the accent line under it */
+tab-button.active { background-color: var(--chosen); color: var(--fg) }
 tab-indicator { height: 3; border-radius: 1.5 }
 tab-close { border-radius: 4 }
 tab-close:hover { background-color: var(--hover) }
