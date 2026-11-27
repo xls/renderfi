@@ -475,14 +475,25 @@ Not supported: `@container` inside `@container`, `not`, `or`, style queries, and
 ### @property
 
 `@property --name { syntax: "<length>"; inherits: false; initial-value: 0px }` registers a custom property. It then has its initial value everywhere it is not set, and with `inherits: false` a value set on a node does not reach the node's children.
-`syntax` can be `"<length>"`, `"<color>"`, `"<number>"`, `"<integer>"`, `"<percentage>"`, `"<length-percentage>"`, `"<angle>"`, `"<time>"` or `"*"`; `initial-value` is needed unless the syntax is `"*"`.
+`syntax` can be `"<length>"`, `"<color>"`, `"<number>"`, `"<integer>"`, `"<percentage>"`, `"<length-percentage>"`, `"<angle>"`, `"<time>"` or `"*"`. A `+` after a type is a list separated by spaces (`"<length>+"`), a `#` a list separated by commas (`"<color>#"`), and `|` joins types (`"<color> | <length>"`). Keywords (`"auto | <length>"`) and the other CSS types are not supported: such a rule is an error.
+`initial-value` is needed unless the syntax is `"*"`. It must fit the syntax and cannot use `var()`; else the rule is an error.
 
-Limits: the syntax is noted but values are not checked against it, and registered properties do not animate yet (a transition of `--name` is not run; animate the property that uses it).
+A value that does not fit the syntax (`--gap: red` for a `<length>`) is dropped when styles are computed, after `var()` is replaced. The property then has the value it would have without that declaration: the parent's with `inherits: true`, else the initial value (CSS calls this invalid at computed-value time).
+
+A property with a type moves in a transition (`transition: --angle 1s`, or `all`) and in `@keyframes` that set it. The properties that use it with `var()` follow it in each frame, at the node and, with `inherits: true`, below it. Lengths, numbers, percentages, angles, times and colors move smoothly, and so do lists of the same length; other values switch at the half.
+`em`, `rem` and the viewport units in a moving value become pixels at the node (`em` is the font size the node inherits).
 
 ```css
 @property --card-gap { syntax: "<length>"; inherits: false; initial-value: 8px }
 .card { gap: var(--card-gap) }
 .card.roomy { --card-gap: 24px }
+
+@property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg }
+.dial { transform: rotate(var(--angle)); transition: --angle 300ms ease-out }
+.dial.open { --angle: 90deg }
+@keyframes hue { to { --tint: #4a8cff } }
+@property --tint { syntax: "<color>"; inherits: true; initial-value: #808080 }
+.glow { animation: hue 2s infinite alternate; background-color: var(--tint) }
 ```
 
 ### Grid
@@ -933,7 +944,6 @@ Each row says what you may write, what happens, and what to use.
 | `@font-face`, `@namespace`, `@page`, `@scope` | the rule is skipped with an error | `ui.add_font` and system fonts (see [fonts](#fonts-emoji-and-other-scripts)) |
 | `@media` with `prefers-color-scheme`, `orientation`, `not`, `or`, comma lists | the block is skipped with an error | size queries; a theme stylesheet picked by the app |
 | `@container` style queries, `cqw`, `cqh`, `@container` inside `@container` | the block is skipped with an error / error | size queries on one container |
-| `@property` with a transition on the variable | the value jumps | animate the property that uses the variable |
 
 **Paint, text and motion**
 

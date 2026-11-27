@@ -10,17 +10,41 @@
 use rf_core::NodeId;
 use rf_core::style::{ComputedStyle, TransformList, TransformOrigin};
 use rf_layout::{Dimension, Edges};
+use crate::custom::Typed;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// One entry of a `transition` value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transition {
-    /// Index into `FIELDS`, or None for `all`.
-    field: Option<usize>,
+    target: Target,
     duration: f64,
     delay: f64,
     easing: Easing,
+}
+
+/// What a transition moves.
+#[derive(Clone, Debug, PartialEq)]
+enum Target {
+    All,
+    /// Index into `FIELDS`.
+    Field(usize),
+    /// A custom property (it moves when `@property` gives it a type).
+    Var(Arc<str>),
+}
+
+impl Target {
+    fn covers_field(&self, f: usize) -> bool {
+        matches!(self, Target::All) || *self == Target::Field(f)
+    }
+
+    fn covers_var(&self, name: &str) -> bool {
+        match self {
+            Target::All => true,
+            Target::Var(v) => &**v == name,
+            Target::Field(_) => false,
+        }
+    }
 }
 
 /// A CSS timing function: how a transition's progress (0 to 1) maps to
@@ -108,8 +132,7 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
         return out;
     }
     for part in split_top(value) {
-        let mut field = None;
-        let mut all = false;
+        let mut target = None;
         let mut times = Vec::new();
         let mut easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0); // CSS default: ease
         for tok in split_ws_top(part) {
@@ -118,16 +141,18 @@ pub fn parse(value: &str, errors: &mut Vec<String>) -> Vec<Transition> {
             } else if let Some(e) = Easing::parse(tok) {
                 easing = e;
             } else if tok == "all" {
-                all = true;
+                target = Some(Target::All);
             } else if let Some(i) = FIELDS.iter().position(|f| f.name == tok) {
-                field = Some(i);
+                target = Some(Target::Field(i));
+            } else if tok.len() > 2 && tok.starts_with("--") {
+                target = Some(Target::Var(Arc::from(tok)));
             } else {
                 errors.push(format!("transition: '{tok}' is not an animatable property or a time/easing"));
             }
         }
         let duration = times.first().copied().unwrap_or(0.0).max(0.0);
-        if duration > 0.0 && (all || field.is_some()) {
-            out.push(Transition { field: if all { None } else { field }, duration, delay: times.get(1).copied().unwrap_or(0.0), easing });
+        if let Some(target) = target.filter(|_| duration > 0.0) {
+            out.push(Transition { target, duration, delay: times.get(1).copied().unwrap_or(0.0), easing });
         }
     }
     out
@@ -226,7 +251,7 @@ fn lerp(a: Val, b: Val, t: f32) -> Val {
 }
 
 /// Interpolate in premultiplied sRGB (no dark fringes when fading from transparent).
-fn lerp_color(a: u32, b: u32, t: f32) -> u32 {
+pub(crate) fn lerp_color(a: u32, b: u32, t: f32) -> u32 {
     let ch = |c: u32, s: u32| ((c >> s) & 0xFF) as f32 / 255.0;
     let (aa, ba) = (ch(a, 24), ch(b, 24));
     let alpha = aa + (ba - aa) * t;
@@ -447,6 +472,48 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
     out
 }
 
+/// Where an animation is at `local` seconds after its start (delay included).
+enum Phase {
+    /// Waiting for its delay.
+    Waiting,
+    /// Over, and it does not keep its end (`forwards`).
+    Over,
+    /// At progress 0..1 of the keyframes; `finished`: it stays there.
+    At { p: f32, finished: bool },
+}
+
+impl Animation {
+    fn phase(&self, local: f64) -> Phase {
+        let local = local - self.delay;
+        if local < 0.0 {
+            return Phase::Waiting;
+        }
+        let iteration = local / self.duration;
+        let finished = self.count.is_some_and(|c| iteration >= c);
+        if finished && !self.forwards {
+            return Phase::Over;
+        }
+        let (whole, mut p) = if finished {
+            let c = self.count.unwrap_or(1.0);
+            (c.ceil() - 1.0, if c.fract() == 0.0 { 1.0 } else { c.fract() })
+        } else {
+            (iteration.floor(), iteration.fract())
+        };
+        if self.alternate && (whole as i64) % 2 == 1 {
+            p = 1.0 - p;
+        }
+        Phase::At { p: p as f32, finished }
+    }
+}
+
+/// The two keyframes around progress `p` (offsets sorted, at least two)
+/// and how far `p` is from the first to the second (0 to 1).
+fn segment<T>(points: &[(f32, T)], p: f32) -> (usize, f32) {
+    let i = points.partition_point(|x| x.0 <= p).clamp(1, points.len() - 1);
+    let (o0, o1) = (points[i - 1].0, points[i].0);
+    (i, if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 })
+}
+
 /// A keyframe value as text -> a value of the same kind as `like`.
 fn parse_val(like: Val, text: &str) -> Option<Val> {
     let t = text.trim();
@@ -475,6 +542,46 @@ pub(crate) struct Animator {
     /// Keyframe animations per node: the `animation` value and when it started.
     playing: HashMap<NodeId, (Arc<str>, f64)>,
     parsed_animations: HashMap<Arc<str>, Arc<Vec<Animation>>>,
+    /// Typed custom properties (`@property`) with a transition: the last
+    /// target value of each, per node.
+    var_targets: HashMap<NodeId, VarTargets>,
+    var_tracks: HashMap<NodeId, Vec<VarTrack>>,
+}
+
+/// Typed custom properties and the target value of each (None: not set).
+type VarTargets = Vec<(Arc<str>, Option<String>)>;
+
+/// A typed custom property moving in a transition.
+struct VarTrack {
+    name: Arc<str>,
+    from: Typed,
+    to: Typed,
+    start: f64,
+    delay: f64,
+    duration: f64,
+    easing: Easing,
+}
+
+impl VarTrack {
+    /// The value at `now`, and whether the transition is over.
+    fn value(&self, now: f64) -> (String, bool) {
+        let t = ((now - self.start - self.delay) / self.duration).clamp(0.0, 1.0) as f32;
+        (self.from.mix(&self.to, self.easing.apply(t)), t >= 1.0)
+    }
+}
+
+/// What [`Animator::move_vars`] needs to know about the node.
+pub(crate) struct VarInputs<'a> {
+    /// The node's variables as the cascade gives them (the targets).
+    pub vars: &'a rf_markup::Vars,
+    pub transition: Option<&'a Arc<str>>,
+    pub animation: Option<&'a Arc<str>>,
+    /// The typed custom properties.
+    pub typed: &'a [(String, rf_markup::Syntax)],
+    pub keyframes: &'a HashMap<String, rf_markup::Keyframes>,
+    /// For `em`, `rem` and the viewport units in the values.
+    pub env: &'a rf_core::LenEnv,
+    pub now: f64,
 }
 
 /// What `apply` found.
@@ -511,7 +618,7 @@ impl Animator {
     /// of the last layout (`last_size`); `auto` at the end is measured by
     /// the caller with one extra layout (see `take_pending` and `resolve`).
     pub fn apply(&mut self, node: NodeId, cs: &mut ComputedStyle, specs: &[Transition], now: f64, last_size: Option<(f32, f32)>) -> Running {
-        let spec_for = |f: usize| specs.iter().rev().find(|s| s.field == Some(f) || s.field.is_none());
+        let spec_for = |f: usize| specs.iter().rev().find(|s| s.target.covers_field(f));
         if let Some(prev) = self.targets.get(&node) {
             for (f, field) in FIELDS.iter().enumerate() {
                 let (old, new) = ((field.get)(prev), (field.get)(cs));
@@ -594,7 +701,35 @@ impl Animator {
         now: f64,
         errors: &mut Vec<String>,
     ) -> Running {
-        // a new or changed value starts the animations now
+        let (start, list) = self.playing_list(node, value, now, errors);
+        let base = cs.clone();
+        let mut running = Running::default();
+        for a in list.iter() {
+            let Some(kf) = keyframes.get(&a.name) else {
+                errors.push(format!("animation: no @keyframes named '{}'", a.name));
+                continue;
+            };
+            let (p, finished) = match a.phase(now - start) {
+                Phase::Waiting => {
+                    running.any = true;
+                    continue;
+                }
+                Phase::Over => continue,
+                Phase::At { p, finished } => (p, finished),
+            };
+            running.any |= !finished;
+            let mut fields = Running::default();
+            apply_keyframes(cs, &base, kf, p, a.easing, &mut fields);
+            running.layout |= fields.layout;
+            running.transform |= fields.transform && !finished;
+            running.origin |= fields.origin;
+        }
+        running
+    }
+
+    /// When the node's animations (`value`) started, and their list: a
+    /// new or changed value starts them now.
+    fn playing_list(&mut self, node: NodeId, value: &Arc<str>, now: f64, errors: &mut Vec<String>) -> (f64, Arc<Vec<Animation>>) {
         let start = match self.playing.get(&node) {
             Some((v, start)) if v == value => *start,
             _ => {
@@ -610,45 +745,94 @@ impl Animator {
                 l
             }
         };
-        let base = cs.clone();
-        let mut running = Running::default();
-        for a in list.iter() {
-            let Some(kf) = keyframes.get(&a.name) else {
-                errors.push(format!("animation: no @keyframes named '{}'", a.name));
-                continue;
-            };
-            let local = now - start - a.delay;
-            if local < 0.0 {
-                running.any = true; // waiting for the delay
-                continue;
+        (start, list)
+    }
+
+    /// The typed custom properties of `node` that move now, from a
+    /// transition (`transition: --angle 1s`) or from keyframes that set
+    /// them, with their values at `now`. Called before the node's other
+    /// values are worked out: `var()` puts these values in them. The flag
+    /// is true while something still moves.
+    pub fn move_vars(&mut self, node: NodeId, input: &VarInputs, errors: &mut Vec<String>) -> (Vec<(Arc<str>, String)>, bool) {
+        let (now, mut running) = (input.now, false);
+        let mut out: Vec<(Arc<str>, String)> = Vec::new();
+        let typed_of = |name: &str| input.typed.iter().find(|(n, _)| n == name).map(|(_, s)| s);
+        // transitions: a new target starts a track from the value shown now
+        let specs = input.transition.map(|t| self.specs(t, errors)).unwrap_or_default();
+        let moving: Vec<(Arc<str>, Option<String>, &Transition)> = input
+            .typed
+            .iter()
+            .filter_map(|(name, _)| Some((Arc::from(name.as_str()), input.vars.get(name).cloned(), specs.iter().rev().find(|s| s.target.covers_var(name))?)))
+            .collect();
+        if moving.is_empty() {
+            self.var_targets.remove(&node);
+            self.var_tracks.remove(&node);
+        } else {
+            let before = self.var_targets.insert(node, moving.iter().map(|(n, v, _)| (n.clone(), v.clone())).collect());
+            let tracks = self.var_tracks.entry(node).or_default();
+            for (name, new, spec) in &moving {
+                let old = before.as_ref().and_then(|b| b.iter().find(|(n, _)| n == name)).map(|(_, v)| v);
+                let Some(old) = old.filter(|old| *old != new) else { continue };
+                let shown = tracks.iter().position(|t| t.name == *name).map(|i| tracks.swap_remove(i).value(now).0);
+                let syntax = typed_of(name).expect("a moving name is typed");
+                let read = |v: Option<&String>| v.and_then(|v| Typed::parse(syntax, v, input.env));
+                // (a value that cannot be read jumps)
+                if let (Some(from), Some(to)) = (read(shown.as_ref().or(old.as_ref())), read(new.as_ref())) {
+                    tracks.push(VarTrack { name: name.clone(), from, to, start: now, delay: spec.delay, duration: spec.duration, easing: spec.easing });
+                }
             }
-            let iteration = local / a.duration;
-            let finished = a.count.is_some_and(|c| iteration >= c);
-            if finished && !a.forwards {
-                continue;
+            tracks.retain(|t| {
+                let (v, done) = t.value(now);
+                out.push((t.name.clone(), v));
+                running |= !done;
+                !done
+            });
+            if tracks.is_empty() {
+                self.var_tracks.remove(&node);
             }
-            let (whole, mut p) = if finished {
-                let c = a.count.unwrap_or(1.0);
-                (c.ceil() - 1.0, if c.fract() == 0.0 { 1.0 } else { c.fract() })
-            } else {
-                (iteration.floor(), iteration.fract())
-            };
-            if a.alternate && (whole as i64) % 2 == 1 {
-                p = 1.0 - p;
-            }
-            running.any |= !finished;
-            let mut fields = Running::default();
-            apply_keyframes(cs, &base, kf, p as f32, a.easing, &mut fields);
-            running.layout |= fields.layout;
-            running.transform |= fields.transform && !finished;
-            running.origin |= fields.origin;
         }
-        running
+        // keyframes that set a typed custom property
+        if let Some(value) = input.animation {
+            let (start, list) = self.playing_list(node, value, now, errors);
+            for a in list.iter() {
+                let Some(kf) = input.keyframes.get(&a.name) else { continue };
+                let mut names: Vec<&str> = kf.frames.iter().flat_map(|(_, decls)| decls).filter(|d| typed_of(&d.name).is_some()).map(|d| d.name.as_str()).collect();
+                if names.is_empty() {
+                    continue;
+                }
+                names.sort_unstable();
+                names.dedup();
+                let p = match a.phase(now - start) {
+                    Phase::Waiting | Phase::Over => continue,
+                    Phase::At { p, finished } => {
+                        running |= !finished;
+                        p
+                    }
+                };
+                for name in names {
+                    let syntax = typed_of(name).expect("a typed name");
+                    // the value without the keyframes: a transition's, or the target
+                    let own = out.iter().rev().find(|(n, _)| &**n == name).map(|(_, v)| v).or_else(|| input.vars.get(name));
+                    let Some(own) = own.and_then(|v| Typed::parse(syntax, v, input.env)) else { continue };
+                    let mut points: Vec<(f32, Typed)> =
+                        kf.frames.iter().filter_map(|(o, ds)| ds.iter().rev().find(|d| d.name == name).and_then(|d| Typed::parse(syntax, &d.value, input.env)).map(|v| (*o, v))).collect();
+                    if points.first().is_none_or(|x| x.0 > 0.0) {
+                        points.insert(0, (0.0, own.clone()));
+                    }
+                    if points.last().is_none_or(|x| x.0 < 1.0) {
+                        points.push((1.0, own));
+                    }
+                    let (i, t) = segment(&points, p);
+                    out.push((Arc::from(name), points[i - 1].1.mix(&points[i].1, a.easing.apply(t))));
+                }
+            }
+        }
+        (out, running)
     }
 
     /// The nodes with a running transition or keyframe animation.
     pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.tracks.keys().chain(self.playing.keys()).copied()
+        self.tracks.keys().chain(self.playing.keys()).chain(self.var_tracks.keys()).copied()
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {
@@ -661,15 +845,25 @@ impl Animator {
         self.tracks.remove(&node);
     }
 
+    /// Forget the moving custom properties of a node (it has none now).
+    pub fn clear_vars(&mut self, node: NodeId) {
+        if !self.var_targets.is_empty() {
+            self.var_targets.remove(&node);
+            self.var_tracks.remove(&node);
+        }
+    }
+
     /// Drop state of nodes that no longer exist.
     pub fn prune(&mut self, alive: impl Fn(NodeId) -> bool) {
         self.targets.retain(|n, _| alive(*n));
         self.tracks.retain(|n, _| alive(*n));
         self.playing.retain(|n, _| alive(*n));
+        self.var_targets.retain(|n, _| alive(*n));
+        self.var_tracks.retain(|n, _| alive(*n));
     }
 
     pub fn len(&self) -> usize {
-        self.targets.len()
+        self.targets.len() + self.var_targets.len()
     }
 }
 
@@ -693,10 +887,8 @@ fn apply_keyframes(cs: &mut ComputedStyle, base: &ComputedStyle, kf: &rf_markup:
         if points.last().is_none_or(|x| x.0 < 1.0) {
             points.push((1.0, own));
         }
-        let i = points.partition_point(|x| x.0 <= p).clamp(1, points.len() - 1);
-        let ((o0, v0), (o1, v1)) = (points[i - 1], points[i]);
-        let t = if o1 > o0 { ((p - o0) / (o1 - o0)).clamp(0.0, 1.0) } else { 1.0 };
-        let value = lerp(v0, v1, easing.apply(t));
+        let (i, t) = segment(&points, p);
+        let value = lerp(points[i - 1].1, points[i].1, easing.apply(t));
         (FIELDS[f].set)(cs, value);
         running.layout |= is_layout(f);
         running.transform |= is_transform(f);
@@ -822,7 +1014,8 @@ mod tests {
         assert_eq!(t[0].duration, 0.15);
         assert_eq!(t[1].delay, 0.1);
         assert_eq!(t[1].easing, Easing::Linear);
-        assert_eq!(t[2].field, None);
+        assert_eq!(t[2].target, Target::All);
+        assert_eq!(parse("--angle 1s", &mut e)[0].target, Target::Var(Arc::from("--angle")));
         parse("colour 1s", &mut e);
         assert_eq!(e.len(), 1);
         let t = parse("opacity 1s cubic-bezier(0.1, 0.7, 1, 0.1)", &mut Vec::new());

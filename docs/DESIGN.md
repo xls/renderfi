@@ -1070,8 +1070,21 @@ renderfi.
   are indexed. `inherit` copies the parent's computed value for the text
   properties and re-applies the parent's declared value for the rest;
   `initial` is the default of the base type `node`; `revert` is the node
-  type's own default. `@property` gives a variable an initial value and
-  `inherits`; it does not animate yet.
+  type's own default. `@property` gives a variable an initial value,
+  `inherits` and a type (`syntax`).
+  - rf-markup cannot read colors or lengths, so the engine gives it a
+    check (`ParseOptions::values`, `StyleIndex::check_values`;
+    `renderfi/src/custom.rs`). The parser uses it for `initial-value`;
+    the cascade uses it for every value of a typed property, and a value
+    that does not fit keeps the parent's (inherited or initial) value.
+    Sheets without typed properties never call it.
+  - A typed property moves in a transition of its own (or `all`) and in
+    keyframes. The frame works out the moving values before the node's
+    other values (`Animator::move_vars`) and runs the node's cascade
+    again with them as the strongest declarations, so `var()` puts them
+    in every property that uses them, at the node and below. Only nodes
+    with a `transition` or `animation` on a page with typed properties
+    do this; other pages pay one test of an empty list per styled node.
 - **`@container`.** A style now depends on a layout result. The scheme:
   styles use the container sizes of the last layout; after layout, a
   container whose size changes what a query says marks the nodes inside,

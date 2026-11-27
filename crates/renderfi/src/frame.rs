@@ -9,7 +9,7 @@ use crate::vectors::{Graphic, VectorStore, fit_rect};
 use rf_core::style::{self, ComputedStyle, FontFamily, TextAlign, TextStyle, VerticalAlign};
 use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
-use rf_markup::{Element, StyleIndex, Vars};
+use rf_markup::{Declaration, Element, StyleIndex, Vars};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, Transform, with_opacity};
 use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
@@ -259,6 +259,10 @@ pub(crate) struct Registered {
     pub top: Arc<Vars>,
     /// The properties with `inherits: false`, each with its initial value.
     pub no_inherit: Vec<(String, Option<String>)>,
+    /// The properties with a type (a syntax other than `*`): they can move
+    /// in transitions and keyframes. Empty in most apps: then styling pays
+    /// nothing for it.
+    pub typed: Vec<(String, rf_markup::Syntax)>,
 }
 
 impl Registered {
@@ -268,6 +272,10 @@ impl Registered {
         // (a later rule for the same name wins)
         for rule in rules {
             r.no_inherit.retain(|(n, _)| *n != rule.name);
+            r.typed.retain(|(n, _)| *n != rule.name);
+            if !rule.types.is_universal() {
+                r.typed.push((rule.name.clone(), rule.types.clone()));
+            }
             match &rule.initial {
                 Some(v) => top.insert(rule.name.clone(), v.clone()),
                 None => top.remove(&rule.name),
@@ -534,6 +542,10 @@ fn own_prop(a: Atom) -> Option<usize> {
         _ => return None,
     })
 }
+
+/// A node's values and variables with its moving custom properties in
+/// place (see `FrameState::move_vars`).
+type Moved = (Arc<[(Atom, Value)]>, Arc<Vars>);
 
 /// What the stylesheets give one node: the cascade's values, converted.
 /// Valid while the node matches the same rules under the same variables.
@@ -2182,53 +2194,7 @@ impl FrameState {
         let mut vals: Vec<(Atom, Value)> = Vec::with_capacity(decls.len());
         let mut inherits = false;
         for (name, value) in decls.drain(..) {
-            let atom = match self.names.get(name) {
-                Some(a) => *a,
-                None => {
-                    let a = ctx.lookup_atom(name);
-                    self.names.insert(name.to_string(), a);
-                    a
-                }
-            };
-            let Some(a) = atom else {
-                pass.warnings.push(format!("CSS: unknown property '{name}'"));
-                continue;
-            };
-            // inherit, initial, unset, revert
-            if let Some(keyword) = css_wide(&value) {
-                if let Some(v) = self.wide_value(ctx, node, a, keyword, &mut inherits) {
-                    vals.push((a, v));
-                }
-                continue;
-            }
-            let per_prop = self.converted.entry((ty, a)).or_default();
-            let v = match per_prop.get(value.as_ref()) {
-                Some(v) => v.clone(),
-                None => {
-                    let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
-                        Ok(v) => Some(Converted::One(v)),
-                        Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
-                        // a shorthand with a value its own property cannot hold: its longhands
-                        Err(e) => match split_shorthand(ctx, node, name, &value) {
-                            Some(parts) => Some(Converted::Many(parts)),
-                            None => {
-                                pass.warnings.push(format!("CSS: {name}: {value}: {e}"));
-                                None
-                            }
-                        },
-                    };
-                    if per_prop.len() > 1024 {
-                        per_prop.clear();
-                    }
-                    per_prop.insert(value.into_owned(), v.clone());
-                    v
-                }
-            };
-            match v {
-                Some(Converted::One(v)) => vals.push((a, v)),
-                Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
-                None => {}
-            }
+            self.convert_decl(ctx, node, ty, name, value, &mut pass.warnings, &mut inherits, &mut vals);
         }
         pass.decls = decls;
         if inherits {
@@ -2249,6 +2215,106 @@ impl FrameState {
         self.matched = matched;
         // a node without its own variables shares its parent's map
         Sheet { values, parent_vars: parent_vars.clone(), vars: own_vars.unwrap_or_else(|| parent_vars.clone()) }
+    }
+
+    /// One declaration the cascade gave `node` (of type `ty`), converted to
+    /// its property's kind and pushed to `vals`. `inherits` is set when the
+    /// value is read from a node above.
+    #[allow(clippy::too_many_arguments)]
+    fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+        let atom = match self.names.get(name) {
+            Some(a) => *a,
+            None => {
+                let a = ctx.lookup_atom(name);
+                self.names.insert(name.to_string(), a);
+                a
+            }
+        };
+        let Some(a) = atom else {
+            warnings.push(format!("CSS: unknown property '{name}'"));
+            return;
+        };
+        // inherit, initial, unset, revert
+        if let Some(keyword) = css_wide(&value) {
+            if let Some(v) = self.wide_value(ctx, node, a, keyword, inherits) {
+                vals.push((a, v));
+            }
+            return;
+        }
+        let per_prop = self.converted.entry((ty, a)).or_default();
+        let v = match per_prop.get(value.as_ref()) {
+            Some(v) => v.clone(),
+            None => {
+                let v = match ctx.convert(node, a, &Value::from(value.as_ref())) {
+                    Ok(v) => Some(Converted::One(v)),
+                    Err(rf_core::Error::UnknownProperty) => None, // fine: the rule also matched other node types
+                    // a shorthand with a value its own property cannot hold: its longhands
+                    Err(e) => match split_shorthand(ctx, node, name, &value) {
+                        Some(parts) => Some(Converted::Many(parts)),
+                        None => {
+                            warnings.push(format!("CSS: {name}: {value}: {e}"));
+                            None
+                        }
+                    },
+                };
+                if per_prop.len() > 1024 {
+                    per_prop.clear();
+                }
+                per_prop.insert(value.into_owned(), v.clone());
+                v
+            }
+        };
+        match v {
+            Some(Converted::One(v)) => vals.push((a, v)),
+            Some(Converted::Many(parts)) => vals.extend(parts.iter().cloned()),
+            None => {}
+        }
+    }
+
+    /// Typed custom properties (`@property`) that move: in a transition of
+    /// their own, or in keyframes that set them. Returns the node's values
+    /// and variables with the moving values in place (the cascade again,
+    /// with them as the strongest declarations), or `None` when none moves.
+    fn move_vars(&mut self, ctx: &Context, pass: &mut StylePass, id: NodeId, parent: &Inherited, values: &[(Atom, Value)], vars: &Arc<Vars>) -> Option<Moved> {
+        // `transition` and `animation`: set on the node, else CSS, else the type's default
+        let text = |a: Atom| match ctx.get_set(id, a).cloned().or_else(|| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone())).or_else(|| ctx.type_default(id, a)) {
+            Some(Value::String(s)) if !s.is_empty() => Some(s),
+            _ => None,
+        };
+        let (transition, animation) = (text(atoms::TRANSITION), text(atoms::ANIMATION));
+        if transition.is_none() && animation.is_none() {
+            self.animator.clear_vars(id);
+            return None;
+        }
+        let rem = if id == pass.root { parent.text.font_size } else { self.root_font };
+        let env = rf_core::LenEnv::new(parent.text.font_size, rem, pass.viewport);
+        let inputs = crate::animate::VarInputs {
+            vars,
+            transition: transition.as_ref(),
+            animation: animation.as_ref(),
+            typed: &pass.inputs.registered.typed,
+            keyframes: pass.inputs.keyframes,
+            env: &env,
+            now: pass.inputs.now,
+        };
+        let (moving, running) = self.animator.move_vars(id, &inputs, &mut pass.warnings);
+        pass.any_running |= running;
+        if moving.is_empty() {
+            return None;
+        }
+        let index = pass.inputs.index?;
+        let strongest: Vec<Declaration> = moving.into_iter().map(|(name, value)| Declaration { name: name.to_string(), value, important: true, pos: Default::default() }).collect();
+        let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, generated: self.generated } };
+        let mut matched = Vec::new();
+        index.matching_into(el, pass.viewport, &mut matched);
+        let mut decls = Vec::new();
+        let own = index.cascade_matched(&matched, &strongest, &parent.vars, &mut decls);
+        let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
+        let mut vals = Vec::with_capacity(decls.len());
+        for (name, value) in decls {
+            self.convert_decl(ctx, id, ty, name, value, &mut pass.warnings, &mut false, &mut vals);
+        }
+        Some((vals.into(), own.map_or_else(|| parent.vars.clone(), Arc::new)))
     }
 
     /// The value a CSS-wide keyword (see `css_wide`) stands for at `node`.
@@ -2351,6 +2417,14 @@ impl FrameState {
                 (Some(sheet.values.clone()), sheet.vars.clone())
             }
             None => (None, parent.vars.clone()),
+        };
+        // (most apps register no typed custom property: nothing is done)
+        let (values, vars) = match pass.inputs.registered.typed.is_empty() {
+            true => (values, vars),
+            false => match self.move_vars(ctx, pass, id, parent, values.as_deref().unwrap_or(&[]), &vars) {
+                Some((moved, moved_vars)) => (Some(moved), moved_vars),
+                None => (values, vars),
+            },
         };
         let values: &[(Atom, Value)] = values.as_deref().unwrap_or(&[]);
         let lookup = |a: Atom| values.iter().find(|(x, _)| *x == a).map(|(_, v)| v.clone());

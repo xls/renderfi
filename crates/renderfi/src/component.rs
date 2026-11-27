@@ -385,7 +385,8 @@ impl Ui {
             }
             d
         };
-        let mut doc = rf_markup::parse_document(src).map_err(in_file)?;
+        let options = rf_markup::ParseOptions { values: Some(crate::custom::fits), ..Default::default() };
+        let mut doc = rf_markup::parse_document_with(src, options).map_err(in_file)?;
         let types = self.take_components(&mut doc, file).map_err(in_file)?;
         // plain <style> blocks of a components file are a global sheet
         if !doc.stylesheets.is_empty() {

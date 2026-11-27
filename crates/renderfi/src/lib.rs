@@ -22,6 +22,7 @@ pub mod canvas;
 mod animate;
 mod builder;
 mod component;
+mod custom;
 mod data;
 mod edit;
 mod textfield;
@@ -532,7 +533,11 @@ impl Ui {
                     && any
                     && all)
         };
-        self.style_index = (!sheets.is_empty()).then(|| rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports));
+        self.style_index = (!sheets.is_empty()).then(|| {
+            let mut index = rf_markup::StyleIndex::with_supports(&sheets, self.ctx.mode(), &supports);
+            index.check_values(custom::fits);
+            index
+        });
         // (what the frame kept by rule number is for the old index)
         self.frame.new_style_index();
         // (a new sheet may be the first that uses :focus-within)
