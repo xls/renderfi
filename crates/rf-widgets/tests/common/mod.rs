@@ -100,3 +100,28 @@ impl WidgetTest for Test {
         (700.0, 500.0)
     }
 }
+
+/// Check the parts a native widget gives to tools: each one has a size
+/// and lies inside `view`; with `nested`, children lie inside their parent.
+pub fn check_parts(parts: &[renderfi::Part], view: Rect, nested: bool) {
+    fn within(inner: &Rect, outer: &Rect) -> bool {
+        inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5
+    }
+    fn walk(parts: &[renderfi::Part], view: &Rect, parent: Option<&Rect>, nested: bool, path: &str) {
+        for p in parts {
+            let path = format!("{path}/{}", p.key());
+            assert!(p.rect.width > 0.0 && p.rect.height > 0.0, "{path}: empty {:?}", p.rect);
+            assert!(within(&p.rect, view), "{path}: {:?} not in the widget {view:?}", p.rect);
+            if let Some(outer) = parent.filter(|_| nested) {
+                assert!(within(&p.rect, outer), "{path}: {:?} not in its parent {outer:?}", p.rect);
+            }
+            walk(&p.children, view, Some(&p.rect), nested, &path);
+        }
+    }
+    walk(parts, &view, None, nested, "");
+}
+
+/// The path of the part of `node` at the middle of `r`.
+pub fn part_at_middle(ui: &renderfi::Ui, node: NodeId, r: Rect) -> Option<String> {
+    ui.part_at(node, r.x + r.width / 2.0, r.y + r.height / 2.0)
+}
