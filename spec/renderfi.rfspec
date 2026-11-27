@@ -741,7 +741,7 @@ end
 
 fn rfGetSchemaJson -> RfResult thread=free read "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime."
   in RfContext context ""
-  out const char** pJson ""
+  out const char** pJson len=pLength ""
   out size_t* pLength ""
 end
 
@@ -754,7 +754,7 @@ end
 fn rfGetAtomName -> RfResult thread=free read "The string of an atom; the pointer is valid for the context's lifetime."
   in RfContext context ""
   in RfAtom atom ""
-  out const char** pName ""
+  out const char** pName len=pLength ""
   out size_t* pLength ""
 end
 
@@ -785,7 +785,7 @@ fn rfWidgetGetVariable -> RfResult thread=owner read "A CSS variable in effect a
   in RfWidget widget ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
-  out const char** pValue ""
+  out const char** pValue len=pLength ""
   out size_t* pLength ""
 end
 
@@ -1197,7 +1197,7 @@ end
 
 fn rfGetLastError -> RfResult thread=free read "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call."
   in RfContext context ""
-  out const char** pMessage ""
+  out const char** pMessage len=pLength ""
   out size_t* pLength ""
 end
 
@@ -1490,7 +1490,7 @@ end
 
 fn rfAcceptDrop -> RfResult thread=owner "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call."
   in RfContext context ""
-  out const char** pMime ""
+  out const char** pMime len=pMimeLength ""
   out size_t* pMimeLength ""
 end
 
@@ -1501,20 +1501,20 @@ end
 
 fn rfDumpTree -> RfResult thread=owner read "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call."
   in RfContext context ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
 fn rfDumpAccessibility -> RfResult thread=owner read feature=accessibility "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."
   in RfContext context ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
 fn rfDumpParts -> RfResult thread=owner read "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
@@ -1718,14 +1718,14 @@ end
 fn rfGetText -> RfResult thread=owner read "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
 fn rfGetTextContent -> RfResult thread=owner read "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
@@ -2143,7 +2143,7 @@ end
 fn rfDockSaveLayout -> RfResult thread=owner feature=widgets "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout."
   in RfContext context ""
   in RfNode dock ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
@@ -2476,7 +2476,7 @@ end
 fn rfCodeEditorGetText -> RfResult thread=owner read feature=code-editor "The whole text of a code editor. Valid until the next call of this function or a dump call."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 
@@ -2568,7 +2568,7 @@ end
 fn rfCodeEditorGetLanguageServerStatus -> RfResult thread=owner feature=lsp "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function."
   in RfContext context ""
   in RfNode node ""
-  out const char** pText ""
+  out const char** pText len=pLength ""
   out size_t* pLength ""
 end
 

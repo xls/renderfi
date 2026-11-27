@@ -1631,7 +1631,7 @@ RF_API RfResult RF_CALL rfCreateContext(const RfContextCreateInfo* pCreateInfo, 
 RF_API void RF_CALL rfDestroyContext(RfContext context);
 
 /* The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime. [thread: free, read]
- * pJson (out)
+ * pJson (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetSchemaJson(RfContext context, const char** pJson, size_t* pLength);
@@ -1642,7 +1642,7 @@ RF_API RfResult RF_CALL rfGetSchemaJson(RfContext context, const char** pJson, s
 RF_API RfAtom RF_CALL rfIntern(RfContext context, const char* name, size_t nameLength);
 
 /* The string of an atom; the pointer is valid for the context's lifetime. [thread: free, read]
- * pName (out)
+ * pName (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetAtomName(RfContext context, RfAtom atom, const char** pName, size_t* pLength);
@@ -1670,7 +1670,7 @@ RF_API RfResult RF_CALL rfWidgetGetProperty(RfWidget widget, RfAtom property, Rf
 
 /* A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [thread: owner, read]
  * name (in, len=nameLength)
- * pValue (out)
+ * pValue (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfWidgetGetVariable(RfWidget widget, const char* name, size_t nameLength, const char** pValue, size_t* pLength);
@@ -1968,7 +1968,7 @@ RF_API RfResult RF_CALL rfUpdate(RfContext context, float width, float height);
 RF_API RfResult RF_CALL rfGetLayout(RfContext context, RfNode node, RfRect* pRect);
 
 /* The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call. [thread: free, read]
- * pMessage (out)
+ * pMessage (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetLastError(RfContext context, const char** pMessage, size_t* pLength);
@@ -2146,7 +2146,7 @@ RF_API RfResult RF_CALL rfScrollTo(RfContext context, RfNode node, const RfScrol
 RF_API RfResult RF_CALL rfScrollIntoView(RfContext context, RfNode node, RfScrollAlign block, RfScrollAlign inlineAlign, RfScrollBehavior behavior);
 
 /* After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. [thread: owner]
- * pMime (out)
+ * pMime (out, len=pMimeLength)
  * pMimeLength (out)
  */
 RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size_t* pMimeLength);
@@ -2157,19 +2157,19 @@ RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size
 RF_API RfResult RF_CALL rfGetImeArea(RfContext context, RfRect* pRect);
 
 /* The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDumpTree(RfContext context, const char** pText, size_t* pLength);
 
 /* The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call. [thread: owner, read] [feature: accessibility]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDumpAccessibility(RfContext context, const char** pText, size_t* pLength);
 
 /* The parts inside a native widget as text, one line per part: kind#id "label" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDumpParts(RfContext context, RfNode node, const char** pText, size_t* pLength);
@@ -2321,13 +2321,13 @@ RF_API RfResult RF_CALL rfGetNodeBox(RfContext context, RfNode node, RfNodeBox* 
 RF_API RfResult RF_CALL rfGetComputedValue(RfContext context, RfNode node, RfAtom property, RfValue* pValue);
 
 /* The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
 
 /* All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call. [thread: owner, read]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfGetTextContent(RfContext context, RfNode node, const char** pText, size_t* pLength);
@@ -2439,7 +2439,7 @@ RF_API RfResult RF_CALL rfTreeApplyMove(RfContext context, RfNode tree);
 RF_API RfResult RF_CALL rfDockAttach(RfContext context, RfNode dock);
 
 /* The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout. [thread: owner] [feature: widgets]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfDockSaveLayout(RfContext context, RfNode dock, const char** pText, size_t* pLength);
@@ -2586,7 +2586,7 @@ RF_API RfResult RF_CALL rfCodeEditorRegister(RfContext context);
 RF_API RfResult RF_CALL rfCodeEditorSetText(RfContext context, RfNode node, const char* text, size_t textLength);
 
 /* The whole text of a code editor. Valid until the next call of this function or a dump call. [thread: owner, read] [feature: code-editor]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetText(RfContext context, RfNode node, const char** pText, size_t* pLength);
@@ -2652,7 +2652,7 @@ RF_API RfResult RF_CALL rfCodeEditorStartLanguageServer(RfContext context, RfNod
 RF_API RfResult RF_CALL rfCodeEditorStopLanguageServer(RfContext context, RfNode node);
 
 /* The state of the language server of a code editor in a few words, for a status bar ("clangd: indexing 40%"); empty when none. Valid until the next call of this function. [thread: owner] [feature: lsp]
- * pText (out)
+ * pText (out, len=pLength)
  * pLength (out)
  */
 RF_API RfResult RF_CALL rfCodeEditorGetLanguageServerStatus(RfContext context, RfNode node, const char** pText, size_t* pLength);

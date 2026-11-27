@@ -630,7 +630,7 @@
     ]},
     {"kind": "function", "name": "rfGetSchemaJson", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The full API + reflection schema as JSON (docs/api.json), valid for the process lifetime.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pJson", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pJson", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfIntern", "returns": "RfAtom", "thread": "free", "read": false, "feature": null, "doc": "Intern a UTF-8 string. Returns 0 on invalid arguments.", "params": [
@@ -641,7 +641,7 @@
     {"kind": "function", "name": "rfGetAtomName", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The string of an atom; the pointer is valid for the context's lifetime.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "atom", "type": "RfAtom", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pName", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pName", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfEnumerateTypes", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "Two-call idiom: pass NULL to get the count, then an array.", "params": [
@@ -667,7 +667,7 @@
       {"name": "widget", "type": "RfWidget", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "name", "type": "const char*", "dir": "in", "len": "nameLength", "optional": false, "doc": ""},
       {"name": "nameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pValue", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pValue", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfWidgetMeasureText", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The size of text shaped with the engine's fonts.", "params": [
@@ -1012,7 +1012,7 @@
     ]},
     {"kind": "function", "name": "rfGetLastError", "returns": "RfResult", "thread": "free", "read": true, "feature": null, "doc": "The message of the last failed call on this thread (diagnostics for RF_ERROR_PARSE). Valid until the next failing call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pMessage", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pMessage", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfLoadMarkup", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Build markup into a new detached node tree. Its <style> blocks become a stylesheet.", "params": [
@@ -1264,7 +1264,7 @@
     ]},
     {"kind": "function", "name": "rfAcceptDrop", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pMime", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pMime", "type": "const char**", "dir": "out", "len": "pMimeLength", "optional": false, "doc": ""},
       {"name": "pMimeLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfGetImeArea", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.", "params": [
@@ -1273,18 +1273,18 @@
     ]},
     {"kind": "function", "name": "rfDumpTree", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The laid-out tree as text (one line per node: type, id, classes, rect, properties). Valid until the next dump call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfDumpAccessibility", "returns": "RfResult", "thread": "owner", "read": true, "feature": "accessibility", "doc": "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfDumpParts", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The parts inside a native widget as text, one line per part: kind#id \"label\" [x y w h] :states, children indented, in window coordinates. Built now (the inspect callback runs). RF_EMPTY for a node without parts. Valid until the next dump call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetPartProperty", "returns": "RfResult", "thread": "owner", "read": false, "feature": null, "doc": "Change a property of a part inside a native widget, as a tool does: path is kind:id pieces joined by '/'. The value is brought to the property's type first (the text '1.5' for a number). Only editable properties change; the widget's setPart callback gets the change. rfGetLastError says why it failed.", "params": [
@@ -1447,13 +1447,13 @@
     {"kind": "function", "name": "rfGetText", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "The text a text node, span or text field shows: its text-key translated (else its text), with the placeholders filled in. Empty for other nodes. Valid until the next rfGetText or rfGetTextContent call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfGetTextContent", "returns": "RfResult", "thread": "owner", "read": true, "feature": null, "doc": "All the text shown inside a node: its own and its descendants', in tree order, translated, joined by spaces, without the hidden (display: none) parts and without the text of text fields (rfGetText reads that). What tests and screen readers read. Valid until the next rfGetText or rfGetTextContent call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfEventInfo", "sType": "RF_STRUCTURE_TYPE_EVENT_INFO", "doc": "Reflection data of an event a node type sends as an action.", "fields": [
@@ -1797,7 +1797,7 @@
     {"kind": "function", "name": "rfDockSaveLayout", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "The layout of a dock as text (areas, sizes, which panel is where, by panel id or title), for rfDockRestoreLayout. The text is valid until the next rfDockSaveLayout.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "dock", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfDockRestoreLayout", "returns": "RfResult", "thread": "owner", "read": false, "feature": "widgets", "doc": "Put the panels back as a saved layout says. RF_ERROR_PARSE when the text is not a layout (rfGetLastError says why).", "params": [
@@ -2070,7 +2070,7 @@
     {"kind": "function", "name": "rfCodeEditorGetText", "returns": "RfResult", "thread": "owner", "read": true, "feature": "code-editor", "doc": "The whole text of a code editor. Valid until the next call of this function or a dump call.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "function", "name": "rfCodeEditorSetLanguage", "returns": "RfResult", "thread": "owner", "read": false, "feature": "code-editor", "doc": "Color the text as a language: a name or file extension (rust, rs, glsl, tsx); empty for plain text.", "params": [
@@ -2148,7 +2148,7 @@
     {"kind": "function", "name": "rfCodeEditorGetLanguageServerStatus", "returns": "RfResult", "thread": "owner", "read": false, "feature": "lsp", "doc": "The state of the language server of a code editor in a few words, for a status bar (\"clangd: indexing 40%\"); empty when none. Valid until the next call of this function.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "doc": ""},
-      {"name": "pText", "type": "const char**", "dir": "out", "len": null, "optional": false, "doc": ""},
+      {"name": "pText", "type": "const char**", "dir": "out", "len": "pLength", "optional": false, "doc": ""},
       {"name": "pLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "doc": ""}
     ]},
     {"kind": "handle", "name": "RfOwner", "dispatchable": false, "doc": "A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed."},
