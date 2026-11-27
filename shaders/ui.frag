@@ -351,6 +351,7 @@ const uint FLAG_BACKDROP = 0x40u;  // u_mask is a copy of what is below: blend o
 const uint FLAG_REPLACE = 0x80u;   // u_mask is a copy of what is below: replace it under the shape
 const uint FLAG_CLAMP = 0x100u;    // outside the texels that count: the nearest one (else transparent)
 const uint FLAG_DEVICE = 0x200u;   // read u_color by device pixel, also inside a transform
+const uint FLAG_RADII = 0x400u;    // the shape has a radius per corner: across in rest, down in round_space
 const uint FLAG_DOWN = 1u;         // KIND_BLUR: down (else across)
 
 // The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
@@ -739,17 +740,24 @@ vec4 effect(vec2 p) {
     // where the textures are read, and how much of the pixel the shape and the clip cover
     vec2 at = p;
     float cover;
+    uint index = uint(v_texel.x);
+    Clip e = clips[index];
+    bool corners = (flags & FLAG_RADII) != 0u;
     if ((v_kind & KIND_LOCAL) != 0u) {
         Clip clip = clips[v_kind >> CLIP_SHIFT];
         vec2 q = to_local(p, clip);
-        cover = local_round_coverage(q, v_rect, v_shape.x);
+        cover = corners ? radii_coverage(q, v_rect, e.rest, e.round_space) : local_round_coverage(q, v_rect, v_shape.x);
         cover *= transformed_clip(p, q, clip);
         at = (flags & FLAG_DEVICE) != 0u ? p : q;
     } else {
-        cover = round_coverage(p, v_rect, v_shape.x) * min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+        if (corners) {
+            inverse = vec4(1.0, 0.0, 0.0, 1.0);
+            cover = radii_coverage(p, v_rect, e.rest, e.round_space);
+        } else {
+            cover = round_coverage(p, v_rect, v_shape.x);
+        }
+        cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     }
-    uint index = uint(v_texel.x);
-    Clip e = clips[index];
     vec4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round, (flags & FLAG_CLAMP) != 0u);
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);

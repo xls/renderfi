@@ -391,6 +391,7 @@ impl MetalRenderer {
         rf_trace::zone!("mtl.record");
         // LCD text needs a blend per channel and an opaque target
         self.builder.set_lcd(self.lcd && clear >> 24 == 0xFF);
+        self.builder.set_clear(clear);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform,

@@ -81,7 +81,7 @@ const ZERO: Clip =
     Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2] };
 
 /// An entry with `rest` set from four numbers.
-fn with_rest(mut entry: Clip, rest: [f32; 4]) -> Clip {
+pub(super) fn with_rest(mut entry: Clip, rest: [f32; 4]) -> Clip {
     (entry.offset, entry.radius, entry.transformed) = ([rest[0], rest[1]], rest[2], rest[3]);
     entry
 }

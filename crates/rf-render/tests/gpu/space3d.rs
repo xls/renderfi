@@ -13,7 +13,7 @@ mod common;
 
 use common::{CLEAR, Limits, compare, renderer};
 use rf_render::effect::{self, FilterOp, Homography, Layer, Matrix3d, filter};
-use rf_render::{DisplayList, Fill, GlyphInstance, Image, Rect, Surface};
+use rf_render::{DisplayList, Fill, GlyphInstance, Image, Radii, Rect, Surface};
 use rf_text::{Font, FontCollection, FontId};
 use std::sync::Arc;
 
@@ -365,7 +365,7 @@ fn layers_clips_and_transforms_inside_perspective() {
         dl.rect(Rect::new(i as f32 * 40.0, 0.0, 20.0, 240.0), 0.0, Fill::Solid(0xFFE0_B040));
     }
     draw(&mut dl, &m, true, |dl| {
-        dl.backdrop(Rect::new(60.0, 40.0, 240.0, 70.0), 12.0, filter([FilterOp::Blur(4.0)]));
+        dl.backdrop(Rect::new(60.0, 40.0, 240.0, 70.0), Radii::uniform(12.0), filter([FilterOp::Blur(4.0)]), None);
         let mut layer = Layer::new(Rect::new(60.0, 130.0, 240.0, 70.0));
         layer.filter = Some(filter([FilterOp::Blur(3.0)]));
         dl.push_layer(layer);

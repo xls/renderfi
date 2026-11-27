@@ -13,6 +13,7 @@
 
 use crate::damage::PixelRect;
 use crate::effect::{self, BlendMode, ColorMatrix, FilterOp, Layer, Matrix3d, filter};
+use crate::styled::Radii;
 use crate::{Cmd, DisplayList, FatmapRenderer, Fill, FillRule, GlyphInstance, Image, LineCap, LineJoin, Paint, Path, PathVerb, Rect, Smoothing, Spread, StrokeStyle, SubpixelOrder, Surface, TextRender};
 use rf_text::{FontCollection, FontId};
 use rf_util::Rng;
@@ -236,7 +237,18 @@ fn effect_group(rng: &mut Rng, p: &Parts, inside: Vec<Group>) -> Group {
             let (cx, cy) = (W / 2.0, H / 2.0);
             Group::Space3d(effect::mul3d(&effect::translate3d(cx, cy, 0.0), &effect::mul3d(&turn, &effect::translate3d(-cx, -cy, 0.0))), inside)
         }
-        _ => Group::Plain(vec![Cmd::Backdrop { rect: r, radius: 10.0, filter: filter(vec![FilterOp::Blur(4.0)]) }]),
+        _ => {
+            // large or small, with one radius or one per corner
+            let rect = if rng.one_in(2) { r } else { Rect::new(coord(rng, W - 60.0), coord(rng, H - 50.0), 20.0 + coord(rng, 50.0), 16.0 + coord(rng, 40.0)) };
+            let corner = |rng: &mut Rng| [rng.below(24) as f32, rng.below(24) as f32];
+            let radii = if rng.one_in(2) { Radii::uniform(10.0) } else { Radii([corner(rng), corner(rng), corner(rng), corner(rng)]) };
+            let ops = match rng.below(3) {
+                0 => vec![FilterOp::Blur(4.0)],
+                1 => vec![FilterOp::Color(ColorMatrix::invert(1.0))],
+                _ => vec![FilterOp::Blur(1.5), FilterOp::Color(ColorMatrix::saturate(1.8))],
+            };
+            Group::Plain(vec![Cmd::Backdrop { rect, radii, filter: filter(ops), cache: None }])
+        }
     }
 }
 
@@ -357,11 +369,11 @@ fn run(seed: u64, scale: f32, threads: u32, frames: usize, effects: u8) {
         }
     }
     // the test is worth something only when most frames were drawn in part
-    // (a backdrop filter reads what is under it: such frames are drawn in full)
+    // (damage that touches a backdrop filter takes in all of its box)
     if effects == 0 {
         assert!(partial * 2 > frames, "seed {seed}: only {partial} of {frames} frames were drawn in part");
         assert!(drawn < frames as u64 * size.0 as u64 * size.1 as u64 * 9 / 10);
-    } else if effects == 1 {
+    } else {
         assert!(partial * 8 > frames, "seed {seed}: only {partial} of {frames} frames were drawn in part");
     }
 }
@@ -389,4 +401,58 @@ fn drawing_the_changes_equals_drawing_everything_for_long() {
     for seed in 100..160 {
         run(seed, *Rng::new(seed).pick(&[1.0, 1.25, 1.5, 2.0, 3.0]), (seed % 2) as u32, 400, (seed % 3) as u8);
     }
+}
+
+/// A frame with backdrop filters is drawn in part: damage that touches the
+/// box of a backdrop takes in all of the box (and so on, for a backdrop
+/// over a backdrop); a backdrop that no damage touches keeps its pixels.
+#[test]
+fn a_backdrop_is_run_again_only_when_damage_touches_its_box() {
+    // the colors of: a rect under the first backdrop, one over it, one
+    // under the third backdrop, and one far from all of them
+    let scene = |under: u32, over: u32, third: u32, far: u32| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, W, H), 0.0, Fill::VerticalGradient(0xFF20_4060, 0xFFC0_8040));
+        for i in 0..18 {
+            dl.rect(Rect::new(i as f32 * 20.0, 0.0, 7.5, H), 0.0, Fill::Solid(0x80FF_FFFF));
+        }
+        dl.rect(Rect::new(30.0, 30.0, 40.0, 40.0), 6.0, Fill::Solid(under));
+        dl.backdrop(Rect::new(20.0, 20.0, 100.0, 80.0), Radii([[30.0, 12.0], [0.0, 0.0], [8.0, 8.0], [4.0, 20.0]]), filter([FilterOp::Blur(3.0)]), None);
+        dl.rect(Rect::new(26.0, 26.0, 10.0, 10.0), 0.0, Fill::Solid(over));
+        // the second one sits over a part of the first
+        dl.backdrop(Rect::new(100.0, 80.0, 60.0, 50.0), Radii::uniform(10.0), filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
+        dl.rect(Rect::new(250.0, 40.0, 20.0, 20.0), 0.0, Fill::Solid(third));
+        dl.backdrop(Rect::new(240.0, 30.0, 80.0, 60.0), Radii::uniform(0.0), filter([FilterOp::Blur(6.0), FilterOp::Color(ColorMatrix::saturate(2.0))]), None);
+        dl.rect(Rect::new(300.0, 200.0, 20.0, 20.0), 0.0, Fill::Solid(far));
+        dl
+    };
+    let fonts = FontCollection::new();
+    let (w, h) = (W as u32, H as u32);
+    let mut kept = Surface::new(w, h);
+    let mut changes = FatmapRenderer::new(1);
+    let mut step = |name: &str, list: &DisplayList| -> Vec<PixelRect> {
+        let damage = changes.render_changes(list, &fonts, &mut kept, 1.0, 0xFF18_1C24).to_vec();
+        let mut want = Surface::new(w, h);
+        FatmapRenderer::new(1).render(list, &fonts, &mut want, 1.0, 0xFF18_1C24);
+        if let Some((x, y)) = same(&kept, &want) {
+            panic!("{name}: pixel ({x}, {y}) is {:08X}, a full render gives {:08X}; damage {damage:?}", kept.pixel(x, y), want.pixel(x, y));
+        }
+        damage
+    };
+    let (a, b, c) = (0xFFD0_3020, 0xFF20_D030, 0xFF30_20D0);
+    assert_eq!(step("first", &scene(a, a, a, a)), [PixelRect::new(0, 0, w as i32, h as i32)]);
+    assert!(step("same", &scene(a, a, a, a)).is_empty());
+    // far from every backdrop: only that rect
+    assert_eq!(step("far", &scene(a, a, a, b)), [PixelRect::new(299, 199, 321, 221)]);
+    // under the third backdrop: all of its box, and nothing else
+    assert_eq!(step("third", &scene(a, a, b, b)), [PixelRect::new(239, 29, 321, 91)]);
+    // under the first: its box, and the box of the second one that sits over it
+    let both = PixelRect::new(19, 19, 161, 131);
+    assert_eq!(step("under", &scene(b, a, b, b)), [both]);
+    // drawn over the first: the same boxes (the box is drawn again from the start)
+    assert_eq!(step("over", &scene(b, b, b, b)), [both]);
+    // two changes at once: two boxes that do not touch
+    let two = step("two", &scene(b, c, c, b));
+    assert_eq!(two.len(), 2);
+    assert!(two.contains(&both) && two.contains(&PixelRect::new(239, 29, 321, 91)), "{two:?}");
 }

@@ -482,6 +482,7 @@ impl FatmapRenderer {
         if !full && !tinted.is_empty() {
             self.damage.extend(tinted);
             crate::damage::separate(&mut self.damage);
+            tracker.grow_to_backdrops(&mut self.damage);
         }
         if full {
             self.pass(list, fonts, target, scale, Some(clear), None, tracker.items());
@@ -697,7 +698,7 @@ impl FatmapRenderer {
     ///
     /// # Safety
     /// As for `draw`.
-    unsafe fn draw_backdrop(&mut self, pass: &mut Pass, rect: &Rect, radius: f32, ops: &[FilterOp]) {
+    unsafe fn draw_backdrop(&mut self, pass: &mut Pass, rect: &Rect, radii: &Radii, ops: &[FilterOp]) {
         // the box in device pixels (its bounding box inside a transform),
         // and how long a logical pixel is there
         let (device, s) = match pass.transforms.last() {
@@ -714,14 +715,25 @@ impl FatmapRenderer {
             let filtered = effect_cpu::apply_filter(&behind, ops, s, Edge::Clamp);
             let picture = surface_of(filtered.width, filtered.height, &filtered.data);
             fm::fm2d_save(ctx);
-            fm::fm2d_begin_path(ctx);
-            if radius > 0.0 {
-                let r = clamp_radius(rect, radius);
-                fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
-            } else {
-                fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
+            match radii.as_uniform() {
+                Some(radius) => {
+                    fm::fm2d_begin_path(ctx);
+                    if radius > 0.0 {
+                        let r = clamp_radius(rect, radius);
+                        fm::fm2d_round_rect(ctx, rect.x, rect.y, rect.width, rect.height, &r, 1);
+                    } else {
+                        fm::fm2d_rect(ctx, rect.x, rect.y, rect.width, rect.height);
+                    }
+                    fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
+                }
+                // a radius per corner: the outline of a styled box
+                None => {
+                    let shape = Path2D::new();
+                    path_radii(shape.0, rect, &radii.clamped(rect.width, rect.height));
+                    fm::fm2d_clip_path(ctx, shape.0, fm::FM_FILL_NONZERO);
+                    self.keep_paths.push(shape);
+                }
             }
-            fm::fm2d_clip(ctx, fm::FM_FILL_NONZERO);
             fm::fm2d_reset_transform(ctx);
             // replace, do not draw over: the filtered pixels may be less opaque
             fm::fm2d_set_composite_op(ctx, fm::FM_OP_COPY);
@@ -777,10 +789,10 @@ impl FatmapRenderer {
                     continue;
                 }
                 // what is behind the box is in the target, not in a flat picture
-                Cmd::Backdrop { rect, radius, filter } if clips == 0 => {
+                Cmd::Backdrop { rect, radii, filter, .. } if clips == 0 => {
                     unsafe {
                         self.warp(pass, &cmds[run..i], &h);
-                        self.warp_backdrop(pass, rect, *radius, filter, &h);
+                        self.warp_backdrop(pass, rect, radii, filter, &h);
                     }
                     run = i + 1;
                 }
@@ -801,7 +813,7 @@ impl FatmapRenderer {
     ///
     /// # Safety
     /// As for `draw`.
-    unsafe fn warp_backdrop(&mut self, pass: &mut Pass, rect: &Rect, radius: f32, ops: &[FilterOp], h: &effect::Homography) {
+    unsafe fn warp_backdrop(&mut self, pass: &mut Pass, rect: &Rect, radii: &Radii, ops: &[FilterOp], h: &effect::Homography) {
         let Some(back) = effect::invert_homography(h) else { return };
         let clip = *pass.clips.last().expect("the target is always there");
         let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
@@ -826,7 +838,7 @@ impl FatmapRenderer {
             pass.scale
         };
         let Some(region) = effect_cpu::backdrop_rect(device, clip) else { return };
-        let r = clamp_radius(rect, radius);
+        let radii = radii.clamped(rect.width, rect.height).0;
         // is the device point inside the turned rounded box?
         let inside = |dx: f32, dy: f32| {
             let (lx, ly, lw) = effect::homography_point(&back, dx, dy);
@@ -837,9 +849,18 @@ impl FatmapRenderer {
             if effect::homography_point(h, lx, ly).2 <= 1e-6 || lx < x0 || lx > x1 || ly < y0 || ly > y1 {
                 return false;
             }
-            // relative to the middle of the nearest corner circle
-            let (qx, qy) = ((lx - cx).abs() - (x1 - x0) * 0.5 + r, (ly - cy).abs() - (y1 - y0) * 0.5 + r);
-            qx <= 0.0 || qy <= 0.0 || qx * qx + qy * qy <= r * r
+            // relative to the middle of the nearest corner's circle or ellipse
+            let [rx, ry] = radii[match (lx > cx, ly > cy) {
+                (false, false) => 0,
+                (true, false) => 1,
+                (true, true) => 2,
+                (false, true) => 3,
+            }];
+            let (qx, qy) = ((lx - cx).abs() - (x1 - x0) * 0.5 + rx, (ly - cy).abs() - (y1 - y0) * 0.5 + ry);
+            if rx == ry {
+                return qx <= 0.0 || qy <= 0.0 || qx * qx + qy * qy <= rx * rx;
+            }
+            qx <= 0.0 || qy <= 0.0 || (qx / rx) * (qx / rx) + (qy / ry) * (qy / ry) <= 1.0
         };
         unsafe {
             let ctx = pass.ctx;
@@ -1058,9 +1079,9 @@ impl FatmapRenderer {
                         }
                     }
                     Cmd::PopLayer => {}
-                    Cmd::Backdrop { rect, radius, filter } => {
+                    Cmd::Backdrop { rect, radii, filter, .. } => {
                         if pass.begin(false) {
-                            self.draw_backdrop(pass, &at(rect), *radius, filter);
+                            self.draw_backdrop(pass, &at(rect), radii, filter);
                         }
                     }
                     Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {

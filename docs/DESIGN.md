@@ -1701,6 +1701,21 @@ so the UI does not care where the pixels come from.
   shown. The memory of the second surface is taken only where something
   is drawn. A box under 256x256 pixels is drawn on the calling thread:
   waking the pool costs more.
+- **Backdrop filters.** A `Cmd::Backdrop` reads the pixels drawn before
+  it under its box (the edges repeat), and nothing else. So a frame with
+  one is still drawn in part, with one more rule: a box of damage that
+  touches the box of a backdrop takes all of it in, until nothing changes
+  (a backdrop can sit over a backdrop). A backdrop that no damage touches
+  is not run again. On the GPU a backdrop with a cache key (the node)
+  keeps its two pool textures, the copy of what is behind it and the
+  filtered picture. The builder runs a `DamageTracker` over the display
+  list, only in frames after one with such a backdrop, and asks it: did
+  anything that is drawn before the backdrop and can touch its box change
+  (`backdrop_changed`)? If not, and the filter, the pixels of the box and
+  the scale are the same, the frame cuts no pass, copies nothing and runs
+  no blur pass: one instance draws from the kept textures. A render
+  target counts as changed in every frame. A backdrop inside a layer or
+  a 3D transform is not kept.
 - **Exact by test.** `rf-render/src/damage_tests.rs`: random scenes of
   every kind of command that change from frame to frame, drawn in part
   and in full, at five scales, on one thread and on all: every pixel is

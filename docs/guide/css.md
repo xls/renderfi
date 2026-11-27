@@ -434,7 +434,7 @@ Things to know:
 - A shorthand also works in a `style` attribute and in `Ui::set_style`. From code, `ui.set(node, "border", ...)` does not: set the single properties.
 - Dashes and dots are fitted to each straight side. They do not bend around a round corner: the corner is drawn solid in the colors of its two sides.
 - When each corner of a box with `overflow: hidden` has a different radius, its children are drawn into a picture of their own (a layer), and text in it is gray. One radius for all corners has no such cost.
-- `backdrop-filter` follows the corners too.
+- `backdrop-filter` follows the corners too, each with its own radius.
 - Not supported: `border-image`, the styles `double`, `groove`, `ridge`, `inset` and `outset`, percentages in `border-radius`, and `outline` with a different width per side.
 
 ### Crisp text
@@ -722,7 +722,9 @@ These properties change how the finished picture of a node is shown. They never 
 .flat { filter: none }
 ```
 
-**`backdrop-filter`** takes the same functions. It filters what is already drawn behind the node, inside the node's rounded box. This is the glass effect. Give the node a background that is partly transparent, or nothing of the backdrop shows.
+**`backdrop-filter`** takes the same functions. It filters what is already drawn behind the node, inside the node's rounded box. This is the glass effect. Give the node a background that is partly transparent, or nothing of the backdrop shows. The box follows `border-radius`, also with a different radius for each corner.
+
+The filtered picture is kept. It is made again only when the filter, the node's box or something behind the node changes. What you draw on the glass (text, a caret that blinks) and what changes in other places of the window costs no new blur. Three cases are filtered in every frame: a node inside a layer (for example a parent with `filter` or group opacity), a node inside a 3D transform, and a node over a render target. The CPU renderer draws only the changed parts of a frame, also with a backdrop in it: when a change touches the box of a backdrop, all of the box is drawn again.
 
 ```css
 .glass { backdrop-filter: blur(12px) saturate(1.8); background-color: #ffffff30; border-radius: 12; border-width: 1; border-color: #ffffff40 }

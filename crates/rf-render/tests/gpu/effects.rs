@@ -9,7 +9,7 @@ mod common;
 
 use common::{CLEAR, Limits, compare, compare_on, renderer};
 use rf_render::effect::{BlendMode, ColorMatrix, FilterOp, Layer, filter};
-use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Paint, Path, PathVerb, Rect, Spread};
+use rf_render::{DisplayList, Fill, FillRule, GlyphInstance, IDENTITY, Paint, Path, PathVerb, Radii, Rect, Spread};
 use rf_text::{Font, FontCollection, FontId};
 use std::sync::Arc;
 
@@ -177,15 +177,15 @@ fn backdrop_filters_match() {
     dl.glyphs(0xFF00_0000, text(&fonts, font, "Behind the glass, behind the glass", 10.0, 70.0, 22.0));
     // the glass effect: blur and more colour under a rounded box
     let glass = filter([FilterOp::Blur(8.0), FilterOp::Color(ColorMatrix::saturate(1.8))]);
-    dl.backdrop(Rect::new(30.0, 30.0, 160.0, 100.0), 18.0, glass.clone());
+    dl.backdrop(Rect::new(30.0, 30.0, 160.0, 100.0), Radii::uniform(18.0), glass.clone(), None);
     dl.rect(Rect::new(30.0, 30.0, 160.0, 100.0), 18.0, Fill::Solid(0x40FF_FFFF));
     // edges inside pixels, only a colour matrix, and one over the other
-    dl.backdrop(Rect::new(150.4, 100.7, 120.2, 90.5), 0.0, filter([FilterOp::Color(ColorMatrix::invert(1.0))]));
-    dl.backdrop(Rect::new(220.0, 20.0, 150.0, 150.0), 75.0, filter([FilterOp::Blur(20.0)]));
+    dl.backdrop(Rect::new(150.4, 100.7, 120.2, 90.5), Radii::uniform(0.0), filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
+    dl.backdrop(Rect::new(220.0, 20.0, 150.0, 150.0), Radii::uniform(75.0), filter([FilterOp::Blur(20.0)]), None);
     // partly outside the target, and cut by a clip
-    dl.backdrop(Rect::new(-30.0, 200.0, 120.0, 100.0), 10.0, glass.clone());
+    dl.backdrop(Rect::new(-30.0, 200.0, 120.0, 100.0), Radii::uniform(10.0), glass.clone(), None);
     dl.push_clip(Rect::new(300.0, 190.0, 60.0, 50.0), 12.0);
-    dl.backdrop(Rect::new(250.0, 180.0, 200.0, 100.0), 30.0, filter([FilterOp::Blur(3.0), FilterOp::Color(ColorMatrix::brightness(0.6))]));
+    dl.backdrop(Rect::new(250.0, 180.0, 200.0, 100.0), Radii::uniform(30.0), filter([FilterOp::Blur(3.0), FilterOp::Color(ColorMatrix::brightness(0.6))]), None);
     dl.pop_clip();
     // The stripes have hard edges and a blur spreads rounding differences
     // of the edge pixels: one step more than a plain filter.
@@ -194,6 +194,129 @@ fn backdrop_filters_match() {
     // on a target that is not opaque the filtered pixels replace what was there
     let (_, got) = compare_on(&mut gpu, "fx-backdrop-clear", &dl, &fonts, 400, 260, 1.0, 0x0000_0000, limits);
     assert_eq!(got.pixel(390, 250), 0, "outside the stripes nothing is drawn");
+}
+
+#[test]
+fn backdrops_with_a_radius_per_corner_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
+    let invert = filter([FilterOp::Color(ColorMatrix::invert(1.0))]);
+    // circles, ellipses and square corners in one box; radii too large for the box
+    dl.backdrop(Rect::new(20.0, 20.0, 160.0, 90.0), Radii([[40.0, 40.0], [0.0, 0.0], [60.0, 20.0], [12.0, 30.0]]), invert.clone(), None);
+    dl.backdrop(Rect::new(200.5, 20.25, 150.0, 60.0), Radii([[200.0, 200.0], [10.0, 10.0], [200.0, 100.0], [0.0, 5.0]]), filter([FilterOp::Blur(4.0)]), None);
+    // inside a transform that turns, and cut by a round clip
+    dl.push_transform(around(120.0, 170.0, 12.0, 1.1), false);
+    dl.backdrop(Rect::new(40.0, 130.0, 160.0, 70.0), Radii([[35.0, 20.0], [8.0, 8.0], [0.0, 0.0], [50.0, 35.0]]), invert.clone(), None);
+    dl.pop_transform();
+    dl.push_clip(Rect::new(240.0, 110.0, 110.0, 100.0), 20.0);
+    dl.backdrop(Rect::new(220.0, 100.0, 120.0, 120.0), Radii([[60.0, 30.0], [30.0, 60.0], [10.0, 10.0], [0.0, 0.0]]), invert, None);
+    dl.pop_clip();
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 40 };
+    compare(&mut gpu, "fx-backdrop-radii", &dl, &FontCollection::new(), 400, 260, 1.0, limits);
+    compare(&mut gpu, "fx-backdrop-radii-1.5", &dl, &FontCollection::new(), 600, 390, 1.5, limits);
+}
+
+/// A scene with two kept backdrops (keys 1 and 2; the second sits over a
+/// part of the first). The colors are of a rect under the first one, a
+/// rect far from both, and a rect drawn over the first one.
+fn kept_glass(under: u32, far: u32, over: u32, sigma: f32) -> DisplayList {
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
+    dl.rect(Rect::new(40.0, 40.0, 50.0, 50.0), 8.0, Fill::Solid(under));
+    dl.rect(Rect::new(330.0, 200.0, 40.0, 30.0), 0.0, Fill::Solid(far));
+    dl.backdrop(Rect::new(20.0, 20.0, 180.0, 110.0), Radii([[30.0, 30.0], [6.0, 6.0], [40.0, 20.0], [0.0, 0.0]]), filter([FilterOp::Blur(sigma), FilterOp::Color(ColorMatrix::saturate(1.8))]), Some(1));
+    dl.rect(Rect::new(20.0, 20.0, 180.0, 110.0), 0.0, Fill::Solid(0x30FF_FFFF));
+    dl.rect(Rect::new(120.0, 100.0, 60.0, 20.0), 4.0, Fill::Solid(over));
+    dl.backdrop(Rect::new(150.0, 90.0, 120.0, 100.0), Radii::uniform(16.0), filter([FilterOp::Blur(3.0)]), Some(2));
+    dl
+}
+
+#[test]
+fn kept_backdrops_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let none = FontCollection::new();
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 40 };
+    let (a, b) = (0xFFE0_E0E0, 0xFF20_3040);
+    // the name of a frame, the frame, and the copies of what is behind a
+    // backdrop it needs: each frame is compared with the CPU's picture
+    let frames = [
+        ("first", kept_glass(a, a, a, 5.0), 2),
+        ("same", kept_glass(a, a, a, 5.0), 0),
+        ("far", kept_glass(a, b, a, 5.0), 0),
+        // drawn over the first, under the second
+        ("over", kept_glass(a, b, b, 5.0), 1),
+        ("under", kept_glass(b, b, b, 5.0), 2),
+        ("same-2", kept_glass(b, b, b, 5.0), 0),
+        ("filter", kept_glass(b, b, b, 2.0), 2),
+        ("same-3", kept_glass(b, b, b, 2.0), 0),
+    ];
+    for (name, list, copies) in &frames {
+        compare(&mut gpu, &format!("fx-kept-{name}"), list, &none, 400, 260, 1.0, limits);
+        let steps = gpu.stats().build.steps;
+        // no copy: the one step of a frame without effects
+        assert_eq!(steps == 1, *copies == 0, "{name}: {steps} steps");
+    }
+    // the kept frame and the frame that filtered are the same picture
+    let first = gpu.render_to_surface(&kept_glass(a, a, a, 4.0), &none, 400, 260, 1.0, CLEAR).unwrap();
+    assert!(gpu.stats().build.steps > 1);
+    let second = gpu.render_to_surface(&kept_glass(a, a, a, 4.0), &none, 400, 260, 1.0, CLEAR).unwrap();
+    assert_eq!(gpu.stats().build.steps, 1);
+    assert!(first.rows().zip(second.rows()).all(|(x, y)| x == y), "a kept backdrop shows other pixels");
+}
+
+/// Prints what a frame with a blurred backdrop costs when the backdrop is
+/// filtered in every frame, and when its picture is kept.
+#[test]
+fn a_kept_backdrop_costs_less() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let median = |mut v: Vec<u128>| {
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    for (width, height, scale) in [(1600u32, 1000u32, 1.0f32), (3200, 2000, 2.0)] {
+        // an app window: a background, rows of text, and a glass panel over a third of it
+        let scene = |key: Option<u64>| {
+            let mut dl = DisplayList::new();
+            dl.rect(Rect::new(0.0, 0.0, 1600.0, 1000.0), 0.0, Fill::VerticalGradient(0xFF20_2838, 0xFF38_2030));
+            stripes(&mut dl, Rect::new(100.0, 100.0, 1400.0, 800.0));
+            for row in 0..40 {
+                dl.glyphs(0xFFE8_E8E8, text(&fonts, font, "Rows of text behind and beside the glass panel, forty of them", 120.0, 60.0 + row as f32 * 22.0, 14.0));
+            }
+            dl.backdrop(Rect::new(400.0, 200.0, 800.0, 600.0), Radii::uniform(16.0), filter([FilterOp::Blur(12.0), FilterOp::Color(ColorMatrix::saturate(1.8))]), key);
+            dl.rect(Rect::new(400.0, 200.0, 800.0, 600.0), 16.0, Fill::Solid(0x30FF_FFFF));
+            dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "On the glass", 440.0, 260.0, 24.0));
+            dl
+        };
+        let mut time = |key: Option<u64>| {
+            let list = scene(key);
+            let (mut build, mut gpu_time, mut whole, mut steps) = (Vec::new(), Vec::new(), Vec::new(), 0);
+            for i in 0..60 {
+                let t0 = std::time::Instant::now();
+                gpu.draw_offscreen(&list, &fonts, width, height, scale, CLEAR, false).unwrap();
+                let s = gpu.stats();
+                // the first frames make textures and pipelines
+                if i >= 10 {
+                    whole.push(t0.elapsed().as_micros());
+                    build.push(s.build.micros);
+                    gpu_time.push(s.gpu_micros);
+                    steps = s.build.steps;
+                }
+            }
+            (median(build), median(gpu_time), median(whole), steps)
+        };
+        let again = time(None);
+        let kept = time(Some(1));
+        assert_eq!(kept.3, 1, "the kept backdrop needs no pass of its own");
+        assert!(again.3 > 1);
+        eprintln!(
+            "blur backdrop 800x600 of {width}x{height} (scale {scale}), nothing changes, median of 50 frames:\n\
+             \x20 filtered in every frame: {} steps | CPU batching {} us | submit + GPU until done {} us | whole frame {} us\n\
+             \x20 kept:                    {} step  | CPU batching {} us | submit + GPU until done {} us | whole frame {} us",
+            again.3, again.0, again.1, again.2, kept.3, kept.0, kept.1, kept.2
+        );
+    }
 }
 
 const MODES: [BlendMode; 11] = [
@@ -316,7 +439,7 @@ fn nested_layers_match() {
             });
         });
         // glass inside a layer: it reads the layer's picture, not the frame
-        dl.backdrop(Rect::new(60.0, 130.0, 180.0, 40.0), 8.0, filter([FilterOp::Blur(5.0)]));
+        dl.backdrop(Rect::new(60.0, 130.0, 180.0, 40.0), Radii::uniform(8.0), filter([FilterOp::Blur(5.0)]), None);
     });
     compare(&mut gpu, "fx-nested", &dl, &FontCollection::new(), 300, 200, 1.0, Limits { exact: 4, edge_fraction: 0.03, worst: 40 });
 }
@@ -403,7 +526,7 @@ fn many_frames_with_effects_reuse_the_pool() {
         let mut dl = blend_modes();
         let r = Rect::new(10.0 + i as f32 * 7.0, 20.0, 100.0 + i as f32 * 13.0, 90.0);
         layer(&mut dl, r, |l| l.filter = Some(filter([FilterOp::Blur(2.0 + i as f32 * 3.0)])), |dl| stripes(dl, r));
-        dl.backdrop(Rect::new(200.0, 60.0, 90.0 + i as f32 * 5.0, 80.0), 10.0, filter([FilterOp::Blur(6.0)]));
+        dl.backdrop(Rect::new(200.0, 60.0, 90.0 + i as f32 * 5.0, 80.0), Radii::uniform(10.0), filter([FilterOp::Blur(6.0)]), None);
         let (w, h) = (490 + (i % 3) * 30, 210 + (i % 2) * 20);
         compare(&mut gpu, "fx-pool", &dl, &none, w, h, 1.0, Limits { exact: 4, edge_fraction: 0.03, worst: 40 });
         if i % 4 == 3 {

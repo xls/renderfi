@@ -351,6 +351,7 @@ impl D3d12Renderer {
         rf_trace::zone!("d3d12.record");
         // LCD text needs a blend per channel and an opaque target
         self.builder.set_lcd(self.lcd && clear >> 24 == 0xFF);
+        self.builder.set_clear(clear);
         self.builder.build(list, fonts, target.width, target.height, scale);
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform,

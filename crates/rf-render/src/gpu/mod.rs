@@ -146,7 +146,7 @@ pub use backend::{
 };
 pub use boxes::{BOX_BORDER, BOX_FILL_MASK, BOX_PATTERN, BOX_REPEAT, BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW, SHADOW_INSIDE, SHADOW_OUTSIDE};
 pub use layers::{
-    Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
+    Clear, FLAG_BACKDROP, FLAG_BLEND_MASK, FLAG_CLAMP, FLAG_DEVICE, FLAG_DOWN, FLAG_MASK, FLAG_MATRIX, FLAG_RADII, FLAG_REPLACE, KEEP_FRAMES, LAYER_PAGE, LayerTexture,
     MAX_LAYER_TEXTURES, Step,
 };
 pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetRenderer};
@@ -437,6 +437,8 @@ pub struct Builder {
     image_tiles: Vec<sprites::Tile>,
     /// The backend can draw `KIND_LCD` into the next target.
     lcd: bool,
+    /// The color the next target is cleared to (`Builder::set_clear`).
+    clear: u32,
     /// The render targets this frame shows (see `target.rs`).
     targets: Vec<std::sync::Arc<crate::Image>>,
     /// For each of `targets`: the frame shows it smaller than it is.
@@ -473,6 +475,7 @@ impl Builder {
             path_sprites: Vec::new(),
             image_tiles: Vec::new(),
             lcd: false,
+            clear: 0,
             targets: Vec::new(),
             targets_minified: Vec::new(),
             transform_depth: 0,
@@ -514,7 +517,20 @@ impl Builder {
     /// blending, see shaders/ui.frag) and the target is opaque. Off (the
     /// default): LCD text is drawn with gray smoothing.
     pub fn set_lcd(&mut self, on: bool) {
+        if self.lcd != on {
+            self.fx.all_changed();
+        }
         self.lcd = on;
+    }
+
+    /// Tell the builder the color the next frames are cleared to. Only a
+    /// change counts: a kept backdrop (`Cmd::Backdrop::cache`) may show
+    /// the clear color through, so it is filtered again.
+    pub fn set_clear(&mut self, clear: u32) {
+        if self.clear != clear {
+            self.fx.all_changed();
+        }
+        self.clear = clear;
     }
 
     /// Build the frame for a `width x height` target in device pixels.
@@ -563,10 +579,13 @@ impl Builder {
         self.open_transforms.clear();
         self.planes.clear();
         self.offset = (0.0, 0.0);
+        self.overlay = None;
+        // these two do something only around a backdrop that is kept
+        self.fx.before_walk(list, scale);
         self.walk(&list.cmds, fonts, scale);
+        self.fx.after_walk(list, scale);
         rf_trace::counter!("instances", self.instances.len());
         rf_trace::counter!("glyphs", glyph_count(&list.cmds));
-        self.overlay = None;
         if let Some(overlay) = overlay {
             let _lane = overlay.lane.enter();
             rf_trace::zone!("gpu.build.overlay");
@@ -641,7 +660,7 @@ impl Builder {
                     rest = inside[(end + 1).min(inside.len())..].iter();
                 }
                 Cmd::PopLayer => {}
-                Cmd::Backdrop { rect, radius, filter } => self.backdrop(rect, *radius, filter, off, scale),
+                Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, scale),
                 Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {

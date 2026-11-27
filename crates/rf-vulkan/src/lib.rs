@@ -517,6 +517,7 @@ impl VulkanRenderer {
 
         // LCD text needs a blend per channel and an opaque target
         self.builder.set_lcd(gpu.dual_source && clear >> 24 == 0xFF);
+        self.builder.set_clear(clear);
         self.builder.build_with_overlay(list, overlay.as_mut(), fonts, target.width, target.height, scale);
         let build = self.builder.stats();
         // The plain pipeline, and the ones for batches with a transform or

@@ -327,7 +327,13 @@ pub enum Cmd {
     /// CSS `backdrop-filter`: filter what is drawn so far under the rounded
     /// box `rect`, in place. What comes after is drawn over the result.
     /// The filter reads only pixels under the box (edges repeat).
-    Backdrop { rect: Rect, radius: f32, filter: Filter },
+    ///
+    /// `cache`: a key that names this backdrop from frame to frame (no two
+    /// in a frame have the same). A GPU backend keeps the filtered picture
+    /// under it and filters again only when the filter, the box or
+    /// something drawn before it under the box changed. `None`: filtered
+    /// in every frame.
+    Backdrop { rect: Rect, radii: Radii, filter: Filter, cache: Option<u64> },
     /// [`Cmd::PushTransform`] with a 4 x 4 matrix (CSS 3D transforms),
     /// closed by `PopTransform`.
     ///
@@ -596,9 +602,9 @@ impl DisplayList {
         self.cmds.push(Cmd::PopLayer);
     }
     /// Filter what is drawn so far under the rounded box (see [`Cmd::Backdrop`]).
-    pub fn backdrop(&mut self, rect: Rect, radius: f32, filter: Filter) {
+    pub fn backdrop(&mut self, rect: Rect, radii: Radii, filter: Filter, cache: Option<u64>) {
         if !rect.is_empty() && !filter.is_empty() {
-            self.cmds.push(Cmd::Backdrop { rect, radius, filter });
+            self.cmds.push(Cmd::Backdrop { rect, radii, filter, cache });
         }
     }
     /// Open a 3D transform (see [`Cmd::PushTransform3d`]). Close it with

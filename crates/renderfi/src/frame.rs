@@ -2877,7 +2877,8 @@ impl FrameState {
                 if own_opacity < 1.0 || ps.effects.is_some() || moving {
                     if let Some(e) = ps.effects.as_deref() {
                         if !e.backdrop.is_none() {
-                            dl.backdrop(r, ps.border_radius, crate::layers::to_filter(&e.backdrop));
+                            // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
+                            dl.backdrop(r, crate::deco::radii(ps), crate::layers::to_filter(&e.backdrop), Some(id.0));
                         }
                         // inset() and circle() are rounded clips
                         if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = e.clip_path.as_ref().map(|c| c.geometry(l.rect.width, l.rect.height)) {

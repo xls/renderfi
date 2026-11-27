@@ -73,12 +73,29 @@
 //! passes run again on the kept content. Limits: a cached layer does not
 //! see a render target inside it change, and its version must change when
 //! its mask changes.
+//!
+//! A backdrop with `Cmd::Backdrop::cache` keeps its two textures: the copy
+//! of what is behind it and the filtered picture. The next frame uses them
+//! again, with no cut of the pass, no copy and no filter pass, when
+//! - the filter, the pixels of its box and the scale are the same, and
+//! - nothing that is drawn before it and can touch its box changed.
+//!
+//! The second point comes from a [`DamageTracker`] over the frame's
+//! display list (`crate::damage`). Only a frame after one with such a
+//! backdrop is walked by it: other frames pay nothing. So a backdrop is
+//! filtered in the first frame that shows it, and again when something
+//! behind it changes. What is drawn over it may change freely. A render
+//! target behind it counts as changed in every frame. A backdrop inside a
+//! layer or a 3D transform is not kept.
 
+use super::boxes::with_rest;
 use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, Space, UNTINTED, device_box, device_rect};
+use crate::damage::{DamageTracker, LooseText, View};
 use crate::effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer};
 use crate::effect_cpu::{MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect, layer_rect_with, shadow_matrix, shadow_offset};
 use crate::fatmap::clamp_radius;
-use crate::{Cmd, Rect};
+use crate::styled::Radii;
+use crate::{Cmd, DisplayList, Rect};
 use rf_text::FontCollection;
 
 /// Set in `Batch::color_page` or `Batch::mask_page` when the batch reads a
@@ -113,6 +130,9 @@ pub const FLAG_REPLACE: u16 = 0x80;
 pub const FLAG_CLAMP: u16 = 0x100;
 /// `KIND_LAYER` with `KIND_LOCAL`: read the color texture by device pixel.
 pub const FLAG_DEVICE: u16 = 0x200;
+/// `KIND_LAYER`: the shape has a radius per corner. The parameters hold
+/// the radii across (`rest`) and down (`round_space`).
+pub const FLAG_RADII: u16 = 0x400;
 /// `KIND_BLUR`: blur down (else across).
 pub const FLAG_DOWN: u16 = 1;
 
@@ -296,6 +316,27 @@ impl Cached {
     }
 }
 
+/// The textures a backdrop keeps (`Cmd::Backdrop::cache`).
+struct KeptBackdrop {
+    key: u64,
+    /// The pixels it read.
+    region: [i32; 4],
+    /// Pixels per logical pixel for the filter.
+    scale: f32,
+    filter: Filter,
+    /// The copy of what is behind it.
+    behind: Pic,
+    result: Pic,
+    matrix: Option<ColorMatrix>,
+    used: u64,
+}
+
+impl KeptBackdrop {
+    fn slots(&self) -> impl Iterator<Item = u32> {
+        [Some(self.behind.slot), (self.result.slot != self.behind.slot).then_some(self.result.slot)].into_iter().flatten()
+    }
+}
+
 /// The builder's state for effects.
 #[derive(Default)]
 pub(super) struct Effects {
@@ -313,6 +354,15 @@ pub(super) struct Effects {
     clip: Option<u32>,
     frame_size: [u32; 2],
     cache: Vec<Cached>,
+    backdrops: Vec<KeptBackdrop>,
+    /// What changed since the last frame, for the kept backdrops.
+    tracker: DamageTracker,
+    /// `tracker` holds the records of the last frame.
+    tracking: bool,
+    /// `tracker` has compared this frame with the last one.
+    tracked: bool,
+    /// This frame has a backdrop with a cache key.
+    keyed: bool,
     /// Layers of this frame that got no texture (see `Builder::layer`).
     pub(super) overflow: usize,
 }
@@ -337,6 +387,15 @@ impl Effects {
             }
             keep
         });
+        // a kept backdrop is only good for the frame right after
+        self.backdrops.retain(|b| {
+            let keep = b.used + 1 >= frame;
+            if !keep {
+                b.slots().for_each(|s| pool.forget(s));
+            }
+            keep
+        });
+        (self.tracked, self.keyed) = (false, false);
     }
 
     /// The GPU textures are gone: nothing is cached any more.
@@ -344,6 +403,39 @@ impl Effects {
         for c in self.cache.drain(..) {
             c.slots().for_each(|s| self.pool.forget(s));
         }
+        for b in self.backdrops.drain(..) {
+            b.slots().for_each(|s| self.pool.forget(s));
+        }
+    }
+
+    /// Something that no display list shows changed what the frame looks
+    /// like (the clear color, LCD text): the kept backdrops are run again.
+    pub(super) fn all_changed(&mut self) {
+        self.tracker.reset();
+    }
+
+    fn compare(&mut self, list: &DisplayList, scale: f32) {
+        let view = View { size: (self.frame_size[0], self.frame_size[1]), scale, clear: 0 };
+        self.tracker.set_targets_change(true);
+        self.tracker.update(list, view, &mut LooseText(scale));
+    }
+
+    /// Before `list` is walked: when the last frame had a backdrop with a
+    /// cache key, find what changed since.
+    pub(super) fn before_walk(&mut self, list: &DisplayList, scale: f32) {
+        if self.tracking {
+            self.compare(list, scale);
+            self.tracked = true;
+        }
+    }
+
+    /// After `list` was walked: the first frame with a backdrop with a
+    /// cache key is remembered, for the next frame to compare with.
+    pub(super) fn after_walk(&mut self, list: &DisplayList, scale: f32) {
+        if self.keyed && !self.tracked {
+            self.compare(list, scale);
+        }
+        (self.tracking, self.tracked) = (self.keyed, false);
     }
 }
 
@@ -806,11 +898,13 @@ impl Builder {
     }
 
     /// `Cmd::Backdrop`: filter what the open pass drew so far under the
-    /// rounded box and write it back.
+    /// rounded box and write it back. With `cache`, the textures of the
+    /// last frame are used again when nothing behind the box changed (see
+    /// the module text): then only the one instance is added.
     #[inline(never)]
-    pub(super) fn backdrop(&mut self, rect: &Rect, radius: f32, ops: &[FilterOp], off: (f32, f32), scale: f32) {
+    pub(super) fn backdrop(&mut self, rect: &Rect, radii: &Radii, filter: &Filter, cache: Option<u64>, off: (f32, f32), scale: f32) {
         let (group, space) = self.top();
-        if space == Space::Hidden || ops.is_empty() {
+        if space == Space::Hidden || filter.is_empty() {
             return;
         }
         let clip = self.clips[group];
@@ -824,19 +918,71 @@ impl Builder {
             scale * sx.max(sy)
         };
         let Some(region) = backdrop_rect(device_box(&r, &clip), clip.bounds) else { return };
-        let Some(behind) = self.copy_behind(region) else { return };
-        let Some((pic, pending)) = self.filter(behind, ops, s, true, Some(behind.slot)) else {
-            self.fresh_batch();
-            return;
-        };
+        // The tracker knows the backdrops of the frame's own list that are
+        // in no layer. One it does not know is not kept.
+        let frame = self.fx.pool.frame;
+        let mut key = cache.filter(|_| self.overlay.is_none() && self.fx.outer.is_empty());
+        let mut kept = None;
+        if let Some(k) = key {
+            self.fx.keyed = true;
+            let changed = if self.fx.tracked { self.fx.tracker.backdrop_changed(k) } else { Some(true) };
+            match self.fx.backdrops.iter().position(|b| b.key == k) {
+                // the same key twice in a frame: this one is not kept
+                Some(i) if self.fx.backdrops[i].used == frame => key = None,
+                Some(i) => {
+                    let b = &self.fx.backdrops[i];
+                    if changed == Some(false) && b.region == region && b.scale == s && *b.filter == **filter {
+                        kept = Some(i);
+                    } else {
+                        let old = self.fx.backdrops.swap_remove(i);
+                        old.slots().for_each(|slot| self.fx.pool.forget(slot));
+                    }
+                }
+                None => {}
+            }
+            if changed.is_none() {
+                key = None;
+            }
+        }
+        let (behind, pic, pending);
+        if let Some(i) = kept {
+            let b = &mut self.fx.backdrops[i];
+            b.used = frame;
+            (behind, pic, pending) = (b.behind, b.result, b.matrix);
+        } else {
+            let Some(copy) = self.copy_behind(region) else { return };
+            let Some(filtered) = self.filter(copy, filter, s, true, Some(copy.slot)) else {
+                self.fresh_batch();
+                return;
+            };
+            (behind, (pic, pending)) = (copy, filtered);
+            match key {
+                Some(key) => {
+                    let entry = KeptBackdrop { key, region, scale: s, filter: filter.clone(), behind, result: pic, matrix: pending, used: frame };
+                    entry.slots().for_each(|slot| self.fx.pool.keep(slot));
+                    self.fx.backdrops.push(entry);
+                }
+                None => self.fx.pass.holds.extend([pic.slot, behind.slot]),
+            }
+        }
         let (x0, y0) = (region[0] as f32, region[1] as f32);
         let f = pic.factor();
         let Some(param) = self.params([f, f, -x0 * f, -y0 * f], pic.texels(), [1.0, 1.0, -x0, -y0], behind.texels(), pending.as_ref()) else { return };
-        let flags = FLAG_REPLACE | FLAG_DEVICE | FLAG_CLAMP | if pending.is_some() { FLAG_MATRIX } else { 0 };
+        let mut flags = FLAG_REPLACE | FLAG_DEVICE | FLAG_CLAMP | if pending.is_some() { FLAG_MATRIX } else { 0 };
+        let radius = match radii.as_uniform() {
+            Some(radius) => clamp_radius(rect, radius) * scale,
+            // a radius per corner: the numbers of a styled box's shape
+            None => {
+                let (rx, ry) = radii.scaled(scale).clamped(r[2] - r[0], r[3] - r[1]).split();
+                let entry = &mut self.clips[param as usize];
+                *entry = with_rest(Clip { round_space: ry, ..*entry }, rx);
+                flags |= FLAG_RADII;
+                0.0
+            }
+        };
         let local = if flat { 0 } else { KIND_LOCAL };
-        let instance = Instance { rect: r, radius: clamp_radius(rect, radius) * scale, color0: UNTINTED, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
+        let instance = Instance { rect: r, radius, color0: UNTINTED, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
         self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
-        self.fx.pass.holds.extend([pic.slot, behind.slot]);
     }
 }
 

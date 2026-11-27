@@ -3,6 +3,7 @@
 use super::tests::{fonts, text};
 use super::*;
 use crate::effect::{BlendMode, ColorMatrix, FilterOp, Layer, filter};
+use crate::styled::Radii;
 
 fn in_layer(dl: &mut DisplayList, bounds: Rect, set: impl FnOnce(&mut Layer), content: impl FnOnce(&mut DisplayList)) {
     let mut layer = Layer::new(bounds);
@@ -168,7 +169,7 @@ fn filter_passes_use_pool_textures_again() {
 fn backdrops_and_blend_modes_cut_the_pass_and_copy_what_is_below() {
     let mut dl = DisplayList::new();
     dl.rect(Rect::new(0.0, 0.0, 300.0, 200.0), 0.0, Fill::Solid(0xFF10_2030));
-    dl.backdrop(Rect::new(20.5, 20.0, 100.0, 60.0), 8.0, filter([FilterOp::Color(ColorMatrix::invert(1.0))]));
+    dl.backdrop(Rect::new(20.5, 20.0, 100.0, 60.0), Radii::uniform(8.0), filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
     dl.rect(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0, Fill::Solid(0xFFFF_FFFF));
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &FontCollection::new(), 300, 200, 1.0);
@@ -237,4 +238,175 @@ fn a_cached_layer_skips_its_content() {
     }
     let f = b.build(&frame(0.5, 2, 3.5, 147.0), &none, 400, 300, 1.0);
     assert_eq!(f.instances.len(), 53);
+}
+
+/// The frames of the tests for kept backdrops: a rect under the box, one
+/// far from it, the backdrop (key 7), and a rect drawn over it.
+fn glass_frame(under: u32, far: u32, over: u32, sigma: f32, key: Option<u64>) -> DisplayList {
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 300.0), 0.0, Fill::Solid(0xFF10_2030));
+    dl.rect(Rect::new(40.0, 40.0, 60.0, 60.0), 0.0, Fill::Solid(under));
+    dl.rect(Rect::new(300.0, 200.0, 50.0, 50.0), 0.0, Fill::Solid(far));
+    dl.backdrop(Rect::new(20.0, 20.0, 200.0, 120.0), Radii::uniform(8.0), filter([FilterOp::Blur(sigma)]), key);
+    dl.rect(Rect::new(30.0, 30.0, 100.0, 20.0), 0.0, Fill::Solid(over));
+    dl
+}
+
+/// (copies, filter passes: draws into a pool texture with one effect instance, all steps).
+fn work(f: &Frame) -> (usize, usize, usize) {
+    let copies = f.steps.iter().filter(|s| matches!(s, Step::Copy { .. })).count();
+    let passes = f.steps.iter().filter(|s| matches!(s, Step::Draw { target: Some(_), first, count: 1, .. } if f.instances[f.batches[*first as usize].first as usize].kind & 0xFF >= KIND_LAYER)).count();
+    (copies, passes, f.steps.len())
+}
+
+#[test]
+fn a_kept_backdrop_is_filtered_again_only_when_something_behind_it_changed() {
+    let none = FontCollection::new();
+    let (a, b) = (0xFFD0_3020, 0xFF20_D030);
+    let mut builder = Builder::new(BuilderOptions::default());
+    // sigma 6: the picture is halved once, blurred across and down
+    let again = (1, 3, 7);
+    let kept = (0, 0, 1);
+    let mut build = |list: &DisplayList| {
+        let f = builder.build(list, &none, 400, 300, 1.0);
+        (work(&f), f.instances.len())
+    };
+    // four rects, the halved picture, two blur passes, the result, the pool texture to the target
+    assert_eq!(build(&glass_frame(a, a, a, 6.0, Some(7))), (again, 4 + 3 + 1 + 1));
+    // the same frame: no cut, no copy, no blur; the four rects and the one instance
+    assert_eq!(build(&glass_frame(a, a, a, 6.0, Some(7))), (kept, 5));
+    assert_eq!(build(&glass_frame(a, a, a, 6.0, Some(7))), (kept, 5));
+    // a change behind the box
+    assert_eq!(build(&glass_frame(b, a, a, 6.0, Some(7))).0, again);
+    assert_eq!(build(&glass_frame(b, a, a, 6.0, Some(7))).0, kept);
+    // a change that is not under the box
+    assert_eq!(build(&glass_frame(b, b, a, 6.0, Some(7))).0, kept);
+    // a change of what is drawn over the backdrop
+    assert_eq!(build(&glass_frame(b, b, b, 6.0, Some(7))).0, kept);
+    // a change of the filter
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, kept);
+    // without a key it is filtered in every frame
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, None)).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, None)).0, (1, 2, 6));
+    // a frame without the backdrop in between: the picture is not good any more
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 6));
+    assert_eq!(build(&DisplayList::new()).0, kept);
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, kept);
+}
+
+#[test]
+fn a_kept_backdrop_draws_from_the_textures_of_the_frame_that_filtered_it() {
+    let none = FontCollection::new();
+    let a = 0xFFD0_3020;
+    let mut b = Builder::new(BuilderOptions::default());
+    let list = glass_frame(a, a, a, 6.0, Some(7));
+    let glass = |f: &Frame| {
+        let batch = f.batches.iter().find(|b| b.effect == Effect::Replace && PageRef::of(b.mask_page) != PageRef::None).expect("the backdrop");
+        (f.instances[batch.first as usize], batch.color_page, batch.mask_page)
+    };
+    let f = b.build(&list, &none, 400, 300, 1.0);
+    check_steps(&f);
+    let first = glass(&f);
+    let f = b.build(&list, &none, 400, 300, 1.0);
+    assert_eq!(f.steps, &[Step::Draw { target: None, first: 0, count: f.batches.len() as u32, clear: Clear::Frame, size: [400, 300] }]);
+    let second = glass(&f);
+    assert_eq!((first.0.rect, first.0.uv[1], first.1, first.2), (second.0.rect, second.0.uv[1], second.1, second.2));
+    // the kept textures are not given to anything else
+    let (PageRef::Layer(result), PageRef::Layer(behind)) = (PageRef::of(second.1), PageRef::of(second.2)) else { panic!() };
+    let mut busy = glass_frame(a, a, a, 6.0, Some(7));
+    in_layer(&mut busy, Rect::new(250.0, 20.0, 100.0, 100.0), |l| l.filter = Some(filter([FilterOp::Blur(6.0)])), |dl| dl.rect(Rect::new(250.0, 20.0, 100.0, 100.0), 0.0, Fill::Solid(0xFFFF_FFFF)));
+    let f = b.build(&busy, &none, 400, 300, 1.0);
+    assert_eq!(work(&f).0, 0, "a layer that is not under the box: the backdrop is kept");
+    for step in f.steps {
+        if let Step::Draw { target: Some(slot), .. } = *step {
+            assert!(slot as usize != result && slot as usize != behind, "a step draws into a kept texture");
+        }
+    }
+    // other sizes, another clear color, LCD text or lost textures: again
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 1.0)), (0, 0, 1));
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 1);
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 0);
+    b.set_clear(0xFF12_3456);
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 1);
+    b.set_clear(0xFF12_3456);
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 0);
+    b.set_lcd(true);
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 1);
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 0);
+    b.textures_lost();
+    assert_eq!(work(&b.build(&list, &none, 400, 300, 2.0)).0, 1);
+    // gone: its textures are free again, and given up after a while
+    for _ in 0..KEEP_FRAMES + 3 {
+        b.build(&DisplayList::new(), &none, 400, 300, 1.0);
+    }
+    assert!(b.frame().layers.iter().all(|t| t.width == 0));
+}
+
+#[test]
+fn backdrops_that_cannot_be_kept_are_filtered_in_every_frame() {
+    let none = FontCollection::new();
+    let glass = |dl: &mut DisplayList, key: u64| dl.backdrop(Rect::new(20.0, 20.0, 100.0, 60.0), Radii::uniform(8.0), filter([FilterOp::Blur(2.0)]), Some(key));
+    let back = |dl: &mut DisplayList| dl.rect(Rect::new(0.0, 0.0, 300.0, 200.0), 0.0, Fill::Solid(0xFF10_2030));
+    let copies = |b: &mut Builder, list: &DisplayList| {
+        b.build(list, &none, 300, 200, 1.0);
+        work(&b.build(list, &none, 300, 200, 1.0)).0
+    };
+    // inside a layer: it reads the layer's picture
+    let mut dl = DisplayList::new();
+    in_layer(&mut dl, Rect::new(0.0, 0.0, 300.0, 200.0), |l| l.opacity = 0.5, |dl| {
+        back(dl);
+        glass(dl, 1);
+    });
+    assert_eq!(copies(&mut Builder::new(BuilderOptions::default()), &dl), 1);
+    // inside a 3D transform
+    let mut dl = DisplayList::new();
+    back(&mut dl);
+    dl.push_transform3d(crate::effect::translate3d(5.0, 5.0, 0.0), true, false, false);
+    glass(&mut dl, 1);
+    dl.pop_transform();
+    assert_eq!(copies(&mut Builder::new(BuilderOptions::default()), &dl), 1);
+    // over a render target: it gets new pixels without a new display list
+    let mut dl = DisplayList::new();
+    back(&mut dl);
+    dl.image(Rect::new(10.0, 10.0, 64.0, 64.0), std::sync::Arc::new(crate::Image::target("view", 64, 64)));
+    glass(&mut dl, 1);
+    assert_eq!(copies(&mut Builder::new(BuilderOptions::default()), &dl), 1);
+    // the same key twice: the first one is kept
+    let mut dl = DisplayList::new();
+    back(&mut dl);
+    glass(&mut dl, 1);
+    dl.backdrop(Rect::new(150.0, 100.0, 100.0, 60.0), Radii::uniform(8.0), filter([FilterOp::Blur(2.0)]), Some(1));
+    assert_eq!(copies(&mut Builder::new(BuilderOptions::default()), &dl), 1);
+    // inside a clip and a transform that only moves it: kept
+    let mut dl = DisplayList::new();
+    back(&mut dl);
+    dl.push_clip(Rect::new(10.0, 10.0, 200.0, 150.0), 12.0);
+    dl.push_transform([1.0, 0.0, 0.0, 1.0, 7.0, 3.0], false);
+    glass(&mut dl, 1);
+    dl.pop_transform();
+    dl.pop_clip();
+    dl.push_transform([0.9, 0.2, -0.2, 0.9, 150.0, 60.0], false);
+    glass(&mut dl, 2);
+    dl.pop_transform();
+    assert_eq!(copies(&mut Builder::new(BuilderOptions::default()), &dl), 0);
+}
+
+#[test]
+fn a_backdrop_with_a_radius_per_corner_has_its_radii_in_the_parameters() {
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 300.0, 200.0), 0.0, Fill::Solid(0xFF10_2030));
+    let radii = Radii([[30.0, 10.0], [0.0, 0.0], [200.0, 200.0], [4.0, 8.0]]);
+    dl.backdrop(Rect::new(20.0, 20.0, 100.0, 60.0), radii, filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 300, 200, 2.0);
+    check_steps(&f);
+    let i = f.instances.iter().find(|i| i.kind == KIND_LAYER && i.uv[1] & FLAG_REPLACE != 0 && i.uv[1] & FLAG_DEVICE != 0).expect("the backdrop");
+    assert_eq!((i.rect, i.radius, i.uv[1]), ([40.0, 40.0, 240.0, 160.0], 0.0, FLAG_REPLACE | FLAG_DEVICE | FLAG_CLAMP | FLAG_MATRIX | FLAG_RADII));
+    // device pixels, made to fit the box as CSS does
+    let (rx, ry) = radii.scaled(2.0).clamped(200.0, 120.0).split();
+    let e = f.clips[i.uv[0] as usize];
+    assert_eq!(([e.offset[0], e.offset[1], e.radius, e.transformed], e.round_space), (rx, ry));
+    assert!(rx[2] < 400.0 && rx[0] > 0.0);
 }

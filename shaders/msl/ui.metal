@@ -461,6 +461,7 @@ constant uint FLAG_BACKDROP = 0x40u;  // `mask` is a copy of what is below: blen
 constant uint FLAG_REPLACE = 0x80u;   // `mask` is a copy of what is below: replace it under the shape
 constant uint FLAG_CLAMP = 0x100u;    // outside the texels that count: the nearest one (else transparent)
 constant uint FLAG_DEVICE = 0x200u;   // read `color` by device pixel, also inside a transform
+constant uint FLAG_RADII = 0x400u;    // the shape has a radius per corner: across in rest, down in round_space
 constant uint FLAG_DOWN = 1u;         // KIND_BLUR: down (else across)
 
 // The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
@@ -840,17 +841,23 @@ static float4 effect(Varyings in, texture2d<float> mask, texture2d<float> color_
     // where the textures are read, and how much of the pixel the shape and the clip cover
     float2 at = p;
     float cover;
+    uint index = uint(in.texel.x);
+    Clip e = clips[index];
+    bool corners = (flags & FLAG_RADII) != 0u;
     if ((in.kind & KIND_LOCAL) != 0u) {
         Clip clip = clips[in.kind >> CLIP_SHIFT];
         Local local = to_local(p, clip);
-        cover = local_round_coverage(local.inv, local.q, in.rect, in.shape.x);
+        cover = corners ? radii_coverage(local.inv, local.q, in.rect, e.rest, e.round_space) : local_round_coverage(local.inv, local.q, in.rect, in.shape.x);
         cover *= transformed_clip(in, local.inv, p, local.q, clip);
         at = (flags & FLAG_DEVICE) != 0u ? p : local.q;
     } else {
-        cover = round_coverage(p, in.rect, in.shape.x) * min(box_coverage(p, in.clip_bounds), round_coverage(p, in.clip_round, in.clip_radius));
+        if (corners) {
+            cover = radii_coverage(float4(1.0, 0.0, 0.0, 1.0), p, in.rect, e.rest, e.round_space);
+        } else {
+            cover = round_coverage(p, in.rect, in.shape.x);
+        }
+        cover *= min(box_coverage(p, in.clip_bounds), round_coverage(p, in.clip_round, in.clip_radius));
     }
-    uint index = uint(in.texel.x);
-    Clip e = clips[index];
     float4 color = pool_color(color_page, at * e.bounds.xy + e.bounds.zw, e.round, (flags & FLAG_CLAMP) != 0u);
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);

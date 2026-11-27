@@ -3,7 +3,7 @@
 
 use crate::effect::*;
 use crate::effect_cpu::{self, Edge, Pixels};
-use crate::{DisplayList, FatmapRenderer, Fill, FillRule, Paint, Path, PathVerb, Rect, Spread, Surface, bounds_of};
+use crate::{DisplayList, FatmapRenderer, Fill, FillRule, Paint, Path, PathVerb, Radii, Rect, Spread, Surface, bounds_of};
 use rf_text::FontCollection;
 use std::sync::Arc;
 
@@ -245,7 +245,7 @@ fn backdrop_filters_what_is_behind_the_rounded_box_only() {
     let scene = |filter: Filter, r: Rect, radius: f32| {
         let mut dl = DisplayList::new();
         rect(&mut dl, 100.0, 0.0, 100.0, 100.0, 0xFF00_0000);
-        dl.backdrop(r, radius, filter);
+        dl.backdrop(r, Radii::uniform(radius), filter, None);
         render(&dl, 200, 100, WHITE)
     };
     let s = scene(filter([FilterOp::Blur(4.0)]), Rect::new(50.0, 20.0, 100.0, 60.0), 16.0);
@@ -267,10 +267,33 @@ fn backdrop_filters_what_is_behind_the_rounded_box_only() {
     // on a transparent target the filtered pixels replace what was there
     let mut dl = DisplayList::new();
     rect(&mut dl, 0.0, 0.0, 40.0, 40.0, 0x80FF_0000);
-    dl.backdrop(Rect::new(10.0, 10.0, 20.0, 20.0), 0.0, filter([FilterOp::Color(ColorMatrix::opacity(0.5))]));
+    dl.backdrop(Rect::new(10.0, 10.0, 20.0, 20.0), Radii::uniform(0.0), filter([FilterOp::Color(ColorMatrix::opacity(0.5))]), None);
     let s = render(&dl, 40, 40, 0);
     assert_near(px(&s, 5, 5), 0x8080_0000, 1, "outside");
     assert_near(px(&s, 20, 20), 0x4040_0000, 1, "less opaque inside");
+}
+
+#[test]
+fn a_backdrop_has_a_radius_for_each_corner() {
+    // white turns black inside the shape: a wide ellipse top left, a
+    // square corner top right, a circle bottom right
+    let mut dl = DisplayList::new();
+    let radii = Radii([[40.0, 20.0], [0.0, 0.0], [20.0, 20.0], [0.0, 0.0]]);
+    dl.backdrop(Rect::new(10.0, 10.0, 100.0, 60.0), radii, filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
+    let s = render(&dl, 120, 80, WHITE);
+    let black = 0xFF00_0000;
+    assert_eq!((s.pixel(60, 40), s.pixel(108, 11), s.pixel(11, 68)), (black, black, black), "the middle and the square corners");
+    // the ellipse: 20 pixels in from the left it is still far above its edge at the top
+    assert_eq!((s.pixel(11, 11), s.pixel(22, 12), s.pixel(13, 16)), (WHITE, WHITE, WHITE), "outside the wide corner");
+    assert_eq!((s.pixel(49, 12), s.pixel(11, 29), s.pixel(30, 20)), (black, black, black), "where the wide corner ends, and inside it");
+    // the circle: its edge goes through (104.1, 64.1)
+    assert_eq!((s.pixel(108, 68), s.pixel(101, 61)), (WHITE, black));
+    // radii too large for the box get smaller by one factor, as for a styled box
+    let mut dl = DisplayList::new();
+    dl.backdrop(Rect::new(10.0, 10.0, 100.0, 60.0), Radii([[300.0, 300.0], [100.0, 100.0], [0.0, 0.0], [0.0, 0.0]]), filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
+    let s = render(&dl, 120, 80, WHITE);
+    // the left side has room for 60 of the 300: all radii times 0.2, so 60 and 20
+    assert_eq!((s.pixel(85, 10), s.pixel(12, 30), s.pixel(108, 12), s.pixel(60, 69)), (black, WHITE, WHITE, black));
 }
 
 #[test]
@@ -450,7 +473,7 @@ fn a_child_that_keeps_3d_is_not_made_flat_first() {
 fn nested_lists_with_effects_draw_like_their_commands_copied_and_moved() {
     let mut inner = DisplayList::new();
     rect(&mut inner, 0.0, 0.0, 60.0, 60.0, 0xFF20_8040);
-    inner.backdrop(Rect::new(10.0, 10.0, 30.0, 30.0), 6.0, filter([FilterOp::Color(ColorMatrix::invert(1.0))]));
+    inner.backdrop(Rect::new(10.0, 10.0, 30.0, 30.0), Radii::uniform(6.0), filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
     let mut mask = DisplayList::new();
     mask.rect(Rect::new(5.0, 5.0, 30.0, 50.0), 8.0, Fill::Solid(0xFF00_0000));
     inner.push_layer(Layer { opacity: 0.7, filter: Some(filter([FilterOp::Blur(2.0)])), mask: Some(Arc::new(mask)), blend: BlendMode::Multiply, ..layer(Rect::new(5.0, 5.0, 50.0, 50.0)) });

@@ -139,8 +139,9 @@ fn inset_and_circle_clip_paths_are_rounded_clips_and_backdrop_is_one_command() {
     let list = frame(&mut ui);
     assert!(layers(&list).is_empty(), "no layer for backdrop-filter");
     let at = list.cmds.iter().position(|c| matches!(c, Cmd::Backdrop { .. })).expect("a backdrop command");
-    let Cmd::Backdrop { rect, radius, filter } = &list.cmds[at] else { unreachable!() };
-    assert_eq!(((rect.width, rect.height), *radius, filter.len()), ((200.0, 100.0), 10.0, 2));
+    let Cmd::Backdrop { rect, radii, filter, cache } = &list.cmds[at] else { unreachable!() };
+    assert_eq!(((rect.width, rect.height), radii.as_uniform(), filter.len()), ((200.0, 100.0), Some(10.0), 2));
+    assert_eq!(*cache, Some(ui.find("panel").unwrap().0), "the node is the cache key");
     assert!(matches!(&list.cmds[at + 1], Cmd::Rect { rect, .. } if rect.width == 200.0), "{:?}", list.cmds[at + 1]);
 }
 

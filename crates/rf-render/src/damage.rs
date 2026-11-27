@@ -22,6 +22,20 @@
 //!
 //! The hash has 128 bits: two frames that differ get the same hash about
 //! once in 2^64 commands.
+//!
+//! # Backdrop filters
+//!
+//! A `Cmd::Backdrop` reads the pixels that are drawn before it under its
+//! box, and nothing else. So the proof above needs one more rule: a
+//! backend may only draw a backdrop again when it draws all of its box
+//! again. [`DamageTracker::update`] grows the damage for that: a box of
+//! damage that touches the box of a backdrop takes all of it in, again and
+//! again until nothing changes (one backdrop can sit over another). A
+//! backdrop that no damage touches is not run and keeps its pixels.
+//!
+//! A renderer that keeps the filtered picture of a backdrop (the GPU
+//! builder) asks [`DamageTracker::backdrop_changed`]: did anything that is
+//! drawn before the backdrop and can touch its box change?
 
 use crate::effect::{FilterOp, Layer};
 use crate::glyph::{Smoothing, TextRender};
@@ -330,9 +344,14 @@ fn hash_filter(h: &mut Hash128, ops: &[FilterOp]) {
     }
 }
 
+/// A scope has a `Cmd::Backdrop` that reads what is behind the scope.
+const HAS_BACKDROP: u8 = 1;
+/// A scope shows a render target.
+const HAS_TARGET: u8 = 2;
+
 /// Everything that decides the picture of a layer but its content.
-/// Returns true when its mask has a `Cmd::Backdrop`.
-fn hash_layer(h: &mut Hash128, layer: &Layer) -> bool {
+/// Returns `HAS_TARGET` when its mask shows a render target.
+fn hash_layer(h: &mut Hash128, layer: &Layer) -> u8 {
     h.rect(&layer.bounds);
     h.f32s(layer.opacity, 0.0);
     h.u32s(layer.blend as u32, layer.filter.is_some() as u32);
@@ -342,17 +361,21 @@ fn hash_layer(h: &mut Hash128, layer: &Layer) -> bool {
     match &layer.mask {
         Some(mask) => {
             h.u64(21);
-            hash_scope(h, &mask.cmds)
+            // a backdrop in a mask reads the mask's own picture
+            hash_scope(h, &mask.cmds) & HAS_TARGET
         }
-        None => false,
+        None => 0,
     }
 }
 
 /// The hash of all of `cmds`, with the clips, transforms, layers and nested
 /// lists in them: what is inside a layer or a 3D transform is one record.
-/// Returns true when a `Cmd::Backdrop` is among them.
-fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> bool {
-    let mut backdrop = false;
+/// Returns what is among them: `HAS_BACKDROP` (not for one inside a layer:
+/// it reads the layer's own picture) and `HAS_TARGET`.
+fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> u8 {
+    let mut has = 0;
+    // layers that are open: a backdrop in one does not count
+    let mut layers = 0u32;
     for cmd in cmds {
         match cmd {
             Cmd::PushClip { rect, radius } => {
@@ -370,20 +393,29 @@ fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> bool {
             Cmd::List { list, offset } => {
                 h.u64(34);
                 h.f32s(offset.0, offset.1);
-                backdrop |= hash_scope(h, &list.cmds);
+                let inside = hash_scope(h, &list.cmds);
+                has |= if layers > 0 { inside & HAS_TARGET } else { inside };
                 h.u64(35);
             }
             Cmd::PushLayer(layer) => {
                 h.u64(36);
-                backdrop |= hash_layer(h, layer);
+                has |= hash_layer(h, layer);
+                layers += 1;
             }
-            Cmd::PopLayer => h.u64(37),
-            Cmd::Backdrop { rect, radius, filter } => {
+            Cmd::PopLayer => {
+                h.u64(37);
+                layers = layers.saturating_sub(1);
+            }
+            Cmd::Backdrop { rect, radii, filter, cache: _ } => {
                 h.u64(38);
-                h.rect(rect);
-                h.f32s(*radius, 0.0);
-                hash_filter(h, filter);
-                backdrop = true;
+                hash_backdrop(h, rect, radii, filter);
+                if layers == 0 {
+                    has |= HAS_BACKDROP;
+                }
+            }
+            Cmd::Image { image, .. } if image.target_name().is_some() => {
+                has |= HAS_TARGET;
+                h.hash(hash_cmd(cmd).expect("draws"));
             }
             Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating } => {
                 h.u64(39);
@@ -395,7 +427,27 @@ fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> bool {
             _ => h.hash(hash_cmd(cmd).expect("draws")),
         }
     }
-    backdrop
+    has
+}
+
+/// What decides the pixels of a `Cmd::Backdrop` but what is behind it.
+fn hash_backdrop(h: &mut Hash128, rect: &Rect, radii: &Radii, filter: &[FilterOp]) {
+    h.rect(rect);
+    hash_radii(h, radii);
+    hash_filter(h, filter);
+}
+
+/// A record that reads the pixels drawn before it: a `Cmd::Backdrop`, or
+/// a 3D transform with one inside.
+#[derive(Clone, Copy, Debug)]
+struct Reader {
+    /// `Cmd::Backdrop::cache`.
+    cache: Option<u64>,
+    /// Its record in `items`: the box is what it reads and writes.
+    item: u32,
+    /// Something drawn before it that can touch its box changed since the
+    /// frame before (or the record itself did).
+    changed: bool,
 }
 
 /// What a tracker knows about one drawing command of a frame.
@@ -416,6 +468,25 @@ pub trait TextBounds {
     /// is [`hash_glyphs`] of the run. `offset` (logical pixels) is added to
     /// every glyph. `lcd`: the run may be drawn as LCD text.
     fn mask_bounds(&mut self, content: Hash128, color: u32, glyphs: &[GlyphInstance], render: &TextRender, offset: (f32, f32), lcd: bool) -> PixelRect;
+}
+
+/// [`TextBounds`] without a glyph cache: a box that is larger than any
+/// glyph around every glyph (three times its size on each side). `0`:
+/// device pixels per logical pixel.
+pub struct LooseText(pub f32);
+
+impl TextBounds for LooseText {
+    fn mask_bounds(&mut self, _: Hash128, _: u32, glyphs: &[GlyphInstance], _: &TextRender, offset: (f32, f32), _: bool) -> PixelRect {
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for g in glyphs {
+            let m = 3.0 * g.size.abs() + 1.0;
+            b = [b[0].min(g.x - m), b[1].min(g.y - m), b[2].max(g.x + m), b[3].max(g.y + m)];
+        }
+        if b[0] > b[2] {
+            return PixelRect::EMPTY;
+        }
+        device_box(&Rect::new(b[0] + offset.0, b[1] + offset.1, b[2] - b[0], b[3] - b[1]), None, self.0)
+    }
 }
 
 /// The view a frame is drawn for. When it changes, everything is damaged.
@@ -456,11 +527,18 @@ pub struct DamageTracker {
     /// Scratch of the diff: where each hash is in the old frame.
     places: FastMap<Hash128, (u32, u32)>,
     order: Vec<u32>,
-    matched: Vec<bool>,
+    matched: Vec<u32>,
     /// The box of each path (in its own coordinates) by `Path::id`, with
     /// the frame that used it last.
     paths: FastMap<u64, ([f32; 4], u64)>,
     frame: u64,
+    /// The records of this frame that read what is behind them, in order.
+    readers: Vec<Reader>,
+    /// Scratch of the diff: the box of each record that came, went or
+    /// changed, with the place in the new frame it is drawn before or at.
+    changes: Vec<(u32, PixelRect)>,
+    /// See [`DamageTracker::set_targets_change`].
+    targets_change: bool,
 }
 
 /// The state of the walk over a display list.
@@ -482,9 +560,9 @@ struct Walk<'a> {
     clip: PixelRect,
     /// No open transform turns, scales or animates: text is on the pixel grid.
     unmoved: bool,
-    /// The frame has a `Cmd::Backdrop`: its pixels depend on what is drawn
-    /// before it, so no part of the frame can be kept.
-    backdrop: bool,
+    readers: &'a mut Vec<Reader>,
+    /// A record that shows a render target is new in every frame.
+    targets_change: bool,
 }
 
 /// The device box of `r`: `to_device` after the scale, one pixel larger on
@@ -582,8 +660,8 @@ impl Walk<'_> {
                     let end = crate::matching_pop(cmds, i);
                     skip_to = end + 1;
                     let mut h = Hash128::seed(20);
-                    self.backdrop |= hash_layer(&mut h, layer);
-                    self.backdrop |= hash_scope(&mut h, &cmds[i + 1..end]);
+                    let has = hash_layer(&mut h, layer) | hash_scope(&mut h, &cmds[i + 1..end]);
+                    self.new_target(&mut h, has);
                     let ops: &[FilterOp] = layer.filter.as_deref().unwrap_or(&[]);
                     // the layer's pixels are as large as the transform shows
                     // them, or (an animating one) as without it
@@ -596,13 +674,13 @@ impl Walk<'_> {
                     self.push(h, (dx, dy), bounds);
                 }
                 Cmd::PopLayer => {}
-                Cmd::Backdrop { rect, radius, filter } => {
-                    self.backdrop = true;
+                // It reads and writes the pixels under its box (the edges
+                // repeat: see `effect_cpu::backdrop_rect`).
+                Cmd::Backdrop { rect, radii, filter, cache } => {
                     let mut h = Hash128::seed(22);
-                    h.rect(rect);
-                    h.f32s(*radius, 0.0);
-                    hash_filter(&mut h, filter);
+                    hash_backdrop(&mut h, rect, radii, filter);
                     let b = device_box(&at(rect), self.device(), scale);
+                    self.readers.push(Reader { cache: *cache, item: self.items.len() as u32, changed: true });
                     self.push(h, (dx, dy), b);
                 }
                 // What is inside a 3D transform is one record that can
@@ -615,15 +693,27 @@ impl Walk<'_> {
                         h.f32s(pair[0], pair[1]);
                     }
                     h.u32s(*flatten as u32 | (*backface_hidden as u32) << 1, *animating as u32);
-                    self.backdrop |= hash_scope(&mut h, &cmds[i + 1..end]);
+                    let has = hash_scope(&mut h, &cmds[i + 1..end]);
+                    self.new_target(&mut h, has);
+                    if has & HAS_BACKDROP != 0 {
+                        self.readers.push(Reader { cache: None, item: self.items.len() as u32, changed: true });
+                    }
                     let bounds = self.clip;
                     self.push(h, (dx, dy), bounds);
                 }
                 Cmd::PushTransform { transform: t, animating } => self.push_transform(&[t[0], t[1], t[2], t[3], t[4] + dx, t[5] + dy], *animating, 11),
                 Cmd::PopTransform => self.pop_transform(),
-                Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } | Cmd::Image { rect, .. } => {
+                Cmd::Rect { rect, .. } | Cmd::Border { rect, .. } => {
                     let b = device_box(&at(rect), self.device(), scale);
                     self.push(hash_cmd(cmd).expect("draws"), (dx, dy), b);
+                }
+                Cmd::Image { rect, image, .. } => {
+                    let b = device_box(&at(rect), self.device(), scale);
+                    let mut h = hash_cmd(cmd).expect("draws");
+                    if image.target_name().is_some() {
+                        self.new_target(&mut h, HAS_TARGET);
+                    }
+                    self.push(h, (dx, dy), b);
                 }
                 Cmd::StyledBox(styled) => {
                     let b = device_box(&at(&styled.rect), self.device(), scale);
@@ -690,6 +780,14 @@ impl Walk<'_> {
         }
     }
 
+    /// A record that shows a render target (`has`) gets a new hash in every
+    /// frame when targets change without a new display list.
+    fn new_target(&self, h: &mut Hash128, has: u8) {
+        if self.targets_change && has & HAS_TARGET != 0 {
+            h.u64(self.frame);
+        }
+    }
+
     fn push_transform(&mut self, t: &Transform, animating: bool, tag: u64) {
         let scale = self.view.scale;
         let outer = self.device().copied().unwrap_or([scale, 0.0, 0.0, scale, 0.0, 0.0]);
@@ -730,6 +828,61 @@ impl DamageTracker {
         &self.rects
     }
 
+    /// Count every record that shows a render target as changed in every
+    /// frame. For a renderer that shows targets and keeps pictures of what
+    /// is drawn (the GPU builder): a target gets new pixels without a new
+    /// display list. Off (the default): the CPU renderer shows no targets.
+    pub fn set_targets_change(&mut self, on: bool) {
+        self.targets_change = on;
+    }
+
+    /// For the `Cmd::Backdrop` with the cache key `key`, outside every
+    /// layer and 3D transform: did the backdrop, or anything that is drawn
+    /// before it and can touch its box, change in the last
+    /// [`DamageTracker::update`]? `None`: there is no such backdrop.
+    pub fn backdrop_changed(&self, key: u64) -> Option<bool> {
+        self.readers.iter().find(|r| r.cache == Some(key)).map(|r| r.changed)
+    }
+
+    /// Grow `rects` until the box of every backdrop is whole inside one of
+    /// them or apart from all of them (see the module text). They do not
+    /// overlap afterwards.
+    pub(crate) fn grow_to_backdrops(&self, rects: &mut Vec<PixelRect>) {
+        if self.readers.is_empty() {
+            return;
+        }
+        loop {
+            let mut grew = false;
+            for reader in &self.readers {
+                let region = self.items[reader.item as usize].bounds;
+                for r in rects.iter_mut() {
+                    if r.intersects(&region) && r.intersect(&region) != region {
+                        *r = r.union(&region);
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                return;
+            }
+            separate(rects);
+        }
+    }
+
+    /// Set `Reader::changed` from the `changes` of the diff. A reader that
+    /// changed is a change for the readers after it.
+    fn mark_readers(&mut self) {
+        for i in 0..self.readers.len() {
+            let item = self.readers[i].item;
+            let region = self.items[item as usize].bounds;
+            let changed = self.changes.iter().any(|(at, r)| *at <= item && r.intersects(&region));
+            self.readers[i].changed = changed;
+            if changed {
+                self.changes.push((item, region));
+            }
+        }
+    }
+
     /// True when the last update damaged the whole target.
     pub fn is_full(&self) -> bool {
         self.view.is_some_and(|v| self.rects.len() == 1 && self.rects[0] == v.full())
@@ -744,6 +897,7 @@ impl DamageTracker {
         self.frame += 1;
         std::mem::swap(&mut self.items, &mut self.old);
         self.items.clear();
+        self.readers.clear();
         let mut walk = Walk {
             view,
             items: &mut self.items,
@@ -755,10 +909,10 @@ impl DamageTracker {
             state: Hash128::seed(0),
             clip: view.full(),
             unmoved: true,
-            backdrop: false,
+            readers: &mut self.readers,
+            targets_change: self.targets_change,
         };
         walk.list(&list.cmds, (0.0, 0.0));
-        let backdrop = walk.backdrop;
         if self.paths.len() > 1024 {
             let keep_after = self.frame.saturating_sub(120);
             self.paths.retain(|_, (_, used)| *used >= keep_after);
@@ -770,9 +924,14 @@ impl DamageTracker {
             return &self.rects;
         }
         self.diff();
+        if !self.readers.is_empty() {
+            self.mark_readers();
+            let mut rects = std::mem::take(&mut self.rects);
+            self.grow_to_backdrops(&mut rects);
+            self.rects = rects;
+        }
         let damaged: u64 = self.rects.iter().map(PixelRect::area).sum();
-        // a backdrop filter reads what is drawn before it: all or nothing
-        if (backdrop && !self.rects.is_empty()) || damaged as f64 > view.full().area() as f64 * FULL_SHARE {
+        if damaged as f64 > view.full().area() as f64 * FULL_SHARE {
             self.rects.clear();
             self.rects.push(view.full());
         }
@@ -788,12 +947,19 @@ impl DamageTracker {
         let tail = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| same(a, b)).count();
         let (old, new) = (&old[..old.len() - tail], &new[..new.len() - tail]);
         let mut rects = std::mem::take(&mut self.rects);
+        // only a frame with a backdrop needs to know where the changes are
+        let track = !self.readers.is_empty();
+        let mut changes = std::mem::take(&mut self.changes);
+        changes.clear();
         if old.len() == new.len() {
             // nothing came or went: match by place
-            for (a, b) in old.iter().zip(new) {
+            for (i, (a, b)) in old.iter().zip(new).enumerate() {
                 if !same(a, b) {
                     add_rect(&mut rects, a.bounds);
                     add_rect(&mut rects, b.bounds);
+                    if track {
+                        changes.extend([(head + i, a.bounds), (head + i, b.bounds)].map(|(at, r)| (at as u32, r)));
+                    }
                 }
             }
         } else {
@@ -817,10 +983,12 @@ impl DamageTracker {
                 self.order[range.1 as usize] = i as u32;
                 range.1 += 1;
             }
+            // for each old record: the new record it is matched with
+            const NONE: u32 = u32::MAX;
             self.matched.clear();
-            self.matched.resize(old.len(), false);
+            self.matched.resize(old.len(), NONE);
             let mut after = 0u32; // old records before this one are behind the last match
-            for item in new {
+            for (i, item) in new.iter().enumerate() {
                 let mut found = false;
                 if let Some(range) = self.places.get_mut(&item.key) {
                     // skip places behind the last match: they stay unmatched
@@ -830,23 +998,37 @@ impl DamageTracker {
                     if range.0 < range.1 {
                         let place = self.order[range.0 as usize];
                         range.0 += 1;
-                        self.matched[place as usize] = true;
+                        self.matched[place as usize] = i as u32;
                         after = place + 1;
                         found = true;
                     }
                 }
                 if !found {
                     add_rect(&mut rects, item.bounds);
+                    if track {
+                        changes.push(((head + i) as u32, item.bounds));
+                    }
                 }
             }
             for (item, matched) in old.iter().zip(&self.matched) {
-                if !matched {
+                if *matched == NONE {
                     add_rect(&mut rects, item.bounds);
+                }
+            }
+            if track {
+                // an old record that went was drawn before the next one that stayed
+                let mut next = (head + new.len()) as u32;
+                for (item, matched) in old.iter().zip(&self.matched).rev() {
+                    match *matched {
+                        NONE => changes.push((next, item.bounds)),
+                        place => next = head as u32 + place,
+                    }
                 }
             }
         }
         separate(&mut rects);
         self.rects = rects;
+        self.changes = changes;
     }
 }
 
@@ -1004,6 +1186,77 @@ mod tests {
         let d = t.update(&scene(5.0), VIEW, &mut NoText).to_vec();
         assert!(!d.is_empty());
         assert!(d.iter().all(|r| r.y1 <= 41), "{d:?}");
+    }
+
+    #[test]
+    fn a_backdrop_changes_with_what_is_drawn_before_it_under_its_box() {
+        use crate::effect::{FilterOp, filter};
+        // rects: 0 is under the first backdrop, 1 is not under any, 2 is
+        // drawn over the first backdrop, 3 is under the second one only
+        let scene = |colors: [u32; 4], sigma: f32, extra: Option<Rect>| {
+            let mut dl = DisplayList::new();
+            if let Some(r) = extra {
+                dl.rect(r, 0.0, Fill::Solid(0xFF55_5555));
+            }
+            dl.rect(Rect::new(30.0, 30.0, 20.0, 20.0), 0.0, Fill::Solid(colors[0]));
+            dl.rect(Rect::new(300.0, 200.0, 20.0, 20.0), 0.0, Fill::Solid(colors[1]));
+            dl.backdrop(Rect::new(20.0, 20.0, 100.0, 80.0), Radii::uniform(8.0), filter([FilterOp::Blur(sigma)]), Some(1));
+            dl.rect(Rect::new(40.0, 40.0, 20.0, 20.0), 0.0, Fill::Solid(colors[2]));
+            dl.rect(Rect::new(200.0, 110.0, 20.0, 20.0), 0.0, Fill::Solid(colors[3]));
+            // the second backdrop sits over a corner of the first
+            dl.backdrop(Rect::new(110.0, 90.0, 120.0, 60.0), Radii::ZERO, filter([FilterOp::Blur(2.0)]), Some(2));
+            dl
+        };
+        let (a, b) = (0xFF00_8000, 0xFFFF_0000);
+        let mut t = DamageTracker::new();
+        let mut next = |list: DisplayList| {
+            t.update(&list, VIEW, &mut NoText);
+            (t.backdrop_changed(1), t.backdrop_changed(2), t.backdrop_changed(3))
+        };
+        assert_eq!(next(scene([a; 4], 4.0, None)), (Some(true), Some(true), None), "the first frame");
+        assert_eq!(next(scene([a; 4], 4.0, None)), (Some(false), Some(false), None));
+        // under the first: the second reads what the first wrote
+        assert_eq!(next(scene([b, a, a, a], 4.0, None)), (Some(true), Some(true), None));
+        // not under any box
+        assert_eq!(next(scene([b, b, a, a], 4.0, None)), (Some(false), Some(false), None));
+        // over the first, and not under the second
+        assert_eq!(next(scene([b, b, b, a], 4.0, None)), (Some(false), Some(false), None));
+        // under the second only
+        assert_eq!(next(scene([b, b, b, b], 4.0, None)), (Some(false), Some(true), None));
+        // the filter of the first
+        assert_eq!(next(scene([b; 4], 5.0, None)), (Some(true), Some(true), None));
+        // a command comes before all others: under no box, then under the second, then it goes
+        assert_eq!(next(scene([b; 4], 5.0, Some(Rect::new(300.0, 10.0, 20.0, 20.0)))), (Some(false), Some(false), None));
+        assert_eq!(next(scene([b; 4], 5.0, Some(Rect::new(150.0, 100.0, 20.0, 20.0)))), (Some(false), Some(true), None));
+        assert_eq!(next(scene([b; 4], 5.0, None)), (Some(false), Some(true), None));
+        assert_eq!(next(scene([b; 4], 5.0, None)), (Some(false), Some(false), None));
+    }
+
+    #[test]
+    fn a_render_target_can_count_as_changed_in_every_frame() {
+        use crate::effect::{FilterOp, filter};
+        let target = std::sync::Arc::new(crate::Image::target("view", 64, 64));
+        let scene = |in_layer: bool| {
+            let mut dl = DisplayList::new();
+            if in_layer {
+                dl.push_layer(crate::effect::Layer::new(Rect::new(0.0, 0.0, 100.0, 100.0)));
+            }
+            dl.image(Rect::new(10.0, 10.0, 64.0, 64.0), target.clone());
+            if in_layer {
+                dl.pop_layer();
+            }
+            dl.backdrop(Rect::new(20.0, 20.0, 100.0, 80.0), Radii::ZERO, filter([FilterOp::Blur(4.0)]), Some(1));
+            dl.backdrop(Rect::new(200.0, 20.0, 100.0, 80.0), Radii::ZERO, filter([FilterOp::Blur(4.0)]), Some(2));
+            dl
+        };
+        let mut t = DamageTracker::new();
+        t.update(&scene(false), VIEW, &mut NoText);
+        assert!(t.update(&scene(false), VIEW, &mut NoText).is_empty(), "the CPU shows no target");
+        t.set_targets_change(true);
+        for in_layer in [false, false, true, true] {
+            t.update(&scene(in_layer), VIEW, &mut NoText);
+        }
+        assert_eq!((t.backdrop_changed(1), t.backdrop_changed(2)), (Some(true), Some(false)));
     }
 
     #[test]
