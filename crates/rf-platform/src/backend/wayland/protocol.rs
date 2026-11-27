@@ -327,6 +327,26 @@ pub mod wp_viewport {
         []);
 }
 
+/// `wp_presentation` version 2.
+pub mod wp_presentation {
+    pub const REQ_DESTROY: u32 = 0;
+    pub const REQ_FEEDBACK: u32 = 1;
+    pub const EV_CLOCK_ID: u32 = 0;
+    super::interface!(c"wp_presentation", 2,
+        [(c"destroy", c""), (c"feedback", c"on")],
+        [(c"clock_id", c"u")]);
+}
+
+/// `wp_presentation_feedback` version 2.
+pub mod wp_presentation_feedback {
+    pub const EV_SYNC_OUTPUT: u32 = 0;
+    pub const EV_PRESENTED: u32 = 1;
+    pub const EV_DISCARDED: u32 = 2;
+    super::interface!(c"wp_presentation_feedback", 2,
+        [],
+        [(c"sync_output", c"o"), (c"presented", c"uuuuuuu"), (c"discarded", c"")]);
+}
+
 /// `wp_fractional_scale_manager_v1` version 1.
 pub mod wp_fractional_scale_manager_v1 {
     pub const REQ_DESTROY: u32 = 0;

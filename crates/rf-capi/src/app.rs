@@ -8,6 +8,12 @@
 //! - the loop waits as long as the windows allow (`AppWindow::timeout`,
 //!   `ProfilerHost::timeout`, `rf_app::auto_close`) in
 //!   `Platform::wait_events`, so an idle app uses no CPU;
+//! - frames follow the display: each window's `rf_app::FrameClock` (in
+//!   `AppWindow::draw`) makes one frame per display frame, with the UI
+//!   clock at the time the frame is on the screen, in `rfRun` and in a
+//!   loop of `rfPollEvents` and `rfRenderWindow` alike. No timer runs
+//!   while something animates. `RF_RENDER_THREAD=1` and `RF_PRESENT_MODE`
+//!   work as in every rf-app window (`rf_app::AppOptions`);
 //! - the screen reader bridge, the desktop services, the clipboard
 //!   (`rf_app::clipboard_key`, `rf_app::clipboard_action`) and the
 //!   profiler (`ProfilerHost`, `AppWindow::draw_profiled`) are rf-app's.
@@ -385,7 +391,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             Err(e) => return fail(RF_ERROR_IO, format!("rfCreateWindow: {e}")),
         };
         // one GPU device for all windows: share the first window's
-        let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| matches!(r, Renderer::Gpu { .. }));
+        let share = st.windows.iter().find_map(|w| unsafe { (**w).win.as_ref() }.map(|w| &w.renderer)).filter(|r| r.is_gpu());
         let renderer = match (st.cpu, share) {
             (true, _) => Renderer::cpu(),
             (false, Some(r)) => r.for_window(&window),
@@ -490,7 +496,7 @@ pub unsafe extern "C" fn rfGetWindowState(window: RfWindow, pState: *mut RfWindo
             visible: aw.window.is_visible() as RfBool32,
             focused: aw.focused as RfBool32,
             fullscreen: aw.window.is_fullscreen() as RfBool32,
-            gpu: matches!(aw.renderer, Renderer::Gpu { .. }) as RfBool32,
+            gpu: aw.renderer.is_gpu() as RfBool32,
         };
         RF_SUCCESS
     })
@@ -949,7 +955,7 @@ fn set_window(e: &mut pf::Event, id: pf::WindowId) {
         Resized { window, .. } | CloseRequested { window } | RedrawRequested { window } | Focused { window, .. } | PointerMoved { window, .. } | PointerLeft { window }
         | PointerButton { window, .. } | Wheel { window, .. } | Key { window, .. } | Text { window, .. } | ImePreedit { window, .. } | Clipboard { window, .. }
         | ClipboardData { window, .. } | DragEnter { window, .. } | DragMove { window, .. } | DragLeave { window } | Drop { window, .. } | DragEnded { window, .. }
-        | ScrollPhase { window, .. } | Pinch { window, .. } => *window = id,
+        | ScrollPhase { window, .. } | Pinch { window, .. } | Frame { window, .. } | Presented { window, .. } => *window = id,
     }
 }
 

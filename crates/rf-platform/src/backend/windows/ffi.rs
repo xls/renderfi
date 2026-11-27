@@ -606,6 +606,44 @@ unsafe extern "system" {
     pub fn DwmSetWindowAttribute(hwnd: HWND, attribute: u32, value: *const c_void, size: u32) -> HRESULT;
     /// `color` is 0xAARRGGBB.
     pub fn DwmGetColorizationColor(color: *mut u32, opaque: *mut BOOL) -> HRESULT;
+    /// A null window: the compositor's own timing.
+    pub fn DwmGetCompositionTimingInfo(hwnd: HWND, info: *mut DWM_TIMING_INFO) -> HRESULT;
+}
+
+/// `DWM_TIMING_INFO` (the header packs it to 1 byte; 292 bytes). Only
+/// the first fields are named: the display's refresh.
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+pub struct DWM_TIMING_INFO {
+    pub cbSize: u32,
+    /// The monitor's refresh rate as a fraction.
+    pub rateRefresh: [u32; 2],
+    /// The time between two frames, in performance counter ticks.
+    pub qpcRefreshPeriod: u64,
+    pub rateCompose: [u32; 2],
+    /// The performance counter at the last vertical blank.
+    pub qpcVBlank: u64,
+    /// The count of the display's frames.
+    pub cRefresh: u64,
+    pub rest: [u8; 248],
+}
+
+impl Default for DWM_TIMING_INFO {
+    fn default() -> Self {
+        DWM_TIMING_INFO { cbSize: 0, rateRefresh: [0; 2], qpcRefreshPeriod: 0, rateCompose: [0; 2], qpcVBlank: 0, cRefresh: 0, rest: [0; 248] }
+    }
+}
+
+const _: () = assert!(size_of::<DWM_TIMING_INFO>() == 292);
+
+/// The first handle of `MsgWaitForMultipleObjectsEx` was signaled; the
+/// handle at index `i` gives `WAIT_OBJECT_0 + i`.
+pub const WAIT_OBJECT_0: u32 = 0;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    pub fn QueryPerformanceCounter(count: *mut i64) -> BOOL;
+    pub fn QueryPerformanceFrequency(per_second: *mut i64) -> BOOL;
 }
 
 #[link(name = "advapi32")]

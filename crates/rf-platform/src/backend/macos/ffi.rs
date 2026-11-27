@@ -27,11 +27,16 @@ unsafe extern "C" {
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {
     pub static NSDefaultRunLoopMode: Id;
+    /// The default mode and the modes of AppKit's own loops (a window is
+    /// resized, a menu is open).
+    pub static NSRunLoopCommonModes: Id;
 }
 
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
     pub static kCAGravityTopLeft: Id;
+    /// The clock of `CADisplayLink` times, in seconds.
+    pub fn CACurrentMediaTime() -> f64;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]

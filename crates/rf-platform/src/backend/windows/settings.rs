@@ -8,10 +8,10 @@
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::ffi::*;
-use crate::backend::pacer::frame_interval;
+use crate::backend::frame_clock::frame_interval;
 use crate::utf16::to_wide;
 use crate::appearance::accent_rgb;
 use crate::{Appearance, Subpixel};
@@ -172,4 +172,27 @@ impl MonitorInfo {
         };
         cleartype.rotated(quarter_turns)
     }
+}
+
+/// The last frame of the desktop compositor (DWM): when it started, the
+/// time between two frames and the count of frames. This is the display's
+/// clock for windows that have no swapchain to wait on. `None`: the
+/// compositor does not tell (it is off, or the call failed).
+pub fn compositor_frame(now: Instant) -> Option<(Instant, Duration, u64)> {
+    let mut info = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let (mut counter, mut per_second) = (0i64, 0i64);
+    // SAFETY: `info` has its size set; a null window asks for the
+    // compositor's own timing. The counter calls write one value each.
+    let ok = unsafe { DwmGetCompositionTimingInfo(0, &mut info) >= 0 && QueryPerformanceCounter(&mut counter) != 0 && QueryPerformanceFrequency(&mut per_second) != 0 };
+    // (packed struct: copy the fields out before use)
+    let (period, vblank, count) = (info.qpcRefreshPeriod, info.qpcVBlank, info.cRefresh);
+    if !ok || per_second <= 0 || period == 0 || vblank == 0 {
+        return None;
+    }
+    // counter ticks to time
+    let ticks = |n: u64| Duration::from_nanos((n as u128 * 1_000_000_000 / per_second as u128) as u64);
+    // the frame's time is in the units of the counter: place it by how
+    // long ago (or how far ahead) it is
+    let at = if vblank <= counter as u64 { now.checked_sub(ticks(counter as u64 - vblank))? } else { now.checked_add(ticks(vblank - counter as u64))? };
+    Some((at, ticks(period), count))
 }

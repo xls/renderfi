@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, ImeState, MimeData, RawHandle, Selection,
+    AppEvent, Appearance, Backend, CursorIcon, DragAction, DragIcon, DragState, Error, Event, FrameTime, ImeState, MimeData, RawHandle, Selection,
     Subpixel, WindowDesc, WindowId,
 };
 use clipboard::Want;
@@ -30,6 +30,7 @@ use clipboard::Want;
 // Shared by the backends (pure Rust, no OS calls).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod clipboard;
+pub(crate) mod frame_clock;
 mod ime;
 mod pacer;
 mod popup;
@@ -80,6 +81,15 @@ pub(crate) fn log_enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("RF_PLATFORM_LOG").is_some_and(|v| !v.is_empty() && v != "0"))
 }
 
+/// `RF_FRAME_CLOCK=timer`: frame events come from a timer at the refresh
+/// rate, not from the display (to rule the display's events out when
+/// frames stutter).
+#[allow(dead_code)]
+pub(crate) fn timer_clock_forced() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RF_FRAME_CLOCK").is_ok_and(|v| v.eq_ignore_ascii_case("timer")))
+}
+
 /// One connection to a windowing system.
 pub trait BackendImpl {
     fn kind(&self) -> Backend;
@@ -107,6 +117,10 @@ pub trait BackendImpl {
     fn inject_appearance(&mut self, _appearance: Appearance) {}
     /// See `Platform::inject_subpixel`. Only the headless backend takes it.
     fn inject_subpixel(&mut self, _window: WindowId, _subpixel: Subpixel) {}
+    /// See `Platform::set_virtual_clock`. Only the headless backend takes it.
+    fn set_virtual_clock(&mut self, _interval: Duration) {}
+    /// See `Platform::advance_clock`. Only the headless backend takes it.
+    fn advance_clock(&mut self, _by: Duration) {}
     /// See `Platform::set_app_handler`.
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
         drop(handler);
@@ -160,6 +174,17 @@ pub trait WindowImpl {
     }
     fn set_cursor(&mut self, cursor: CursorIcon);
     fn request_redraw(&mut self);
+    /// See `Window::request_frame`. A backend keeps a
+    /// `frame_clock::DisplayClock` per window and feeds it.
+    fn request_frame(&mut self) -> Option<FrameTime>;
+    /// See `Window::will_present`.
+    fn will_present(&mut self) {}
+    /// See `Window::frame_interval`.
+    fn frame_interval(&self) -> Duration {
+        frame_clock::DEFAULT_FRAME_INTERVAL
+    }
+    /// See `Window::set_frame_waitable`.
+    fn set_frame_waitable(&mut self, _handle: Option<*mut std::ffi::c_void>) {}
     /// The arguments were checked by `Window::present`: `width`, `height` > 0,
     /// `stride >= width`, and `pixels` is long enough.
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error>;
@@ -176,9 +201,10 @@ pub trait WindowImpl {
         true
     }
     /// See `Window::frame_presented`: a frame was shown without `present`
-    /// (a GPU swapchain). Only backends that wait for a window's first
-    /// frame (Wayland popups) need it.
-    fn presented(&mut self) {}
+    /// (a GPU swapchain): tell the window's frame clock
+    /// (`DisplayClock::presented`), and open popups that wait for the
+    /// window's first frame (Wayland).
+    fn presented(&mut self);
     /// See `Window::export_handle`. `None` by default (no handle).
     fn export_handle(&self) -> Option<String> {
         None

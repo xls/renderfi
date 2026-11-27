@@ -892,6 +892,8 @@ com_interface!(IDXGISwapChain3(0x94d99bdb_f1f8_4ab0_b236_7da0170edab1) {
     8 Present(sync_interval: u32, flags: u32) -> HRESULT;
     9 GetBuffer(index: u32, riid: *const GUID, surface: *mut *mut c_void) -> HRESULT;
     13 ResizeBuffers(count: u32, width: u32, height: u32, format: i32, flags: u32) -> HRESULT;
+    31 SetMaximumFrameLatency(frames: u32) -> HRESULT;
+    33 GetFrameLatencyWaitableObject() -> *mut c_void;
     36 GetCurrentBackBufferIndex() -> u32;
 });
 
@@ -900,5 +902,11 @@ com_interface!(IDXGISwapChain3(0x94d99bdb_f1f8_4ab0_b236_7da0170edab1) {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub fn QueryPerformanceCounter(count: *mut i64) -> BOOL;
+    pub fn CloseHandle(handle: *mut c_void) -> BOOL;
     pub fn QueryPerformanceFrequency(frequency: *mut i64) -> BOOL;
 }
+
+/// The swapchain has a handle that is signaled when it can take a new
+/// frame (`GetFrameLatencyWaitableObject`). Needed at creation and at
+/// every `ResizeBuffers`.
+pub const DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT: u32 = 0x40;

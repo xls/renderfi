@@ -17,7 +17,8 @@
 //!
 //! - One scale for all windows: `RF_SCALE`, else `Xft.dpi / 96`, else 1.
 //!   It does not change while the app runs.
-//! - `request_redraw` is paced by a 60 Hz timer, not by the display.
+//! - `request_redraw` is paced by a 60 Hz timer. The frame clock
+//!   (`request_frame`) follows the display: see `present.rs`.
 //! - Xlib ends the process when the X server goes away. We do not
 //!   replace its error handlers for good (they are global to the
 //!   process); calls on other apps' windows catch errors for a moment
@@ -27,6 +28,7 @@
 
 mod dnd;
 mod ffi;
+mod present;
 mod selection;
 mod xdnd;
 mod xim;
@@ -45,6 +47,7 @@ use self::selection::{Atoms, OWNED, Transfers, owned_none};
 use self::xdnd::DndAtoms;
 use self::xim::{SharedPreedit, query_styles};
 use super::clipboard::Want;
+use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock};
 use super::ime::Preedit;
 use super::linux_appearance::Watcher;
 use super::popup::{self, Rect};
@@ -53,8 +56,8 @@ use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl, trace};
 use crate::DamageRect;
 use crate::keysym::{is_text, key_from_keysyms};
 use crate::{
-    Backend, CursorIcon, DragAction, DragIcon, Error, Event, MimeData, Modifiers, MouseButton, RawHandle, Selection, Subpixel,
-    WheelSource, WindowDesc, WindowId,
+    Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Modifiers, MouseButton, RawHandle, Selection,
+    Subpixel, WheelSource, WindowDesc, WindowId,
 };
 use std::collections::HashMap;
 
@@ -173,6 +176,11 @@ struct XWin {
     presented: Option<Instant>,
     /// The size of the last frame the window got.
     shown: Option<(u32, u32)>,
+    /// The frame clock (`Window::request_frame`).
+    clock: DisplayClock,
+    /// The screen's frame events for the clock (the Present extension);
+    /// `None`: a timer drives the clock.
+    frames: Option<present::WindowFrames>,
     /// The parent of a popup.
     popup_parent: Option<WindowId>,
     /// A popup that holds the pointer and keyboard grab.
@@ -229,6 +237,8 @@ struct Conn {
     /// RandR 1.5 (monitors for popups), when the library and the server
     /// have it.
     xrandr: Option<Xrandr>,
+    /// The Present extension, for the frame clocks; `None`: timers.
+    present: Option<present::Present>,
     /// The SHAPE extension 1.1 (an input shape for the drag icon), when
     /// the library and the server have it.
     xext: Option<Xext>,
@@ -480,6 +490,7 @@ impl Conn {
                         let w = &mut self.windows[i];
                         w.redraw = true;
                         w.presented = None;
+                        w.clock.reset();
                     }
                 }
                 CONFIGURE_NOTIFY => {
@@ -490,6 +501,7 @@ impl Conn {
                         w.px = px;
                         w.redraw = true;
                         w.presented = None;
+                        w.clock.reset();
                         let (width, height) = self.logical(&self.windows[i]);
                         trace!("x11: window {} resized to {}x{} px", window.0, px.0, px.1);
                         self.events.push(Event::Resized { window, width, height, scale: s });
@@ -613,6 +625,35 @@ impl Conn {
             }
         }
         next
+    }
+
+    /// Window `i` showed a frame: its clock waits for the screen's next
+    /// frame. The server is asked for it now, so the clock is free again
+    /// one frame later even if the app asks for nothing until then (the
+    /// first frame after a pause must not wait).
+    fn frame_shown(&mut self, i: usize) {
+        let w = &mut self.windows[i];
+        w.clock.presented(Instant::now());
+        if let (Some(present), Some(frames)) = (&self.present, &mut w.frames) {
+            present.ask(frames);
+        }
+    }
+
+    /// Queues the frame events that are due: the screen's frames that the
+    /// server told, and the ones a timer owes.
+    fn collect_frames(&mut self, now: Instant) {
+        for w in &mut self.windows {
+            let mut time = None;
+            if let (Some(present), Some(frames)) = (&self.present, &mut w.frames)
+                && let Some(f) = present.poll(frames)
+            {
+                w.clock.feedback(f.time.unwrap_or(now), Some(f.interval.unwrap_or(w.clock.interval())), Some(f.msc));
+                time = w.clock.display_frame(now);
+            }
+            if let Some(time) = time.or_else(|| w.clock.poll(now)) {
+                self.events.push(Event::Frame { window: w.id, time });
+            }
+        }
     }
 
     /// Where a popup goes (root coordinates, device pixels).
@@ -774,6 +815,7 @@ impl Conn {
             (self.x.XMapWindow)(self.display, window);
             (self.x.XFlush)(self.display);
             trace!("x11: window {} created, {}x{} px, scale {}, input style: {ic_style:#x}", id.0, px.0, px.1, self.scale);
+            let frames = self.present.as_ref().and_then(|p| p.watch(window));
             self.windows.push(XWin {
                 id,
                 window,
@@ -789,6 +831,8 @@ impl Conn {
                 redraw: true,
                 presented: None,
                 shown: None,
+                clock: DisplayClock::new(DEFAULT_FRAME_INTERVAL, if frames.is_some() { FrameSource::Display } else { FrameSource::Timer }),
+                frames,
                 popup_parent: desc.popup.map(|p| p.parent),
                 grab: desc.popup.is_some_and(|p| p.grab),
                 accept: None,
@@ -841,7 +885,10 @@ impl Conn {
 
     fn destroy_window(&mut self, id: WindowId) {
         let Some(i) = self.win_index(id) else { return };
-        let w = self.windows.remove(i);
+        let mut w = self.windows.remove(i);
+        if let (Some(present), Some(frames)) = (&self.present, w.frames.take()) {
+            present.unwatch(frames);
+        }
         self.forget_dnd(id);
         if w.grab {
             // SAFETY: open display.
@@ -880,6 +927,7 @@ impl Conn {
         self.put_boxes(window, gc, pixels, width, height, stride, boxes).map_err(|e| Error(format!("present: {e}")))?;
         self.windows[i].shown = Some((width, height));
         self.windows[i].presented = Some(Instant::now());
+        self.frame_shown(i);
         trace!("x11: present {}x{} on window {}", width, height, id.0);
         Ok(())
     }
@@ -1019,6 +1067,11 @@ impl X11Backend {
             };
             let max_property_bytes = (max_request.max(0) as usize * 4).saturating_sub(64);
             let (xrandr, xext) = (load_xrandr(display), load_xext(display));
+            let present = if super::timer_clock_forced() { Err("RF_FRAME_CLOCK=timer".to_string()) } else { present::Present::open(display) };
+            if let Err(e) = &present {
+                trace!("x11: frames are paced by a timer ({e})");
+            }
+            let present = present.ok();
             trace!("x11: RandR monitors: {}, SHAPE input: {}", xrandr.is_some(), xext.is_some());
             let conn = Conn {
                 display,
@@ -1048,6 +1101,7 @@ impl X11Backend {
                 last_root: (0, 0),
                 last_mods: Modifiers::default(),
                 xrandr,
+                present,
                 xext,
                 scale,
                 subpixel,
@@ -1091,6 +1145,7 @@ impl BackendImpl for X11Backend {
             conn.expire_transfer(now);
             conn.expire_drag(now);
             let next_redraw = conn.collect_redraws(now);
+            conn.collect_frames(now);
             if !conn.events.is_empty() || woken {
                 break;
             }
@@ -1101,7 +1156,8 @@ impl BackendImpl for X11Backend {
             }
             let paste = conn.transfer_deadline().map(|d| d.saturating_duration_since(now));
             let drag = conn.drag_deadline().map(|d| d.saturating_duration_since(now));
-            for r in [next_redraw, paste, drag].into_iter().flatten() {
+            let frame = conn.windows.iter().filter_map(|w| w.clock.deadline()).min().map(|d| d.saturating_duration_since(now));
+            for r in [next_redraw, paste, drag, frame].into_iter().flatten() {
                 wait = Some(wait.map_or(r, |w| w.min(r)));
             }
             conn.flush();
@@ -1274,6 +1330,32 @@ impl WindowImpl for X11Window {
 
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         self.conn.borrow_mut().present(self.id, pixels, width, height, stride, None)
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        let mut conn = self.conn.borrow_mut();
+        let conn = &mut *conn;
+        let i = conn.windows.iter().position(|w| w.id == self.id)?;
+        let w = &mut conn.windows[i];
+        let time = w.clock.request(Instant::now());
+        if time.is_none()
+            && let (Some(present), Some(frames)) = (&conn.present, &mut w.frames)
+        {
+            present.ask(frames);
+        }
+        time
+    }
+
+    fn presented(&mut self) {
+        let mut conn = self.conn.borrow_mut();
+        if let Some(i) = conn.win_index(self.id) {
+            conn.frame_shown(i);
+        }
+    }
+
+    fn frame_interval(&self) -> Duration {
+        let conn = self.conn.borrow();
+        conn.win_index(self.id).map_or(DEFAULT_FRAME_INTERVAL, |i| conn.windows[i].clock.interval())
     }
 
     fn present_damaged(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32, damage: &[DamageRect]) -> Result<(), Error> {
