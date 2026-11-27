@@ -173,10 +173,9 @@ pub fn run<S: Scenario>(mut s: S) {
     dbg("window");
     // After the window, so it is dropped (and its GPU surface freed) first.
     let mut renderer = Renderer::new(&window);
-    if !cfg.vsync
-        && let Renderer::Gpu { target, .. } = &mut renderer
-    {
-        target.set_vsync(false);
+    if !cfg.vsync {
+        // throughput runs: never wait for the display
+        renderer.set_present_mode(rf_app::PresentMode::Immediate);
     }
     eprintln!("renderer: {}", renderer.name());
     dbg("renderer");
