@@ -16,7 +16,7 @@ The list at the left has the demos in groups:
 | Transitions | colours, an accordion (`height` to and from `auto`), padding, border-radius, border-width and opacity, transforms, `transform-origin`, `font-size`, `gap` and `flex-grow`, every easing side by side (`ease`, `linear`, `cubic-bezier` presets, `steps()`), springs with `linear()` |
 | Keyframes | loading spinners, pulse, bounce, shake, typewriter (`steps`), marquee, a staggered entrance (delays), iteration counts (`infinite`, `alternate`, `forwards`), a chain of animations |
 | Hover and press | buttons that lift, sink and ripple, with focus rings; cards that lift, tilt and zoom |
-| Layout motion | a grid that reflows when a filter hides cards, `order`, a tree that slides open |
+| Layout motion | a grid that reflows when a filter hides cards, `order`, the tree-view widget (a template per kind, guides, lazy folders, drag and drop, slides) |
 | Scrolling | a snapping carousel, smooth `scroll_into_view`, sticky headers, parallax layers, overscroll and the rubber band |
 | Text | decorations, ellipsis, multi-column flow, colour cycling, emoji and right-to-left text |
 | Modern CSS | `:has()`, `::before` and `::after`, container queries with a drag handle, `clamp()`, `aspect-ratio` |

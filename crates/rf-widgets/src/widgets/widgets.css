@@ -363,3 +363,9 @@ checkbox.grid-cell, toggle.grid-cell { justify-content: center }
 [dir=rtl] prop-body.closed { padding: 0 8 0 6 }
 [dir=rtl] prop-body.nested { padding: 0 14 0 0 }
 [dir=rtl] select.grid-editor { padding: 0 6 0 2 }
+
+/* tree-view: indentation guides, the filter mark, the loading row */
+tree-guide { background-color: var(--tree-guide, #ffffff1c) }
+tree-match { color: var(--tree-match, var(--accent, #4a8cff)) }
+tree-row.selected tree-match, tree-row.active tree-match { color: inherit }
+tree-row.loading tree-label { color: var(--muted, #9aa0aa) }

@@ -65,7 +65,13 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 /* files dragged from another app over the outliner */
 .outliner:drop-target { background-color: var(--selection) }
 /* the outliner's tree scrolls itself and shows only the rows on screen */
-.outliner-tree { flex-grow: 1; min-height: 0 }
+.outliner-tree { flex-grow: 1; min-height: 0; --tree-guide: #8890a040; --tree-expand-time: 160ms }
+/* chevrons for the twirls, a soft selection with an accent bar, the search mark */
+.outliner-tree tree-twirl { width: 14; height: 14;
+  icon: '<svg viewBox="0 0 16 16"><path d="M6 4 L10 8 L6 12" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>' }
+.outliner-tree tree-row.open tree-twirl {
+  icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>' }
+.outliner-tree tree-match { color: var(--accent) }
 /* the Properties panel is a property-grid (rf-widgets): it scrolls itself */
 .properties { overflow: hidden }
 #props { flex-grow: 1; min-height: 0 }

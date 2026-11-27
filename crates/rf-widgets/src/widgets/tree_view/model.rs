@@ -34,6 +34,15 @@ pub struct Item {
     /// shows the field "size" (see the tree-view docs). Set them with
     /// [`Item::set_field`]; the view writes the user's edits back here.
     pub fields: Vec<(Arc<str>, Value)>,
+    /// The kind of the item, like "folder" or "file". A row is built from
+    /// the `<tree-template kind="...">` of its kind (else from the template
+    /// without a kind), and has the kind as a class. Empty: no kind.
+    pub kind: Arc<str>,
+    /// The children are not loaded yet: the row has a twirl, and opening
+    /// it shows a loading row and asks the app for them (the `load` event,
+    /// or the loader of [`Widgets::set_tree_loader`](crate::Widgets::set_tree_loader)).
+    /// Add the children and set it to false (also when there are none).
+    pub lazy: bool,
     selected: bool,
     parent: Option<ItemId>,
     children: Vec<ItemId>,
@@ -149,6 +158,26 @@ impl TreeModel {
         self.item_mut(id).set_field(name, value);
     }
 
+    /// Like [`TreeModel::add`], with a kind (see [`Item::kind`]).
+    pub fn add_kind(&mut self, parent: Option<ItemId>, label: impl Into<String>, kind: &str) -> ItemId {
+        let id = self.add(parent, label);
+        self.items[id.index()].kind = kind.into();
+        id
+    }
+
+    /// An item whose children come later (see [`Item::lazy`]).
+    pub fn add_lazy(&mut self, parent: Option<ItemId>, label: impl Into<String>) -> ItemId {
+        let id = self.add(parent, label);
+        self.items[id.index()].lazy = true;
+        id
+    }
+
+    /// The children of `id` arrived: add them with [`TreeModel::add`]
+    /// first, then call this (also when there are none).
+    pub fn set_loaded(&mut self, id: ItemId) {
+        self.item_mut(id).lazy = false;
+    }
+
     /// Like [`TreeModel::add`], with an icon.
     pub fn add_with_icon(&mut self, parent: Option<ItemId>, label: impl Into<String>, icon: &str) -> ItemId {
         let id = self.add(parent, label);
@@ -191,6 +220,17 @@ impl TreeModel {
             kids.sort_by(|a, b| compare(&self.items[a.index()], &self.items[b.index()]));
             self.items[i].children = kids;
         }
+    }
+
+    /// Sort by label (any case, numbers by value: "Item 9" before "Item 10"),
+    /// folders (items with children or lazy ones) first when `folders_first`.
+    pub fn sort_by_label(&mut self, descending: bool, folders_first: bool) {
+        self.sort_by(|a, b| {
+            let folder = |i: &Item| !(i.children.is_empty() && !i.lazy);
+            let by_kind = if folders_first { folder(b).cmp(&folder(a)) } else { std::cmp::Ordering::Equal };
+            let by_label = natural_cmp(&a.label, &b.label);
+            by_kind.then(if descending { by_label.reverse() } else { by_label })
+        });
     }
 
     /// True if `id` is an item of this model (not removed).
@@ -420,9 +460,54 @@ impl TreeModel {
     }
 }
 
+/// Compare labels as people read them: any case, and runs of digits by
+/// their value ("Item 9" before "Item 10").
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut digits = String::new();
+                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
+                        digits.push(c);
+                        it.next();
+                    }
+                    digits
+                };
+                let (m, n) = (number(&mut x), number(&mut y));
+                let (m, n) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
+                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(c), Some(d)) => {
+                let o = c.to_lowercase().cmp(d.to_lowercase());
+                if o != Ordering::Equal {
+                    return o;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natural_order() {
+        let mut v = vec!["item 10", "Item 9", "apple", "Banana", "item 9b"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["apple", "Banana", "Item 9", "item 9b", "item 10"]);
+    }
 
     fn labels(m: &TreeModel, ids: &[ItemId]) -> Vec<String> {
         ids.iter().map(|&i| m.item(i).label.clone()).collect()

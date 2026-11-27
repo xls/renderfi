@@ -48,7 +48,7 @@ impl TreeView {
             self.model.clear_selection();
         }
         let (a, b) = (from.min(to), from.max(to));
-        for i in a..=b {
+        for i in (a..=b).filter(|&i| !self.rows[i].loading) {
             let id = self.rows[i].id;
             self.model.set_selected(id, true);
         }
@@ -83,7 +83,12 @@ impl TreeView {
         if self.rows.is_empty() {
             return false;
         }
-        let i = i.min(self.rows.len() - 1);
+        let mut i = i.min(self.rows.len() - 1);
+        if self.rows[i].loading {
+            // a loading row is not an item: the next row that is (or its parent)
+            let forward = self.active_index().is_none_or(|a| i > a);
+            i = if forward && i + 1 < self.rows.len() { i + 1 } else { i - 1 };
+        }
         let id = self.rows[i].id;
         let before = self.selection_state();
         if mods.shift {
@@ -120,7 +125,7 @@ impl TreeView {
             Some(i) => i,
             None => 0,
         };
-        (0..n).map(|k| (start + k) % n).find(|&i| starts_any_case(&self.model.item(self.rows[i].id).label, &text))
+        (0..n).map(|k| (start + k) % n).find(|&i| !self.rows[i].loading && starts_any_case(&self.model.item(self.rows[i].id).label, &text))
     }
 
     // ---- drag and drop --------------------------------------------------------------
@@ -158,7 +163,7 @@ impl TreeView {
         let target = self.drop_target(ui, rh, y);
         // a closed item under the pointer opens after a while
         let closed = match &target {
-            Some((i, DropPosition::Into, _)) => {
+            Some((i, DropPosition::Into, _)) if !self.rows[*i].loading => {
                 let id = self.rows[*i].id;
                 (self.has_children(id) && !self.is_open(id)).then_some(id)
             }
@@ -212,7 +217,7 @@ impl Widgets {
                 let (has, open) = (t.has_children(id), t.is_open(id));
                 match (key, has, open) {
                     (Key::Left, true, true) | (Key::Right, true, false) => {
-                        t.set_row_open(i, *key == Key::Right, mods.shift);
+                        self.tree_toggle_row(ui, ti, i, *key == Key::Right, mods.shift);
                         false
                     }
                     _ if cur.is_none() => t.move_to(0, Modifiers::default()),
@@ -233,12 +238,29 @@ impl Widgets {
                 true
             }
             Key::Char('a') if mods.ctrl => {
-                for i in 0..n {
+                for i in (0..n).filter(|&i| !t.rows[i].loading) {
                     let id = t.rows[i].id;
                     t.model.set_selected(id, true);
                 }
                 t.stale = true;
                 true
+            }
+            Key::Char('*') => {
+                // open every sibling of the active item (WAI-ARIA)
+                let Some(id) = t.model.active() else { return Ok(false) };
+                let siblings: Vec<ItemId> = t.model.children_of(t.model.parent(id)).to_vec();
+                for s in siblings {
+                    let t = &self.trees[ti];
+                    if let Some(i) = t.index_of(s).filter(|_| t.has_children(s) && !t.is_open(s)) {
+                        self.tree_toggle_row(ui, ti, i, true, false);
+                    }
+                }
+                false
+            }
+            Key::Enter => {
+                let Some(id) = t.model.active() else { return Ok(false) };
+                self.tree_emit_item(ui, ti, tn.on_activate, "activate", TreeEvent::Activate { item: id }, id);
+                false
             }
             Key::F(2) => {
                 let Some(id) = t.model.active() else { return Ok(false) };
@@ -261,6 +283,25 @@ impl Widgets {
             self.tree_emit(ui, ti, atoms::ON_CHANGE, "change", TreeEvent::Select, None);
         }
         changed
+    }
+
+    /// Open or close the item of row `i` for the user (`all`: everything
+    /// inside it too): it slides, and `on-expand` is sent.
+    pub(super) fn tree_toggle_row(&mut self, ui: &Ui, ti: usize, i: usize, open: bool, all: bool) {
+        let t = &mut self.trees[ti];
+        let item = t.rows[i].id;
+        t.set_row_open(i, open, all);
+        let tn = self.n.tree;
+        self.tree_emit_item(ui, ti, tn.on_expand, if open { "expand" } else { "collapse" }, TreeEvent::Expand { item, open }, item);
+    }
+
+    /// Queue an action of tree `ti` whose payload is the id of `item`.
+    pub(super) fn tree_emit_item(&mut self, ui: &Ui, ti: usize, prop: Atom, event: &'static str, detail: TreeEvent, item: ItemId) {
+        let at = self.out.len();
+        self.tree_emit(ui, ti, prop, event, detail, None);
+        if let Some(a) = self.out.get_mut(at) {
+            a.payload = Value::Int(item.0 as i64);
+        }
     }
 
     /// Queue an action of tree `ti` named by its property `prop`, and keep
@@ -313,7 +354,7 @@ impl Widgets {
                 match (a.button, part) {
                     (0, Part::Twirl) => {
                         let open = t.is_open(t.rows[i].id);
-                        t.set_row_open(i, !open, a.mods.shift);
+                        self.tree_toggle_row(ui, ti, i, !open, a.mods.shift);
                     }
                     (0, Part::Toggle(_) | Part::Widget) => {}
                     (0, Part::Row) => {
@@ -335,6 +376,8 @@ impl Widgets {
                     _ => {}
                 }
             }
+            // a press on a loading row
+            ("press", None) if a.node != view => {}
             ("press", None) => {
                 // empty space below the rows
                 self.commit_rename(ui)?;
@@ -375,13 +418,20 @@ impl Widgets {
                 let t = &self.trees[ti];
                 if let Some(v) = t.rows.get(i) {
                     let id = v.id;
-                    self.start_rename(ui, ti, id)?;
+                    // with on-activate a double-click activates, else it renames
+                    if action_for(ui, t.node, tn.on_activate, "activate").is_some() {
+                        self.tree_emit_item(ui, ti, tn.on_activate, "activate", TreeEvent::Activate { item: id }, id);
+                    } else {
+                        self.start_rename(ui, ti, id)?;
+                    }
                 }
             }
             ("drag-start", _) => {
                 let t = &mut self.trees[ti];
                 t.pending_click = None;
                 if t.pressed.take().is_some() {
+                    // drop targets need every row where it rests
+                    t.slides.clear();
                     let sel = t.model.selected();
                     let items: Vec<ItemId> = sel.iter().copied().filter(|&i| !sel.iter().any(|&o| o != i && t.model.is_inside(i, o))).collect();
                     if !items.is_empty() {
@@ -441,12 +491,13 @@ impl Widgets {
             && now - since >= AUTO_EXPAND
             && let Some(i) = t.index_of(id)
         {
-            t.set_row_open(i, true, false);
             if let Some(d) = t.drag.as_mut() {
                 d.hover = None;
             }
+            self.tree_toggle_row(ui, ti, i, true, false);
             changed = true;
         }
+        let t = &mut self.trees[ti];
         if changed {
             let r = t.refresh(ui, &tn);
             debug_assert!(r.is_ok(), "tree-view: {r:?}");
@@ -464,7 +515,7 @@ impl Widgets {
     /// When a dragging tree-view needs the next frame without input.
     pub(crate) fn trees_wake_at(&self) -> Option<f64> {
         // a slide wants the next frame soon (120 frames a second)
-        let slides = self.trees.iter().filter_map(|t| t.expand.as_ref().map(|e| e.last + 1.0 / 120.0));
+        let slides = self.trees.iter().filter(|t| !t.slides.is_empty()).map(|t| t.clock + 1.0 / 120.0);
         self.trees.iter().filter_map(|t| t.drag.as_ref()?.wake).chain(slides).reduce(f64::min)
     }
 

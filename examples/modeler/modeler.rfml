@@ -203,7 +203,7 @@
                         on-drop="outliner.files" drop-accept="files">
               <input class="search" placeholder="Search…" placeholder-key="outliner.search" on-change="outliner.filter"/>
               <!-- the items come from a TreeModel the app sets (rf-widgets tree-view) -->
-              <tree-view id="outliner-tree" class="outliner-tree" row-height="20" indent="14" label-key="panel.outliner"
+              <tree-view id="outliner-tree" class="outliner-tree" row-height="20" indent="14" guides="true" label-key="panel.outliner"
                          on-change="outliner.select" on-move="outliner.move" on-rename="outliner.rename"
                          on-toggle="outliner.toggle" on-context-menu="outliner.menu"/>
             </dock-panel>
