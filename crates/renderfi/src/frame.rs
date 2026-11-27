@@ -36,6 +36,9 @@ pub struct FrameStats {
     pub relayout: bool,
     /// Nodes that got a new style in the update (the others kept theirs).
     pub styled: usize,
+    /// Of those, the nodes whose selectors were matched again (the others
+    /// reused what the stylesheets gave them before).
+    pub matched: usize,
 }
 
 /// Layout result of one node.
@@ -319,6 +322,8 @@ struct StylePass<'a, 'i> {
     /// The styled nodes with the style each had before (None: a new node).
     restyled: Vec<(NodeId, Option<ComputedStyle>)>,
     any_running: bool,
+    /// How many nodes had their selectors matched.
+    matched: usize,
 }
 
 /// What placing a node needs besides the frame's own state.
@@ -1626,6 +1631,7 @@ impl FrameState {
     /// What the stylesheets give `node`: the cascade's winning values,
     /// converted to their property kinds, and the node's variables.
     fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Sheet {
+        pass.matched += 1;
         let el = El { ctx, id: node, type_names: &pass.type_names, atom_names: &pass.atom_names, states: pass.inputs.states };
         let mut decls = std::mem::take(&mut pass.decls);
         let own_vars = index.cascade_into(el, pass.viewport, &[], parent_vars, &mut decls);
@@ -1927,6 +1933,7 @@ impl FrameState {
             warnings: Vec::new(),
             restyled: Vec::new(),
             any_running: false,
+            matched: 0,
         };
         let top = Inherited { text: TextStyle::ROOT, vars: Arc::new(Vars::new()), cursor: atoms::DEFAULT, ignores: false, inert: false };
         if all {
@@ -1967,7 +1974,7 @@ impl FrameState {
                 }
             }
         }
-        let StylePass { warnings, restyled, any_running, types, .. } = pass;
+        let StylePass { warnings, restyled, any_running, types, matched, .. } = pass;
         for w in warnings {
             self.warn(w);
         }
@@ -2037,7 +2044,7 @@ impl FrameState {
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is
             ctx.clear_dirty();
-            self.stats = FrameStats { nodes, layout_micros: t_style, relayout: false, styled, ..Default::default() };
+            self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, ..Default::default() };
             return self.stats;
         }
 
@@ -2176,7 +2183,7 @@ impl FrameState {
         }
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, ..Default::default() };
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, ..Default::default() };
         self.stats
     }
 
