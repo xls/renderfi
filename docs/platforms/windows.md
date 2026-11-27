@@ -378,7 +378,7 @@ fails, run again with `RF_PLATFORM_LOG=1` and keep the output.
       Down, Insert, Escape, F1 to F12 arrive as keys.
 - [ ] Shortcuts: Ctrl+C, Ctrl+V, Ctrl+Z work and type no character.
 - [ ] Key repeat: holding a key gives `repeat: true` events.
-- [ ] The keypad with Num Lock on (digits) and off (arrows).
+- [ ] The keypad with Num Lock on (digits, as `Key::Numpad`) and off (arrows).
 - [ ] A layout with AltGr (German: AltGr+Q is `@`, AltGr+E is `€`): the
       character is typed and no Ctrl+Alt shortcut runs. The example
       prints the key events with `ctrl: false, alt: false`.

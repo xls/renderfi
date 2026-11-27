@@ -264,7 +264,7 @@ The crate `rf-app` is the glue every window app needs, so apps do not copy it. T
 | `Renderer::new(&window)` | the GPU renderer of the system on the window's surface (Vulkan on Linux; on Windows D3D12 when it exists, else Vulkan; Metal on macOS), else the CPU renderer. `RF_RENDERER=cpu` forces the CPU one; `vulkan`, `d3d12` or `metal` asks for one GPU renderer. `RendererKind::order` is the rule |
 | `renderer.draw(&mut ui, &mut window, pw, ph, scale)` | draw one frame with whichever renderer runs |
 | `renderer.name()`, `renderer.gpu()` | a name for logs, and the GPU renderer (for [render targets](drawing.md#render-targets)) when Vulkan runs |
-| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know |
+| `map_mods(pf::Modifiers)`, `map_button(pf::MouseButton)`, `map_key(&pf::Key)` | window input to UI input. `map_key` gives `None` for keys the UI does not know. A digit or the decimal key of the number pad is `pf::Key::Numpad(c)` (NumLock on); `map_key` makes it `Key::Char(c)`, so an app that wants the number pad for its own shortcuts looks at the window event first |
 | `cursor_icon(&Ui) -> pf::CursorIcon` | the `cursor` of the hovered node as a window cursor |
 | `auto_close()` | `RF_AUTOCLOSE_MS`: close the app after that long, to check a window without a person |
 | `AppWindow::open(&mut platform, &desc, ui, share)`, `event`, `draw` | a window with its own `Ui` and renderer, for apps with [several windows](#several-windows-and-popups) |

@@ -562,7 +562,8 @@ pub fn map_scroll_phase(phase: pf::GesturePhase, momentum: bool) -> Option<Scrol
 
 pub fn map_key(k: &pf::Key) -> Option<Key> {
     Some(match k {
-        pf::Key::Char(c) => Key::Char(*c),
+        // the number pad types the same characters as the main block
+        pf::Key::Char(c) | pf::Key::Numpad(c) => Key::Char(*c),
         pf::Key::Space => Key::Char(' '),
         pf::Key::Enter => Key::Enter,
         pf::Key::Tab => Key::Tab,
@@ -856,6 +857,13 @@ impl ProfilerFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn number_pad_keys_are_characters() {
+        assert_eq!(map_key(&pf::Key::Numpad('7')), Some(Key::Char('7')));
+        assert_eq!(map_key(&pf::Key::Numpad('.')), Some(Key::Char('.')));
+        assert_eq!(map_key(&pf::Key::Char('7')), Some(Key::Char('7')));
+    }
 
     #[test]
     fn renderer_order() {

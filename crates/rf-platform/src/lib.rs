@@ -231,6 +231,13 @@ pub struct Appearance {
 pub enum Key {
     /// The key's character on the current layout (lowercase for letters).
     Char(char),
+    /// A key of the number pad that types this character while NumLock is
+    /// on: a digit `0`..`9`, or the decimal key (`.`, or `,` on layouts
+    /// that have a comma there). The typed character still arrives as
+    /// [`Event::Text`]. With NumLock off these keys are `Home`, `End`, the
+    /// arrows and so on. The other keys of the number pad (`+`, `-`, `*`,
+    /// `/`, Enter) are the same as on the main block.
+    Numpad(char),
     Enter,
     Tab,
     Backspace,

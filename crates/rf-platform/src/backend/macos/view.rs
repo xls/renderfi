@@ -25,7 +25,7 @@ use rf_objc::{
 
 use super::ffi::*;
 use super::{WindowState, app, cg_image, pasteboard};
-use crate::keycode::{char_key, is_apple_function_char, mac_named_key};
+use crate::keycode::{char_key, is_apple_function_char, mac_named_key, mac_numpad_key};
 use crate::backend::clipboard::Answer;
 use crate::backend::trace;
 use crate::{CursorIcon, DragAction, DragIcon, Event, GesturePhase, Key, MimeData, Modifiers, MouseButton, WheelSource};
@@ -362,7 +362,8 @@ extern "C" fn reset_cursor_rects(this: Id, _cmd: Sel) {
 // ---------------------------------------------------------------------
 
 /// The [`Key`] of a key event: a named key by its key code, else the
-/// character the key types with no modifiers on the current layout.
+/// character the key types with no modifiers on the current layout
+/// (a [`Key::Numpad`] for the digits and the decimal key of the number pad).
 unsafe fn event_key(event: Id) -> Key {
     // SAFETY: a live key NSEvent.
     unsafe {
@@ -373,7 +374,8 @@ unsafe fn event_key(event: Id) -> Key {
         // Without Shift and Option, so shortcuts see `Char('1')` plus the
         // shift modifier, like on the other backends.
         let chars = string_from(msg![Id; event, "charactersByApplyingModifiers:", 0usize]);
-        chars.chars().next().and_then(char_key).unwrap_or(Key::Unknown(code as u32))
+        let typed = chars.chars().next();
+        mac_numpad_key(code, typed).or_else(|| typed.and_then(char_key)).unwrap_or(Key::Unknown(code as u32))
     }
 }
 
